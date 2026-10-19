@@ -2,6 +2,7 @@
 # Extracted from M365-LOA.ps1 lines 2319-2770
 # Contains: MDO Built-in Protection, Preset policies, Safe Links/Attachments,
 #           Anti-Phishing rules, per-UPN coverage mapping.
+#           Also the unified audit log ingestion preflight (Get-UnifiedAuditLogIngestionState).
 
 # FU-11 recipient-lookup classifier -- ONE definition, consumed only by the catch in
 # Resolve-RecipientObjectId. A match means the lookup DETERMINED that the recipient does not
@@ -18,6 +19,65 @@
 # REST recipient not-founds use the contracted forms; localized messages are covered by
 # the exception TYPE name leg.
 $script:MdoRecipientNotFoundPattern = 'ManagementObjectNotFound|couldn.t be found|wasn.t found'
+
+function Get-UnifiedAuditLogIngestionState {
+    <#
+    .SYNOPSIS
+        Reads whether unified audit log ingestion is switched on for the tenant: the preflight of the audit-log collector.
+    .DESCRIPTION
+        Runs right after the connection and before Start-AuditLogQueries (modules/AuditLogCollection.psm1), which takes the answer as
+        -IngestionEnabled. With an Exchange Online session it calls Get-AdminAuditLogConfig (organisation configuration) and reads
+        UnifiedAuditLogIngestionEnabled.
+
+        Returns $true (ingestion is on), $false (it is switched off) or $null (unread). The value is compared as TEXT, "$value" -eq 'True'
+        or 'False' in any letter case, never cast: Exchange can hand the setting back as the text 'False', and [bool]'False' is $true,
+        which would turn a switched-off audit log into a confirmed one (Get-ExoData reads EnableATPForSPOTeamsODB with -eq $true for the same
+        reason). Anything else is unread, an answer that carries no value included: it says nothing about auditing, and reading it as off
+        would stop the lane on a claim nobody measured. Unread is not a failure of the run: the searches are still submitted, and a drain
+        that finds no record at all while ingestion is unconfirmed reads as unread, not as quiet.
+
+        Unread comes with one WARN log line. When the cmdlet failed or answered without a usable value there is also one SkippedWarnings
+        line with the same text. A failure is named by its exception type alone: an Exchange message can carry a user or tenant name.
+        Without an Exchange session (-SkipEXO, or a connection that failed) the cmdlet is not called and only the WARN line is written: a
+        skipped session is the operator's choice, not a collection failure.
+    .PARAMETER ExoConnected
+        Whether the Exchange Online session is connected. Not connected, or omitted, reads as unread without any call.
+    .PARAMETER SkippedWarnings
+        The run's list of skipped-data warnings; none is written when it is not given.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [bool]$ExoConnected,
+        [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+
+    if (-not $ExoConnected) {
+        Write-Log -Message 'Audit log - the unified audit log ingestion state was not read because Exchange Online is not connected; it is treated as unread.' -Level WARN
+        return $null
+    }
+
+    $problem = ''
+    try {
+        $configuration = @(Get-AdminAuditLogConfig -ErrorAction Stop)
+        $property = $null
+        if ($configuration.Count -gt 0) { $property = $configuration[0].PSObject.Properties['UnifiedAuditLogIngestionEnabled'] }
+        $text = ''
+        if ($null -ne $property) { $text = "$($property.Value)".Trim() }
+        if ($text -eq 'True') { return $true }
+        if ($text -eq 'False') { return $false }
+        $problem = 'the answer carried no True or False value'
+    }
+    catch {
+        $problem = $_.Exception.GetType().Name
+    }
+
+    $message = "Audit log - the unified audit log ingestion state could not be read ($problem); it is treated as unread."
+    Write-Log -Message $message -Level WARN
+    # `$null -ne` guard, never bare truthiness: an empty [List[string]] coerces to $false (PR #56, swept by SkippedWarningsGuard.Tests.ps1).
+    if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add($message) }
+    return $null
+}
 
 function Get-ExoData {
     <#
@@ -580,4 +640,7 @@ function Get-ExoData {
     }
 }
 
-Export-ModuleMember -Function Get-ExoData
+# The function list is positional on purpose. PSScriptAnalyzer 1.25.0 resolves a named Export-ModuleMember parameter with
+# CommandInfo.ResolveParameter from two rules that run in parallel, and one of them can then throw a NullReferenceException.
+# The positional form exports the same functions (Function is the first positional parameter) and the analyzer still reads the names.
+Export-ModuleMember Get-ExoData, Get-UnifiedAuditLogIngestionState

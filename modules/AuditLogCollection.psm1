@@ -775,7 +775,7 @@ function Complete-AuditLogProfile {
         FlowAuthoringEvents, CopilotInteractions, CopilotPrompts, CopilotPromptsVerified, CopilotDaysActive,
         CopilotLastInteractionUtc, CopilotHosts, CopilotGroundedInteractions, CopilotPluginsEnabled, AgentInteractions,
         AgentAuthoringEvents and CopilotOtherInteractions. Counts are [int]; dates are UTC 'yyyy-MM-ddTHH:mm:ssZ' text or
-        ''; CopilotHosts is '' or "Chat 1; Teams 2" (Bing and M365App count as Chat). No name, URL, id or app name of the
+        ''; CopilotHosts is '' or "Chat 1; Teams 2" (BizChat, Bing, Edge, M365App and Office count as Chat). No name, URL, id or app name of the
         payload, and no user principal name, is in an entry: the user principal name is only the key.
 
         CopilotPrompts counts the messages with isPrompt = true on the user's IDENTITY-CONFIRMED Microsoft 365 Copilot
@@ -834,13 +834,34 @@ function Test-AuditLogRetryableStatus {
     return ($Status -eq 0) -or ($Status -eq 429) -or ($Status -ge 500 -and $Status -le 599)
 }
 
-# The seconds a failed request's Retry-After header asks for, or 0 when the response carries no usable one. Only a whole
-# number of seconds is read, digits alone (NumberStyles.None): an HTTP-date, text, a sign, a decimal point and a number
-# too large for an Int32 all fail to parse and read as 0, and so does a header of 0. The caller applies its back-off
-# whenever the answer is not above zero.
+# The whole seconds from $Now to an HTTP-date Retry-After (RFC 7231 IMF-fixdate, for example 'Wed, 21 Oct 2026 07:28:00 GMT'), or 0 when the
+# text is no such date or the date is not after $Now. The date is read with ParseExact, the 'r' format and the invariant culture, as UTC, so
+# no culture changes how it reads; only that one form is read (another zone than GMT, the obsolete RFC 850 and asctime forms and a wrong
+# weekday are not). The wait is the date minus $Now, rounded UP so it never ends before the date, and at least 1: a date at or before $Now
+# gives 0, which the caller reads as "no usable Retry-After" and answers with its back-off. A date beyond the Int32 range is clamped to the
+# largest Int32 (a wait the deadline refuses anyway). Without a $Now there is nothing to count from and the answer is 0: this function never
+# reads the system clock, the caller passes the reading in.
+function Get-AuditLogHttpDateDelay {
+    [OutputType([int])]
+    param([string]$Text, [Nullable[datetime]]$Now)
+
+    if ($null -eq $Now) { return 0 }
+    $at = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($Text, 'r', [System.Globalization.CultureInfo]::InvariantCulture, $script:AuditLogParseStyles, [ref]$at)) { return 0 }
+    $waitSeconds = [math]::Ceiling(($at.ToUniversalTime() - $Now.ToUniversalTime()).TotalSeconds)
+    if ($waitSeconds -lt 1) { return 0 }
+    return [int][math]::Min($waitSeconds, [int]::MaxValue)
+}
+
+# The seconds a failed request's Retry-After header asks for, or 0 when the response carries no usable one. Two forms are read: a whole
+# number of seconds, digits alone (NumberStyles.None), and an HTTP-date, counted from $Now, the clock reading the caller took after the
+# failed attempt (Get-AuditLogHttpDateDelay). Text, a sign, a decimal point, a number too large for an Int32, a header of 0, a date that is
+# not after $Now and a date given without a $Now all read as 0. The caller applies its back-off whenever the answer is not above zero.
+# A real response's header collection hands over every date its HTTP stack can parse (the obsolete RFC 850 and asctime forms and a zone
+# offset too) as the IMF-fixdate of the same instant, so such a date arrives in the one form read here (measured 2026-10-19, pwsh 7.6.4).
 function Get-AuditLogRetryAfterDelay {
     [OutputType([int])]
-    param($Response)
+    param($Response, [Nullable[datetime]]$Now)
 
     if ($null -eq $Response) { return 0 }
     foreach ($header in $Response.Headers) {
@@ -848,14 +869,15 @@ function Get-AuditLogRetryAfterDelay {
         $seconds = 0
         $text = [string]($header.Value | Select-Object -First 1)
         if ([int]::TryParse($text, [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) { return $seconds }
-        return 0
+        return Get-AuditLogHttpDateDelay -Text $text -Now $Now
     }
     return 0
 }
 
 # One attempt at one request, under a lowered Graph SDK request context. A failure of the request or of the context is a
-# result, not an exception. Returns @{ Succeeded; Response; Status; ErrorName; RetryAfterSeconds; Retryable };
-# ErrorName is the exception type name only.
+# result, not an exception. Returns @{ Succeeded; Response; Status; ErrorName; FailedResponse; Retryable }; ErrorName is the exception
+# type name only. FailedResponse is the HTTP response of a failed request ($null when there was none), kept for the caller to read its
+# Retry-After header against a clock reading of its own, taken after the attempt; it is never copied into an outcome, an error text or a log.
 #
 # The SDK keeps its retry and timeout settings in ONE mutable request-context object (Microsoft.Graph.Authentication
 # 2.36.1: Get-MgRequestContext returns the instance Set-MgRequestContext changes; ClientTimeout and RetriesTimeLimit are
@@ -874,7 +896,7 @@ function Invoke-AuditLogGraphAttempt {
         [Parameter(Mandatory)][int]$TimeoutSeconds
     )
 
-    $attempt = @{ Succeeded = $false; Response = $null; Status = 0; ErrorName = ''; RetryAfterSeconds = 0; Retryable = $false }
+    $attempt = @{ Succeeded = $false; Response = $null; Status = 0; ErrorName = ''; FailedResponse = $null; Retryable = $false }
     $saved = $null
     $callStarted = $false
     try {
@@ -901,7 +923,7 @@ function Invoke-AuditLogGraphAttempt {
         if ($failure.Exception.PSObject.Properties['Response']) { $httpResponse = $failure.Exception.Response }
         if ($null -ne $httpResponse -and $null -ne $httpResponse.StatusCode) { $attempt.Status = [int]$httpResponse.StatusCode }
         $attempt.ErrorName = $failure.Exception.GetType().Name
-        $attempt.RetryAfterSeconds = Get-AuditLogRetryAfterDelay -Response $httpResponse
+        $attempt.FailedResponse = $httpResponse
         $attempt.Retryable = $callStarted -and (Test-AuditLogRetryableStatus -Status $attempt.Status)
     }
     finally {
@@ -954,8 +976,9 @@ function Invoke-AuditLogRequest {
             later). The clock is read again after a wait.
 
         A failure of 429, of any 5xx, or with no HTTP status at all (a timeout) is retried, up to MaxAttempts attempts.
-        The wait is the Retry-After header's whole seconds when it has a usable one, otherwise 2 seconds doubling with
-        every attempt (2, 4, 8 ...), and it is treated exactly like a NotBeforeUtc, so a wait that would cross the
+        The wait is the Retry-After header's whole seconds when it has a usable one (for an HTTP-date, the whole seconds from the
+        clock after the failed attempt to that date, rounded up), otherwise 2 seconds doubling with every attempt (2, 4, 8 ...),
+        and it is treated exactly like a NotBeforeUtc, so a wait that would cross the
         deadline is never started: the outcome is Throttled at once, with the time the wait would have ended as
         NotBeforeUtc. After the last attempt the outcome is Throttled without a wait, with the time a further attempt
         could have been made. Every other status (400, 401, 403, 404 ...) is a Failed outcome at once, with its status
@@ -1037,8 +1060,12 @@ function Invoke-AuditLogRequest {
             return Initialize-AuditLogRequestOutcome -Status $lastStatus -ErrorText $lastError
         }
         $backoffSeconds = [int]($script:AuditLogBackoffBaseSeconds * [math]::Pow(2, $attemptNumber - 1))
-        $waitSeconds = if ($result.RetryAfterSeconds -gt 0) { $result.RetryAfterSeconds } else { $backoffSeconds }
-        $notBefore = ([datetime](& $Clock)).ToUniversalTime().AddSeconds($waitSeconds)
+        # The clock AFTER the failed attempt: a wait counts from the moment the answer arrived, and an HTTP-date Retry-After is read against
+        # this same reading (Get-AuditLogRetryAfterDelay never reads a clock of its own).
+        $failedAt = ([datetime](& $Clock)).ToUniversalTime()
+        $retryAfterSeconds = Get-AuditLogRetryAfterDelay -Response $result.FailedResponse -Now $failedAt
+        $waitSeconds = if ($retryAfterSeconds -gt 0) { $retryAfterSeconds } else { $backoffSeconds }
+        $notBefore = $failedAt.AddSeconds($waitSeconds)
         if ($attemptNumber -ge $MaxAttempts) {
             return Initialize-AuditLogRequestOutcome -Throttled $true -Status $lastStatus -NotBeforeUtc $notBefore -ErrorText $lastError
         }
@@ -1095,10 +1122,14 @@ function Write-AuditLogSubmitWarning {
     if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add($Message) }
 }
 
-# The sentence a 403 adds to a warning: Start's first-submission warning and the drain's family warning carry this one text. A request the
-# service refuses with 403 may mean the application permission was never granted (the setup script asks for it); the warning only says it
-# may be missing.
+# The sentence a 403 adds to Start's first-submission warning. A search the service refuses with 403 BEFORE any search was accepted may
+# mean the application permission was never granted (the setup script asks for it); the warning only says it may be missing.
 $script:AuditLogPermissionHint = 'the AuditLogsQuery.Read.All application permission may be missing'
+# The sentence a 403 adds to the drain's family warning (plan revision 8a, owner decision 2026-10-18 on the poll permission). A poll or a
+# page is only ever refused AFTER its search was accepted, so the permission that submits searches, AuditLogsQuery.Read.All, is evidently
+# granted: this sentence says that, and names the permission Microsoft's page for reading a search's status lists instead, which this
+# audit does not request. It is fixed text, and it never says the permission may be missing: that wording is Start's alone.
+$script:AuditLogDrainForbiddenHint = 'refused with status 403 after the search was accepted, so AuditLogsQuery.Read.All is granted (Microsoft''s page for reading a search''s status names ThreatIntelligence.Read.All, which this audit does not request)'
 
 # The warning text for a slice that was not accepted. $Result is what Submit-AuditLogSlice returned and $NothingAccepted says
 # whether no search had been accepted yet (this was the first submission). Only the family, the slice index and the result's
@@ -1641,7 +1672,7 @@ function Add-AuditLogDrainedRecord {
 # request failed or was throttled past the deadline, or the answer is no object) ends the paging and the slice is only
 # partly read: the pages before it stay counted, and the drain does not come back to it (the request wrapper has already made its
 # attempts). A record that cannot be read leaves the slice partly read too. A page the service refuses with 403 is remembered for its
-# family (State.Forbidden), so the family's warning can say the permission may be missing; nothing else about it changes.
+# family (State.Forbidden), so the family's warning can say so with the drain's own 403 sentence; nothing else about it changes.
 function Read-AuditLogSliceRecord {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Item, [Parameter(Mandatory)][bool]$Capped)
 
@@ -1718,14 +1749,30 @@ function Test-AuditLogCanWaitForNotBefore {
 # submission keeps the not-before time the wrapper handed back for the next one and stops the submitting until then. A throttle whose
 # time cannot be waited out closes submission for good and the slices left stay pending: one with no time at all, or one the wrapper's own
 # rule would refuse (Test-AuditLogCanWaitForNotBefore). The clock moves between the wrapper's decision and that test, so across a
-# whole-second boundary the two can read the rounding differently; the test runs again after every refusal and a round is far shorter
-# than a second, so the loop ends within a round or two. A submission that fails for good marks that slice 'not-submitted' and the next
-# queued slice is still tried. While searches are in flight a not-before time still ahead is left alone (the round goes on reading them);
-# with none in flight the submission carries the not-before time to the wrapper, which waits it out inside the deadline or hands it back.
+# whole-second boundary the two can read the rounding differently, and the round that sees them disagree goes round once more. The test
+# runs again after every refusal and a disagreement needs a whole-second boundary between the two readings, so the loop ends within a
+# round or two while a round is much shorter than a second, and at worst after one round per second of the clock. A submission that
+# fails for good marks that slice 'not-submitted' and the next queued slice is still tried. While searches are in flight a not-before
+# time still ahead is left alone (the round goes on reading them); with none in flight the submission carries the not-before time to the
+# wrapper, which waits it out inside the deadline or hands it back.
+#
+# A call is bounded by the queue it was given. Every pass of the loop either ends the call or settles the slice at the head of the queue
+# (accepted, or failed for good and taken off the queue), so a call needs at most one pass per slice that was queued when it began; one
+# more pass is allowed. A pass beyond that means passes settle nothing and the next would do the same (the Task 2a reviewer's mutant R28
+# turned the in-flight limit's return into a continue and the loop went round with no request, no clock read and no progress update until
+# the container timed out): submission is then closed for good with one WARN, and the slices left stay pending, which the family warning
+# counts as not submitted.
 function Submit-AuditLogPendingSlice {
     param([Parameter(Mandatory)][hashtable]$State)
 
+    $passesLeft = $State.Queue.Count + 1
     while ($State.Queue.Count -gt 0 -and -not $State.SubmitClosed) {
+        if ($passesLeft -le 0) {
+            $State.SubmitClosed = $true
+            Write-Log -Message 'Audit log - submission stopped: the submission loop settled no queued search within the passes it could need, so the searches not yet submitted are left pending.' -Level WARN
+            return
+        }
+        $passesLeft--
         $running = @($State.Items | Where-Object { $_.Phase -eq 'running' }).Count
         if ($running -ge $State.MaxInFlight) { return }
         if ($null -ne $State.NotBefore -and $running -gt 0 -and (Get-AuditLogDrainNow -State $State) -lt $State.NotBefore) { return }
@@ -1907,9 +1954,10 @@ function Write-AuditLogDrainWarning {
         if ($State.Unreadable[$family] -gt 0) { $causes.Add("$($State.Unreadable[$family]) record(s) could not be read") }
         $detail = ''
         if ($causes.Count -gt 0) { $detail = ' (' + ($causes -join ', ') + ')' }
-        # A poll or a page the service refused with 403 adds the same fixed sentence Start's 403 warning carries (once per family).
+        # A poll or a page the service refused with 403 adds the drain's own fixed sentence (once per family): its search was accepted
+        # before it was refused, so Start's "may be missing" would point at the wrong thing.
         $permissionHint = ''
-        if ($State.Forbidden[$family]) { $permissionHint = '; ' + $script:AuditLogPermissionHint }
+        if ($State.Forbidden[$family]) { $permissionHint = '; ' + $script:AuditLogDrainForbiddenHint }
         $message = 'Audit log - the {0} searches were not read completely: {1} of {2} slice(s) fully read{3}{4}; counts already read are kept as lower bounds and a missing count is not read as zero.' -f $family, $tally.Drained, $tally.SliceCount, $detail, $permissionHint
         Write-AuditLogSubmitWarning -Message $message -SkippedWarnings $SkippedWarnings
     }
@@ -1967,11 +2015,13 @@ function Complete-AuditLogQueries {
             good ends the slice as failed. The states failed and cancelled end a search without records; every other state, or
             none, leaves it in flight until the deadline. The state and the record-limit flag are read from the answer, or from
             its value member when the answer has no state of its own.
-          - A poll or a page the service refuses with 403 also makes the family's warning say that the AuditLogsQuery.Read.All
-            application permission may be missing, once per family, with the same sentence Start's 403 warning carries (owner
-            decision 2026-10-18: Learn's "Get auditLogQuery" page names ThreatIntelligence.Read.All for the poll,
-            AuditLogsQuery.Read.All stays the only added permission, and the first live run settles the route). The slice
-            still ends as it did and nothing becomes zero.
+          - A poll or a page the service refuses with 403 also makes the family's warning carry a sentence of its own, once per
+            family: "refused with status 403 after the search was accepted, so AuditLogsQuery.Read.All is granted (Microsoft's
+            page for reading a search's status names ThreatIntelligence.Read.All, which this audit does not request)". The search
+            was accepted before the poll or page was refused, so the permission is not missing and the sentence never says it may
+            be: that wording belongs to Start's first-submission 403. Owner decision 2026-10-18: Learn's "Get auditLogQuery" page
+            names ThreatIntelligence.Read.All for the poll, AuditLogsQuery.Read.All stays the only added permission, and the first
+            live run settles the route. The slice still ends as it did and nothing becomes zero.
           - A page that cannot be read (failed, throttled, or no object) ends that slice's paging: the pages before it stay
             counted, the slice is only partly read and the drain does not come back to it. A record that cannot be read (not a
             hashtable, or any exception while it is aggregated or observed) is counted as unread, costs no other record and

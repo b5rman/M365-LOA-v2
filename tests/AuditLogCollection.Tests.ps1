@@ -1,6 +1,6 @@
 using module ..\modules\Classes.psm1
-# AuditLogCollection.Tests.ps1 -- Pester tests for modules/AuditLogCollection.psm1 (the audit-log collector).
-# Each Describe covers one function of the module.
+# AuditLogCollection.Tests.ps1 -- Pester tests for modules/AuditLogCollection.psm1 (the audit-log collector) and, from Task 6 on, for the
+# Exchange preflight Get-UnifiedAuditLogIngestionState in modules/ExoCollection.psm1. Each Describe covers one function of a module.
 #
 # Fixture protocol shared by every audit-log container: dot-source tests/AuditLogTestFixtures.ps1 in BeforeAll, call
 # Reset-LoaAuditTestFixtures in the BeforeEach of any Describe that touches a mock, and call Remove-LoaAuditTestFixtures
@@ -144,6 +144,54 @@ BeforeAll {
         $waiting.NotBeforeUtc = $script:now.AddTicks([long]($NotBeforeSeconds * 10000000))
         $waiting
     }
+    # ---- Task 6 fixtures: the two 403 sentences (plan revision 8a) and the Retry-After doubles ---------------------------------------
+    # What a warning says about a 403 depends on where it happened. Start's first submission is refused before any search was accepted, so
+    # the application permission may be missing. A poll or a page is refused AFTER a search was accepted, so the permission that submits
+    # searches is granted, and the drain's family warning says so with a sentence of its own. Both texts are fixed: a test that pins one
+    # pins it exactly, and the two must never swap.
+    $script:startPermissionSentence = 'the AuditLogsQuery.Read.All application permission may be missing'
+    $script:drainPermissionSentence = 'refused with status 403 after the search was accepted, so AuditLogsQuery.Read.All is granted (Microsoft''s page for reading a search''s status names ThreatIntelligence.Read.All, which this audit does not request)'
+    # Installs a module-scope Invoke-GraphWithRetry mock whose FIRST call takes $CallSeconds of the fake clock and then fails with a 429 whose
+    # Retry-After header holds $Header exactly (a real response header, stored as text the way a service's answer is), and whose later calls
+    # succeed. It reads only GLOBAL fixtures (harness H1, H2).
+    function script:Install-RetryAfterMock([string]$Header, [double]$CallSeconds = 0) {
+        $global:LoaAuditTestCounter.header = $Header
+        $global:LoaAuditTestCounter.callSeconds = $CallSeconds
+        InModuleScope AuditLogCollection {
+            Mock Invoke-GraphWithRetry {
+                $global:LoaAuditTestCounter.v++
+                if ($global:LoaAuditTestCounter.v -eq 1) {
+                    $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddSeconds($global:LoaAuditTestCounter.callSeconds)
+                    $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]429)
+                    [void]$response.Headers.TryAddWithoutValidation('Retry-After', [string]$global:LoaAuditTestCounter.header)
+                    throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('HTTP 429 (test)', $response)
+                }
+                @{ ok = 1 }
+            }
+        }
+    }
+    # A 429 response whose Retry-After header holds $Header exactly, or one with no Retry-After header at all when $Header is $null.
+    function script:New-RetryAfterResponse($Header) {
+        $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]429)
+        [void]$response.Headers.TryAddWithoutValidation('X-Unrelated-Number', '99')
+        if ($null -ne $Header) { [void]$response.Headers.TryAddWithoutValidation('Retry-After', [string]$Header) }
+        $response
+    }
+    # A stand-in response that hands over $Header EXACTLY as written: a real response's header collection canonicalises every date its HTTP
+    # stack can parse (RFC 850, asctime, a zone offset) into the IMF-fixdate of the same instant when it is enumerated, so only a double
+    # shows what the function itself makes of the other forms. $null gives a response with no Retry-After header.
+    function script:New-RetryAfterDouble($Header) {
+        $headers = @([pscustomobject]@{ Key = 'X-Unrelated-Number'; Value = @('99') })
+        if ($null -ne $Header) { $headers += [pscustomobject]@{ Key = 'Retry-After'; Value = @([string]$Header) } }
+        [pscustomobject]@{ Headers = $headers }
+    }
+    # The seconds Get-AuditLogRetryAfterDelay reads from $Response at the clock reading $At ($null = no clock reading is passed in).
+    function script:Get-RetryAfterDelay($Response, $At) {
+        InModuleScope AuditLogCollection -Parameters @{ response = $Response; at = $At } {
+            param($response, $at)
+            if ($null -eq $at) { Get-AuditLogRetryAfterDelay -Response $response } else { Get-AuditLogRetryAfterDelay -Response $response -Now $at }
+        }
+    }
     # ---- Task 5 fixtures: the submitted handle, the drain's fake Graph router and the per-test setup ---------------------
     # A submitted handle as Start-AuditLogQueries leaves it, built from the module's own window and slice functions: $Slices
     # weekly slices (or the slices of a $WindowDays-day window), NEWEST FIRST (Index 0 ends at $script:now), listed slice by
@@ -256,8 +304,11 @@ BeforeAll {
     # it. Each read through the default is counted, and the read past the cap throws; the busiest test reads the clock 287 times
     # (measured over the 165 drain tests). A loop that never reads the clock (Wait ignoring a closed submission while nothing runs)
     # is caught the same way through Write-Progress: every round writes one update, so its mock counts the calls and throws past the
-    # same cap (Task 5 review item B: that mutant hung the container until its 600 s timeout). The drain contains either exception as
-    # it does any unexpected one, so the loop ends -- and a test whose own assertions still pass would pass although the drain spun.
+    # same cap (Task 5 review item B: that mutant hung the container until its 600 s timeout). The clock cap's exception is contained by
+    # the drain as any unexpected one is, so the loop ends -- and a test whose own assertions still pass would pass although the drain
+    # spun. The progress cap's exception is NOT contained: the finally block of Complete-AuditLogQueries calls Write-Progress -Completed,
+    # the mock throws again (the count is still past the cap) and that second exception leaves Complete-AuditLogQueries, so such a test
+    # fails by itself (the guard test below expects exactly that throw).
     # Every drain Describe's AfterEach therefore calls Assert-DrainStayedUnderCaps, which fails a test whose counters passed the cap
     # (Task 5 review item C). A test that passes -Clock itself must pass this one, $global:LoaAuditDrainClock; the plain fake clock
     # ($global:LoaAuditTestTick) would bypass the guard. $global:LoaAuditDrainStepTicks above 0 makes every read of this clock move
@@ -300,8 +351,9 @@ BeforeAll {
         Remove-Variable -Name LoaAuditDrainClock, LoaAuditDrainClockReads, LoaAuditDrainStepTicks, LoaAuditDrainScriptedTimes, LoaAuditDrainCap, LoaAuditDrainProgressCalls -Scope Global -ErrorAction SilentlyContinue
     }
     # Called by every drain Describe's AfterEach before Remove-DrainSeams (Task 5 review item C): a test whose drain tripped a runaway
-    # cap fails here although its own assertions passed. The cap makes the drain contain an exception and end, so a drain that spun
-    # and then ended in the expected state would otherwise pass its test. Both counters are incremented before the cap is checked, so
+    # cap fails here although its own assertions passed. The clock cap makes the drain contain an exception and end, so a drain that
+    # spun and then ended in the expected state would otherwise pass its test (the progress cap's exception is not contained, see above).
+    # Both counters are incremented before the cap is checked, so
     # a trip reads cap + 1.
     function script:Assert-DrainStayedUnderCaps {
         $cap = $global:LoaAuditDrainCap
@@ -1225,6 +1277,11 @@ Describe 'Invoke-AuditLogRequest' {
         It 'waits <Expected> s on a 429 whose Retry-After header reads <Header>' -ForEach @(
             @{ Header = '1'; Expected = 1 }, @{ Header = '30'; Expected = 30 }, @{ Header = '120'; Expected = 120 },
             @{ Header = 'soon'; Expected = 2 }, @{ Header = '0'; Expected = 2 }, @{ Header = '-5'; Expected = 2 }, @{ Header = '+5'; Expected = 2 }, @{ Header = '7.0'; Expected = 2 }, @{ Header = '2147483648'; Expected = 2 }
+            # An HTTP-date (RFC 7231 IMF-fixdate) counts from the fake clock, which starts at 2026-10-18 12:00:00 UTC, a Sunday. A date after it
+            # is waited as the whole seconds to it; a date at or before it, a wrong weekday and an ISO 8601 date back off.
+            @{ Header = 'Sun, 18 Oct 2026 12:00:30 GMT'; Expected = 30 }, @{ Header = 'Sun, 18 Oct 2026 12:02:00 GMT'; Expected = 120 }
+            @{ Header = 'Sun, 18 Oct 2026 12:00:00 GMT'; Expected = 2 }, @{ Header = 'Sun, 18 Oct 2026 11:59:30 GMT'; Expected = 2 }, @{ Header = 'Sat, 17 Oct 2026 12:00:30 GMT'; Expected = 2 }
+            @{ Header = 'Mon, 18 Oct 2026 12:00:30 GMT'; Expected = 2 }, @{ Header = '2026-10-18T12:00:30Z'; Expected = 2 }
         ) {
             $global:LoaAuditTestCounter.header = $Header
             InModuleScope AuditLogCollection {
@@ -1283,6 +1340,58 @@ Describe 'Invoke-AuditLogRequest' {
             $limited = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 1 }
             $limited.Throttled | Should -BeTrue
             $limited.NotBeforeUtc | Should -Be $script:now.AddSeconds(50) -Because 'the failure happened at +20 s and the 429 asked for 30 s more'
+        }
+        It 'rounds the wait for an HTTP-date UP to whole seconds, so the request never starts before the date: a clock 0.8 s into the second waits 30 s for a date 29.2 s away' {
+            Install-RetryAfterMock 'Sun, 18 Oct 2026 12:00:30 GMT'
+            $global:LoaAuditTestClock.T = $script:now.AddSeconds(0.8)
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10) }
+            $r.Ok | Should -BeTrue
+            $global:LoaAuditTestSleeps | Should -Be @(30) -Because 'the date is 29.2 s away and a wait rounded down would end 0.2 s before it'
+            $global:LoaAuditTestClock.T | Should -BeGreaterOrEqual $script:now.AddSeconds(30)
+        }
+        It 'counts an HTTP-date from the clock after the failed attempt, like a number of seconds: a call that takes 20 s and a date 50 s after its start waits 30 s' {
+            Install-RetryAfterMock 'Sun, 18 Oct 2026 12:00:50 GMT' 20
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10) }
+            $r.Ok | Should -BeTrue
+            $global:LoaAuditTestSleeps | Should -Be @(30) -Because 'the answer came 20 s into the call and the date lies 30 s after that; counted from the clock before the call, 50 s would be waited'
+            $global:LoaAuditTestClock.T | Should -Be $script:now.AddSeconds(50) -Because 'the second request starts at the date itself, not 20 s after it'
+            # The same time base is what the wrapper reports when it cannot wait: the date is the earliest time for another attempt.
+            $global:LoaAuditTestCounter.v = 0; $global:LoaAuditTestClock.T = $script:now; $global:LoaAuditTestSleeps.Clear()
+            $limited = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 1 }
+            $limited.Throttled | Should -BeTrue
+            $limited.NotBeforeUtc | Should -Be $script:now.AddSeconds(50) -Because 'the date itself is the earliest time for another attempt'
+        }
+        It 'hands back an HTTP-date it cannot wait for inside the deadline, without sleeping: the date is the not-before time' {
+            Install-RetryAfterMock 'Sun, 18 Oct 2026 12:10:00 GMT'
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(90) }
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue; $r.Status | Should -Be 429
+            $r.NotBeforeUtc | Should -Be $script:now.AddSeconds(600)
+            $global:LoaAuditTestSleeps.Count | Should -Be 0; $global:LoaAuditTestCounter.v | Should -Be 1
+        }
+        It 'reads an HTTP-date the same under <Culture>: it waits 30 s' -ForEach @(
+            @{ Culture = 'de-DE'; Format = 'ddd'; English = 'Sun' }, @{ Culture = 'th-TH'; Format = 'yyyy'; English = '2026' }, @{ Culture = 'tr-TR'; Format = 'MMM'; English = 'Oct' }
+        ) {
+            Install-RetryAfterMock 'Sun, 18 Oct 2026 12:00:30 GMT'
+            $originalCulture = [cultureinfo]::CurrentCulture
+            try {
+                [cultureinfo]::CurrentCulture = [cultureinfo]::new($Culture)
+                $localSpelling = $script:now.ToString($Format, [cultureinfo]::CurrentCulture)
+                $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10) }
+            }
+            finally {
+                [cultureinfo]::CurrentCulture = $originalCulture
+            }
+            $localSpelling | Should -Not -Be $English -Because "under $Culture a culture-bound parse of the header reads it differently, so this test can fail"
+            $r.Ok | Should -BeTrue
+            $global:LoaAuditTestSleeps | Should -Be @(30)
+        }
+        It 'reads a date in an obsolete form too, because the HTTP stack hands every date it can parse over as IMF-fixdate (platform behaviour, measured 2026-10-19): <Header> waits 30 s' -ForEach @(
+            @{ Header = 'Sunday, 18-Oct-26 12:00:30 GMT' }, @{ Header = 'Sun Oct 18 12:00:30 2026' }, @{ Header = 'Sun, 18 Oct 2026 13:00:30 +0100' }
+        ) {
+            Install-RetryAfterMock $Header
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10) }
+            $r.Ok | Should -BeTrue
+            $global:LoaAuditTestSleeps | Should -Be @(30) -Because 'the response headers enumerate such a date as the IMF-fixdate of the same instant, which is the one form this function parses'
         }
     }
 
@@ -1465,6 +1574,85 @@ Describe 'Invoke-AuditLogRequest' {
             $r.Ok | Should -BeTrue; $r.Response.ok | Should -Be 1
             Should -Invoke Write-Log -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -notmatch 'ZZ|graph\.example' }
         }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 6, carried item (owner question 2026-10-18, the throttling docs re-check): Retry-After may also be an HTTP-date
+# ---------------------------------------------------------------------------------------------------------------------
+# Retry-After is a number of seconds or an HTTP-date (RFC 7231 IMF-fixdate). Get-AuditLogRetryAfterDelay is private and takes the clock reading
+# as a parameter: it never reads the system clock. Every date below is relative to $script:now, 2026-10-18 12:00:00 UTC (a Sunday), and a
+# function that read the real clock (days later) would see each of these dates as already past.
+
+Describe 'Get-AuditLogRetryAfterDelay -- whole seconds and HTTP-dates' {
+    It 'reads <Case> as <Expected> s' -ForEach @(
+        @{ Case = 'an HTTP-date 30 s after the clock'; Date = 30; Clock = 0; Expected = 30 }
+        @{ Case = 'an HTTP-date 29.2 s after the clock (rounded UP, never down)'; Date = 30; Clock = 0.8; Expected = 30 }
+        @{ Case = 'an HTTP-date 29.01 s after the clock (rounded UP, never down)'; Date = 30; Clock = 0.99; Expected = 30 }
+        @{ Case = 'an HTTP-date 1 s after the clock'; Date = 1; Clock = 0; Expected = 1 }
+        @{ Case = 'an HTTP-date 0.2 s after the clock (at least 1 s)'; Date = 1; Clock = 0.8; Expected = 1 }
+        @{ Case = 'an HTTP-date an hour after the clock'; Date = 3600; Clock = 0; Expected = 3600 }
+        @{ Case = 'an HTTP-date three days after the clock (the deadline caps a wait, not this function)'; Date = 259200; Clock = 0; Expected = 259200 }
+        @{ Case = 'an HTTP-date exactly at the clock (nothing to wait: the back-off applies)'; Date = 0; Clock = 0; Expected = 0 }
+        @{ Case = 'an HTTP-date 0.5 s before the clock'; Date = 0; Clock = 0.5; Expected = 0 }
+        @{ Case = 'an HTTP-date 1 s before the clock'; Date = -1; Clock = 0; Expected = 0 }
+        @{ Case = 'an HTTP-date a day before the clock'; Date = -86400; Clock = 0; Expected = 0 }
+    ) {
+        $header = $script:now.AddSeconds($Date).ToString('r', [cultureinfo]::InvariantCulture)
+        $reading = $script:now.AddSeconds($Clock)
+        $delay = Get-RetryAfterDelay (New-RetryAfterResponse $header) $reading
+        $delay | Should -BeOfType [int] -Because 'the caller adds it to a clock reading'
+        $delay | Should -Be $Expected -Because "the header reads '$header' and the clock is $($reading.ToString('HH:mm:ss.f', [cultureinfo]::InvariantCulture))"
+    }
+    It 'reads a whole number of seconds as it always did, with or without a clock reading: <Header> is <Expected> s' -ForEach @(
+        @{ Header = '30'; Expected = 30 }, @{ Header = '1'; Expected = 1 }, @{ Header = '120'; Expected = 120 }, @{ Header = '0'; Expected = 0 }, @{ Header = '2147483647'; Expected = 2147483647 }
+        @{ Header = '2147483648'; Expected = 0 }, @{ Header = '-5'; Expected = 0 }, @{ Header = '+5'; Expected = 0 }, @{ Header = '7.0'; Expected = 0 }
+    ) {
+        (Get-RetryAfterDelay (New-RetryAfterResponse $Header) $null) | Should -Be $Expected
+        (Get-RetryAfterDelay (New-RetryAfterResponse $Header) $script:now) | Should -Be $Expected
+    }
+    It 'reads <Case> as no usable Retry-After (0 s) when the header text is handed over as written, so the caller backs off' -ForEach @(
+        @{ Case = 'text'; Header = 'soon' }
+        @{ Case = 'a date with the wrong weekday'; Header = 'Mon, 18 Oct 2026 12:00:30 GMT' }
+        @{ Case = 'a zone other than GMT'; Header = 'Sun, 18 Oct 2026 12:00:30 +0100' }
+        @{ Case = 'UTC in place of GMT'; Header = 'Sun, 18 Oct 2026 12:00:30 UTC' }
+        @{ Case = 'an ISO 8601 date'; Header = '2026-10-18T12:00:30Z' }
+        @{ Case = 'the obsolete RFC 850 form'; Header = 'Sunday, 18-Oct-26 12:00:30 GMT' }
+        @{ Case = 'the obsolete asctime form'; Header = 'Sun Oct 18 12:00:30 2026' }
+        @{ Case = 'a date without seconds'; Header = 'Sun, 18 Oct 2026 12:00 GMT' }
+        @{ Case = 'hour 24'; Header = 'Sun, 18 Oct 2026 24:00:00 GMT' }
+        @{ Case = 'a month that does not exist'; Header = 'Sun, 18 Foo 2026 12:00:30 GMT' }
+        @{ Case = 'a date followed by text'; Header = 'Sun, 18 Oct 2026 12:00:30 GMT soon' }
+    ) {
+        $early = $script:now.AddSeconds(-3600)
+        (Get-RetryAfterDelay (New-RetryAfterDouble $Header) $early) | Should -Be 0 -Because "'$Header' is no Retry-After this function reads, and the clock is an hour before the date it names, so a lenient parse would give a wait"
+    }
+    It 'reads an HTTP-date as 0 s when no clock reading is passed in, and reads nothing from a response with no Retry-After header or from no response' {
+        $future = $script:now.AddSeconds(30).ToString('r', [cultureinfo]::InvariantCulture)
+        (Get-RetryAfterDelay (New-RetryAfterResponse $future) $null) | Should -Be 0 -Because 'a date means nothing without the clock to count from, and the function never reads one itself'
+        (Get-RetryAfterDelay (New-RetryAfterResponse $null) $script:now) | Should -Be 0
+        (Get-RetryAfterDelay $null $script:now) | Should -Be 0
+    }
+    It 'keeps a far date exact while it fits an Int32 and clamps one beyond the range instead of overflowing' {
+        $far = $script:now.AddYears(60)
+        (Get-RetryAfterDelay (New-RetryAfterResponse $far.ToString('r', [cultureinfo]::InvariantCulture)) $script:now) | Should -Be ([int](($far - $script:now).TotalSeconds))
+        (Get-RetryAfterDelay (New-RetryAfterResponse 'Fri, 31 Dec 2100 23:59:59 GMT') $script:now) | Should -Be ([int]::MaxValue)
+        (Get-RetryAfterDelay (New-RetryAfterResponse 'Fri, 31 Dec 9999 23:59:59 GMT') $script:now) | Should -Be ([int]::MaxValue)
+    }
+    It 'reads an HTTP-date the same under <Culture>' -ForEach @(
+        @{ Culture = 'de-DE'; Format = 'ddd'; English = 'Sun' }, @{ Culture = 'th-TH'; Format = 'yyyy'; English = '2026' }, @{ Culture = 'tr-TR'; Format = 'MMM'; English = 'Oct' }
+    ) {
+        $originalCulture = [cultureinfo]::CurrentCulture
+        try {
+            [cultureinfo]::CurrentCulture = [cultureinfo]::new($Culture)
+            $localSpelling = $script:now.ToString($Format, [cultureinfo]::CurrentCulture)
+            $delay = Get-RetryAfterDelay (New-RetryAfterResponse 'Sun, 18 Oct 2026 12:00:30 GMT') $script:now
+        }
+        finally {
+            [cultureinfo]::CurrentCulture = $originalCulture
+        }
+        $localSpelling | Should -Not -Be $English -Because "under $Culture a culture-bound parse of the header reads it differently, so this test can fail"
+        $delay | Should -Be 30
     }
 }
 
@@ -1900,6 +2088,14 @@ Describe 'Start-AuditLogQueries' {
             Install-ScriptedGraphMock $Steps
             { Start-AuditLogQueries -ReportPeriod D30 -Now $script:now -IngestionEnabled $Ingestion } | Should -Not -Throw
             @(Get-LoggedMessages 'WARN').Count | Should -Be 1 -Because 'the WARN line is written whatever the list is'
+        }
+        It 'words the first-submission 403 warning with its own sentence: the permission may be missing, and the drain''s sentence is not used (Task 6, plan revision 8a)' {
+            Install-ScriptedGraphMock @(@{ Status = 403; RetryAfter = 0 })
+            Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn | Out-Null
+            $script:warn.Count | Should -Be 1
+            $script:warn[0] | Should -BeExactly "Audit log - the powerapps search for slice 0 could not be submitted (HttpResponseException, status 403); $($script:startPermissionSentence), so no search was submitted and Power Apps, Power Automate and Copilot activity is not collected."
+            $script:warn[0] | Should -Not -Match 'is granted|ThreatIntelligence' -Because 'nothing was accepted yet, so the drain''s sentence would be false here'
+            @(Get-LoggedMessages 'WARN')[0] | Should -BeExactly $script:warn[0]
         }
         It 'adds its warning at the end of a list that already holds lines, and changes nothing else in it' {
             Install-ScriptedGraphMock @(@{ Status = 403; RetryAfter = 0 })
@@ -2355,11 +2551,12 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
     }
     AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
 
-    # ---- Task 2a, the poll permission (owner decision 2026-10-18): a 403 on a poll or a page names the permission -----------------
+    # ---- Task 2a, the poll permission (owner decision 2026-10-18; wording revised in Task 6, plan revision 8a) -----------------------
     # Learn's "Get auditLogQuery" page names ThreatIntelligence.Read.All for the poll while the other three pages name the
-    # AuditLogsQuery permissions. AuditLogsQuery.Read.All stays the sole added permission, so a poll or a page the service refuses with 403
-    # says so in the family's warning (the same fixed sentence Start's 403 warning carries, once per family) and fails safe: the slice
-    # ends, the family is not fully read, nothing becomes zero. Any other failure keeps the wording it had.
+    # AuditLogsQuery permissions. AuditLogsQuery.Read.All stays the sole added permission. A poll or a page is refused AFTER the search was
+    # accepted, so that permission is evidently granted: the family's warning says so with a sentence of its own (once per family),
+    # never with Start's "may be missing", and fails safe: the slice ends, the family is not fully read, nothing becomes zero. Any other
+    # failure keeps the wording it had.
     It 'names the permission when a poll answers 403: once per family, the same text in the log and in SkippedWarnings, and for no other failure of a poll: <Case>' -ForEach @(
         @{ Case = 'a 403 on both polls of a family'; Answers = @(@{ HttpStatus = 403 }, @{ HttpStatus = 403 }); Hint = $true }
         @{ Case = 'a 403 on one poll and a 404 on the other'; Answers = @(@{ HttpStatus = 404 }, @{ HttpStatus = 403 }); Hint = $true }
@@ -2374,8 +2571,9 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
         Complete-AuditLogQueries -Handle $h -WaitMinutes 2 -SkippedWarnings $script:warn | Out-Null
         $script:warn.Count | Should -Be 1 -Because 'one warning per family, however many of its slices were refused'
         $script:warn[0] | Should -Match '^Audit log - the flow searches were not read completely: 0 of 2 slice\(s\) fully read'
-        $mentions = [regex]::Matches($script:warn[0], 'AuditLogsQuery\.Read\.All application permission may be missing').Count
+        $mentions = [regex]::Matches($script:warn[0], [regex]::Escape($script:drainPermissionSentence)).Count
         $mentions | Should -Be $(if ($Hint) { 1 } else { 0 })
+        $script:warn[0] | Should -Not -Match 'may be missing' -Because 'the search was accepted before the poll was refused, so the permission is not missing'
         $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 1; $logged[0] | Should -BeExactly $script:warn[0]
     }
     It 'names the permission when a page answers 403: once per family, and for no other failure of a page: <Case>' -ForEach @(
@@ -2394,18 +2592,21 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
         Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
         $script:warn.Count | Should -Be 1
         $script:warn[0] | Should -Match '^Audit log - the flow searches were not read completely: 0 of 1 slice\(s\) fully read \(1 only partly read\);'
-        ([regex]::Matches($script:warn[0], 'AuditLogsQuery\.Read\.All application permission may be missing').Count) | Should -Be $(if ($Hint) { 1 } else { 0 })
+        ([regex]::Matches($script:warn[0], [regex]::Escape($script:drainPermissionSentence)).Count) | Should -Be $(if ($Hint) { 1 } else { 0 })
+        $script:warn[0] | Should -Not -Match 'may be missing' -Because 'the search was accepted before the page was refused, so the permission is not missing'
         $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 1; $logged[0] | Should -BeExactly $script:warn[0]
     }
-    It 'words the permission hint after the causes and before the lower-bound sentence, with the text Start''s 403 warning carries' {
+    It 'words the drain''s 403 sentence after the causes and before the lower-bound sentence, and keeps it apart from Start''s first-submission sentence' {
         $h = New-Handle @('flow') 2
         $script:fake.Queries['flow-0'] = @(@{ HttpStatus = 403 }); $script:fake.Queries['flow-1'] = @(@{ HttpStatus = 403 })
         Complete-AuditLogQueries -Handle $h -WaitMinutes 2 -SkippedWarnings $script:warn | Out-Null
-        $script:warn[0] | Should -BeExactly 'Audit log - the flow searches were not read completely: 0 of 2 slice(s) fully read (2 search(es) failed); the AuditLogsQuery.Read.All application permission may be missing; counts already read are kept as lower bounds and a missing count is not read as zero.'
+        $script:warn[0] | Should -BeExactly 'Audit log - the flow searches were not read completely: 0 of 2 slice(s) fully read (2 search(es) failed); refused with status 403 after the search was accepted, so AuditLogsQuery.Read.All is granted (Microsoft''s page for reading a search''s status names ThreatIntelligence.Read.All, which this audit does not request); counts already read are kept as lower bounds and a missing count is not read as zero.'
+        $script:warn[0] | Should -Not -Match 'may be missing' -Because 'Start''s sentence belongs to a refusal before any search was accepted'
         $global:LoaAuditTestCounter.logs.Clear(); $script:warn.Clear()
         Install-ScriptedGraphMock @(@{ Status = 403; RetryAfter = 0 })
         Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance | Out-Null
-        $script:warn[0] | Should -Match '; the AuditLogsQuery\.Read\.All application permission may be missing, so no search was submitted' -Because 'the drain''s sentence is the one Start''s 403 warning carries'
+        $script:warn[0] | Should -Match "; $([regex]::Escape($script:startPermissionSentence)), so no search was submitted" -Because 'Start''s first-submission 403 keeps its own sentence'
+        $script:warn[0] | Should -Not -Match 'is granted|ThreatIntelligence' -Because 'nothing was accepted yet, so the drain''s sentence would be false here'
     }
     It 'gives the hint to the family whose search was refused and to no other: a poll 403 on one family, a page 403 on another, a 500 on a third' {
         $h = New-Handle @('powerapps', 'flow', 'copilot') 2
@@ -2415,20 +2616,20 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
         $script:fake.Queries['copilot-0'] = @(@{ HttpStatus = 500 }); $script:fake.Queries['copilot-1'] = @(@{ HttpStatus = 500 })
         $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 2 -SkippedWarnings $script:warn
         $script:warn.Count | Should -Be 3
-        $script:warn[0] | Should -Match '^Audit log - the powerapps searches'; $script:warn[0] | Should -Match 'AuditLogsQuery\.Read\.All application permission may be missing'
-        $script:warn[1] | Should -Match '^Audit log - the flow searches'; $script:warn[1] | Should -Match 'AuditLogsQuery\.Read\.All application permission may be missing'
+        $script:warn[0] | Should -Match '^Audit log - the powerapps searches'; $script:warn[0] | Should -Match ([regex]::Escape($script:drainPermissionSentence))
+        $script:warn[1] | Should -Match '^Audit log - the flow searches'; $script:warn[1] | Should -Match ([regex]::Escape($script:drainPermissionSentence))
         $script:warn[2] | Should -Match '^Audit log - the copilot searches'; $script:warn[2] | Should -Not -Match 'AuditLogsQuery'
         foreach ($line in $script:warn) { ([regex]::Matches($line, 'AuditLogsQuery').Count) | Should -BeLessOrEqual 1 }
         $r.Families.powerapps.Complete | Should -BeFalse; $r.Families.flow.Complete | Should -BeFalse; $r.Families.copilot.Complete | Should -BeFalse
         $r.Families.flow.Loaded | Should -BeTrue -Because 'a 403 on a later page keeps what the earlier page held'
         $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1 -Because 'a refused page is a lower bound, never a zero'
     }
-    It 'writes the permission hint to the log even when no SkippedWarnings list is given, and nothing else of the refused request' {
+    It 'writes the drain''s 403 sentence to the log even when no SkippedWarnings list is given, and nothing else of the refused request' {
         $script:fake.Queries['flow-0'] = @(@{ HttpStatus = 403 })
         { Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) | Out-Null } | Should -Not -Throw
         $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 1
-        $logged[0] | Should -Match 'AuditLogsQuery\.Read\.All application permission may be missing'
-        $logged[0] | Should -Not -Match 'https?:|graph\.microsoft|auditLog/|flow-0|403 '
+        $logged[0] | Should -BeExactly "Audit log - the flow searches were not read completely: 0 of 1 slice(s) fully read (1 search(es) failed); $($script:drainPermissionSentence); counts already read are kept as lower bounds and a missing count is not read as zero."
+        $logged[0] | Should -Not -Match 'https?:|graph\.microsoft|auditLog/|flow-0|Forbidden' -Because 'the sentence names the status by design; nothing else of the refused request may reach the log'
     }
     It 'a poll that is throttled is not repeated before its not-before time; the slice is then read' {
         $script:fake.Queries['flow-0'] = @(1..6 | ForEach-Object { @{ HttpStatus = 503 } }) + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
@@ -3239,6 +3440,94 @@ Describe 'Complete-AuditLogQueries -- a submission that waits for a not-before t
     }
 }
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 6, Task 2a review residual: Submit-AuditLogPendingSlice is bounded by the queue it was given
+# ---------------------------------------------------------------------------------------------------------------------
+# The Task 2a reviewer's mutant R28 turned the in-flight limit's `return` into `continue`: a pass that settles nothing and does not end the
+# call, so the loop went round with no request, no clock read and no progress update, and the container hung until its timeout. A call
+# now makes at most as many passes as it has queued slices, plus one; a pass beyond that closes submission and says so. The first two
+# tests below call the loop with the in-flight limit or the not-before gate in the way: on that mutant they FAIL (submission closed, one
+# WARN) instead of hanging.
+
+Describe 'Submit-AuditLogPendingSlice -- a call is bounded by the queue it was given' {
+    BeforeAll {
+        # The drain state of a flow handle with $Running submitted searches and $Queued pending slices (newest first) and the in-flight limit
+        # $Limit, built by the module's own Initialize-AuditLogDrainState with the drain's guarded fake clock.
+        function script:New-PassState([int]$Running, [int]$Queued, [int]$Limit) {
+            $handle = New-Handle @('flow') ($Running + $Queued)
+            for ($index = $Running; $index -lt ($Running + $Queued); $index++) { $handle.Slices[$index].QueryId = ''; $handle.Slices[$index].Status = 'pending' }
+            $handle.Pending = @($handle.Slices | Where-Object { $_.Status -eq 'pending' })
+            $handle.MaxInFlight = $Limit
+            InModuleScope AuditLogCollection -Parameters @{ handle = $handle; deadline = $script:now.AddMinutes(15); tick = $global:LoaAuditDrainClock; sleepBlock = $global:LoaAuditTestAdvance } {
+                param($handle, $deadline, $tick, $sleepBlock)
+                Initialize-AuditLogDrainState -Handle $handle -Deadline $deadline -Clock $tick -Sleep $sleepBlock -PollSeconds 10
+            }
+        }
+        # One call of the submission loop on a state from New-PassState.
+        function script:Invoke-PendingPass($State) {
+            InModuleScope AuditLogCollection -Parameters @{ state = $State } { param($state) Submit-AuditLogPendingSlice -State $state }
+        }
+    }
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
+
+    It 'ends the call at the first pass when the in-flight limit is reached: the queue is untouched, submission stays open and nothing is written' {
+        $state = New-PassState 2 3 2
+        Invoke-PendingPass $state
+        $state.Queue.Count | Should -Be 3 -Because 'the limit leaves the queue for a later round'
+        $state.SubmitClosed | Should -BeFalse -Because 'a full house is no reason to stop submitting for good'
+        $script:fake.PostCalls | Should -Be 0
+        @(Get-LoggedMessages 'WARN').Count | Should -Be 0
+    }
+    It 'ends the call at the first pass when a not-before time is still ahead and searches are in flight: the queue is untouched and submission stays open' {
+        $state = New-PassState 1 3 40
+        $state.NotBefore = $script:now.AddSeconds(30)
+        Invoke-PendingPass $state
+        $state.Queue.Count | Should -Be 3; $state.SubmitClosed | Should -BeFalse
+        $script:fake.PostCalls | Should -Be 0
+        @(Get-LoggedMessages 'WARN').Count | Should -Be 0
+    }
+    It 'makes one pass per slice that fits and no more, and never trips its bound on a sound queue: <Case>' -ForEach @(
+        @{ Case = 'three slices, room for all'; Running = 0; Queued = 3; Limit = 40; Posts = 3; Left = 0; PostScript = @() }
+        @{ Case = 'six slices, room for four'; Running = 0; Queued = 6; Limit = 4; Posts = 4; Left = 2; PostScript = @() }
+        @{ Case = 'one slice, none left to submit'; Running = 0; Queued = 1; Limit = 40; Posts = 1; Left = 0; PostScript = @() }
+        @{ Case = 'three slices, the second refused for good'; Running = 0; Queued = 3; Limit = 40; Posts = 3; Left = 0; PostScript = @($null, @{ Status = 400; RetryAfter = 0 }, $null) }
+        @{ Case = 'twenty-six slices (the longest window), room for twenty'; Running = 0; Queued = 26; Limit = 20; Posts = 20; Left = 6; PostScript = @() }
+    ) {
+        $script:fake.PostScript = $PostScript
+        $state = New-PassState $Running $Queued $Limit
+        Invoke-PendingPass $state
+        $script:fake.PostCalls | Should -Be $Posts
+        $state.Queue.Count | Should -Be $Left
+        $state.SubmitClosed | Should -BeFalse
+        @(Get-LoggedMessages 'WARN').Count | Should -Be 0
+    }
+    It 'ends a call whose queue never gets shorter after at most the queued slices plus one passes: it closes submission and says so once' {
+        $state = New-PassState 0 3 40
+        $global:LoaAuditTestCounter.state = $state
+        InModuleScope AuditLogCollection {
+            Mock Submit-AuditLogSlice {
+                # Answers "accepted" and puts a slice back on the queue before the loop takes one off, so the queue never gets shorter: the
+                # state a loop that settles nothing would be in. Past 50 calls the mock throws, so a loop without a bound fails the test
+                # instead of hanging it.
+                $global:LoaAuditTestCounter.v++
+                if ($global:LoaAuditTestCounter.v -gt 50) { throw 'runaway: the submission loop made more than 50 passes' }
+                $global:LoaAuditTestCounter.state.Queue.Add(@{ Slice = @{ Family = 'flow'; Index = 99; QueryId = ''; Status = 'pending' }; Family = 'flow'; Ticks = [long]0; QueryId = ''; Phase = 'queued'; Outcome = ''; NextPollUtc = $null })
+                @{ Kind = 'accepted'; QueryId = 'q'; Status = 0; NotBeforeUtc = $null; Detail = '' }
+            }
+        }
+        { Invoke-PendingPass $state } | Should -Not -Throw
+        $global:LoaAuditTestCounter.v | Should -Be 4 -Because 'three queued slices allow three passes and one more'
+        $state.SubmitClosed | Should -BeTrue -Because 'a loop that cannot settle its queue stops submitting for good'
+        $state.Queue.Count | Should -Be 3
+        $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 1
+        $logged[0] | Should -BeExactly 'Audit log - submission stopped: the submission loop settled no queued search within the passes it could need, so the searches not yet submitted are left pending.'
+    }
+}
+
 Describe 'The drain test guards (Task 5 review items B and C)' {
     BeforeEach {
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
@@ -3330,6 +3619,179 @@ Describe 'Start-AuditLogQueries -- the throttle warning is true when the submit 
         $script:warn[0] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out (HttpResponseException, status 429); the searches not yet submitted are left for the drain.'
         $script:warn[1] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out; the searches not yet submitted are left for the drain.' -Because 'a spent budget has no detail of its own to add to the lead'
         foreach ($line in $script:warn) { $line | Should -Not -Match 'submission was throttled' }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 6: the Exchange preflight, Get-UnifiedAuditLogIngestionState (modules/ExoCollection.psm1)
+# ---------------------------------------------------------------------------------------------------------------------
+# The first three Its are the plan's, verbatim. Their Should -BeTrue and -BeFalse are truthiness checks (Pester 5.7.1 passes -BeFalse for
+# $null and for an empty string too, measured 2026-10-19), so the Its after them state the same facts strictly: a real [bool], a real $null.
+# The global stub exists because Mock needs a command to replace; the Mock accepts the -ErrorAction Stop the module calls it with.
+
+Describe 'Get-UnifiedAuditLogIngestionState' {
+    BeforeAll { Import-Module "$PSScriptRoot\..\modules\ExoCollection.psm1" -Force -DisableNameChecking; function global:Get-AdminAuditLogConfig { } }
+    AfterAll { Remove-Item Function:\Get-AdminAuditLogConfig -ErrorAction SilentlyContinue }
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now
+        $global:LoaAuditTestCounter.logs = [System.Collections.Generic.List[object]]::new()
+        Mock Write-Log { $global:LoaAuditTestCounter.logs.Add(@{ Level = $Level; Message = $Message }) } -ModuleName ExoCollection
+    }
+    It 'no Exchange session returns null and calls nothing' {
+        Mock Get-AdminAuditLogConfig { throw 'no' } -ModuleName ExoCollection
+        Get-UnifiedAuditLogIngestionState -ExoConnected $false | Should -BeNullOrEmpty
+        Should -Invoke Get-AdminAuditLogConfig -ModuleName ExoCollection -Times 0
+    }
+    It 'returns true for the text True and false for $false' {
+        Mock Get-AdminAuditLogConfig { [pscustomobject]@{ UnifiedAuditLogIngestionEnabled = 'True' } } -ModuleName ExoCollection
+        Get-UnifiedAuditLogIngestionState -ExoConnected $true | Should -BeTrue
+        Mock Get-AdminAuditLogConfig { [pscustomobject]@{ UnifiedAuditLogIngestionEnabled = $false } } -ModuleName ExoCollection
+        Get-UnifiedAuditLogIngestionState -ExoConnected $true | Should -BeFalse
+    }
+    It 'a thrown cmdlet returns null with one SkippedWarnings line' {
+        Mock Get-AdminAuditLogConfig { throw 'denied' } -ModuleName ExoCollection
+        $w = [System.Collections.Generic.List[string]]::new()
+        Get-UnifiedAuditLogIngestionState -ExoConnected $true -SkippedWarnings $w | Should -BeNullOrEmpty; $w.Count | Should -Be 1
+    }
+
+    It 'returns a real boolean for <Kind> <Value>: the text is compared, never cast' -ForEach @(
+        @{ Kind = 'the text'; Value = 'True'; Expected = $true }, @{ Kind = 'the text'; Value = 'true'; Expected = $true }, @{ Kind = 'the text'; Value = 'TRUE'; Expected = $true }, @{ Kind = 'the boolean'; Value = $true; Expected = $true }
+        @{ Kind = 'the text'; Value = 'False'; Expected = $false }, @{ Kind = 'the text'; Value = 'false'; Expected = $false }, @{ Kind = 'the text'; Value = 'FALSE'; Expected = $false }, @{ Kind = 'the boolean'; Value = $false; Expected = $false }
+    ) {
+        $global:LoaAuditTestCounter.value = $Value
+        Mock Get-AdminAuditLogConfig { [pscustomobject]@{ UnifiedAuditLogIngestionEnabled = $global:LoaAuditTestCounter.value } } -ModuleName ExoCollection
+        $state = Get-UnifiedAuditLogIngestionState -ExoConnected $true
+        $state | Should -BeOfType [bool]
+        $state | Should -Be $Expected -Because 'a [bool] cast reads the non-empty text False as true; the text has to be compared'
+        $global:LoaAuditTestCounter.logs.Count | Should -Be 0 -Because 'a state that was read writes no warning'
+        Should -Invoke Get-AdminAuditLogConfig -ModuleName ExoCollection -Times 1 -Exactly
+    }
+    It 'reads <Case> as unread (null), never as off: one WARN and one SkippedWarnings line, the same text' -ForEach @(
+        @{ Case = 'no object at all'; Mode = 'none'; Value = $null }
+        @{ Case = 'an object without the property'; Mode = 'noproperty'; Value = $null }
+        @{ Case = 'a null value'; Mode = 'value'; Value = $null }
+        @{ Case = 'a blank value'; Mode = 'value'; Value = '' }
+        @{ Case = 'a value that is neither True nor False'; Mode = 'value'; Value = 'maybe-ZZ' }
+        @{ Case = 'a number'; Mode = 'value'; Value = 1 }
+    ) {
+        $global:LoaAuditTestCounter.mode = $Mode; $global:LoaAuditTestCounter.value = $Value
+        Mock Get-AdminAuditLogConfig {
+            if ($global:LoaAuditTestCounter.mode -eq 'none') { return }
+            if ($global:LoaAuditTestCounter.mode -eq 'noproperty') { return [pscustomobject]@{ SomethingElse = 'ZZ' } }
+            [pscustomobject]@{ UnifiedAuditLogIngestionEnabled = $global:LoaAuditTestCounter.value }
+        } -ModuleName ExoCollection
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $state = Get-UnifiedAuditLogIngestionState -ExoConnected $true -SkippedWarnings $warnings
+        ($null -eq $state) | Should -BeTrue -Because 'an answer that says neither True nor False says nothing about auditing; reading it as off would stop the lane on a claim nobody measured'
+        $warnings.Count | Should -Be 1
+        $global:LoaAuditTestCounter.logs.Count | Should -Be 1
+        $global:LoaAuditTestCounter.logs[0].Level | Should -BeExactly 'WARN'
+        $global:LoaAuditTestCounter.logs[0].Message | Should -BeExactly $warnings[0]
+        $warnings[0] | Should -Not -Match 'ZZ'
+    }
+    It 'words its three warnings exactly, and names nothing of a failure but the exception type' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $state = Get-UnifiedAuditLogIngestionState -ExoConnected $false -SkippedWarnings $warnings
+        ($null -eq $state) | Should -BeTrue
+        $global:LoaAuditTestCounter.logs.Count | Should -Be 1
+        $global:LoaAuditTestCounter.logs[0].Level | Should -BeExactly 'WARN'
+        $global:LoaAuditTestCounter.logs[0].Message | Should -BeExactly 'Audit log - the unified audit log ingestion state was not read because Exchange Online is not connected; it is treated as unread.'
+        $warnings.Count | Should -Be 0 -Because 'a skipped Exchange session is the operator''s choice, not a collection failure; the run log carries the WARN'
+
+        $global:LoaAuditTestCounter.logs.Clear()
+        Mock Get-AdminAuditLogConfig { throw 'denied ZZ user@example.test https://zz.example/secret' } -ModuleName ExoCollection
+        $state = Get-UnifiedAuditLogIngestionState -ExoConnected $true -SkippedWarnings $warnings
+        ($null -eq $state) | Should -BeTrue
+        $failed = 'Audit log - the unified audit log ingestion state could not be read (RuntimeException); it is treated as unread.'
+        $warnings.Count | Should -Be 1; $warnings[0] | Should -BeExactly $failed
+        $global:LoaAuditTestCounter.logs.Count | Should -Be 1; $global:LoaAuditTestCounter.logs[0].Message | Should -BeExactly $failed; $global:LoaAuditTestCounter.logs[0].Level | Should -BeExactly 'WARN'
+
+        $global:LoaAuditTestCounter.logs.Clear(); $warnings.Clear()
+        Mock Get-AdminAuditLogConfig { [pscustomobject]@{ UnifiedAuditLogIngestionEnabled = 'maybe' } } -ModuleName ExoCollection
+        $state = Get-UnifiedAuditLogIngestionState -ExoConnected $true -SkippedWarnings $warnings
+        ($null -eq $state) | Should -BeTrue
+        $unusable = 'Audit log - the unified audit log ingestion state could not be read (the answer carried no True or False value); it is treated as unread.'
+        $warnings.Count | Should -Be 1; $warnings[0] | Should -BeExactly $unusable
+        $global:LoaAuditTestCounter.logs.Count | Should -Be 1; $global:LoaAuditTestCounter.logs[0].Message | Should -BeExactly $unusable
+    }
+    It 'does not throw and still writes its WARN when no SkippedWarnings list is given: <Case>' -ForEach @(
+        @{ Case = 'the list is omitted'; Arguments = @{} }, @{ Case = 'the list is null'; Arguments = @{ SkippedWarnings = $null } }
+    ) {
+        Mock Get-AdminAuditLogConfig { throw 'denied' } -ModuleName ExoCollection
+        $threw = $false; $state = 'unset'
+        try { $state = Get-UnifiedAuditLogIngestionState -ExoConnected $true @Arguments } catch { $threw = $true }
+        $threw | Should -BeFalse -Because 'an absent list is the optional-parameter contract, never an error'
+        ($null -eq $state) | Should -BeTrue
+        $global:LoaAuditTestCounter.logs.Count | Should -Be 1
+    }
+    It 'asks the cmdlet for a terminating error and handles the failure itself: a non-terminating error never reaches the error stream' {
+        # A Pester mock cannot show this: the common parameter -ErrorAction Stop sets the preference inside the mocked function, but the
+        # mock's body runs in a scope that does not see it (measured 2026-10-19), and an ambient Stop (this repo's suite worker sets one)
+        # makes every error terminating anyway. So this test swaps in a REAL advanced function for the global stub and sets the global
+        # preference to Continue for the call; both are put back in the finally block. A module that dropped its own -ErrorAction Stop
+        # would let the stub's Write-Error through to the error stream.
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $savedPreference = $global:ErrorActionPreference
+        try {
+            $global:ErrorActionPreference = 'Continue'
+            function global:Get-AdminAuditLogConfig { [CmdletBinding()] param() Write-Error 'not terminating ZZ' }
+            $emitted = @(Get-UnifiedAuditLogIngestionState -ExoConnected $true -SkippedWarnings $warnings 2>&1)
+        }
+        finally {
+            $global:ErrorActionPreference = $savedPreference
+            function global:Get-AdminAuditLogConfig { }
+        }
+        @($emitted | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count | Should -Be 0 -Because 'the module calls the cmdlet with -ErrorAction Stop and handles the failure itself'
+        $warnings.Count | Should -Be 1; $warnings[0] | Should -Not -Match 'ZZ'
+        $global:LoaAuditTestCounter.logs.Count | Should -Be 1
+    }
+    It 'treats an omitted -ExoConnected as no Exchange session: null, and the cmdlet is not called' {
+        Mock Get-AdminAuditLogConfig { throw 'must not be called' } -ModuleName ExoCollection
+        $state = Get-UnifiedAuditLogIngestionState
+        ($null -eq $state) | Should -BeTrue
+        Should -Invoke Get-AdminAuditLogConfig -ModuleName ExoCollection -Times 0
+    }
+}
+
+Describe 'ExoCollection.psm1 -- the export statement' {
+    BeforeAll {
+        $script:exoModulePath = (Resolve-Path "$PSScriptRoot\..\modules\ExoCollection.psm1").Path
+        Import-Module $script:exoModulePath -Force -DisableNameChecking
+        $tokens = $null
+        $parseErrors = $null
+        $script:exoAst = [System.Management.Automation.Language.Parser]::ParseFile($script:exoModulePath, [ref]$tokens, [ref]$parseErrors)
+        $script:exoParseErrors = @($parseErrors)
+    }
+    It 'writes its function list to Export-ModuleMember positionally, with no named parameter, and exports exactly Get-ExoData and Get-UnifiedAuditLogIngestionState' {
+        # PSScriptAnalyzer 1.25.0 resolves a named Export-ModuleMember parameter (CommandInfo.ResolveParameter) from two rules that run in
+        # parallel, and one of them can throw a NullReferenceException: a named -Function there made ExoCollection.psm1 fail 4 of 20 cold
+        # single-file analyses (measured 2026-10-18). The positional form exports the same functions.
+        $script:exoParseErrors.Count | Should -Be 0
+        $exportCalls = @($script:exoAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Export-ModuleMember' }, $true))
+        $exportCalls.Count | Should -Be 1 -Because 'one export statement ends the module'
+        $namedParameters = @($exportCalls[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] })
+        $namedParameters.Count | Should -Be 0 -Because "Export-ModuleMember carries a named parameter (-$($namedParameters.ParameterName -join ', -')); write the function list positionally"
+        $listed = @($exportCalls[0].CommandElements | Select-Object -Skip 1 | ForEach-Object { if ($_ -is [System.Management.Automation.Language.ArrayLiteralAst]) { $_.Elements } else { $_ } } | ForEach-Object { $_.Value })
+        $expected = @('Get-ExoData', 'Get-UnifiedAuditLogIngestionState')
+        @($listed | Sort-Object) | Should -Be $expected -Because 'the statement lists the two functions of the module and no other'
+        $module = Get-Module ExoCollection
+        @($module.ExportedFunctions.Keys | Sort-Object) | Should -Be $expected -Because 'the imported module exports exactly those functions'
+        @(Get-Command -Module ExoCollection | ForEach-Object Name | Sort-Object) | Should -Be $expected
+        $module.ExportedCmdlets.Count | Should -Be 0; $module.ExportedAliases.Count | Should -Be 0; $module.ExportedVariables.Count | Should -Be 0
+    }
+    It 'carries the three-line positional-export comment of the audit module, word for word' {
+        $commentAbove = {
+            param([string]$Path)
+            $lines = @(Get-Content -LiteralPath $Path)
+            for ($index = 0; $index -lt $lines.Count; $index++) {
+                if ($lines[$index] -match '^Export-ModuleMember') { return (($lines[($index - 3)..($index - 1)]) -join "`n") }
+            }
+            return $null
+        }
+        $fromExo = & $commentAbove $script:exoModulePath
+        $fromAudit = & $commentAbove $script:auditLogModulePath
+        $fromAudit | Should -Match '^# The function list is positional on purpose\.' -Because 'the reference comment is where this test expects it'
+        $fromExo | Should -BeExactly $fromAudit
     }
 }
 
