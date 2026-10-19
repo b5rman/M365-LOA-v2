@@ -378,6 +378,20 @@ BeforeAll {
         }
         , @($typeNames | Sort-Object)
     }
+    # ---- Task 11 fixture: the probe summary's text, used by BOTH Get-AuditLogProbeSummary Describes -----------------------------------
+    # It lives here and not in the first Describe's BeforeAll: the second Describe ('... against what a real drain returns') calls it too, and a
+    # helper that only the earlier Describe defines lets the later one pass in file order and fail when it runs alone (the mutation runner's
+    # targeted stage, a name filter). Whatever several Describes share belongs in this one BeforeAll (see the header of this file).
+    # The summary for the given inputs, joined with line feeds. Every input has a default, so a test names only what it varies; a $null
+    # that a test passes on purpose is kept (the defaults apply to an input that was not passed at all).
+    function script:Get-ProbeText {
+        param($Ingestion = $true, $Handle = $null, $Result = $null, $Observations = $null, $Elapsed = ([timespan]::FromSeconds(42)), $Warnings = @())
+        if (-not $PSBoundParameters.ContainsKey('Handle')) { $Handle = New-Handle @('powerapps', 'flow', 'copilot') 1 }
+        if (-not $PSBoundParameters.ContainsKey('Result')) { $Result = Get-AuditLogDefaultResult -SkipReason '' }
+        if (-not $PSBoundParameters.ContainsKey('Observations')) { $Observations = [System.Collections.Generic.List[object]]::new() }
+        $lines = Get-AuditLogProbeSummary -IngestionEnabled $Ingestion -Handle $Handle -Result $Result -Observations $Observations -Elapsed $Elapsed -Warnings $Warnings
+        ($lines -join "`n")
+    }
 }
 
 Describe 'Get-AuditLogWindow' {
@@ -4409,16 +4423,7 @@ Describe 'Set-AuditLogContextFields -- what it must not do' {
 
 Describe 'Get-AuditLogProbeSummary' {
     BeforeAll {
-        # The summary for the given inputs, joined with line feeds. Every input has a default, so a test names only what it varies; a $null
-        # that a test passes on purpose is kept (the defaults apply to an input that was not passed at all).
-        function script:Get-ProbeText {
-            param($Ingestion = $true, $Handle = $null, $Result = $null, $Observations = $null, $Elapsed = ([timespan]::FromSeconds(42)), $Warnings = @())
-            if (-not $PSBoundParameters.ContainsKey('Handle')) { $Handle = New-Handle @('powerapps', 'flow', 'copilot') 1 }
-            if (-not $PSBoundParameters.ContainsKey('Result')) { $Result = Get-AuditLogDefaultResult -SkipReason '' }
-            if (-not $PSBoundParameters.ContainsKey('Observations')) { $Observations = [System.Collections.Generic.List[object]]::new() }
-            $lines = Get-AuditLogProbeSummary -IngestionEnabled $Ingestion -Handle $Handle -Result $Result -Observations $Observations -Elapsed $Elapsed -Warnings $Warnings
-            ($lines -join "`n")
-        }
+        # Get-ProbeText (the summary's text for the given inputs) is defined in the file's top-level BeforeAll, because the next Describe uses it too.
         # A list of observation tuples, the type the drain's observer fills.
         function script:New-Observations {
             param([object[]]$Tuples)

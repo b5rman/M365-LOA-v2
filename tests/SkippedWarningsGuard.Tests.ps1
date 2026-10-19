@@ -33,6 +33,7 @@ BeforeAll {
         'PstnCollection.psm1'
         'ComplianceCollection.psm1'   # DR-024 (PR-2 Task 19): gained -SkippedWarnings
         'PbiActivityCollection.psm1'  # Task 2: the Power BI collector soft-fails through the same accumulator
+        'AuditLogCollection.psm1'     # audit-log collector plumbing: every submit/drain warning goes through ONE guarded helper
     )
     $script:presentCollectionModules = $script:knownCollectionModules |
         Where-Object { Test-Path (Join-Path $script:modulesDir $_) }
@@ -135,10 +136,12 @@ Describe 'Source invariant: collection modules use the $null-ne guard, never bar
         }
         # As of this fix: EntraCollection(4) + ExoCollection(6) + GraphCollection(3, incl. the
         # 1 compound) + SkuInventory(9) + PstnCollection(2, pre-existing reference fix) = 24.
+        # Audit-log collector plumbing PR: +2 = AuditLogCollection(1, the one helper every submit and
+        # drain warning goes through) + ExoCollection(+1, the audit-ingestion preflight) = 26.
         # -BeGreaterOrEqual (not -Be) so future PRs can add MORE guarded failure sites without
         # breaking this test -- but a guard silently deleted or reverted to bare truthiness
         # drops the count, which this floor catches.
-        $totalNullNeGuards | Should -BeGreaterOrEqual 24 -Because 'a guard must not be silently deleted or reverted to bare truthiness'
+        $totalNullNeGuards | Should -BeGreaterOrEqual 26 -Because 'a guard must not be silently deleted or reverted to bare truthiness'
     }
 
     It 'PbiActivityCollection.psm1 carries exactly 6 RUNTIME $null-ne guards (the shared total cannot see a per-module regression)' {
