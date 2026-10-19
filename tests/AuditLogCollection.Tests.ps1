@@ -3795,6 +3795,478 @@ Describe 'ExoCollection.psm1 -- the export statement' {
     }
 }
 
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Task 7: the fourteen UserContext fields and Helpers' Set-AuditLogContextFields (the per-metric stamping table, spec section 5)
+#
+# Two Pester facts shape the assertions below (measured on Pester 5.7.1, 2026-10-19): Should -Be compares "Expected -eq Actual", so
+# 0 | Should -Be '' FAILS but '' | Should -Be 0 PASSES (0 -eq '' is true in PowerShell). A blank field therefore cannot hide behind
+# -Be 0 unless the type is pinned as well, which Assert-StampedZero and Assert-StampedBlank do. And Should -BeFalse accepts any falsy
+# value, $null included, so a boolean answer is pinned with -BeOfType as well.
+# ---------------------------------------------------------------------------------------------------------------------------------
+Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
+    BeforeAll {
+        function script:New-StampTenant([object]$Profile, [hashtable]$Fam, [bool]$Cov = $true) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $Cov; AuditLogWindowDays = 90; AuditLogProfile = $Profile; AuditLogFamilies = $Fam } }
+        function script:New-Fam([bool]$Complete, [bool]$Observed, [int]$DaysRead = 90) { @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = $DaysRead; RecordCount = [int]$Observed } }
+        function script:New-Entry { @{ AppLaunches=0; AppsDistinct=0; AppLastLaunchUtc=''; FlowAuthoringEvents=0; CopilotInteractions=0; CopilotPrompts=''; CopilotDaysActive=0; CopilotLastInteractionUtc=''; CopilotHosts=''; CopilotGroundedInteractions=0; CopilotPluginsEnabled=0; AgentInteractions=0; AgentAuthoringEvents=0; CopilotOtherInteractions=0 } }
+        # --- fixtures of the strengthening tests -----------------------------------------------------------------------------------
+        # The fourteen fields of the plan, and the three that hold text (a UTC date or a host list); the other eleven hold a count.
+        $script:auditFieldNames = @('PpAppLaunches', 'PpAppsDistinct', 'PpAppLastLaunchUtc', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
+        $script:auditTextFields = @('PpAppLastLaunchUtc', 'CopilotLastInteractionUtc', 'CopilotHosts')
+        # Every count and text of an entry at a distinct positive value, so a field read from the wrong key shows.
+        function script:New-FullEntry { @{ AppLaunches = 4; AppsDistinct = 2; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; FlowAuthoringEvents = 3; CopilotInteractions = 12; CopilotPrompts = 5; CopilotPromptsVerified = $false; CopilotDaysActive = 6; CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; CopilotHosts = 'Chat 4; Teams 8'; CopilotGroundedInteractions = 7; CopilotPluginsEnabled = 2; AgentInteractions = 9; AgentAuthoringEvents = 1; CopilotOtherInteractions = 11 } }
+        # The three family states the tests mix: read to the end and observed (absence measurable), observed but cut short, never observed.
+        function script:Get-FamilyState([string]$Name) { switch ($Name) { 'measurable' { New-Fam $true $true } 'partial' { New-Fam $false $true 14 } 'dead' { New-Fam $false $false 0 } default { throw "unknown family state $Name" } } }
+        function script:Get-StampedValues($Ctx) { $values = [ordered]@{}; foreach ($name in $script:auditFieldNames) { $values[$name] = $Ctx.$name }; $values }
+        function script:Assert-StampedBlank($Value, [string]$What) {
+            $Value | Should -BeOfType ([string]) -Because "$What is unread and must be the empty text, not a number"
+            ([string]$Value).Length | Should -Be 0 -Because "$What is unread"
+        }
+        function script:Assert-StampedZero($Value, [string]$What) {
+            $Value | Should -BeOfType ([int]) -Because "$What is a measured zero and must be the number 0, not blank text"
+            $Value | Should -Be 0 -Because "$What is a measured zero"
+        }
+    }
+    It 'leaves every field blank when the collection is not loaded' {
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant @{ AuditLogLoaded = $false }
+        $ctx.PpAppLaunches | Should -Be ''; $ctx.CopilotInteractions | Should -Be ''
+    }
+    It 'stamps measured zeros only for families whose absence is measurable, blanks for the others' {
+        $t = New-StampTenant @{} @{ powerapps = (New-Fam $true $true); flow = (New-Fam $false $true); copilot = (New-Fam $true $false) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        $ctx.PpAppLaunches | Should -Be 0; $ctx.PpFlowAuthoringEvents | Should -Be ''; $ctx.CopilotInteractions | Should -Be ''; $ctx.PpAgentInteractions | Should -Be ''
+    }
+    It 'a launch beside an unread Copilot family leaves the Copilot fields blank; a zero-valued field in an entry is not copied as measured' {
+        $e = New-Entry; $e.AppLaunches = 4; $e.AppsDistinct = 2; $e.AppLastLaunchUtc = '2026-10-10T00:00:00Z'
+        $t = New-StampTenant @{ 'u@x' = $e } @{ powerapps = (New-Fam $false $true); flow = (New-Fam $false $true); copilot = (New-Fam $false $true) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        $ctx.PpAppLaunches | Should -Be 4; $ctx.PpAppsDistinct | Should -Be 2; $ctx.PpAppLastLaunchUtc | Should -Be '2026-10-10T00:00:00Z'
+        $ctx.PpFlowAuthoringEvents | Should -Be ''; $ctx.CopilotInteractions | Should -Be ''; $ctx.CopilotPrompts | Should -Be ''
+    }
+    It 'a partial-read positive is stamped: family Loaded with DaysRead 0 and no completeness still carries the prompt' {
+        $e = New-Entry; $e.CopilotInteractions = 1; $e.CopilotPrompts = 1; $e.CopilotDaysActive = 1
+        $t = New-StampTenant @{ 'u@x' = $e } @{ powerapps = (New-Fam $false $false 0); flow = (New-Fam $false $false 0); copilot = (New-Fam $false $true 0) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        $ctx.CopilotPrompts | Should -Be 1; $ctx.CopilotInteractions | Should -Be 1; $ctx.PpAppLaunches | Should -Be ''
+    }
+    It 'copies positives even without the coverage switch and without a Copilot licence (positives never depend on either)' {
+        $e = New-Entry; $e.CopilotInteractions = 7; $e.CopilotPrompts = 9; $e.CopilotHosts = 'Teams 7'
+        $t = New-StampTenant @{ 'u@x' = $e } @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) } $false
+        $ctx = [UserContext]::new(); $ctx.SkuList = @('SPE_E3'); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        $ctx.CopilotInteractions | Should -Be 7; $ctx.CopilotPrompts | Should -Be 9; $ctx.CopilotHosts | Should -Be 'Teams 7'; $ctx.PpAppLaunches | Should -Be ''
+    }
+    It 'prompts stay blank when the entry carries no prompt figure even with interactions and a measurable family' {
+        $e = New-Entry; $e.CopilotInteractions = 3; $e.CopilotPrompts = ''
+        $t = New-StampTenant @{ 'u@x' = $e } @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        $ctx.CopilotInteractions | Should -Be 3; $ctx.CopilotPrompts | Should -Be ''
+    }
+    It 'a metadata-backed zero prompt figure is stamped 0 only through the absence predicate: measurable family -> 0; partial read, no coverage switch or unverified metadata -> blank' {
+        $e = New-Entry; $e.CopilotInteractions = 3; $e.CopilotPrompts = 0; $e.CopilotPromptsVerified = $true
+        $measurable = @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } $measurable)
+        $ctx.CopilotPrompts | Should -Be 0; $ctx.CopilotInteractions | Should -Be 3
+        $partial = @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $false $true 0) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } $partial)
+        $ctx.CopilotPrompts | Should -Be '' -Because 'a response-only page one followed by a failed page two is not a measured zero'; $ctx.CopilotInteractions | Should -Be 3
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } $measurable $false)
+        $ctx.CopilotPrompts | Should -Be '' -Because 'no coverage switch, no measured zero'; $ctx.CopilotInteractions | Should -Be 3
+        $e2 = New-Entry; $e2.CopilotInteractions = 3; $e2.CopilotPrompts = 0; $e2.CopilotPromptsVerified = $false
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e2 } $measurable)
+        $ctx.CopilotPrompts | Should -Be '' -Because 'a zero that is not metadata-verified on every record is no figure'
+    }
+    It 'stamping finds an entry whose UPN differs in case' {
+        $e = New-Entry; $e.FlowAuthoringEvents = 2
+        $p = [System.Collections.Generic.Dictionary[string,hashtable]]::new([StringComparer]::OrdinalIgnoreCase); $p['U@X'] = $e
+        $t = New-StampTenant $p @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        $ctx.PpFlowAuthoringEvents | Should -Be 2
+    }
+
+    # ---- strengthening: what the plan's assertions above cannot see --------------------------------------------------------------
+    It 'a measured zero is a real [int] 0 and an unread value a real empty [string]' {
+        $t = New-StampTenant @{} @{ powerapps = (New-Fam $true $true); flow = (New-Fam $false $true); copilot = (New-Fam $true $false) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        Assert-StampedZero $ctx.PpAppLaunches 'PpAppLaunches (powerapps measurable)'
+        Assert-StampedZero $ctx.PpAppsDistinct 'PpAppsDistinct (powerapps measurable)'
+        Assert-StampedBlank $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (flow cut short)'
+        Assert-StampedBlank $ctx.CopilotInteractions 'CopilotInteractions (copilot never observed)'
+        Assert-StampedBlank $ctx.PpAgentInteractions 'PpAgentInteractions (copilot never observed)'
+    }
+    It 'with every family measurable and no entry, the ten counts are measured zeros and the prompt figure, the dates and the host list stay blank' {
+        $t = New-StampTenant @{} @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'nobody@x' -Tenant $t
+        foreach ($name in $script:auditFieldNames) {
+            if ($name -in $script:auditTextFields -or $name -eq 'CopilotPrompts') { Assert-StampedBlank $ctx.$name $name } else { Assert-StampedZero $ctx.$name $name }
+        }
+    }
+    It 'with no family measurable, a user without an entry has all fourteen fields blank' {
+        $t = New-StampTenant @{} @{ powerapps = (New-Fam $false $true); flow = (New-Fam $true $false); copilot = (New-Fam $false $false 0) }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'nobody@x' -Tenant $t
+        foreach ($name in $script:auditFieldNames) { Assert-StampedBlank $ctx.$name $name }
+    }
+    It 'with the coverage switch off, no family is measurable whatever it read, so nothing is a zero' {
+        $t = New-StampTenant @{} @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) } $false
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'nobody@x' -Tenant $t
+        foreach ($name in $script:auditFieldNames) { Assert-StampedBlank $ctx.$name $name }
+    }
+    It 'copies every positive of a full entry, with the type it has, under every state of the collection: <State>' -ForEach @(
+        @{ State = 'every family read to its end, switch on'; Fams = 'measurable'; Cov = $true }
+        @{ State = 'every family cut short, switch off'; Fams = 'partial'; Cov = $false }
+        @{ State = 'no family observed, switch off'; Fams = 'dead'; Cov = $false }
+    ) {
+        $family = Get-FamilyState $Fams
+        $t = New-StampTenant @{ 'u@x' = (New-FullEntry) } @{ powerapps = $family; flow = $family; copilot = $family } $Cov
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        $expected = [ordered]@{ PpAppLaunches = 4; PpAppsDistinct = 2; PpAppLastLaunchUtc = '2026-10-10T08:30:15Z'; PpFlowAuthoringEvents = 3; PpAgentInteractions = 9; PpAgentAuthoringEvents = 1; CopilotInteractions = 12; CopilotPrompts = 5; CopilotDaysActive = 6; CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; CopilotHosts = 'Chat 4; Teams 8'; CopilotGroundedInteractions = 7; CopilotPluginsEnabled = 2; CopilotOtherInteractions = 11 }
+        foreach ($name in $expected.Keys) {
+            $ctx.$name | Should -BeOfType $expected[$name].GetType() -Because "$name keeps the type of its value"
+            $ctx.$name | Should -BeExactly $expected[$name] -Because "$name is an observed positive and is copied"
+        }
+    }
+    It 'reads each metric against the predicate of its OWN family: only <Only> measurable' -ForEach @(
+        @{ Only = 'powerapps'; Zeros = @('PpAppLaunches', 'PpAppsDistinct') }
+        @{ Only = 'flow'; Zeros = @('PpFlowAuthoringEvents') }
+        @{ Only = 'copilot'; Zeros = @('PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions') }
+    ) {
+        $families = @{ powerapps = (New-Fam $false $false 0); flow = (New-Fam $false $false 0); copilot = (New-Fam $false $false 0) }
+        $families[$Only] = New-Fam $true $true
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'nobody@x' -Tenant (New-StampTenant @{} $families)
+        foreach ($name in $script:auditFieldNames) {
+            if ($name -in $Zeros) { Assert-StampedZero $ctx.$name $name } else { Assert-StampedBlank $ctx.$name $name }
+        }
+    }
+    It 'reads a zero-valued, negative, empty, missing or unreadable count as no observed activity, and a numeric text as its number' -ForEach @(
+        @{ Raw = 0; Measurable = 'measurable'; Expect = 0 }, @{ Raw = 0; Measurable = 'partial'; Expect = '' }
+        @{ Raw = -3; Measurable = 'measurable'; Expect = 0 }, @{ Raw = -3; Measurable = 'partial'; Expect = '' }
+        @{ Raw = ''; Measurable = 'measurable'; Expect = 0 }, @{ Raw = ''; Measurable = 'partial'; Expect = '' }
+        @{ Raw = $null; Measurable = 'measurable'; Expect = 0 }, @{ Raw = $null; Measurable = 'partial'; Expect = '' }
+        @{ Raw = 'abc'; Measurable = 'measurable'; Expect = 0 }, @{ Raw = 'abc'; Measurable = 'partial'; Expect = '' }
+        @{ Raw = '7'; Measurable = 'measurable'; Expect = 7 }, @{ Raw = '7'; Measurable = 'partial'; Expect = 7 }
+    ) {
+        $family = Get-FamilyState $Measurable
+        $e = New-Entry; $e.AppLaunches = $Raw; $e.FlowAuthoringEvents = $Raw
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        if ($Expect -is [string]) { Assert-StampedBlank $ctx.PpAppLaunches 'PpAppLaunches'; Assert-StampedBlank $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents' }
+        elseif ($Expect -eq 0) { Assert-StampedZero $ctx.PpAppLaunches 'PpAppLaunches'; Assert-StampedZero $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents' }
+        else { $ctx.PpAppLaunches | Should -BeOfType ([int]); $ctx.PpAppLaunches | Should -Be $Expect; $ctx.PpFlowAuthoringEvents | Should -Be $Expect }
+    }
+    It 'copies a date and the host list only beside a positive count, never beside a zero or an unread one' -ForEach @(@{ Measurable = 'measurable' }, @{ Measurable = 'partial' }) {
+        $family = Get-FamilyState $Measurable
+        $e = New-Entry; $e.AppLastLaunchUtc = '2026-10-10T08:30:15Z'; $e.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; $e.CopilotHosts = 'Teams 3'
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedBlank $ctx.PpAppLastLaunchUtc 'PpAppLastLaunchUtc beside AppLaunches 0'
+        Assert-StampedBlank $ctx.CopilotLastInteractionUtc 'CopilotLastInteractionUtc beside CopilotInteractions 0'
+        Assert-StampedBlank $ctx.CopilotHosts 'CopilotHosts beside CopilotInteractions 0'
+        $e2 = New-Entry; $e2.AppLaunches = 1; $e2.AppsDistinct = 1; $e2.AppLastLaunchUtc = '2026-10-10T08:30:15Z'; $e2.CopilotInteractions = 2; $e2.CopilotDaysActive = 1; $e2.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; $e2.CopilotHosts = 'Teams 2'
+        $ctx2 = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx2 -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e2 } @{ powerapps = $family; flow = $family; copilot = $family })
+        $ctx2.PpAppLastLaunchUtc | Should -BeExactly '2026-10-10T08:30:15Z'
+        $ctx2.CopilotLastInteractionUtc | Should -BeExactly '2026-10-17T09:15:00Z'
+        $ctx2.CopilotHosts | Should -BeExactly 'Teams 2'
+    }
+    It 'rewrites a date it re-read as UTC ISO text: <Name>' -ForEach @(
+        @{ Name = 'already ISO UTC'; Raw = '2026-10-10T08:30:15Z'; Expect = '2026-10-10T08:30:15Z' }
+        @{ Name = 'an offset is converted to UTC'; Raw = '2026-10-10T02:00:00+02:00'; Expect = '2026-10-10T00:00:00Z' }
+        @{ Name = 'a date alone is read as UTC midnight'; Raw = '2026-10-10'; Expect = '2026-10-10T00:00:00Z' }
+        @{ Name = 'a DateTime of Kind Utc'; Raw = [datetime]::new(2026, 10, 10, 8, 30, 15, [System.DateTimeKind]::Utc); Expect = '2026-10-10T08:30:15Z' }
+        @{ Name = 'a DateTime of Kind Unspecified is taken as UTC'; Raw = [datetime]::new(2026, 10, 10, 8, 30, 15, [System.DateTimeKind]::Unspecified); Expect = '2026-10-10T08:30:15Z' }
+        @{ Name = 'text that is not a date is dropped'; Raw = 'not a date'; Expect = '' }
+        @{ Name = 'an empty value stays empty'; Raw = ''; Expect = '' }
+        @{ Name = 'a number is not a date'; Raw = 42; Expect = '' }
+    ) {
+        $e = New-Entry; $e.AppLaunches = 1; $e.AppsDistinct = 1; $e.AppLastLaunchUtc = $Raw; $e.CopilotInteractions = 1; $e.CopilotDaysActive = 1; $e.CopilotLastInteractionUtc = $Raw
+        $family = New-Fam $true $true
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        $ctx.PpAppLastLaunchUtc | Should -BeOfType ([string])
+        $ctx.PpAppLastLaunchUtc | Should -BeExactly $Expect
+        $ctx.CopilotLastInteractionUtc | Should -BeExactly $Expect
+    }
+    It 'reads and writes dates and counts the same under another culture' {
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            foreach ($cultureName in 'fa-IR', 'nl-NL', 'ar-SA') {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($cultureName)
+                # The second date is not ISO text: InvariantCulture reads 10/11/2026 month first (11 October), whereas nl-NL reads it day first.
+                $e = New-FullEntry; $e.AppLastLaunchUtc = '2026-10-10T02:00:00+02:00'; $e.AppLaunches = '1234'; $e.CopilotLastInteractionUtc = '10/11/2026'
+                $family = New-Fam $true $true
+                $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+                $ctx.PpAppLastLaunchUtc | Should -BeExactly '2026-10-10T00:00:00Z' -Because $cultureName
+                $ctx.CopilotLastInteractionUtc | Should -BeExactly '2026-10-11T00:00:00Z' -Because "$cultureName, a date that is not ISO text is read with InvariantCulture"
+                $ctx.PpAppLaunches | Should -BeExactly 1234 -Because $cultureName
+            }
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+    }
+    It 'reads a day count or a distinct-app count of 0 beside a positive base count as unread, because it is a count the records could not name, not a measured zero' {
+        $family = New-Fam $true $true
+        $e = New-Entry; $e.CopilotInteractions = 3; $e.CopilotDaysActive = 0; $e.AppLaunches = 2; $e.AppsDistinct = 0
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedBlank $ctx.CopilotDaysActive 'CopilotDaysActive 0 beside 3 interactions'
+        Assert-StampedBlank $ctx.PpAppsDistinct 'PpAppsDistinct 0 beside 2 launches'
+        $ctx.CopilotInteractions | Should -Be 3; $ctx.PpAppLaunches | Should -Be 2
+        $e = New-Entry; $e.CopilotInteractions = 3; $e.CopilotDaysActive = 2; $e.AppLaunches = 2; $e.AppsDistinct = 1
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 2
+        $ctx.PpAppsDistinct | Should -BeOfType ([int]); $ctx.PpAppsDistinct | Should -Be 1
+        $e = New-Entry
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedZero $ctx.CopilotDaysActive 'CopilotDaysActive 0 beside 0 interactions'
+        Assert-StampedZero $ctx.PpAppsDistinct 'PpAppsDistinct 0 beside 0 launches'
+    }
+    It 'the prompt figure: <Name>' -ForEach @(
+        @{ Name = 'blank stays blank, measurable'; Prompts = ''; Verified = 'absent'; Measurable = 'measurable'; Expect = '' }
+        @{ Name = 'a positive is kept with no Verified key'; Prompts = 4; Verified = 'absent'; Measurable = 'partial'; Expect = 4 }
+        @{ Name = 'a positive is kept when Verified is false'; Prompts = 4; Verified = $false; Measurable = 'dead'; Expect = 4 }
+        @{ Name = 'a positive is kept when Verified is true'; Prompts = 4; Verified = $true; Measurable = 'measurable'; Expect = 4 }
+        @{ Name = 'a numeric text is read as its number'; Prompts = '4'; Verified = $false; Measurable = 'partial'; Expect = 4 }
+        @{ Name = 'a verified zero in a measurable family is 0'; Prompts = 0; Verified = $true; Measurable = 'measurable'; Expect = 0 }
+        @{ Name = 'a verified zero in a family cut short is blank'; Prompts = 0; Verified = $true; Measurable = 'partial'; Expect = '' }
+        @{ Name = 'a verified zero in a family never observed is blank'; Prompts = 0; Verified = $true; Measurable = 'dead'; Expect = '' }
+        @{ Name = 'an unverified zero is blank'; Prompts = 0; Verified = $false; Measurable = 'measurable'; Expect = '' }
+        @{ Name = 'a zero with no Verified key is blank'; Prompts = 0; Verified = 'absent'; Measurable = 'measurable'; Expect = '' }
+        @{ Name = 'a zero with a Verified text is blank'; Prompts = 0; Verified = 'True'; Measurable = 'measurable'; Expect = '' }
+        @{ Name = 'a negative figure is blank'; Prompts = -1; Verified = $true; Measurable = 'measurable'; Expect = '' }
+        @{ Name = 'an unreadable figure is blank'; Prompts = 'many'; Verified = $true; Measurable = 'measurable'; Expect = '' }
+    ) {
+        $family = Get-FamilyState $Measurable
+        $e = New-Entry; $e.CopilotInteractions = 3; $e.CopilotDaysActive = 1; $e.CopilotPrompts = $Prompts
+        if ($Verified -isnot [string] -or $Verified -ne 'absent') { $e.CopilotPromptsVerified = $Verified }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        if ($Expect -is [string]) { Assert-StampedBlank $ctx.CopilotPrompts 'CopilotPrompts' }
+        elseif ($Expect -eq 0) { Assert-StampedZero $ctx.CopilotPrompts 'CopilotPrompts' }
+        else { $ctx.CopilotPrompts | Should -BeOfType ([int]); $ctx.CopilotPrompts | Should -Be $Expect }
+        $ctx.CopilotInteractions | Should -Be 3 -Because 'the prompt rule never touches the interaction count'
+    }
+    It 'a collection that is not loaded stamps nothing, whatever else the tenant carries' {
+        $family = New-Fam $true $true
+        $t = New-StampTenant @{ 'u@x' = (New-FullEntry) } @{ powerapps = $family; flow = $family; copilot = $family }
+        foreach ($loaded in @($false, $null, 'True')) {
+            $t['AuditLogLoaded'] = $loaded
+            $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+            foreach ($name in $script:auditFieldNames) { Assert-StampedBlank $ctx.$name "$name (AuditLogLoaded = '$loaded')" }
+        }
+        $t.Remove('AuditLogLoaded')
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $t
+        foreach ($name in $script:auditFieldNames) { Assert-StampedBlank $ctx.$name "$name (no AuditLogLoaded key)" }
+    }
+    It 'finds the entry whatever the case of the UPN or the kind of dictionary the profile is' -ForEach @(
+        @{ Kind = 'a plain hashtable' }, @{ Kind = 'a case-insensitive hashtable' }, @{ Kind = 'a case-insensitive dictionary' }
+    ) {
+        $e = New-Entry; $e.AppLaunches = 5
+        $profileMap = switch ($Kind) {
+            'a plain hashtable' { @{ 'Mixed.Case@Example.TEST' = $e } }
+            'a case-insensitive hashtable' { $h = [hashtable]::new([StringComparer]::OrdinalIgnoreCase); $h['MIXED.CASE@EXAMPLE.TEST'] = $e; $h }
+            'a case-insensitive dictionary' { $dict = [System.Collections.Generic.Dictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase); $dict['mixed.case@example.test'] = $e; $dict }
+        }
+        $family = New-Fam $true $true
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'Mixed.Case@Example.Test' -Tenant (New-StampTenant $profileMap @{ powerapps = $family; flow = $family; copilot = $family })
+        $ctx.PpAppLaunches | Should -Be 5 -Because $Kind
+    }
+    It 'reads a user with no entry, a blank UPN and an entry that is not a dictionary alike: no observed activity' {
+        $family = New-Fam $true $true
+        $families = @{ powerapps = $family; flow = $family; copilot = $family }
+        foreach ($tenant in @(
+                (New-StampTenant @{ 'someone.else@x' = (New-FullEntry) } $families),
+                (New-StampTenant @{ 'u@x' = 'not an entry' } $families),
+                (New-StampTenant @{ 'u@x' = $null } $families),
+                (New-StampTenant $null $families),
+                (New-StampTenant 'not a profile' $families))) {
+            $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $tenant
+            Assert-StampedZero $ctx.PpAppLaunches 'PpAppLaunches'; Assert-StampedBlank $ctx.CopilotPrompts 'CopilotPrompts'
+        }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn '' -Tenant (New-StampTenant @{ '' = (New-FullEntry) } $families)
+        Assert-StampedZero $ctx.PpAppLaunches 'PpAppLaunches for a blank UPN'
+    }
+}
+
+Describe 'UserContext -- the fourteen audit-log fields' {
+    BeforeAll {
+        # Name -> declared .NET type: a count is [object] holding an [int] or '' (tested with IsNullOrWhiteSpace, never -ne ''), a date or a
+        # host list is a [string].
+        $script:auditFieldTypes = [ordered]@{
+            PpAppLaunches = 'Object'; PpAppsDistinct = 'Object'; PpAppLastLaunchUtc = 'String'; PpFlowAuthoringEvents = 'Object'
+            PpAgentInteractions = 'Object'; PpAgentAuthoringEvents = 'Object'; CopilotInteractions = 'Object'; CopilotPrompts = 'Object'
+            CopilotDaysActive = 'Object'; CopilotLastInteractionUtc = 'String'; CopilotHosts = 'String'; CopilotGroundedInteractions = 'Object'
+            CopilotPluginsEnabled = 'Object'; CopilotOtherInteractions = 'Object'
+        }
+    }
+    It 'declares all fourteen with the declared type' {
+        $script:auditFieldTypes.Count | Should -Be 14
+        foreach ($name in $script:auditFieldTypes.Keys) {
+            $property = [UserContext].GetProperty($name)
+            $property | Should -Not -BeNullOrEmpty -Because "UserContext declares $name"
+            $property.PropertyType.Name | Should -Be $script:auditFieldTypes[$name] -Because "$name is declared $($script:auditFieldTypes[$name])"
+        }
+    }
+    It 'starts every one of them as the empty TEXT, so a context nobody stamped reads as unread and never as a measured zero' {
+        $ctx = [UserContext]::new()
+        foreach ($name in $script:auditFieldTypes.Keys) {
+            $ctx.$name | Should -BeOfType ([string]) -Because "$name defaults to the empty text, not `$null and not 0"
+            ([string]$ctx.$name).Length | Should -Be 0
+            [string]::IsNullOrWhiteSpace([string]$ctx.$name) | Should -BeTrue
+        }
+    }
+    It 'holds an [int] in a count field, 0 included, and the empty text again after being reset' {
+        $ctx = [UserContext]::new()
+        $ctx.PpAppLaunches = 0; $ctx.CopilotPrompts = 3
+        $ctx.PpAppLaunches | Should -BeOfType ([int]); $ctx.PpAppLaunches | Should -Be 0
+        $ctx.CopilotPrompts | Should -BeOfType ([int]); $ctx.CopilotPrompts | Should -Be 3
+        [string]::IsNullOrWhiteSpace([string]$ctx.PpAppLaunches) | Should -BeFalse -Because 'a measured zero is not blank'
+        $ctx.PpAppLaunches = ''
+        [string]::IsNullOrWhiteSpace([string]$ctx.PpAppLaunches) | Should -BeTrue
+    }
+    It 'leaves every field that existed before them where it was' {
+        $ctx = [UserContext]::new()
+        $ctx.PbiRole | Should -Be 'Unmeasured'; $ctx.PbiEventCount | Should -Be ''; $ctx.PbiEntitlement | Should -Be 'Unknown'; $ctx.MailboxLocation | Should -Be 'Unknown'
+        $ctx.IsLicensed | Should -BeFalse; $ctx.AnnualCost | Should -Be 0
+    }
+}
+
+Describe 'Set-AuditLogContextFields -- against the profile Complete-AuditLogProfile really returns (the contract between the two)' {
+    BeforeAll {
+        function script:New-Fam([bool]$Complete, [bool]$Observed, [int]$DaysRead = 90) { @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = $DaysRead; RecordCount = [int]$Observed } }
+        function script:New-RpTenant([hashtable]$Families) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = $script:rpProfile; AuditLogFamilies = $Families } }
+        $script:rpUpn = 'Real.User@Example.test'
+        $store = New-AuditLogProfileStore
+        $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $day1 = $script:now.AddDays(-3)
+        $day2 = $script:now.AddDays(-1)
+        $rows = @(
+            @{ Family = 'powerapps'; Record = (New-AuditRecord 'rp-l1' 'LaunchPowerApp' $script:rpUpn $day1 @{ AppName = 'AppOne' }) }
+            @{ Family = 'powerapps'; Record = (New-AuditRecord 'rp-l2' 'LaunchPowerApp' $script:rpUpn $day2 @{ AppName = 'AppTwo' }) }
+            @{ Family = 'flow'; Record = (New-AuditRecord 'rp-f1' 'CreateFlow' $script:rpUpn $day1) }
+            @{ Family = 'flow'; Record = (New-AuditRecord 'rp-f2' 'EditFlow' $script:rpUpn $day2) }
+            @{ Family = 'copilot'; Record = (New-AuditRecord 'rp-c1' 'CopilotInteraction' $script:rpUpn $day1 @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm1'; isPrompt = $true }, @{ Id = 'm2'; isPrompt = $false }); AccessedResources = @(@{ Name = 'x'; SiteUrl = 'y' }); AISystemPlugin = @(@{ Id = 'plugin-1'; Name = 'Plugin' }) } })}
+            @{ Family = 'copilot'; Record = (New-AuditRecord 'rp-c2' 'CopilotInteraction' $script:rpUpn $day2 @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id = 'm3'; isPrompt = $true }) } }) }
+            @{ Family = 'copilot'; Record = (New-AuditRecord 'rp-c3' 'CopilotInteraction' $script:rpUpn $day2 @{ AppIdentity = $script:studioIdentity; CopilotEventData = @{ AppHost = 'Teams' } }) }
+            @{ Family = 'copilot'; Record = (New-AuditRecord 'rp-c4' 'BotCreate' $script:rpUpn $day2 @{}) }
+            @{ Family = 'copilot'; Record = (New-AuditRecord 'rp-c5' 'CopilotInteraction' $script:rpUpn $day2 @{ AppIdentity = 'Copilot.Security.SecurityCopilot'; CopilotEventData = @{ AppHost = 'Teams' } }) }
+        )
+        foreach ($row in $rows) { [void](Add-AuditLogRecord -Store $store -Family $row.Family -Record $row.Record -SeenIds $seen) }
+        # A user whose only Copilot record is a confirmed interaction with metadata and no prompt (a verified zero), one whose only record is host-only
+        # with a prompt in it (never counted), and one with a single confirmed prompt.
+        foreach ($record in @(New-ClassRecords 'confirmedNoPrompt' -Upn 'verified.zero@example.test') + @(New-ClassRecords 'hostOnlyPrompt' -Upn 'host.only@example.test')) { [void](Add-AuditLogRecord -Store $store -Family copilot -Record $record -SeenIds $seen) }
+        $script:rpProfile = Complete-AuditLogProfile -Store $store
+        $script:rpLastLaunch = $day2.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+        $script:rpMeasurable = @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) }
+    }
+    It 'finds every key the stamping table reads in a real entry' {
+        $entry = $script:rpProfile[$script:rpUpn]
+        foreach ($key in 'AppLaunches', 'AppsDistinct', 'AppLastLaunchUtc', 'FlowAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotPromptsVerified', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'AgentInteractions', 'AgentAuthoringEvents', 'CopilotOtherInteractions') {
+            $entry.ContainsKey($key) | Should -BeTrue -Because "Complete-AuditLogProfile writes $key"
+        }
+    }
+    It 'stamps all fourteen fields from a real entry, keyed by a UPN that differs in case' {
+        $family = $script:rpMeasurable
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'REAL.USER@EXAMPLE.TEST' -Tenant (New-RpTenant $family)
+        $ctx.PpAppLaunches | Should -BeOfType ([int]); $ctx.PpAppLaunches | Should -Be 2
+        $ctx.PpAppsDistinct | Should -Be 2
+        $ctx.PpAppLastLaunchUtc | Should -BeExactly $script:rpLastLaunch
+        $ctx.PpFlowAuthoringEvents | Should -Be 2
+        $ctx.PpAgentInteractions | Should -Be 1
+        $ctx.PpAgentAuthoringEvents | Should -Be 1
+        $ctx.CopilotInteractions | Should -Be 2
+        $ctx.CopilotPrompts | Should -BeOfType ([int]); $ctx.CopilotPrompts | Should -Be 2
+        $ctx.CopilotDaysActive | Should -Be 2
+        $ctx.CopilotLastInteractionUtc | Should -BeExactly $script:rpLastLaunch
+        $ctx.CopilotHosts | Should -BeExactly 'Teams 1; Word 1'
+        $ctx.CopilotGroundedInteractions | Should -Be 1
+        $ctx.CopilotPluginsEnabled | Should -Be 1
+        $ctx.CopilotOtherInteractions | Should -Be 1
+    }
+    It 'stamps the same positives when nothing about the collection is measurable' {
+        $dead = @{ powerapps = (New-Fam $false $false 0); flow = (New-Fam $false $false 0); copilot = (New-Fam $false $false 0) }
+        $tenant = New-RpTenant $dead; $tenant.AuditLogCoverageConfirmed = $false; $tenant.AuditLogIngestionEnabled = $null
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn $script:rpUpn -Tenant $tenant
+        $ctx.PpAppLaunches | Should -Be 2; $ctx.PpFlowAuthoringEvents | Should -Be 2; $ctx.CopilotInteractions | Should -Be 2; $ctx.CopilotPrompts | Should -Be 2
+        $ctx.PpAgentInteractions | Should -Be 1; $ctx.CopilotHosts | Should -BeExactly 'Teams 1; Word 1'
+    }
+    It 'a user the profile does not hold is a measured zero in a measurable collection and unread otherwise' {
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'not.in.the.log@example.test' -Tenant (New-RpTenant $script:rpMeasurable)
+        foreach ($name in 'PpAppLaunches', 'PpAppsDistinct', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions') { $ctx.$name | Should -BeOfType ([int]) -Because $name; $ctx.$name | Should -Be 0 -Because $name }
+        $ctx.CopilotPrompts | Should -BeOfType ([string]); $ctx.CopilotHosts | Should -BeOfType ([string]); $ctx.PpAppLastLaunchUtc | Should -BeOfType ([string])
+        $ctx2 = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx2 -Upn 'not.in.the.log@example.test' -Tenant (New-RpTenant @{ powerapps = (New-Fam $false $true); flow = (New-Fam $false $true); copilot = (New-Fam $false $true) })
+        foreach ($name in 'PpAppLaunches', 'PpFlowAuthoringEvents', 'CopilotInteractions', 'PpAgentInteractions') { $ctx2.$name | Should -BeOfType ([string]) -Because $name; ([string]$ctx2.$name).Length | Should -Be 0 }
+    }
+    It 'a confirmed interaction with metadata and no prompt is a verified zero only while the copilot family is measurable' {
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'verified.zero@example.test' -Tenant (New-RpTenant $script:rpMeasurable)
+        $ctx.CopilotInteractions | Should -Be 1; $ctx.CopilotPrompts | Should -BeOfType ([int]); $ctx.CopilotPrompts | Should -Be 0
+        $cut = @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $false $true 14) }
+        $ctx2 = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx2 -Upn 'verified.zero@example.test' -Tenant (New-RpTenant $cut)
+        $ctx2.CopilotInteractions | Should -Be 1; $ctx2.CopilotPrompts | Should -BeOfType ([string]); ([string]$ctx2.CopilotPrompts).Length | Should -Be 0
+    }
+    It 'a host-only record with a prompt in it is an interaction and never a prompt, so the prompt figure is blank even in a measurable collection' {
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'host.only@example.test' -Tenant (New-RpTenant $script:rpMeasurable)
+        $ctx.CopilotInteractions | Should -Be 1; $ctx.CopilotPrompts | Should -BeOfType ([string]); ([string]$ctx.CopilotPrompts).Length | Should -Be 0
+        $ctx.CopilotHosts | Should -BeExactly 'Word 1'
+    }
+}
+
+Describe 'Set-AuditLogContextFields -- what it must not do' {
+    BeforeAll {
+        function script:New-HygieneTenant { $f = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 }; @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = @{ 'leak-ZZ@example.test' = @{ AppLaunches = 2; AppsDistinct = 1; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; CopilotInteractions = 1; CopilotDaysActive = 1; CopilotHosts = 'Teams 1' } }; AuditLogFamilies = @{ powerapps = $f; flow = $f; copilot = $f } } }
+    }
+    It 'returns nothing, writes to no stream and never logs, and never names the UPN anywhere' {
+        Mock Write-Log {} -ModuleName Helpers
+        $ctx = [UserContext]::new()
+        $output = & { Set-AuditLogContextFields -Ctx $ctx -Upn 'leak-ZZ@example.test' -Tenant (New-HygieneTenant) } *>&1
+        @($output).Count | Should -Be 0 -Because 'a stray pipeline object would reach the orchestrator loop'
+        Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly
+        $ctx.PpAppLaunches | Should -Be 2 -Because 'the control: the call did stamp'
+    }
+    It 'does not throw, and leaves the context at its defaults, for a tenant that lacks every audit key' -ForEach @(
+        @{ Name = 'an empty tenant'; Tenant = @{} }
+        @{ Name = 'loaded and nothing else'; Tenant = @{ AuditLogLoaded = $true } }
+        @{ Name = 'loaded, null profile and families'; Tenant = @{ AuditLogLoaded = $true; AuditLogProfile = $null; AuditLogFamilies = $null } }
+        @{ Name = 'loaded, a profile and families of the wrong kind'; Tenant = @{ AuditLogLoaded = $true; AuditLogProfile = 'text'; AuditLogFamilies = 'text'; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true } }
+        @{ Name = 'a null tenant'; Tenant = $null }
+    ) {
+        $ctx = [UserContext]::new()
+        { Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $Tenant } | Should -Not -Throw
+        foreach ($name in 'PpAppLaunches', 'PpAppLastLaunchUtc', 'CopilotInteractions', 'CopilotPrompts', 'CopilotHosts') {
+            $ctx.$name | Should -BeOfType ([string]) -Because "$name stays unread"
+            ([string]$ctx.$name).Length | Should -Be 0
+        }
+    }
+    It 'does not throw on a null context' {
+        { Set-AuditLogContextFields -Ctx $null -Upn 'u@x' -Tenant (New-HygieneTenant) } | Should -Not -Throw
+    }
+    It 'runs clean under Set-StrictMode -Version Latest, which turns a read of a missing key into an error' {
+        $ctx = [UserContext]::new()
+        $sparseCtx = [UserContext]::new()
+        $result = InModuleScope Helpers -Parameters @{ context = $ctx; sparseContext = $sparseCtx; tenant = (New-HygieneTenant); sparse = @{ AuditLogLoaded = $true } } {
+            param($context, $sparseContext, $tenant, $sparse)
+            # Before Initialize-SkuData has run the module-scope variable does not exist at all, and a bare read of it throws under strict
+            # mode. Put the module back as it was afterwards.
+            $hadCatalogue = [bool](Get-Variable -Name SkuData -Scope Script -ErrorAction Ignore)
+            $savedCatalogue = Get-Variable -Name SkuData -Scope Script -ValueOnly -ErrorAction Ignore
+            Remove-Variable -Name SkuData -Scope Script -ErrorAction Ignore
+            try {
+                Set-StrictMode -Version Latest
+                Set-AuditLogContextFields -Ctx $context -Upn 'leak-ZZ@example.test' -Tenant $tenant
+                Set-AuditLogContextFields -Ctx $sparseContext -Upn 'nobody@example.test' -Tenant $sparse
+                Test-AuditLogAbsenceMeasurable -Family flow -Tenant $sparse
+                Get-AuditLogWindowPhrase -Family flow -Tenant $sparse
+                Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{}
+                Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot')
+            }
+            finally {
+                Set-StrictMode -Off
+                if ($hadCatalogue) { Set-Variable -Name SkuData -Scope Script -Value $savedCatalogue }
+            }
+        }
+        $ctx.PpAppLaunches | Should -Be 2 -Because 'the strict-mode call stamped'
+        ([string]$sparseCtx.PpAppLaunches).Length | Should -Be 0 -Because 'a sparse tenant reads as unread'
+        @($result).Count | Should -Be 4
+        $result[0] | Should -BeOfType ([bool]); $result[0] | Should -BeFalse
+        $result[1] | Should -BeExactly 'in the collected audit log window'
+        $result[2] | Should -BeOfType ([bool]); $result[2] | Should -BeFalse
+        $result[3] | Should -BeOfType ([bool]); $result[3] | Should -BeFalse -Because 'no catalogue given and none loaded: not a holder, and no error'
+    }
+    It 'is exported by Helpers together with the other three audit-log functions' {
+        $exported = (Get-Module Helpers).ExportedFunctions.Keys
+        foreach ($name in 'Set-AuditLogContextFields', 'Test-AuditLogAbsenceMeasurable', 'Get-AuditLogWindowPhrase', 'Test-HoldsCopilotLicence') { $exported | Should -Contain $name }
+    }
+}
+
 AfterAll {
     Remove-LoaAuditTestFixtures
 }

@@ -285,6 +285,49 @@ class UserContext {
     # absence and a determined 'No', so 'Unknown' keeps the block rather than suppressing it.
     [string]$PbiEntitlement = 'Unknown'
 
+    # -- Audit-log evidence (Purview unified audit log, Graph Audit Search) --
+    # Stamped by M365-LOA-v08.ps1's per-user loop through Helpers' Set-AuditLogContextFields from
+    # TenantContext.AuditLogProfile, never by Build-UserContext (which receives no audit-log
+    # data) -- the Power BI block's arrangement above. Every count is an [object] holding an
+    # [int] or '' and is tested with [string]::IsNullOrWhiteSpace, never with `-ne ''` (PR #208's
+    # class: `0 -ne ''` is $false, so a measured zero would read as unread). A date is a [string]:
+    # UTC ISO-8601 'yyyy-MM-ddTHH:mm:ssZ' (InvariantCulture), or ''.
+    #
+    # Three states per field, and the difference between the first two is load-bearing:
+    #   ''  UNREAD. The default, so a directly-constructed context (every fixture, and every
+    #       -SkipAuditLog run) can never read as a measured absence.
+    #   0   a MEASURED zero. Written only when Helpers' Test-AuditLogAbsenceMeasurable says the
+    #       field's family (powerapps, flow or copilot) may be read as measured.
+    #   N   an observed positive. A lower bound when the collection was partial; it is copied
+    #       whatever the coverage switch or the Copilot licence says.
+    # The '' default is EXPLICIT on every field, like PbiEventCount's: a bare [object] would
+    # default to $null and make the unread sentinel two different values.
+    #
+    # Power Apps (family powerapps): canvas-app launches, the distinct apps launched, the last launch.
+    [object]$PpAppLaunches = ''
+    [object]$PpAppsDistinct = ''
+    [string]$PpAppLastLaunchUtc = ''
+    # Power Automate (family flow): flows created, edited or shared by the account.
+    [object]$PpFlowAuthoringEvents = ''
+    # Copilot Studio (family copilot): interactions with agents (identity Copilot.Studio.*) and
+    # agents created, published or shared. Neither is Microsoft 365 Copilot use.
+    [object]$PpAgentInteractions = ''
+    [object]$PpAgentAuthoringEvents = ''
+    # Microsoft 365 Copilot (family copilot): interactions (identity-confirmed or by the host
+    # fallback), the verified prompts among them, the distinct UTC days with one, the last one,
+    # the per-host counts as "Teams 12; Word 3; Chat 40", the interactions that touched at least
+    # one accessed resource, the plugins ENABLED on them (never "used") and the records of other
+    # products or unknown identities (reporting only). CopilotPrompts is '' unless message
+    # metadata exists; a positive count is kept whatever else the account's records carried.
+    [object]$CopilotInteractions = ''
+    [object]$CopilotPrompts = ''
+    [object]$CopilotDaysActive = ''
+    [string]$CopilotLastInteractionUtc = ''
+    [string]$CopilotHosts = ''
+    [object]$CopilotGroundedInteractions = ''
+    [object]$CopilotPluginsEnabled = ''
+    [object]$CopilotOtherInteractions = ''
+
     # â”€â”€ Missing data â”€â”€
     [string[]]$MissingDataSources
     [string]$MissingDataSourcesStr

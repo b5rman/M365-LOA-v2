@@ -1384,6 +1384,234 @@ Describe 'Get-AvailableDataTokens -- PbiActivityData token (Task 3)' {
     }
 }
 
+Describe 'Get-AvailableDataTokens -- AuditLogData' {
+    # PR 1 of the audit-log collector. AuditLogData says that the Purview audit-log collection (AuditLogCollection.psm1) returned data. Like
+    # PbiActivityData it comes from its own collector and not from Get-GraphReports, so it is a standalone flag; no scenario reads it yet.
+    # UNLIKE its siblings, a caller that does not pass -AuditLogLoaded has said nothing about the audit log: it gets neither the token nor
+    # a WARN, so its output is exactly what it was before the parameter existed. The Describes above call this function 55 times and none
+    # passes the flag; 'Does not log the WARN when activity data is present' asserts zero WARNs for such a call.
+    It 'emits AuditLogData when loaded and withholds it with one WARN when not' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Activations = @{ a = 1 } }
+        (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -SignInLogLoaded $true -PbiActivityLoaded $true -AuditLogLoaded $true) | Should -Contain 'AuditLogData'
+        Mock Write-Log {} -ModuleName Helpers
+        (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -SignInLogLoaded $true -PbiActivityLoaded $true -AuditLogLoaded $false) | Should -Not -Contain 'AuditLogData'
+        Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*AuditLogData withheld*' }
+    }
+    It 'a caller that does not pass -AuditLogLoaded keeps its exact output on the legacy lookup path: the same tokens in the same order, no AuditLogData, no WARN' {
+        Mock Write-Log {} -ModuleName Helpers
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Activations = @{ a = 1 } }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -SignInLogLoaded $true -PbiActivityLoaded $true
+        @($tokens) | Should -Be @('ActivityData', 'ActivationsData', 'SignInData', 'PbiActivityData', 'SignInLogDetail')
+        Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
+    It 'a caller that does not pass -AuditLogLoaded keeps its exact output on the ReportLoadStatus path too' {
+        Mock Write-Log {} -ModuleName Helpers
+        $status = @{ emailActivity = $true; teamsActivity = $true; oneDriveActivity = $true; sharePointActivity = $true; activations = $true; copilotUsage = $true; m365AppDetail = $true; emailAppUsage = $true; teamsDeviceUsage = $true }
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $status -PstnDataLoaded $true -SignInLogLoaded $true -PbiActivityLoaded $true
+        @($tokens) | Should -Be @('ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData', 'SignInData', 'PstnData', 'PbiActivityData', 'SignInLogDetail')
+        Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
+    It 'the flag changes only its own token and its own WARN, beside seven other WARNs: <Name>' -ForEach @(
+        @{ Name = 'omitted'; Pass = $null; ExpectToken = $false; ExpectWarns = 7; ExpectOwnWarns = 0 }
+        @{ Name = 'passed true'; Pass = $true; ExpectToken = $true; ExpectWarns = 7; ExpectOwnWarns = 0 }
+        @{ Name = 'passed false'; Pass = $false; ExpectToken = $false; ExpectWarns = 8; ExpectOwnWarns = 1 }
+    ) {
+        Mock Write-Log {} -ModuleName Helpers
+        # One core report failed (1 WARN), the four report-level tokens are withheld (4), and neither -SignInLogLoaded nor
+        # -PbiActivityLoaded is passed (2): seven WARNs that the audit-log flag must leave exactly as they are.
+        $status = @{ emailActivity = $false; teamsActivity = $true; oneDriveActivity = $true; sharePointActivity = $true; activations = $true }
+        $arguments = @{ Lookups = @{}; SignInDataLoaded = $true; ReportLoadStatus = $status }
+        if ($null -ne $Pass) { $arguments['AuditLogLoaded'] = $Pass }
+        # No @(...) around the call: the function returns ,[string[]] (the leading-comma idiom of its docstring) and a wrapper would nest it.
+        $tokens = Get-AvailableDataTokens @arguments
+        ($tokens -contains 'AuditLogData') | Should -Be $ExpectToken
+        @($tokens | Where-Object { $_ -ne 'AuditLogData' }) | Should -Be @('ActivationsData', 'SignInData')
+        Should -Invoke Write-Log -ModuleName Helpers -Times $ExpectWarns -Exactly -ParameterFilter { $Level -eq 'WARN' }
+        Should -Invoke Write-Log -ModuleName Helpers -Times $ExpectOwnWarns -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*AuditLogData*' }
+    }
+    It 'AuditLogData as the only token is still a real string array, not a scalar' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus @{} -AuditLogLoaded $true
+        $tokens -is [System.Array] | Should -BeTrue
+        $tokens.Count | Should -Be 1
+        $tokens[0] | Should -BeExactly 'AuditLogData'
+    }
+}
+
+Describe 'Test-AuditLogAbsenceMeasurable' {
+    BeforeAll { function script:New-AuditTenant([bool]$Ing, [bool]$Complete, [bool]$Observed, [bool]$Cov) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $Ing; AuditLogCoverageConfirmed = $Cov; AuditLogWindowDays = 90; AuditLogFamilies = @{ flow = @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = 90; RecordCount = 5 } } } } }
+    It 'is true only when all four conditions hold' { Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $true) | Should -BeTrue }
+    It 'is false when <Which> is false alone' -ForEach @(@{ Which='ingestion'; T=@($false,$true,$true,$true) }, @{ Which='complete'; T=@($true,$false,$true,$true) }, @{ Which='observed'; T=@($true,$true,$false,$true) }, @{ Which='coverage'; T=@($true,$true,$true,$false) }) {
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $T[0] $T[1] $T[2] $T[3]) | Should -BeFalse
+    }
+    It 'is false for a family the tenant does not carry and for a null tenant' {
+        Test-AuditLogAbsenceMeasurable -Family copilot -Tenant (New-AuditTenant $true $true $true $true) | Should -BeFalse
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $null | Should -BeFalse
+    }
+    It 'answers with a real [bool] on every path, so a falsy $null can never pass for false' {
+        $whole = New-AuditTenant $true $true $true $true
+        foreach ($answer in @(
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant $whole),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $false $true $true $true)),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $false $true $true)),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $false $true)),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $false)),
+                (Test-AuditLogAbsenceMeasurable -Family copilot -Tenant $whole),
+                (Test-AuditLogAbsenceMeasurable -Family '' -Tenant $whole),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant $null),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant @{}),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant @{ AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true }))) {
+            $answer | Should -BeOfType ([bool])
+        }
+    }
+    It 'reads each family on its own: one family can be measurable while another of the same tenant is not' {
+        $tenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogFamilies = @{
+                powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $false; DaysRead = 90 }
+                flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                copilot   = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 } } }
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant | Should -BeTrue
+        Test-AuditLogAbsenceMeasurable -Family powerapps -Tenant $tenant | Should -BeFalse -Because 'a family whose pipeline was never observed is not measurable, whatever the others read'
+        Test-AuditLogAbsenceMeasurable -Family copilot -Tenant $tenant | Should -BeFalse -Because 'a family that was not read to its end is not measurable, whatever the others read'
+    }
+    It 'accepts only a real boolean true: <Field> = <Value> (the text True or False, the number 1 or nothing) confirms nothing' -ForEach @(
+        @{ Field = 'AuditLogIngestionEnabled'; Value = 'True' }, @{ Field = 'AuditLogIngestionEnabled'; Value = 'False' }, @{ Field = 'AuditLogIngestionEnabled'; Value = 1 }, @{ Field = 'AuditLogIngestionEnabled'; Value = $null },
+        @{ Field = 'AuditLogCoverageConfirmed'; Value = 'True' }, @{ Field = 'AuditLogCoverageConfirmed'; Value = 'False' }, @{ Field = 'AuditLogCoverageConfirmed'; Value = 1 }, @{ Field = 'AuditLogCoverageConfirmed'; Value = $null },
+        @{ Field = 'Complete'; Value = 'False' }, @{ Field = 'Complete'; Value = 1 }, @{ Field = 'PipelineObserved'; Value = 'False' }, @{ Field = 'PipelineObserved'; Value = 1 }
+    ) {
+        $tenant = New-AuditTenant $true $true $true $true
+        if ($Field -in @('Complete', 'PipelineObserved')) { $tenant.AuditLogFamilies.flow[$Field] = $Value } else { $tenant[$Field] = $Value }
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant | Should -BeFalse -Because "$Field = '$Value' is not a boolean true"
+    }
+}
+
+Describe 'Get-AuditLogWindowPhrase' {
+    BeforeAll { function script:New-AuditTenant([bool]$Ing, [bool]$Complete, [bool]$Observed, [bool]$Cov) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $Ing; AuditLogCoverageConfirmed = $Cov; AuditLogWindowDays = 90; AuditLogFamilies = @{ flow = @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = 90; RecordCount = 5 } } } } }
+    It 'says "in the last 90 days" when the family read the whole window' { Get-AuditLogWindowPhrase -Family flow -Tenant (New-AuditTenant $true $true $true $true) | Should -Be 'in the last 90 days' }
+    It 'says "in the 63 of the last 90 days the audit log covered" when it read less' { $t = New-AuditTenant $true $false $true $true; $t.AuditLogFamilies.flow.DaysRead = 63; Get-AuditLogWindowPhrase -Family flow -Tenant $t | Should -Be 'in the 63 of the last 90 days the audit log covered' }
+    It 'says "observed in the collected portions of the last 90 days" for a partial positive' { $t = New-AuditTenant $true $false $true $true; $t.AuditLogFamilies.flow.DaysRead = 63; Get-AuditLogWindowPhrase -Family flow -Tenant $t -Partial | Should -Be 'observed in the collected portions of the last 90 days' }
+    It 'reads the family it is asked for, not another one of the same tenant' {
+        $tenant = New-AuditTenant $true $true $true $true
+        $tenant.AuditLogFamilies['copilot'] = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 14; RecordCount = 3 }
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the last 90 days'
+        Get-AuditLogWindowPhrase -Family copilot -Tenant $tenant | Should -BeExactly 'in the 14 of the last 90 days the audit log covered'
+    }
+    It 'says "observed in ..." for a partial positive even when the family read the whole window, so a positive kept from a partial read is never worded as a full one' {
+        Get-AuditLogWindowPhrase -Family flow -Tenant (New-AuditTenant $true $true $true $true) -Partial | Should -BeExactly 'observed in the collected portions of the last 90 days'
+    }
+    It 'counts a read at or above the window as the whole window' {
+        $tenant = New-AuditTenant $true $true $true $true
+        $tenant.AuditLogFamilies.flow.DaysRead = 120
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the last 90 days'
+    }
+    It 'says "day" for a one-day window and "0 of" for a family that read nothing' {
+        $tenant = New-AuditTenant $true $true $true $true
+        $tenant.AuditLogWindowDays = 1; $tenant.AuditLogFamilies.flow.DaysRead = 1
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the last 1 day'
+        $tenant = New-AuditTenant $true $false $true $true
+        $tenant.AuditLogFamilies.flow.DaysRead = 0
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the 0 of the last 90 days the audit log covered'
+    }
+    It 'never invents a day count: an unknown family, a missing window or a missing read gives the generic phrase' {
+        $generic = 'in the collected audit log window'
+        Get-AuditLogWindowPhrase -Family copilot -Tenant (New-AuditTenant $true $true $true $true) | Should -BeExactly $generic
+        Get-AuditLogWindowPhrase -Family flow -Tenant $null | Should -BeExactly $generic
+        Get-AuditLogWindowPhrase -Family flow -Tenant @{} | Should -BeExactly $generic
+        $noWindow = New-AuditTenant $true $true $true $true; $noWindow.AuditLogWindowDays = 0
+        Get-AuditLogWindowPhrase -Family flow -Tenant $noWindow | Should -BeExactly $generic
+        $textWindow = New-AuditTenant $true $true $true $true; $textWindow.AuditLogWindowDays = 'ninety'
+        Get-AuditLogWindowPhrase -Family flow -Tenant $textWindow | Should -BeExactly $generic
+        $noRead = New-AuditTenant $true $true $true $true; $noRead.AuditLogFamilies.flow.Remove('DaysRead')
+        Get-AuditLogWindowPhrase -Family flow -Tenant $noRead | Should -BeExactly $generic
+        Get-AuditLogWindowPhrase -Family copilot -Tenant (New-AuditTenant $true $true $true $true) -Partial | Should -BeExactly 'observed in the collected audit log window'
+    }
+    It 'writes the same text under another culture' {
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            foreach ($cultureName in 'fa-IR', 'nl-NL', 'ar-SA') {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($cultureName)
+                $tenant = New-AuditTenant $true $false $true $true; $tenant.AuditLogFamilies.flow.DaysRead = 63; $tenant.AuditLogWindowDays = 180
+                Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the 63 of the last 180 days the audit log covered' -Because $cultureName
+            }
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+    }
+}
+
+Describe 'Test-HoldsCopilotLicence' {
+    BeforeAll {
+        $script:sd = @{ CopilotProductivitySkus = @('Microsoft_365_Copilot'); CopilotBusinessSkus = @('MICROSOFT_365_COPILOT_FOR_BUSINESS') }
+        # The lists scenario 100 reads, plus the neighbouring Copilot lists a holder predicate must NOT read.
+        $script:sdAll = @{ CopilotProductivitySkus = @('Microsoft_365_Copilot', 'M365_Copilot'); CopilotBusinessSkus = @('Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS'); CopilotStudioSkus = @('COPILOT_STUDIO'); CopilotSecuritySkus = @('MICROSOFT_SECURITY_COPILOT') }
+    }
+    It 'is true for a productivity or business Copilot part number, zero-width stripped' {
+        Test-HoldsCopilotLicence -SkuList @('SPE_E3','Microsoft_365_Copilot') -SkuData $script:sd | Should -BeTrue
+        Test-HoldsCopilotLicence -SkuList @("MICROSOFT_365_COPILOT_FOR_BUSINESS$([char]0x200B)") -SkuData $script:sd | Should -BeTrue
+    }
+    It 'is false for a stack without one, for an empty list and for Copilot Studio alone' {
+        Test-HoldsCopilotLicence -SkuList @('SPE_E3') -SkuData $script:sd | Should -BeFalse
+        Test-HoldsCopilotLicence -SkuList @() -SkuData $script:sd | Should -BeFalse
+        Test-HoldsCopilotLicence -SkuList @('COPILOT_STUDIO') -SkuData $script:sd | Should -BeFalse
+    }
+    It 'answers with a real [bool] on every path' {
+        foreach ($answer in @(
+                (Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData $script:sd),
+                (Test-HoldsCopilotLicence -SkuList @('SPE_E3') -SkuData $script:sd),
+                (Test-HoldsCopilotLicence -SkuList @() -SkuData $script:sd),
+                (Test-HoldsCopilotLicence -SkuList $null -SkuData $script:sd),
+                (Test-HoldsCopilotLicence -SkuList @('', $null, '  ') -SkuData $script:sd),
+                (Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{}))) {
+            $answer | Should -BeOfType ([bool])
+        }
+    }
+    It 'matches without regard to case and when any one of several held part numbers is a Copilot licence' {
+        Test-HoldsCopilotLicence -SkuList @('microsoft_365_copilot') -SkuData $script:sd | Should -BeTrue
+        Test-HoldsCopilotLicence -SkuList @('SPE_E5', 'EXCHANGEENTERPRISE', 'microsoft_365_copilot_for_business') -SkuData $script:sd | Should -BeTrue
+        Test-HoldsCopilotLicence -SkuList @("$([char]0xFEFF)Microsoft_365_Copilot ") -SkuData $script:sd | Should -BeTrue -Because 'a byte-order mark and padding are stripped like a zero-width space'
+    }
+    It 'reads the two lists scenario 100 reads and no other Copilot list: Studio, Security and a Copilot-named part number outside both are not a holder' {
+        foreach ($spelling in 'Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS') {
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3', $spelling) -SkuData $script:sdAll | Should -BeTrue -Because "$spelling is on a list scenario 100 reads"
+        }
+        foreach ($spelling in 'COPILOT_STUDIO', 'MICROSOFT_SECURITY_COPILOT', 'Microsoft_Copilot_for_Sales', 'SOME_FUTURE_COPILOT_SPELLING') {
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3', $spelling) -SkuData $script:sdAll | Should -BeFalse -Because "$spelling is on neither list"
+        }
+    }
+    It 'accepts the lists as a set or a list as well as an array' {
+        $asSet = @{ CopilotProductivitySkus = [System.Collections.Generic.HashSet[string]]::new([string[]]@('Microsoft_365_Copilot'), [StringComparer]::OrdinalIgnoreCase); CopilotBusinessSkus = [System.Collections.Generic.List[string]]::new() }
+        Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData $asSet | Should -BeTrue
+        Test-HoldsCopilotLicence -SkuList @('MICROSOFT_365_COPILOT_FOR_BUSINESS') -SkuData $asSet | Should -BeFalse
+    }
+    It 'is false for a catalogue that has neither list' {
+        Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{} | Should -BeFalse
+        Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{ CopilotProductivitySkus = $null; CopilotBusinessSkus = $null } | Should -BeFalse
+    }
+    Context 'without -SkuData it reads the module-scope catalogue Initialize-SkuData loaded' {
+        BeforeAll {
+            $script:holderRepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
+            $script:holderSavedCatalogue = & (Get-Module Helpers) { $script:SkuData }
+            Initialize-SkuData -ScriptRoot $script:holderRepoRoot -WarningAction SilentlyContinue | Out-Null
+        }
+        AfterAll {
+            & (Get-Module Helpers) { param($saved) $script:SkuData = $saved } $script:holderSavedCatalogue
+        }
+        It 'is true for every spelling the real catalogue lists and false for the Studio and Security licences' {
+            foreach ($spelling in 'Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS') {
+                Test-HoldsCopilotLicence -SkuList @('SPE_E3', $spelling) | Should -BeTrue -Because $spelling
+            }
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3', 'COPILOT_STUDIO') | Should -BeFalse
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3', 'MICROSOFT_SECURITY_COPILOT') | Should -BeFalse
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3') | Should -BeFalse
+        }
+        It 'prefers a catalogue it is given to the module-scope one' {
+            Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{ CopilotProductivitySkus = @('SOMETHING_ELSE'); CopilotBusinessSkus = @() } | Should -BeFalse
+            Test-HoldsCopilotLicence -SkuList @('SOMETHING_ELSE') -SkuData @{ CopilotProductivitySkus = @('SOMETHING_ELSE'); CopilotBusinessSkus = @() } | Should -BeTrue
+        }
+        It 'is false, not an error, when no catalogue was loaded at all' {
+            & (Get-Module Helpers) { $script:SkuData = $null }
+            try { Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') | Should -BeFalse }
+            finally { Initialize-SkuData -ScriptRoot $script:holderRepoRoot -WarningAction SilentlyContinue | Out-Null }
+        }
+    }
+}
+
 Describe 'Test-DisabledForRemoval' {
     It 'Returns true for each of 010''s license-removal tags' {
         foreach ($t in 'DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'INACTIVE_HOLD') {
