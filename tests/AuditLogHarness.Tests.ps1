@@ -1,0 +1,114 @@
+# Executable harness for the audit-log lane's test mechanics (PR 1, Task 1).
+# Proves, on the installed Pester and Graph SDK, every mechanic the later tasks' tests rely on, so a version change
+# that breaks one fails HERE with a named cause instead of as a confusing failure in a collector test.
+# Self-contained: an in-memory module for the scope checks, the repo's Helpers for the error-shape check.
+
+BeforeAll {
+    $script:repoRoot = if ($env:LOA_HARNESS_ROOT) { $env:LOA_HARNESS_ROOT } else { (Resolve-Path "$PSScriptRoot\..").Path }
+    Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
+
+    # A throwaway module with one internal function and one exported caller: the smallest shape that shows how a
+    # module-scope mock resolves the names in its body.
+    $script:harnessModule = New-Module -Name LoaAuditHarnessMod -ScriptBlock {
+        function Get-HarnessThing { 'real' }
+        function Use-HarnessThing { Get-HarnessThing }
+        Export-ModuleMember -Function Use-HarnessThing
+    } | Import-Module -Force -PassThru
+
+    function script:Get-ScriptScopeValue { 'script-scope' }
+
+    # The shared fixtures: the GLOBAL error factory (proven below).
+    . "$PSScriptRoot\AuditLogTestFixtures.ps1"
+
+    $script:hasGraphAuth = [bool](Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)
+    if (-not (Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue)) {
+        # Pinned like pester.yml and the suite runner: a by-name import loads a newer installed SDK beside the pin.
+        if ($script:hasGraphAuth) { Import-Module Microsoft.Graph.Authentication -RequiredVersion 2.36.1 -ErrorAction Stop }
+        else { function global:Invoke-MgGraphRequest { param($Method, $Uri, $Body, $ContentType, $OutputFilePath, $OutputType, $Headers) } }
+    }
+}
+
+AfterAll {
+    Remove-Module LoaAuditHarnessMod -ErrorAction SilentlyContinue
+    Remove-LoaAuditTestFixtures
+    Remove-Variable -Name LoaAuditHarnessValue -Scope Global -ErrorAction SilentlyContinue
+}
+
+Describe 'Harness H1: mock lifetime under InModuleScope (Pester 5.7.1)' {
+    It 'a mock that reads a block PARAMETER returns null once the InModuleScope block has returned' {
+        InModuleScope LoaAuditHarnessMod -Parameters @{ v = 'from-param' } { param($v) Mock Get-HarnessThing { $v } }
+        Use-HarnessThing | Should -BeNullOrEmpty
+    }
+    It 'the same mock answers when it is used inside the same block' {
+        $r = InModuleScope LoaAuditHarnessMod -Parameters @{ v = 'from-param' } { param($v) Mock Get-HarnessThing { $v }; Use-HarnessThing }
+        $r | Should -Be 'from-param'
+    }
+    It 'a mock that reads a GLOBAL survives the block and sees later changes to it' {
+        $global:LoaAuditHarnessValue = 'from-global'
+        InModuleScope LoaAuditHarnessMod { Mock Get-HarnessThing { $global:LoaAuditHarnessValue } }
+        Use-HarnessThing | Should -Be 'from-global'
+        $global:LoaAuditHarnessValue = 'changed'
+        Use-HarnessThing | Should -Be 'changed'
+    }
+    Context 'installed from BeforeEach' {
+        BeforeEach { $global:LoaAuditHarnessValue = 'before-each'; InModuleScope LoaAuditHarnessMod { Mock Get-HarnessThing { $global:LoaAuditHarnessValue } } }
+        It 'the It sees the BeforeEach mock' { Use-HarnessThing | Should -Be 'before-each' }
+    }
+    It '$script: inside InModuleScope is the module''s scope, not the test script''s' {
+        $script:harnessMarker = 'test-script'
+        InModuleScope LoaAuditHarnessMod { $script:harnessMarker } | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Harness H2: function visibility from a module-scope mock' {
+    It 'a test-script function is NOT visible to a module-scope mock' {
+        InModuleScope LoaAuditHarnessMod { Mock Get-HarnessThing { Get-ScriptScopeValue } }
+        { Use-HarnessThing } | Should -Throw -ExpectedMessage '*Get-ScriptScopeValue*'
+    }
+    It 'a global function IS visible to a module-scope mock' {
+        InModuleScope LoaAuditHarnessMod { Mock Get-HarnessThing { (New-LoaAuditTestGraphError 503).GetType().Name } }
+        Use-HarnessThing | Should -Be 'HttpResponseException'
+    }
+}
+
+Describe 'Harness H3: the error factory produces the shape Invoke-GraphWithRetry reads' {
+    BeforeEach { Mock Write-Log {} -ModuleName Helpers; Mock Write-Host {} -ModuleName Helpers; Mock Start-Sleep {} -ModuleName Helpers }
+    It 'carries the status code and the Retry-After header as Key/Value pairs' {
+        $e = New-LoaAuditTestGraphError 429 30
+        [int]$e.Response.StatusCode | Should -Be 429
+        $h = $e.Response.Headers | Where-Object { $_.Key -eq 'Retry-After' }
+        [int]($h.Value | Select-Object -First 1) | Should -Be 30
+    }
+    It 'Invoke-GraphWithRetry waits the factory''s Retry-After and then succeeds' {
+        $global:LoaAuditHarnessValue = 0
+        Mock Invoke-MgGraphRequest { $global:LoaAuditHarnessValue++; if ($global:LoaAuditHarnessValue -eq 1) { throw (New-LoaAuditTestGraphError 429 30) }; @{ ok = 1 } } -ModuleName Helpers
+        (Invoke-GraphWithRetry -Method GET -Uri 'https://graph.example/x' -MaxRetries 1).ok | Should -Be 1
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly -ParameterFilter { $Seconds -eq 30 }
+    }
+    It 'Invoke-GraphWithRetry -MaxRetries 0 makes one attempt and rethrows a retryable error' {
+        $global:LoaAuditHarnessValue = 0
+        Mock Invoke-MgGraphRequest { $global:LoaAuditHarnessValue++; throw (New-LoaAuditTestGraphError 503) } -ModuleName Helpers
+        { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.example/x' -MaxRetries 0 } | Should -Throw
+        $global:LoaAuditHarnessValue | Should -Be 1
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 0
+    }
+    It 'a 403 is rethrown at once whatever MaxRetries is' {
+        Mock Invoke-MgGraphRequest { throw (New-LoaAuditTestGraphError 403) } -ModuleName Helpers
+        { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.example/x' -MaxRetries 5 } | Should -Throw
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 0
+    }
+}
+
+# Harness H4 (the real Graph SDK request context: Get-MgRequestContext and Set-MgRequestContext, checked against Microsoft.Graph.Authentication
+# 2.36.1) was retired by plan revision 8d (2026-10-20). Nothing in the lane reads or changes the SDK request context any more, so there is no
+# behaviour left for it to pin, and it changed the REAL context of the test process (its AfterAll had to put the values back). Why the lane leaves
+# the context alone is in the SDK source (2.36.1, unchanged in 2.41.1): Set-MgRequestContext sets GraphSession.Instance.GraphHttpClient to null
+# (SetMgRequestContext.cs); the next call rebuilds the client from GraphSession.Instance.Environment, and an Invoke-MgGraphRequest call with an
+# absolute URI replaces that environment with one that has no AzureADEndpoint and does not restore it (InvokeMgGraphRequest.cs, PrepareUri and
+# ResetGraphSessionEnvironment), so the authority URL of the rebuilt client is invalid (AuthenticationHelpers.cs GetAuthorityUrl, HttpHelpers.cs
+# GetGraphHttpClient). tests/AuditLogCollection.Tests.ps1 pins the replacement: the lane makes no call to either cmdlet, and no production
+# PowerShell file calls Set-MgRequestContext.
+#
+# Harness H5 (the request-context double has the real object's four members with the real types) was retired with H4, together with the double
+# itself (New-LoaAuditTestRequestContext and $global:LoaAuditTestCtx in tests/AuditLogTestFixtures.ps1): the double only stood in for the real
+# context in the wrapper tests, and since revision 8d nothing reads it.

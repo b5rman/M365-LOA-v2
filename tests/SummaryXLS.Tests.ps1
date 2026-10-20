@@ -3,6 +3,8 @@
 # so a finding whose primary slot went to a higher-priority scenario vanished from its
 # tab -- a real run's Compliance Gap tab showed 36 of 46 compliance-gap holders.
 # Follows ExcelWriter.Tests.ps1's ImportExcel self-skip idiom (optional dependency).
+# The audit-log column Describes at the end build real Build-UserRow rows, which need the [UserContext] and [Recommendation] classes.
+using module ..\modules\Classes.psm1
 
 # Evaluated at Pester DISCOVERY time (file scope, not inside BeforeAll) so the -Skip
 # parameter on the Describe block below can actually see it.
@@ -1042,5 +1044,431 @@ Describe 'M365-SummaryXLS.ps1 -- a rebuilt category tab keeps its fills' -Skip:(
         $rebuilt.TierRgb     | Should -Not -BeNullOrEmpty
         $rebuilt.CategoryRgb | Should -BeExactly $master.CategoryRgb -Because 'the same finding must not read as two colours on two tabs'
         $rebuilt.TierRgb     | Should -BeExactly $master.TierRgb
+    }
+}
+
+# The thirteen audit-log evidence columns (audit-log collector, PR 1) stay out of the CUSTOMER-FACING workbook.
+# OutputWriter appends 'Power Apps Launches' ... 'Copilot Other Interactions' after column 108, and the INTERNAL workbook
+# (modules/ExcelWriter.psm1) keeps them on 'User Report' and on every category tab it writes. The workbook this script produces
+# leaves them out on every sheet (owner decision 2026-10-19, plan revision 8c), the way it leaves out 'Savings Breakdown', until a
+# later PR explains them on a card. The fixture is the real pipeline up to this script: Build-UserRow rows -> Export-LicenseOptimizationXlsx
+# -> M365-SummaryXLS.ps1, so the column order, the one table per sheet, the conditional formats and the category tabs are the ones a run
+# produces. Three kinds of sheet carry the columns and each needs its own proof: 'User Report'; a category tab this script KEEPS as it is
+# ('Dormant': the recomputed membership equals the old row count); and a tab it REBUILDS ('Compliance Gap': a tag-based member joins it).
+# 'Guest Account Review' is a category tab ExcelWriter writes and this script does not manage at all.
+Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the customer workbook' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\ExcelWriter.psm1" -Force -DisableNameChecking
+        Import-Module ImportExcel -DisableNameChecking -Force
+
+        # Listed here on purpose, not read from the script: the test states what the customer workbook must not show.
+        $script:auditColumns = @(
+            'Power Apps Launches', 'Power Apps Distinct', 'Power Apps Last Launch', 'Flow Authoring Events', 'Agent Interactions',
+            'Agent Authoring Events', 'Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts',
+            'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions'
+        )
+        $script:neighbourColumns = @('Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)', 'Archive Size (MB)', 'Unassessed Licence Cost (EUR)', 'Unassessed Licence Claimed (EUR)')
+
+        function script:New-AuditColumnsContext {
+            param([string]$Upn, [string[]]$Skus, [string]$UserType = 'Member')
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Example User'; $ctx.Department = 'IT'; $ctx.UserType = $UserType
+            $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
+            $ctx.AssignedSkus = ($Skus -join ';'); $ctx.LicenseFriendly = 'Microsoft 365 E3'; $ctx.SkuList = $Skus
+            $ctx.MonthlyCost = 36; $ctx.AnnualCost = 432
+            $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false
+            $ctx.EmailIntensity = 'Medium'; $ctx.TeamsIntensity = 'Medium'
+            # Every audit-log field carries a value, so a column that survives into the customer workbook shows data and not an empty cell.
+            $ctx.PpAppLaunches = 41; $ctx.PpAppsDistinct = 3; $ctx.PpAppLastLaunchUtc = '2026-10-10T08:30:15Z'; $ctx.PpFlowAuthoringEvents = 5
+            $ctx.PpAgentInteractions = 2; $ctx.PpAgentAuthoringEvents = 1
+            $ctx.CopilotInteractions = 47; $ctx.CopilotPrompts = 12; $ctx.CopilotDaysActive = 9; $ctx.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'
+            $ctx.CopilotHosts = 'Teams 30; Word 17'; $ctx.CopilotGroundedInteractions = 8; $ctx.CopilotPluginsEnabled = 2; $ctx.CopilotOtherInteractions = 4
+            return $ctx
+        }
+        function script:New-AuditColumnsRec {
+            param([string]$Tag, [string]$Category, [decimal]$Savings, [int]$Tier)
+            $rec = [Recommendation]::new()
+            $rec.Tag = $Tag; $rec.Text = "$Tag - fixture"; $rec.Category = $Category; $rec.Savings = $Savings; $rec.Tier = $Tier; $rec.Priority = 40; $rec.Confidence = 'High'
+            return $rec
+        }
+        function script:Get-SheetHeaders {
+            param([string]$Path, [string]$Sheet)
+            $package = Open-ExcelPackage -Path $Path
+            try {
+                $ws = $package.Workbook.Worksheets[$Sheet]
+                if ($null -eq $ws -or -not $ws.Dimension) { return $null }
+                return , @(1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text })
+            }
+            finally { Close-ExcelPackage $package -NoSave }
+        }
+
+        $inventory = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+        $dormant = { New-AuditColumnsRec -Tag 'DORMANT' -Category 'Dormant' -Savings 104.40 -Tier 1 }
+        $caGap = { New-AuditColumnsRec -Tag 'RISK_CA_COMPLIANCE' -Category 'Compliance Gap' -Savings 0 -Tier 3 }
+        $rows = @(
+            (Build-UserRow -Context (New-AuditColumnsContext 'holder@example.test' @('SPE_E3', 'Microsoft_365_Copilot')) -Recommendations @(& $dormant) -PrimaryCategory 'Dormant' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'plain@example.test' @('SPE_E3')) -Recommendations @(& $dormant) -PrimaryCategory 'Dormant' -SkuInventoryData $inventory)
+            # Dormant first, and carrying a CA-family tag: it joins the Compliance Gap tab by tag, which is what makes that tab differ and be rebuilt.
+            (Build-UserRow -Context (New-AuditColumnsContext 'dormca@example.test' @('SPE_E3')) -Recommendations @((& $dormant), (& $caGap)) -PrimaryCategory 'Dormant' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'ca@example.test' @('SPE_E3')) -Recommendations @(& $caGap) -PrimaryCategory 'Compliance Gap' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'guest@example.test' @('SPE_E3') -UserType 'Guest') -Recommendations @((New-AuditColumnsRec -Tag 'GUEST_REVIEW' -Category 'Guest Account Review' -Savings 432 -Tier 1)) -PrimaryCategory 'Guest Account Review' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'clean@example.test' @('SPE_E3')) -Recommendations @() -PrimaryCategory '' -SkuInventoryData $inventory)
+        )
+        $summary = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 2592; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 1210.8; 'Pct of Spend' = '' }
+        )
+        $script:folder = Join-Path $TestDrive 'sxls-audit-columns'
+        New-Item -ItemType Directory -Path $script:folder -Force | Out-Null
+        $script:internalFile = Export-LicenseOptimizationXlsx -UserRows $rows -SummaryRows $summary -OutputFolder $script:folder -Timestamp '20990101_000000' 6>$null
+        $script:sxLog = (& $script:scriptPath -OutputFolder $script:folder *>&1 | Out-String)
+        $script:customerFile = (Get-ChildItem $script:folder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Produces the customer-facing copy, and the fixture really exercises a KEPT tab and a REBUILT tab' {
+        $script:internalFile | Should -Not -BeNullOrEmpty
+        $script:customerFile | Should -Not -BeNullOrEmpty
+        $script:sxLog | Should -Match "Tab 'Dormant': 3 rows\W+already matches" -Because 'the Dormant tab is the one this script keeps as ExcelWriter wrote it'
+        $script:sxLog | Should -Match "Tab 'Compliance Gap': rebuilt 1\W+2 rows" -Because 'the Compliance Gap tab is the one this script deletes and re-exports'
+    }
+
+    It 'CONTROL: the internal workbook still carries all thirteen, together and in the CSV order, on every sheet that lists users' {
+        foreach ($sheet in @('User Report', 'Dormant', 'Compliance Gap', 'Guest Account Review')) {
+            $headers = Get-SheetHeaders -Path $script:internalFile -Sheet $sheet
+            $headers | Should -Not -BeNullOrEmpty -Because "non-vacuity: the internal workbook has a '$sheet' sheet"
+            $first = [array]::IndexOf($headers, $script:auditColumns[0])
+            $first | Should -BeGreaterThan 0 -Because "'$sheet' of the internal workbook must keep $($script:auditColumns[0])"
+            @($headers[$first..($first + 12)]) | Should -Be $script:auditColumns -Because "'$sheet' of the internal workbook keeps the thirteen together, in the CSV order"
+        }
+    }
+
+    It 'User Report has none of the thirteen and keeps every other column in its order' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'User Report'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'User Report'
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer.Count | Should -Be ($internal.Count - 13)
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'A category tab this script keeps (Dormant) has none of the thirteen and keeps every other column in its order' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Dormant'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Dormant'
+        $customer | Should -Not -BeNullOrEmpty
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'A category tab this script rebuilds (Compliance Gap) has none of the thirteen and keeps every other column in its order' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Compliance Gap'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Compliance Gap'
+        $customer | Should -Not -BeNullOrEmpty
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'A category tab this script does not manage (Guest Account Review) has none of the thirteen either' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Guest Account Review'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Guest Account Review'
+        $customer | Should -Not -BeNullOrEmpty
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'Leaves the rows and the neighbouring columns intact on User Report and on the kept tab' {
+        foreach ($sheet in @('User Report', 'Dormant')) {
+            $internalRows = @(Import-Excel -Path $script:internalFile -WorksheetName $sheet)
+            $customerRows = @(Import-Excel -Path $script:customerFile -WorksheetName $sheet)
+            $customerRows.Count | Should -Be $internalRows.Count -Because "'$sheet' keeps every row"
+            $differences = [System.Collections.Generic.List[string]]::new()
+            foreach ($row in $customerRows) {
+                $same = @($internalRows | Where-Object { $_.'User Principal Name' -eq $row.'User Principal Name' })
+                $same.Count | Should -Be 1
+                foreach ($column in $script:neighbourColumns) {
+                    if ("$($row.$column)" -ne "$($same[0].$column)") { $differences.Add("$sheet / $($row.'User Principal Name') / $column") }
+                }
+            }
+            @($differences) | Should -BeNullOrEmpty -Because 'the columns next to the removed block hold the values they held'
+        }
+    }
+
+    It 'Every table still matches its sheet: declared column count, column names and range all agree with the header row' {
+        $package = Open-ExcelPackage -Path $script:customerFile
+        try {
+            $checked = 0
+            foreach ($ws in $package.Workbook.Worksheets) {
+                foreach ($table in $ws.Tables) {
+                    $headers = @(1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text })
+                    $namespaces = [System.Xml.XmlNamespaceManager]::new($table.TableXml.NameTable)
+                    $namespaces.AddNamespace('d', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+                    $columns = $table.TableXml.SelectSingleNode('/d:table/d:tableColumns', $namespaces)
+                    $names = @($columns.SelectNodes('d:tableColumn', $namespaces) | ForEach-Object { $_.GetAttribute('name') })
+                    [int]$columns.GetAttribute('count') | Should -Be $names.Count -Because "the declared column count of table $($table.Name) on '$($ws.Name)' must be the number of columns it lists"
+                    ($table.Address.End.Column - $table.Address.Start.Column + 1) | Should -Be $names.Count -Because "the range of table $($table.Name) on '$($ws.Name)'"
+                    $names | Should -Be $headers -Because "the column names of table $($table.Name) on '$($ws.Name)' must be its header cells, in order"
+                    $checked++
+                }
+            }
+            $checked | Should -BeGreaterThan 3 -Because 'non-vacuity: User Report, the category tabs and the summary tabs all carry a table'
+        }
+        finally { Close-ExcelPackage $package -NoSave }
+    }
+}
+
+# One list of hidden columns: a column in the MIDDLE of a table. A legacy workbook still carries 'Savings Breakdown' (column 98 of a pre-fix
+# workbook), and this script already leaves it out of a rebuilt category tab; the same list now takes it, and the audit-log columns, off
+# 'User Report' too. Here both sit between retained columns of a real table, so the columns after them must move left, the table must shrink
+# with them and every value must stay in its own column.
+Describe 'M365-SummaryXLS.ps1 -- one list of hidden columns also works in the middle of a table' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $script:midFolder = Join-Path $TestDrive 'sxls-hidden-middle'
+        New-Item -ItemType Directory -Path $script:midFolder -Force | Out-Null
+        $midSource = Join-Path $script:midFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'mid1@c.com'; 'Savings Breakdown' = 'DORMANT=104.40;INACTIVE_ADDON=27.72'; 'Display Name' = 'Dormant One'
+                'Power Apps Launches' = 41; 'Assessment Category' = 'Dormant'; 'Copilot Hosts' = 'Teams 30'; 'All Tags' = 'DORMANT'
+                'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 200; 'Estimated Annual Savings (EUR)' = 104.40
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'mid2@c.com'; 'Savings Breakdown' = ''; 'Display Name' = 'Clean Two'
+                'Power Apps Launches' = ''; 'Assessment Category' = 'No Findings'; 'Copilot Hosts' = ''; 'All Tags' = ''
+                'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 400; 'Estimated Annual Savings (EUR)' = 0
+            }
+        ) | Export-Excel -Path $midSource -WorksheetName 'User Report' -TableName 'UserReport' -TableStyle Medium6 -FreezeTopRow -AutoFilter
+        # A seeded tab with a different row count, so that the Dormant tab is rebuilt from the (still unstripped) User Report in Pass 2.
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stale1@c.com'; 'Savings Breakdown' = 'x'; 'Power Apps Launches' = 1 }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale2@c.com'; 'Savings Breakdown' = 'x'; 'Power Apps Launches' = 1 }
+        ) | Export-Excel -Path $midSource -WorksheetName 'Dormant' -TableName 'Dormant' -TableStyle Medium6
+        # A plain sheet with no table at all, which the script neither keeps in its category map nor rebuilds: the removal must not depend on a table.
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'plain1@c.com'; 'Power Apps Launches' = 7; 'Display Name' = 'Plain One' }
+        ) | Export-Excel -Path $midSource -WorksheetName 'Guest Account Review'
+        & $script:scriptPath -OutputFolder $script:midFolder *> $null
+        $script:midOut = (Get-ChildItem $script:midFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Takes both the legacy and the audit-log column off User Report, keeps the others in order, and each value in its own column' {
+        $script:midOut | Should -Not -BeNullOrEmpty
+        $rows = @(Import-Excel -Path $script:midOut -WorksheetName 'User Report')
+        $rows.Count | Should -Be 2
+        $rows[0].PSObject.Properties.Name | Should -Be @('User Principal Name', 'Display Name', 'Assessment Category', 'All Tags', 'Assigned Licenses', 'Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)')
+        $rows[0].'Display Name' | Should -Be 'Dormant One'
+        $rows[0].'Assessment Category' | Should -Be 'Dormant'
+        [double]$rows[0].'Annual License Cost (EUR)' | Should -Be 200
+        [double]$rows[0].'Estimated Annual Savings (EUR)' | Should -Be 104.40
+        $rows[1].'Assessment Category' | Should -Be 'No Findings'
+        [double]$rows[1].'Annual License Cost (EUR)' | Should -Be 400
+    }
+
+    It 'Shrinks the table of User Report with its columns, so the declared count, the range and the names agree' {
+        $package = Open-ExcelPackage -Path $script:midOut
+        try {
+            $ws = $package.Workbook.Worksheets['User Report']
+            $ws.Tables.Count | Should -Be 1
+            $table = $ws.Tables[0]
+            $headers = @(1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text })
+            $namespaces = [System.Xml.XmlNamespaceManager]::new($table.TableXml.NameTable)
+            $namespaces.AddNamespace('d', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+            $columns = $table.TableXml.SelectSingleNode('/d:table/d:tableColumns', $namespaces)
+            $names = @($columns.SelectNodes('d:tableColumn', $namespaces) | ForEach-Object { $_.GetAttribute('name') })
+            $headers.Count | Should -Be 7
+            [int]$columns.GetAttribute('count') | Should -Be 7
+            $names | Should -Be $headers
+            ($table.Address.End.Column - $table.Address.Start.Column + 1) | Should -Be 7
+        }
+        finally { Close-ExcelPackage $package -NoSave }
+    }
+
+    It 'Leaves both off the rebuilt Dormant tab as well' {
+        $tab = @(Import-Excel -Path $script:midOut -WorksheetName 'Dormant')
+        $tab | Should -Not -BeNullOrEmpty
+        $tab[0].PSObject.Properties.Name | Should -Not -Contain 'Savings Breakdown'
+        $tab[0].PSObject.Properties.Name | Should -Not -Contain 'Power Apps Launches'
+        $tab[0].PSObject.Properties.Name | Should -Not -Contain 'Copilot Hosts'
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'mid1@c.com' }).Count | Should -Be 1
+    }
+
+    It 'Also takes the column off a sheet that has no table at all' {
+        $rows = @(Import-Excel -Path $script:midOut -WorksheetName 'Guest Account Review')
+        $rows.Count | Should -Be 1
+        $rows[0].PSObject.Properties.Name | Should -Be @('User Principal Name', 'Display Name')
+        $rows[0].'Display Name' | Should -Be 'Plain One'
+    }
+}
+
+# A failed run leaves NO customer workbook under the finished name (audit-log collector PR 1, Task 10 review). The script used to copy the
+# source workbook straight to its finished name, M365_LicenseAssessment_<ts>.xlsx, and to edit that copy in three passes, so a pass that threw
+# left a half-finished workbook under the name a customer file carries: after Pass 3 failed the copy still held the thirteen audit-log columns,
+# and the warning did not say the file remained. The copy is now worked on under another name and takes the finished name only through the
+# rename that follows the last pass, so the finished name either does not exist or is a complete workbook.
+#
+# The failures are injected at the ImportExcel cmdlets the script itself calls (a mock in this scope is seen by the script, which runs in a
+# child scope; a call a cmdlet makes inside the ImportExcel module is not intercepted): the save that ends Pass 1 (the first
+# Close-ExcelPackage), the rebuild of a category tab in Pass 2 (Export-Excel), the save that ends Pass 3 (the second Close-ExcelPackage), the
+# rename itself (Move-Item) and the copy of the source workbook, cut short after it wrote part of the file (Copy-Item). Every mock records
+# the folder's file names at the moment it throws, so the test sees the run MID-WAY and not only after the cleanup.
+#
+# A mock that passes a call on must call the REAL cmdlet, and a module-qualified name in the mock body (ImportExcel\Close-ExcelPackage) does
+# not: on Pester 5.7.1 it resolves back to the mock, so ONE call ran the mock body three times and the throw meant for the second save fired
+# inside the first one (the Pass 3 case was Pass 1 again, and a copy that was renamed before Pass 3 went unnoticed). The real cmdlet is
+# therefore captured once, before the mock exists, and called through that object: & $sxState.RealClose @PesterBoundParameters.
+#
+# Each case also PROVES where it failed, so that none can fall back to an earlier pass and still pass: the line of the script that was running
+# when the error was thrown (the first frame of the error's script stack trace that belongs to the script) must be the call the case names,
+# and the progress lines the script had printed by then must be those of the passes before it and none of the passes after it. The CONTROL
+# below shows that a run without a failure prints every one of those lines, so a pattern that never matches cannot make a case vacuous.
+#
+# Mock state: a mock body runs while the script under test is on the call stack, so `$script:` in it means THAT script's scope and finds
+# nothing of this file's (measured on Pester 5.7.1, pwsh 7.6.4: "The variable '$script:...' cannot be retrieved because it has not been
+# set"). The state is one hashtable, `$sxState`, set in the It and read by the mock through the dynamic scope chain, which does work.
+Describe 'M365-SummaryXLS.ps1 -- a pass that fails leaves no customer workbook under the finished name' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        # A source workbook with two of the audit-log columns (Power Apps Launches, Copilot Hosts) and the older Savings Breakdown column in it, and a stale Dormant tab so that Pass 2 rebuilds it.
+        function script:New-FailRunFixture {
+            param([string]$Folder)
+            New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+            $source = Join-Path $Folder 'M365_LicenseOptimization_20990101_000000.xlsx'
+            @(
+                [PSCustomObject]@{
+                    'User Principal Name' = 'fail1@c.com'; 'Savings Breakdown' = 'DORMANT=104.40'; 'Display Name' = 'Dormant One'
+                    'Power Apps Launches' = 41; 'Assessment Category' = 'Dormant'; 'Copilot Hosts' = 'Teams 30'; 'All Tags' = 'DORMANT'
+                    'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 200
+                }
+                [PSCustomObject]@{
+                    'User Principal Name' = 'fail2@c.com'; 'Savings Breakdown' = ''; 'Display Name' = 'Clean Two'
+                    'Power Apps Launches' = ''; 'Assessment Category' = 'No Findings'; 'Copilot Hosts' = ''; 'All Tags' = ''
+                    'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 400
+                }
+            ) | Export-Excel -Path $source -WorksheetName 'User Report' -TableName 'UserReport' -TableStyle Medium6 -FreezeTopRow -AutoFilter
+            @(
+                [PSCustomObject]@{ 'User Principal Name' = 'stale1@c.com'; 'Power Apps Launches' = 1 }
+                [PSCustomObject]@{ 'User Principal Name' = 'stale2@c.com'; 'Power Apps Launches' = 1 }
+            ) | Export-Excel -Path $source -WorksheetName 'Dormant' -TableName 'Dormant' -TableStyle Medium6
+            return $source
+        }
+        # The file names in the folder right now, sorted, one per output item. Called by the injected mocks (a function of this file's scope).
+        function script:Get-FolderFileNames {
+            param([string]$Folder)
+            Get-ChildItem -LiteralPath $Folder -File | ForEach-Object { $_.Name } | Sort-Object
+        }
+        # The text of the line of the script under test that was running when an error was thrown: the first frame of the error's script stack
+        # trace that belongs to the script (the frames above it are the mock and Pester). '' when the trace holds no frame of the script.
+        function script:Get-ThrowSiteText {
+            param($ErrorRecord, [string]$ScriptPath)
+            $leaf = [regex]::Escape([System.IO.Path]::GetFileName($ScriptPath))
+            foreach ($frame in @("$($ErrorRecord.ScriptStackTrace)" -split '\r?\n')) {
+                $found = [regex]::Match($frame, $leaf + ': line (\d+)\s*$')
+                if ($found.Success) { return ((Get-Content -LiteralPath $ScriptPath)[[int]$found.Groups[1].Value - 1]).Trim() }
+            }
+            return ''
+        }
+        # Runs the script on a folder with every stream merged into one list, as it goes, so that what the script printed BEFORE an error is kept.
+        # Returns the error that ended the run ($null when none), the information lines and the warnings.
+        function script:Invoke-SummaryXlsScript {
+            param([string]$ScriptPath, [string]$Folder)
+            $out = [System.Collections.Generic.List[object]]::new()
+            $thrown = $null
+            try { & $ScriptPath -OutputFolder $Folder *>&1 | ForEach-Object { $out.Add($_) } }
+            catch { $thrown = $_ }
+            @{
+                Thrown   = $thrown
+                Progress = @($out | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$_" })
+                Warnings = @($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object { "$($_.Message)" })
+            }
+        }
+        # The progress lines of the passes, by name. The CONTROL below proves that a run without a failure prints each of them.
+        $script:sxProgressPattern = @{
+            copy    = '^\[INFO\] Working copy: partial-M365_LicenseAssessment_'
+            rebuilt = 'rebuilt .* rows \(Export-Excel\)'
+            removed = 'removed \d+ column\(s\) the customer workbook does not show'
+            done    = '\[DONE\] Customer-facing XLSX created'
+        }
+    }
+
+    It 'leaves only the source workbook when <Pass> fails, fails where it says, never has the finished name while a pass is running, and says that no workbook was written' -ForEach @(
+        @{ Pass = 'Pass 1 (the save that ends it)'; Key = 'pass1'; Break = 'close'; On = 1
+            Site = '^Close-ExcelPackage \$pkg$'; Reached = @('copy'); NotReached = @('rebuilt', 'removed', 'done') }
+        @{ Pass = 'Pass 2 (a category-tab rebuild)'; Key = 'pass2'; Break = 'export'; On = 1
+            Site = 'Export-Excel -Path \$workXlsx -WorksheetName \$tabName'; Reached = @('copy'); NotReached = @('rebuilt', 'removed', 'done') }
+        @{ Pass = 'Pass 3 (the save that ends the hidden-column removal)'; Key = 'pass3'; Break = 'close'; On = 2
+            Site = '^Close-ExcelPackage \$hidePkg$'; Reached = @('copy', 'rebuilt', 'removed'); NotReached = @('done') }
+        @{ Pass = 'the rename that follows the last pass'; Key = 'rename'; Break = 'move'; On = 1
+            Site = '^Move-Item -LiteralPath \$workXlsx -Destination \$customerXlsx -Force$'; Reached = @('copy', 'rebuilt', 'removed'); NotReached = @('done') }
+        @{ Pass = 'the copy of the source workbook, cut short'; Key = 'copy'; Break = 'copy'; On = 1
+            Site = '^Copy-Item -Path \$sourceXlsx -Destination \$workXlsx -Force$'; Reached = @(); NotReached = @('copy', 'rebuilt', 'removed', 'done') }
+    ) {
+        $folder = Join-Path $TestDrive ('sxls-fail-' + $Key)
+        $source = New-FailRunFixture -Folder $folder
+        $sourceName = Split-Path -Leaf $source
+        $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        # RealClose is the real cmdlet, captured BEFORE the mock exists (see the comment above the Describe).
+        $sxState = @{ Folder = $folder; Text = "injected failure in $Key"; On = $On; Calls = 0; Seen = $null; RealClose = (Get-Command -Name Close-ExcelPackage -Module ImportExcel) }
+        switch ($Break) {
+            'export' { Mock Export-Excel { $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text } }
+            'move' { Mock Move-Item { $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text } }
+            'copy' { Mock Copy-Item { [System.IO.File]::WriteAllBytes([string]$PesterBoundParameters.Destination, [byte[]]@(80, 75, 3, 4)); $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text } }
+            'close' {
+                Mock Close-ExcelPackage {
+                    $sxState.Calls++
+                    if ($sxState.Calls -eq $sxState.On) { $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text }
+                    & $sxState.RealClose @PesterBoundParameters
+                }
+            }
+        }
+
+        $ran = Invoke-SummaryXlsScript -ScriptPath $script:scriptPath -Folder $folder
+        $thrown = $ran.Thrown
+
+        $thrown | Should -Not -BeNullOrEmpty -Because 'the failure still reaches the orchestrator, whose own catch logs it'
+        "$($thrown.Exception.Message)" | Should -BeLike "*$($sxState.Text)*"
+        $sxState.Seen | Should -Not -BeNullOrEmpty -Because 'the injected failure ran, so the pass was reached'
+        if ($Break -eq 'close') { $sxState.Calls | Should -Be $On -Because 'the throw fired on the save this case names and not on an earlier one' }
+        (Get-ThrowSiteText -ErrorRecord $thrown -ScriptPath $script:scriptPath) | Should -Match $Site -Because 'the failure was thrown at the call this case names'
+        foreach ($name in $Reached) { @($ran.Progress | Where-Object { $_ -match $script:sxProgressPattern[$name] }).Count | Should -BeGreaterThan 0 -Because "the script had printed its '$name' line when the failure fired" }
+        foreach ($name in $NotReached) { @($ran.Progress | Where-Object { $_ -match $script:sxProgressPattern[$name] }).Count | Should -Be 0 -Because "the script had not printed its '$name' line when the failure fired" }
+        @($sxState.Seen | Where-Object { $_ -like 'M365_LicenseAssessment_*' }).Count | Should -Be 0 -Because 'the finished name does not exist while a pass is still running'
+        @($sxState.Seen | Where-Object { $_ -ne $sourceName }).Count | Should -Be 1 -Because 'the copy being edited sits under another name, so there is something to edit'
+        @(Get-FolderFileNames -Folder $folder) | Should -Be @($sourceName) -Because 'a failed run leaves no customer workbook and no working copy behind'
+        (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash | Should -Be $sourceHash -Because 'the source workbook is never touched'
+        @($ran.Warnings | Where-Object { $_ -like '*No customer workbook was written by this run*' }).Count | Should -Be 1 -Because 'the warning says that nothing was written'
+        @($ran.Warnings | Where-Object { $_ -like '*because a step of this post-processor failed*' }).Count | Should -Be 1 -Because 'the warning names a step, not only a pass: the copy and the rename can fail too'
+    }
+
+    It 'says so when the working copy cannot be removed, keeps the error that ended the run, and still leaves nothing under the finished name' {
+        $folder = Join-Path $TestDrive 'sxls-fail-locked'
+        $source = New-FailRunFixture -Folder $folder
+        $sourceName = Split-Path -Leaf $source
+        $sxState = @{ Text = 'injected failure in pass 2' }
+        Mock Export-Excel { throw $sxState.Text }
+        Mock Remove-Item { throw 'the file is locked' }
+        $ran = Invoke-SummaryXlsScript -ScriptPath $script:scriptPath -Folder $folder
+        "$($ran.Thrown.Exception.Message)" | Should -BeLike '*injected failure in pass 2*' -Because 'a failed clean-up must not replace the error that ended the run'
+        $names = @(Get-FolderFileNames -Folder $folder)
+        @($names | Where-Object { $_ -like 'M365_LicenseAssessment_*' }).Count | Should -Be 0 -Because 'whatever happens to the working copy, the finished name does not exist'
+        @($names | Where-Object { $_ -ne $sourceName }).Count | Should -Be 1 -Because 'the working copy that could not be removed is still there, under its own name'
+        @($ran.Warnings | Where-Object { $_ -like '*No customer workbook was written by this run*' }).Count | Should -Be 1
+        @($ran.Warnings | Where-Object { $_ -like '*could not be removed*' }).Count | Should -Be 1 -Because 'the leftover is named, so that it is deleted by hand'
+    }
+
+    It 'CONTROL: the same fixture without a failure ends with the finished workbook, complete, prints every progress line the cases above look for, and leaves nothing else beside the source' {
+        $folder = Join-Path $TestDrive 'sxls-fail-control'
+        $source = New-FailRunFixture -Folder $folder
+        $sourceName = Split-Path -Leaf $source
+        $ran = Invoke-SummaryXlsScript -ScriptPath $script:scriptPath -Folder $folder
+        $ran.Thrown | Should -BeNullOrEmpty
+        foreach ($name in 'copy', 'rebuilt', 'removed', 'done') { @($ran.Progress | Where-Object { $_ -match $script:sxProgressPattern[$name] }).Count | Should -BeGreaterThan 0 -Because "non-vacuity: a healthy run prints the '$name' line the cases above rely on" }
+        @($ran.Warnings | Where-Object { $_ -like '*No customer workbook*' }).Count | Should -Be 0 -Because 'a healthy run does not warn that nothing was written'
+        $names = @(Get-FolderFileNames -Folder $folder)
+        $finished = @($names | Where-Object { $_ -like 'M365_LicenseAssessment_*.xlsx' })
+        $finished.Count | Should -Be 1
+        $names.Count | Should -Be 2 -Because 'the source and the finished workbook, no working copy'
+        $names | Should -Contain $sourceName
+        $columns = @(Import-Excel -Path (Join-Path $folder $finished[0]) -WorksheetName 'User Report')[0].PSObject.Properties.Name
+        $columns | Should -Not -Contain 'Power Apps Launches' -Because 'non-vacuity: every pass ran to its end'
+        $columns | Should -Not -Contain 'Savings Breakdown'
+        $columns | Should -Contain 'Display Name'
     }
 }

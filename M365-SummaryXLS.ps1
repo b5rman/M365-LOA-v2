@@ -14,6 +14,8 @@
     - Rebuilds category tabs by primary Assessment Category (consistent with HTML)
     - Fixes conditional formatting (OK → No Findings)
     - Removes Executive Summary tab (HTML/Word serve as exec summary)
+    - Leaves the audit-log evidence columns and the raw Savings Breakdown out of every sheet (one list, $customerHiddenColumns)
+    - Builds the customer copy under a working name and renames it to its finished name only after the last pass, so a failed run leaves no customer workbook
 
     Zero changes to source LOA, heatmap, or Word report scripts.
 
@@ -98,9 +100,13 @@ Write-Host "[INFO] Source: $($sourceFiles[0].Name)" -ForegroundColor Cyan
 
 # ── Create customer-facing copy ──────────────────────────────────────────────
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+# The FINISHED name, M365_LicenseAssessment_<ts>.xlsx, is written by one rename, after the last pass has saved (the end of this script); every pass edits a
+# WORKING copy under another name instead. It sits in the same folder, so that the rename stays on one volume and is atomic, and it still ends in .xlsx,
+# because Import-Excel refuses any other extension; it starts with 'partial-', so no glob for a customer workbook (M365_LicenseAssessment_*.xlsx) matches it.
+# A pass that throws therefore cannot leave a half-finished workbook under the finished name. Deleting the copy in a catch block would not promise that:
+# the delete can fail on a locked file, and a run that is killed never reaches its catch block.
 $customerXlsx = Join-Path $OutputFolder "M365_LicenseAssessment_$ts.xlsx"
-Copy-Item -Path $sourceXlsx -Destination $customerXlsx -Force
-Write-Host "[INFO] Created customer copy: M365_LicenseAssessment_$ts.xlsx" -ForegroundColor Cyan
+$workXlsx = Join-Path $OutputFolder "partial-M365_LicenseAssessment_$ts.xlsx"
 
 # ── Configuration ────────────────────────────────────────────────────────────
 $headerRenames = @{
@@ -125,6 +131,32 @@ $removeCategories = [System.Collections.Generic.HashSet[string]]::new(
     [System.StringComparer]::OrdinalIgnoreCase)
 $removeCategories.Add('Copilot Active') | Out-Null
 $removeCategories.Add('No Findings') | Out-Null
+
+# Columns the customer-facing workbook never shows: ONE list, read twice. Pass 2 leaves them out of every category tab it rebuilds
+# (Select-Object -ExcludeProperty), and Pass 3 removes them in place from every other sheet that still carries one -- 'User Report',
+# the category tabs this script keeps as ExcelWriter wrote them, and the tabs it does not manage.
+#  - 'Savings Breakdown' carries RAW per-assessment figures (pre-cap, pre-Tier-1-supersede) that do not reconcile with the
+#    'Estimated Annual Savings (EUR)' next to it. modules/ExcelWriter.psm1 already leaves it out of its own sheets, so it can only
+#    reach this script in a legacy or externally produced workbook.
+#  - The thirteen audit-log evidence columns (audit-log collector PR 1; owner decision 2026-10-19) stay in the CSV and in the INTERNAL
+#    workbook, which keeps them (ExcelWriter.psm1 is not changed). The customer workbook leaves them out until a later PR explains
+#    them on a card. Names exactly as OutputWriter.psm1 writes them, in the CSV order.
+$customerHiddenColumns = @(
+    'Savings Breakdown'
+    'Power Apps Launches'
+    'Power Apps Distinct'
+    'Power Apps Last Launch'
+    'Flow Authoring Events'
+    'Agent Interactions'
+    'Agent Authoring Events'
+    'Copilot Interactions'
+    'Copilot Prompts'
+    'Copilot Days Active'
+    'Copilot Hosts'
+    'Copilot Grounded Interactions'
+    'Copilot Plugins Enabled'
+    'Copilot Other Interactions'
+)
 
 $tabCategoryMap = [ordered]@{
     'Admin Review'       = @('Admin Review', 'Dormant Admin Review')
@@ -368,12 +400,58 @@ function Set-LoaAssessmentFills {
     return $filledCells
 }
 
+# Removes every column whose header (row 1) is listed in $Name from ONE worksheet, in place, and returns how many it removed.
+#
+# The columns go right to left, one at a time, so that a removal never shifts a column still waiting for its turn. EPPlus 4.5
+# (ImportExcel 7.8.10) shrinks a worksheet's Excel table with its columns -- the range and the table's column list both, a column in
+# the middle of the table included -- but it leaves the table's declared column count (tableColumns/@count) at the OLD number while the
+# part lists fewer columns. Measured with Excel 16: it opens such a file without a repair, so the stale count is not what Excel
+# rejects; the part still contradicts itself, so the count is written back from the columns the part really lists. Deleting the table
+# and adding it again does NOT work here: EPPlus 4.5 keeps the deleted table's part in the package beside the new one, so the sheet
+# would end up with two overlapping tables.
+# EPPlus 4.5's DeleteColumn also leaves a sheet's conditional formats where they were (measured: a format on column C still covers column C after
+# column B is deleted), so one that sits to the right of a removed column would end up over the wrong column; no run reaches that today, because
+# every conditionally formatted column that ExcelWriter writes lies to the left of the hidden ones.
+function Remove-LoaHiddenColumn {
+    param(
+        [Parameter(Mandatory)][object]$Worksheet,
+        [Parameter(Mandatory)][string[]]$Name
+    )
+
+    if (-not $Worksheet.Dimension) { return 0 }
+    $hidden = [System.Collections.Generic.HashSet[string]]::new([string[]]$Name, [System.StringComparer]::OrdinalIgnoreCase)
+    $columns = [System.Collections.Generic.List[int]]::new()
+    for ($c = 1; $c -le $Worksheet.Dimension.End.Column; $c++) {
+        if ($hidden.Contains($Worksheet.Cells[1, $c].Text)) { $columns.Add($c) }
+    }
+    if ($columns.Count -eq 0) { return 0 }
+
+    for ($i = $columns.Count - 1; $i -ge 0; $i--) { $Worksheet.DeleteColumn($columns[$i]) }
+
+    foreach ($table in $Worksheet.Tables) {
+        $namespaces = [System.Xml.XmlNamespaceManager]::new($table.TableXml.NameTable)
+        $namespaces.AddNamespace('d', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+        $listed = $table.TableXml.SelectSingleNode('/d:table/d:tableColumns', $namespaces)
+        if ($null -eq $listed) { continue }
+        $listed.SetAttribute('count', [string]$listed.SelectNodes('d:tableColumn', $namespaces).Count)
+    }
+    return $columns.Count
+}
+
 $changesApplied = 0
+
+# From here to the rename at the end, everything runs inside ONE try block, deliberately not re-indented (the orchestrator's Stage 3-6 wrap does the same):
+# a failure anywhere in it -- the copy, a pass, the rename -- ends in the catch block, which says that no customer workbook was written, and in the finally
+# block, which removes the working copy.
+try {
+
+Copy-Item -Path $sourceXlsx -Destination $workXlsx -Force
+Write-Host "[INFO] Working copy: partial-M365_LicenseAssessment_$ts.xlsx (it becomes M365_LicenseAssessment_$ts.xlsx once every pass has finished)" -ForegroundColor Cyan
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PASS 1: EPPlus in-memory changes (renames, category values, chart, cleanup)
 # ══════════════════════════════════════════════════════════════════════════════
-$pkg = Open-ExcelPackage -Path $customerXlsx
+$pkg = Open-ExcelPackage -Path $workXlsx
 
 # ── Rename headers + category values across all tabs ─────────────────────────
 foreach ($ws in $pkg.Workbook.Worksheets) {
@@ -591,6 +669,8 @@ Close-ExcelPackage $pkg
 # ══════════════════════════════════════════════════════════════════════════════
 # PASS 2: Rebuild category tabs using Export-Excel (consistent table formatting)
 # ══════════════════════════════════════════════════════════════════════════════
+# The category tabs Pass 2 re-exports, by name: they are written without the hidden columns, so Pass 3 leaves them alone.
+$rebuiltTabs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 if ($tabRebuildData.Count -gt 0) {
     # Import User Report data as PSObjects (headers already renamed in Pass 1)
     # FIX 1 (whole-branch review): column 98 'Savings Breakdown' carries RAW per-assessment
@@ -600,8 +680,10 @@ if ($tabRebuildData.Count -gt 0) {
     # workbook could still carry it there -- exclude it again on this independent rebuild,
     # same belt-and-braces reasoning as the DR-008 sanitizer re-applied at this call site
     # below (a value could still start with '=' even after ExcelWriter.psm1's own fix).
+    # The exclusion is the whole $customerHiddenColumns list now: ExcelWriter.psm1 KEEPS the audit-log evidence columns, and this
+    # import still sees them on 'User Report' (Pass 3 has not run yet), so they must not reach the rebuilt tab.
     # Select-Object -ExcludeProperty on an absent property is a documented no-op, not a throw.
-    $allUsers = @(Import-Excel -Path $customerXlsx -WorksheetName 'User Report' | Select-Object -ExcludeProperty 'Savings Breakdown')
+    $allUsers = @(Import-Excel -Path $workXlsx -WorksheetName 'User Report' | Select-Object -ExcludeProperty $customerHiddenColumns)
 
     foreach ($tabName in $tabRebuildData.Keys) {
         $info = $tabRebuildData[$tabName]
@@ -621,7 +703,7 @@ if ($tabRebuildData.Count -gt 0) {
         # call site, separate from the one ExcelWriter.psm1 already sanitizes -- a value
         # read back via Import-Excel above could still start with '=' (e.g. a legacy source
         # workbook produced before that fix), so this must sanitize again here too.
-        (ConvertTo-XlsxSafeRows -Rows $filtered) | Export-Excel -Path $customerXlsx -WorksheetName $tabName `
+        (ConvertTo-XlsxSafeRows -Rows $filtered) | Export-Excel -Path $workXlsx -WorksheetName $tabName `
             -TableName ($tabName -replace '[^A-Za-z0-9]', '') -TableStyle Medium6 `
             -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
             $ws = $_.Workbook.Worksheets[$tabName]
@@ -644,8 +726,46 @@ if ($tabRebuildData.Count -gt 0) {
             $_.Dispose()
         }
 
+        [void]$rebuiltTabs.Add($tabName)
         $changesApplied++
         Write-Host "[INFO] Tab '$tabName': rebuilt $($info.OldCount) → $($filtered.Count) rows (Export-Excel)" -ForegroundColor Green
+    }
+}
+
+# ==============================================================================
+# PASS 3: the hidden columns come off every sheet Pass 2 did not just build
+# ==============================================================================
+# 'User Report', the category tabs this script keeps as ExcelWriter wrote them and the tabs it does not manage (for example 'Guest
+# Account Review') still carry the columns of $customerHiddenColumns; a tab Pass 2 rebuilt was exported without them. The pass runs AFTER
+# Pass 2 on purpose: the rebuild reads 'User Report' back from disk, so the rebuilt tabs stay free of the columns through their own
+# -ExcludeProperty and not through this removal.
+$hidePkg = Open-ExcelPackage -Path $workXlsx
+$hiddenColumnsRemoved = 0
+foreach ($ws in $hidePkg.Workbook.Worksheets) {
+    if ($rebuiltTabs.Contains($ws.Name)) { continue }
+    $removed = Remove-LoaHiddenColumn -Worksheet $ws -Name $customerHiddenColumns
+    if ($removed -gt 0) {
+        $hiddenColumnsRemoved += $removed
+        Write-Host "[INFO] Tab '$($ws.Name)': removed $removed column(s) the customer workbook does not show" -ForegroundColor Green
+    }
+}
+if ($hiddenColumnsRemoved -gt 0) {
+    Close-ExcelPackage $hidePkg
+    $changesApplied += $hiddenColumnsRemoved
+} else {
+    Close-ExcelPackage $hidePkg -NoSave
+}
+
+# The one moment the finished name comes into existence: the rename of a working copy that every pass has saved. A rename inside one folder is atomic,
+# so a reader finds the complete workbook or nothing.
+Move-Item -LiteralPath $workXlsx -Destination $customerXlsx -Force
+} catch {
+    Write-Warning "No customer workbook was written by this run: M365_LicenseAssessment_$ts.xlsx was not created, because a step of this post-processor failed."
+    throw
+} finally {
+    if (Test-Path -LiteralPath $workXlsx) {
+        try { Remove-Item -LiteralPath $workXlsx -Force -ErrorAction Stop }
+        catch { Write-Warning "The unfinished working copy $(Split-Path -Leaf $workXlsx) could not be removed. It is no customer workbook; delete it." }
     }
 }
 

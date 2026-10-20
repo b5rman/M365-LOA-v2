@@ -2018,3 +2018,35 @@ Describe 'App-Registration setup: every way out closes the log, every failure ca
         }
     }
 }
+
+Describe 'App-Registration setup: the Purview audit log permission (audit-log collector, PR 1)' {
+    # The collector reads the unified audit log through Graph Audit Search (POST security/auditLog/queries), which needs the
+    # application permission AuditLogsQuery.Read.All. Owner decision 2026-10-18: it is the ONLY permission added. Learn's
+    # "Get auditLogQuery" page names ThreatIntelligence.Read.All for the status read, but that permission is not requested:
+    # the first live run settles the route, and a refused status read shows as a warning naming the permission, never as a zero.
+    # STEP 6 (request), STEP 8 (consent), STEP 8b (reconciliation) and STEP 11 (the details file) all iterate $graphPermissions,
+    # so the entry in the array and its description are all the script needs.
+
+    It 'Requests AuditLogsQuery.Read.All with a description, as the last Graph permission' {
+        $script:setupSource | Should -Match '"CallRecords\.Read\.All",\s*#[^\r\n]*\r?\n\s*"AuditLogsQuery\.Read\.All"\s*#'
+        $script:setupSource | Should -Match '"AuditLogsQuery\.Read\.All"\s*=\s*"Purview audit log'
+    }
+
+    It 'Lists it last in the parsed $graphPermissions array, once, with no ThreatIntelligence.Read.All beside it' {
+        $assignment = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $_.Left.VariablePath.UserPath -eq 'graphPermissions' })
+        $assignment.Count | Should -Be 1 -Because 'non-vacuity: exactly one top-level $graphPermissions assignment must be found'
+        $names = @($assignment[0].Right.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+        $names.Count | Should -BeGreaterThan 10 -Because 'non-vacuity: the permission names must really be read from the array'
+        $names[-1] | Should -BeExactly 'AuditLogsQuery.Read.All'
+        @($names | Where-Object { $_ -eq 'AuditLogsQuery.Read.All' }).Count | Should -Be 1
+        $names | Should -Not -Contain 'ThreatIntelligence.Read.All' -Because 'owner decision 2026-10-18: AuditLogsQuery.Read.All is the only permission added for the audit log'
+    }
+
+    It 'States the privacy promise in the description, word for word' {
+        $descriptions = Get-SetupAssignmentText -Name 'graphPermissionDescriptions'
+        $descriptions | Should -Match 'reads audit records to count activity and does not retain, log or export file names, URLs, message content or any raw audit content'
+    }
+}

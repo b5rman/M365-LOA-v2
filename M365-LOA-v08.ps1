@@ -36,6 +36,16 @@ using module .\modules\Classes.psm1
 .PARAMETER SkipPbiActivity
     Skip the Power BI Admin activity-events collection (Fabric read-only admin APIs).
     Without it, 176 is skipped and the SKU-only Power BI checks (095/175) remain.
+.PARAMETER SkipAuditLog
+    Skip the Purview unified audit log collection (Power Apps, Power Automate and Copilot activity, read through Graph audit search).
+    With this switch no audit search is submitted and the audit-log columns of the CSV stay blank (unread).
+.PARAMETER AuditLogWaitMinutes
+    Minutes the drain at the end of stage 3 may spend reading the audit log searches, 1 to 180. No new request starts after that limit; a request already running can end later. Default: 15.
+.PARAMETER AuditLogMaxInFlight
+    Most audit log searches submitted at once, 1 to 50. Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it. Default: 40.
+.PARAMETER PowerPlatformAuditCoverageConfirmed
+    The operator's statement that the customer confirmed every relevant production environment logs to Purview for the audit window.
+    It is necessary, not sufficient, for an absence of activity in the audit log to be read as a measured zero: audit ingestion confirmed on, a complete read and an observed pipeline are needed too. Without it only observed activity is reported.
 .PARAMETER SkipCompliance
     Skip Security & Compliance posture collection (DLP, sensitivity labels, retention). Defaults to the value of -SkipEXO if not specified.
 .PARAMETER VerboseLog
@@ -78,6 +88,16 @@ param(
     [ValidateRange(1, 2147483647)]
     [int]$MaxArchiveMailboxes = 2000,
     [switch]$SkipPbiActivity,
+    # Purview unified audit log (Power Apps, Power Automate and Copilot usage; modules/AuditLogCollection.psm1): the searches are submitted right
+    # after the connection and drained after the sign-in stage. The two numbers carry the module's own ranges.
+    [switch]$SkipAuditLog,
+    [ValidateRange(1, 180)]
+    [int]$AuditLogWaitMinutes = 15,
+    [ValidateRange(1, 50)]
+    [int]$AuditLogMaxInFlight = 40,
+    # The operator's statement that the customer confirmed every relevant production environment logs to Purview for the window: the one fact the
+    # collector cannot establish itself, and a necessary (not sufficient) condition for reading a zero in the audit log as a measured zero.
+    [switch]$PowerPlatformAuditCoverageConfirmed,
     [switch]$SkipCompliance,
     [switch]$VerboseLog,
     [switch]$NoHeatmap,
@@ -173,6 +193,7 @@ Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force -DisableNameCh
 Import-Module "$PSScriptRoot\modules\PstnCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SignInLogCollection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
@@ -211,7 +232,21 @@ $_requiredCtxProps = @(
     'ExternalUserState',
     'ArchiveSizeMB',
     'UnassessedAnnualCost',
-    'UnassessedSkus'
+    'UnassessedSkus',
+    'PpAppLaunches',
+    'PpAppsDistinct',
+    'PpAppLastLaunchUtc',
+    'PpFlowAuthoringEvents',
+    'PpAgentInteractions',
+    'PpAgentAuthoringEvents',
+    'CopilotInteractions',
+    'CopilotPrompts',
+    'CopilotDaysActive',
+    'CopilotLastInteractionUtc',
+    'CopilotHosts',
+    'CopilotGroundedInteractions',
+    'CopilotPluginsEnabled',
+    'CopilotOtherInteractions'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })
@@ -293,6 +328,30 @@ try {
 # ==============================================================================
 $SkippedWarnings = [System.Collections.Generic.List[string]]::new()
 
+# 3-0. Purview unified audit log (Power Apps, Power Automate and Copilot usage; modules/AuditLogCollection.psm1): the ingestion preflight and the
+# search submission. Both run right here, before any usage report, so that the searches are running at the service while the rest of stage 3
+# collects; the drain is the last step of the stage (3h). The preflight MUST come before the compliance stage (3e) connects Security & Compliance
+# PowerShell: that session's copy of Get-AdminAuditLogConfig always reports UnifiedAuditLogIngestionEnabled = False (Microsoft Learn,
+# Get-AdminAuditLogConfig), which would read as "auditing is off" on every tenant. Inside the Stage 3-6 wrap above on purpose: Connect-LOA may
+# already have lowered the report privacy setting, and an unexpected throw anywhere from here on must still get the opt-in restore.
+# Everything starts at its "nothing collected" value, so every key exists whatever happens below: $AuditLogIngestion is $true, $false or $null
+# (unread: -SkipEXO, a failed connection, a failed read), $AuditLogHandle says whether anything was submitted (the drain runs only when it was)
+# and $AuditLogData is the default result until the drain replaces it. -PowerPlatformAuditCoverageConfirmed is the operator's statement that the
+# customer confirmed every relevant production environment logs to Purview for the window; the collector cannot establish that itself, and
+# without it no zero in the audit log is ever read as a measured zero.
+$AuditLogIngestion = $null
+$AuditLogHandle = @{ Submitted = $false }
+$AuditLogData = Get-AuditLogDefaultResult
+if ($PowerPlatformAuditCoverageConfirmed) {
+    Write-Log "Operator asserted -PowerPlatformAuditCoverageConfirmed: the customer confirmed that every relevant production environment logs to Purview for the audit window"
+}
+if (-not $SkipAuditLog) {
+    $AuditLogIngestion = Get-UnifiedAuditLogIngestionState -ExoConnected $ConnectionState.ExoConnected -SkippedWarnings $SkippedWarnings
+    $AuditLogHandle = Start-AuditLogQueries -ReportPeriod $ReportPeriod -Now ([datetime]::UtcNow) -IngestionEnabled $AuditLogIngestion -MaxInFlight $AuditLogMaxInFlight -SkippedWarnings $SkippedWarnings
+} else {
+    Write-Log "Audit log collection skipped (-SkipAuditLog)" -Level WARN
+}
+
 # 3a. Graph reports (parallel download)
 $Reports = Get-GraphReports -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWarnings
 $Lookups = Build-ReportLookups -Reports $Reports
@@ -348,6 +407,13 @@ if ($SkuInventoryData.SignInDataLoaded -eq $true) {
     $SignInLogData = Get-SignInLogData -CandidateUpns $niCandidates -SkippedWarnings $SkippedWarnings -MaxConcurrency $SignInMaxConcurrency
 } else {
     Write-Log "Sign-in log profiling skipped -- signInActivity data was not loaded (candidate selection depends on it)" -Level WARN
+}
+
+# 3h. Purview unified audit log: drain the searches submitted at the top of this stage (3-0). Last on purpose: they have been running at the service
+# through everything above, and the drain's own deadline (-AuditLogWaitMinutes) starts here. Only a handle that was submitted is drained; a skipped,
+# switched-off, refused or failed submission leaves the default result in place (nothing loaded, nothing measured).
+if ($AuditLogHandle.Submitted -eq $true) {
+    $AuditLogData = Complete-AuditLogQueries -Handle $AuditLogHandle -WaitMinutes $AuditLogWaitMinutes -SkippedWarnings $SkippedWarnings
 }
 
 if ($SkippedWarnings.Count -gt 0) {
@@ -449,7 +515,7 @@ $TenantContext = @{
     # Must be a real [string[]] -- a $()+$() expression here once collapsed to the
     # concatenated string 'ActivityDataSignInData' and silently skipped all 29
     # ActivityData-gated scenarios (zero DORMANT/NEVER_ACTIVATED/etc. in the output).
-    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true) -SignInLogLoaded ($SignInLogData.SignInLogLoaded -eq $true) -PbiActivityLoaded ($PbiData.PbiActivityLoaded -eq $true)
+    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true) -SignInLogLoaded ($SignInLogData.SignInLogLoaded -eq $true) -PbiActivityLoaded ($PbiData.PbiActivityLoaded -eq $true) -AuditLogLoaded ($AuditLogData.AuditLogLoaded -eq $true)
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     # EX-15: the tenant-wide Safe Attachments SPO/OneDrive/Teams toggle, read during
@@ -511,6 +577,19 @@ $TenantContext = @{
     # maps are partial). 176 may lift a viewer verdict to High only when this is $true.
     PbiWorkspaceMapComplete  = ($PbiData.WorkspaceMapComplete -ne $false)
     HasQualifyingPbiCapacity = ($PbiData.HasQualifyingPbiCapacity -eq $true)
+    # Purview unified audit log (AuditLogCollection.psm1): Power Apps, Power Automate and Copilot usage, API-derived and separate from every report-based
+    # field above. REAL booleans on purpose: Test-AuditLogAbsenceMeasurable accepts nothing else as a statement (the text 'False' casts to $true and a
+    # switch OBJECT is no boolean), and AuditLogIngestionEnabled is passed on exactly as the preflight answered: $true, $false or $null (unread).
+    # AuditLogComplete follows the -ne $false idiom of the Power BI flag above; AuditLogFamilies is the result's per-family block, which the result
+    # keeps under the key Families; the profile is keyed by user principal name, case-insensitively.
+    AuditLogProfile           = $AuditLogData.AuditLogProfile
+    AuditLogLoaded            = ($AuditLogData.AuditLogLoaded -eq $true)
+    AuditLogComplete          = ($AuditLogData.AuditLogComplete -ne $false)
+    AuditLogWindowDays        = [int]$AuditLogData.AuditLogWindowDays
+    AuditLogDaysRead          = [int]$AuditLogData.AuditLogDaysRead
+    AuditLogFamilies          = $AuditLogData.Families
+    AuditLogIngestionEnabled  = $AuditLogIngestion
+    AuditLogCoverageConfirmed = ($PowerPlatformAuditCoverageConfirmed.IsPresent)
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
     E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)
@@ -820,6 +899,14 @@ foreach ($upn in $allUPNs) {
             $ctx.NiSignatureVerdict = $SignInLogData.UserNiAssessment[$upn].Verdict
             $ctx.NiEvidence         = $SignInLogData.UserNiAssessment[$upn].Evidence
         }
+
+        # -- Purview audit-log evidence (pre-computed, stages 3-0 and 3h) --
+        # Stamped HERE like the Power BI fields below, and not by Build-UserContext, which receives no audit-log data (a new parameter on its signature is
+        # the catastrophic-failure class: a renamed or extra parameter made every user throw). ONE call per user, before the scenarios and the CSV row read
+        # the context: it sets the fourteen fields metric by metric, copies every observed positive, and stamps a zero only for a family whose absence
+        # Test-AuditLogAbsenceMeasurable says is measurable (else the field stays blank). It writes nothing and logs nothing: the user principal name
+        # is only its lookup key.
+        Set-AuditLogContextFields -Ctx $ctx -Upn $upn -Tenant $TenantContext
 
         # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --
         # Assigned HERE and not in Build-UserContext, which receives no Power BI data: adding

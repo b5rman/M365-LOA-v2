@@ -33,6 +33,7 @@ BeforeAll {
         'PstnCollection.psm1'
         'ComplianceCollection.psm1'   # DR-024 (PR-2 Task 19): gained -SkippedWarnings
         'PbiActivityCollection.psm1'  # Task 2: the Power BI collector soft-fails through the same accumulator
+        'AuditLogCollection.psm1'     # audit-log collector plumbing: every submit/drain warning goes through ONE guarded helper
     )
     $script:presentCollectionModules = $script:knownCollectionModules |
         Where-Object { Test-Path (Join-Path $script:modulesDir $_) }
@@ -135,10 +136,12 @@ Describe 'Source invariant: collection modules use the $null-ne guard, never bar
         }
         # As of this fix: EntraCollection(4) + ExoCollection(6) + GraphCollection(3, incl. the
         # 1 compound) + SkuInventory(9) + PstnCollection(2, pre-existing reference fix) = 24.
+        # Audit-log collector plumbing PR: +2 = AuditLogCollection(1, the one helper every submit and
+        # drain warning goes through) + ExoCollection(+1, the audit-ingestion preflight) = 26.
         # -BeGreaterOrEqual (not -Be) so future PRs can add MORE guarded failure sites without
         # breaking this test -- but a guard silently deleted or reverted to bare truthiness
         # drops the count, which this floor catches.
-        $totalNullNeGuards | Should -BeGreaterOrEqual 24 -Because 'a guard must not be silently deleted or reverted to bare truthiness'
+        $totalNullNeGuards | Should -BeGreaterOrEqual 26 -Because 'a guard must not be silently deleted or reverted to bare truthiness'
     }
 
     It 'PbiActivityCollection.psm1 carries exactly 6 RUNTIME $null-ne guards (the shared total cannot see a per-module regression)' {
@@ -171,5 +174,31 @@ Describe 'Source invariant: collection modules use the $null-ne guard, never bar
         $raw = Get-Content (Join-Path $script:modulesDir 'PbiActivityCollection.psm1') -Raw
         ([regex]'if\s*\(\s*\$null\s+-ne\s+\$SkippedWarnings\s*\)').Matches($raw).Count |
             Should -BeGreaterThan 6 -Because 'the module header documents the guard shape verbatim, which is exactly why the strip is needed'
+    }
+
+    It 'AuditLogCollection.psm1 carries exactly 1 RUNTIME $null-ne guard (the shared total cannot see a per-module regression)' {
+        # The tenant-wide floor above is a SUM, and the live total already sits well over it (47 counted
+        # against a floor of 26 when this pin was added): deleting the audit-log collector's one guard
+        # leaves it green. Every submit, throttle, failure and drain warning of that collector goes
+        # through ONE helper, Write-AuditLogSubmitWarning, so this single guard has two jobs: its
+        # $null-ne form lets the FIRST warning of a run reach the end-of-run rollup (the list is still
+        # empty then), and its presence lets a caller pass no accumulator at all.
+        #
+        # COMMENT LINES ARE STRIPPED FIRST, with the same filter as the Power BI It above, so prose that
+        # quotes the guard shape can never cover for a deleted guard. Today this module's comments do not
+        # quote it (the raw scan reads 1 too), so unlike the Power BI It there is no raw-greater-than-
+        # stripped comparison to make here; the strip is the defence against a comment that quotes the
+        # shape later. The count is pinned EXACTLY rather than as a floor.
+        # Mutation: delete the guard (the Add then runs unguarded) or turn it into a bare
+        # `if ($SkippedWarnings)` -> the count drops to 0 and this It fails, while the floor above stays
+        # green. Adding a genuinely new guarded exit is a deliberate bump of this number, made in the
+        # same commit as the guard.
+        $codeLines = @(Get-Content (Join-Path $script:modulesDir 'AuditLogCollection.psm1') |
+            Where-Object { $_ -notmatch '^\s*#' })
+        $code = $codeLines -join "`n"
+        $code | Should -Not -Match '(?m)^\s*#' -Because 'the comment strip must actually remove comment lines, or this guard is back to scanning prose'
+
+        ([regex]'if\s*\(\s*\$null\s+-ne\s+\$SkippedWarnings\s*\)').Matches($code).Count |
+            Should -Be 1 -Because 'every submit and drain warning of the audit-log collector reaches the end-of-run rollup through its one guarded helper, Write-AuditLogSubmitWarning'
     }
 }
