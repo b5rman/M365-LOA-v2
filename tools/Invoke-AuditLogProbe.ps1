@@ -21,9 +21,9 @@
 
     THE ERROR-HANDLING CHECK. Before it submits anything the tool reads ONE audit search that cannot exist (the searches collection plus a GUID
     generated for the call) through the collector's own request wrapper, and prints one line: a verdict (a 404 is the expected one), the HTTP status,
-    how many waits the collector started (a 404 should have none) and how many error records the Graph SDK wrote beside the failure that the
-    collector kept off the console (for a failed call the SDK writes a non-terminating "The pipeline has been stopped." record; one such line on
-    the console after this check would mean the collector missed it). Because it runs first, the submission that follows is a successful request
+    how many waits the collector started (a 404 should have none) and how many error records the Graph SDK wrote that the collector kept off
+    the console (the SDK writes such a record, "The pipeline has been stopped.", only for a failure before the request is sent, so the expected
+    404 shows 0; a line like that on the console would mean the collector missed one). Because it runs first, the submission that follows is a successful request
     after a failed one. A 403 here answers the open permission question: reading a search's status then needs more than AuditLogsQuery.Read.All.
     The check never stops the run and never changes the exit code.
 

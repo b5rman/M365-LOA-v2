@@ -55,8 +55,9 @@ BeforeAll {
         }
     }
     # Installs a mock of Invoke-MgGraphRequest in the Helpers module scope, BENEATH the real Invoke-GraphWithRetry, that plays a script: one step per
-    # call, the last step repeating. It models the Graph SDK 2.36.1 on a failed call (InvokeMgGraphRequest.cs, ProcessRecord): a step with Record first
-    # WRITES a non-terminating error record, a PipelineStoppedException ("The pipeline has been stopped."), and then does the rest of the step. The
+    # call, the last step repeating. It models the Graph SDK 2.36.1 on a failure BEFORE the request is sent (InvokeMgGraphRequest.cs, ProcessRecord;
+    # an HTTP 4xx/5xx writes no record): a step with Record first WRITES a non-terminating error record, a PipelineStoppedException ("The pipeline
+    # has been stopped."), and then does the rest of the step. The
     # record is written with an explicit -ErrorAction Continue because Pester runs every scope, the global one included, under
     # $ErrorActionPreference = 'Stop' (measured on 5.7.1), which would turn a plain write into a throw. A step is a hashtable:
     #   Record    write the error record first
@@ -1703,10 +1704,10 @@ Describe 'The lane never touches the Graph SDK request context (revision 8d)' {
 # ---------------------------------------------------------------------------------------------------------------------
 # Revision 8d, the error records the call writes: the Graph SDK's extra record stays off the console and is counted
 # ---------------------------------------------------------------------------------------------------------------------
-# Microsoft.Graph.Authentication 2.36.1, InvokeMgGraphRequest.cs: a request that fails inside the cmdlet's asynchronous part calls
-# ThrowTerminatingError (ProcessRecordAsync, about lines 1022-1081); ProcessRecord then catches the exception and WRITES it as a non-terminating
-# error record ("The pipeline has been stopped.", about lines 1088-1119), and the failure still reaches the caller's catch with its HTTP status. The
-# first probe run showed one such console line per failed call. The SDK cannot be driven offline (without a sign-in it fails before its
+# Microsoft.Graph.Authentication 2.36.1, InvokeMgGraphRequest.cs: a request that fails with an HTTP status throws it to the caller and writes no
+# extra record; a failure BEFORE the request is sent (the first probe run's UriFormatException) is caught by ProcessRecordAsync's outer catch and
+# ProcessRecord then WRITES one non-terminating error record ("The pipeline has been stopped.", about lines 1094-1110) while the real error still
+# reaches the caller's catch. The first probe run showed one such console line per failed call. The SDK cannot be driven offline (without a sign-in it fails before its
 # asynchronous part), so these tests MODEL it: a mocked Invoke-MgGraphRequest, beneath the REAL Invoke-GraphWithRetry so that the helper's own
 # try / rethrow path is exercised, writes a PipelineStoppedException record and then throws, returns, or both. The probe's error-handling check
 # (Test-AuditLogErrorHandling) is what shows the real thing, live. Every case asserts what it measures: the outcome, how often the mock ran, the
@@ -2069,7 +2070,7 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $script:helperCalls.Count | Should -Be 1 -Because 'one call site of the retry helper'
         $call = $script:helperCalls[0]
         $parameterNames = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
-        @($parameterNames | Where-Object { $_ -match '^(ErrorAction|EA|ErrorVariable|EV|WarningAction|WA)$' }).Count | Should -Be 0 -Because 'an -ErrorAction on the call (Stop above all) would, where the callee honours it, make the SDK''s generic record the caught error and lose the HTTP status; today''s helper is a simple function that ignores the argument, so this pin is the only guard'
+        @($parameterNames | Where-Object { $_ -match '^(ErrorAction|EA|ErrorVariable|EV|WarningAction|WA)$' }).Count | Should -Be 0 -Because 'the capture is the one mechanism and the call carries no -ErrorAction (on a replica of the 2.36.1 cmdlet Stop changed nothing the lane sees, and today''s helper is a simple function that ignores the argument), so this pin is the only guard'
         $merges = @($call.Redirections | Where-Object { $_ -is [System.Management.Automation.Language.MergingRedirectionAst] -and "$($_.FromStream)" -eq 'Error' -and "$($_.ToStream)" -eq 'Output' })
         $merges.Count | Should -Be 1 -Because 'stream 2 of the call is merged into the pipeline, where its records are sorted out as they pass'
         ($call.Parent -is [System.Management.Automation.Language.PipelineAst]) | Should -BeTrue
@@ -5879,7 +5880,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $ran.Text | Should -Match 'Audit log probe: the errorcheck step failed \(\w+\); the run goes on\.'
         @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'errorcheck', 'submit', 'drain', 'disconnect')
     }
-    It 'leaves the check''s own streams alone: an error record that reached the console in the check would show, which is how the live run proves the capture' {
+    It 'leaves the check''s own streams alone: an error record that reached the console in the check would show, so a record the check let through would show on the console' {
         $global:LoaAuditProbeCheckLeaks = $true
         $ran = Invoke-ProbeTool @{}
         $records = @($ran.Streams | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })

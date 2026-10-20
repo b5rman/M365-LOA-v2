@@ -897,19 +897,23 @@ function Get-AuditLogRetryAfterDelay {
 # restore. On the first probe run, when the lane still lowered the context for each call, every Graph call after the first accepted
 # search failed with a UriFormatException. Leaving the context alone removes the trigger the lane added; it does not repair the SDK.
 #
-# Revision 8d, the error records the call WRITES. In 2.36.1 a failed Invoke-MgGraphRequest calls ThrowTerminatingError in its asynchronous
-# part (InvokeMgGraphRequest.cs, ProcessRecordAsync, about lines 1022-1081); the cmdlet's ProcessRecord then catches the resulting
-# exception and WRITES it as a non-terminating error record (about lines 1088-1119: WriteError(new ErrorRecord(exception, ...)), message
-# "The pipeline has been stopped."). The first probe run showed both: one such line on the console for every failed call, and a failure the
-# lane's catch still saw. So the call is made with stream 2 merged into the pipeline and sorted out record by record as it passes: an
+# Revision 8d, the error records the call WRITES. In 2.36.1 (InvokeMgGraphRequest.cs) a request that fails with an HTTP status (4xx, 5xx)
+# fails in the cmdlet's asynchronous part: ThrowTerminatingError records the error, the caller's catch receives it with its status, and no
+# extra record is written. A failure BEFORE the request is sent (the first probe run's UriFormatException, raised while the HTTP client is
+# built, about line 1029) is caught by ProcessRecordAsync's outer catch (about line 1075); ProcessRecord then WRITES one non-terminating
+# record, a PipelineStoppedException with the message "The pipeline has been stopped." (about lines 1094-1110), while the caller's catch
+# still receives the real error. The first probe run showed that case: one such line on the console for every failed call, and a failure
+# the lane's catch still saw (traced by the phase B review on a replica of the cmdlet's control flow over the SDK's own async runtime).
+# So the call is made with stream 2 merged into the pipeline and sorted out record by record as it passes: an
 # ErrorRecord is counted in $script:AuditLogHiddenErrorRecordCount and dropped, anything else is the response, unchanged (a hashtable is
 # not enumerated; none, one or many outputs read as from a plain assignment). The records are counted as they pass because a call that
 # throws after writing one would lose what an array assignment, @(... 2>&1), was still collecting. A call that threw is judged by what it
 # threw, exactly as before: its HTTP status, its Retry-After header, its exception type. A call that wrote an error record and did NOT
 # throw failed, whatever it returned: it is a failed attempt with status 0 and the first record's exception type name, retryable by the
-# usual status rule, never a success with an empty response. There is no -ErrorAction on the call: where the callee honours it, Stop
-# would make the generic record the caught error and the HTTP status would be lost (today's Invoke-GraphWithRetry is a simple function
-# and ignores the argument, measured 2026-10-20, so only the source pin in tests/AuditLogCollection.Tests.ps1 would see such an edit).
+# usual status rule, never a success with an empty response. There is no -ErrorAction on the call: the capture is the one mechanism (on
+# the replica, -ErrorAction Stop still let the caller catch the first recorded error and wrote no record, and today's Invoke-GraphWithRetry
+# is a simple function that ignores the argument anyway, measured 2026-10-20); the source pin in tests/AuditLogCollection.Tests.ps1 keeps
+# the call free of it.
 # There is no preference variable either, and no change to Invoke-GraphWithRetry. Nothing of a record is kept but its count and, in
 # that last case, its exception type name: no message, URI or target object is logged, printed or copied.
 function Invoke-AuditLogGraphAttempt {
@@ -2518,8 +2522,8 @@ function Test-AuditLogErrorHandling {
         Invoke-AuditLogRequest, the lane's one request wrapper, with a deadline of its own (60 seconds). Nothing is created, changed or
         deleted. The call fails, and what the lane does with the failure is what is measured: whether the HTTP status reaches the lane, whether
         the wrapper retries (Waits counts the waits it started, through the Sleep seam; a 404 should have none) and how many error records the
-        SDK wrote beside the failure that Invoke-AuditLogGraphAttempt kept off the console (HiddenRecords, the change in its module-scope
-        counter over this one call).
+        SDK wrote that Invoke-AuditLogGraphAttempt kept off the console (HiddenRecords, the change in its module-scope counter over this one
+        call; the SDK writes one only for a failure before the request is sent, so the expected 404 shows 0).
 
         Returns @{ Status [int]; Ok [bool]; Waits [int]; HiddenRecords [int]; Verdict [string] }. Status is the HTTP status of the last attempt
         (0 when it carried none, 200 when the read succeeded). Verdict is exactly one of:
