@@ -54,6 +54,38 @@ BeforeAll {
             }
         }
     }
+    # Installs a mock of Invoke-MgGraphRequest in the Helpers module scope, BENEATH the real Invoke-GraphWithRetry, that plays a script: one step per
+    # call, the last step repeating. It models the Graph SDK 2.36.1 on a failed call (InvokeMgGraphRequest.cs, ProcessRecord): a step with Record first
+    # WRITES a non-terminating error record, a PipelineStoppedException ("The pipeline has been stopped."), and then does the rest of the step. The
+    # record is written with an explicit -ErrorAction Continue because Pester runs every scope, the global one included, under
+    # $ErrorActionPreference = 'Stop' (measured on 5.7.1), which would turn a plain write into a throw. A step is a hashtable:
+    #   Record    write the error record first
+    #   Status    then throw an HttpResponseException-shaped error with this HTTP status (RetryAfter seconds in its Retry-After header when above 0)
+    #   Throw     or throw this exception object
+    #   Response  or return this object
+    # A step with none of the last three returns nothing. Every call is counted in $global:LoaAuditTestCounter.sdkCalls and its URI kept in .sdkUris.
+    # The mock reads only globals (harness H1, H2).
+    function script:Install-SdkRecordMock([object[]]$Steps) {
+        $global:LoaAuditTestCounter.sdkSteps = $Steps
+        $global:LoaAuditTestCounter.sdkCalls = 0
+        $global:LoaAuditTestCounter.sdkUris = [System.Collections.Generic.List[string]]::new()
+        InModuleScope Helpers {
+            Mock Invoke-MgGraphRequest {
+                $state = $global:LoaAuditTestCounter
+                $state.sdkCalls++
+                $state.sdkUris.Add([string]$Uri)
+                $step = $state.sdkSteps[[math]::Min($state.sdkCalls, $state.sdkSteps.Count) - 1]
+                if ($step.ContainsKey('Record')) { Write-Error -Exception ([System.Management.Automation.PipelineStoppedException]::new()) -ErrorAction Continue }
+                if ($step.ContainsKey('Status')) { throw (New-LoaAuditTestGraphError $step.Status $step.RetryAfter) }
+                if ($step.ContainsKey('Throw')) { throw $step.Throw }
+                if ($step.ContainsKey('Response')) { $step.Response }
+            }
+        }
+    }
+    # The module's count of the error records its attempt function kept off the console (the module-scope counter of Invoke-AuditLogGraphAttempt).
+    function script:Get-HiddenRecordCount {
+        InModuleScope AuditLogCollection { $script:AuditLogHiddenErrorRecordCount }
+    }
     # A Graph auditLogRecord shaped as Invoke-MgGraphRequest returns it (checked against Microsoft.Graph.Authentication
     # 2.36.1): a case-insensitive Hashtable whose createdDateTime is a [datetime] of Kind Utc and whose auditData is a nested
     # Hashtable. Called from test code only, so a script-scope function is enough (no module-scope mock reads it).
@@ -1669,6 +1701,252 @@ Describe 'The lane never touches the Graph SDK request context (revision 8d)' {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Revision 8d, the error records the call writes: the Graph SDK's extra record stays off the console and is counted
+# ---------------------------------------------------------------------------------------------------------------------
+# Microsoft.Graph.Authentication 2.36.1, InvokeMgGraphRequest.cs: a request that fails inside the cmdlet's asynchronous part calls
+# ThrowTerminatingError (ProcessRecordAsync, about lines 1022-1081); ProcessRecord then catches the exception and WRITES it as a non-terminating
+# error record ("The pipeline has been stopped.", about lines 1088-1119), and the failure still reaches the caller's catch with its HTTP status. The
+# first probe run showed one such console line per failed call. The SDK cannot be driven offline (without a sign-in it fails before its
+# asynchronous part), so these tests MODEL it: a mocked Invoke-MgGraphRequest, beneath the REAL Invoke-GraphWithRetry so that the helper's own
+# try / rethrow path is exercised, writes a PipelineStoppedException record and then throws, returns, or both. The probe's error-handling check
+# (Test-AuditLogErrorHandling) is what shows the real thing, live. Every case asserts what it measures: the outcome, how often the mock ran, the
+# module's counter, and the streams 2 to 6 of the wrapper call (captured with *>&1: only the outcome may come out).
+
+Describe 'The lane keeps the error records the Graph SDK writes off the console and counts them (revision 8d)' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now
+        Mock Start-Sleep {} -ModuleName Helpers
+        Mock Write-Log {} -ModuleName Helpers
+        Mock Write-Host {} -ModuleName Helpers
+    }
+
+    Context 'a call that wrote a record and then threw is judged by what it threw' {
+        It '(i) a record, then a <Status> thrown: a Failed outcome with that status, no wait, one call, the record counted once and shown nowhere' -ForEach @(
+            @{ Status = 404 }, @{ Status = 403 }, @{ Status = 400 }
+        ) {
+            Install-SdkRecordMock @(@{ Record = $true; Status = $Status; RetryAfter = 0 })
+            $before = Get-HiddenRecordCount
+            $emitted = @(Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/q/missing'; Deadline = $script:now.AddMinutes(2) } *>&1)
+            $emitted.Count | Should -Be 1 -Because 'streams 2 to 6 of the call hold nothing: only the outcome comes out'
+            $outcome = $emitted[0]
+            $outcome | Should -BeOfType ([hashtable])
+            $outcome.Ok | Should -BeOfType ([bool]); $outcome.Ok | Should -BeFalse
+            $outcome.Throttled | Should -BeOfType ([bool]); $outcome.Throttled | Should -BeFalse
+            $outcome.Status | Should -Be $Status
+            $outcome.Error | Should -BeExactly "HttpResponseException, status $Status" -Because 'what was thrown is judged as before: its exception type and its HTTP status'
+            $global:LoaAuditTestSleeps.Count | Should -Be 0
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 1 -Because 'the mock ran once, so the case is not vacuous'
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 1
+        }
+        It '(i) control: the same 404 thrown WITHOUT a record is the same outcome and leaves the counter alone, so the counter counts records and not failures' {
+            Install-SdkRecordMock @(@{ Status = 404; RetryAfter = 0 })
+            $before = Get-HiddenRecordCount
+            $emitted = @(Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/q/missing'; Deadline = $script:now.AddMinutes(2) } *>&1)
+            $emitted.Count | Should -Be 1
+            $emitted[0].Status | Should -Be 404; $emitted[0].Error | Should -BeExactly 'HttpResponseException, status 404'
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 1
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 0
+        }
+        It '(i) a record, then an exception with no HTTP status thrown: judged by that exception (its type, status 0, retryable), not by the record''s type' {
+            Install-SdkRecordMock @(@{ Record = $true; Throw = [System.TimeoutException]::new('the operation timed out') })
+            $before = Get-HiddenRecordCount
+            $emitted = @(InModuleScope AuditLogCollection { Invoke-AuditLogGraphAttempt -Method GET -Uri 'https://graph.example/q' } *>&1)
+            $emitted.Count | Should -Be 1
+            $attempt = $emitted[0]
+            $attempt.Succeeded | Should -BeOfType ([bool]); $attempt.Succeeded | Should -BeFalse
+            $attempt.Status | Should -Be 0; $attempt.ErrorName | Should -BeExactly 'TimeoutException'
+            $attempt.Retryable | Should -BeOfType ([bool]); $attempt.Retryable | Should -BeTrue
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 1
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 1
+        }
+    }
+
+    Context 'a call that wrote a record and did not throw has failed' {
+        It '(ii) <Case>: a failed attempt without a status, named by the record''s type, retryable, never a success and never a response' -ForEach @(
+            @{ Case = 'the call returns nothing'; Step = @{ Record = $true } }
+            @{ Case = 'the call also returns a response'; Step = @{ Record = $true; Response = @{ id = 'late' } } }
+        ) {
+            Install-SdkRecordMock @($Step)
+            $before = Get-HiddenRecordCount
+            $emitted = @(InModuleScope AuditLogCollection { Invoke-AuditLogGraphAttempt -Method GET -Uri 'https://graph.example/q' } *>&1)
+            $emitted.Count | Should -Be 1 -Because 'the record is not shown'
+            $attempt = $emitted[0]
+            $attempt.Succeeded | Should -BeOfType ([bool]); $attempt.Succeeded | Should -BeFalse
+            $attempt.Status | Should -Be 0
+            $attempt.ErrorName | Should -BeExactly 'PipelineStoppedException'
+            $attempt.Retryable | Should -BeOfType ([bool]); $attempt.Retryable | Should -BeTrue
+            $attempt.Response | Should -BeNullOrEmpty -Because 'a failed attempt carries no response, even when the call returned one'
+            $attempt.FailedResponse | Should -BeNullOrEmpty
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 1
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 1
+        }
+        It '(ii) through the wrapper the status rule applies: status 0 is retried with the back-off to the attempt limit, one record counted per attempt, and the outcome is Throttled with the record''s type' {
+            Install-SdkRecordMock @(@{ Record = $true })
+            $before = Get-HiddenRecordCount
+            $emitted = @(Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/q'; Deadline = $script:now.AddMinutes(10) } *>&1)
+            $emitted.Count | Should -Be 1
+            $outcome = $emitted[0]
+            $outcome.Ok | Should -BeOfType ([bool]); $outcome.Ok | Should -BeFalse
+            $outcome.Throttled | Should -BeOfType ([bool]); $outcome.Throttled | Should -BeTrue
+            $outcome.Status | Should -Be 0; $outcome.Error | Should -BeExactly 'PipelineStoppedException, status 0'
+            $outcome.Response | Should -BeNullOrEmpty
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 6 -Because 'six attempts by default'
+            $global:LoaAuditTestSleeps | Should -Be @(2, 4, 8, 16, 32)
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 6
+        }
+    }
+
+    Context 'a call that wrote nothing is as it always was' {
+        It '(iii) a success returns the very object the call returned (a hashtable is not enumerated), and the counter does not move' {
+            $response = @{ id = 'q1'; status = 'notStarted' }
+            Install-SdkRecordMock @(@{ Response = $response })
+            $before = Get-HiddenRecordCount
+            $emitted = @(Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/q'; Deadline = $script:now.AddMinutes(2) } *>&1)
+            $emitted.Count | Should -Be 1
+            $outcome = $emitted[0]
+            $outcome.Ok | Should -BeOfType ([bool]); $outcome.Ok | Should -BeTrue
+            $outcome.Status | Should -Be 200
+            [object]::ReferenceEquals($outcome.Response, $response) | Should -BeTrue -Because 'the response passes through the capture unchanged'
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 1
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 0
+        }
+        It '(iii) none, one or many outputs of the call read as they do from a plain assignment: <Case>' -ForEach @(
+            @{ Case = 'nothing'; Step = @{}; Kind = 'none' }
+            @{ Case = 'one value'; Step = @{ Response = 'only' }; Kind = 'one' }
+            @{ Case = 'two values'; Step = @{ Response = @('a', 'b') }; Kind = 'many' }
+        ) {
+            Install-SdkRecordMock @($Step)
+            $attempt = InModuleScope AuditLogCollection { Invoke-AuditLogGraphAttempt -Method GET -Uri 'https://graph.example/q' }
+            $attempt.Succeeded | Should -BeOfType ([bool]); $attempt.Succeeded | Should -BeTrue
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 1
+            switch ($Kind) {
+                'none' { $attempt.Response | Should -BeNullOrEmpty }
+                'one' { $attempt.Response | Should -BeExactly 'only' }
+                'many' { ($attempt.Response -is [object[]]) | Should -BeTrue; @($attempt.Response) | Should -Be @('a', 'b') }
+            }
+        }
+    }
+
+    Context 'the Retry-After survives a record' {
+        It '(iv) a 429 with a Retry-After that also wrote a record is retried after exactly the wait it asked for, and the retry succeeds' {
+            Install-SdkRecordMock @(@{ Record = $true; Status = 429; RetryAfter = 30 }, @{ Response = @{ ok = 4 } })
+            $before = Get-HiddenRecordCount
+            $emitted = @(Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/q'; Deadline = $script:now.AddMinutes(10) } *>&1)
+            $emitted.Count | Should -Be 1
+            $outcome = $emitted[0]
+            $outcome.Ok | Should -BeOfType ([bool]); $outcome.Ok | Should -BeTrue
+            $outcome.Response.ok | Should -Be 4
+            $global:LoaAuditTestSleeps | Should -Be @(30) -Because 'the Retry-After header was read from the thrown error and honoured; the record changed nothing'
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 2
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 1
+        }
+        It '(iv) the same 429 that keeps failing waits its Retry-After each time to the attempt limit, one record counted per attempt' {
+            Install-SdkRecordMock @(@{ Record = $true; Status = 429; RetryAfter = 30 })
+            $before = Get-HiddenRecordCount
+            $emitted = @(Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/q'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 3 } *>&1)
+            $emitted.Count | Should -Be 1
+            $outcome = $emitted[0]
+            $outcome.Ok | Should -BeFalse; $outcome.Throttled | Should -BeTrue; $outcome.Status | Should -Be 429
+            $global:LoaAuditTestSleeps | Should -Be @(30, 30)
+            $global:LoaAuditTestCounter.sdkCalls | Should -Be 3
+            $delta = (Get-HiddenRecordCount) - $before
+            $delta | Should -Be 3
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Revision 8d, the probe's live check: Test-AuditLogErrorHandling
+# ---------------------------------------------------------------------------------------------------------------------
+# One GET of the audit-log searches collection plus a fresh GUID, through the request wrapper, with a deadline of 60 seconds of its own. The same
+# model of the SDK as above (the mocked Invoke-MgGraphRequest beneath the real Invoke-GraphWithRetry) answers it; the fake clock and the advancing
+# sleep are passed in, so the waits the wrapper starts are counted without waiting.
+
+Describe 'Test-AuditLogErrorHandling (revision 8d)' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now
+        Mock Start-Sleep {} -ModuleName Helpers
+        Mock Write-Log {} -ModuleName Helpers
+        Mock Write-Host {} -ModuleName Helpers
+        Mock Write-Log {} -ModuleName AuditLogCollection
+        Mock Write-Host {} -ModuleName AuditLogCollection
+    }
+
+    It 'answers <Verdict> for <Case>: status <Status>, <Waits> wait(s), <Hidden> hidden record(s), after <Calls> call(s)' -ForEach @(
+        @{ Case = 'a record and a 404'; Steps = @(@{ Record = $true; Status = 404; RetryAfter = 0 }); Verdict = 'not-found'; Status = 404; Ok = $false; Waits = 0; Hidden = 1; Calls = 1 }
+        @{ Case = 'a 404 without a record'; Steps = @(@{ Status = 404; RetryAfter = 0 }); Verdict = 'not-found'; Status = 404; Ok = $false; Waits = 0; Hidden = 0; Calls = 1 }
+        @{ Case = 'a record and a 403'; Steps = @(@{ Record = $true; Status = 403; RetryAfter = 0 }); Verdict = 'refused'; Status = 403; Ok = $false; Waits = 0; Hidden = 1; Calls = 1 }
+        @{ Case = 'a 400'; Steps = @(@{ Status = 400; RetryAfter = 0 }); Verdict = 'other-status'; Status = 400; Ok = $false; Waits = 0; Hidden = 0; Calls = 1 }
+        @{ Case = 'a 503 that outlasts the check''s 60 s'; Steps = @(@{ Status = 503; RetryAfter = 0 }); Verdict = 'other-status'; Status = 503; Ok = $false; Waits = 4; Hidden = 0; Calls = 5 }
+        @{ Case = 'a 429 whose Retry-After would cross the 60 s'; Steps = @(@{ Status = 429; RetryAfter = 900 }); Verdict = 'other-status'; Status = 429; Ok = $false; Waits = 0; Hidden = 0; Calls = 1 }
+        @{ Case = 'a failure with no HTTP status'; Steps = @(@{ Throw = [System.TimeoutException]::new('the operation timed out') }); Verdict = 'no-status'; Status = 0; Ok = $false; Waits = 4; Hidden = 0; Calls = 5 }
+        @{ Case = 'a record and nothing thrown'; Steps = @(@{ Record = $true }); Verdict = 'no-status'; Status = 0; Ok = $false; Waits = 4; Hidden = 5; Calls = 5 }
+        @{ Case = 'a success'; Steps = @(@{ Response = @{ id = 'x' } }); Verdict = 'succeeded'; Status = 200; Ok = $true; Waits = 0; Hidden = 0; Calls = 1 }
+        @{ Case = 'a 429 retried once and then a success'; Steps = @(@{ Record = $true; Status = 429; RetryAfter = 30 }, @{ Response = @{ id = 'x' } }); Verdict = 'succeeded'; Status = 200; Ok = $true; Waits = 1; Hidden = 1; Calls = 2 }
+    ) {
+        Install-SdkRecordMock $Steps
+        $emitted = @(Test-AuditLogErrorHandling -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance *>&1)
+        $emitted.Count | Should -Be 1 -Because 'nothing is written to any stream: the result is all that comes out'
+        $result = $emitted[0]
+        $result | Should -BeOfType ([hashtable])
+        @($result.Keys | Sort-Object) | Should -Be @('HiddenRecords', 'Ok', 'Status', 'Verdict', 'Waits')
+        $result.Verdict | Should -BeOfType ([string]); $result.Verdict | Should -BeExactly $Verdict
+        $result.Status | Should -BeOfType ([int]); $result.Status | Should -Be $Status
+        $result.Ok | Should -BeOfType ([bool]); $result.Ok | Should -Be $Ok
+        $result.Waits | Should -BeOfType ([int]); $result.Waits | Should -Be $Waits
+        $result.HiddenRecords | Should -BeOfType ([int]); $result.HiddenRecords | Should -Be $Hidden
+        $global:LoaAuditTestCounter.sdkCalls | Should -Be $Calls -Because 'the mock answered exactly the calls the wrapper made'
+        $global:LoaAuditTestSleeps.Count | Should -Be $Waits -Because 'the waits it reports are the waits that were started'
+    }
+
+    It 'reads ONE search by a fresh GUID under the audit-log searches collection and never returns, logs or prints that GUID or the URI' {
+        Install-SdkRecordMock @(@{ Record = $true; Status = 404; RetryAfter = 0 })
+        $first = @(Test-AuditLogErrorHandling -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance *>&1)
+        $second = @(Test-AuditLogErrorHandling -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance *>&1)
+        $uris = @($global:LoaAuditTestCounter.sdkUris)
+        $uris.Count | Should -Be 2 -Because 'one GET per call'
+        foreach ($uri in $uris) { $uri | Should -Match '^https://graph\.microsoft\.com/v1\.0/security/auditLog/queries/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }
+        $uris[0] | Should -Not -BeExactly $uris[1] -Because 'a fresh GUID every time'
+        $first.Count | Should -Be 1; $second.Count | Should -Be 1
+        $everything = (($first + $second) | ForEach-Object { ($_ | ConvertTo-Json -Depth 5 -Compress) + ($_ | Out-String) }) -join "`n"
+        foreach ($uri in $uris) {
+            $guid = $uri.Substring($uri.LastIndexOf('/') + 1)
+            $everything | Should -Not -Match ([regex]::Escape($guid)) -Because 'the result does not carry the GUID'
+            $everything | Should -Not -Match 'graph\.microsoft\.com'
+        }
+        Should -Invoke Write-Log -ModuleName AuditLogCollection -Times 0 -Exactly -Because 'the check logs nothing'
+        Should -Invoke Write-Host -ModuleName AuditLogCollection -Times 0 -Exactly
+    }
+
+    It 'gives the request its own deadline of 60 seconds from the clock: a wait that would cross it is not started' {
+        Install-SdkRecordMock @(@{ Status = 429; RetryAfter = 61 })
+        $result = Test-AuditLogErrorHandling -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance
+        $result.Waits | Should -Be 0 -Because 'a 61 s wait leaves less than a second of a 60 s deadline'
+        $global:LoaAuditTestCounter.sdkCalls | Should -Be 1
+        $global:LoaAuditTestClock.T | Should -Be $script:now -Because 'nothing slept'
+        Install-SdkRecordMock @(@{ Status = 429; RetryAfter = 59 }, @{ Response = @{ id = 'x' } })
+        $global:LoaAuditTestSleeps.Clear()
+        $again = Test-AuditLogErrorHandling -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance
+        $again.Waits | Should -Be 1 -Because 'a 59 s wait leaves exactly one whole second of the 60 s'
+        $again.Verdict | Should -BeExactly 'succeeded'
+    }
+
+    It 'counts the hidden records of its own call only: the change of the module''s counter, whatever the counter held before' {
+        Install-SdkRecordMock @(@{ Record = $true; Status = 404; RetryAfter = 0 })
+        InModuleScope AuditLogCollection { $script:AuditLogHiddenErrorRecordCount += 40 }
+        $result = Test-AuditLogErrorHandling -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance
+        $result.HiddenRecords | Should -Be 1
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Task 6, carried item (owner question 2026-10-18, the throttling docs re-check): Retry-After may also be an HTTP-date
 # ---------------------------------------------------------------------------------------------------------------------
 # Retry-After is a number of seconds or an HTTP-date (RFC 7231 IMF-fixdate). Get-AuditLogRetryAfterDelay is private and takes the clock reading
@@ -1787,6 +2065,20 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $found = @(Find-CommandsNamed $script:moduleAst @('Get-MgRequestContext', 'Set-MgRequestContext') | ForEach-Object { "$($_.GetCommandName()) on line $($_.Extent.StartLineNumber)" })
         $found | Should -BeNullOrEmpty -Because "the lane leaves the SDK request context alone; found: $($found -join '; ')"
     }
+    It 'makes the Graph call with stream 2 merged into the pipeline and sorted out by ForEach-Object, with no -ErrorAction, and sets no preference variable: the SDK''s extra error record is captured and never becomes the caught error (revision 8d)' {
+        $script:helperCalls.Count | Should -Be 1 -Because 'one call site of the retry helper'
+        $call = $script:helperCalls[0]
+        $parameterNames = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
+        @($parameterNames | Where-Object { $_ -match '^(ErrorAction|EA|ErrorVariable|EV|WarningAction|WA)$' }).Count | Should -Be 0 -Because 'an -ErrorAction on the call (Stop above all) would, where the callee honours it, make the SDK''s generic record the caught error and lose the HTTP status; today''s helper is a simple function that ignores the argument, so this pin is the only guard'
+        $merges = @($call.Redirections | Where-Object { $_ -is [System.Management.Automation.Language.MergingRedirectionAst] -and "$($_.FromStream)" -eq 'Error' -and "$($_.ToStream)" -eq 'Output' })
+        $merges.Count | Should -Be 1 -Because 'stream 2 of the call is merged into the pipeline, where its records are sorted out as they pass'
+        ($call.Parent -is [System.Management.Automation.Language.PipelineAst]) | Should -BeTrue
+        $call.Parent.PipelineElements.Count | Should -Be 2
+        $call.Parent.PipelineElements[1].GetCommandName() | Should -BeExactly 'ForEach-Object' -Because 'the records are collected as they pass: an array assignment would lose them when the call throws after writing one'
+        $assignments = @($script:moduleAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -match '(?i)Preference$' }, $true))
+        $assignedNames = @($assignments | ForEach-Object { $_.Left.VariablePath.UserPath })
+        ($assignedNames -join ',') | Should -BeExactly 'ProgressPreference' -Because 'the one preference variable the module sets is the drain''s own progress-bar opt-in, a plain local with no scope prefix; ErrorActionPreference is never set, at any scope, and nothing is set globally'
+    }
     It 'never calls Invoke-MgGraphRequest itself: every Graph call of the lane goes through the one wrapper' {
         @(& $script:commandsNamed $script:moduleAst 'Invoke-MgGraphRequest').Count | Should -Be 0
     }
@@ -1842,8 +2134,8 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $namedParameters.Count | Should -Be 0 -Because "Export-ModuleMember carries a named parameter (-$($namedParameters.ParameterName -join ', -')); write the function list positionally"
         $listed = @($exportCalls[0].CommandElements | Select-Object -Skip 1 | ForEach-Object { if ($_ -is [System.Management.Automation.Language.ArrayLiteralAst]) { $_.Elements } else { $_ } } | ForEach-Object { $_.Value })
         $expected = @('Add-AuditLogRecord', 'Complete-AuditLogProfile', 'Complete-AuditLogQueries', 'Get-AuditLogCopilotHosts', 'Get-AuditLogDefaultResult', 'Get-AuditLogFamilies', 'Get-AuditLogFlowAuthoringOperations',
-            'Get-AuditLogLaunchOperations', 'Get-AuditLogProbeSummary', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogUserActor')
-        $expected.Count | Should -Be 16
+            'Get-AuditLogLaunchOperations', 'Get-AuditLogProbeSummary', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogErrorHandling', 'Test-AuditLogUserActor')
+        $expected.Count | Should -Be 17
         @($listed | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the statement lists the plan''s functions and no other'
         $module = Get-Module AuditLogCollection
         @($module.ExportedFunctions.Keys | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the imported module exports exactly those functions'
@@ -4942,13 +5234,13 @@ Describe 'The module''s Graph surface is a POST of audit-log searches and GETs o
 
     It 'asks the request wrapper for a literal GET or POST and nothing else: a PATCH, PUT or DELETE cannot be sent' {
         $calls = @(& $script:graphCalls 'Invoke-AuditLogRequest')
-        $calls.Count | Should -Be 2 -Because 'one submission and one read; a third call site is a new kind of request'
+        $calls.Count | Should -Be 3 -Because 'one submission, one read of a search by the drain and the one read of a search that does not exist by the probe''s error-handling check; a fourth call site is a new kind of request'
         $methods = @($calls | ForEach-Object {
             $argument = & $script:argumentOf $_ 'Method'
             ($argument -is [System.Management.Automation.Language.StringConstantExpressionAst]) | Should -BeTrue -Because 'the method is a literal, so no variable can carry a write verb in'
             $argument.Value
         })
-        @($methods | Sort-Object) | Should -Be @('GET', 'POST')
+        @($methods | Sort-Object) | Should -Be @('GET', 'GET', 'POST')
         (Get-Content -LiteralPath $script:auditLogModulePath -Raw) | Should -Not -MatchExactly '\b(PATCH|PUT|DELETE)\b' -Because 'the module names no write verb anywhere'
     }
 
@@ -4960,14 +5252,28 @@ Describe 'The module''s Graph surface is a POST of audit-log searches and GETs o
         InModuleScope AuditLogCollection { $script:AuditLogQueriesUri } | Should -Be 'https://graph.microsoft.com/v1.0/security/auditLog/queries'
     }
 
-    It 'sends its GETs from the drain''s request function, and reaches Graph through one call site of the retry helper' {
+    It 'sends its GETs from the drain''s request function and from the error-handling check, and reaches Graph through one call site of the retry helper' {
         $get = @(& $script:graphCalls 'Invoke-AuditLogRequest' | Where-Object { (& $script:argumentOf $_ 'Method').Value -eq 'GET' })
-        $get.Count | Should -Be 1
-        (& $script:functionOf $get[0]) | Should -Be 'Invoke-AuditLogDrainRequest'
+        $get.Count | Should -Be 2
+        @($get | ForEach-Object { & $script:functionOf $_ } | Sort-Object) | Should -Be @('Invoke-AuditLogDrainRequest', 'Test-AuditLogErrorHandling')
         $helper = @(& $script:graphCalls 'Invoke-GraphWithRetry')
         $helper.Count | Should -Be 1
         (& $script:functionOf $helper[0]) | Should -Be 'Invoke-AuditLogGraphAttempt'
-        (& $script:argumentOf $helper[0] 'Method').Extent.Text | Should -Be '$Method' -Because 'the helper is handed the wrapper''s method, which the two literal call sites above bound to GET and POST'
+        (& $script:argumentOf $helper[0] 'Method').Extent.Text | Should -Be '$Method' -Because 'the helper is handed the wrapper''s method, which the literal call sites above bound to GET and POST'
+    }
+
+    It 'builds the error-handling check''s URI from the searches collection and a fresh GUID, and sends it as a literal GET through the wrapper with its own deadline and its counting sleep' {
+        $check = @(& $script:graphCalls 'Invoke-AuditLogRequest' | Where-Object { (& $script:functionOf $_) -eq 'Test-AuditLogErrorHandling' })
+        $check.Count | Should -Be 1
+        (& $script:argumentOf $check[0] 'Method').Value | Should -BeExactly 'GET'
+        (& $script:argumentOf $check[0] 'Uri').Extent.Text | Should -BeExactly '$uri'
+        (& $script:argumentOf $check[0] 'Deadline').Extent.Text | Should -BeExactly '$deadline'
+        (& $script:argumentOf $check[0] 'Sleep').Extent.Text | Should -BeExactly '$countingSleep'
+        $function = $script:graphAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-AuditLogErrorHandling' }, $true)
+        ($null -ne $function) | Should -BeTrue
+        $queryUri = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogQueryUri' }, $true))
+        $queryUri.Count | Should -Be 1 -Because 'the URI is composed by the one function that escapes an id and appends it to the collection'
+        $function.Extent.Text | Should -Match '\[guid\]::NewGuid\(\)' -Because 'a search that cannot exist: a GUID made for this call'
     }
 }
 
@@ -5023,6 +5329,12 @@ $global:ProbeCalls | ForEach-Object { $_ }
                 if ($global:LoaAuditProbeThrowAt -eq 'preflight') { throw 'preflight failure for tenant-ZZ' }
                 $global:LoaAuditProbeIngestion
             }
+            ErrorCheck = {
+                $global:LoaAuditProbeCalls.Add(@('errorcheck'))
+                if ($global:LoaAuditProbeThrowAt -eq 'errorcheck') { throw 'errorcheck failure for tenant-ZZ leak-ZZ@x' }
+                if ($global:LoaAuditProbeCheckLeaks) { Write-Error 'leaked-record-marker' -ErrorAction Continue }
+                $global:LoaAuditProbeCheck
+            }
             Submit    = {
                 param($Period, $Now, $Ingestion, $Warn)
                 $global:LoaAuditProbeCalls.Add(@('submit', $Period, $Ingestion)); $global:LoaAuditProbeWarnRefs.Add($Warn); $global:LoaAuditProbeSubmitNow = $Now
@@ -5055,6 +5367,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
             $global:LoaAuditProbeParams = $null; $global:LoaAuditProbeSubmitNow = $null; $global:LoaAuditProbeObserveBlock = $null
             $global:LoaAuditProbeChatty = $false; $global:LoaAuditProbeThrowAt = ''; $global:LoaAuditProbeExo = $true; $global:LoaAuditProbeIngestion = $true
             $global:LoaAuditProbeChattyDisconnect = $false; $global:LoaAuditProbeDisconnectThrows = $false; $global:LoaAuditProbeDisconnectWrote = $false; $global:LoaAuditProbeDrainSleepMs = 0
+            $global:LoaAuditProbeCheck = @{ Status = 404; Ok = $false; Waits = 0; HiddenRecords = 1; Verdict = 'not-found' }; $global:LoaAuditProbeCheckLeaks = $false
             $handle = New-Handle @('copilot') 1; $handle.IngestionEnabled = $true
             $global:LoaAuditProbeHandle = $handle
             $result = Get-AuditLogDefaultResult
@@ -5077,7 +5390,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
     }
     BeforeEach { Reset-ProbeDoubles }
     AfterAll {
-        foreach ($name in 'LoaAuditProbeCalls', 'LoaAuditProbeWarnRefs', 'LoaAuditProbeParams', 'LoaAuditProbeSubmitNow', 'LoaAuditProbeObserveBlock', 'LoaAuditProbeChatty', 'LoaAuditProbeThrowAt', 'LoaAuditProbeExo', 'LoaAuditProbeIngestion', 'LoaAuditProbeHandle', 'LoaAuditProbeResult', 'LoaAuditProbeObservations', 'LoaAuditProbeChattyDisconnect', 'LoaAuditProbeDisconnectThrows', 'LoaAuditProbeDisconnectWrote', 'LoaAuditProbeDrainSleepMs', 'LoaDisconnectStubCalls') {
+        foreach ($name in 'LoaAuditProbeCalls', 'LoaAuditProbeWarnRefs', 'LoaAuditProbeParams', 'LoaAuditProbeSubmitNow', 'LoaAuditProbeObserveBlock', 'LoaAuditProbeChatty', 'LoaAuditProbeThrowAt', 'LoaAuditProbeExo', 'LoaAuditProbeIngestion', 'LoaAuditProbeHandle', 'LoaAuditProbeResult', 'LoaAuditProbeObservations', 'LoaAuditProbeChattyDisconnect', 'LoaAuditProbeDisconnectThrows', 'LoaAuditProbeDisconnectWrote', 'LoaAuditProbeDrainSleepMs', 'LoaAuditProbeCheck', 'LoaAuditProbeCheckLeaks', 'LoaDisconnectStubCalls') {
             Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue
         }
     }
@@ -5085,9 +5398,9 @@ $global:ProbeCalls | ForEach-Object { $_ }
     It 'parses without errors and requires PowerShell 7' { $script:parseErrors.Count | Should -Be 0; (Get-Content $script:probePath -Raw) | Should -Match '#Requires -Version 7\.0' }
     It 'calls each injected boundary with the expected arguments, in order, and prints the summary and no payload value' {
         $out = (Invoke-ProbeTool @{ Days = 7; WaitMinutes = 1 }).Text
-        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect','preflight','submit','drain','disconnect')
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect','preflight','errorcheck','submit','drain','disconnect')
         $calls = $global:LoaAuditProbeCalls
-        $calls[1][1] | Should -BeTrue; $calls[2][1] | Should -Be 'D7'; $calls[2][2] | Should -BeTrue; $calls[3][1] | Should -Be 1; $calls[3][2] | Should -Be 1
+        $calls[1][1] | Should -BeTrue; $calls[3][1] | Should -Be 'D7'; $calls[3][2] | Should -BeTrue; $calls[4][1] | Should -Be 1; $calls[4][2] | Should -Be 1
         $out | Should -Match "(?m)^copilot operation 'CopilotInteraction': 1 record\(s\)" -Because 'the operation LINE, which only a summary of the observations prints (the fixed metadata line holds the word too)'
         $out | Should -Match "(?m)^copilot AppHost 'Teams', identity microsoftCopilot: 1 record\(s\)"
         $out | Should -Match "(?m)^powerapps operation 'AppLaunched': 1 record\(s\) \(unclassified"
@@ -5097,39 +5410,40 @@ $global:ProbeCalls | ForEach-Object { $_ }
         (Get-Content $script:probePath -Raw) | Should -Match '\[scriptblock\]\$Connect\s*=\s*\{[^}]*Connect-LOA'
         (Get-Content $script:probePath -Raw) | Should -Match '\[scriptblock\]\$Drain\s*=\s*\{[^}]*Complete-AuditLogQueries'
     }
-    It 'defaults each of the five boundaries to exactly its real function, called with the arguments the script hands it' {
+    It 'defaults each of the six boundaries to exactly its real function, called with the arguments the script hands it' {
         $defaults = @{}
         foreach ($parameter in $script:probeAst.ParamBlock.Parameters) { if ($null -ne $parameter.DefaultValue) { $defaults[$parameter.Name.VariablePath.UserPath] = $parameter.DefaultValue.Extent.Text } }
         $defaults['Connect'] | Should -Match '^\{\s*param\(\$Params\)\s*Connect-LOA\s+-Params\s+\$Params\s*\}$'
         $defaults['Preflight'] | Should -Match '^\{\s*param\(\$ExoConnected,\s*\$Warn\)\s*Get-UnifiedAuditLogIngestionState\s+-ExoConnected\s+\$ExoConnected\s+-SkippedWarnings\s+\$Warn\s*\}$'
+        $defaults['ErrorCheck'] | Should -Match '^\{\s*Test-AuditLogErrorHandling\s*\}$'
         $defaults['Submit'] | Should -Match '^\{\s*param\(\$Period,\s*\$Now,\s*\$Ingestion,\s*\$Warn\)\s*Start-AuditLogQueries\s+-ReportPeriod\s+\$Period\s+-Now\s+\$Now\s+-IngestionEnabled\s+\$Ingestion\s+-SkippedWarnings\s+\$Warn\s*\}$'
         $defaults['Drain'] | Should -Match '^\{\s*param\(\$Handle,\s*\$Wait,\s*\$Warn,\s*\$Observe\)\s*Complete-AuditLogQueries\s+-Handle\s+\$Handle\s+-WaitMinutes\s+\$Wait\s+-SkippedWarnings\s+\$Warn\s+-Observe\s+\$Observe\s*\}$'
         $defaults['Disconnect'] | Should -Match '^\{\s*if \(Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue\) \{ Disconnect-MgGraph -ErrorAction SilentlyContinue \*>\$null \}\s*if \(Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue\) \{ Disconnect-ExchangeOnline -Confirm:\$false -ErrorAction SilentlyContinue \*>\$null \}\s*\}$' -Because 'each session is ended only when its command exists, with every stream of the call discarded, as the orchestrator does at the end of a run'
-        foreach ($name in 'Connect', 'Preflight', 'Submit', 'Drain', 'Disconnect') {
+        foreach ($name in 'Connect', 'Preflight', 'ErrorCheck', 'Submit', 'Drain', 'Disconnect') {
             $parameter = $script:probeAst.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $name }
             $parameter.StaticType.Name | Should -Be 'ScriptBlock' -Because "$name is an injectable boundary"
         }
     }
     It 'runs the connect step only through the injected scriptblock, never as a direct call of the real function' {
-        $direct = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline') }, $true))
-        $direct.Count | Should -Be 6 -Because 'each real function is named once, inside the default of its own boundary (the fifth default names the two disconnect cmdlets)'
+        $direct = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Test-AuditLogErrorHandling', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline') }, $true))
+        $direct.Count | Should -Be 7 -Because 'each real function is named once, inside the default of its own boundary (the sixth default names the two disconnect cmdlets)'
         foreach ($call in $direct) {
             $node = $call
             while ($null -ne $node -and $node -isnot [System.Management.Automation.Language.ParameterAst]) { $node = $node.Parent }
             ($node -is [System.Management.Automation.Language.ParameterAst]) | Should -BeTrue -Because "$($call.GetCommandName()) is called only from a parameter default"
         }
         $ran = Invoke-ProbeTool @{}
-        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'submit', 'drain', 'disconnect') -Because 'a mutant that calls the real drain beside or instead of the injected one leaves no drain record'
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'errorcheck', 'submit', 'drain', 'disconnect') -Because 'a mutant that calls the real drain beside or instead of the injected one leaves no drain record'
     }
 
     It 'uses the defaults 7 days and 10 minutes, and passes the days as the collector''s own period token' {
         Invoke-ProbeTool @{} | Out-Null
-        $global:LoaAuditProbeCalls[2][1] | Should -Be 'D7'
-        $global:LoaAuditProbeCalls[3][1] | Should -Be 10
+        $global:LoaAuditProbeCalls[3][1] | Should -Be 'D7'
+        $global:LoaAuditProbeCalls[4][1] | Should -Be 10
     }
     It 'accepts -Days <Days> and hands the submission the period D<Days>' -ForEach @(@{ Days = 7 }, @{ Days = 30 }, @{ Days = 90 }, @{ Days = 180 }) {
         Invoke-ProbeTool @{ Days = $Days } | Out-Null
-        $global:LoaAuditProbeCalls[2][1] | Should -Be "D$Days"
+        $global:LoaAuditProbeCalls[3][1] | Should -Be "D$Days"
     }
     It 'rejects -Days <Days> before any boundary is called' -ForEach @(@{ Days = 14 }, @{ Days = 0 }, @{ Days = 365 }, @{ Days = 1 }, @{ Days = -7 }) {
         { Invoke-ProbeTool @{ Days = $Days } } | Should -Throw -ExpectedMessage '*does not belong to the set*'
@@ -5137,7 +5451,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
     }
     It 'accepts -WaitMinutes <Minutes> and hands it to the drain' -ForEach @(@{ Minutes = 1 }, @{ Minutes = 45 }, @{ Minutes = 180 }) {
         Invoke-ProbeTool @{ WaitMinutes = $Minutes } | Out-Null
-        $global:LoaAuditProbeCalls[3][1] | Should -Be $Minutes
+        $global:LoaAuditProbeCalls[4][1] | Should -Be $Minutes
     }
     It 'rejects -WaitMinutes <Minutes> before any boundary is called' -ForEach @(@{ Minutes = 0 }, @{ Minutes = 181 }, @{ Minutes = -1 }) {
         { Invoke-ProbeTool @{ WaitMinutes = $Minutes } } | Should -Throw -ExpectedMessage '*Cannot validate argument*'
@@ -5222,14 +5536,14 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $control | Should -Contain 'Invoke-MgGraphRequest PATCH' -Because 'control: without KeepHashedUPNs the same Connect-LOA lowers displayConcealedNames'
     }
     It 'can only write to the console: a closed list of commands, no file or network command, no redirection to anything but $null' {
-        $allowed = @('Set-StrictMode', 'Split-Path', 'Join-Path', 'Import-Module', 'Write-Host', 'Get-AuditLogProbeSummary', 'Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Get-Command', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline')
+        $allowed = @('Set-StrictMode', 'Split-Path', 'Join-Path', 'Import-Module', 'Write-Host', 'Get-AuditLogProbeSummary', 'Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Test-AuditLogErrorHandling', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Get-Command', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline')
         $names = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
         $names.Count | Should -BeGreaterThan 8 -Because 'a closed list over no commands proves nothing'
         @($names | Where-Object { $allowed -notcontains $_ } | Sort-Object -Unique) | Should -BeNullOrEmpty -Because 'every other command is a new way for the probe to write or to call out'
         $dynamic = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $null -eq $node.GetCommandName() }, $true) | Where-Object { $_.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Ampersand })
-        $dynamic | Should -BeNullOrEmpty -Because 'a command named by a variable or an expression would escape the list; only the & calls of the five boundaries are allowed'
+        $dynamic | Should -BeNullOrEmpty -Because 'a command named by a variable or an expression would escape the list; only the & calls of the six boundaries are allowed'
         $calledByAmpersand = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand }, $true) | ForEach-Object { $_.CommandElements[0].Extent.Text })
-        @($calledByAmpersand | Sort-Object) | Should -Be @('$Connect', '$Disconnect', '$Drain', '$Preflight', '$Submit') -Because 'the only calls through a variable are the five boundaries'
+        @($calledByAmpersand | Sort-Object) | Should -Be @('$Connect', '$Disconnect', '$Drain', '$ErrorCheck', '$Preflight', '$Submit') -Because 'the only calls through a variable are the six boundaries'
         $redirections = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FileRedirectionAst] }, $true))
         foreach ($redirection in $redirections) { $redirection.Location.Extent.Text | Should -BeExactly '$null' -Because 'a redirection may only discard' }
         $script:probeSource | Should -Not -Match '\b(Out-File|Set-Content|Add-Content|Export-|Tee-Object|New-Item|Remove-Item|Invoke-RestMethod|Invoke-WebRequest|Invoke-MgGraphRequest|Invoke-GraphWithRetry|Start-Process|Install-Module)\b'
@@ -5257,7 +5571,8 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $lines = @($ran.Streams | ForEach-Object { "$_" })
         $lines | Should -Contain 'Audit log probe: connecting to Microsoft Graph and Exchange Online (the connection''s own output is not shown).'
         $lines | Should -Contain 'Audit log probe: connected; Exchange Online is connected.'
-        $lines | Should -Contain 'Audit log probe: submitting the searches and reading them back (at most 3 minute(s)).'
+        $lines | Should -Contain 'Audit log probe: submitting the searches and reading them back (no new request starts after 3 minute(s); a request already running can end later).'
+        $lines | Should -Contain 'Audit log probe: error-handling check: the read of a search that does not exist was answered not found, as expected, with no retry (status 404, 0 wait(s), 1 SDK error record(s) kept off the console).'
         $observations = [System.Collections.Generic.List[object]]::new(); foreach ($tuple in $global:LoaAuditProbeObservations) { $observations.Add($tuple) }
         $warnings = [string[]]@('Audit log - a fixed warning text from the submission.')
         $expected = @(InModuleScope AuditLogCollection -Parameters @{ handle = $global:LoaAuditProbeHandle; result = $global:LoaAuditProbeResult; observations = $observations; warnings = $warnings } {
@@ -5289,7 +5604,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
     ) {
         $global:LoaAuditProbeIngestion = $Answer
         $ran = Invoke-ProbeTool @{}
-        $global:LoaAuditProbeCalls[2][2] | Should -Be $Seen
+        $global:LoaAuditProbeCalls[3][2] | Should -Be $Seen
         if ($null -eq $Seen) { $ran.Text | Should -Match 'Unified audit log ingestion \(preflight\): unread' } else { $ran.Text | Should -Match ('Unified audit log ingestion \(preflight\): ' + $(if ($Seen) { 'on' } else { 'off' })) }
     }
     It 'tells the preflight that Exchange Online is not connected when the connection says so' {
@@ -5362,7 +5677,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
             $found.Count | Should -Be 1 -Because "$Name is called once"
             $found[0]
         }
-        $preflight = & $boundary '$Preflight'; $submit = & $boundary '$Submit'; $drain = & $boundary '$Drain'
+        $preflight = & $boundary '$Preflight'; $errorCheck = & $boundary '$ErrorCheck'; $submit = & $boundary '$Submit'; $drain = & $boundary '$Drain'
         $member = {
             param([string]$Name)
             $found = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $node.Member.Extent.Text -eq $Name }, $true))
@@ -5371,6 +5686,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
         }
         $start = & $member 'StartNew'; $stop = & $member 'Stop'
         $start.Extent.StartOffset | Should -BeGreaterThan $preflight.Extent.EndOffset -Because 'the connection and the preflight are not part of the time the label says is counted'
+        $start.Extent.StartOffset | Should -BeGreaterThan $errorCheck.Extent.EndOffset -Because 'nor is the error-handling check'
         $start.Extent.EndOffset | Should -BeLessThan $submit.Extent.StartOffset -Because 'the submission is'
         $stop.Extent.StartOffset | Should -BeGreaterThan $drain.Extent.EndOffset -Because 'and so is the reading'
         $summary = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogProbeSummary' }, $true))
@@ -5445,7 +5761,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
     }
 
     It 'stops at the <Step> step with one fixed line that names the step and the exception type and nothing of its message, and exits with 1' -ForEach @(
-        @{ Step = 'connect'; After = @() }, @{ Step = 'preflight'; After = @('connect') }, @{ Step = 'submit'; After = @('connect', 'preflight') }, @{ Step = 'drain'; After = @('connect', 'preflight', 'submit') }
+        @{ Step = 'connect'; After = @() }, @{ Step = 'preflight'; After = @('connect') }, @{ Step = 'submit'; After = @('connect', 'preflight', 'errorcheck') }, @{ Step = 'drain'; After = @('connect', 'preflight', 'errorcheck', 'submit') }
     ) {
         $global:LoaAuditProbeThrowAt = $Step
         $ran = Invoke-ProbeTool @{}
@@ -5464,6 +5780,112 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $ran = Invoke-ProbeTool @{}
         $ran.Text | Should -Not -Match 'ZZ'
         $ran.Text | Should -Match "(?m)^copilot operation 'CopilotInteraction': 1 record\(s\)" -Because 'non-vacuity: the operation LINE is printed (the fixed metadata line holds the word too)'
+    }
+
+    # ---- Revision 8d: the error-handling check, the sixth boundary --------------------------------------------------------------------------
+    # One read of a search that cannot exist, run after the preflight and before the submission (so the submission is the successful request that
+    # follows a failed one) and printed as ONE line. It never stops the run and never changes the exit code. Only the verdict's fixed words and
+    # three whole numbers can be printed. Its streams are not discarded: an error record that reached the console would be the proof that the
+    # collector missed it.
+    It 'runs the error-handling check after the preflight and before the submission, called with no argument' {
+        Invoke-ProbeTool @{} | Out-Null
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'errorcheck', 'submit', 'drain', 'disconnect')
+        $global:LoaAuditProbeCalls[2].Count | Should -Be 1 -Because 'the check is called with no argument'
+    }
+    It 'calls the check once, through &, with no argument and no redirection, between the preflight call and the submission call, inside a try block whose catch does not end the run' {
+        $find = {
+            param([string]$Name)
+            $found = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -and $node.CommandElements[0].Extent.Text -eq $Name }, $true))
+            $found.Count | Should -Be 1 -Because "$Name is called once"
+            $found[0]
+        }
+        $preflight = & $find '$Preflight'; $check = & $find '$ErrorCheck'; $submit = & $find '$Submit'
+        $check.Extent.StartOffset | Should -BeGreaterThan $preflight.Extent.EndOffset -Because 'after the preflight'
+        $check.Extent.EndOffset | Should -BeLessThan $submit.Extent.StartOffset -Because 'before the submission'
+        $check.CommandElements.Count | Should -Be 1 -Because 'no argument'
+        $check.Redirections.Count | Should -Be 0 -Because 'an error record that leaked to the console would be the proof that the collector missed one, so nothing is redirected away'
+        $holding = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] -and $node.Body.Extent.StartOffset -le $check.Extent.StartOffset -and $node.Body.Extent.EndOffset -ge $check.Extent.EndOffset }, $true) | Sort-Object { $_.Extent.StartOffset })
+        $holding.Count | Should -Be 2 -Because 'the check sits in its own try block inside the run''s one try block'
+        $own = $holding[-1]
+        $own.CatchClauses.Count | Should -Be 1
+        @($own.CatchClauses[0].Body.FindAll({ param($node) $node -is [System.Management.Automation.Language.ThrowStatementAst] -or $node -is [System.Management.Automation.Language.ExitStatementAst] }, $true)).Count | Should -Be 0 -Because 'a check that throws is reported and the run goes on'
+        $stepSet = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$exitCode' }, $true))
+        @($stepSet | Where-Object { $_.Extent.StartOffset -ge $own.CatchClauses[0].Body.Extent.StartOffset -and $_.Extent.EndOffset -le $own.CatchClauses[0].Body.Extent.EndOffset }).Count | Should -Be 0 -Because 'and the exit code is not touched by it'
+    }
+    It 'prints one line for the verdict <Verdict> with <Waits> wait(s), with these words and numbers, before the submission is announced, and neither stops the run nor changes the exit code' -ForEach @(
+        @{ Verdict = 'not-found'; Status = 404; Waits = 0; Hidden = 1; Line = 'Audit log probe: error-handling check: the read of a search that does not exist was answered not found, as expected, with no retry (status 404, 0 wait(s), 1 SDK error record(s) kept off the console).' }
+        @{ Verdict = 'not-found'; Status = 404; Waits = 2; Hidden = 3; Line = 'Audit log probe: error-handling check: the read of a search that does not exist was answered not found, as expected (status 404, 2 wait(s), 3 SDK error record(s) kept off the console). It was retried.' }
+        @{ Verdict = 'refused'; Status = 403; Waits = 0; Hidden = 1; Line = "Audit log probe: error-handling check: reading a search's status is refused with AuditLogsQuery.Read.All alone (status 403, 0 wait(s), 1 SDK error record(s) kept off the console). Microsoft's page for reading a search's status names ThreatIntelligence.Read.All, which this audit does not request; this answers the open permission question." }
+        @{ Verdict = 'refused'; Status = 403; Waits = 1; Hidden = 0; Line = "Audit log probe: error-handling check: reading a search's status is refused with AuditLogsQuery.Read.All alone (status 403, 1 wait(s), 0 SDK error record(s) kept off the console). Microsoft's page for reading a search's status names ThreatIntelligence.Read.All, which this audit does not request; this answers the open permission question. It was retried." }
+        @{ Verdict = 'other-status'; Status = 400; Waits = 0; Hidden = 1; Line = 'Audit log probe: error-handling check: it did not behave as expected: the read of a search that does not exist was answered with an HTTP status other than 404 or 403 (status 400, 0 wait(s), 1 SDK error record(s) kept off the console).' }
+        @{ Verdict = 'other-status'; Status = 503; Waits = 4; Hidden = 0; Line = 'Audit log probe: error-handling check: it did not behave as expected: the read of a search that does not exist was answered with an HTTP status other than 404 or 403 (status 503, 4 wait(s), 0 SDK error record(s) kept off the console). It was retried.' }
+        @{ Verdict = 'no-status'; Status = 0; Waits = 4; Hidden = 5; Line = 'Audit log probe: error-handling check: it did not behave as expected: the read failed without an HTTP status (status 0, 4 wait(s), 5 SDK error record(s) kept off the console). It was retried.' }
+        @{ Verdict = 'succeeded'; Status = 200; Waits = 0; Hidden = 0; Line = 'Audit log probe: error-handling check: it did not behave as expected: the read of a search that does not exist succeeded (status 200, 0 wait(s), 0 SDK error record(s) kept off the console).' }
+    ) {
+        $global:LoaAuditProbeCheck = @{ Status = $Status; Ok = ($Verdict -eq 'succeeded'); Waits = $Waits; HiddenRecords = $Hidden; Verdict = $Verdict }
+        $ran = Invoke-ProbeTool @{}
+        $lines = @($ran.Streams | ForEach-Object { "$_" })
+        $found = @($lines | Where-Object { $_ -like 'Audit log probe: error-handling check: *' })
+        $found | Should -Be @($Line) -Because 'exactly one line for the check, with exactly these words and numbers'
+        foreach ($record in $ran.Streams) { $record | Should -BeOfType ([System.Management.Automation.InformationRecord]) -Because 'the check prints with Write-Host only' }
+        $ran.ExitCode | Should -BeNullOrEmpty -Because 'no verdict changes the exit code'
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'errorcheck', 'submit', 'drain', 'disconnect') -Because 'and none stops the run'
+        $submitting = 'Audit log probe: submitting the searches and reading them back (no new request starts after 10 minute(s); a request already running can end later).'
+        $lines | Should -Contain $submitting
+        $lines.IndexOf($found[0]) | Should -BeLessThan $lines.IndexOf($submitting) -Because 'the check is printed before the submission is announced'
+        $ran.Text | Should -Match 'Audit log probe summary' -Because 'the summary still follows'
+        if ($Waits -gt 0) { $found[0] | Should -Match 'It was retried\.$' } else { $found[0] | Should -Not -Match 'retried' }
+    }
+    It 'prints only the verdict''s fixed words and three numbers: a GUID, a URI, an error text or any other value the check returns is dropped' {
+        $global:LoaAuditProbeCheck = @{
+            Status = 404; Ok = $false; Waits = 0; HiddenRecords = 1; Verdict = 'not-found'
+            Uri = 'https://graph.microsoft.com/v1.0/security/auditLog/queries/00000000-ZZ00-0000-0000-000000000000'; Guid = '00000000-ZZ00-0000-0000-000000000000'; Error = 'HttpResponseException, status 404 ZZ'
+        }
+        $ran = Invoke-ProbeTool @{}
+        $ran.Text | Should -Not -Match 'ZZ|graph\.microsoft|00000000|HttpResponseException'
+        @($ran.Streams | ForEach-Object { "$_" } | Where-Object { $_ -like 'Audit log probe: error-handling check: *' }).Count | Should -Be 1 -Because 'non-vacuity: the check line is printed'
+    }
+    It 'shows nothing of a check result it does not understand: <Case>' -ForEach @(
+        @{ Case = 'no result at all'; Check = $null; Line = 'Audit log probe: error-handling check: it returned something this tool does not read, so nothing of it is shown.' }
+        @{ Case = 'a string'; Check = 'ZZ text'; Line = 'Audit log probe: error-handling check: it returned something this tool does not read, so nothing of it is shown.' }
+        @{ Case = 'an unknown verdict'; Check = @{ Status = 200; Waits = 0; HiddenRecords = 0; Verdict = 'ZZ-verdict' }; Line = 'Audit log probe: error-handling check: it returned a verdict this tool does not read, so only its numbers are shown (status 200, 0 wait(s), 0 SDK error record(s) kept off the console).' }
+        @{ Case = 'a verdict in the wrong case'; Check = @{ Status = 404; Waits = 0; HiddenRecords = 1; Verdict = 'Not-Found' }; Line = 'Audit log probe: error-handling check: it returned a verdict this tool does not read, so only its numbers are shown (status 404, 0 wait(s), 1 SDK error record(s) kept off the console).' }
+        @{ Case = 'a verdict that is not text'; Check = @{ Status = 404; Waits = 0; HiddenRecords = 1; Verdict = 404 }; Line = 'Audit log probe: error-handling check: it returned a verdict this tool does not read, so only its numbers are shown (status 404, 0 wait(s), 1 SDK error record(s) kept off the console).' }
+    ) {
+        $global:LoaAuditProbeCheck = $Check
+        $ran = Invoke-ProbeTool @{}
+        $ran.Text | Should -Not -Match 'ZZ'
+        @($ran.Streams | ForEach-Object { "$_" } | Where-Object { $_ -like 'Audit log probe: error-handling check: *' }) | Should -Be @($Line)
+        $ran.ExitCode | Should -BeNullOrEmpty
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'errorcheck', 'submit', 'drain', 'disconnect')
+    }
+    It 'catches a check that throws: one line naming the step and the exception type and nothing of its message, the run goes on to the submission and the summary, and the exit code stays' {
+        $global:LoaAuditProbeThrowAt = 'errorcheck'
+        $ran = Invoke-ProbeTool @{}
+        $ran.ExitCode | Should -BeNullOrEmpty
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'errorcheck', 'submit', 'drain', 'disconnect')
+        $ran.Text | Should -Not -Match 'ZZ|leak|tenant' -Because 'the exception message carries the canaries and is never printed'
+        $ran.Text | Should -Match 'Audit log probe: the errorcheck step failed \(RuntimeException\); the run goes on\. The error message is not printed, because a message can name the environment or a person\.'
+        $ran.Text | Should -Not -Match 'Nothing more was run|stopped at the' -Because 'the run did not stop'
+        $ran.Text | Should -Not -Match 'error-handling check:' -Because 'no verdict line without a result'
+        $ran.Text | Should -Match 'Audit log probe summary'
+        foreach ($record in $ran.Streams) { $record | Should -BeOfType ([System.Management.Automation.InformationRecord]) }
+    }
+    It 'catches a check whose result has a number that is not one: the step-type line, no value of it printed, the run goes on' {
+        $global:LoaAuditProbeCheck = @{ Status = 'ZZ'; Waits = 0; HiddenRecords = 1; Verdict = 'not-found' }
+        $ran = Invoke-ProbeTool @{}
+        $ran.ExitCode | Should -BeNullOrEmpty
+        $ran.Text | Should -Not -Match 'ZZ'
+        $ran.Text | Should -Match 'Audit log probe: the errorcheck step failed \(\w+\); the run goes on\.'
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'errorcheck', 'submit', 'drain', 'disconnect')
+    }
+    It 'leaves the check''s own streams alone: an error record that reached the console in the check would show, which is how the live run proves the capture' {
+        $global:LoaAuditProbeCheckLeaks = $true
+        $ran = Invoke-ProbeTool @{}
+        $records = @($ran.Streams | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+        $records.Count | Should -Be 1 -Because 'non-vacuity: the double leaked one record, and the tool did not hide it'
+        $records[0].Exception.Message | Should -Match 'leaked-record-marker'
+        $ran.ExitCode | Should -BeNullOrEmpty
     }
 }
 

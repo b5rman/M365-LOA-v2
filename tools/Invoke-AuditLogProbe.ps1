@@ -10,24 +10,38 @@
     tool is that run. The tenant owner runs it, and nothing in the repository runs it for him.
 
     WHAT IT DOES. It connects with the audit's own app registration (the same LOA-Connection.json, found the same way as for M365-LOA-v08.ps1:
-    next to the orchestrator), reads whether unified audit log ingestion is on (Exchange Online, Get-AdminAuditLogConfig), submits the collector's
-    searches for the last -Days days (3 searches for 7 days: one per area and week, newest week first), polls and pages them back to the end
-    or for at most -WaitMinutes, prints the summary below and, last, ends the Graph and Exchange Online sessions it opened (best effort: a
-    disconnect that fails is ignored, as in the orchestrator). It connects through Connect-LOA with the parameter table the orchestrator builds,
-    except that KeepHashedUPNs is $true: Connect-LOA then never reads or changes the tenant's report privacy setting (displayConcealedNames),
-    which it would otherwise lower. NoExcel is $true, AutoInstallModules is $false (nothing is installed) and no certificate is imported.
+    next to the orchestrator), reads whether unified audit log ingestion is on (Exchange Online, Get-AdminAuditLogConfig), checks how a failed Graph
+    call is handled (one read of a search that does not exist, described below), submits the collector's searches for the last -Days days (3 searches
+    for 7 days: one per area and week, newest week first), polls and pages them back to the end or until -WaitMinutes have passed (no new request
+    starts after that; a request already running can end later, the Graph SDK's own timeout being 5 minutes per call), prints the summary below and,
+    last, ends the Graph and Exchange Online sessions it opened (best effort: a disconnect that fails is ignored, as in the orchestrator). It
+    connects through Connect-LOA with the parameter table the orchestrator builds, except that KeepHashedUPNs is $true: Connect-LOA then never reads
+    or changes the tenant's report privacy setting (displayConcealedNames), which it would otherwise lower. NoExcel is $true, AutoInstallModules is
+    $false (nothing is installed) and no certificate is imported.
+
+    THE ERROR-HANDLING CHECK. Before it submits anything the tool reads ONE audit search that cannot exist (the searches collection plus a GUID
+    generated for the call) through the collector's own request wrapper, and prints one line: a verdict (a 404 is the expected one), the HTTP status,
+    how many waits the collector started (a 404 should have none) and how many error records the Graph SDK wrote beside the failure that the
+    collector kept off the console (for a failed call the SDK writes a non-terminating "The pipeline has been stopped." record; one such line on
+    the console after this check would mean the collector missed it). Because it runs first, the submission that follows is a successful request
+    after a failed one. A 403 here answers the open permission question: reading a search's status then needs more than AuditLogsQuery.Read.All.
+    The check never stops the run and never changes the exit code.
 
     WHAT IT CALLS. First Connect-LOA's own calls: it signs in with the app registration's certificate, reads the tenant's organization record
     (GET /organization, twice: the display name, then the initial domain Exchange Online needs) and connects to Exchange Online. After that only
-    the collector's own Graph requests: a POST that creates an audit-log search per area and week (named "LOA <area> <date>"), and GETs of one
-    search and its records. Nothing is patched, put or deleted, and the searches it creates stay in the tenant's list of audit searches (the
-    collector never deletes one). Exchange Online is asked one read-only question.
+    the collector's own Graph requests: one GET of a search that does not exist (the error-handling check above; nothing is created), a POST that
+    creates an audit-log search per area and week (named "LOA <area> <date>"), and GETs of one search and its records. Nothing is patched, put or
+    deleted, and the searches it creates stay in the tenant's list of audit searches (the collector never deletes one). Exchange Online is asked
+    one read-only question.
 
     FILES. The tool writes no file and has no command or .NET call that could. The Graph and Exchange modules keep their usual caches, as for
     every audit run: Connect-MgGraph its token cache under the user profile, Connect-ExchangeOnline a temporary module under %TEMP%.
 
     WHAT IT PRINTS. Write-Host lines of its own, in this order, and the collector's own console output; nothing else:
-      - a few progress lines of its own (connecting, connected, submitting) and, if a step fails, one line naming the step and the exception TYPE;
+      - a few progress lines of its own (connecting, connected, the error-handling check, submitting) and, if a step fails, one line naming the step
+        and the exception TYPE; the error-handling check is the one step whose failure does not end the run;
+      - the error-handling check's one line: its verdict in words, then the HTTP status, the number of waits and the number of SDK error records
+        kept off the console, and "It was retried." when the collector waited; a GUID, a URI and the error message are never part of it;
       - what the collector itself shows while it works, which carries counts only: after the submission the console line "Audit log: N search(es)
         submitted, M pending (D-day window)"; while the searches are read back a progress bar ("F of T slice(s) finished, R running, Q waiting to
         be submitted"); and when they are read the console line "Audit log: R record(s), D of S slice(s) drained, C family(ies) complete, D-day
@@ -57,11 +71,15 @@
 .PARAMETER Days
     How many days back to search: 7 (the default, 3 searches), 30, 90 or 180, the report periods the collector accepts.
 .PARAMETER WaitMinutes
-    The most minutes to spend polling and reading the searches back, 1 to 180. Default 10.
+    The minutes the run may spend polling and reading the searches back, 1 to 180. Default 10. No new request starts after them; a request already
+    running can end later (the Graph SDK's own timeout is 5 minutes per call).
 .PARAMETER Connect
     A test seam: the connection step, called with the Connect-LOA parameter table. The default runs Connect-LOA.
 .PARAMETER Preflight
     A test seam: the ingestion read, called with (ExoConnected, the warnings list). The default runs Get-UnifiedAuditLogIngestionState.
+.PARAMETER ErrorCheck
+    A test seam: the error-handling check, called with no arguments, after the ingestion read and before the submission. It returns a dictionary with
+    Status, Ok, Waits, HiddenRecords and Verdict. The default runs Test-AuditLogErrorHandling.
 .PARAMETER Submit
     A test seam: the submission, called with (period, now, ingestion state, the warnings list). The default runs Start-AuditLogQueries.
 .PARAMETER Drain
@@ -73,7 +91,7 @@
     None. Exit code 0 when the run finished (whatever it found), 1 when a step failed.
 .EXAMPLE
     pwsh -NoProfile -File .\tools\Invoke-AuditLogProbe.ps1
-    Searches the last 7 days (3 searches) and waits at most 10 minutes for them.
+    Searches the last 7 days (3 searches) and starts no new request after 10 minutes.
 .EXAMPLE
     pwsh -NoProfile -File .\tools\Invoke-AuditLogProbe.ps1 -Days 30 -WaitMinutes 20
     Searches the last 30 days (15 searches).
@@ -84,11 +102,12 @@ param(
     [int]$Days = 7,
     [ValidateRange(1, 180)]
     [int]$WaitMinutes = 10,
-    # The five boundaries of the run, injected so that a test can execute the whole tool with doubles. Their defaults are the real functions and
+    # The six boundaries of the run, injected so that a test can execute the whole tool with doubles. Their defaults are the real functions and
     # are resolved when they are called, after the modules below are imported. The two disconnect cmdlets come from the Graph and Exchange modules
     # and are looked up first, as the orchestrator does at its end: a bare call of a command that does not exist throws before -ErrorAction applies.
     [scriptblock]$Connect = { param($Params) Connect-LOA -Params $Params },
     [scriptblock]$Preflight = { param($ExoConnected, $Warn) Get-UnifiedAuditLogIngestionState -ExoConnected $ExoConnected -SkippedWarnings $Warn },
+    [scriptblock]$ErrorCheck = { Test-AuditLogErrorHandling },
     [scriptblock]$Submit = { param($Period, $Now, $Ingestion, $Warn) Start-AuditLogQueries -ReportPeriod $Period -Now $Now -IngestionEnabled $Ingestion -SkippedWarnings $Warn },
     [scriptblock]$Drain = { param($Handle, $Wait, $Warn, $Observe) Complete-AuditLogQueries -Handle $Handle -WaitMinutes $Wait -SkippedWarnings $Warn -Observe $Observe },
     [scriptblock]$Disconnect = {
@@ -144,9 +163,55 @@ try {
     $ingestion = & $Preflight $exoConnected $warn
     if ($ingestion -isnot [bool]) { $ingestion = $null }
 
+    # The error-handling check (plan revision 8d): ONE read of a search that cannot exist, run BEFORE the submission so that the submission is the
+    # successful request that follows a failed one. It never stops the run and never changes the exit code: its result becomes one line, and a check
+    # that throws is reported by step and exception TYPE (never its message) and the run goes on. Only three whole numbers and one of five fixed
+    # verdicts can be printed, so nothing else the check returned (a GUID, a URI) can leave this block. The check's streams are NOT discarded: an
+    # error record that reached the console would be the proof that the collector missed one.
+    $step = 'errorcheck'
+    try {
+        $check = & $ErrorCheck
+        if ($check -isnot [System.Collections.IDictionary]) {
+            Write-Host 'Audit log probe: error-handling check: it returned something this tool does not read, so nothing of it is shown.'
+        }
+        else {
+            $checkStatus = [int]$check['Status']
+            $checkWaits = [int]$check['Waits']
+            $checkHidden = [int]$check['HiddenRecords']
+            $facts = "status $checkStatus, $checkWaits wait(s), $checkHidden SDK error record(s) kept off the console"
+            $retried = ''
+            if ($checkWaits -gt 0) { $retried = ' It was retried.' }
+            switch -CaseSensitive ($check['Verdict']) {
+                'not-found' {
+                    $noRetry = ''
+                    if ($checkWaits -eq 0) { $noRetry = ', with no retry' }
+                    Write-Host "Audit log probe: error-handling check: the read of a search that does not exist was answered not found, as expected$noRetry ($facts).$retried"
+                }
+                'refused' {
+                    Write-Host "Audit log probe: error-handling check: reading a search's status is refused with AuditLogsQuery.Read.All alone ($facts). Microsoft's page for reading a search's status names ThreatIntelligence.Read.All, which this audit does not request; this answers the open permission question.$retried"
+                }
+                'other-status' {
+                    Write-Host "Audit log probe: error-handling check: it did not behave as expected: the read of a search that does not exist was answered with an HTTP status other than 404 or 403 ($facts).$retried"
+                }
+                'no-status' {
+                    Write-Host "Audit log probe: error-handling check: it did not behave as expected: the read failed without an HTTP status ($facts).$retried"
+                }
+                'succeeded' {
+                    Write-Host "Audit log probe: error-handling check: it did not behave as expected: the read of a search that does not exist succeeded ($facts).$retried"
+                }
+                default {
+                    Write-Host "Audit log probe: error-handling check: it returned a verdict this tool does not read, so only its numbers are shown ($facts).$retried"
+                }
+            }
+        }
+    }
+    catch {
+        Write-Host "Audit log probe: the $step step failed ($($_.Exception.GetType().Name)); the run goes on. The error message is not printed, because a message can name the environment or a person."
+    }
+
     $step = 'submit'
-    Write-Host "Audit log probe: submitting the searches and reading them back (at most $WaitMinutes minute(s))."
-    # The timer starts here, after the connection and the preflight: the summary's label says it counts the submission and the reading.
+    Write-Host "Audit log probe: submitting the searches and reading them back (no new request starts after $WaitMinutes minute(s); a request already running can end later)."
+    # The timer starts here, after the connection, the preflight and the error-handling check: the summary's label says it counts the submission and the reading.
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $handle = & $Submit "D$Days" ([datetime]::UtcNow) $ingestion $warn
 

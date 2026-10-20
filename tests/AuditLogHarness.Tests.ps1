@@ -17,7 +17,7 @@ BeforeAll {
 
     function script:Get-ScriptScopeValue { 'script-scope' }
 
-    # The shared fixtures: the GLOBAL error factory and request-context double (proven below).
+    # The shared fixtures: the GLOBAL error factory (proven below).
     . "$PSScriptRoot\AuditLogTestFixtures.ps1"
 
     $script:hasGraphAuth = [bool](Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)
@@ -108,11 +108,7 @@ Describe 'Harness H3: the error factory produces the shape Invoke-GraphWithRetry
 # ResetGraphSessionEnvironment), so the authority URL of the rebuilt client is invalid (AuthenticationHelpers.cs GetAuthorityUrl, HttpHelpers.cs
 # GetGraphHttpClient). tests/AuditLogCollection.Tests.ps1 pins the replacement: the lane makes no call to either cmdlet, and no production
 # PowerShell file calls Set-MgRequestContext.
-
-Describe 'Harness H5: the request-context double is faithful to the real object' {
-    It 'has the real object''s four members with the real types' {
-        $d = New-LoaAuditTestRequestContext
-        $d.MaxRetry | Should -BeOfType [int]; $d.RetryDelay | Should -BeOfType [int]
-        $d.ClientTimeout | Should -BeOfType [timespan]; $d.RetriesTimeLimit | Should -BeOfType [timespan]
-    }
-}
+#
+# Harness H5 (the request-context double has the real object's four members with the real types) was retired with H4, together with the double
+# itself (New-LoaAuditTestRequestContext and $global:LoaAuditTestCtx in tests/AuditLogTestFixtures.ps1): the double only stood in for the real
+# context in the wrapper tests, and since revision 8d nothing reads it.

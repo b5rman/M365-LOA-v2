@@ -810,6 +810,10 @@ function Complete-AuditLogProfile {
 
 # The back-off wait before the second attempt, in seconds. It doubles with every further attempt.
 $script:AuditLogBackoffBaseSeconds = 2
+# The number of error records that Invoke-MgGraphRequest (or the helper above it) wrote during the lane's own calls and that
+# Invoke-AuditLogGraphAttempt kept off the console. It only goes up and nothing but a module import resets it; Test-AuditLogErrorHandling
+# reads it before and after its one call.
+$script:AuditLogHiddenErrorRecordCount = 0
 
 # The one outcome shape every path of Invoke-AuditLogRequest returns. Status is the HTTP status of the last attempt,
 # 0 when there was none or it carried none. Error is the exception type name and that status, never anything from the
@@ -892,6 +896,22 @@ function Get-AuditLogRetryAfterDelay {
 # SDK's session environment, which a request with an absolute URI replaces with one that has no sign-in authority and does not
 # restore. On the first probe run, when the lane still lowered the context for each call, every Graph call after the first accepted
 # search failed with a UriFormatException. Leaving the context alone removes the trigger the lane added; it does not repair the SDK.
+#
+# Revision 8d, the error records the call WRITES. In 2.36.1 a failed Invoke-MgGraphRequest calls ThrowTerminatingError in its asynchronous
+# part (InvokeMgGraphRequest.cs, ProcessRecordAsync, about lines 1022-1081); the cmdlet's ProcessRecord then catches the resulting
+# exception and WRITES it as a non-terminating error record (about lines 1088-1119: WriteError(new ErrorRecord(exception, ...)), message
+# "The pipeline has been stopped."). The first probe run showed both: one such line on the console for every failed call, and a failure the
+# lane's catch still saw. So the call is made with stream 2 merged into the pipeline and sorted out record by record as it passes: an
+# ErrorRecord is counted in $script:AuditLogHiddenErrorRecordCount and dropped, anything else is the response, unchanged (a hashtable is
+# not enumerated; none, one or many outputs read as from a plain assignment). The records are counted as they pass because a call that
+# throws after writing one would lose what an array assignment, @(... 2>&1), was still collecting. A call that threw is judged by what it
+# threw, exactly as before: its HTTP status, its Retry-After header, its exception type. A call that wrote an error record and did NOT
+# throw failed, whatever it returned: it is a failed attempt with status 0 and the first record's exception type name, retryable by the
+# usual status rule, never a success with an empty response. There is no -ErrorAction on the call: where the callee honours it, Stop
+# would make the generic record the caught error and the HTTP status would be lost (today's Invoke-GraphWithRetry is a simple function
+# and ignores the argument, measured 2026-10-20, so only the source pin in tests/AuditLogCollection.Tests.ps1 would see such an edit).
+# There is no preference variable either, and no change to Invoke-GraphWithRetry. Nothing of a record is kept but its count and, in
+# that last case, its exception type name: no message, URI or target object is logged, printed or copied.
 function Invoke-AuditLogGraphAttempt {
     [OutputType([hashtable])]
     param(
@@ -901,12 +921,22 @@ function Invoke-AuditLogGraphAttempt {
     )
 
     $attempt = @{ Succeeded = $false; Response = $null; Status = 0; ErrorName = ''; FailedResponse = $null; Retryable = $false }
+    $written = [System.Collections.Generic.List[System.Management.Automation.ErrorRecord]]::new()
     try {
         # A body is JSON in this lane; the content type is stated because Invoke-MgGraphRequest documents no default.
         $bodyArguments = @{}
         if (-not [string]::IsNullOrEmpty($Body)) { $bodyArguments = @{ Body = $Body; ContentType = 'application/json' } }
-        $attempt.Response = Invoke-GraphWithRetry -Method $Method -Uri $Uri -MaxRetries 0 @bodyArguments
-        $attempt.Succeeded = $true
+        $response = Invoke-GraphWithRetry -Method $Method -Uri $Uri -MaxRetries 0 @bodyArguments 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $written.Add($_) } else { $_ } }
+        if ($written.Count -eq 0) {
+            $attempt.Response = $response
+            $attempt.Succeeded = $true
+        }
+        else {
+            # Written and not thrown: a failed attempt without an HTTP status, named by the type of the first record.
+            $attempt.ErrorName = 'ErrorRecord'
+            if ($null -ne $written[0].Exception) { $attempt.ErrorName = $written[0].Exception.GetType().Name }
+            $attempt.Retryable = Test-AuditLogRetryableStatus -Status $attempt.Status
+        }
     }
     catch {
         $failure = $_
@@ -916,6 +946,9 @@ function Invoke-AuditLogGraphAttempt {
         $attempt.ErrorName = $failure.Exception.GetType().Name
         $attempt.FailedResponse = $httpResponse
         $attempt.Retryable = Test-AuditLogRetryableStatus -Status $attempt.Status
+    }
+    finally {
+        $script:AuditLogHiddenErrorRecordCount += $written.Count
     }
     return $attempt
 }
@@ -981,7 +1014,8 @@ function Invoke-AuditLogRequest {
     .PARAMETER Body
         The JSON request body of a POST; none is sent when it is blank.
     .PARAMETER Deadline
-        The UTC instant the whole request, waits included, must end by.
+        The UTC instant the request's budget ends at: no request starts after it and no wait of this wrapper ends after it; a request already
+        running is not cut short and can end later.
     .PARAMETER NotBeforeUtc
         A UTC instant before which no request may start (a server-directed wait carried over from an earlier outcome).
     .PARAMETER MaxAttempts
@@ -2463,10 +2497,73 @@ function Get-AuditLogProbeSummary {
     return $lines.ToArray()
 }
 
+# ---------------------------------------------------------------------------------------------------------------------
+# The first-run probe's error-handling check: Test-AuditLogErrorHandling
+# ---------------------------------------------------------------------------------------------------------------------
+# The unit tests model how the Graph SDK reports a failed call (a terminating error that carries the HTTP status, and beside it a
+# non-terminating error record that Invoke-AuditLogGraphAttempt keeps off the console) with a mock, because the SDK cannot be driven offline.
+# This check shows it on the real SDK, once, from tools/Invoke-AuditLogProbe.ps1: ONE read of a search that cannot exist.
+
+# The budget of the check's one request, the lane's usual deadline: no request starts after it and none of the wrapper's waits ends after it
+# (a request already running can end later). A read of a search that does not exist is answered at once; the bound only stops a service that
+# answers with a retryable status from keeping the probe waiting.
+$script:AuditLogErrorCheckDeadlineSeconds = 60
+
+function Test-AuditLogErrorHandling {
+    <#
+    .SYNOPSIS
+        One live read of an audit-log search that cannot exist, to show how a failed Graph call is handled; used by tools/Invoke-AuditLogProbe.ps1.
+    .DESCRIPTION
+        Makes ONE GET of the audit-log searches collection plus '/' plus a freshly generated GUID (a search that cannot exist) through
+        Invoke-AuditLogRequest, the lane's one request wrapper, with a deadline of its own (60 seconds). Nothing is created, changed or
+        deleted. The call fails, and what the lane does with the failure is what is measured: whether the HTTP status reaches the lane, whether
+        the wrapper retries (Waits counts the waits it started, through the Sleep seam; a 404 should have none) and how many error records the
+        SDK wrote beside the failure that Invoke-AuditLogGraphAttempt kept off the console (HiddenRecords, the change in its module-scope
+        counter over this one call).
+
+        Returns @{ Status [int]; Ok [bool]; Waits [int]; HiddenRecords [int]; Verdict [string] }. Status is the HTTP status of the last attempt
+        (0 when it carried none, 200 when the read succeeded). Verdict is exactly one of:
+          not-found     the status is 404
+          refused       the status is 403
+          other-status  any other HTTP status
+          no-status     the failure carried no HTTP status
+          succeeded     the read succeeded (Ok)
+        The GUID and the URI are never returned, logged or printed, and neither is the wrapper's error text.
+    .PARAMETER Clock
+        Returns the current UTC time. A test seam; the default reads the system clock.
+    .PARAMETER Sleep
+        Waits the given number of whole seconds. A test seam; the default is Start-Sleep. Every call of it is counted in Waits.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [scriptblock]$Clock = { [datetime]::UtcNow },
+        [scriptblock]$Sleep = { param($s) Start-Sleep -Seconds $s }
+    )
+
+    $waits = [System.Collections.Generic.List[int]]::new()
+    # The seam is copied to a local first: the closure captures locals, and PSScriptAnalyzer does not see a parameter used only inside a scriptblock.
+    $sleepSeam = $Sleep
+    $countingSleep = { param($s) $waits.Add([int]$s); & $sleepSeam $s }.GetNewClosure()
+    $deadline = ([datetime](& $Clock)).ToUniversalTime().AddSeconds($script:AuditLogErrorCheckDeadlineSeconds)
+    $uri = Get-AuditLogQueryUri -QueryId ([guid]::NewGuid().ToString())
+    $hiddenBefore = $script:AuditLogHiddenErrorRecordCount
+    $outcome = Invoke-AuditLogRequest -Method GET -Uri $uri -Deadline $deadline -Clock $Clock -Sleep $countingSleep
+    $hidden = $script:AuditLogHiddenErrorRecordCount - $hiddenBefore
+
+    $status = [int]$outcome.Status
+    $verdict = 'no-status'
+    if ($outcome.Ok -eq $true) { $verdict = 'succeeded' }
+    elseif ($status -eq 404) { $verdict = 'not-found' }
+    elseif ($status -eq 403) { $verdict = 'refused' }
+    elseif ($status -gt 0) { $verdict = 'other-status' }
+    return @{ Status = $status; Ok = ($outcome.Ok -eq $true); Waits = $waits.Count; HiddenRecords = [int]$hidden; Verdict = $verdict }
+}
+
 # The function list is positional on purpose. PSScriptAnalyzer 1.25.0 resolves a named Export-ModuleMember parameter with
 # CommandInfo.ResolveParameter from two rules that run in parallel, and one of them can then throw a NullReferenceException.
 # The positional form exports the same functions (Function is the first positional parameter) and the analyzer still reads the names.
 Export-ModuleMember Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
     Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
     Get-AuditLogCopilotHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
-    Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult, Get-AuditLogProbeSummary
+    Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult, Get-AuditLogProbeSummary, Test-AuditLogErrorHandling

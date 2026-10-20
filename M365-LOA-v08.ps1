@@ -40,7 +40,7 @@ using module .\modules\Classes.psm1
     Skip the Purview unified audit log collection (Power Apps, Power Automate and Copilot activity, read through Graph audit search).
     With this switch no audit search is submitted and the audit-log columns of the CSV stay blank (unread).
 .PARAMETER AuditLogWaitMinutes
-    Minutes the drain at the end of stage 3 may spend reading the audit log searches, 1 to 180. Default: 15.
+    Minutes the drain at the end of stage 3 may spend reading the audit log searches, 1 to 180. No new request starts after that limit; a request already running can end later. Default: 15.
 .PARAMETER AuditLogMaxInFlight
     Most audit log searches submitted at once, 1 to 50. Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it. Default: 40.
 .PARAMETER PowerPlatformAuditCoverageConfirmed

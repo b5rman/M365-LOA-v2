@@ -14,15 +14,9 @@ function global:New-LoaAuditTestGraphError {
     [Microsoft.PowerShell.Commands.HttpResponseException]::new("HTTP $Status (test)", $resp)
 }
 
-# A stateful double with the real Microsoft.Graph.Authentication RequestContext's members and types (H4, H5).
-function global:New-LoaAuditTestRequestContext {
-    [pscustomobject]@{ MaxRetry = 3; RetryDelay = 3; RetriesTimeLimit = [timespan]::FromMinutes(3); ClientTimeout = [timespan]::FromMinutes(5) }
-}
-
 # The fixtures module-scope mocks read, reset by Reset-LoaAuditTestFixtures in each Describe's BeforeEach.
 function global:Reset-LoaAuditTestFixtures {
     param([datetime]$Now)
-    $global:LoaAuditTestCtx = New-LoaAuditTestRequestContext
     $global:LoaAuditTestCounter = @{ v = 0 }
     $global:LoaAuditTestClock = @{ T = $Now }
     $global:LoaAuditTestSleeps = [System.Collections.Generic.List[int]]::new()
@@ -34,11 +28,11 @@ $global:LoaAuditTestTick = { $global:LoaAuditTestClock.T }
 $global:LoaAuditTestAdvance = { param($s) $global:LoaAuditTestSleeps.Add([int]$s); $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddSeconds($s) }
 
 function global:Remove-LoaAuditTestFixtures {
-    foreach ($f in 'New-LoaAuditTestGraphError', 'New-LoaAuditTestRequestContext', 'Reset-LoaAuditTestFixtures', 'Remove-LoaAuditTestFixtures') {
+    foreach ($f in 'New-LoaAuditTestGraphError', 'Reset-LoaAuditTestFixtures', 'Remove-LoaAuditTestFixtures') {
         # The plain Function:\<name> path is the form that removes a global function; Function:\global:<name> removes nothing (measured 2026-10-18).
         Remove-Item "Function:\$f" -ErrorAction SilentlyContinue
     }
-    foreach ($v in 'LoaAuditTestCtx', 'LoaAuditTestCounter', 'LoaAuditTestClock', 'LoaAuditTestSleeps', 'LoaAuditTestFake', 'LoaAuditTestTick', 'LoaAuditTestAdvance') {
+    foreach ($v in 'LoaAuditTestCounter', 'LoaAuditTestClock', 'LoaAuditTestSleeps', 'LoaAuditTestFake', 'LoaAuditTestTick', 'LoaAuditTestAdvance') {
         Remove-Variable -Name $v -Scope Global -ErrorAction SilentlyContinue
     }
 }
