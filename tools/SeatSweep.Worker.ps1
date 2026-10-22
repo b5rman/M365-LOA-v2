@@ -24,7 +24,10 @@
     as the audit builds them; on such a seat the two entitlement flags follow the set. A trait's tenant
     data (_Tenant keys, _TenantData tokens) goes onto that seat's own tenant, every value deep-copied,
     so a scenario that reads per-user data from the tenant -- 150's Cloud PC usage, 175-178's Power
-    BI activity log -- sees it on that seat and on no other.
+    BI activity log -- sees it on that seat and on no other. The audit-log fields are then stamped on
+    the seat's context by the swept tree's own Set-AuditLogContextFields, from the AuditLog* keys a
+    trait put on that tenant, as the orchestrator stamps every user (a tree from before the function
+    leaves the fields at their class default).
 
     Alongside the seats the run records what the comparator needs to attribute a change: the
     scenario catalogue with the tags each file can emit (top-level Tag plus every rec-level .Tag
@@ -294,6 +297,14 @@ $tenantOpReservedTokens = @('PstnData')
 # inline test.
 $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
+# The orchestrator stamps the fourteen audit-log fields of every user through Helpers' Set-AuditLogContextFields (PR #365), once, after
+# Build-UserContext and before the scenarios run (M365-LOA-v08.ps1, "Purview audit-log evidence"). The worker calls the SWEPT tree's own
+# copy for each seat, from the tenant data a trait put on the seat, so a change to the stamping is measured and a consumer of the fields
+# sees what the audit would hand it. A tree from before the function (a baseline from an older release) has none: the fields keep their
+# class default (unread, '') and the seat is the seat that tree built. A seat whose traits carry no audit-log tenant data has no
+# AuditLogLoaded key on its tenant, and the function stamps nothing, so every seat without such a trait is unchanged.
+$treeHasAuditLogStamp = $null -ne (Get-Command -Name 'Set-AuditLogContextFields' -CommandType Function -ErrorAction SilentlyContinue)
+
 # Build-UserContext splits the held licences' price (UserContext.psm1, "Per-user cost"): a TENANT-LEVEL part number
 # contributes to no per-user figure, a Dynamics 365 app licence goes to UnassessedAnnualCost instead of AnnualCost, and
 # every other price is summed as before. The worker applies the swept tree's OWN two predicates, so a baseline from
@@ -530,6 +541,10 @@ foreach ($family in $families) {
                     }
                     $tenantDataSeats++
                 }
+                # The audit-log fields, stamped by the swept tree's own Set-AuditLogContextFields exactly as the orchestrator calls it
+                # (M365-LOA-v08.ps1: the context, the account's UPN as the profile's lookup key, the TenantContext): after the tenant
+                # data above, which carries a trait's AuditLogProfile / AuditLogFamilies / ..., and before the scenarios read the context.
+                if ($treeHasAuditLogStamp) { Set-AuditLogContextFields -Ctx $ctx -Upn $ctx.UPN -Tenant $tenant }
                 # The audit keeps a UserDisabledPlansMap entry only for a user with a plan off
                 # (SkuInventory.psm1); the grid's Tenant map is cloned per seat, so this is one seat's.
                 $seatDisabled = ''
