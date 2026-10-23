@@ -433,9 +433,9 @@
             $ppUse050 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow', 'copilot')
             $ppAction050 = if ($rightSize050Fired) { 'changing the license' } else { 'removing' }
             $powerPlatNote = if ($ppUse050.State -eq 'ObservedZero') {
-                " Note: user holds $ppNames -- $($ppUse050.Absence), but it may not cover every environment. Flow runs and model-driven app use are not in the audit log, so review usage in the Power Platform admin center before $ppAction050."
+                " Note: user holds $ppNames -- $($ppUse050.Absence), but it may not cover every environment. Flow runs and model-driven app use are not read by this audit, so review usage in the Power Platform admin center before $ppAction050."
             } elseif ($ppUse050.State -eq 'MeasuredZero') {
-                " Note: user holds $ppNames -- $($ppUse050.Absence). Flow runs and model-driven app use are not in the audit log, so verify those in the Power Platform admin center if the account relies on them."
+                " Note: user holds $ppNames -- $($ppUse050.Absence). Flow runs and model-driven app use are not read by this audit, so verify those in the Power Platform admin center if the account relies on them."
             } elseif ($rightSize050Fired) {
                 " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before changing the license."
             } else {

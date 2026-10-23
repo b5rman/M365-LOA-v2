@@ -49,6 +49,10 @@ using module ..\modules\Classes.psm1
 # THE 265 NOTE AND THE POSITIVE CARD (audit-log PR 2, Task 6): 265's note ("Note: F1's Office web and mobile apps are view-only ...") is three-state like 080's and 081's, and a confirmed launch or flow authoring event
 # leaves nothing to fall back to (F1 is the scenario's only target), so the card books nothing: Savings 0 at Review with its figure in prose. They are rendered the same way: the note in each state against the unread
 # twin (the absence is exactly ONE bullet after the callout, the chip and the figure are the twin's), and the positive card as two whole bullets of its own (the use, the figure in the comparison voice) with no euro chip.
+# THE FOUR NOTES OF 125 (audit-log PR 2, Task 7): the guest review's Power Platform note (the swap card, the increment card, the covered-outright card and the no-dependency card) is three-state like the others, and a confirmed
+# Power Apps launch or flow authoring event is named in it. They are rendered the same way, on the no-dependency card (High on master; a guest holding Power BI Pro alone) and on the swap card, each state against the unread twin:
+# the absence is exactly ONE bullet after the note, the note stays one callout, the chips and the figure are the twin's; a positive turns the note into one callout that names the use and, on the no-dependency card, adds the
+# activity sentence as one bullet and drops the card from High to Review. Round 2 (owner decision 2026-10-23): ANY confirmed audit-log use is activity for that card, so an agent or Copilot count alone (the copilot family confirmed alone: the note stays today's; all three confirmed: the observed or measured note) gives it the same activity sentence and Review. 050's observed and measured notes say "are not read by this audit" (a card may only say what this audit reads).
 # Needs node, like the other rendered-chain tests; without it the cases are skipped.
 
 Set-StrictMode -Version Latest
@@ -174,7 +178,7 @@ foreach ($alCase in @('al-fwd-low-1c', 'al-fwd-low-1p', 'al-fwd-low-2c', 'al-fwd
 # Audit-log PR 2 (Task 4): 050's Power Platform note in every state is one callout and one bullet, the same as the unread note, on the flat removal (rem) and the right-size arm (rs).
 foreach ($ppArm in @('rem', 'rs')) {
     foreach ($ppState in @('unc', 'obs', 'obsp', 'meas')) {
-        $ppMarker = switch ($ppState) { 'unc' { 'Power Automate flows and Power Apps run server-side' } default { 'are not in the audit log' } }
+        $ppMarker = switch ($ppState) { 'unc' { 'Power Automate flows and Power Apps run server-side' } default { 'are not read by this audit' } }
         $cwBudgetRows.Add(@{ Card = 'NO_ACTIVITY'; Name = "Power Platform note, $ppState ($ppArm)"; Case = "pp-$ppArm-$ppState"; Twin = "pp-$ppArm-unread"; Extra = 0; Limit = 7; Marker = $ppMarker })
     }
 }
@@ -213,6 +217,28 @@ $cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 confirmed positive beside Sh
 $cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 confirmed positive beside a confirmed hold'; Case = 'f3-265-hold-pos'; Twin = 'f3-265-hold'; Extra = 0; Limit = 7; Marker = 'the litigation hold blocks the swap' })
 $cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 confirmed positive on the longest realistic shape'; Case = 'f3-265-wide-pos'; Twin = 'f3-265-wide'; Extra = 1; Limit = 7; Marker = 'The downgrade would otherwise save about' })
 $cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 no activity at all beside a confirmed agent interaction (the fallback bullet out, the absence bullet in)'; Case = 'f3-265-none-agent'; Twin = 'f3-265-none'; Extra = 0; Limit = 7; Marker = 'The audit log shows no Power Apps launch or flow authoring' })
+
+# Audit-log PR 2 (Task 7): 125's four Power Platform notes, on the no-dependency card (nodep, Tier 1) and the swap card (swap, Tier 2). Each state against the unread twin, which is the card master writes: the unconfirmed
+# state (the real state today) adds nothing; an observed or a measured zero adds exactly ONE bullet, the absence sentence after the note; a confirmed positive replaces the note by one that names the use (a callout
+# either way) and, on the no-dependency card, adds ONE bullet: the activity sentence a Positive now joins (the swap card has no activity sentence to join, so its callout is all that changes). Limit 7 holds in every state.
+foreach ($g125Arm in @('nodep', 'swap')) {
+    foreach ($g125State in @('unc', 'obs', 'obsp', 'obs1', 'meas')) {
+        $g125Extra = if ($g125State -eq 'unc') { 0 } else { 1 }
+        $g125Marker = if ($g125State -eq 'unc') { 'not visible in usage reports' } else { 'The audit log shows no Power Apps launch or flow authoring by this guest' }
+        $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 $g125Arm note, $g125State"; Case = "g125-$g125Arm-$g125State"; Twin = "g125-$g125Arm-unread"; Extra = $g125Extra; Limit = 7; Marker = $g125Marker })
+    }
+    foreach ($g125Positive in @('pos', 'posf', 'posb', 'posp')) {
+        $g125Extra = if ($g125Arm -eq 'nodep') { 1 } else { 0 }
+        $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 $g125Arm confirmed positive, $g125Positive"; Case = "g125-$g125Arm-$g125Positive"; Twin = "g125-$g125Arm-unread"; Extra = $g125Extra; Limit = 7; Marker = 'verify which license supports that use' })
+    }
+}
+# ... and round 2: an agent interaction alone on the no-dependency card. The copilot family confirmed alone (alone) leaves the note as today's and adds the activity sentence (+1); all three confirmed adds the activity sentence
+# AND the absence sentence the note's clause states (+2: the longest shape this card renders, 6 bullets, with the one-day window).
+foreach ($g125AgentState in @('alone', 'obs', 'obs1', 'meas')) {
+    $g125Extra = if ($g125AgentState -eq 'alone') { 1 } else { 2 }
+    $g125Marker = if ($g125AgentState -eq 'alone') { 'shows activity in the period' } else { 'The audit log shows no Power Apps launch or flow authoring by this guest' }
+    $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 nodep, an agent interaction, $g125AgentState"; Case = "g125-nodep-agent-$g125AgentState"; Twin = 'g125-nodep-unread'; Extra = $g125Extra; Limit = 7; Marker = $g125Marker })
+}
 
 # The money bullet of every INACTIVE_HOLD arm that carries the disclosure.
 $cwMoneyRows = @(
@@ -828,6 +854,36 @@ BeforeAll {
     New-CwAuditCase 'f3-265-wide' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -Sharepoint 7 -Chat 12) (New-CwTenant)
     New-CwAuditCase 'f3-265-wide-pos' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -Sharepoint 7 -Chat 12) (New-CwAuditTenant -AuditProfile $alTwo -Partial)
 
+    # -- audit-log PR 2, Task 7: 125's four Power Platform notes in every state, on the no-dependency card (g125-nodep-*) and on the swap card (g125-swap-*), against the unread twin. Every case is the REAL Evaluate
+    #    output through Build-UserRow, the context stamped by the real Set-AuditLogContextFields. g125-<arm>-unread is the seat on a tenant with no audit keys (today's card); -unc is the real state today (the log
+    #    loaded and the coverage stated, no family confirmed) and must render that card exactly; -obs is every family confirmed with no coverage statement (an observed zero), -obsp the same read incompletely (63 of
+    #    the 90 days) with the coverage stated, -obs1 a read of ONE day, -meas every family confirmed and the coverage stated (a measured zero). -pos is a confirmed launch, -posf a confirmed flow authoring event
+    #    alone, -posb both, -posp a launch from a partial read. The no-dependency seat holds Power BI Pro alone with OneDrive data (no licence on it grants a mailbox, so master's card is High; on a suite the
+    #    unverified mailbox axis already makes it Review); the swap seat is a Microsoft 365 E3 guest with a mailbox and OneDrive data.
+    function script:New-CwG125Seat {
+        param([ValidateSet('nodep', 'swap')] [string]$Arm)
+        if ($Arm -eq 'nodep') { return (New-CwGuestCtx @('POWER_BI_PRO') @{ ODStorageMB = 5000; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }) }
+        return (New-CwGuestCtx @('SPE_E3') @{ MailboxSizeMB = 2000; ODStorageMB = 5000 })
+    }
+    foreach ($g125Arm in @('nodep', 'swap')) {
+        New-CwAuditCase "g125-$g125Arm-unread" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwTenant)
+        New-CwAuditCase "g125-$g125Arm-unc" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $quietEntry -Confirmed @() -Coverage)
+        New-CwAuditCase "g125-$g125Arm-obs" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $quietEntry)
+        New-CwAuditCase "g125-$g125Arm-obsp" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $quietEntry -Partial -Coverage)
+        New-CwAuditCase "g125-$g125Arm-obs1" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $quietEntry -Partial -Coverage -DaysRead 1)
+        New-CwAuditCase "g125-$g125Arm-meas" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $quietEntry -Coverage)
+        New-CwAuditCase "g125-$g125Arm-pos" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $alOne)
+        New-CwAuditCase "g125-$g125Arm-posf" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $flowOnly)
+        New-CwAuditCase "g125-$g125Arm-posb" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $alTwo)
+        New-CwAuditCase "g125-$g125Arm-posp" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $alOne -Partial)
+    }
+    # Round 2: an agent interaction (4) alone. -alone: the copilot family confirmed alone with the coverage stated (the Power Platform note stays today's); -obs / -obs1 / -meas: all three families confirmed (no coverage
+    # statement; a one-day read with the coverage stated; the coverage stated) so the note states the zero it reads for Power Apps and flows.
+    New-CwAuditCase 'g125-nodep-agent-alone' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat -Confirmed @('copilot') -Coverage)
+    New-CwAuditCase 'g125-nodep-agent-obs' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat)
+    New-CwAuditCase 'g125-nodep-agent-obs1' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat -Partial -Coverage -DaysRead 1)
+    New-CwAuditCase 'g125-nodep-agent-meas' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat -Coverage)
+
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
     # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
@@ -1385,8 +1441,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             foreach ($ppKind in @('unc', 'obs', 'obsp', 'meas')) {
                 $ppBullet = switch ($ppKind) {
                     'unc' { "Review usage via Power Platform admin center before $($ppForm.Verb)." }
-                    'meas' { 'Flow runs and model-driven app use are not in the audit log, so verify those in the Power Platform admin center if the account relies on them.' }
-                    default { "Flow runs and model-driven app use are not in the audit log, so review usage in the Power Platform admin center before $($ppForm.Verb)." }
+                    'meas' { 'Flow runs and model-driven app use are not read by this audit, so verify those in the Power Platform admin center if the account relies on them.' }
+                    default { "Flow runs and model-driven app use are not read by this audit, so review usage in the Power Platform admin center before $($ppForm.Verb)." }
                 }
                 @{ Case = "pp-$($ppForm.K)-$ppKind"; Twin = "pp-$($ppForm.K)-unread"; Callout = $cwPpCallout[$ppKind]; Bullet = $ppBullet }
             }
@@ -1718,6 +1774,133 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             Assert-CwWholeBullets 'f3-265-wide'
             Assert-CwBulletBudget -Case 'f3-265-wide-pos' -Limit 7
             @(Get-CwChips $script:cwCards['f3-265-wide-pos']).Count | Should -Be 0
+        }
+    }
+
+    Context '125 with the audit log (audit-log PR 2, Task 7) -- the four notes in every state and the card a confirmed positive leaves, through the real chain' {
+        # (A Context-body variable is a discovery-time variable: an It body sees only what -ForEach hands it, so every row carries what its body needs.)
+        $cwG125Arms = @(
+            @{ Arm = 'nodep'; Ending = 'require a license' }
+            @{ Arm = 'swap'; Ending = 'may require the current license' }
+        )
+        $cwG125NoteCases = foreach ($g125Row in $cwG125Arms) {
+            foreach ($g125NoteState in @('obs', 'obsp', 'obs1', 'meas')) { @{ Arm = $g125Row.Arm; Ending = $g125Row.Ending; State = $g125NoteState; Case = "g125-$($g125Row.Arm)-$g125NoteState"; Twin = "g125-$($g125Row.Arm)-unread" } }
+        }
+        $cwG125PositiveCases = foreach ($g125Row in $cwG125Arms) {
+            foreach ($g125Positive in @(
+                    @{ Key = 'pos'; Use = '3 Power Apps launches observed in the last 90 days' }
+                    @{ Key = 'posf'; Use = '2 flow authoring events observed in the last 90 days' }
+                    @{ Key = 'posb'; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days' }
+                    @{ Key = 'posp'; Use = '3 Power Apps launches observed in the collected portions of the last 90 days' })) {
+                @{ Arm = $g125Row.Arm; Case = "g125-$($g125Row.Arm)-$($g125Positive.Key)"; Twin = "g125-$($g125Row.Arm)-unread"; Use = $g125Positive.Use }
+            }
+        }
+
+        # obsp is a partial read of 63 of the 90 days and obs1 a read of ONE day: the collector's longest window phrase, so the longest absence bullet it can produce (35 words).
+        It '<Case>: the absence is ONE whole bullet of its own after the note, the card has the bullets (plus that one), callouts, chips and figure of the unread twin, and every bullet is at most 40 words' -Skip:(-not $script:cwHasNode) -ForEach $cwG125NoteCases {
+            Assert-CwWholeBullets $Case
+            $windowText = switch ($State) {
+                'obsp' { 'in the 63 of the last 90 days the audit log covered' }
+                'obs1' { 'in the 1 day of the last 90 days the audit log covered' }
+                default { 'in the last 90 days' }
+            }
+            $lead = "The audit log shows no Power Apps launch or flow authoring by this guest $windowText"
+            $absence = if ($State -eq 'meas') { "$lead." } else { "$lead, but it may not cover every environment." }
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $twinBullets.Count | Should -BeGreaterThan 1 -Because "$Twin : non-vacuity, the twin rendered a bullet list"
+            @($bullets | Where-Object { $_ -ceq $absence }).Count | Should -Be 1 -Because "$Case : the absence is one whole bullet"
+            $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because "$Case : the absence is the one bullet the state adds to the unread card"
+            (@($bullets | Where-Object { $_ -cne $absence }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's, word for word"
+            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's, and no figure is lifted out of the new sentence"
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence' -Because "$Case : a zero from the log never moves the confidence"
+        }
+
+        It '<Case>: the note stays ONE sentence and a callout (narrowed on a measured zero, never dropped), and the absence is not inside it' -Skip:(-not $script:cwHasNode) -ForEach $cwG125NoteCases {
+            $unreadCallout = "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate), these are not visible in usage reports and $Ending."
+            $callout = if ($State -eq 'meas') { "Note: verify the guest does not run flows or model-driven apps, this audit does not read them, and they $Ending." } else { $unreadCallout }
+            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
+            @($callouts | Where-Object { $_ -ceq $callout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is one callout"
+            foreach ($one in @($callouts | Where-Object { $_ -like 'Note: verify the guest*' })) {
+                $one | Should -Not -BeLike '*audit log*' -Because "$Case : the absence is a bullet of its own, not part of the callout"
+                @($one -split '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1 -Because "$Case : the callout is one sentence for the splitter"
+            }
+            @(Get-CwCallouts $script:cwCards[$Twin] | Where-Object { $_ -ceq $unreadCallout }).Count | Should -Be 1 -Because "$Twin : non-vacuity, today's callout"
+        }
+
+        It 'the real state today (the log loaded and the coverage stated, no family confirmed) renders the unread card exactly: <Arm>' -Skip:(-not $script:cwHasNode) -ForEach $cwG125Arms {
+            $script:cwTexts["g125-$Arm-unc"] | Should -BeExactly $script:cwTexts["g125-$Arm-unread"]
+            $script:cwCards["g125-$Arm-unc"] | Should -BeExactly $script:cwCards["g125-$Arm-unread"]
+            [decimal]$script:cwRows["g125-$Arm-unc"].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows["g125-$Arm-unread"].'Estimated Annual Savings (EUR)')
+            $script:cwRows["g125-$Arm-unc"].'Assessment Confidence' | Should -BeExactly $script:cwRows["g125-$Arm-unread"].'Assessment Confidence'
+            $script:cwTexts["g125-$Arm-unread"] | Should -Not -BeLike '*audit log*' -Because "g125-$Arm-unread : master's card names no audit log"
+        }
+
+        It '<Case>: a confirmed positive is ONE callout that names the use and asks which license supports it; the no-dependency card gains the activity sentence as one whole bullet of its own and drops from High to Review; the figure, the chips and the callouts are the twin''s' -Skip:(-not $script:cwHasNode) -ForEach $cwG125PositiveCases {
+            $activityBullet = 'This guest holds POWER_BI_PRO and shows activity in the period, review what that access is used for before treating the license as removable.'
+            $callout = "Note: the audit log shows $Use by this guest, verify which license supports that use before changing the guest's assigned licenses."
+            Assert-CwWholeBullets $Case -KnownPronounLed @($activityBullet)
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
+            @($callouts | Where-Object { $_ -ceq $callout }).Count | Should -Be 1 -Because "$Case : the note is one callout that names the use"
+            @($callout -split '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1 -Because "$Case : and one sentence for the splitter"
+            $callouts.Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
+            $script:cwTexts[$Case] | Should -Not -Match 'would end'
+            $script:cwTexts[$Case] | Should -Not -BeLike '*actively use Power Platform*'
+            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            if ($Arm -eq 'nodep') {
+                $script:cwRows[$Twin].'Assessment Confidence' | Should -BeExactly 'High' -Because "$Twin : non-vacuity, master's no-dependency card is High on this seat"
+                $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
+                @($bullets | Where-Object { $_ -ceq $activityBullet }).Count | Should -Be 1 -Because "$Case : the activity sentence is one whole bullet"
+                $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because "$Case : the activity sentence is the one bullet a positive adds"
+                (@($bullets | Where-Object { $_ -cne $activityBullet }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
+            }
+            else {
+                $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence'
+                ($bullets -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : the swap card's bullets are the twin's, word for word"
+            }
+        }
+
+        It '<Case>: an agent interaction alone gives the no-dependency card the activity sentence as one whole bullet of its own and drops it from High to Review; the Power Platform note is the <Kind> note (a callout, the absence a bullet of its own when it is stated); the figure, chips and callouts are the twin''s' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'g125-nodep-agent-alone'; Kind = 'unread'; Window = '' }
+            @{ Case = 'g125-nodep-agent-obs'; Kind = 'observed'; Window = 'in the last 90 days' }
+            @{ Case = 'g125-nodep-agent-obs1'; Kind = 'observed'; Window = 'in the 1 day of the last 90 days the audit log covered' }
+            @{ Case = 'g125-nodep-agent-meas'; Kind = 'measured'; Window = 'in the last 90 days' }
+        ) {
+            $twinName = 'g125-nodep-unread'
+            $activityBullet = 'This guest holds POWER_BI_PRO and shows activity in the period, review what that access is used for before treating the license as removable.'
+            $lead = "The audit log shows no Power Apps launch or flow authoring by this guest $Window"
+            $absence = if ($Kind -eq 'measured') { "$lead." } else { "$lead, but it may not cover every environment." }
+            $unreadCallout = 'Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate), these are not visible in usage reports and require a license.'
+            $callout = if ($Kind -eq 'measured') { 'Note: verify the guest does not run flows or model-driven apps, this audit does not read them, and they require a license.' } else { $unreadCallout }
+            Assert-CwWholeBullets $Case -KnownPronounLed @($activityBullet)
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets = @(Get-CwBullets $script:cwCards[$twinName])
+            $twinBullets.Count | Should -BeGreaterThan 1 -Because "$twinName : non-vacuity, the twin rendered a bullet list"
+            @($bullets | Where-Object { $_ -ceq $activityBullet }).Count | Should -Be 1 -Because "$Case : the activity sentence is one whole bullet"
+            if ($Kind -eq 'unread') {
+                $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because "$Case : the activity sentence is the one bullet the count adds"
+                (@($bullets | Where-Object { $_ -cne $activityBullet }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
+            }
+            else {
+                @($bullets | Where-Object { $_ -ceq $absence }).Count | Should -Be 1 -Because "$Case : the absence is one whole bullet"
+                $bullets.Count | Should -Be ($twinBullets.Count + 2) -Because "$Case : the activity sentence and the absence are the two bullets the state adds"
+                (@($bullets | Where-Object { $_ -cne $activityBullet -and $_ -cne $absence }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
+            }
+            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
+            @($callouts | Where-Object { $_ -ceq $callout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is one callout, the $Kind note"
+            $callouts.Count | Should -Be @(Get-CwCallouts $script:cwCards[$twinName]).Count -Because "$Case : no callout is added or lost"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*Note: the audit log shows*' -Because "$Case : an agent count is no Positive for the Power Platform note"
+            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$twinName]) -join '|') -Because "$Case : the chips are the twin's"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$twinName].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            $script:cwRows[$twinName].'Assessment Confidence' | Should -BeExactly 'High' -Because "$twinName : non-vacuity, master's no-dependency card is High on this seat"
+            $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
         }
     }
 

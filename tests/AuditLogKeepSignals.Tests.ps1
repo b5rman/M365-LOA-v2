@@ -26,7 +26,13 @@ Set-StrictMode -Version Latest
 # asserted): a launch or a flow authoring event of a CONFIRMED family leaves nothing to fall back to (F1 lacks Power Apps and Power Automate), so the card stays at Tier 2, books nothing and drops to Review, its
 # figure in the comparison voice and no stamp (265 stamps nothing); a confirmed hold keeps the hold voice and a SharePoint contradiction keeps its evidence sentence; its note is three-state, today's wording byte
 # for byte while the log cannot speak. The F1-fit helpers of Task 5 are reused (the seat is the same shape on an F3 holder).
-# Later tasks add their own Describes below (125).
+# Task 7 adds 125, the guest review (spec 6.3), every case through the REAL Evaluate block (the scenario alone, or beside a stub prior card where the arm books beside an earlier one; the seat stamped by the real
+# stamper; the scenario error total asserted): its four Power Platform notes (the swap, increment, covered-outright and no-dependency cards) are built by ONE local function and are three-state -- today's note byte for
+# byte while the log cannot speak, the absence following it when it can (a measured zero narrows the note to what THIS AUDIT does not read: model-driven app use IS in the audit log wherever Dataverse logging is on, only
+# flow runs are not) -- and a confirmed Power Apps launch or flow authoring event is named in the note, which asks which license supports the use and never claims the assignment under review is its prerequisite. A
+# Tier-1 card is never zeroed in place: ANY confirmed audit-log use (a launch, a flow, an agent or Copilot count: the same reader as 050, 170, 100 and 265's fallback, owner decision 2026-10-23) changes the no-dependency card's confidence (High to Review) and adds its activity sentence, never a figure, while the note stays keyed on the Power Apps and flow families (round 2). The same task re-bases 050's observed and measured notes ("are not read by this
+# audit": the early adversarial pass, a card may only say what this audit reads) and adds the measured and partial states of 265's "No activity detected" sentence to the Task 6 Describe.
+# Later tasks add their own Describes below.
 #
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
 # asserted with -BeOfType [int], a blank with a [string] of length 0 and a decision with -BeOfType [bool].
@@ -323,6 +329,105 @@ BeforeAll {
     function script:Get-KsF3PositiveClosing {
         param([string]$Use, [string]$Money)
         return "The audit log shows $Use, and F1 includes no Power Apps or Power Automate for Microsoft 365. The downgrade would otherwise save about $Money/yr -- shown for comparison only and not booked here while the account's Power Platform activity stands."
+    }
+
+    # ---- Task 7: 125, the guest review, through its REAL Evaluate block (spec 6.3: its four Power Platform notes, and the no-dependency card's activity test) --------------
+    # 125 runs ALONE (Invoke-Scenarios over the one scenario; an arm that books beside an earlier card gets a stub prior card first), the seat stamped by the real stamper and the
+    # scenario error total asserted by Get-KsNaRun. Each arm is the seat that reaches one card of 125's decision:
+    #   swap        a Microsoft 365 E3 guest with a mailbox: the replacement (Exchange Online Plan 1) is priced and the card is the Tier-2 swap
+    #   increment   the same beside Power BI Pro that an earlier card claimed: the WHOLE-account route books the increment over that claim
+    #   residual    Office 365 E3 beside a Windows licence, the Office licence claimed: the RESIDUAL route (hand back the Windows licence) wins the increment
+    #   covered     an Office 365 E3 guest in Conditional Access scope with no mailbox: the suite supplies no Entra ID P1, so the covered-outright Tier-1 removal
+    #   nodep       a guest holding Power BI Pro alone, no mailbox, nothing in scope: the Tier-1 no-dependency removal at HIGH (no licence on the seat grants a mailbox, so the
+    #               mailbox axis is verified and nothing demotes the card)
+    #   nodepSuite  the same on Microsoft 365 E3: the suite owes a mailbox that was not found, the mailbox axis is unverified, so master's card is already Review
+    # and three arms whose cards carry NO Power Platform note: outclaimed (a Savings-0 card), claimed (an earlier Tier-1 removal already claims the stack) and free (the free-SKU card).
+    function script:Initialize-KsGuest {
+        Initialize-KsNa
+        $everything = @(Import-Scenarios -Path (Join-Path $script:ksRoot 'scenarios'))
+        $review = @($everything | Where-Object { $_._SourceFile -like '*125-GuestReview.ps1' })
+        if ($review.Count -ne 1) { throw "non-vacuity: expected scenario 125, found $($review.Count)" }
+        $script:ksGuestOnly125 = $review
+        $noMailbox = @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
+        $script:ksGuestArms = @{
+            swap       = @{ Skus = @('SPE_E3'); Set = @{ MailboxSizeMB = 2000; ODStorageMB = 5000 }; Ending = 'may require the current license' }
+            increment  = @{ Skus = @('SPE_E3', 'POWER_BI_PRO'); Set = @{ MailboxSizeMB = 2000; ODStorageMB = 5000 }; Ending = 'may require the current license'; Claim = @{ Sku = 'POWER_BI_PRO'; Savings = 100; Tier = 2 } }
+            residual   = @{ Skus = @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'); Set = @{ MailboxSizeMB = 1500 }; Ending = 'may require the current license'; Claim = @{ Sku = 'ENTERPRISEPACK'; Savings = 330.96; Tier = 2 } }
+            covered    = @{ Skus = @('ENTERPRISEPACK'); Set = ($noMailbox + @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true; ODStorageMB = 5000 }); Ending = 'may require the current license' }
+            nodep      = @{ Skus = @('POWER_BI_PRO'); Set = $noMailbox; Ending = 'require a license' }
+            nodepSuite = @{ Skus = @('SPE_E3'); Set = $noMailbox; Ending = 'require a license' }
+            outclaimed = @{ Skus = @('STANDARDPACK'); Set = @{ MailboxSizeMB = 60000; ODStorageMB = 5000 }; Claim = @{ Sku = 'STANDARDPACK'; Savings = 33.84; Tier = 2 } }
+            claimed    = @{ Skus = @('POWER_BI_PRO'); Set = $noMailbox; Claim = @{ Sku = 'POWER_BI_PRO'; Savings = 145.20; Tier = 1 } }
+            free       = @{ Skus = @('FLOW_FREE'); Set = @{} }
+        }
+    }
+
+    # A prior card as an earlier scenario would leave it: it claims one licence at a booked figure (the FlaggedSkus convention). Tier 2 is a swap or a downgrade, Tier 1 a whole-stack removal.
+    function script:New-KsGuestClaim {
+        param([string]$Sku, [decimal]$Savings = 100, [int]$Tier = 2)
+        @{
+            Tag = 'ZZ_CLAIM'; Category = 'Stub'; Tier = $Tier; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'ZZ_CLAIM'; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = $Tier; $r.Confidence = 'Medium'
+                $r.Metadata.FlaggedSkus = [string[]]@($Sku)
+                return $r
+            }.GetNewClosure()
+        }
+    }
+
+    function script:New-KsGuestSeat {
+        param([string]$Arm)
+        $spec = $script:ksGuestArms[$Arm]
+        $seat = New-KsNaSeat -Arm rightsize -Skus $spec.Skus -MailboxMB 2000
+        $seat.IsGuest = $true; $seat.UserType = 'Guest'; $seat.IsGuestWithLicense = $true
+        $seat.Capabilities = Merge-UserCapabilities -SkuList $seat.SkuList
+        foreach ($name in $spec.Set.Keys) { $seat.$name = $spec.Set[$name] }
+        return $seat
+    }
+
+    # One real run of 125 for an arm (a fresh seat each time). -ByHand puts values on the seat BEFORE the stamping, as Get-KsNaRun does.
+    function script:Get-KsGuestRun {
+        param([string]$Arm, $Tenant, [hashtable]$ByHand = @{})
+        $spec = $script:ksGuestArms[$Arm]
+        $scenarios = @($script:ksGuestOnly125)
+        if ($spec.ContainsKey('Claim')) { $scenarios = @(New-KsGuestClaim -Sku $spec.Claim.Sku -Savings $spec.Claim.Savings -Tier $spec.Claim.Tier) + $scenarios }
+        return (Get-KsNaRun (New-KsGuestSeat $Arm) $Tenant -ByHand $ByHand -Scenarios $scenarios)
+    }
+
+    # The ONE GUEST_REVIEW card a run writes (the stub's card is not part of it).
+    function script:Get-KsGuestCard {
+        param($Run)
+        $cards = @($Run.Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $cards.Count | Should -Be 1 -Because 'the scenario writes exactly one GUEST_REVIEW card for this seat'
+        return $cards[0]
+    }
+
+    # What the card claims on the licences it holds (the FlaggedSkus stamp), as one text; '' when it stamps nothing.
+    function script:Get-KsStamp {
+        param($Rec)
+        if ($Rec.Metadata.ContainsKey('FlaggedSkus')) { return (@($Rec.Metadata['FlaggedSkus']) -join ',') }
+        return ''
+    }
+
+    # Today's note of one arm (the unread wording, byte for byte) and the sentences the states add. The ending is the arm's own: "may require the current license" on the three
+    # dependency cards, "require a license" on the no-dependency card.
+    function script:Get-KsGuestUnreadNote {
+        param([string]$Arm)
+        return "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and $($script:ksGuestArms[$Arm].Ending)."
+    }
+    function script:Get-KsGuestAbsence {
+        param([string]$Window)
+        return "The audit log shows no Power Apps launch or flow authoring by this guest $Window"
+    }
+    function script:Get-KsGuestMeasuredNote {
+        param([string]$Arm, [string]$Window)
+        return "Note: verify the guest does not run flows or model-driven apps -- this audit does not read them, and they $($script:ksGuestArms[$Arm].Ending). $(Get-KsGuestAbsence $Window)."
+    }
+    function script:Get-KsGuestPositiveNote {
+        param([string]$Use)
+        return "Note: the audit log shows $Use by this guest -- verify which license supports that use before changing the guest's assigned licenses."
     }
 }
 
@@ -1765,8 +1870,8 @@ Describe 'Task 4 -- 050''s Power Platform note is three-state: today''s two sent
         $action = $(if ($Arm -eq 'removal') { 'removing' } else { 'changing the license' })
         $expected = switch ($Kind) {
             'unread' { $unreadNote }
-            'observed' { ' Note: user holds Power Apps Premium -- the audit log shows no Power Apps launch, flow authoring or agent event by this account ' + $Window + ', but it may not cover every environment. Flow runs and model-driven app use are not in the audit log, so review usage in the Power Platform admin center before ' + $action + '.' }
-            'measured' { ' Note: user holds Power Apps Premium -- the audit log shows no Power Apps launch, flow authoring or agent event by this account ' + $Window + '. Flow runs and model-driven app use are not in the audit log, so verify those in the Power Platform admin center if the account relies on them.' }
+            'observed' { ' Note: user holds Power Apps Premium -- the audit log shows no Power Apps launch, flow authoring or agent event by this account ' + $Window + ', but it may not cover every environment. Flow runs and model-driven app use are not read by this audit, so review usage in the Power Platform admin center before ' + $action + '.' }
+            'measured' { ' Note: user holds Power Apps Premium -- the audit log shows no Power Apps launch, flow authoring or agent event by this account ' + $Window + '. Flow runs and model-driven app use are not read by this audit, so verify those in the Power Platform admin center if the account relies on them.' }
         }
         $quiet = @{ $script:ksUpn = @{} }
         $tenant = switch ($Case) {
@@ -2484,6 +2589,13 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
         # the unconfirmed twin, an unloaded collection and an observed zero cannot show use: master's sentence stays
         Assert-KsNaSameRun (Get-KsNaRun (& $quietSeat) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksF1Only265) $master 'the unconfirmed twin'
         (Get-KsF1Card (Get-KsNaRun (& $quietSeat) (New-KsF1StateTenant 'observed') -Scenarios $script:ksF1Only265) 'F3_TO_F1').Text.Contains($fallback) | Should -BeTrue
+        # ... and so do a MEASURED zero (both the two-family and the three-family form) and an observed zero from a PARTIAL read: a zero shows no use, so it is no contradiction of "no activity detected" (the
+        # Task 6 review's N1 / RV6-2: a guard keyed on the measured zero as well drops the sentence from a quiet seat the log has just measured as quiet)
+        foreach ($zeroState in @('measured', 'twoConfirmed', 'partial')) {
+            $zeroCard = Get-KsF1Card (Get-KsNaRun (& $quietSeat) (New-KsF1StateTenant $zeroState) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
+            $zeroCard.Text.Contains($fallback) | Should -BeTrue -Because "the $zeroState state shows no use, so master's sentence stays"
+            $zeroCard.Savings | Should -Be $masterCard.Savings -Because "the $zeroState state moves no money"
+        }
 
         # an "Other activity" list is true whatever the log shows and stays
         $teamsSeat = { $chat = New-KsF1Seat -Skus $script:ksF3Held; $chat.HasAnyActivity = $false; $chat.TeamsChatMsg = 12; $chat }
@@ -2683,6 +2795,402 @@ Describe 'Task 6 -- 265''s source asks the state helper once, for the two famili
         $members | Should -Not -Contain 'Metadata'
         $constants = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
         $constants | Should -Not -Contain 'FlaggedSkus'
+    }
+}
+
+Describe 'Task 7 -- 125''s four Power Platform notes are three-state and built by one function: today''s note while the log cannot speak, the absence following it when it can, on the swap, increment, residual-removal, covered-outright and no-dependency cards (the real Evaluate)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsGuest
+    }
+
+    $ksGuestStates = @(
+        @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed and the coverage stated, but the collection is not loaded'; Case = 'unloaded'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, no coverage statement (an observed zero)'; Case = 'observed'; Kind = 'observed'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed, the coverage stated, but read incompletely (an observed zero)'; Case = 'partial'; Kind = 'observed'; Window = 'in the 63 of the last 90 days the audit log covered' }
+        @{ State = 'powerapps and flow confirmed (copilot is not asked), the coverage stated (a measured zero)'; Case = 'twoConfirmed'; Kind = 'measured'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed and the coverage stated (a measured zero)'; Case = 'measured'; Kind = 'measured'; Window = 'in the last 90 days' }
+    )
+    $ksGuestNoteCases = foreach ($armName in @('swap', 'increment', 'residual', 'covered', 'nodep', 'nodepSuite')) {
+        foreach ($stateRow in $ksGuestStates) { @{ Arm = $armName; State = $stateRow.State; Case = $stateRow.Case; Kind = $stateRow.Kind; Window = $stateRow.Window } }
+    }
+
+    It '<Arm> card, <State>: the note reads as the <Kind> note, the absence follows it as a sentence of its own, and nothing else in the card moves' -ForEach $ksGuestNoteCases {
+        $unreadNote = Get-KsGuestUnreadNote $Arm
+        $expected = switch ($Kind) {
+            'unread' { $unreadNote }
+            'observed' { "$unreadNote $(Get-KsGuestAbsence $Window), but it may not cover every environment." }
+            'measured' { Get-KsGuestMeasuredNote $Arm $Window }
+        }
+        $base = Get-KsGuestRun $Arm (New-KsF1StateTenant 'none')
+        $baseCard = Get-KsGuestCard $base
+        ([regex]::Matches($baseCard.Text, [regex]::Escape($unreadNote))).Count | Should -Be 1 -Because 'non-vacuity: master''s note is in master''s card once, at the site this arm reaches'
+        $baseCard.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the card books'
+
+        $run = Get-KsGuestRun $Arm (New-KsF1StateTenant $Case)
+        $card = Get-KsGuestCard $run
+        $card.Text | Should -BeExactly $baseCard.Text.Replace($unreadNote, $expected) -Because "$Arm card, $State : only the note and the sentence after it change"
+        if ($Kind -eq 'unread') { $card.Text | Should -BeExactly $baseCard.Text -Because "$State : the unread card is master's card, byte for byte" }
+        else { $card.Text | Should -Not -BeExactly $baseCard.Text }
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be $baseCard.Savings -Because 'a zero from the log never moves the money'
+        $card.Confidence | Should -BeExactly $baseCard.Confidence -Because 'a zero from the log never moves the confidence'
+        $card.Tier | Should -Be $baseCard.Tier
+        $card.Category | Should -BeExactly $baseCard.Category
+        (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $baseCard) -Because 'no stamp is added or lost'
+        if ($Kind -ne 'unread') {
+            $card.Text | Should -BeLike "*$(Get-KsGuestAbsence $Window)*"
+            $card.Text | Should -Not -Match 'would end'
+        }
+    }
+
+    It 'the cards that carry no Power Platform note (<Arm>) are master''s card, byte for byte, in every state the log can be in -- a zero or a confirmed use changes nothing on them' -ForEach @(
+        @{ Arm = 'outclaimed' }
+        @{ Arm = 'claimed' }
+        @{ Arm = 'free' }
+    ) {
+        $master = Get-KsGuestRun $Arm (New-KsF1StateTenant 'none')
+        $masterCard = Get-KsGuestCard $master
+        $masterCard.Text | Should -Not -BeLike '*Power Platform services*' -Because 'non-vacuity: master''s card has no Power Platform note to change'
+        $upn = $script:ksUpn
+        $tenants = [System.Collections.Generic.List[hashtable]]::new()
+        foreach ($stateName in @('unconfirmed', 'oneConfirmed', 'dead', 'unreadable', 'unloaded', 'observed', 'partial', 'twoConfirmed', 'measured')) { $tenants.Add((New-KsF1StateTenant $stateName)) }
+        $tenants.Add((New-KsF1Tenant -AuditProfile @{ $upn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')))
+        $tenants.Add((New-KsF1Tenant -AuditProfile @{ $upn = @{ FlowAuthoringEvents = 2 } } -Confirmed @('powerapps', 'flow', 'copilot')))
+        $tenants.Add((New-KsF1Tenant -AuditProfile @{ $upn = @{ AppLaunches = 3; FlowAuthoringEvents = 2 } } -Confirmed @('powerapps', 'flow', 'copilot') -Partial))
+        $index = 0
+        foreach ($tenant in $tenants) {
+            $index++
+            Assert-KsNaSameRun (Get-KsGuestRun $Arm $tenant) $master "$Arm card, audit state #$index"
+        }
+        $tenants.Count | Should -Be 12 -Because 'non-vacuity: twelve states were compared'
+    }
+}
+
+Describe 'Task 7 -- 125 names a confirmed Power Apps launch or flow authoring event in its note, never as the license''s prerequisite, books the same figure at the same tier, and the no-dependency card drops from High to Review (the real Evaluate; the confirmed seat, its unconfirmed twin and the seat with no audit data)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsGuest
+    }
+
+    $ksGuestLegs = @(
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Use = '3 Power Apps launches observed in the last 90 days' }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Use = '2 flow authoring events observed in the last 90 days' }
+    )
+    $ksGuestPositiveCases = foreach ($armName in @('swap', 'increment', 'residual', 'covered', 'nodep', 'nodepSuite')) {
+        foreach ($leg in ($ksGuestLegs)) { $leg + @{ Arm = $armName } }
+    }
+
+    It '<Arm> card, <Name>, once <Family> is confirmed: the note names the use and asks which license supports it, the figure and tier are master''s, only the no-dependency card''s confidence moves (High to Review); the unconfirmed twin, the twin confirmed for another family and a count put on the context by hand are master''s card' -ForEach $ksGuestPositiveCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $noDependency = ($Arm -in @('nodep', 'nodepSuite'))
+        $unreadNote = Get-KsGuestUnreadNote $Arm
+        $positiveNote = Get-KsGuestPositiveNote $Use
+
+        # master: no audit data at all
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $masterCard = Get-KsGuestCard $master
+        ([regex]::Matches($masterCard.Text, [regex]::Escape($unreadNote))).Count | Should -Be 1 -Because 'non-vacuity: master''s note is in master''s card once'
+        $masterCard.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the card books'
+        $masterCard.Text | Should -Not -BeLike '*shows activity in the period*' -Because 'non-vacuity: master''s card names no activity (the seat shows none)'
+        if ($Arm -eq 'nodep') { $masterCard.Confidence | Should -BeExactly 'High' -Because 'non-vacuity: master''s no-dependency card on this seat is High' } else { $masterCard.Confidence | Should -BeExactly 'Review' }
+
+        # the leg, confirmed
+        $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @($Family))
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the clause does answer Positive for this seat'
+        $card = Get-KsGuestCard $hit
+        $expectedText = $masterCard.Text.Replace($unreadNote, $positiveNote)
+        if ($noDependency) {
+            # the activity clause: a Positive is activity, in the same two places the Teams signal is (the clause, and the confidence)
+            $anchor = 'The license may be a candidate for removal. '
+            $clause = "This guest holds $($hit.Seat.LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
+            ([regex]::Matches($expectedText, [regex]::Escape($anchor))).Count | Should -Be 1
+            $expectedText = $expectedText.Replace($anchor, "$anchor$clause")
+        }
+        $card.Text | Should -BeExactly $expectedText -Because "$Arm card: master's card with the note replaced by the one that names the use (and, on the no-dependency card, the activity clause)"
+        $card.Text | Should -BeLike "*$positiveNote*"
+        $card.Text | Should -Not -Match 'would end' -Because 'no sentence claims the assignment under review is the use''s prerequisite (the audit log shows a launch, not which license authorises it)'
+        $card.Text | Should -Not -BeLike '*actively use Power Platform services*'
+        $card.Text | Should -Not -BeLike '*not visible in usage reports*'
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be $masterCard.Savings -Because 'the figure is master''s on every arm: a Tier-1 card is never zeroed in place'
+        $card.Tier | Should -Be $masterCard.Tier
+        $card.Category | Should -BeExactly $masterCard.Category
+        (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard) -Because 'no stamp is added or lost'
+        if ($noDependency) { $card.Confidence | Should -BeExactly 'Review' -Because 'a person the log shows at work makes the removal advice Review, not High' }
+        else { $card.Confidence | Should -BeExactly $masterCard.Confidence }
+
+        # the unconfirmed twin (the value is stamped, nothing reads it) and the twin confirmed for the OTHER families are master's card, byte for byte
+        $twin = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @())
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $master 'the unconfirmed twin'
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        Assert-KsNaSameRun (Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $others)) $master 'a twin whose family is not the confirmed one'
+
+        # a count put on the context by hand while the collection is NOT loaded (N1) is no use
+        $byHand = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true -Loaded $false) -ByHand @{ $Prop = $Value }
+        Assert-KsInt $byHand.Seat.$Prop $Value "$Prop (set by hand: an unloaded collection stamps nothing)"
+        Assert-KsNaSameRun $byHand $master 'a count by hand under an unloaded collection'
+    }
+
+    It '<Arm> card: a launch AND a flow authoring event at once are one note that names both; a launch beside an unconfirmed flow count names the launch alone; a launch from a PARTIAL read is worded with the partial form of the window' -ForEach @(
+        @{ Arm = 'swap' }
+        @{ Arm = 'covered' }
+        @{ Arm = 'nodep' }
+    ) {
+        $unreadNote = Get-KsGuestUnreadNote $Arm
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $masterText = (Get-KsGuestCard $master).Text
+        $all3 = @('powerapps', 'flow', 'copilot')
+        $bothProfile = @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2 } }
+        $cases = @(
+            @{ Run = (Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $bothProfile -Confirmed $all3)); Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days' }
+            @{ Run = (Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $bothProfile -Confirmed @('powerapps'))); Use = '3 Power Apps launches observed in the last 90 days' }
+            @{ Run = (Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $bothProfile -Confirmed @('flow'))); Use = '2 flow authoring events observed in the last 90 days' }
+            @{ Run = (Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed $all3 -Partial)); Use = '3 Power Apps launches observed in the collected portions of the last 90 days' }
+        )
+        foreach ($case in $cases) {
+            $text = (Get-KsGuestCard $case.Run).Text
+            $text.Contains((Get-KsGuestPositiveNote $case.Use)) | Should -BeTrue -Because "the note names: $($case.Use)"
+            $text.Contains($unreadNote) | Should -BeFalse
+            $text | Should -Not -Match 'would end'
+        }
+        $masterText.Contains($unreadNote) | Should -BeTrue -Because 'non-vacuity: master''s note is in master''s card'
+    }
+
+    It 'the cards that carry no Power Platform note (<Arm>) stay master''s card beside a confirmed launch, a flow event or both: nothing in them reads the log' -ForEach @(
+        @{ Arm = 'outclaimed' }
+        @{ Arm = 'claimed' }
+        @{ Arm = 'free' }
+    ) {
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        foreach ($profileEntry in @(@{ AppLaunches = 3 }, @{ FlowAuthoringEvents = 2 }, @{ AppLaunches = 3; FlowAuthoringEvents = 2 })) {
+            $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $profileEntry } -Confirmed @('powerapps', 'flow', 'copilot'))
+            (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the clause does answer Positive for this seat'
+            Assert-KsNaSameRun $hit $master "$Arm card beside $(($profileEntry.Keys | Sort-Object) -join ' and ')"
+        }
+    }
+
+    It 'a confirmed launch on a guest who already shows workload activity or a human Teams signal leaves the no-dependency card''s activity sentence as master wrote it (one clause, not two) and its Review as it was' {
+        $upn = $script:ksUpn
+        foreach ($variant in @(@{ Set = @{ HasAnyActivity = $true; ODTotal = 7 } }, @{ Set = @{ TeamsMeetingsOrganized = 3 } })) {
+            $seatOf = { $seat = New-KsGuestSeat 'nodep'; foreach ($key in $variant.Set.Keys) { $seat.$key = $variant.Set[$key] }; $seat }
+            $masterRun = Get-KsNaRun (& $seatOf) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksGuestOnly125
+            $masterCard = Get-KsGuestCard $masterRun
+            $masterCard.Confidence | Should -BeExactly 'Review' -Because 'non-vacuity: workload activity already makes master''s card Review'
+            ([regex]::Matches($masterCard.Text, 'shows activity in the period')).Count | Should -Be 1 -Because 'non-vacuity: master''s card already names the activity'
+            $hitRun = Get-KsNaRun (& $seatOf) (New-KsF1Tenant -AuditProfile @{ $upn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')) -Scenarios $script:ksGuestOnly125
+            $hitCard = Get-KsGuestCard $hitRun
+            ([regex]::Matches($hitCard.Text, 'shows activity in the period')).Count | Should -Be 1
+            $hitCard.Text | Should -BeExactly $masterCard.Text.Replace((Get-KsGuestUnreadNote 'nodep'), (Get-KsGuestPositiveNote '3 Power Apps launches observed in the last 90 days'))
+            $hitCard.Confidence | Should -BeExactly 'Review'
+            $hitCard.Savings | Should -Be $masterCard.Savings
+        }
+    }
+}
+
+Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audit-log use as activity: an agent authoring event, an agent interaction or a Copilot interaction gives it the activity sentence and Review, the Power Platform note unchanged (the real Evaluate; the copilot family confirmed alone, all three confirmed, the unconfirmed twin, the twin confirmed for the other families and a count put on the context by hand)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsGuest
+    }
+
+    $ksGuestUseLegs = @(
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Value = 1 }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Value = 4 }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Value = 5 }
+    )
+    # The note is keyed on the Power Platform clause (powerapps and flow), which an agent or Copilot count is neither a launch nor a flow event for: with the copilot family confirmed ALONE the clause cannot
+    # speak (Unread: today's note), and with all three confirmed it states the zero it reads (observed without the coverage statement, measured with it).
+    $ksGuestUseForms = @(
+        @{ Form = 'the copilot family confirmed alone, the coverage stated'; Families = @('copilot'); Coverage = $true; Kind = 'unread'; Window = ''; ClauseState = 'Unread' }
+        @{ Form = 'all three families confirmed, no coverage statement'; Families = @('powerapps', 'flow', 'copilot'); Coverage = $false; Kind = 'observed'; Window = 'in the last 90 days'; ClauseState = 'ObservedZero' }
+        @{ Form = 'all three families confirmed and the coverage stated'; Families = @('powerapps', 'flow', 'copilot'); Coverage = $true; Kind = 'measured'; Window = 'in the last 90 days'; ClauseState = 'MeasuredZero' }
+    )
+    $ksGuestUseCases = foreach ($armName in @('nodep', 'nodepSuite')) {
+        foreach ($leg in $ksGuestUseLegs) { foreach ($form in $ksGuestUseForms) { $leg + $form + @{ Arm = $armName } } }
+    }
+    $ksGuestUseArmLegs = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($leg in $ksGuestUseLegs) { $leg + @{ Arm = $armName } } }
+
+    It '<Arm> card, <Name>, <Form>: the card gains the activity sentence and drops to Review, the figure, tier and stamp are master''s, and the Power Platform note is the <Kind> note (never a Positive one)' -ForEach $ksGuestUseCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $unreadNote = Get-KsGuestUnreadNote $Arm
+        $expectedNote = switch ($Kind) {
+            'unread' { $unreadNote }
+            'observed' { "$unreadNote $(Get-KsGuestAbsence $Window), but it may not cover every environment." }
+            'measured' { Get-KsGuestMeasuredNote $Arm $Window }
+        }
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $masterCard = Get-KsGuestCard $master
+        $masterCard.Text | Should -Not -BeLike '*shows activity in the period*' -Because 'non-vacuity: master''s card names no activity'
+        if ($Arm -eq 'nodep') { $masterCard.Confidence | Should -BeExactly 'High' -Because 'non-vacuity: master''s no-dependency card on this seat is High' } else { $masterCard.Confidence | Should -BeExactly 'Review' }
+
+        $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $Families -Coverage $Coverage)
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
+        (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly $ClauseState -Because 'non-vacuity: the clause the note is keyed on is not a Positive -- an agent or Copilot count is no launch and no flow authoring'
+        $card = Get-KsGuestCard $hit
+        $anchor = 'The license may be a candidate for removal. '
+        $clause = "This guest holds $($hit.Seat.LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
+        ([regex]::Matches($masterCard.Text, [regex]::Escape($anchor))).Count | Should -Be 1 -Because 'non-vacuity: the anchor the activity sentence follows is in master''s card once'
+        $card.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, $expectedNote).Replace($anchor, "$anchor$clause") -Because "$Arm card: master's card with the activity sentence added and the note as the $Kind note"
+        ([regex]::Matches($card.Text, 'shows activity in the period')).Count | Should -Be 1 -Because 'one activity sentence, not two'
+        $card.Text | Should -Not -BeLike '*Note: the audit log shows*' -Because 'the note is the Power Platform one: an agent or Copilot count is no Positive for it'
+        $card.Confidence | Should -BeExactly 'Review' -Because 'a person the confirmed log shows at work makes the removal advice Review, not High'
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be $masterCard.Savings -Because 'the figure is master''s: a Tier-1 card is never zeroed in place'
+        $card.Tier | Should -Be $masterCard.Tier
+        $card.Category | Should -BeExactly $masterCard.Category
+        (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard) -Because 'no stamp is added or lost'
+    }
+
+    It '<Arm> card, <Name>: the unconfirmed twin (stamped, nothing confirmed) and a count put on the context by hand under an unloaded collection are master''s card byte for byte; the twin confirmed for powerapps and flow ALONE (the count''s own family unconfirmed) is no use: the measured note only, no activity sentence, master''s confidence' -ForEach $ksGuestUseArmLegs {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $unreadNote = Get-KsGuestUnreadNote $Arm
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $masterCard = Get-KsGuestCard $master
+
+        $twin = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @() -Coverage $true)
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        (Test-AuditLogHumanUse -Ctx $twin.Seat -Tenant $twin.Tenant) | Should -BeFalse -Because 'non-vacuity: the unconfirmed count is no use'
+        Assert-KsNaSameRun $twin $master 'the unconfirmed twin'
+
+        $byHand = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true -Loaded $false) -ByHand @{ $Prop = $Value }
+        Assert-KsInt $byHand.Seat.$Prop $Value "$Prop (set by hand: an unloaded collection stamps nothing)"
+        Assert-KsNaSameRun $byHand $master 'a count by hand under an unloaded collection'
+
+        $other = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @('powerapps', 'flow') -Coverage $true)
+        Assert-KsInt $other.Seat.$Prop $Value "$Prop (stamped; its family is not confirmed)"
+        (Test-AuditLogHumanUse -Ctx $other.Seat -Tenant $other.Tenant) | Should -BeFalse -Because 'non-vacuity: a count of an unconfirmed family is no use'
+        $otherCard = Get-KsGuestCard $other
+        $otherCard.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, (Get-KsGuestMeasuredNote $Arm 'in the last 90 days')) -Because 'the clause states its measured zero for powerapps and flow; nothing else in the card moves'
+        $otherCard.Text | Should -Not -BeLike '*shows activity in the period*'
+        $otherCard.Confidence | Should -BeExactly $masterCard.Confidence
+    }
+
+    It '<Arm> card: only the no-dependency card reads the human-use reader -- an agent or Copilot count (every leg, every form) changes this card''s note exactly as the zero states do, adds no activity sentence, and leaves the figure, tier, confidence and stamp as they were' -ForEach @(
+        @{ Arm = 'swap' }
+        @{ Arm = 'increment' }
+        @{ Arm = 'residual' }
+        @{ Arm = 'covered' }
+    ) {
+        $unreadNote = Get-KsGuestUnreadNote $Arm
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $masterCard = Get-KsGuestCard $master
+        $masterCard.Text.Contains($unreadNote) | Should -BeTrue -Because 'non-vacuity: master''s note is in master''s card'
+        $runs = 0
+        foreach ($leg in @(
+                @{ Entry = 'AgentAuthoringEvents'; Value = 1 }
+                @{ Entry = 'AgentInteractions'; Value = 4 }
+                @{ Entry = 'CopilotInteractions'; Value = 5 })) {
+            foreach ($form in @(
+                    @{ Families = @('copilot'); Coverage = $true; Kind = 'unread'; Window = '' }
+                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $false; Kind = 'observed'; Window = 'in the last 90 days' }
+                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $true; Kind = 'measured'; Window = 'in the last 90 days' })) {
+                $expectedNote = switch ($form.Kind) {
+                    'unread' { $unreadNote }
+                    'observed' { "$unreadNote $(Get-KsGuestAbsence $form.Window), but it may not cover every environment." }
+                    'measured' { Get-KsGuestMeasuredNote $Arm $form.Window }
+                }
+                $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ $leg.Entry = $leg.Value } } -Confirmed $form.Families -Coverage $form.Coverage)
+                (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
+                $card = Get-KsGuestCard $hit
+                $card.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, $expectedNote) -Because "$Arm card, $($leg.Entry), $($form.Kind): the note only"
+                $card.Text | Should -Not -BeLike '*shows activity in the period*'
+                $card.Savings | Should -Be $masterCard.Savings
+                $card.Confidence | Should -BeExactly $masterCard.Confidence
+                $card.Tier | Should -Be $masterCard.Tier
+                (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard)
+                $runs++
+            }
+        }
+        $runs | Should -Be 9 -Because 'non-vacuity: nine states were compared'
+    }
+
+    It 'the cards that carry no Power Platform note (<Arm>) are master''s card beside any agent or Copilot count, in every form' -ForEach @(
+        @{ Arm = 'outclaimed' }
+        @{ Arm = 'claimed' }
+        @{ Arm = 'free' }
+    ) {
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $runs = 0
+        foreach ($entry in @(@{ AgentAuthoringEvents = 1 }, @{ AgentInteractions = 4 }, @{ CopilotInteractions = 5 })) {
+            foreach ($form in @(
+                    @{ Families = @('copilot'); Coverage = $true }
+                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $false }
+                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $true })) {
+                $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $entry } -Confirmed $form.Families -Coverage $form.Coverage)
+                (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
+                Assert-KsNaSameRun $hit $master "$Arm card beside $(($entry.Keys | Sort-Object) -join ' and ')"
+                $runs++
+            }
+        }
+        $runs | Should -Be 9
+    }
+
+    It 'a confirmed agent interaction on a guest who already shows workload activity or a human Teams signal leaves the no-dependency card''s activity sentence as master wrote it (one clause, not two) and its Review as it was' {
+        $upn = $script:ksUpn
+        foreach ($variant in @(@{ Set = @{ HasAnyActivity = $true; ODTotal = 7 } }, @{ Set = @{ TeamsMeetingsOrganized = 3 } })) {
+            $seatOf = { $seat = New-KsGuestSeat 'nodep'; foreach ($key in $variant.Set.Keys) { $seat.$key = $variant.Set[$key] }; $seat }
+            $masterRun = Get-KsNaRun (& $seatOf) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksGuestOnly125
+            $masterCard = Get-KsGuestCard $masterRun
+            $masterCard.Confidence | Should -BeExactly 'Review' -Because 'non-vacuity: the activity already makes master''s card Review'
+            ([regex]::Matches($masterCard.Text, 'shows activity in the period')).Count | Should -Be 1 -Because 'non-vacuity: master''s card already names the activity'
+            $hitRun = Get-KsNaRun (& $seatOf) (New-KsF1Tenant -AuditProfile @{ $upn = @{ AgentInteractions = 4 } } -Confirmed @('copilot')) -Scenarios $script:ksGuestOnly125
+            $hitCard = Get-KsGuestCard $hitRun
+            $hitCard.Text | Should -BeExactly $masterCard.Text
+            $hitCard.Confidence | Should -BeExactly 'Review'
+            $hitCard.Savings | Should -Be $masterCard.Savings
+        }
+    }
+}
+
+Describe 'Task 7 -- 125''s source asks the state helper once, for the two families a guest''s Power Platform use leaves records in, as the guest, and builds its four notes through one function' {
+    BeforeAll {
+        $tokens = $null
+        $errors = $null
+        $script:ksGuestAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $script:ksRoot 'scenarios') '125-GuestReview.ps1'), [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0 -Because '125 must parse for its calls to be read'
+    }
+
+    It 'the file calls Get-PowerPlatformUseClause exactly once, with -Families @(''powerapps'', ''flow'') and -Subject guest' {
+        $calls = @($script:ksGuestAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-PowerPlatformUseClause' }, $true))
+        $calls.Count | Should -Be 1 -Because '125 asks the one state helper once, for the notes, the activity clause and the confidence'
+        $elements = @($calls[0].CommandElements)
+        $familyIndex = -1
+        $subjectIndex = -1
+        for ($index = 0; $index -lt $elements.Count; $index++) {
+            if ($elements[$index] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$index].ParameterName -eq 'Families') { $familyIndex = $index }
+            if ($elements[$index] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$index].ParameterName -eq 'Subject') { $subjectIndex = $index }
+        }
+        $familyIndex | Should -BeGreaterThan 0 -Because 'the call names -Families'
+        ($elements[$familyIndex + 1].Extent.Text -replace '\s+', '') | Should -BeExactly "@('powerapps','flow')"
+        $subjectIndex | Should -BeGreaterThan 0 -Because 'the call names -Subject, so the absence sentence says "this guest"'
+        $elements[$subjectIndex + 1].Extent.Text | Should -BeExactly 'guest'
+    }
+
+    It 'the four notes come from ONE local function: today''s sentence stands once in the file, and the function is invoked at exactly four sites -- three with the dependency cards'' ending and one with the no-dependency card''s' {
+        $sentenceNodes = @($script:ksGuestAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true) |
+            Where-Object { $_.Extent.Text.Contains('does not actively use Power Platform services') })
+        $sentenceNodes.Count | Should -Be 1 -Because 'a second copy of the unread note is a site that bypasses the function and can drift'
+        $invocations = @($script:ksGuestAst.FindAll({ param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -and
+                    $node.CommandElements[0] -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.CommandElements[0].VariablePath.UserPath -eq 'guestPpNote125' }, $true))
+        $invocations.Count | Should -Be 4
+        $endings = @($invocations | ForEach-Object { $_.CommandElements[1].Value } | Sort-Object)
+        ($endings -join '|') | Should -BeExactly 'may require the current license|may require the current license|may require the current license|require a license'
+    }
+
+    It 'the activity test asks the shared human-use reader exactly once, as -Ctx $ctx -Tenant $tenant (round 2: any confirmed use is activity; the note''s clause is not the activity test)' {
+        $calls = @($script:ksGuestAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Test-AuditLogHumanUse' }, $true))
+        $calls.Count | Should -Be 1 -Because '125 reads the one decision point for "a person at work, by the audit log" once, for the activity sentence and the confidence'
+        ($calls[0].Extent.Text -replace '\s+', ' ') | Should -BeExactly 'Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant'
     }
 }
 
