@@ -19,7 +19,10 @@ Set-StrictMode -Version Latest
 # tests/Scenarios.Tests.ps1 (BF-073) proves the 050/170 partition exclusive and exhaustive over the audit axis. The fix round after the Task 4 review adds scenario 100: its Copilot
 # reclaim asserts "zero M365 workload activity" and stood down on the PRESENCE of 050's card, which 050 now withdraws on audit use, so the reclaim stands down on the same evidence
 # (a separate flag at its money guard, never a term of the absorbing-claimant flag and never a top-of-Evaluate return).
-# Later tasks add their own Describes below (080 and 081, 265, 125).
+# Task 5 adds 080 and 081, the two scenarios that offer Microsoft 365 F1 (spec 6.3, owner decision D2), every case through the REAL Evaluate blocks (each scenario alone, the seat stamped by the real
+# stamper, the scenario error total asserted): a launch or a flow authoring event of a CONFIRMED family sends the F1-fit seat to the F3 target the files already fall back to for a mail read (BF-063),
+# at the F3 figure; its unconfirmed twin and the seat with no audit data keep F1 and today's text byte for byte; and the F1 sentences are three-state, today's wording while the log cannot speak.
+# Later tasks add their own Describes below (265, 125).
 #
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
 # asserted with -BeOfType [int], a blank with a [string] of length 0 and a decision with -BeOfType [bool].
@@ -231,6 +234,81 @@ BeforeAll {
             $a.Category | Should -BeExactly $e.Category -Because "$What : $tag category"
             $a.Text | Should -BeExactly $e.Text -Because "$What : $tag text"
         }
+    }
+
+    # ---- Task 5: 080 and 081 through their REAL Evaluate blocks (the F1 targets, spec 6.3 and owner decision D2) ---------------------------------------------------
+    # 080 and 081 each run ALONE (Invoke-Scenarios over the one scenario), the seat stamped by the real stamper and the scenario error total asserted by Get-KsNaRun. The seat is the grid's f1Fit
+    # shape: the web apps alone, no mail, no OneDrive, no SharePoint, a mailbox under 5 MB, and the Exchange and OneDrive report rows present (the F1 gate of both files wants all of it).
+    function script:Initialize-KsF1 {
+        Initialize-KsNa
+        $everything = @(Import-Scenarios -Path (Join-Path $script:ksRoot 'scenarios'))
+        $frontline = @($everything | Where-Object { $_._SourceFile -like '*080-FrontlinePipeline.ps1' })
+        $downgrade = @($everything | Where-Object { $_._SourceFile -like '*081-BusinessToFrontline.ps1' })
+        if ($frontline.Count -ne 1) { throw "non-vacuity: expected scenario 080, found $($frontline.Count)" }
+        if ($downgrade.Count -ne 1) { throw "non-vacuity: expected scenario 081, found $($downgrade.Count)" }
+        $script:ksF1Only080 = $frontline
+        $script:ksF1Only081 = $downgrade
+    }
+
+    # -MailReads puts reads on the mailbox: the BF-063 fallback to F3, the idiom D2 reuses.
+    function script:New-KsF1Seat {
+        param([string[]]$Skus = @('SPE_E3'), [int]$MailReads = 0)
+        $seat = New-KsNaSeat -Arm rightsize -Skus $Skus -MailboxMB 1
+        $seat.UsesWeb = $true
+        $seat.M365App = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+        $seat.HasAnyActivity = $true
+        $seat.EmailTotal = 0
+        $seat.EmailRead = $MailReads
+        $seat.ODTotal = 0
+        $seat.SPTotal = 0
+        $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+        $seat.OneDrive = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+        return $seat
+    }
+
+    # The tenant of New-KsNaTenant, plus -ExoUnverified (081's unverified-hold arm: Exchange Online was not read for this account).
+    function script:New-KsF1Tenant {
+        param($AuditProfile = @{}, [string[]]$Confirmed = @(), [bool]$Coverage = $false, [bool]$Loaded = $true, [switch]$Partial, [switch]$DeadPipeline, [switch]$NoAudit, [switch]$AppsUnmeasured, [switch]$ExoUnverified)
+        $tenant = New-KsNaTenant -AuditProfile $AuditProfile -Confirmed $Confirmed -Coverage $Coverage -Loaded $Loaded -Partial:$Partial -DeadPipeline:$DeadPipeline -NoAudit:$NoAudit -AppsUnmeasured:$AppsUnmeasured
+        if ($ExoUnverified) {
+            $tenant['ExoConnected'] = $false
+            $tenant.Remove('ExoDataPopulated')
+        }
+        return $tenant
+    }
+
+    # The card of one run of 080 or 081, which must be the ONE card the scenario writes for this seat.
+    function script:Get-KsF1Card {
+        param($Run, [string]$Tag)
+        $Run.Recs.Count | Should -Be 1 -Because "the scenario writes exactly one $Tag card for this seat"
+        $Run.Recs[0].Tag | Should -BeExactly $Tag
+        return $Run.Recs[0]
+    }
+
+    # The tenant of one named audit state, the way the three-state Describes of Task 5 read them. Every state is a tenant the REAL stamper then stamps the seat from.
+    #   none          no audit keys at all (a tenant as it was before the collector)         oneConfirmed  the coverage stated, only powerapps confirmed (the clause asks two families)
+    #   unconfirmed   loaded, the coverage stated, no family confirmed (the real state today) dead          every family confirmed, the coverage stated, no family returned a record
+    #   unreadable    the launch count is text the stamper cannot read                         unloaded      every family confirmed, the coverage stated, the collection not loaded
+    #   observed      every family confirmed, NO coverage statement (an observed zero)         partial       every family confirmed and read 63 of the 90 days, the coverage stated (an observed zero)
+    #   twoConfirmed  powerapps and flow confirmed, copilot not, the coverage stated (a measured zero for the two families the card asks)   measured  every family confirmed, the coverage stated
+    function script:New-KsF1StateTenant {
+        param([string]$Case, [switch]$ExoUnverified, [switch]$AppsUnmeasured)
+        $quiet = @{ $script:ksUpn = @{} }
+        $allThree = @('powerapps', 'flow', 'copilot')
+        $arm = @{ ExoUnverified = $ExoUnverified; AppsUnmeasured = $AppsUnmeasured }
+        switch ($Case) {
+            'none' { return (New-KsF1Tenant -NoAudit @arm) }
+            'unconfirmed' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed @() -Coverage $true @arm) }
+            'oneConfirmed' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed @('powerapps') -Coverage $true @arm) }
+            'dead' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true -DeadPipeline @arm) }
+            'unreadable' { return (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 'abc' } } -Confirmed $allThree -Coverage $true @arm) }
+            'unloaded' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true -Loaded $false @arm) }
+            'observed' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed $allThree -Coverage $false @arm) }
+            'partial' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true -Partial @arm) }
+            'twoConfirmed' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed @('powerapps', 'flow') -Coverage $true @arm) }
+            'measured' { return (New-KsF1Tenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true @arm) }
+        }
+        throw "unknown audit state '$Case'"
     }
 }
 
@@ -1898,6 +1976,365 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         $hit = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $skus) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')) -Scenarios $script:ksNaCopilotOnly
         Assert-KsInt $hit.Seat.PpAppLaunches 3 'PpAppLaunches'
         Assert-KsNaSameRun $hit $base 'a confirmed launch beside an add-on with no base'
+    }
+}
+
+Describe 'Task 5 -- 080 falls back from F1 to F3 on a confirmed Power Apps launch or flow authoring event (D2) (the real Evaluate; the confirmed seat, its unconfirmed twin and the seat with no audit data)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsF1
+        $script:ksF1Source = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $script:ksF1PriceF1 = [decimal](Get-SkuMonthlyPrice 'M365_F1')
+        $script:ksF1PriceF3 = [decimal](Get-SkuMonthlyPrice 'SPE_F1')
+        # non-vacuity: the names the literals below are written with, and F3 costs more than F1, so the fall-back moves the row down
+        (Resolve-SkuFriendlyName 'M365_F1') | Should -BeExactly 'Microsoft 365 F1'
+        (Resolve-SkuFriendlyName 'SPE_F1') | Should -BeExactly 'Microsoft 365 F3'
+        $script:ksF1PriceF1 | Should -BeGreaterThan 0
+        $script:ksF1PriceF3 | Should -BeGreaterThan $script:ksF1PriceF1
+        $script:ksF1Source | Should -BeGreaterThan $script:ksF1PriceF3
+        $script:ksF1FigureF1 = [math]::Round(($script:ksF1Source - $script:ksF1PriceF1) * 12, 2)
+        $script:ksF1FigureF3 = [math]::Round(($script:ksF1Source - $script:ksF1PriceF3) * 12, 2)
+    }
+
+    $ksF1Legs = @(
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3 }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2 }
+    )
+
+    It '<Name>, once <Family> is confirmed, sends the seat to the F3 target at the F3 figure; the seat with no audit data, the unconfirmed twin and the twin confirmed for another family keep F1 and master''s text' -ForEach $ksF1Legs {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+
+        # master: no audit data at all -> the F1 card, at the F1 figure
+        $master = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only080
+        $masterCard = Get-KsF1Card $master 'FRONTLINE'
+        $masterCard.Savings | Should -Be $script:ksF1FigureF1 -Because 'non-vacuity: master books the F1 delta for this seat'
+        $masterCard.Confidence | Should -BeExactly 'Medium'
+        $masterCard.Text | Should -BeLike '*A downgrade to Microsoft 365 F1 (*'
+        $masterCard.Text | Should -BeLike '*F1 also has NO Power Apps/Automate rights*'
+
+        # the leg, confirmed -> the F3 target and the F3 figure
+        $hit = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksF1Only080
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        $card = Get-KsF1Card $hit 'FRONTLINE'
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be $script:ksF1FigureF3
+        $card.Savings | Should -BeGreaterThan 0 -Because 'the F3 saving is booked, never zeroed'
+        $card.Savings | Should -BeLessThan $script:ksF1FigureF1 -Because 'the row moves DOWN by the F1/F3 price difference'
+        $card.Confidence | Should -BeExactly 'Medium'
+        $card.Tier | Should -Be 2
+        $card.Category | Should -BeExactly $masterCard.Category
+        $card.Text | Should -BeLike '*A downgrade to Microsoft 365 F3 (*'
+        $card.Text | Should -Not -BeLike '*Microsoft 365 F1*'
+        $card.Text | Should -Not -BeLike '*NO Power Apps/Automate rights*'
+        $card.Text | Should -Not -BeLike '*audit log*' -Because 'the F3 card says nothing of the use that sent it there: those F3 rights are not proof that the use needs no premium entitlement'
+        (@($card.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly 'SPE_E3' -Because 'the stamp is the source suite, as on master'
+
+        # the unconfirmed twin (the value is stamped, nothing reads it) and the twin confirmed for another family are master's card, byte for byte
+        $twin = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksF1Only080
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $master 'the unconfirmed twin'
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $others) -Scenarios $script:ksF1Only080) $master 'a twin whose family is not the confirmed one'
+    }
+
+    It 'the F3 card of a confirmed <Name> is, text and figure, the card master writes for the same seat when it READS its mail (BF-063): the existing F3 resolution, unchanged' -ForEach $ksF1Legs {
+        $reads = Get-KsNaRun (New-KsF1Seat -MailReads 25) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only080
+        $readsCard = Get-KsF1Card $reads 'FRONTLINE'
+        $readsCard.Text | Should -BeLike '*A downgrade to Microsoft 365 F3 (*' -Because 'non-vacuity: a mail read is what sends master''s seat to F3'
+        $hit = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ $Entry = $Value } } -Confirmed @($Family)) -Scenarios $script:ksF1Only080
+        Assert-KsNaSameRun $hit $reads "a confirmed $Name against a mail read"
+    }
+
+    It 'a confirmed launch from a PARTIAL read, with no coverage statement, falls back too (a confirmed positive counts from a partial read)' {
+        $hit = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Coverage $false -Partial) -Scenarios $script:ksF1Only080
+        $card = Get-KsF1Card $hit 'FRONTLINE'
+        $card.Savings | Should -Be $script:ksF1FigureF3
+        $card.Text | Should -BeLike '*A downgrade to Microsoft 365 F3 (*'
+    }
+
+    It 'a launch AND a flow authoring event at once are one F3 card, not two' {
+        $hit = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2 } } -Confirmed @('powerapps', 'flow')) -Scenarios $script:ksF1Only080
+        (Get-KsF1Card $hit 'FRONTLINE').Savings | Should -Be $script:ksF1FigureF3
+    }
+
+    It 'a launch put on the context by hand while the collection is NOT loaded (N1) is no use: the card is master''s F1 card' {
+        $master = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only080
+        $run = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true -Loaded $false) -ByHand @{ PpAppLaunches = 3 } -Scenarios $script:ksF1Only080
+        Assert-KsInt $run.Seat.PpAppLaunches 3 'PpAppLaunches (set by hand: an unloaded collection stamps nothing)'
+        Assert-KsNaSameRun $run $master 'a prepopulated launch under an unloaded collection'
+    }
+
+    It 'the fall-back keeps the no-Teams variant: a Microsoft 365 E3 (no Teams) seat goes to the no-Teams F3 at that price, and its F1 card is the no-Teams F1' {
+        $source = 'Microsoft_365_E3_(no_Teams)'
+        $f1 = 'Microsoft_365_F1_EEA_(no_Teams)'
+        $f3 = 'Microsoft_365_F3_EEA_(no_Teams)'
+        foreach ($sku in @($source, $f1, $f3)) { [decimal](Get-SkuMonthlyPrice $sku) | Should -BeGreaterThan 0 -Because "non-vacuity: $sku is priced" }
+        $master = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus @($source)) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only080) 'FRONTLINE'
+        $master.Text | Should -BeLike "*A downgrade to $(Resolve-SkuFriendlyName $f1) (*"
+        $master.Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice $source) - [decimal](Get-SkuMonthlyPrice $f1)) * 12, 2))
+        $hit = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus @($source)) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')) -Scenarios $script:ksF1Only080) 'FRONTLINE'
+        $hit.Text | Should -BeLike "*A downgrade to $(Resolve-SkuFriendlyName $f3) (*"
+        $hit.Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice $source) - [decimal](Get-SkuMonthlyPrice $f3)) * 12, 2))
+        (@($hit.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly $source
+    }
+
+    It 'the fall-back keeps the hold hedge of the F3 path: on a run whose Exchange Online data is unverified the F3 card is Review at Savings 0, with the figure kept in prose' {
+        $hit = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -ExoUnverified) -Scenarios $script:ksF1Only080) 'FRONTLINE'
+        $hit.Text | Should -BeLike '*A downgrade to Microsoft 365 F3 (*'
+        $hit.Text | Should -BeLike '*Litigation hold status could not be verified this run*'
+        $hit.Savings | Should -Be 0
+        $hit.Confidence | Should -BeExactly 'Review'
+        $hit.Text | Should -BeLike '*Potential savings if confirmed:*' -Because 'a zeroed card keeps its figure in the conditional label, which never chips'
+    }
+}
+
+Describe 'Task 5 -- 081 falls back from F1 to F3 on a confirmed Power Apps launch or flow authoring event (D2) in all three F1 arms (the real Evaluate)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsF1
+        $script:ksF1Basic = @('O365_BUSINESS_ESSENTIALS')
+        $script:ksF1Source = [decimal](Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')
+        $script:ksF1PriceF1 = [decimal](Get-SkuMonthlyPrice 'M365_F1')
+        $script:ksF1PriceF3 = [decimal](Get-SkuMonthlyPrice 'DESKLESSPACK')
+        (Resolve-SkuFriendlyName 'M365_F1') | Should -BeExactly 'Microsoft 365 F1'
+        (Resolve-SkuFriendlyName 'DESKLESSPACK') | Should -BeExactly 'Office 365 F3'
+        $script:ksF1PriceF1 | Should -BeGreaterThan 0
+        $script:ksF1PriceF3 | Should -BeGreaterThan $script:ksF1PriceF1
+        $script:ksF1Source | Should -BeGreaterThan $script:ksF1PriceF3
+        $script:ksF1FigureF1 = [math]::Round(($script:ksF1Source - $script:ksF1PriceF1) * 12, 2)
+        $script:ksF1FigureF3 = [math]::Round(($script:ksF1Source - $script:ksF1PriceF3) * 12, 2)
+    }
+
+    $ksF1Legs = @(
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3 }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2 }
+    )
+    # The three F1 arms of 081: the booked card (Medium, the figure booked), the unverified-hold card (Review at Savings 0) and the hedge for a run whose Microsoft 365 Apps usage report was not collected.
+    $ksF1Arms = foreach ($armName in @('booked', 'hold', 'hedge')) {
+        foreach ($leg in $ksF1Legs) { @{ Arm = $armName; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+    }
+
+    It '<Arm> arm: <Name>, once <Family> is confirmed, sends the Business Basic seat to the F3 target (Office 365 F3); the seat with no audit data, the unconfirmed twin and the twin confirmed for another family keep F1 and master''s text' -ForEach $ksF1Arms {
+        $armSwitches = @{ ExoUnverified = ($Arm -eq 'hold'); AppsUnmeasured = ($Arm -eq 'hedge') }
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $booksMoney = ($Arm -eq 'booked')
+
+        $master = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -NoAudit @armSwitches) -Scenarios $script:ksF1Only081
+        $masterCard = Get-KsF1Card $master 'FRONTLINE_DOWNGRADE'
+        $masterCard.Text | Should -BeLike '*Microsoft 365 F1 (*' -Because 'non-vacuity: master offers F1 to this seat'
+        $masterCard.Text | Should -BeLike '*no Power Apps or Power Automate for Microsoft 365*'
+        if ($booksMoney) {
+            $masterCard.Savings | Should -Be $script:ksF1FigureF1
+            $masterCard.Confidence | Should -BeExactly 'Medium'
+        }
+        else {
+            $masterCard.Savings | Should -Be 0
+            $masterCard.Confidence | Should -BeExactly 'Review'
+        }
+
+        $hit = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @($Family) @armSwitches) -Scenarios $script:ksF1Only081
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        $card = Get-KsF1Card $hit 'FRONTLINE_DOWNGRADE'
+        $card.Tier | Should -Be 2
+        $card.Text | Should -BeLike '*Office 365 F3 (*'
+        $card.Text | Should -Not -BeLike '*Microsoft 365 F1*'
+        $card.Text | Should -Not -BeLike '*Power Apps*' -Because 'the F3 arms carry no Power Platform sentence'
+        $card.Text | Should -Not -BeLike '*audit log*'
+        if ($booksMoney) {
+            $card.Savings | Should -BeOfType ([decimal])
+            $card.Savings | Should -Be $script:ksF1FigureF3
+            $card.Savings | Should -BeGreaterThan 0 -Because 'the F3 saving is booked, never zeroed'
+            $card.Savings | Should -BeLessThan $script:ksF1FigureF1
+            $card.Confidence | Should -BeExactly 'Medium'
+        }
+        else {
+            $card.Savings | Should -Be 0
+            $card.Confidence | Should -BeExactly 'Review'
+            $card.Text | Should -BeLike "*approximately $([char]0x20AC)$($script:ksF1FigureF3.ToString('N2'))/yr*" -Because 'the Review card quotes the F3 figure in prose'
+        }
+        (@($card.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly 'O365_BUSINESS_ESSENTIALS'
+
+        $twin = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @() @armSwitches) -Scenarios $script:ksF1Only081
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $master 'the unconfirmed twin'
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $others @armSwitches) -Scenarios $script:ksF1Only081) $master 'a twin whose family is not the confirmed one'
+    }
+
+    It 'the F3 card of a confirmed launch is, text and figure, the card master writes for the same seat when it READS its mail (BF-063), on every arm: <Arm>' -ForEach @(@{ Arm = 'booked' }, @{ Arm = 'hold' }, @{ Arm = 'hedge' }) {
+        $armSwitches = @{ ExoUnverified = ($Arm -eq 'hold'); AppsUnmeasured = ($Arm -eq 'hedge') }
+        $reads = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic -MailReads 25) (New-KsF1Tenant -NoAudit @armSwitches) -Scenarios $script:ksF1Only081
+        (Get-KsF1Card $reads 'FRONTLINE_DOWNGRADE').Text | Should -BeLike '*Office 365 F3 (*' -Because 'non-vacuity: a mail read is what sends master''s seat to F3'
+        $hit = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') @armSwitches) -Scenarios $script:ksF1Only081
+        Assert-KsNaSameRun $hit $reads "a confirmed launch against a mail read, $Arm arm"
+    }
+
+    It 'a launch put on the context by hand while the collection is NOT loaded (N1) is no use: the card is master''s F1 card' {
+        $master = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only081
+        $run = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true -Loaded $false) -ByHand @{ PpAppLaunches = 3 } -Scenarios $script:ksF1Only081
+        Assert-KsInt $run.Seat.PpAppLaunches 3 'PpAppLaunches (set by hand: an unloaded collection stamps nothing)'
+        Assert-KsNaSameRun $run $master 'a prepopulated launch under an unloaded collection'
+    }
+
+    It 'the fall-back goes through the file''s own F3 resolution: a Business Basic (no Teams) seat, whose no-Teams F3 costs MORE than the source, gets NO card on a confirmed launch -- exactly as it gets none for a mail read -- where its F1 card books on master' {
+        $source = @('Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $f1 = 'Microsoft_365_F1_EEA_(no_Teams)'
+        $f3 = 'Microsoft_365_F3_EEA_(no_Teams)'
+        [decimal](Get-SkuMonthlyPrice $f3) | Should -BeGreaterThan ([decimal](Get-SkuMonthlyPrice $source[0])) -Because 'non-vacuity: this F3 price inverts against its source'
+        $master = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus $source) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only081) 'FRONTLINE_DOWNGRADE'
+        $master.Text | Should -BeLike "*$(Resolve-SkuFriendlyName $f1) (*"
+        $master.Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice $source[0]) - [decimal](Get-SkuMonthlyPrice $f1)) * 12, 2))
+        $reads = Get-KsNaRun (New-KsF1Seat -Skus $source -MailReads 25) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only081
+        $reads.Recs.Count | Should -Be 0 -Because 'a mail read already ends in the silent price guard for this source'
+        $hit = Get-KsNaRun (New-KsF1Seat -Skus $source) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')) -Scenarios $script:ksF1Only081
+        $hit.Recs.Count | Should -Be 0 -Because 'the F3 target is resolved as it is for a mail read, and this price guard is silent'
+        $twin = Get-KsNaRun (New-KsF1Seat -Skus $source) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @()) -Scenarios $script:ksF1Only081
+        Assert-KsNaSameRun $twin (Get-KsNaRun (New-KsF1Seat -Skus $source) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only081) 'the unconfirmed twin'
+    }
+}
+
+Describe 'Task 5 -- 080''s F1 body note is three-state: today''s sentence while the log cannot speak, the absence stated when it can (the real Evaluate)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsF1
+    }
+
+    $ksF1States = @(
+        @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed and the coverage stated, but the collection is not loaded'; Case = 'unloaded'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, no coverage statement (an observed zero)'; Case = 'observed'; Kind = 'observed'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed, the coverage stated, but read incompletely (an observed zero)'; Case = 'partial'; Kind = 'observed'; Window = 'in the 63 of the last 90 days the audit log covered' }
+        @{ State = 'powerapps and flow confirmed (copilot is not asked), the coverage stated (a measured zero)'; Case = 'twoConfirmed'; Kind = 'measured'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed and the coverage stated (a measured zero)'; Case = 'measured'; Kind = 'measured'; Window = 'in the last 90 days' }
+    )
+
+    It '<State>: the F1 note reads as the <Kind> note, the F1 target and the figure stay, and nothing else in the card moves' -ForEach $ksF1States {
+        $unreadSentence = ' F1 also has NO Power Apps/Automate rights (Power Platform usage is invisible to activity reports -- verify manually).'
+        $expected = switch ($Kind) {
+            'unread' { $unreadSentence }
+            'observed' { " F1 also has NO Power Apps/Automate rights. The audit log shows no Power Apps launch or flow authoring by this account $Window, but it may not cover every environment, so verify Power Platform use manually." }
+            'measured' { " F1 also has NO Power Apps/Automate rights. The audit log shows no Power Apps launch or flow authoring by this account $Window, so of the Power Platform checks only flow runs and model-driven app use remain to verify manually." }
+        }
+        $base = Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only080
+        $baseCard = Get-KsF1Card $base 'FRONTLINE'
+        ([regex]::Matches($baseCard.Text, [regex]::Escape($unreadSentence))).Count | Should -Be 1 -Because 'non-vacuity: master''s sentence is in master''s card once'
+        $baseCard.Text | Should -BeLike '*A downgrade to Microsoft 365 F1 (*'
+
+        $run = Get-KsNaRun (New-KsF1Seat) (New-KsF1StateTenant $Case) -Scenarios $script:ksF1Only080
+        $card = Get-KsF1Card $run 'FRONTLINE'
+        $card.Text | Should -BeExactly $baseCard.Text.Replace($unreadSentence, $expected) -Because "$State : only the second sentence of the F1 rights note changes"
+        if ($Kind -eq 'unread') { $card.Text | Should -BeExactly $baseCard.Text -Because "$State : the unread card is master's card, byte for byte" }
+        else { $card.Text | Should -Not -BeExactly $baseCard.Text }
+        $card.Text | Should -BeLike '*A downgrade to Microsoft 365 F1 (*' -Because "$State : a zero never changes the target"
+        $card.Savings | Should -Be $baseCard.Savings
+        $card.Confidence | Should -BeExactly $baseCard.Confidence
+        $card.Tier | Should -Be $baseCard.Tier
+        $card.Category | Should -BeExactly $baseCard.Category
+        @($card.Metadata.Keys | Sort-Object) -join ',' | Should -BeExactly (@($baseCard.Metadata.Keys | Sort-Object) -join ',') -Because 'no stamp is added or lost'
+        (@($card.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly (@($baseCard.Metadata['FlaggedSkus']) -join ',')
+    }
+
+    It 'the clause behind every non-unread state has an absence sentence to quote (non-vacuity: the sentences above are built from it)' -ForEach @(
+        @{ Case = 'observed'; Expect = 'ObservedZero' }
+        @{ Case = 'partial'; Expect = 'ObservedZero' }
+        @{ Case = 'twoConfirmed'; Expect = 'MeasuredZero' }
+        @{ Case = 'measured'; Expect = 'MeasuredZero' }
+    ) {
+        $seat = New-KsF1Seat
+        $tenant = New-KsF1StateTenant $Case
+        Set-AuditLogContextFields -Ctx $seat -Upn $script:ksUpn -Tenant $tenant
+        $clause = Get-PowerPlatformUseClause -Ctx $seat -Tenant $tenant -Families @('powerapps', 'flow')
+        $clause.State | Should -BeExactly $Expect
+        $clause.Absence | Should -BeLike 'the audit log shows no Power Apps launch or flow authoring by this account in the*'
+    }
+}
+
+Describe 'Task 5 -- 081''s F1 callouts are three-state: today''s callout while the log cannot speak, the absence following it when it can, on all three F1 arms (the real Evaluate)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsF1
+        $script:ksF1Basic = @('O365_BUSINESS_ESSENTIALS')
+    }
+
+    $ksF1States = @(
+        @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed and the coverage stated, but the collection is not loaded'; Case = 'unloaded'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, no coverage statement (an observed zero)'; Case = 'observed'; Kind = 'observed'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed, the coverage stated, but read incompletely (an observed zero)'; Case = 'partial'; Kind = 'observed'; Window = 'in the 63 of the last 90 days the audit log covered' }
+        @{ State = 'powerapps and flow confirmed (copilot is not asked), the coverage stated (a measured zero)'; Case = 'twoConfirmed'; Kind = 'measured'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed and the coverage stated (a measured zero)'; Case = 'measured'; Kind = 'measured'; Window = 'in the last 90 days' }
+    )
+    $ksF1CalloutCases = foreach ($armName in @('booked', 'hold', 'hedge')) {
+        foreach ($stateRow in $ksF1States) { @{ Arm = $armName; State = $stateRow.State; Case = $stateRow.Case; Kind = $stateRow.Kind; Window = $stateRow.Window } }
+    }
+
+    It '<Arm> arm, <State>: the callout reads as the <Kind> callout, the absence follows it as a sentence of its own, and nothing else in the card moves' -ForEach $ksF1CalloutCases {
+        # The callout of each arm in today's words, its lead (what F1 lacks) and its ending; a measured zero narrows only the part that asks the reader to confirm.
+        $callout = switch ($Arm) {
+            'booked' { @{ Lead = 'F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365'; End = 'before considering a downgrade.'; Narrow = 'the mailbox, and on flow runs or model-driven apps,' } }
+            'hold' { @{ Lead = 'F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365'; End = 'before any change.'; Narrow = 'the mailbox, and on flow runs or model-driven apps,' } }
+            'hedge' { @{ Lead = 'Microsoft 365 F1 has NO mailbox rights, view-only Office web apps, and no Power Apps or Power Automate for Microsoft 365'; End = 'before any change.'; Narrow = 'the mailbox or on editing in the Office web apps, and on flow runs or model-driven apps,' } }
+        }
+        $unreadCallout = " Note: $($callout.Lead) -- confirm the user does not rely on these $($callout.End)"
+        $measuredCallout = " Note: $($callout.Lead) -- confirm the user does not rely on $($callout.Narrow) $($callout.End)"
+        $expected = switch ($Kind) {
+            'unread' { $unreadCallout }
+            'observed' { "$unreadCallout The audit log shows no Power Apps launch or flow authoring by this account $Window, but it may not cover every environment." }
+            'measured' { "$measuredCallout The audit log shows no Power Apps launch or flow authoring by this account $Window." }
+        }
+        $armSwitches = @{ ExoUnverified = ($Arm -eq 'hold'); AppsUnmeasured = ($Arm -eq 'hedge') }
+
+        $base = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -NoAudit @armSwitches) -Scenarios $script:ksF1Only081
+        $baseCard = Get-KsF1Card $base 'FRONTLINE_DOWNGRADE'
+        ([regex]::Matches($baseCard.Text, [regex]::Escape($unreadCallout))).Count | Should -Be 1 -Because 'non-vacuity: master''s callout is in master''s card once'
+
+        $run = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1StateTenant $Case @armSwitches) -Scenarios $script:ksF1Only081
+        $card = Get-KsF1Card $run 'FRONTLINE_DOWNGRADE'
+        $card.Text | Should -BeExactly $baseCard.Text.Replace($unreadCallout, $expected) -Because "$Arm arm, $State : only the callout and the sentence after it change"
+        if ($Kind -eq 'unread') { $card.Text | Should -BeExactly $baseCard.Text -Because "$State : the unread card is master's card, byte for byte" }
+        else { $card.Text | Should -Not -BeExactly $baseCard.Text }
+        $card.Text | Should -BeLike '*Microsoft 365 F1 (*' -Because "$State : a zero never changes the target"
+        $card.Savings | Should -Be $baseCard.Savings
+        $card.Confidence | Should -BeExactly $baseCard.Confidence
+        $card.Tier | Should -Be $baseCard.Tier
+        $card.Category | Should -BeExactly $baseCard.Category
+        @($card.Metadata.Keys | Sort-Object) -join ',' | Should -BeExactly (@($baseCard.Metadata.Keys | Sort-Object) -join ',') -Because 'no stamp is added or lost'
+        (@($card.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly (@($baseCard.Metadata['FlaggedSkus']) -join ',')
+        if ($Arm -eq 'booked') {
+            $card.Text | Should -Match 'Potential annual savings: \S+\.$' -Because 'the money sentence stays last, so the euro chip lifts it'
+            if ($Kind -ne 'unread') {
+                $card.Text.IndexOf('The audit log shows') | Should -BeLessThan $card.Text.IndexOf('Potential annual savings:') -Because 'the new sentence sits BEFORE the money sentence'
+            }
+        }
+    }
+}
+
+Describe 'Task 5 -- 080 and 081 ask the state helper once, for the two families the F1 rights concern' {
+    It 'each file calls Get-PowerPlatformUseClause exactly once, with -Families @(''powerapps'', ''flow'') and no other family' -ForEach @(
+        @{ File = '080-FrontlinePipeline.ps1' }
+        @{ File = '081-BusinessToFrontline.ps1' }
+    ) {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $script:ksRoot 'scenarios') $File), [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0 -Because "$File must parse for its calls to be read"
+        $calls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-PowerPlatformUseClause' }, $true))
+        $calls.Count | Should -Be 1 -Because "$File asks the one state helper once, for both the gate and the sentences"
+        $elements = @($calls[0].CommandElements)
+        $familyIndex = -1
+        for ($index = 0; $index -lt $elements.Count; $index++) {
+            if ($elements[$index] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$index].ParameterName -eq 'Families') { $familyIndex = $index }
+        }
+        $familyIndex | Should -BeGreaterThan 0 -Because 'the call names -Families'
+        ($elements[$familyIndex + 1].Extent.Text -replace '\s+', '') | Should -BeExactly "@('powerapps','flow')"
     }
 }
 

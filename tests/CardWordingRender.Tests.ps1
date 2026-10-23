@@ -42,6 +42,10 @@ using module ..\modules\Classes.psm1
 # arm of 050, each state (unread through an unconfirmed family, an observed zero, an observed zero from a partial read, a measured zero) against the unread twin -- the note is one callout and one
 # whole bullet in every state, the same bullet count, the same chips, the same figure, at Review -- and 170's sync and audit-only cards against the card master writes for an account whose mail is
 # read. The worst 170 shape (every counter just under its Low bar plus five audit legs on a partial read) is rendered and its longest bullet reported, not asserted.
+# THE F1 SENTENCES OF 080 AND 081 (audit-log PR 2, Task 5): 080's F1 body note and the "Note:" callout of 081's three F1 arms (the booked card, the unverified-hold card, the apps-unmeasured hedge) are
+# three-state, and a confirmed launch or flow authoring event sends the seat to the F3 card instead (owner decision D2). They are rendered the same way, each state against the unread twin: the
+# absence is exactly ONE bullet of its own (a callout takes one sentence, so it follows the callout), every bullet is whole and at most 40 words, the chip, the callouts and the figure are the
+# twin's, and on the two arms that book the money sentence stays last. The F3 card of a confirmed launch is compared with the card master writes for the same seat reading its mail (BF-063).
 # Needs node, like the other rendered-chain tests; without it the cases are skipped.
 
 Set-StrictMode -Version Latest
@@ -174,6 +178,21 @@ foreach ($ppArm in @('rem', 'rs')) {
 # ... and 170's activity sentence names the audit item without adding a bullet to the card master writes for an account whose mail is read (the same standard closing).
 foreach ($stCase in @('al170-sync-1c', 'al170-sync-1p', 'al170-only-1c', 'al170-only-2p', 'al170-only-5c', 'al170-only-5p')) {
     $cwBudgetRows.Add(@{ Card = 'STORAGE_WARNING'; Name = "the audit item in the activity sentence ($stCase)"; Case = $stCase; Twin = 'al170-reads'; Extra = 0; Limit = 7; Marker = 'observed in the' })
+}
+# Audit-log PR 2 (Task 5): the F1 sentences of 080 (its body note) and 081 (the callout of its booked, unverified-hold and apps-unmeasured arms). Each state against the unread twin, which is the card master
+# writes: the unconfirmed state (the real state today) adds nothing and reads the unread wording; an observed or a measured zero adds exactly ONE bullet, the absence sentence. 'm' is 080's longest realistic
+# shape, with the Defender for Office 365 netting on (two more bullets that were there before). Limit 7 holds in every state.
+foreach ($f1Card in @(
+        @{ Card = 'FRONTLINE'; Key = 'f1-080'; Label = '080 F1 body note'; Unread = 'Power Platform usage is invisible to activity reports' }
+        @{ Card = 'FRONTLINE'; Key = 'f1-080m'; Label = '080 F1 body note with the MDO netting on'; Unread = 'Power Platform usage is invisible to activity reports' }
+        @{ Card = 'FRONTLINE_DOWNGRADE'; Key = 'f1-081b'; Label = '081 booked arm'; Unread = 'confirm the user does not rely on these before considering a downgrade' }
+        @{ Card = 'FRONTLINE_DOWNGRADE'; Key = 'f1-081h'; Label = '081 unverified-hold arm'; Unread = 'confirm the user does not rely on these before any change' }
+        @{ Card = 'FRONTLINE_DOWNGRADE'; Key = 'f1-081x'; Label = '081 apps-unmeasured hedge'; Unread = 'confirm the user does not rely on these before any change' })) {
+    foreach ($f1State in @('unc', 'obs', 'obsp', 'obs1', 'meas')) {
+        $f1Extra = if ($f1State -eq 'unc') { 0 } else { 1 }
+        $f1Marker = if ($f1State -eq 'unc') { $f1Card.Unread } else { 'The audit log shows no Power Apps launch or flow authoring' }
+        $cwBudgetRows.Add(@{ Card = $f1Card.Card; Name = "$($f1Card.Label), $f1State"; Case = "$($f1Card.Key)-$f1State"; Twin = "$($f1Card.Key)-unread"; Extra = $f1Extra; Limit = 7; Marker = $f1Marker })
+    }
 }
 
 # The money bullet of every INACTIVE_HOLD arm that carries the disclosure.
@@ -583,9 +602,11 @@ BeforeAll {
     #    the scenario file runs alone, and the row is the one Build-UserRow writes. al-lsa-web / al-fwd-*-web are the twins WITHOUT the audit log (Office on the web is
     #    the item that was already there); -1c / -2c / -5c are one, two and five legs on a complete read, -1p / -2p / -5p the same on a partial one (63 of the 90 days).
     function script:New-CwAuditTenant {
-        param($AuditProfile = @{}, [switch]$Partial, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'), [switch]$Coverage)
-        $t = New-CwTenant
-        $days = if ($Partial) { 63 } else { 90 }
+        param($AuditProfile = @{}, [switch]$Partial, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'), [switch]$Coverage, [switch]$ExoUnverified, [switch]$AppsUnmeasured, [int]$DaysRead = 0)
+        $t = New-CwTenant -ExoUnverified:$ExoUnverified
+        if ($AppsUnmeasured) { $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+        # -DaysRead overrides the 63 days of a partial read (Task 5's one-day read, the longest window phrase the collector can produce)
+        $days = if ($DaysRead -gt 0) { $DaysRead } elseif ($Partial) { 63 } else { 90 }
         $family = { @{ Loaded = $true; Complete = (-not $Partial); PipelineObserved = $true; DaysRead = $days; RecordCount = 1 } }
         $t['AuditLogLoaded'] = $true
         $t['AuditLogComplete'] = (-not $Partial)
@@ -704,6 +725,49 @@ BeforeAll {
     New-CwAuditCase 'al170-only-5p' '170-StorageWarnings.ps1' (New-CwStorageSeat) (New-CwAuditTenant -AuditProfile $alFive -Partial)
     New-CwAuditCase 'al170-wide' '170-StorageWarnings.ps1' (New-CwStorageSeat -Wide) (New-CwTenant)
     New-CwAuditCase 'al170-wide-5p' '170-StorageWarnings.ps1' (New-CwStorageSeat -Wide) (New-CwAuditTenant -AuditProfile $alFive -Partial)
+
+    # -- audit-log PR 2, Task 5: the F1 sentences of 080 and 081 in every state, and the F3 card a confirmed launch sends the seat to (owner decision D2). Every case is the REAL Evaluate output
+    #    through Build-UserRow, the context stamped by the real Set-AuditLogContextFields. The seat is the grid's f1Fit shape (web apps alone, no mail, OneDrive or SharePoint, a mailbox under 5 MB).
+    #    -unread is the seat on a tenant with no audit keys (today's card); -unc is the real state today (the log loaded and the coverage stated, no family confirmed) and must render that card exactly;
+    #    -obs is every family confirmed with no coverage statement (an observed zero), -obsp the same read incompletely (63 of the 90 days) with the coverage stated, -meas every family confirmed
+    #    and the coverage stated (a measured zero); -pos is a confirmed launch (the F3 card) and -mail the same seat reading its mail on a tenant with no audit keys (the F3 card master writes,
+    #    BF-063). f1-080 is a Microsoft 365 E3 seat; f1-080m the same with the Defender for Office 365 netting on; f1-081b / f1-081h / f1-081x are a Business Basic seat on 081's booked arm, its
+    #    unverified-hold arm (Exchange Online unread) and its hedge (the Microsoft 365 Apps usage report not collected).
+    function script:New-CwF1Seat {
+        param([string[]]$Skus, [int]$MailReads = 0, [switch]$MdoScope)
+        $c = New-CwCtx $Skus
+        $c.MailboxSizeMB = 1
+        $c.UsesWeb = $true; $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }; $c.HasAnyActivity = $true
+        $c.EmailTotal = 0; $c.EmailRead = $MailReads; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }; $c.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        if ($MdoScope) { $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = 'Standard Preset' }
+        return $c
+    }
+    $f1Arms = @(
+        @{ Key = 'f1-080'; File = '080-FrontlinePipeline.ps1'; Skus = @('SPE_E3'); Mdo = $false; Exo = $false; Apps = $false }
+        @{ Key = 'f1-080m'; File = '080-FrontlinePipeline.ps1'; Skus = @('SPE_E3'); Mdo = $true; Exo = $false; Apps = $false }
+        @{ Key = 'f1-081b'; File = '081-BusinessToFrontline.ps1'; Skus = @('O365_BUSINESS_ESSENTIALS'); Mdo = $false; Exo = $false; Apps = $false }
+        @{ Key = 'f1-081h'; File = '081-BusinessToFrontline.ps1'; Skus = @('O365_BUSINESS_ESSENTIALS'); Mdo = $false; Exo = $true; Apps = $false }
+        @{ Key = 'f1-081x'; File = '081-BusinessToFrontline.ps1'; Skus = @('O365_BUSINESS_ESSENTIALS'); Mdo = $false; Exo = $false; Apps = $true }
+    )
+    foreach ($f1Arm in $f1Arms) {
+        $armSwitches = @{ ExoUnverified = $f1Arm.Exo; AppsUnmeasured = $f1Arm.Apps }
+        $seatSwitches = @{ MdoScope = $f1Arm.Mdo }
+        $unreadTenant = New-CwTenant -ExoUnverified:$f1Arm.Exo
+        if ($f1Arm.Apps) { $unreadTenant.AvailableData = @($unreadTenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+        New-CwAuditCase "$($f1Arm.Key)-unread" $f1Arm.File (New-CwF1Seat $f1Arm.Skus @seatSwitches) $unreadTenant
+        New-CwAuditCase "$($f1Arm.Key)-unc" $f1Arm.File (New-CwF1Seat $f1Arm.Skus @seatSwitches) (New-CwAuditTenant -AuditProfile $quietEntry -Confirmed @() -Coverage @armSwitches)
+        New-CwAuditCase "$($f1Arm.Key)-obs" $f1Arm.File (New-CwF1Seat $f1Arm.Skus @seatSwitches) (New-CwAuditTenant -AuditProfile $quietEntry @armSwitches)
+        New-CwAuditCase "$($f1Arm.Key)-obsp" $f1Arm.File (New-CwF1Seat $f1Arm.Skus @seatSwitches) (New-CwAuditTenant -AuditProfile $quietEntry -Partial -Coverage @armSwitches)
+        New-CwAuditCase "$($f1Arm.Key)-obs1" $f1Arm.File (New-CwF1Seat $f1Arm.Skus @seatSwitches) (New-CwAuditTenant -AuditProfile $quietEntry -Partial -Coverage -DaysRead 1 @armSwitches)
+        New-CwAuditCase "$($f1Arm.Key)-meas" $f1Arm.File (New-CwF1Seat $f1Arm.Skus @seatSwitches) (New-CwAuditTenant -AuditProfile $quietEntry -Coverage @armSwitches)
+        if (-not $f1Arm.Mdo) {
+            New-CwAuditCase "$($f1Arm.Key)-pos" $f1Arm.File (New-CwF1Seat $f1Arm.Skus) (New-CwAuditTenant -AuditProfile $alOne @armSwitches)
+            $mailTenant = New-CwTenant -ExoUnverified:$f1Arm.Exo
+            if ($f1Arm.Apps) { $mailTenant.AvailableData = @($mailTenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+            New-CwAuditCase "$($f1Arm.Key)-mail" $f1Arm.File (New-CwF1Seat $f1Arm.Skus -MailReads 25) $mailTenant
+        }
+    }
 
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
@@ -1336,6 +1400,131 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
                 $b | Should -Match '[.!?]$'
             }
             @(Get-CwChips $script:cwCards['al170-wide-5p']).Count | Should -Be 0
+        }
+    }
+
+    Context '080 and 081 with the audit log (audit-log PR 2, Task 5) -- the F1 note and callouts through the real chain, and the F3 card a confirmed launch sends the seat to' {
+        # (A Context-body variable is a discovery-time variable: an It body sees only what -ForEach hands it, so every row carries what its body needs.)
+        # The euro chip is the money sentence of the two arms that book (080, 081's booked arm); 081's unverified-hold arm and its hedge book nothing and carry their figure in prose.
+        $cwF1Keys = @(
+            @{ Key = 'f1-080'; Chips = 1 }
+            @{ Key = 'f1-080m'; Chips = 1 }
+            @{ Key = 'f1-081b'; Chips = 1 }
+            @{ Key = 'f1-081h'; Chips = 0 }
+            @{ Key = 'f1-081x'; Chips = 0 }
+        )
+        $cwF1Cases = foreach ($f1Row in $cwF1Keys) {
+            foreach ($f1State in @('obs', 'obsp', 'obs1', 'meas')) { @{ Key = $f1Row.Key; Chips = $f1Row.Chips; State = $f1State; Case = "$($f1Row.Key)-$f1State"; Twin = "$($f1Row.Key)-unread" } }
+        }
+
+        # obsp is a partial read of 63 of the 90 days and obs1 a read of ONE day: the collector's longest window phrase, so the longest absence bullet it can produce (080's observed sentence,
+        # measured at exactly 40 words; a measured zero needs a complete family, which has read the whole window by construction, so it never carries a day count).
+        It '<Case>: the absence is ONE whole bullet of its own, the card has the bullets (plus that one), chips, callouts and figure of the unread twin, and every bullet is at most 40 words' -Skip:(-not $script:cwHasNode) -ForEach $cwF1Cases {
+            Assert-CwWholeBullets $Case
+            $windowText = switch ($State) {
+                'obsp' { 'in the 63 of the last 90 days the audit log covered' }
+                'obs1' { 'in the 1 day of the last 90 days the audit log covered' }
+                default { 'in the last 90 days' }
+            }
+            $lead = "The audit log shows no Power Apps launch or flow authoring by this account $windowText"
+            $absence = if ($Key -like 'f1-080*') {
+                if ($State -eq 'meas') { "$lead, so of the Power Platform checks only flow runs and model-driven app use remain to verify manually." }
+                else { "$lead, but it may not cover every environment, so verify Power Platform use manually." }
+            }
+            else {
+                if ($State -eq 'meas') { "$lead." } else { "$lead, but it may not cover every environment." }
+            }
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $twinBullets.Count | Should -BeGreaterThan 1 -Because "$Twin : non-vacuity, the twin rendered a bullet list"
+            @($bullets | Where-Object { $_ -ceq $absence }).Count | Should -Be 1 -Because "$Case : the absence is one whole bullet"
+            $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because "$Case : the absence is the one bullet the state adds to the unread card"
+            if ($Key -like 'f1-080*') {
+                # 080: the F1 rights bullet loses its parenthetical (it moves into the absence bullet), and nothing else changes
+                $unreadRights = 'F1 also has NO Power Apps/Automate rights (Power Platform usage is invisible to activity reports, verify manually).'
+                @($twinBullets | Where-Object { $_ -ceq $unreadRights }).Count | Should -Be 1 -Because "$Twin : non-vacuity, today's bullet"
+                @($bullets | Where-Object { $_ -ceq 'F1 also has NO Power Apps/Automate rights.' }).Count | Should -Be 1 -Because "$Case : the rights fact stands alone"
+                $others = @($bullets | Where-Object { $_ -cne $absence -and $_ -cne 'F1 also has NO Power Apps/Automate rights.' })
+                $twinOthers = @($twinBullets | Where-Object { $_ -cne $unreadRights })
+                ($others -join "`n") | Should -BeExactly ($twinOthers -join "`n") -Because "$Case : every other bullet is the twin's, word for word"
+            }
+            else {
+                $others = @($bullets | Where-Object { $_ -cne $absence })
+                ($others -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's, word for word"
+            }
+            # (PowerShell variables are case-insensitive: the row's $Chips is the number of chips, so the chip texts get another name)
+            $chipTexts = @(Get-CwChips $script:cwCards[$Case])
+            $chipTexts.Count | Should -Be $Chips -Because "$Case : the chip is the money sentence of a booking card and no figure is lifted out of the new sentence"
+            ($chipTexts -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chip is the twin's"
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence'
+        }
+
+        It '<Case>: 081''s callout is ONE sentence that stays a callout (narrowed to the blind spots on a measured zero), and the absence is not inside it' -Skip:(-not $script:cwHasNode) -ForEach @(
+            foreach ($f1Key in @('f1-081b', 'f1-081h', 'f1-081x')) {
+                foreach ($f1State in @('obs', 'obsp', 'meas')) { @{ Key = $f1Key; State = $f1State; Case = "$f1Key-$f1State"; Twin = "$f1Key-unread" } }
+            }
+        ) {
+            $lead = switch ($Key) {
+                'f1-081x' { 'Note: Microsoft 365 F1 has NO mailbox rights, view-only Office web apps, and no Power Apps or Power Automate for Microsoft 365, confirm the user does not rely on' }
+                default { 'Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365, confirm the user does not rely on' }
+            }
+            $end = if ($Key -eq 'f1-081b') { 'before considering a downgrade.' } else { 'before any change.' }
+            $narrow = if ($Key -eq 'f1-081x') { 'the mailbox or on editing in the Office web apps, and on flow runs or model-driven apps,' } else { 'the mailbox, and on flow runs or model-driven apps,' }
+            $confirm = if ($State -eq 'meas') { $narrow } else { 'these' }
+            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
+            $callouts.Count | Should -Be 1 -Because "$Case : the F1 caution is the card's one callout"
+            $callouts[0] | Should -BeExactly "$lead $confirm $end"
+            $callouts[0] | Should -Not -BeLike '*audit log*' -Because "$Case : the absence is a bullet of its own, not part of the callout"
+            @($callouts[0] -split '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1 -Because "$Case : the callout is one sentence for the splitter"
+            $twinCallouts = @(Get-CwCallouts $script:cwCards[$Twin])
+            $twinCallouts.Count | Should -Be 1
+            $twinCallouts[0] | Should -BeExactly "$lead these $end" -Because "$Twin : non-vacuity, today's callout"
+        }
+
+        It '<Key>: the real state today (the log loaded and the coverage stated, no family confirmed) renders the unread card exactly' -Skip:(-not $script:cwHasNode) -ForEach @(
+            foreach ($f1Row in $cwF1Keys) { @{ Key = $f1Row.Key } }
+        ) {
+            $script:cwTexts["$Key-unc"] | Should -BeExactly $script:cwTexts["$Key-unread"]
+            $script:cwCards["$Key-unc"] | Should -BeExactly $script:cwCards["$Key-unread"]
+            [decimal]$script:cwRows["$Key-unc"].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows["$Key-unread"].'Estimated Annual Savings (EUR)')
+            $script:cwTexts["$Key-unread"] | Should -Not -BeLike '*audit log*' -Because "$Key-unread : master's card names no audit log"
+        }
+
+        It '080 and 081 keep the money sentence last on the booked arm: the absence sits before it, the chip is the same figure, in every state' -Skip:(-not $script:cwHasNode) -ForEach @(
+            foreach ($f1Key in @('f1-080', 'f1-081b')) { foreach ($f1State in @('unc', 'obs', 'obsp', 'meas')) { @{ Key = $f1Key; Case = "$f1Key-$f1State"; State = $f1State } } }
+        ) {
+            $chips = @(Get-CwChips $script:cwCards[$Case])
+            $chips.Count | Should -Be 1
+            $label = if ($Key -eq 'f1-080') { 'Potential savings: ' } else { 'Potential annual savings: ' }
+            $chips[0] | Should -BeLike "$label*"
+            $script:cwTexts[$Case] | Should -Match ([regex]::Escape($label) + '\S+( \(\S+\))?\.$') -Because "$Case : the money sentence is the last sentence of the raw text, so extractAmount lifts it"
+            if ($State -ne 'unc') {
+                $script:cwTexts[$Case].IndexOf('The audit log shows', [StringComparison]::Ordinal) | Should -BeGreaterThan 0 -Because "$Case : non-vacuity, the absence is in the text"
+                $script:cwTexts[$Case].IndexOf('The audit log shows', [StringComparison]::Ordinal) | Should -BeLessThan $script:cwTexts[$Case].IndexOf($label, [StringComparison]::Ordinal) -Because "$Case : the absence is before the money sentence"
+            }
+        }
+
+        It '<Key>: a confirmed launch sends the seat to the F3 card master writes for a mail read -- the same bullets, callouts and chip, whole bullets, no audit sentence' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Key = 'f1-080'; Chips = 1 }
+            @{ Key = 'f1-081b'; Chips = 1 }
+            @{ Key = 'f1-081h'; Chips = 0 }
+            @{ Key = 'f1-081x'; Chips = 0 }
+        ) {
+            Assert-CwWholeBullets "$Key-pos"
+            Assert-CwWholeBullets "$Key-mail"
+            $script:cwTexts["$Key-pos"] | Should -BeExactly $script:cwTexts["$Key-mail"] -Because "$Key : the existing F3 resolution, unchanged"
+            $script:cwCards["$Key-pos"] | Should -BeExactly $script:cwCards["$Key-mail"]
+            $script:cwTexts["$Key-pos"] | Should -Not -BeLike '*audit log*'
+            $script:cwTexts["$Key-pos"] | Should -Not -BeLike '*Power Apps*'
+            $script:cwTexts["$Key-pos"] | Should -Not -BeLike '*Microsoft 365 F1*'
+            @(Get-CwChips $script:cwCards["$Key-pos"]).Count | Should -Be $Chips
+            [decimal]$script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows["$Key-mail"].'Estimated Annual Savings (EUR)')
+            if ($Chips -gt 0) {
+                [decimal]$script:cwRows["$Key-unread"].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan ([decimal]$script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)') -Because "$Key : the F1 card booked more than the F3 card"
+                [decimal]$script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Key : the F3 saving is booked, never zeroed"
+            }
         }
     }
 
