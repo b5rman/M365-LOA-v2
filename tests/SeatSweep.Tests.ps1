@@ -3341,7 +3341,8 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker stamps the audit-log fields through
     # The worker's JSON carries no context field, so the stamping is observed the way the 'tenant data' Describe above observes tenant data: a probe
     # scenario in a scratch tree writes the six values it finds on the context into the category the run records. The grid is the REAL grid (the
     # eighteen al* traits on nonGuestNoAct, Microsoft 365 E3), plus one test-only trait whose collection is NOT loaded and holds a positive in every
-    # metric. At this task the stamping ignores confirmation (Task 2 adds the gate), so an unconfirmed trait and its confirmed twin read alike.
+    # metric. The stamping of a POSITIVE ignores confirmation (an observation is preserved whatever the confirmation list says), so an unconfirmed trait and its
+    # confirmed twin read alike; a ZERO needs its family confirmed (condition 5 of the absence predicate), so alZeroUnconfirmed reads blank where alZeroMeasured reads 0.
     BeforeAll {
         $script:apSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
         $script:apTree = Join-Path $TestDrive 'audit-probe-tree'
@@ -3465,8 +3466,8 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker stamps the audit-log fields through
         $probe | Should -Not -Match 'launch=;'
         $probe | Should -Match 'prompts=$' -Because 'a quiet profile never carries CopilotPromptsVerified'
     }
-    It 'reads a zero for the quiet profile whose families are not confirmed, AT THIS TASK (Task 2''s confirmation gate turns exactly this expectation into blank)' {
-        Get-ApProbe $script:apRun 'nonGuestNoActAlZeroUnconfirmed' | Should -BeExactly 'probe:launch=0;flow=0;agentInt=0;agentAuth=0;copilotInt=0;prompts='
+    It 'reads NO zero for the quiet profile whose families are not confirmed: every count stays blank although the switch is on and every family was read completely (condition 5 of the absence predicate)' {
+        Get-ApProbe $script:apRun 'nonGuestNoActAlZeroUnconfirmed' | Should -BeExactly 'probe:launch=;flow=;agentInt=;agentAuth=;copilotInt=;prompts='
     }
     It 'stamps nothing when the collection is not loaded, whatever the profile holds: a positive in every metric still reads blank everywhere' {
         Get-ApProbe $script:apRun 'nonGuestNoActAlProbeUnloaded' | Should -BeExactly 'probe:launch=;flow=;agentInt=;agentAuth=;copilotInt=;prompts='

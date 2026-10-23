@@ -590,6 +590,10 @@ $TenantContext = @{
     AuditLogFamilies          = $AuditLogData.Families
     AuditLogIngestionEnabled  = $AuditLogIngestion
     AuditLogCoverageConfirmed = ($PowerPlatformAuditCoverageConfirmed.IsPresent)
+    # The collector's CONFIRMATION LIST (spec section 9): the families whose live acceptance criteria were met in a probe run, EMPTY until a commit cites one.
+    # A family not on it stays unread in every consumer (its zeros stay blank, its positives change no assessment). A real string array on purpose, a copy of
+    # the module's list: Test-AuditLogFamilyConfirmed accepts nothing else as a list, and no consumer can change the collector's own.
+    AuditLogConfirmedFamilies = [string[]]@(Get-AuditLogConfirmedFamilies)
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
     E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)

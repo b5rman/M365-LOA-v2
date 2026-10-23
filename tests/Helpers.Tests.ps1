@@ -1438,24 +1438,60 @@ Describe 'Get-AvailableDataTokens -- AuditLogData' {
 }
 
 Describe 'Test-AuditLogAbsenceMeasurable' {
-    BeforeAll { function script:New-AuditTenant([bool]$Ing, [bool]$Complete, [bool]$Observed, [bool]$Cov) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $Ing; AuditLogCoverageConfirmed = $Cov; AuditLogWindowDays = 90; AuditLogFamilies = @{ flow = @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = 90; RecordCount = 5 } } } } }
-    It 'is true only when all four conditions hold' { Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $true) | Should -BeTrue }
-    It 'is false when <Which> is false alone' -ForEach @(@{ Which='ingestion'; T=@($false,$true,$true,$true) }, @{ Which='complete'; T=@($true,$false,$true,$true) }, @{ Which='observed'; T=@($true,$true,$false,$true) }, @{ Which='coverage'; T=@($true,$true,$true,$false) }) {
-        Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $T[0] $T[1] $T[2] $T[3]) | Should -BeFalse
+    # The fifth condition (PR 2, 2026-10-22) is the collector's confirmation list. The fixture confirms flow by default, so the four older conditions are each
+    # falsified alone against a confirmed family; the fifth parameter falsifies the confirmation alone.
+    BeforeAll { function script:New-AuditTenant([bool]$Ing, [bool]$Complete, [bool]$Observed, [bool]$Cov, [bool]$Confirmed = $true) { $tenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $Ing; AuditLogCoverageConfirmed = $Cov; AuditLogWindowDays = 90; AuditLogFamilies = @{ flow = @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = 90; RecordCount = 5 } } }; if ($Confirmed) { $tenant['AuditLogConfirmedFamilies'] = [string[]]@('flow') }; $tenant } }
+    It 'is true only when all five conditions hold' { Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $true) | Should -BeTrue }
+    It 'is false when <Which> is false alone' -ForEach @(@{ Which='ingestion'; T=@($false,$true,$true,$true,$true) }, @{ Which='complete'; T=@($true,$false,$true,$true,$true) }, @{ Which='observed'; T=@($true,$true,$false,$true,$true) }, @{ Which='coverage'; T=@($true,$true,$true,$false,$true) }, @{ Which='confirmation'; T=@($true,$true,$true,$true,$false) }) {
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $T[0] $T[1] $T[2] $T[3] $T[4]) | Should -BeFalse
+    }
+    It 'a family that is not confirmed is never measurable, with every other condition met and the coverage switch on -- and its confirmed twin is (condition 5)' {
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $true $true) | Should -BeTrue -Because 'CONTROL: the same tenant with flow confirmed'
+        $cases = @(
+            @{ Name = 'no list'; List = $null }, @{ Name = 'the real, empty list'; List = [string[]]@() }, @{ Name = 'another family only'; List = [string[]]@('powerapps', 'copilot') },
+            @{ Name = 'a near miss'; List = [string[]]@('flo') }, @{ Name = 'the text flow'; List = 'flow' }, @{ Name = 'a table keyed by flow'; List = @{ flow = $true } },
+            @{ Name = 'one entry that holds several names'; List = [string[]]@('flow, powerapps') })
+        foreach ($case in $cases) {
+            $tenant = New-AuditTenant $true $true $true $true $false
+            if ($null -ne $case.List) { $tenant['AuditLogConfirmedFamilies'] = $case.List }
+            $answer = Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant
+            $answer | Should -BeOfType ([bool])
+            $answer | Should -BeFalse -Because "$($case.Name) does not confirm flow"
+        }
+    }
+    It 'reads the confirmation case-insensitively and trimmed, like the helper it calls' {
+        $tenant = New-AuditTenant $true $true $true $true $false
+        $tenant['AuditLogConfirmedFamilies'] = [string[]]@(' FLOW ')
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant | Should -BeTrue
     }
     It 'is false for a family the tenant does not carry and for a null tenant' {
-        Test-AuditLogAbsenceMeasurable -Family copilot -Tenant (New-AuditTenant $true $true $true $true) | Should -BeFalse
+        # Copilot is CONFIRMED here and absent from the family block, so the $false rests on the missing block alone. The fixture confirms flow only by default, and an
+        # unconfirmed copilot would be refused by condition 5 BEFORE the block is read, so the not-carried path would never run. The CONTROL gives copilot its block.
+        $notCarried = New-AuditTenant $true $true $true $true
+        $notCarried['AuditLogConfirmedFamilies'] = [string[]]@('flow', 'copilot')
+        $notCarried.AuditLogFamilies.ContainsKey('copilot') | Should -BeFalse -Because 'non-vacuity: the family block this It is about is missing'
+        $answer = Test-AuditLogAbsenceMeasurable -Family copilot -Tenant $notCarried
+        $answer | Should -BeOfType ([bool])
+        $answer | Should -BeFalse -Because 'copilot is confirmed, so only the missing family block can make it false'
+        $carried = New-AuditTenant $true $true $true $true
+        $carried['AuditLogConfirmedFamilies'] = [string[]]@('flow', 'copilot')
+        $carried.AuditLogFamilies['copilot'] = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 5 }
+        Test-AuditLogAbsenceMeasurable -Family copilot -Tenant $carried | Should -BeTrue -Because 'CONTROL: the same tenant with the copilot block present measures copilot'
         Test-AuditLogAbsenceMeasurable -Family flow -Tenant $null | Should -BeFalse
     }
     It 'answers with a real [bool] on every path, so a falsy $null can never pass for false' {
         $whole = New-AuditTenant $true $true $true $true
+        $confirmedNotCarried = New-AuditTenant $true $true $true $true
+        $confirmedNotCarried['AuditLogConfirmedFamilies'] = [string[]]@('flow', 'copilot')
         foreach ($answer in @(
                 (Test-AuditLogAbsenceMeasurable -Family flow -Tenant $whole),
                 (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $false $true $true $true)),
                 (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $false $true $true)),
                 (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $false $true)),
                 (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $false)),
+                (Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $true $false)),
                 (Test-AuditLogAbsenceMeasurable -Family copilot -Tenant $whole),
+                (Test-AuditLogAbsenceMeasurable -Family copilot -Tenant $confirmedNotCarried),
                 (Test-AuditLogAbsenceMeasurable -Family '' -Tenant $whole),
                 (Test-AuditLogAbsenceMeasurable -Family flow -Tenant $null),
                 (Test-AuditLogAbsenceMeasurable -Family flow -Tenant @{}),
@@ -1464,7 +1500,7 @@ Describe 'Test-AuditLogAbsenceMeasurable' {
         }
     }
     It 'reads each family on its own: one family can be measurable while another of the same tenant is not' {
-        $tenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogFamilies = @{
+        $tenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow', 'copilot'); AuditLogWindowDays = 90; AuditLogFamilies = @{
                 powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $false; DaysRead = 90 }
                 flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
                 copilot   = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 } } }
@@ -1480,6 +1516,150 @@ Describe 'Test-AuditLogAbsenceMeasurable' {
         $tenant = New-AuditTenant $true $true $true $true
         if ($Field -in @('Complete', 'PipelineObserved')) { $tenant.AuditLogFamilies.flow[$Field] = $Value } else { $tenant[$Field] = $Value }
         Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant | Should -BeFalse -Because "$Field = '$Value' is not a boolean true"
+    }
+}
+
+Describe 'Test-AuditLogFamilyConfirmed' {
+    # Condition 5 of the absence predicate and the confirmation half of the eligibility rule (audit-log collector PR 2, 2026-10-22). The list is the TenantContext key
+    # AuditLogConfirmedFamilies, the collector's confirmation list as the orchestrator threads it.
+    It 'is true for a family on the list and false for a family that is not' {
+        $tenant = @{ AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow') }
+        Test-AuditLogFamilyConfirmed -Family powerapps -Tenant $tenant | Should -BeTrue
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant $tenant | Should -BeTrue
+        Test-AuditLogFamilyConfirmed -Family copilot -Tenant $tenant | Should -BeFalse -Because 'another family on the list confirms nothing'
+        Test-AuditLogFamilyConfirmed -Family flo -Tenant $tenant | Should -BeFalse -Because 'a prefix is not the family'
+        Test-AuditLogFamilyConfirmed -Family sharepoint -Tenant $tenant | Should -BeFalse
+    }
+    It 'reads an entry of <Name> as flow, case-insensitively and after a Trim' -ForEach @(
+        @{ Name = 'FLOW'; Entry = 'FLOW' }
+        @{ Name = 'Flow'; Entry = 'Flow' }
+        @{ Name = 'flow with leading blanks'; Entry = '   flow' }
+        @{ Name = 'flow with trailing blanks'; Entry = 'flow   ' }
+        @{ Name = 'flow between tabs'; Entry = "`tflow`t" }
+        @{ Name = ' FLOW  (padded and upper case)'; Entry = ' FLOW  ' }
+    ) {
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant @{ AuditLogConfirmedFamilies = [string[]]@($Entry) } | Should -BeTrue
+    }
+    It 'reads the family it is asked about without regard to case' {
+        $tenant = @{ AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow') }
+        Test-AuditLogFamilyConfirmed -Family 'PowerApps' -Tenant $tenant | Should -BeTrue
+        Test-AuditLogFamilyConfirmed -Family 'FLOW' -Tenant $tenant | Should -BeTrue
+        Test-AuditLogFamilyConfirmed -Family 'Copilot' -Tenant $tenant | Should -BeFalse
+    }
+    It 'is false when the list is <Name>: nothing is confirmed unless a list says so' -ForEach @(
+        @{ Name = 'absent'; Tenant = @{ AuditLogLoaded = $true } }
+        @{ Name = '$null'; Tenant = @{ AuditLogConfirmedFamilies = $null } }
+        @{ Name = 'an empty array'; Tenant = @{ AuditLogConfirmedFamilies = [string[]]@() } }
+        @{ Name = 'a text that names the family'; Tenant = @{ AuditLogConfirmedFamilies = 'flow' } }
+        @{ Name = 'one text of several names'; Tenant = @{ AuditLogConfirmedFamilies = 'powerapps, flow, copilot' } }
+        @{ Name = 'a table keyed by the family'; Tenant = @{ AuditLogConfirmedFamilies = @{ flow = $true } } }
+        @{ Name = 'the boolean true'; Tenant = @{ AuditLogConfirmedFamilies = $true } }
+        @{ Name = 'a number'; Tenant = @{ AuditLogConfirmedFamilies = 1 } }
+        @{ Name = 'an array of numbers'; Tenant = @{ AuditLogConfirmedFamilies = @(1, 2, 3) } }
+        @{ Name = 'a list of one entry that holds several names'; Tenant = @{ AuditLogConfirmedFamilies = [string[]]@('flow powerapps') } }
+        @{ Name = 'a set (not a list)'; Tenant = @{ AuditLogConfirmedFamilies = [System.Collections.Generic.HashSet[string]]::new([string[]]@('flow')) } }
+    ) {
+        $answer = Test-AuditLogFamilyConfirmed -Family flow -Tenant $Tenant
+        $answer | Should -BeOfType ([bool])
+        $answer | Should -BeFalse
+    }
+    It 'skips an entry that is not text without losing a text entry beside it' {
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant @{ AuditLogConfirmedFamilies = @(1, $null, 'flow') } | Should -BeTrue
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant @{ AuditLogConfirmedFamilies = @(1, $null, @('flow')) } | Should -BeFalse -Because 'a list inside the list is not an entry'
+    }
+    It 'accepts the lists a run and a test can build: an array, a string array, a generic list and an ArrayList' {
+        $generic = [System.Collections.Generic.List[string]]::new(); $generic.Add('flow')
+        $arrayList = [System.Collections.ArrayList]::new(); [void]$arrayList.Add('flow')
+        foreach ($list in @(@('flow'), [string[]]@('flow'), $generic, $arrayList, [object[]]@('powerapps', 'flow'))) {
+            Test-AuditLogFamilyConfirmed -Family flow -Tenant @{ AuditLogConfirmedFamilies = $list } | Should -BeTrue -Because $list.GetType().Name
+        }
+    }
+    It 'is false for a null tenant, a tenant that is not a table and a blank family -- never a throw' {
+        $listed = @{ AuditLogConfirmedFamilies = [string[]]@('flow') }
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant $null | Should -BeFalse
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant 'AuditLogConfirmedFamilies' | Should -BeFalse
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant ([ordered]@{ AuditLogConfirmedFamilies = [string[]]@('flow') }) | Should -BeFalse -Because 'a tenant is a hashtable; anything else is read as no tenant'
+        Test-AuditLogFamilyConfirmed -Family '' -Tenant $listed | Should -BeFalse
+        Test-AuditLogFamilyConfirmed -Family '   ' -Tenant $listed | Should -BeFalse
+        Test-AuditLogFamilyConfirmed -Family $null -Tenant $listed | Should -BeFalse
+        Test-AuditLogFamilyConfirmed -Tenant $listed | Should -BeFalse
+    }
+    It 'answers with a real [bool] on every path, so a falsy $null can never pass for false' {
+        $listed = @{ AuditLogConfirmedFamilies = [string[]]@('flow') }
+        foreach ($answer in @(
+                (Test-AuditLogFamilyConfirmed -Family flow -Tenant $listed),
+                (Test-AuditLogFamilyConfirmed -Family copilot -Tenant $listed),
+                (Test-AuditLogFamilyConfirmed -Family flow -Tenant @{}),
+                (Test-AuditLogFamilyConfirmed -Family flow -Tenant $null),
+                (Test-AuditLogFamilyConfirmed -Family '' -Tenant $listed),
+                (Test-AuditLogFamilyConfirmed -Family flow -Tenant @{ AuditLogConfirmedFamilies = 'flow' }))) {
+            $answer | Should -BeOfType ([bool])
+        }
+    }
+    It 'is exported by Helpers together with the three consumers of the eligibility rule' {
+        $exported = (Get-Module Helpers).ExportedFunctions.Keys
+        foreach ($name in 'Test-AuditLogFamilyConfirmed', 'Test-AuditLogHumanUse', 'Get-AuditLogUseItem', 'Get-PowerPlatformUseClause') { $exported | Should -Contain $name }
+        foreach ($name in 'Get-AuditLogEligiblePositives', 'Get-AuditLogPositiveCount', 'Get-AuditLogUsePhrase', 'Get-AuditLogFamilyFlag') { $exported | Should -Not -Contain $name -Because "$name is private" }
+    }
+}
+
+Describe 'Set-AuditLogContextFields -- condition 5: a family that is not confirmed gets no measured zero, though the coverage switch is on' {
+    BeforeAll {
+        # The stamper writes into any object that has the fourteen properties; a PSCustomObject stands in for the [UserContext] (this container has no using module).
+        $script:c5Names = @('PpAppLaunches', 'PpAppsDistinct', 'PpAppLastLaunchUtc', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
+        $script:c5Counts = @('PpAppLaunches', 'PpAppsDistinct', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
+        function script:New-C5Context { $context = [ordered]@{}; foreach ($name in $script:c5Names) { $context[$name] = '' }; [pscustomobject]$context }
+        function script:New-C5Tenant($Confirmed, $AuditProfile = @{}) {
+            $family = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 5 }
+            $tenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = $AuditProfile; AuditLogFamilies = @{ powerapps = $family; flow = $family; copilot = $family } }
+            if ($null -ne $Confirmed) { $tenant['AuditLogConfirmedFamilies'] = $Confirmed }
+            $tenant
+        }
+        function script:Assert-C5Blank($Value, [string]$What) { $Value | Should -BeOfType ([string]) -Because "$What is unread, the empty text"; ([string]$Value).Length | Should -Be 0 -Because $What }
+        function script:Assert-C5Zero($Value, [string]$What) { $Value | Should -BeOfType ([int]) -Because "$What is a measured zero, the number 0"; $Value | Should -Be 0 -Because $What }
+    }
+    It 'stamps no zero for an unconfirmed family even with the switch on and every family read completely: <Name>' -ForEach @(
+        @{ Name = 'no list at all'; Case = 'absent' }
+        @{ Name = 'the real, empty list'; Case = 'empty' }
+        @{ Name = 'a list that names another product only'; Case = 'other' }
+    ) {
+        # Plain assignments: a switch or a function would unroll an empty array into nothing, and the empty list would read as no list at all.
+        $confirmed = $null
+        if ($Case -eq 'empty') { $confirmed = [string[]]@() }
+        if ($Case -eq 'other') { $confirmed = [string[]]@('sharepoint') }
+        $context = New-C5Context
+        Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant $confirmed)
+        foreach ($name in $script:c5Names) { Assert-C5Blank $context.$name "$name ($Name)" }
+    }
+    It 'CONTROL: the same tenant with all three families confirmed stamps the ten measured zeros, and the prompt figure, the dates and the host list stay blank' {
+        $context = New-C5Context
+        Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant ([string[]]@('powerapps', 'flow', 'copilot')))
+        foreach ($name in $script:c5Names) {
+            if ($name -in $script:c5Counts) { Assert-C5Zero $context.$name $name } else { Assert-C5Blank $context.$name $name }
+        }
+    }
+    It 'reads the list per family: with only <Only> confirmed, only its metrics are zeros' -ForEach @(
+        @{ Only = 'powerapps'; Zeros = @('PpAppLaunches', 'PpAppsDistinct') }
+        @{ Only = 'flow'; Zeros = @('PpFlowAuthoringEvents') }
+        @{ Only = 'copilot'; Zeros = @('PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions') }
+    ) {
+        $context = New-C5Context
+        Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant ([string[]]@($Only)))
+        foreach ($name in $script:c5Names) {
+            if ($name -in $Zeros) { Assert-C5Zero $context.$name $name } else { Assert-C5Blank $context.$name $name }
+        }
+    }
+    It 'still copies every positive of an unconfirmed family: the confirmation gates zeros, never observations (strict D1 keeps them on the context and in the CSV)' {
+        $entry = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 5; CopilotDaysActive = 2 }
+        $context = New-C5Context
+        Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant ([string[]]@()) @{ 'u@contoso.com' = $entry })
+        foreach ($pair in @(@('PpAppLaunches', 3), @('PpAppsDistinct', 1), @('PpFlowAuthoringEvents', 2), @('PpAgentInteractions', 4), @('PpAgentAuthoringEvents', 1), @('CopilotInteractions', 5), @('CopilotDaysActive', 2))) {
+            $context.($pair[0]) | Should -BeOfType ([int]) -Because $pair[0]
+            $context.($pair[0]) | Should -Be $pair[1] -Because "$($pair[0]) is an observed positive and is copied whatever the list says"
+        }
+        $context.PpAppLastLaunchUtc | Should -BeExactly '2026-10-10T08:30:15Z'
+        # The metrics the entry does not carry are zeros nobody may state: blank.
+        Assert-C5Blank $context.CopilotGroundedInteractions 'CopilotGroundedInteractions (no entry value, family not confirmed)'
     }
 }
 

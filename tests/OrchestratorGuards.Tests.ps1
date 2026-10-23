@@ -692,13 +692,17 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
         $on.AuditLogIngestionEnabled | Should -BeOfType ([bool]); $on.AuditLogIngestionEnabled | Should -BeTrue
         $on.AuditLogCoverageConfirmed | Should -BeOfType ([bool]) -Because 'a switch OBJECT is not a boolean: the predicate refuses it, which would silently disable every measured zero'
         $on.AuditLogCoverageConfirmed | Should -BeTrue
-        # End to end: the values the orchestrator threads make the REAL absence predicate true when all four conditions hold.
+        # End to end: the values the orchestrator threads make the REAL absence predicate true when all five conditions hold. The fifth (PR 2) is the collector's
+        # confirmation list, which is EMPTY today, so these fixtures name the family they measure; the PR 2 Describe below pins what the orchestrator really threads.
+        $on['AuditLogConfirmedFamilies'] = [string[]]@('flow')
         Test-AuditLogAbsenceMeasurable -Family flow -Tenant $on | Should -BeTrue
         # ... and each of the two operator-side inputs withdraws it on its own.
         $withoutSwitch = & $evaluate $expressions $drained $true
+        $withoutSwitch['AuditLogConfirmedFamilies'] = [string[]]@('flow')
         $withoutSwitch.AuditLogCoverageConfirmed | Should -BeOfType ([bool]); $withoutSwitch.AuditLogCoverageConfirmed | Should -BeFalse
         Test-AuditLogAbsenceMeasurable -Family flow -Tenant $withoutSwitch | Should -BeFalse
         $unreadPreflight = & $evaluate $expressions $drained $null -PowerPlatformAuditCoverageConfirmed
+        $unreadPreflight['AuditLogConfirmedFamilies'] = [string[]]@('flow')
         ($null -eq $unreadPreflight.AuditLogIngestionEnabled) | Should -BeTrue -Because 'an unread preflight stays null: it is not off and not on'
         Test-AuditLogAbsenceMeasurable -Family flow -Tenant $unreadPreflight | Should -BeFalse
         $switchedOff = & $evaluate $expressions $drained $false -PowerPlatformAuditCoverageConfirmed
@@ -830,6 +834,129 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
             $ran.Calls.Count | Should -Be 0 -Because $Name
             $ran.Data.Marker | Should -Be 'default' -Because 'the seeded result stays in place'
         }
+    }
+}
+
+Describe 'Orchestrator wiring -- the audit-log confirmation list (PR 2, keep signals)' {
+    # The collector's confirmation list (AuditLogCollection's Get-AuditLogConfirmedFamilies) reaches the consumers as the TenantContext key
+    # AuditLogConfirmedFamilies. The pins read the orchestrator's AST, not its text: the key is one entry of the $TenantContext table, its value is exactly
+    # [string[]]@(Get-AuditLogConfirmedFamilies), and nothing else in the file writes the key. (An evasion that restructures the orchestrator -- the list built
+    # in a variable, behind a wrapper -- is named, not counted: the behavioural Its below evaluate the real expression, and the unit tests read the tenant.)
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
+        $ksTokens = $null
+        $ksErrors = $null
+        $script:ksOrchestratorPath = (Resolve-Path "$PSScriptRoot\..\M365-LOA-v08.ps1").Path
+        $script:ksOrchestratorAst = [System.Management.Automation.Language.Parser]::ParseFile($script:ksOrchestratorPath, [ref]$ksTokens, [ref]$ksErrors)
+        $script:ksOrchestratorErrors = @($ksErrors)
+        $script:ksTenantAssignments = @($script:ksOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$TenantContext' -and $node.Right.Extent.Text.TrimStart().StartsWith('@{') }, $true))
+        $script:ksTenantTable = $null
+        if ($script:ksTenantAssignments.Count -eq 1) { $script:ksTenantTable = $script:ksTenantAssignments[0].Right.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true) }
+        $script:ksEntries = @()
+        if ($null -ne $script:ksTenantTable) { $script:ksEntries = @($script:ksTenantTable.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'AuditLogConfirmedFamilies' }) }
+        # The ONE judge of a table entry's value: is it exactly [string[]]@(Get-AuditLogConfirmedFamilies)? The pin applies it to the real entry, and the wrong-spelling rows
+        # apply it to sources that must be refused, so a weakened judge fails there.
+        $script:ksIsThreadedCopy = {
+            param($ValueAst)
+            if ($ValueAst -isnot [System.Management.Automation.Language.PipelineAst] -or $ValueAst.PipelineElements.Count -ne 1) { return $false }
+            $expression = $ValueAst.PipelineElements[0].Expression
+            if ($expression -isnot [System.Management.Automation.Language.ConvertExpressionAst]) { return $false }
+            if ($expression.StaticType -ne [string[]]) { return $false }
+            if ($expression.Child -isnot [System.Management.Automation.Language.ArrayExpressionAst]) { return $false }
+            $statements = $expression.Child.SubExpression.Statements
+            if ($statements.Count -ne 1 -or $statements[0] -isnot [System.Management.Automation.Language.PipelineAst] -or $statements[0].PipelineElements.Count -ne 1) { return $false }
+            $command = $statements[0].PipelineElements[0]
+            if ($command -isnot [System.Management.Automation.Language.CommandAst]) { return $false }
+            return ($command.GetCommandName() -eq 'Get-AuditLogConfirmedFamilies' -and $command.CommandElements.Count -eq 1 -and $command.Redirections.Count -eq 0)
+        }
+        # An expression's value with the comma in front, so that an EMPTY array comes back as the empty array and not as nothing.
+        $script:ksEvaluateList = { param($Text) Invoke-Expression (',' + $Text) }
+    }
+
+    It 'parses without an error, and the TenantContext table is found (non-vacuity)' {
+        $script:ksOrchestratorErrors.Count | Should -Be 0
+        $script:ksTenantAssignments.Count | Should -Be 1 -Because 'one $TenantContext = @{ ... } table'
+        $script:ksTenantTable | Should -Not -BeNullOrEmpty
+        @($script:ksTenantTable.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'AuditLogCoverageConfirmed' }).Count | Should -Be 1 -Because 'the neighbouring audit-log key must be found in the same table'
+    }
+    It 'threads the key as one entry of the TenantContext table, and writes it nowhere else' {
+        $script:ksEntries.Count | Should -Be 1
+        $mentions = @($script:ksOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -eq 'AuditLogConfirmedFamilies' }, $true))
+        $mentions.Count | Should -Be 1 -Because 'the table entry is the only place the orchestrator names the key: no second write, no read'
+        $indexed = @($script:ksOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.IndexExpressionAst] -and $node.Extent.Text -like '*AuditLogConfirmedFamilies*' }, $true))
+        $indexed.Count | Should -Be 0
+        $calls = @($script:ksOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogConfirmedFamilies' }, $true))
+        $calls.Count | Should -Be 1 -Because 'the collector''s list is read once, for the TenantContext'
+    }
+    It 'gives the key exactly [string[]]@(Get-AuditLogConfirmedFamilies): a string array that is a copy of the collector''s list, not a literal and not a bare call' {
+        $script:ksEntries.Count | Should -Be 1
+        $value = $script:ksEntries[0].Item2
+        $value | Should -BeOfType ([System.Management.Automation.Language.PipelineAst])
+        $value.PipelineElements.Count | Should -Be 1
+        $expression = $value.PipelineElements[0].Expression
+        $expression | Should -BeOfType ([System.Management.Automation.Language.ConvertExpressionAst]) -Because 'a [string[]] cast'
+        $expression.StaticType | Should -Be ([string[]])
+        $expression.Child | Should -BeOfType ([System.Management.Automation.Language.ArrayExpressionAst]) -Because '@( ... ) around the call'
+        $inner = $expression.Child.SubExpression.Statements
+        $inner.Count | Should -Be 1
+        $call = $inner[0].PipelineElements[0]
+        $call | Should -BeOfType ([System.Management.Automation.Language.CommandAst])
+        $call.GetCommandName() | Should -BeExactly 'Get-AuditLogConfirmedFamilies'
+        $call.CommandElements.Count | Should -Be 1 -Because 'the call takes no argument'
+        (& $script:ksIsThreadedCopy $value) | Should -BeTrue
+    }
+    It 'rejects the obvious wrong spellings of the entry, so the pin can fail: <Name>' -ForEach @(
+        @{ Name = 'a hard-coded list'; Source = '$t = @{ AuditLogConfirmedFamilies = [string[]]@(''powerapps'') }'; Good = $false }
+        @{ Name = 'a bare call in parentheses'; Source = '$t = @{ AuditLogConfirmedFamilies = (Get-AuditLogConfirmedFamilies) }'; Good = $false }
+        @{ Name = 'a cast of the call without the array'; Source = '$t = @{ AuditLogConfirmedFamilies = [string[]](Get-AuditLogConfirmedFamilies) }'; Good = $false }
+        @{ Name = 'an object array'; Source = '$t = @{ AuditLogConfirmedFamilies = @(Get-AuditLogConfirmedFamilies) }'; Good = $false }
+        @{ Name = 'the call with an argument'; Source = '$t = @{ AuditLogConfirmedFamilies = [string[]]@(Get-AuditLogConfirmedFamilies -Force) }'; Good = $false }
+        @{ Name = 'a call of another function'; Source = '$t = @{ AuditLogConfirmedFamilies = [string[]]@(Get-AuditLogFamilies) }'; Good = $false }
+        @{ Name = 'the list with a name added'; Source = '$t = @{ AuditLogConfirmedFamilies = [string[]]@(Get-AuditLogConfirmedFamilies; ''flow'') }'; Good = $false }
+        @{ Name = 'a boolean'; Source = '$t = @{ AuditLogConfirmedFamilies = $true }'; Good = $false }
+        @{ Name = 'the shipped spelling'; Source = '$t = @{ AuditLogConfirmedFamilies = [string[]]@(Get-AuditLogConfirmedFamilies) }'; Good = $true }
+    ) {
+        $parseTokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$parseTokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'the fixture source must parse'
+        $table = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true)
+        $verdict = & $script:ksIsThreadedCopy $table.KeyValuePairs[0].Item2
+        $verdict | Should -Be $Good
+    }
+    It 'evaluates, with the real module, to an EMPTY [string[]] today -- and to a copy: nothing the consumer does to it reaches the collector''s list' {
+        $text = $script:ksEntries[0].Item2.Extent.Text
+        $text | Should -BeExactly '[string[]]@(Get-AuditLogConfirmedFamilies)'
+        $threaded = & $script:ksEvaluateList $text
+        $threaded.GetType().FullName | Should -Be 'System.String[]'
+        $threaded.Count | Should -Be 0 -Because 'no family has met its criteria: the first probe run found no record'
+        try {
+            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@('powerapps') }
+            $copy = & $script:ksEvaluateList $text
+            $copy.GetType().FullName | Should -Be 'System.String[]'
+            $copy | Should -Be @('powerapps')
+            $copy[0] = 'changed'
+            (& $script:ksEvaluateList $text) | Should -Be @('powerapps') -Because 'the threaded array is a copy'
+        }
+        finally {
+            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@() }
+        }
+    }
+    It 'end to end: with the list the orchestrator threads today no family is confirmed or measurable, and the same tenant with one family on the list is' {
+        $text = $script:ksEntries[0].Item2.Extent.Text
+        $family = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+        $tenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogFamilies = @{ powerapps = $family; flow = $family; copilot = $family } }
+        $tenant['AuditLogConfirmedFamilies'] = & $script:ksEvaluateList $text
+        $tenant['AuditLogConfirmedFamilies'].GetType().FullName | Should -Be 'System.String[]' -Because 'non-vacuity: the tenant carries the real, empty array and not $null'
+        foreach ($name in 'powerapps', 'flow', 'copilot') {
+            Test-AuditLogFamilyConfirmed -Family $name -Tenant $tenant | Should -BeFalse -Because "$name is not confirmed by the real, empty list"
+            Test-AuditLogAbsenceMeasurable -Family $name -Tenant $tenant | Should -BeFalse -Because "$name's zero stays blank until the family is confirmed"
+        }
+        $tenant['AuditLogConfirmedFamilies'] = [string[]]@('flow')
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant $tenant | Should -BeTrue
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant | Should -BeTrue -Because 'CONTROL: only the list differs'
+        Test-AuditLogAbsenceMeasurable -Family powerapps -Tenant $tenant | Should -BeFalse
     }
 }
 
