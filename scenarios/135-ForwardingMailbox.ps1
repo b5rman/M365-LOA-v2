@@ -319,7 +319,7 @@
             } elseif ($hasOtherWorkloadActivity) {
                 $branchSavings = [decimal]0
                 $branchConfidence = 'Review'
-                "This account also shows active non-email workloads ($($workloadParts -join ', ')) -- the license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Review whether the forwarding rule itself is still needed (a free Mail Contact could replace the forward function) and whether the activity profile suggests right-sizing instead."
+                "This account also shows active non-email workloads ($($workloadParts -join ', ')). The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Review whether the forwarding rule itself is still needed (a free Mail Contact could replace the forward function) and whether the activity profile suggests right-sizing instead."
             } else {
                 'Converting to a free Mail Contact is an option.'
             }

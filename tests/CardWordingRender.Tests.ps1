@@ -31,6 +31,12 @@ using module ..\modules\Classes.psm1
 # A card that does NOT claim, beside a sign-in route that BOOKS the licence on the same account (the guest review is the case), says the licence is "already
 # included in the whole-account removal another assessment books for this account" (the first fix round): rendered the same way, against the seat whose
 # prior claimed no Dynamics licence.
+# THE AUDIT-LOG ITEM (audit-log PR 2, Task 3): 130 and 135 read the human-use builder, which now names the audit log's counts as ONE item (last, after Office on the web, Cloud PC
+# hours and Power BI), and 130's evidence sentence is split in two (R4) so that the evidence list is a bullet of its own. They are rendered the same way: the context is stamped by
+# the real Set-AuditLogContextFields, the scenario runs alone, the row is Build-UserRow's. One, two and five legs on a complete and on a partial read beside Office on the web (130),
+# and one leg in 135's dormant and low-mail arms (the low-mail arm also with two and with five legs, and with the legs that existed before the audit log at their widest; its
+# evidence sentence is split like 130's), each against the SAME seat without the audit log: the same bullets bar the evidence bullet, no chip, nothing booked. The five-leg
+# 130 evidence bullet runs 37 words on a complete read and 41 on a partial one: a disclosed limit, not an assertion.
 # Needs node, like the other rendered-chain tests; without it the cases are skipped.
 
 Set-StrictMode -Version Latest
@@ -141,6 +147,18 @@ foreach ($state in @('zero', 'norow')) {
 }
 $cwBudgetRows.Add(@{ Card = 'LOW_EXCHANGE and LOW_TEAMS'; Name = 'measured zero against a positive count'; Case = 'obs-zero'; Twin = 'obs-positive'; Extra = 0; Limit = 7; Marker = 'recorded in the report period' })
 $cwBudgetRows.Add(@{ Card = 'EXO_RIGHTSIZE'; Name = 'measured zero against a positive count'; Case = 'exo-zero'; Twin = 'exo-positive'; Extra = 0; Limit = 7; Marker = 'no email sent or received in the report period' })
+# Audit-log PR 2 (Task 3): 130 and 135 name the builder's audit-log item. Each case is the card with the item against the SAME seat with Office on the web only (the
+# item that was already there before the audit log), so the audit-log item adds no bullet. 130's evidence sentence is a bullet of its own since R4, and the web-only
+# twin carries that bullet too. The five-leg cases are in the rows for their bullet COUNT only: their word count is a disclosed limit (see the Context below).
+foreach ($alCase in @('al-lsa-web-1c', 'al-lsa-web-1p', 'al-lsa-web-2c', 'al-lsa-web-2p', 'al-lsa-web-5c', 'al-lsa-web-5p')) {
+    $cwBudgetRows.Add(@{ Card = 'LEGACY_SERVICE'; Name = "Office on the web plus the audit-log item ($alCase)"; Case = $alCase; Twin = 'al-lsa-web'; Extra = 0; Limit = 7; Marker = 'activity beyond email' })
+}
+foreach ($alCase in @('al-fwd-dormant-1c', 'al-fwd-dormant-1p')) {
+    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "dormant arm, the audit-log item ($alCase)"; Case = $alCase; Twin = 'al-fwd-dormant-web'; Extra = 0; Limit = 7; Marker = 'app use beyond email' })
+}
+foreach ($alCase in @('al-fwd-low-1c', 'al-fwd-low-1p', 'al-fwd-low-2c', 'al-fwd-low-2p', 'al-fwd-low-5c', 'al-fwd-low-5p')) {
+    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "low-mail arm, the audit-log item ($alCase)"; Case = $alCase; Twin = 'al-fwd-low-web'; Extra = 0; Limit = 7; Marker = 'active non-email workloads' })
+}
 
 # The money bullet of every INACTIVE_HOLD arm that carries the disclosure.
 $cwMoneyRows = @(
@@ -538,6 +556,92 @@ BeforeAll {
         New-CwCase "bk-guest-booked$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3') + $bkDyn)) @{ ODStorageMB = 5000; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }) (New-CwTenant) -Stubs @($bookedStub)
     }
 
+    # -- audit-log PR 2, Task 3: 130 and 135 read the human-use builder, which now names the audit log's counts as ONE item (last, after Office on the web, Cloud PC hours
+    #    and Power BI). Every case is the REAL Evaluate output: the context is stamped by the real Set-AuditLogContextFields from a tenant that carries the audit-log keys,
+    #    the scenario file runs alone, and the row is the one Build-UserRow writes. al-lsa-web / al-fwd-*-web are the twins WITHOUT the audit log (Office on the web is
+    #    the item that was already there); -1c / -2c / -5c are one, two and five legs on a complete read, -1p / -2p / -5p the same on a partial one (63 of the 90 days).
+    function script:New-CwAuditTenant {
+        param($AuditProfile = @{}, [switch]$Partial, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'))
+        $t = New-CwTenant
+        $days = if ($Partial) { 63 } else { 90 }
+        $family = { @{ Loaded = $true; Complete = (-not $Partial); PipelineObserved = $true; DaysRead = $days; RecordCount = 1 } }
+        $t['AuditLogLoaded'] = $true
+        $t['AuditLogComplete'] = (-not $Partial)
+        $t['AuditLogWindowDays'] = 90
+        $t['AuditLogDaysRead'] = $days
+        $t['AuditLogProfile'] = $AuditProfile
+        $t['AuditLogFamilies'] = @{ powerapps = (& $family); flow = (& $family); copilot = (& $family) }
+        $t['AuditLogIngestionEnabled'] = $true
+        $t['AuditLogCoverageConfirmed'] = $false
+        $t['AuditLogConfirmedFamilies'] = [string[]]@($Confirmed)
+        return $t
+    }
+    # 130's seat: Microsoft 365 E3 read through POP3 only (the grid's exLegacy shape), optionally with Office on the web.
+    function script:New-CwLegacySeat {
+        param([string[]]$Web = @())
+        $c = New-CwCtx @('SPE_E3')
+        $c.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $c.EmailClientsStr = 'POP3'
+        $c.HasTeamsEntitlement = $false
+        $c.EmailSend = 50; $c.EmailReceive = 100; $c.EmailTotal = 150; $c.EmailIntensity = 'Low'; $c.HasAnyActivity = $true
+        $c.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }; $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        if ($Web.Count -gt 0) { $c.UsesWeb = $true; $c.M365App = $true; $c.WebApps = [string[]]$Web }
+        return $c
+    }
+    # 135's seat: forwards all mail to an external address; -Arm dormant (no sign-in for 200 days) or low (low mail), optionally with Office on the web.
+    function script:New-CwForwardSeat {
+        param([ValidateSet('dormant', 'low')] [string]$Arm, [string[]]$Web = @())
+        $c = New-CwCtx @('SPE_E3')
+        $c.ForwardingTarget = 'ext@partner.example'; $c.ForwardingIsExternal = $true; $c.DeliverAndForward = $false
+        $c.EmailIntensity = 'Low'; $c.EmailTotal = 150; $c.EmailReceive = 150
+        $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        if ($Arm -eq 'dormant') { $c.IsDormant = $true; $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 200 }
+        if ($Web.Count -gt 0) { $c.UsesWeb = $true; $c.M365App = $true; $c.WebApps = [string[]]$Web }
+        return $c
+    }
+    function script:New-CwAuditCase {
+        param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant)
+        Set-AuditLogContextFields -Ctx $Ctx -Upn $script:cwUpn -Tenant $Tenant
+        New-CwCase $Name $ScenarioFile $Ctx $Tenant
+    }
+    $alOne = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1 } }
+    $alTwo = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2 } }
+    $alFive = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12; CopilotDaysActive = 5 } }
+    # 130 with Office on the web: the twin without the audit log, then one, two and five legs, complete and partial.
+    New-CwAuditCase 'al-lsa-web' '130-LegacyServiceAccount.ps1' (New-CwLegacySeat -Web @('Word')) (New-CwTenant)
+    foreach ($leg in @(@{ K = '1'; Entry = $alOne }, @{ K = '2'; Entry = $alTwo }, @{ K = '5'; Entry = $alFive })) {
+        foreach ($win in @(@{ K = 'c'; Partial = $false }, @{ K = 'p'; Partial = $true })) {
+            New-CwAuditCase "al-lsa-web-$($leg.K)$($win.K)" '130-LegacyServiceAccount.ps1' (New-CwLegacySeat -Web @('Word')) (New-CwAuditTenant -AuditProfile $leg.Entry -Partial:([bool]$win.Partial))
+        }
+    }
+    # 130 on a seat that books on master (no web use): the booked card, and the same seat with an UNCONFIRMED launch (the value stamped, nothing read).
+    New-CwAuditCase 'al-lsa-plain' '130-LegacyServiceAccount.ps1' (New-CwLegacySeat) (New-CwTenant)
+    New-CwAuditCase 'al-lsa-unc' '130-LegacyServiceAccount.ps1' (New-CwLegacySeat) (New-CwAuditTenant -AuditProfile $alOne -Confirmed @())
+    # 135, the dormant arm and the low-mail arm: the booked card, the unconfirmed twin, the Office on the web twin, and one leg on a complete and a partial read.
+    foreach ($arm in @('dormant', 'low')) {
+        New-CwAuditCase "al-fwd-$arm" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm $arm) (New-CwTenant)
+        New-CwAuditCase "al-fwd-$arm-unc" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm $arm) (New-CwAuditTenant -AuditProfile $alOne -Confirmed @())
+        New-CwAuditCase "al-fwd-$arm-web" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm $arm -Web @('Word')) (New-CwTenant)
+        New-CwAuditCase "al-fwd-$arm-1c" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm $arm) (New-CwAuditTenant -AuditProfile $alOne)
+        New-CwAuditCase "al-fwd-$arm-1p" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm $arm) (New-CwAuditTenant -AuditProfile $alOne -Partial)
+    }
+    # 135's low-mail arm with two and with five audit-log legs, on a complete and on a partial read (its evidence sentence is split like 130's, so the list is a bullet of its own).
+    foreach ($leg in @(@{ K = '2'; Entry = $alTwo }, @{ K = '5'; Entry = $alFive })) {
+        foreach ($win in @(@{ K = 'c'; Partial = $false }, @{ K = 'p'; Partial = $true })) {
+            New-CwAuditCase "al-fwd-low-$($leg.K)$($win.K)" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm low) (New-CwAuditTenant -AuditProfile $leg.Entry -Partial:([bool]$win.Partial))
+        }
+    }
+    # The legs that were there BEFORE the audit log, at their widest the fixtures allow and with no audit-log leg at all: Teams, OneDrive and SharePoint counts of three and four
+    # digits, and the web item with every app the Microsoft 365 apps report can name (Outlook is left out of it). -wider adds Cloud PC connected hours and Power BI report views.
+    $lowWide = New-CwForwardSeat -Arm low -Web @('Outlook', 'Word', 'Excel', 'PowerPoint', 'OneNote')
+    $lowWide.TeamsTotal = 1234; $lowWide.ODTotal = 567; $lowWide.SPTotal = 89
+    New-CwAuditCase 'al-fwd-low-wide' '135-ForwardingMailbox.ps1' $lowWide (New-CwTenant)
+    $lowWider = New-CwForwardSeat -Arm low -Web @('Outlook', 'Word', 'Excel', 'PowerPoint', 'OneNote')
+    $lowWider.TeamsTotal = 1234; $lowWider.ODTotal = 567; $lowWider.SPTotal = 89
+    $lowWider.CpcUsageHours = 12.5; $lowWider.PbiRole = 'Viewer'; $lowWider.PbiEventCount = 345
+    $lowWiderTenant = New-CwTenant
+    $lowWiderTenant['PbiActivityWindowDays'] = 27
+    New-CwAuditCase 'al-fwd-low-wider' '135-ForwardingMailbox.ps1' $lowWider $lowWiderTenant
+
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
     # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
@@ -545,12 +649,19 @@ BeforeAll {
     $inlineText = Get-UnpricedLicenseClause -Skus @($script:cwDyn) -NothingPriced $false -Inline
     $standaloneText = Get-UnpricedLicenseClause -Skus @($script:cwDyn) -NothingPriced $false
     if (-not $holdText.Contains("$inlineText.")) { throw 'hb-bp-plain-mixed does not carry the parenthetical, so the standalone synthetic card would prove nothing' }
+    # syn-lsa-unsplit is the real 130 card of two audit-log legs on a partial read with its evidence sentence put back into ONE sentence with the working-user sentence (the
+    # wording before R4); syn-long-bullet is a plain 45-word first bullet. Both prove the 40-word check of the audit-log rows below can FAIL.
+    $unsplitText = ([string]$script:cwRows['al-lsa-web-2p'].Assessment).Replace('). A working user, not just a background integration, may be behind the legacy-protocol pattern.', ') -- a working user, not just a background integration, may be behind the legacy-protocol pattern.')
+    if ($unsplitText -ceq [string]$script:cwRows['al-lsa-web-2p'].Assessment) { throw 'al-lsa-web-2p does not carry the split evidence sentence, so the unsplit synthetic card would prove nothing' }
+    $longBulletText = 'A long sentence ' + ('word ' * 40) + 'ends here. A short one follows.'
     $synthetic = [ordered]@{
         'syn-pronoun'          = 'No list price is on file for Contoso Suite. It is not counted in this figure.'
         'syn-trailing'         = "The licence is held. Potential annual savings: $($script:cwEur)10.00. No list price is on file for Contoso Suite, so it is not counted in this figure."
         'syn-leading'          = "The licence is held. No list price is on file for Contoso Suite, so it is not counted in this figure. Potential annual savings: $($script:cwEur)10.00."
         'syn-eight'            = 'The first sentence stands here. The second sentence stands here. The third sentence stands here. The fourth sentence stands here. The fifth sentence stands here. The sixth sentence stands here. The seventh sentence stands here. The eighth sentence stands here.'
         'syn-hold-standalone'  = $holdText.Replace("$inlineText.", ".$standaloneText")
+        'syn-lsa-unsplit'      = $unsplitText
+        'syn-long-bullet'      = $longBulletText
     }
 
     $script:cwCards = @{}
@@ -919,6 +1030,160 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $text | Should -Not -BeLike '*could not be measured*'
             $text | Should -Not -BeLike '*No SharePoint files were viewed*'
             @(Get-CwBullets $script:cwCards['visio-norow'] | Where-Object { $_ -like '*which a SharePoint-only count does not cover.' }).Count | Should -Be 1
+        }
+    }
+
+    Context '130 and 135 with the audit log (audit-log PR 2, Task 3) -- the builder''s audit-log item through the real chain' {
+        It 'the 40-word check of these rows can FAIL: a 45-word bullet is refused, and so is 130''s evidence sentence before R4 (one sentence with the working-user sentence, 45 words)' -Skip:(-not $script:cwHasNode) {
+            { Assert-CwWholeBullets 'syn-long-bullet' } | Should -Throw
+            # the same long first bullet, once the harness is told it is irregular in everything BUT its length, still fails on the length alone
+            $longBullet = @(Get-CwBullets $script:cwCards['syn-long-bullet'])[0]
+            @($longBullet -split '\s+' | Where-Object { $_ }).Count | Should -BeGreaterThan 40
+            { Assert-CwWholeBullets 'syn-long-bullet' -KnownIrregular @($longBullet) } | Should -Throw
+            $contradicts = 'That activity contradicts the Exchange-only premise, so no savings are booked here, review what the account actually needs before considering an Exchange-only plan.'
+            $unsplit = @(Get-CwBullets $script:cwCards['syn-lsa-unsplit'] | Where-Object { $_ -like 'This account also shows activity beyond email*' })
+            $unsplit.Count | Should -Be 1 -Because 'before R4 the evidence list and the working-user sentence were ONE bullet'
+            @($unsplit[0] -split '\s+' | Where-Object { $_ }).Count | Should -BeGreaterThan 40
+            { Assert-CwWholeBullets 'syn-lsa-unsplit' -KnownPronounLed @($contradicts) -KnownIrregular @($unsplit[0]) } | Should -Throw -Because 'the only thing left to fail is the length'
+            # CONTROL: the real card, split in two, passes the same check
+            $evidence2p = 'This account also shows activity beyond email (Office on the web (Word), 3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days).'
+            { Assert-CwWholeBullets 'al-lsa-web-2p' -KnownPronounLed @($evidence2p, $contradicts) } | Should -Not -Throw
+        }
+
+        It '<Case>: 130''s evidence is a bullet of its own with the audit item last, and the card is whole bullets, no chip, nothing booked, the same bullets as the twin without the audit log' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-lsa-web-1c'; Evidence = 'Office on the web (Word), 3 Power Apps launches observed in the last 90 days' }
+            @{ Case = 'al-lsa-web-1p'; Evidence = 'Office on the web (Word), 3 Power Apps launches observed in the collected portions of the last 90 days' }
+            @{ Case = 'al-lsa-web-2c'; Evidence = 'Office on the web (Word), 3 Power Apps launches and 2 flow authoring events observed in the last 90 days' }
+            @{ Case = 'al-lsa-web-2p'; Evidence = 'Office on the web (Word), 3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days' }
+        ) {
+            $evidenceBullet = "This account also shows activity beyond email ($Evidence)."
+            $workingUser = 'A working user, not just a background integration, may be behind the legacy-protocol pattern.'
+            $contradicts = 'That activity contradicts the Exchange-only premise, so no savings are booked here, review what the account actually needs before considering an Exchange-only plan.'
+            Assert-CwWholeBullets $Case -KnownPronounLed @($evidenceBullet, $contradicts)
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the evidence list, audit item last, is one whole bullet"
+            @($bullets | Where-Object { $_ -ceq $workingUser }).Count | Should -Be 1 -Because "$Case : the working-user sentence is a bullet of its own (R4)"
+            @($bullets | Where-Object { $_ -ceq $contradicts }).Count | Should -Be 1
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the comparison figure is prose and never a chip"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+            $twin = @(Get-CwBullets $script:cwCards['al-lsa-web'])
+            $bullets.Count | Should -Be $twin.Count -Because "$Case : the audit-log item adds no bullet"
+            $others = @($bullets | Where-Object { $_ -notlike 'This account also shows activity beyond email*' })
+            $twinOthers = @($twin | Where-Object { $_ -notlike 'This account also shows activity beyond email*' })
+            $others | Should -Be $twinOthers -Because "$Case : every other bullet is the twin's, word for word"
+        }
+
+        It '<Case>: the FIVE-leg 130 evidence is one whole bullet of its own (capital start, terminal stop, the audit item last); its word count is a disclosed limit and not an assertion' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-lsa-web-5c'; Evidence = 'Office on the web (Word), 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+            @{ Case = 'al-lsa-web-5p'; Evidence = 'Office on the web (Word), 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
+        ) {
+            # Measured on the real chain: this bullet is 37 words on a complete read and 41 on a partial one, so the partial read is over the 40-word bar. That is the
+            # plan's disclosed known limit for five legs at once (one item keeps it far shorter than five items); nothing here asserts the length.
+            $evidenceBullet = "This account also shows activity beyond email ($Evidence)."
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the five legs are one item inside one whole bullet"
+            foreach ($b in $bullets) {
+                if ($b -ceq $evidenceBullet -or $b -like 'That activity contradicts*') { continue }
+                $b | Should -MatchExactly '^[A-Z0-9]'
+                $b | Should -Match '[.!?]$'
+            }
+            $evidenceBullet | Should -MatchExactly '^[A-Z0-9]'
+            $evidenceBullet | Should -Match '[.!?]$'
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+        }
+
+        It '130 on a seat that books on master: the unconfirmed launch (stamped, nothing read) renders the booked card exactly, and the figure is the same' -Skip:(-not $script:cwHasNode) {
+            [decimal]$script:cwRows['al-lsa-plain'].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because 'non-vacuity: the seat books its Exchange-only replacement'
+            [decimal]$script:cwRows['al-lsa-unc'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['al-lsa-plain'].'Estimated Annual Savings (EUR)')
+            $script:cwTexts['al-lsa-unc'] | Should -BeExactly $script:cwTexts['al-lsa-plain']
+            $script:cwCards['al-lsa-unc'] | Should -BeExactly $script:cwCards['al-lsa-plain']
+            $script:cwTexts['al-lsa-plain'] | Should -Not -BeLike '*activity beyond email*'
+        }
+
+        It '<Case>: 135''s <Arm> names the audit item in its evidence clause as a whole bullet, books nothing, chips nothing -- and the unconfirmed twin renders as the booked card' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-fwd-dormant-1c'; Arm = 'dormant arm'; Twin = 'al-fwd-dormant'; Unconfirmed = 'al-fwd-dormant-unc'
+               Bullet = 'This account also shows app use beyond email (3 Power Apps launches observed in the last 90 days), which an interactive sign-in record does not capture.' }
+            @{ Case = 'al-fwd-dormant-1p'; Arm = 'dormant arm'; Twin = 'al-fwd-dormant'; Unconfirmed = 'al-fwd-dormant-unc'
+               Bullet = 'This account also shows app use beyond email (3 Power Apps launches observed in the collected portions of the last 90 days), which an interactive sign-in record does not capture.' }
+            @{ Case = 'al-fwd-low-1c'; Arm = 'low-mail arm'; Twin = 'al-fwd-low'; Unconfirmed = 'al-fwd-low-unc'
+               Bullet = 'This account also shows active non-email workloads (3 Power Apps launches observed in the last 90 days).' }
+            @{ Case = 'al-fwd-low-1p'; Arm = 'low-mail arm'; Twin = 'al-fwd-low'; Unconfirmed = 'al-fwd-low-unc'
+               Bullet = 'This account also shows active non-email workloads (3 Power Apps launches observed in the collected portions of the last 90 days).' }
+        ) {
+            Assert-CwWholeBullets $Case -KnownPronounLed @($Bullet)
+            @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Bullet }).Count | Should -Be 1 -Because "$Case : the evidence clause is one whole bullet"
+            @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq 'The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }).Count | Should -Be 1 -Because "$Case : the booking consequence is a bullet of its own on both arms"
+            $script:cwTexts[$Case] | Should -Not -BeLike '* -- the license is serving*' -Because "$Case : the evidence sentence ends at its closing parenthesis (the R4 split, as in 130)"
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+            # CONTROL: the booked card, and the unconfirmed twin renders it exactly
+            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the seat books on master"
+            [decimal]$script:cwRows[$Unconfirmed].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)')
+            $script:cwTexts[$Unconfirmed] | Should -BeExactly $script:cwTexts[$Twin]
+            $script:cwCards[$Unconfirmed] | Should -BeExactly $script:cwCards[$Twin]
+        }
+
+        It '<Case>: 135''s low-mail arm names <Legs> audit-log leg(s) in an evidence sentence of its own, and EVERY bullet of the card is at most 40 words' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-fwd-low-1c'; Legs = 'one'; Evidence = '3 Power Apps launches observed in the last 90 days' }
+            @{ Case = 'al-fwd-low-1p'; Legs = 'one'; Evidence = '3 Power Apps launches observed in the collected portions of the last 90 days' }
+            @{ Case = 'al-fwd-low-2c'; Legs = 'two'; Evidence = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days' }
+            @{ Case = 'al-fwd-low-2p'; Legs = 'two'; Evidence = '3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days' }
+        ) {
+            # Before the split (the R4 of 135's low-mail sentence) the two-leg partial card ran one 44-word bullet: the evidence list and the booking consequence were ONE sentence.
+            $evidenceBullet = "This account also shows active non-email workloads ($Evidence)."
+            $consequence = 'The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.'
+            Assert-CwWholeBullets $Case -KnownPronounLed @($evidenceBullet)
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            foreach ($b in $bullets) { @($b -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : every bullet is at most 40 words: $b" }
+            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the evidence list, audit item last, is one whole bullet"
+            @($bullets | Where-Object { $_ -ceq $consequence }).Count | Should -Be 1 -Because "$Case : the booking consequence is a bullet of its own"
+            $script:cwTexts[$Case] | Should -Not -BeLike '* -- the license is serving*' -Because "$Case : the old merged form is gone"
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+            # the same bullets as the twin with Office on the web, bar the evidence bullet
+            $twin = @(Get-CwBullets $script:cwCards['al-fwd-low-web'])
+            $bullets.Count | Should -Be $twin.Count -Because "$Case : the audit-log item adds no bullet"
+            $others = @($bullets | Where-Object { $_ -notlike 'This account also shows active non-email workloads*' })
+            $twinOthers = @($twin | Where-Object { $_ -notlike 'This account also shows active non-email workloads*' })
+            $others | Should -Be $twinOthers -Because "$Case : every other bullet is the twin's, word for word"
+        }
+
+        It '<Case>: 135''s low-mail arm with FIVE audit-log legs renders one whole evidence bullet of its own; its longest bullet is reported, not asserted' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-fwd-low-5c'; Evidence = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+            @{ Case = 'al-fwd-low-5p'; Evidence = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
+        ) {
+            # Measured on the real chain: the evidence bullet is 32 words on a complete read and 36 on a partial one, under the 40-word bar since the split (the merged
+            # evidence-plus-consequence bullet ran 50 and 54). Nothing here asserts the length.
+            $evidenceBullet = "This account also shows active non-email workloads ($Evidence)."
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the five legs are one item inside one whole bullet"
+            foreach ($b in $bullets) {
+                $b | Should -MatchExactly '^[A-Z0-9]'
+                $b | Should -Match '[.!?]$'
+            }
+            @($bullets | Where-Object { $_ -ceq 'The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }).Count | Should -Be 1
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+        }
+
+        It '<Case>: 135''s low-mail arm with the legs that existed BEFORE the audit log at their widest, and no audit-log leg, renders whole bullets and books nothing; its longest bullet is reported, not asserted' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-fwd-low-wide'; Evidence = '1234 Teams actions, 567 OneDrive actions, 89 SharePoint actions, Office on the web (Word, Excel, PowerPoint, OneNote)' }
+            @{ Case = 'al-fwd-low-wider'; Evidence = '1234 Teams actions, 567 OneDrive actions, 89 SharePoint actions, Office on the web (Word, Excel, PowerPoint, OneNote), 12.5 connected hours on a Cloud PC, 345 Power BI report views in the last 27 days' }
+        ) {
+            # Measured on the real chain: the evidence bullet is 24 words for Teams + OneDrive + SharePoint + the web (the longest bullet of that card is the 26-word Review
+            # bullet), and 41 words once Cloud PC hours and Power BI views join them -- one over the bar, reachable without the audit log, and 59 words before the split.
+            $evidenceBullet = "This account also shows active non-email workloads ($Evidence)."
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the legs are one whole bullet"
+            foreach ($b in $bullets) {
+                $b | Should -MatchExactly '^[A-Z0-9]'
+                $b | Should -Match '[.!?]$'
+            }
+            @($bullets | Where-Object { $_ -ceq 'The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }).Count | Should -Be 1
+            $script:cwTexts[$Case] | Should -Not -BeLike '*audit log*' -Because "$Case : no audit-log leg"
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
         }
     }
 

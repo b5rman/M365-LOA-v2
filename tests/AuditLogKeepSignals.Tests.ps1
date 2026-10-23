@@ -9,7 +9,10 @@ Set-StrictMode -Version Latest
 #     when the TENANT's collection is loaded (N1), the count is positive and its family is confirmed (strict D1, owner decision 2026-10-22). A positive of an
 #     unconfirmed family stays on the context and in the CSV and changes nothing; it is never read as a zero either.
 #   * The state helper's four states, in order: Positive, Unread, MeasuredZero, ObservedZero (R1: an unreadable raw count is an unknown, never an absence).
-# Later tasks add their own Describes below (the builder's legs, 050 and 170, 080 and 081, 265, 125).
+# Task 3 adds the builder's audit-log item (Get-HumanAppUseEvidence appends Get-AuditLogUseItem's phrase LAST, as ONE item after the web, Cloud PC and Power BI items), the
+# chains through the REAL 130 and 135 Evaluate blocks (Invoke-Scenarios, with the scenario error total asserted) and the Task 2 review's polish pins: the private family-flag
+# reader (a text or a number is no flag), the -Subject case, and the confirmation list's tenant type (only a [hashtable] speaks).
+# Later tasks add their own Describes below (050 and 170, 080 and 081, 265, 125).
 #
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
 # asserted with -BeOfType [int], a blank with a [string] of length 0 and a decision with -BeOfType [bool].
@@ -280,7 +283,7 @@ Describe 'N1 -- a count on a context is not proof of a loaded collection' {
         $answers.Item | Should -BeExactly $script:ksLaunches
         $answers.Clause.State | Should -BeExactly 'Positive'
     }
-    It 'the builder still returns its web, Cloud PC and Power BI items on that context, whatever the audit state (it reads nothing of the audit log at this task)' {
+    It 'the builder returns its web, Cloud PC and Power BI items on that context whatever the audit state, and names the prepopulated count only under a loaded collection' {
         $context = New-KsBareContext @{ PpAppLaunches = 3 }
         $context.UsesWeb = $true
         $context.WebApps = [string[]]@('Word')
@@ -293,6 +296,13 @@ Describe 'N1 -- a count on a context is not proof of a loaded collection' {
             $items | Should -Contain 'Office on the web (Word)' -Because "loaded = $loaded"
             $items | Should -Contain '5 connected hours on a Cloud PC' -Because "loaded = $loaded"
             @($items | Where-Object { $_ -like '*Power BI report views*' }).Count | Should -Be 1 -Because "loaded = $loaded"
+            if ($loaded) {
+                $items.Count | Should -Be 4 -Because 'a loaded collection adds the audit item, last'
+                $items[3] | Should -BeExactly $script:ksLaunches
+            }
+            else {
+                $items.Count | Should -Be 3 -Because 'an unloaded collection adds nothing'
+            }
         }
         # With the collection NOT loaded the audit log adds nothing to those three: exactly three items, none about Power Apps.
         $unloaded = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Coverage $true -Loaded $false
@@ -772,6 +782,512 @@ Describe 'R1 -- an unreadable count or profile is never an absence (the real sta
         (0 -eq $context.PpAppLaunches) | Should -BeTrue -Because 'the premise of the pin: a coerced compare reads the blank as zero'
         (Get-PowerPlatformUseClause -Ctx $context -Tenant $tenant -Families @('powerapps')).State | Should -BeExactly 'ObservedZero'
         (Get-PowerPlatformUseClause -Ctx $context -Tenant $tenant -Families @('powerapps', 'flow', 'copilot')).State | Should -BeExactly 'ObservedZero'
+    }
+}
+
+Describe 'Get-HumanAppUseEvidence -- the audit-log item, ONE item after the web, Cloud PC and Power BI items (strict D1)' {
+    BeforeAll {
+        # A context carrying the builder's other three uses (Office on the web, Cloud PC hours, Power BI views); stamped through the REAL stamper when a tenant is given.
+        function script:New-KsUseContext {
+            param($Tenant = $null)
+            $context = [UserContext]::new()
+            $context.UPN = $script:ksUpn
+            $context.UsesWeb = $true
+            $context.WebApps = [string[]]@('Word')
+            $context.CpcUsageHours = 5
+            $context.PbiRole = 'Viewer'
+            $context.PbiEventCount = 2
+            if ($null -ne $Tenant) { Set-AuditLogContextFields -Ctx $context -Upn $script:ksUpn -Tenant $Tenant }
+            return $context
+        }
+        $script:ksOtherItems = @('Office on the web (Word)', '5 connected hours on a Cloud PC', '2 Power BI report views in the last 30 days')
+    }
+
+    # The five legs: the profile key the stamper reads, the context property it writes, the family that confirms it and the count phrase at three.
+    $ksLegs = @(
+        @{ Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Many = '3 Power Apps launches' }
+        @{ Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Many = '3 flow authoring events' }
+        @{ Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Many = '3 agent interactions' }
+        @{ Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Many = '3 agent authoring events' }
+        @{ Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Many = '3 Copilot interactions' }
+    )
+
+    It 'adds <Entry> alone as ONE item once <Family> is confirmed, through the real stamper: "<Many> observed in the last 90 days"' -ForEach $ksLegs {
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ $Entry = 3 } } -Confirmed @($Family)
+        $context = New-KsContext $tenant
+        Assert-KsInt $context.$Prop 3 $Prop
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be 1 -Because 'nothing but the audit log was measured, and it is one item'
+        $items[0] | Should -BeOfType ([string])
+        $items[0] | Should -BeExactly "$Many observed in the last 90 days"
+    }
+
+    It 'an agent authoring event alone is a person at work: one item, "1 agent authoring event observed in the last 90 days"' {
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AgentAuthoringEvents = 1 } } -Confirmed @('copilot')
+        $context = New-KsContext $tenant
+        Assert-KsInt $context.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be 1
+        $items[0] | Should -BeExactly '1 agent authoring event observed in the last 90 days'
+        # 050's decision point reads the same eligible positive: the account is a person at work there too
+        (Test-AuditLogHumanUse -Ctx $context -Tenant $tenant) | Should -BeTrue
+        # CONTROL: the same context under today's real, empty confirmation list gives no item
+        $today = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AgentAuthoringEvents = 1 } } -Confirmed @()
+        @(Get-HumanAppUseEvidence -Ctx $context -Tenant $today).Count | Should -Be 0
+    }
+
+    It 'gives nothing for <Entry> while <Family> is not confirmed: the value is stamped on the context and never read' -ForEach $ksLegs {
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        foreach ($confirmed in @($others, @(), $null)) {
+            $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ $Entry = 3 } } -Confirmed $confirmed
+            $context = New-KsContext $tenant
+            Assert-KsInt $context.$Prop 3 "$Prop (preserved on the context)"
+            @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant).Count | Should -Be 0 -Because "$Family is not on the confirmation list"
+        }
+        # CONTROL: confirm the family and the same profile gives the item
+        $good = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ $Entry = 3 } } -Confirmed @($Family)
+        @(Get-HumanAppUseEvidence -Ctx (New-KsContext $good) -Tenant $good).Count | Should -Be 1
+    }
+
+    It 'shares ONE item between confirmed legs, in the fixed order: <Name>' -ForEach @(
+        @{ Name = 'launches and flow authoring'; Counts = @{ AppLaunches = 3; FlowAuthoringEvents = 2 }; Item = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days' }
+        @{ Name = 'flow authoring, agent interactions and agent authoring (entered in another order)'; Counts = @{ AgentAuthoringEvents = 1; AgentInteractions = 4; FlowAuthoringEvents = 2 }; Item = '2 flow authoring events, 4 agent interactions and 1 agent authoring event observed in the last 90 days' }
+        @{ Name = 'all five legs'; Counts = @{ CopilotInteractions = 5; AgentAuthoringEvents = 1; AgentInteractions = 4; FlowAuthoringEvents = 2; AppLaunches = 3 }; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 5 Copilot interactions observed in the last 90 days' }
+    ) {
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = $Counts } -Confirmed @('powerapps', 'flow', 'copilot')
+        $context = New-KsContext $tenant
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be 1 -Because 'the legs share one item, so 130 and 135 list the audit log once'
+        $items[0] | Should -BeExactly $Item
+    }
+
+    It 'names a confirmed leg beside an unconfirmed one by the confirmed leg only: <Name>' -ForEach @(
+        @{ Name = 'launches confirmed, flow and agents not'; Confirmed = @('powerapps'); Item = '3 Power Apps launches observed in the last 90 days' }
+        @{ Name = 'flow confirmed, launches and agents not'; Confirmed = @('flow'); Item = '2 flow authoring events observed in the last 90 days' }
+        @{ Name = 'copilot confirmed, launches and flow not'; Confirmed = @('copilot'); Item = '4 agent interactions observed in the last 90 days' }
+    ) {
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4 } } -Confirmed $Confirmed
+        $context = New-KsContext $tenant
+        Assert-KsInt $context.PpAppLaunches 3 'PpAppLaunches (all three are stamped)'
+        Assert-KsInt $context.PpFlowAuthoringEvents 2 'PpFlowAuthoringEvents'
+        Assert-KsInt $context.PpAgentInteractions 4 'PpAgentInteractions'
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be 1
+        $items[0] | Should -BeExactly $Item
+    }
+
+    It 'gives nothing for a 0, a blank or an unreadable count, however confirmed and measurable the families are: <Name>' -ForEach @(
+        @{ Name = 'a measured 0'; Raw = 0 }
+        @{ Name = 'a blank'; Raw = '' }
+        @{ Name = 'text'; Raw = 'abc' }
+        @{ Name = 'minus one'; Raw = -1 }
+        @{ Name = 'a fraction'; Raw = 3.5 }
+        @{ Name = 'a list of two'; Raw = @(1, 2) }
+    ) {
+        $entry = @{ AppLaunches = $Raw; FlowAuthoringEvents = $Raw; AgentInteractions = $Raw; AgentAuthoringEvents = $Raw; CopilotInteractions = $Raw }
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = $entry } -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true
+        $context = New-KsContext $tenant
+        @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant).Count | Should -Be 0
+        (Get-AuditLogUseItem -Ctx $context -Tenant $tenant).Length | Should -Be 0
+    }
+
+    It 'gives nothing while the collection is not loaded, though the count is on the context and the family is confirmed (N1), and the other items stay: <Name>' -ForEach @(
+        @{ Name = 'AuditLogLoaded false'; Case = 'false' }
+        @{ Name = 'no AuditLogLoaded key'; Case = 'absent' }
+        @{ Name = 'AuditLogLoaded the text True'; Case = 'text' }
+    ) {
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Coverage $true
+        $tenant['PbiActivityWindowDays'] = 30
+        switch ($Case) {
+            'false' { $tenant['AuditLogLoaded'] = $false }
+            'absent' { $tenant.Remove('AuditLogLoaded') }
+            'text' { $tenant['AuditLogLoaded'] = 'True' }
+        }
+        $context = New-KsUseContext
+        $context.PpAppLaunches = 3
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be 3
+        @($items | Where-Object { $_ -like '*Power Apps*' }).Count | Should -Be 0
+        $items | Should -Be $script:ksOtherItems
+        # CONTROL: the same context under a loaded collection names the count, last
+        $tenant['AuditLogLoaded'] = $true
+        $loadedItems = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $loadedItems.Count | Should -Be 4
+        $loadedItems[3] | Should -BeExactly $script:ksLaunches
+    }
+
+    It 'words the window as the family behind the counted leg was read: <Name>' -ForEach @(
+        @{ Name = 'read completely'; Complete = $true; DaysRead = 90; Item = '3 Power Apps launches observed in the last 90 days' }
+        @{ Name = 'read incompletely (63 of 90 days)'; Complete = $false; DaysRead = 63; Item = '3 Power Apps launches observed in the collected portions of the last 90 days' }
+        @{ Name = 'read incompletely, no whole day'; Complete = $false; DaysRead = 0; Item = '3 Power Apps launches observed in the collected audit log window' }
+    ) {
+        $families = @{ powerapps = (New-KsFamily -Complete $Complete -DaysRead $DaysRead); flow = (New-KsFamily); copilot = (New-KsFamily) }
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Coverage $false -Families $families
+        $context = New-KsContext $tenant
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be 1
+        $items[0] | Should -BeExactly $Item
+    }
+
+    It 'asks only the families whose legs it names: a flow family cut short does not make a launches-only item partial, and does when the flow leg is named' {
+        $families = @{ powerapps = (New-KsFamily); flow = (New-KsFamily -Complete $false -DaysRead 63); copilot = (New-KsFamily) }
+        $launchesOnly = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps', 'flow') -Families $families
+        @(Get-HumanAppUseEvidence -Ctx (New-KsContext $launchesOnly) -Tenant $launchesOnly)[0] | Should -BeExactly '3 Power Apps launches observed in the last 90 days'
+        $both = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2 } } -Confirmed @('powerapps', 'flow') -Families $families
+        @(Get-HumanAppUseEvidence -Ctx (New-KsContext $both) -Tenant $both)[0] | Should -BeExactly '3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days'
+    }
+
+    It 'words a family whose Complete flag is not a real [bool] as NOT complete: <Name>' -ForEach @(
+        @{ Name = 'the text True'; Raw = 'True' }
+        @{ Name = 'the text False'; Raw = 'False' }
+        @{ Name = 'the number 1'; Raw = 1 }
+    ) {
+        $families = @{ powerapps = @{ Loaded = $true; Complete = $Raw; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 }; flow = (New-KsFamily); copilot = (New-KsFamily) }
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Families $families
+        $context = New-KsContext $tenant
+        Assert-KsInt $context.PpAppLaunches 3 'PpAppLaunches'
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be 1
+        $items[0] | Should -BeExactly '3 Power Apps launches observed in the collected portions of the last 90 days' -Because 'only a real $true is a complete read'
+        # CONTROL: the real $true is the plain phrase
+        $good = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')
+        @(Get-HumanAppUseEvidence -Ctx (New-KsContext $good) -Tenant $good)[0] | Should -BeExactly $script:ksLaunches
+    }
+
+    It 'leaves the web, Cloud PC and Power BI items exactly as they are in every audit state, and adds the audit item LAST: <Name>' -ForEach @(
+        @{ Name = 'no audit keys on the tenant'; State = 'none' }
+        @{ Name = 'a collection that is not loaded, with a count put on the context by hand'; State = 'unloaded' }
+        @{ Name = 'an unconfirmed launch (stamped, never read)'; State = 'unconfirmed' }
+        @{ Name = 'a confirmed launch'; State = 'confirmed' }
+        @{ Name = 'a measured zero (everything confirmed, coverage stated)'; State = 'zero' }
+        @{ Name = 'an unreadable count'; State = 'unreadable' }
+    ) {
+        $expectAudit = ($State -eq 'confirmed')
+        switch ($State) {
+            'none' { $tenant = @{}; $context = New-KsUseContext }
+            'unloaded' {
+                $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Coverage $true -Loaded $false
+                $context = New-KsUseContext
+                $context.PpAppLaunches = 3
+            }
+            'unconfirmed' {
+                $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @()
+                $context = New-KsUseContext -Tenant $tenant
+                Assert-KsInt $context.PpAppLaunches 3 'PpAppLaunches (stamped)'
+            }
+            'confirmed' {
+                $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')
+                $context = New-KsUseContext -Tenant $tenant
+            }
+            'zero' {
+                $tenant = New-KsTenant -AuditProfile @{} -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true
+                $context = New-KsUseContext -Tenant $tenant
+                Assert-KsInt $context.PpAppLaunches 0 'PpAppLaunches (a measured zero)'
+            }
+            'unreadable' {
+                $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 'abc' } } -Confirmed @('powerapps') -Coverage $true
+                $context = New-KsUseContext -Tenant $tenant
+                Assert-KsBlank $context.PpAppLaunches 'PpAppLaunches (unreadable)'
+            }
+        }
+        $tenant['PbiActivityWindowDays'] = 30
+        $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
+        $items.Count | Should -Be $(if ($expectAudit) { 4 } else { 3 })
+        $items[0] | Should -BeExactly $script:ksOtherItems[0]
+        $items[1] | Should -BeExactly $script:ksOtherItems[1]
+        $items[2] | Should -BeExactly $script:ksOtherItems[2]
+        if ($expectAudit) { $items[3] | Should -BeExactly $script:ksLaunches -Because 'the audit item comes after the Power BI item' }
+    }
+
+    It 'runs clean under Set-StrictMode -Version Latest on a context with no audit properties, and on a tenant with only some of the keys' {
+        $result = InModuleScope Helpers {
+            Set-StrictMode -Version Latest
+            $bare = [pscustomobject]@{ UsesWeb = $true; WebApps = [string[]]@('Word'); CpcUsageHours = $null; PbiRole = 'Unmeasured'; PbiEventCount = '' }
+            @{
+                NoTenant   = @(Get-HumanAppUseEvidence -Ctx $bare)
+                SparseKeys = @(Get-HumanAppUseEvidence -Ctx $bare -Tenant @{ AuditLogLoaded = $true })
+                NullCtx    = @(Get-HumanAppUseEvidence -Ctx $null -Tenant @{ AuditLogLoaded = $true })
+            }
+        }
+        @($result.NoTenant) | Should -Be @('Office on the web (Word)')
+        @($result.SparseKeys) | Should -Be @('Office on the web (Word)')
+        @($result.NullCtx).Count | Should -Be 0
+    }
+}
+
+Describe 'Polish from the Task 2 review -- the family flag reader, the subject case and the confirmation list''s tenant type' {
+    It 'reads Unread when the <Flag> flag of a requested family is <Name>, not a real [bool] -- and the control with a real $true is MeasuredZero' -ForEach @(
+        @{ Flag = 'Loaded'; Name = 'the text True'; Value = 'True' }
+        @{ Flag = 'Loaded'; Name = 'the text False'; Value = 'False' }
+        @{ Flag = 'Loaded'; Name = 'the number 1'; Value = 1 }
+        @{ Flag = 'PipelineObserved'; Name = 'the text True'; Value = 'True' }
+        @{ Flag = 'PipelineObserved'; Name = 'the text False'; Value = 'False' }
+        @{ Flag = 'PipelineObserved'; Name = 'the number 1'; Value = 1 }
+    ) {
+        $families = @{ powerapps = (New-KsFamily); flow = (New-KsFamily); copilot = (New-KsFamily) }
+        $families['powerapps'][$Flag] = $Value
+        $tenant = New-KsTenant -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true -Families $families
+        $context = New-KsContext $tenant
+        Assert-KsReadsNothing (Get-KsAnswers $context $tenant @('powerapps')) "a powerapps $Flag flag that is $Name"
+        # CONTROL: the same tenant with real booleans measures the zero
+        $good = New-KsTenant -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true
+        (Get-PowerPlatformUseClause -Ctx (New-KsContext $good) -Tenant $good -Families @('powerapps')).State | Should -BeExactly 'MeasuredZero'
+    }
+
+    It 'reads -Subject without regard to case and prints it in lower case: <Subject>' -ForEach @(
+        @{ Subject = 'guest'; Said = 'guest' }
+        @{ Subject = 'Guest'; Said = 'guest' }
+        @{ Subject = 'GUEST'; Said = 'guest' }
+        @{ Subject = 'account'; Said = 'account' }
+        @{ Subject = 'Account'; Said = 'account' }
+        @{ Subject = 'ACCOUNT'; Said = 'account' }
+    ) {
+        $measured = New-KsTenant -Confirmed @('powerapps', 'flow') -Coverage $true
+        $clause = Get-PowerPlatformUseClause -Ctx (New-KsContext $measured) -Tenant $measured -Families @('powerapps', 'flow') -Subject $Subject
+        $clause.State | Should -BeExactly 'MeasuredZero'
+        $clause.Absence | Should -BeExactly "the audit log shows no Power Apps launch or flow authoring by this $Said in the last 90 days"
+        # the observed form says it the same way
+        $observed = New-KsTenant -Confirmed @('powerapps', 'flow') -Coverage $false
+        $observedClause = Get-PowerPlatformUseClause -Ctx (New-KsContext $observed) -Tenant $observed -Families @('powerapps', 'flow') -Subject $Subject
+        $observedClause.State | Should -BeExactly 'ObservedZero'
+        $observedClause.Absence | Should -BeExactly "the audit log shows no Power Apps launch or flow authoring by this $Said in the last 90 days"
+    }
+
+    It 'Test-AuditLogFamilyConfirmed speaks only for a [hashtable] tenant that carries the list: <Name>' -ForEach @(
+        @{ Name = 'a plain hashtable (the control)'; Case = 'hashtable'; Expect = $true }
+        @{ Name = 'an [ordered] dictionary with the same list'; Case = 'ordered'; Expect = $false }
+        @{ Name = 'a Dictionary[string, object] with the same list'; Case = 'dictionary'; Expect = $false }
+        @{ Name = 'a [pscustomobject] with the same property'; Case = 'object'; Expect = $false }
+        @{ Name = 'a text'; Case = 'text'; Expect = $false }
+        @{ Name = '$null'; Case = 'null'; Expect = $false }
+    ) {
+        $list = [string[]]@('powerapps')
+        switch ($Case) {
+            'hashtable' { $tenant = @{ AuditLogConfirmedFamilies = $list } }
+            'ordered' { $tenant = [ordered]@{ AuditLogConfirmedFamilies = $list } }
+            'dictionary' {
+                $tenant = [System.Collections.Generic.Dictionary[string, object]]::new()
+                $tenant['AuditLogConfirmedFamilies'] = $list
+            }
+            'object' { $tenant = [pscustomobject]@{ AuditLogConfirmedFamilies = $list } }
+            'text' { $tenant = 'AuditLogConfirmedFamilies' }
+            'null' { $tenant = $null }
+        }
+        $answer = Test-AuditLogFamilyConfirmed -Family 'powerapps' -Tenant $tenant
+        $answer | Should -BeOfType ([bool])
+        $answer | Should -Be $Expect
+    }
+}
+
+Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and stand down on it (the real Evaluate blocks)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        $script:ksSku = Initialize-SkuData -ScriptRoot $script:ksRoot -WarningAction SilentlyContinue
+        $script:ksChainScenarios = @(Import-Scenarios -Path (Join-Path $script:ksRoot 'scenarios') | Where-Object { $_.Tag -in @('LEGACY_SERVICE', 'FORWARDING_MAILBOX') })
+        if ($script:ksChainScenarios.Count -ne 2) { throw "non-vacuity: expected scenarios 130 and 135, found $($script:ksChainScenarios.Count)" }
+
+        # A licensed seat the way UserContext builds one: 130's legacy-protocol seat (-Client pop3) or a modern-client seat that only 135 reads (-Client outlook),
+        # optionally forwarding all mail to an external address (-Forward low = the low-mail arm, dormant = the dormant arm), optionally with Office on the web.
+        function script:New-KsSeat {
+            param([ValidateSet('pop3', 'outlook')] [string]$Client = 'pop3', [ValidateSet('none', 'low', 'dormant')] [string]$Forward = 'none', [string[]]$Web = @())
+            $seat = [UserContext]::new()
+            $seat.UPN = $script:ksUpn
+            $seat.IsLicensed = $true
+            $seat.IsAccountEnabled = $true
+            [decimal]$monthly = 0
+            $seat.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($token in (@('SPE_E3') + @(@($script:ksSku.SuiteIncludes['SPE_E3']) | Where-Object { $_ }))) { [void]$seat.EffectiveSkuSet.Add($token) }
+            $monthly += [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+            $seat.SkuList = [string[]]@('SPE_E3')
+            $seat.MonthlyCost = [math]::Round($monthly, 2)
+            $seat.AnnualCost = [math]::Round($monthly * 12, 2)
+            $seat.LicenseFriendly = 'SPE_E3'
+            $seat.SignInDataLoaded = $true
+            $seat.LastSignIn = '2025-03-01'
+            $seat.DaysSinceSignIn = 10
+            $seat.CaPolicies = ''
+            $seat.RiskPolicies = ''
+            $seat.MdoPolicyCoverage = ''
+            $seat.ForwardingTarget = ''
+            $seat.MailboxType = 'UserMailbox'
+            $seat.MailboxLocation = 'Cloud'
+            $seat.MailboxSizeMB = 1500
+            $seat.HasExchangeEntitlement = $true
+            $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+            $seat.MissingDataSources = [string[]]@()
+            $seat.Mailbox = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+            $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+            $seat.HasTeamsEntitlement = $false
+            $seat.EmailSend = 50
+            $seat.EmailReceive = 100
+            $seat.EmailTotal = 150
+            $seat.HasAnyActivity = $true
+            $seat.EmailIntensity = 'Low'
+            if ($Client -eq 'pop3') {
+                $seat.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }
+                $seat.EmailClientsStr = 'POP3'
+            }
+            else {
+                $seat.EmailApp = [pscustomobject]@{ 'Outlook For Windows' = 'True' }
+                $seat.EmailClientsStr = 'Outlook Windows'
+            }
+            if ($Forward -ne 'none') {
+                $seat.ForwardingTarget = 'ext@partner.example'
+                $seat.ForwardingIsExternal = $true
+                $seat.DeliverAndForward = $false
+            }
+            if ($Forward -eq 'dormant') {
+                $seat.IsDormant = $true
+                $seat.LastSignIn = '2025-01-01'
+                $seat.DaysSinceSignIn = 200
+            }
+            if ($Web.Count -gt 0) {
+                $seat.UsesWeb = $true
+                $seat.M365App = $true
+                $seat.WebApps = [string[]]$Web
+            }
+            return $seat
+        }
+
+        # The tenant the two scenarios read plus the audit-log keys; -NoAudit leaves every audit key out (a tenant as it was before the audit-log collector).
+        function script:New-KsChainTenant {
+            param($AuditProfile = @{}, [string[]]$Confirmed = @(), [bool]$Partial = $false, [bool]$Loaded = $true, [switch]$NoAudit)
+            $families = @{ powerapps = (New-KsFamily); flow = (New-KsFamily); copilot = (New-KsFamily) }
+            if ($Partial) { $families = @{ powerapps = (New-KsFamily -Complete $false -DaysRead 63); flow = (New-KsFamily -Complete $false -DaysRead 63); copilot = (New-KsFamily -Complete $false -DaysRead 63) } }
+            $tenant = New-KsTenant -AuditProfile $AuditProfile -Confirmed $Confirmed -Families $families -Loaded $Loaded
+            $tenant['SkuData'] = $script:ksSku
+            $tenant['AvailableData'] = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            $tenant['ReportPeriod'] = 'D90'
+            $tenant['InactiveSignInDays'] = 30
+            $tenant['MdoCoverageChecked'] = $true
+            $tenant['BusinessFamilyProvisioned'] = 0
+            $tenant['UserDisabledPlansMap'] = @{ $script:ksUpn = @() }
+            $tenant['Lookups'] = @{ Activations = @{} }
+            $tenant['ExoConnected'] = $true
+            $tenant['ExoDataPopulated'] = $true
+            if ($NoAudit) { foreach ($key in @($tenant.Keys | Where-Object { $_ -like 'AuditLog*' })) { $tenant.Remove($key) } }
+            return $tenant
+        }
+
+        # One real run of 130 and 135 over a seat stamped through the REAL stamper; returns the one card of the tag, the seat and the tenant. The assertion on the
+        # scenario error total is here so that EVERY chain checks it: an unresolved command inside an Evaluate block is swallowed as a skipped scenario.
+        function script:Get-KsRun {
+            param([string]$Tag, [hashtable]$SeatArgs = @{}, $AuditProfile = @{}, [string[]]$Confirmed = @(), [bool]$Partial = $false, [bool]$Loaded = $true, [hashtable]$ByHand = @{}, [switch]$NoAudit)
+            $tenant = New-KsChainTenant -AuditProfile $AuditProfile -Confirmed $Confirmed -Partial $Partial -Loaded $Loaded -NoAudit:$NoAudit
+            $seat = New-KsSeat @SeatArgs
+            foreach ($name in $ByHand.Keys) { $seat.$name = $ByHand[$name] }
+            Set-AuditLogContextFields -Ctx $seat -Upn $script:ksUpn -Tenant $tenant
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios $script:ksChainScenarios -Context $seat -TenantContext $tenant)
+            (Get-ScenarioErrorTotal) | Should -Be 0 -Because 'an unresolved command inside an Evaluate block is swallowed as a skipped scenario, so the card text alone would fail for the wrong reason'
+            $own = @($recs | Where-Object { $_.Tag -eq $Tag })
+            $own.Count | Should -Be 1 -Because "$Tag fires once on this seat"
+            return [pscustomobject]@{ Rec = $own[0]; Seat = $seat; Tenant = $tenant }
+        }
+
+        # The card as master books it: the same fields on the twin, byte for byte.
+        function script:Assert-KsSameCard {
+            param($Actual, $Expected, [string]$What)
+            $Actual.Savings | Should -Be $Expected.Savings -Because "$What : the figure"
+            $Actual.Confidence | Should -BeExactly $Expected.Confidence -Because "$What : the confidence"
+            $Actual.Tier | Should -Be $Expected.Tier -Because "$What : the tier"
+            $Actual.Text | Should -BeExactly $Expected.Text -Because "$What : the text"
+        }
+    }
+
+    $ksChainLegs = @(
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Many = '3 Power Apps launches' }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Many = '3 flow authoring events' }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Many = '3 agent interactions' }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Many = '3 agent authoring events' }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Many = '3 Copilot interactions' }
+    )
+
+    It '130 on a legacy-protocol seat: <Name>, once its family is confirmed, zeroes the figure at Review and the card names it -- the seat without the trait and the unconfirmed twin book as on master' -ForEach $ksChainLegs {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = 3 } }
+        $base = Get-KsRun 'LEGACY_SERVICE' -NoAudit
+        $base.Rec.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: this seat books its Exchange-only replacement on master'
+        $base.Rec.Confidence | Should -BeExactly 'Medium'
+        $base.Rec.Tier | Should -Be 2
+        $base.Rec.Text | Should -Not -Match 'activity beyond email'
+        $base.Rec.Text | Should -Match 'Potential savings:'
+
+        $hit = Get-KsRun 'LEGACY_SERVICE' -AuditProfile $auditProfile -Confirmed @($Family)
+        Assert-KsInt $hit.Seat.$Prop 3 $Prop
+        $hit.Rec.Savings | Should -BeOfType ([decimal])
+        $hit.Rec.Savings | Should -Be 0
+        $hit.Rec.Confidence | Should -BeExactly 'Review'
+        $hit.Rec.Tier | Should -Be 2
+        $sentence = "This account also shows activity beyond email ($Many observed in the last 90 days). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here"
+        $hit.Rec.Text | Should -Match ([regex]::Escape($sentence))
+        $hit.Rec.Text | Should -Match 'shown for comparison only and not booked here' -Because 'the figure is quoted in the comparison voice, decided before the text is built'
+        $hit.Rec.Text | Should -Not -Match 'Potential savings:'
+
+        $twin = Get-KsRun 'LEGACY_SERVICE' -AuditProfile $auditProfile -Confirmed @()
+        Assert-KsInt $twin.Seat.$Prop 3 "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsSameCard $twin.Rec $base.Rec 'the unconfirmed twin'
+        # ... and a different family confirmed changes nothing either
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        Assert-KsSameCard (Get-KsRun 'LEGACY_SERVICE' -AuditProfile $auditProfile -Confirmed $others).Rec $base.Rec 'a twin whose family is not the confirmed one'
+    }
+
+    It '130: the audit item follows the web item inside the one sentence, and a partial read is worded as one' {
+        $auditProfile = @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2 } }
+        $complete = Get-KsRun 'LEGACY_SERVICE' @{ Web = @('Word') } -AuditProfile $auditProfile -Confirmed @('powerapps', 'flow')
+        $complete.Rec.Text | Should -Match ([regex]::Escape('This account also shows activity beyond email (Office on the web (Word), 3 Power Apps launches and 2 flow authoring events observed in the last 90 days). A working user'))
+        $partial = Get-KsRun 'LEGACY_SERVICE' @{ Web = @('Word') } -AuditProfile $auditProfile -Confirmed @('powerapps', 'flow') -Partial $true
+        $partial.Rec.Text | Should -Match ([regex]::Escape('This account also shows activity beyond email (Office on the web (Word), 3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days). A working user'))
+        # CONTROL: the web item alone is the sentence as it was, split in two
+        $webOnly = Get-KsRun 'LEGACY_SERVICE' @{ Web = @('Word') } -NoAudit
+        $webOnly.Rec.Savings | Should -Be 0
+        $webOnly.Rec.Text | Should -Match ([regex]::Escape('This account also shows activity beyond email (Office on the web (Word)). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise'))
+    }
+
+    It '130: a count put on the context by hand books as on master while the collection is not loaded (N1)' {
+        $base = Get-KsRun 'LEGACY_SERVICE' -NoAudit
+        $unloaded = Get-KsRun 'LEGACY_SERVICE' -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps', 'flow', 'copilot') -Loaded $false -ByHand @{ PpAppLaunches = 3 }
+        Assert-KsInt $unloaded.Seat.PpAppLaunches 3 'PpAppLaunches (set by hand: an unloaded collection stamps nothing)'
+        Assert-KsSameCard $unloaded.Rec $base.Rec 'a prepopulated count under an unloaded collection'
+    }
+
+    It '135 <Arm>: <Name>, once its family is confirmed, zeroes the card at Review and the evidence clause names it -- the seat without the trait and the unconfirmed twin book as on master' -ForEach @(
+        foreach ($arm in @(
+                @{ Arm = 'dormant arm'; Forward = 'dormant'; Clause = 'This account also shows app use beyond email ({0} observed in the last 90 days), which an interactive sign-in record does not capture.' }
+                @{ Arm = 'low-mail arm'; Forward = 'low'; Clause = 'This account also shows active non-email workloads ({0} observed in the last 90 days). The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }
+            )) {
+            foreach ($leg in $ksChainLegs) { @{ Arm = $arm.Arm; Forward = $arm.Forward; Clause = $arm.Clause; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Many = $leg.Many } }
+        }
+    ) {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = 3 } }
+        $seatArgs = @{ Client = 'outlook'; Forward = $Forward }
+        $base = Get-KsRun 'FORWARDING_MAILBOX' $seatArgs -NoAudit
+        $base.Rec.Savings | Should -Be ([decimal]$base.Seat.AnnualCost) -Because 'non-vacuity: this seat books the whole licence as a Mail Contact reclaim on master'
+        $base.Rec.Confidence | Should -BeExactly 'Medium'
+        $base.Rec.Tier | Should -Be 2
+        $base.Rec.Text | Should -Not -Match 'app use beyond email|active non-email workloads'
+
+        $hit = Get-KsRun 'FORWARDING_MAILBOX' $seatArgs -AuditProfile $auditProfile -Confirmed @($Family)
+        Assert-KsInt $hit.Seat.$Prop 3 $Prop
+        $hit.Rec.Savings | Should -BeOfType ([decimal])
+        $hit.Rec.Savings | Should -Be 0
+        $hit.Rec.Confidence | Should -BeExactly 'Review'
+        $hit.Rec.Tier | Should -Be 2
+        $hit.Rec.Text | Should -Match ([regex]::Escape(($Clause -f $Many)))
+        $hit.Rec.Text | Should -Not -Match ([regex]::Escape(" -- the license is serving")) -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split of 135, as in 130)"
+
+        $twin = Get-KsRun 'FORWARDING_MAILBOX' $seatArgs -AuditProfile $auditProfile -Confirmed @()
+        Assert-KsInt $twin.Seat.$Prop 3 "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsSameCard $twin.Rec $base.Rec 'the unconfirmed twin'
+    }
+
+    It '135 <Arm>: a partial read is worded with the partial phrase' -ForEach @(
+        @{ Arm = 'dormant arm'; Forward = 'dormant'; Clause = 'This account also shows app use beyond email (3 Power Apps launches observed in the collected portions of the last 90 days), which an interactive sign-in record does not capture.' }
+        @{ Arm = 'low-mail arm'; Forward = 'low'; Clause = 'This account also shows active non-email workloads (3 Power Apps launches observed in the collected portions of the last 90 days). The license is serving more than the forwarding mailbox' }
+    ) {
+        $partial = Get-KsRun 'FORWARDING_MAILBOX' @{ Client = 'outlook'; Forward = $Forward } -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Partial $true
+        $partial.Rec.Savings | Should -Be 0
+        $partial.Rec.Text | Should -Match ([regex]::Escape($Clause))
+        $partial.Rec.Text | Should -Not -Match ([regex]::Escape(" -- the license is serving")) -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split of 135, as in 130)"
     }
 }
 

@@ -552,7 +552,7 @@
             $lsaSavings = 0
             # "beyond email", not "in the period": the Cloud PC hours and Power BI events come from
             # their own reports' windows, not the M365 reporting period the workload counters use.
-            $lsaWorkloadNote = " This account also shows activity beyond email ($($lsaOtherWork -join ', ')) -- a working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan."
+            $lsaWorkloadNote = " This account also shows activity beyond email ($($lsaOtherWork -join ', ')). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan."
             $lsaConfidence = 'Review'
         }
 

@@ -1489,13 +1489,13 @@ function Get-HumanPbiSignalPhrase {
 function Get-HumanAppUseEvidence {
     <#
     .SYNOPSIS
-        The evidence phrases for three uses only a person produces beyond email -- Office apps on
-        the web, Cloud PC connected hours, Power BI report views or authoring -- one per signal
-        present, none when nothing was measured.
+        The evidence phrases for the uses only a person produces beyond email -- Office apps on
+        the web, Cloud PC connected hours, Power BI report views or authoring, and the Purview
+        audit log's five counts -- one item per kind present, none when nothing was measured.
     .DESCRIPTION
         Owner rulings 2026-10-03: 130-LegacyServiceAccount reads these as a person at work (its
         Exchange-only replacement books nothing beside them), and 135-ForwardingMailbox's two
-        activity gates read the same three (a Mail Contact would remove them with the account).
+        activity gates read the same uses (a Mail Contact would remove them with the account).
         ONE builder for both cards, so the signal and its words cannot drift (the twin-drift
         class Get-HumanPbiSignalPhrase was written for).
 
@@ -1507,9 +1507,24 @@ function Get-HumanAppUseEvidence {
           IsNullOrWhiteSpace idiom, never `-ne ''`), with a singular and an 'under 0.1' floor.
         - Power BI: Test-HasHumanPbiSignal (Viewer or Author role AND events) and its phrase --
           events the log could not tie to a person ('Unknown') are not a person.
+        - Audit log (audit-log PR 2, spec 6.1; strict D1): the LAST item, and ONE item however
+          many of the five legs are positive -- Power Apps launches, flow authoring events, agent
+          interactions, agent authoring events and Copilot interactions, in that order ("3 Power
+          Apps launches and 2 flow authoring events observed in the last 90 days") -- so 130 and
+          135 list the audit log once. It is Get-AuditLogUseItem's answer and nothing else: only
+          what Get-AuditLogEligiblePositives returns is counted or named, a positive count of a
+          CONFIRMED family on a LOADED collection. A count of an unconfirmed family, a 0, a blank,
+          an unreadable count and an unloaded collection give no item (never an absence), and an
+          agent authoring event alone is enough. The window is worded by the families behind the
+          counted legs (owner decision D3): "observed in the last 90 days" when every one was read
+          completely, "observed in the collected portions of the last 90 days" otherwise. The web,
+          Cloud PC and Power BI items do not depend on the audit state.
 
         POSITIVES ONLY: an unread report leaves each field at its empty default and yields no
-        phrase. Emits strings to the pipeline; callers wrap the call in @(...).
+        phrase. Emits strings to the pipeline; callers wrap the call in @(...). 135 reads this
+        builder with no change to how it calls it (its dormant arm and its low-mail arm both
+        do), so it names the audit item beside the other uses; its low-mail sentence was split
+        like 130's (R4), so the evidence list is a bullet of its own.
     #>
     param($Ctx, [hashtable]$Tenant)
     if ($null -eq $Ctx) { return }
@@ -1529,6 +1544,9 @@ function Get-HumanAppUseEvidence {
         }
     }
     if (Test-HasHumanPbiSignal -Ctx $Ctx) { Get-HumanPbiSignalPhrase -Ctx $Ctx -Tenant $Tenant }
+    # The audit log, last and as ONE item (see .DESCRIPTION): '' unless a confirmed family shows a positive count on a loaded collection.
+    $auditUse = Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant
+    if (-not [string]::IsNullOrWhiteSpace($auditUse)) { $auditUse }
 }
 
 #region Audit-log evidence (Purview unified audit log; collector in AuditLogCollection.psm1)
@@ -1960,8 +1978,9 @@ function Test-AuditLogFamilyConfirmed {
         The list is AuditLogCollection's Get-AuditLogConfirmedFamilies, threaded by the orchestrator as the TenantContext key
         AuditLogConfirmedFamilies. It is EMPTY until a commit cites a probe run in which a family's criteria were met, so today no family is confirmed and
         every consumer reads every family as unread. TRUE only when the key holds an array or a list (IList) that has an entry which, trimmed, equals
-        the family without regard to case. Anything else is FALSE -- a tenant that is $null or is no table, a missing key, $null, a text, a table, a set,
-        an entry that is not text, a blank family -- because unknown never lets a family count. The answer is always a real [bool].
+        the family without regard to case. Anything else is FALSE -- a tenant that is not a [hashtable] ($null, a text, an [ordered] dictionary), a missing
+        key, $null, a text, a table, a set, an entry that is not text, a blank family -- because unknown never lets a family count. The answer is always a
+        real [bool].
     .PARAMETER Family
         'powerapps', 'flow' or 'copilot'.
     .PARAMETER Tenant
@@ -2154,7 +2173,7 @@ function Get-PowerPlatformUseClause {
     .PARAMETER Families
         The families the card speaks about: 'powerapps', 'flow', 'copilot'.
     .PARAMETER Subject
-        'account' (default) or 'guest': who the absence sentence names.
+        'account' (default) or 'guest', without regard to case: who the absence sentence names ("this account", "this guest").
     .OUTPUTS
         hashtable
     #>
@@ -2165,6 +2184,8 @@ function Get-PowerPlatformUseClause {
         [string[]]$Families,
         [ValidateSet('account', 'guest')] [string]$Subject = 'account'
     )
+    # [ValidateSet] matches without regard to case but keeps the argument as it was typed, so -Subject Guest would print "this Guest".
+    $Subject = $Subject.ToLowerInvariant()
     $answer = @{ State = 'Unread'; Window = ''; Absence = ''; Use = '' }
     if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return $answer }
     $known = @($script:AuditLogAbsenceKinds.Keys)

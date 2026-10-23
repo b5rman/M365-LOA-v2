@@ -24974,7 +24974,8 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
         $ctx = New-Mv135Ctx -Total 0 -Row
         $ctx.TeamsTotal = 5
         $rec = Get-Mv135Rec $ctx
-        $rec.Text | Should -BeLike "$script:mvLead, and no email was sent or received in the report period. This account also shows active non-email workloads (5 Teams actions)*"
+        $rec.Text | Should -BeLike "$script:mvLead, and no email was sent or received in the report period. This account also shows active non-email workloads (5 Teams actions). The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Review whether*"
+        $rec.Text | Should -Not -BeLike '* -- the license*' -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split, as in 130)"
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 2
@@ -61221,7 +61222,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r130.Count | Should -Be 1 -Because 'the card stays visible, naming the use'
         $r130[0].Savings | Should -Be 0
         $r130[0].Confidence | Should -Be 'Review'
-        $r130[0].Text | Should -Match ([regex]::Escape("This account also shows activity beyond email ($Evidence) -- a working user"))
+        $r130[0].Text | Should -Match ([regex]::Escape("This account also shows activity beyond email ($Evidence). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise"))
+        $r130[0].Text | Should -Not -Match ([regex]::Escape(" -- a working user")) -Because "R4: the evidence sentence ends at its closing parenthesis and the working-user sentence stands alone"
         @($with | Where-Object { $_.Tag -eq $Fits -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because "$Fits prices the use 130 found, so it books once 130 does not"
         $tier2 = [decimal](@($with | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
         $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost)
@@ -61264,7 +61266,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r = @(Invoke-Scenarios -Scenarios @($s130) -Context $ctx -TenantContext (New-LrTenant -Data '') | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be 0
-        $r[0].Text | Should -Match ([regex]::Escape("activity beyond email ($Phrase)"))
+        $r[0].Text | Should -Match ([regex]::Escape("activity beyond email ($Phrase). A working user, not just a background integration, may be behind the legacy-protocol pattern."))
     }
 
     It '130 names the Mail Contact step only where the mailbox forwards all its mail externally and nothing contradicts the Exchange-only premise -- <Case>' -ForEach @(
@@ -61318,7 +61320,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $fm[0].Savings | Should -Be 0
         $fm[0].Confidence | Should -Be 'Review'
         if ($Branch -eq 'low-email') {
-            $fm[0].Text | Should -Match ([regex]::Escape("This account also shows active non-email workloads ($Evidence) -- the license is serving more than the forwarding mailbox"))
+            $fm[0].Text | Should -Match ([regex]::Escape("This account also shows active non-email workloads ($Evidence). The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable."))
+            $fm[0].Text | Should -Not -Match ([regex]::Escape(" -- the license is serving")) -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split, as in 130)"
         } else {
             $fm[0].Text | Should -Match ([regex]::Escape("This account also shows app use beyond email ($Evidence), which an interactive sign-in record does not capture."))
             $fm[0].Text | Should -Not -Match 'in the selected M365 reporting period' -Because 'the app-use evidence comes from its own reports'' windows'
