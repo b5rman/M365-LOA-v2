@@ -47,6 +47,8 @@
         $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $sharedMbxBooked100
+        # Audit-log PR 2 (spec 6.2): the Purview audit log is deliberately NOT a term of this flag -- it voids the reclaim's premise at the reclaim's own money
+        # guard, with the reasons beside it (see the RECLAIM branch below).
         # BF-012 (2026-08-14): ONBOARDING_WATCH (030, PR #80) is the 30-59-day provisioning
         # -lag band -- an explicit statement that this account's zero usage is EXPECTED and
         # inconclusive, not evidence of shelfware. A 31-day hire was getting their Copilot
@@ -328,8 +330,35 @@
                     # RECLAIM - zero Copilot AND zero workload activity. Money-bearing (both
                     # its measured and unmeasured-usage forms are the same reclaim advice) --
                     # deferred when a full-cost removal already claimed this account (see
-                    # $deferMoneyToRemoval above).
-                    if (-not $deferMoneyToRemoval) {
+                    # $deferMoneyToRemoval above), and void when the audit log shows the account
+                    # at work: every form of the card below asserts that there is no M365 workload
+                    # activity, which that evidence contradicts.
+                    #
+                    # Audit-log PR 2 (spec 6.2, fix round after the Task 4 review). On master a seat 050
+                    # read as idle stood this reclaim down on the PRESENCE of 050's NO_ACTIVITY /
+                    # BACKGROUND_SYNC card ($deferMoneyToRemoval above), so a seat the Purview audit log
+                    # shows at work (a Power Apps launch, a flow or an agent authored, an agent or Copilot
+                    # interaction) never reached it. 050 now withdraws that card on confirmed audit-log
+                    # use (Helpers' Test-AuditLogHumanUse: a loaded collection and a confirmed family
+                    # only, strict D1), which would have RELEASED the reclaim on a premise the log
+                    # contradicts (the add-on's whole annual cost, booked at High); it stands down on the
+                    # same evidence instead. A SEPARATE flag and not a term of $deferMoneyToRemoval, on the
+                    # BF-012 precedent ($onboardingWatch above): each term of that flag names another card
+                    # already on this seat (a booked whole-account or shared-mailbox removal, or 050's
+                    # NO_ACTIVITY / BACKGROUND_SYNC card), while this one voids the reclaim's own premise
+                    # outright; and the Teams Premium overlap block further
+                    # down reads $deferMoneyToRemoval too -- its premise ("organized 0 meetings") is
+                    # untouched by audit use, so a seat the log shows at work keeps that card exactly as an
+                    # active seat does on master. Applied ONLY at this money guard, never as a
+                    # top-of-Evaluate return: the savings-0 information cards and the WATCHLIST branch are
+                    # untouched, and the helper is asked only here, for an idle Copilot holder. REACH: every
+                    # idle Copilot holder the log shows at work, including seats 050 never claims (a guest,
+                    # an onboarding-window account, a hold-blocked removal), where master booked this
+                    # reclaim. Spec 6.4 (PR 3) is a different rule: a verified prompt makes the holder
+                    # COPILOT_ACTIVE; its 'does not veto' list is about proving Copilot use, not about this
+                    # card's "zero M365 workload activity" premise.
+                    $auditHumanUse100 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+                    if (-not $deferMoneyToRemoval -and -not $auditHumanUse100) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
                         if ($onboardingWatch) {

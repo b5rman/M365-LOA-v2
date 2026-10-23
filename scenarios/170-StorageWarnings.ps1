@@ -358,7 +358,12 @@
         #     EmailRead is a separate field from EmailTotal's Send+Receive sum
         #     (UserContext.psm1:177 vs :178), so ctx.HasAnyActivity never sees it, and a mailbox
         #     somebody is opening is not a zero-activity mailbox on either side of this line.
-        #     The complement still holds term for term -- do not widen one site alone.
+        #     The complement still holds term for term (human Teams, mail reads and the audit term below) -- do not widen one site alone.
+        #     AUDIT TERM (audit-log PR 2, spec 6.2): 050's gate also reads $hasAuditHumanUse050 (a person the Purview audit log shows at work: a
+        #     Power Apps launch, a flow or an agent authored, an agent or Copilot interaction -- Helpers' Test-AuditLogHumanUse, which counts a
+        #     positive only on a loaded collection and only for a confirmed family). $bf056AuditUse below is the same call, joined to the
+        #     conjunct, so an account 050 no longer reads as idle is reported here, and no account is reported by neither card or by both. The
+        #     lockstep Describe (Scenarios.Tests.ps1, BF-073) proves the partition exclusive and exhaustive over the audit axis.
         # (b) SIZE BARS -- 050:429's verbatim >10 GB mailbox / >50 GB OneDrive, so the two cards
         #     describe the same population of "large" from opposite sides of the activity line.
         #     Deliberately NOT a second near-quota warning: the branches above already own
@@ -405,7 +410,8 @@
         $bf056AllLow     = ([int]$ctx.EmailSend + [int]$ctx.EmailReceive) -lt 50 -and
                            [int]$ctx.TeamsTotal -lt 20 -and [int]$ctx.ODTotal -lt 10 -and [int]$ctx.SPTotal -lt 10
         $bf056MailReads  = [int]$ctx.EmailRead -gt 0
-        if ($bf056BigData -and $bf056AllLow -and ($ctx.HasAnyActivity -or $bf056HumanTeams -or $bf056MailReads)) {
+        $bf056AuditUse   = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+        if ($bf056BigData -and $bf056AllLow -and ($ctx.HasAnyActivity -or $bf056HumanTeams -or $bf056MailReads -or $bf056AuditUse)) {
             $bf056SizeParts = [System.Collections.Generic.List[string]]::new()
             if ($null -ne $mbSizeMB -and $mbSizeMB -gt 10240) { [void]$bf056SizeParts.Add("mailbox $([math]::Round($mbSizeMB / 1024, 1)) GB") }
             if ($null -ne $odStorageMB -and $odStorageMB -gt 51200) { [void]$bf056SizeParts.Add("OneDrive $([math]::Round($odStorageMB / 1024, 1)) GB") }
@@ -443,6 +449,14 @@
                 if ($ctx.UsesMobile)  { [void]$bf056AppPlat.Add('mobile') }
                 if ($bf056AppPlat.Count -gt 0) { [void]$bf056ActParts.Add("Microsoft 365 Apps used on $($bf056AppPlat -join ', ')") }
             }
+            # Audit-log PR 2 (R2): an account the Purview audit log shows at work (the conjunct above admitted it on that evidence alone, or beside
+            # the counters) names the audit contribution as a part of its own, in the audit window's own words ("3 Power Apps launches observed in
+            # the last 90 days"). Helpers' Get-AuditLogUseItem ALONE, never Get-HumanAppUseEvidence: that builder also carries Office on the web,
+            # Cloud PC hours and Power BI views, which this branch does not read. Added AFTER the fallback above, so the fallback keeps its meaning
+            # (it fires only while the counters and mail reads name nothing) and an account with organized meetings AND audit use names both.
+            # Empty for an account the log does not show at work, so every other card keeps its sentence byte for byte.
+            $bf056AuditItem = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant
+            if (-not [string]::IsNullOrWhiteSpace($bf056AuditItem)) { [void]$bf056ActParts.Add($bf056AuditItem) }
             $bf056ActNote = if ($bf056ActParts.Count -gt 0) { " Measured activity in the report period: $($bf056ActParts -join '; ')." } else { "" }
 
             # "The account is in use" is an assertion about a PERSON, and one input to
@@ -470,10 +484,14 @@
             # answered the separate ACTIVITY-GATE question yes and widened 050:72 and the
             # conjunct above together; this predicate stays STRICTER than both by design (see
             # the four deliberate differences above) and must not be collapsed onto either.
+            # AUDIT TERM (audit-log PR 2, R2): a Power Apps launch, a flow or an agent authored, an agent or Copilot interaction in the Purview audit
+            # log is measured human activity as well, so the sync traffic is not "the only measured activity" and the standard closing applies. The
+            # outer gate cannot do this job: HasAnyActivity is already true on the sync-only shape, so the gate is satisfied by the sync traffic
+            # itself, and only this wording predicate can tell the card the account has a person behind it.
             $bf056SyncOnly = ([int]$ctx.ODSynced -gt 0 -and [int]$ctx.ODViewed -eq 0 -and [int]$ctx.ODShared -eq 0 -and
                               $bf056EmailCount -eq 0 -and [int]$ctx.EmailRead -eq 0 -and
                               [int]$ctx.TeamsTotal -eq 0 -and [int]$ctx.SPTotal -eq 0 -and
-                              -not $bf056HumanTeams -and
+                              -not $bf056HumanTeams -and -not $bf056AuditUse -and
                               -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
                               -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesWeb -and -not $ctx.TeamsUsesMobile -and
                               -not $ctx.TeamsPlatStr)

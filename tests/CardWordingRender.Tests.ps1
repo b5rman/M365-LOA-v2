@@ -37,6 +37,11 @@ using module ..\modules\Classes.psm1
 # and one leg in 135's dormant and low-mail arms (the low-mail arm also with two and with five legs, and with the legs that existed before the audit log at their widest; its
 # evidence sentence is split like 130's), each against the SAME seat without the audit log: the same bullets bar the evidence bullet, no chip, nothing booked. The five-leg
 # 130 evidence bullet runs 37 words on a complete read and 41 on a partial one: a disclosed limit, not an assertion.
+# THE AUDIT-LOG TERM IN 050 AND 170 (audit-log PR 2, Task 4): 050's Power Platform note is three-state (today's two sentences while the log cannot speak, the absence stated when it can), and 170's
+# activity sentence names the audit item of an account the log shows at work (its sync-only closing gives way to the standard one). They are rendered the same way: the flat removal and the right-size
+# arm of 050, each state (unread through an unconfirmed family, an observed zero, an observed zero from a partial read, a measured zero) against the unread twin -- the note is one callout and one
+# whole bullet in every state, the same bullet count, the same chips, the same figure, at Review -- and 170's sync and audit-only cards against the card master writes for an account whose mail is
+# read. The worst 170 shape (every counter just under its Low bar plus five audit legs on a partial read) is rendered and its longest bullet reported, not asserted.
 # Needs node, like the other rendered-chain tests; without it the cases are skipped.
 
 Set-StrictMode -Version Latest
@@ -159,6 +164,17 @@ foreach ($alCase in @('al-fwd-dormant-1c', 'al-fwd-dormant-1p')) {
 foreach ($alCase in @('al-fwd-low-1c', 'al-fwd-low-1p', 'al-fwd-low-2c', 'al-fwd-low-2p', 'al-fwd-low-5c', 'al-fwd-low-5p')) {
     $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "low-mail arm, the audit-log item ($alCase)"; Case = $alCase; Twin = 'al-fwd-low-web'; Extra = 0; Limit = 7; Marker = 'active non-email workloads' })
 }
+# Audit-log PR 2 (Task 4): 050's Power Platform note in every state is one callout and one bullet, the same as the unread note, on the flat removal (rem) and the right-size arm (rs).
+foreach ($ppArm in @('rem', 'rs')) {
+    foreach ($ppState in @('unc', 'obs', 'obsp', 'meas')) {
+        $ppMarker = switch ($ppState) { 'unc' { 'Power Automate flows and Power Apps run server-side' } default { 'are not in the audit log' } }
+        $cwBudgetRows.Add(@{ Card = 'NO_ACTIVITY'; Name = "Power Platform note, $ppState ($ppArm)"; Case = "pp-$ppArm-$ppState"; Twin = "pp-$ppArm-unread"; Extra = 0; Limit = 7; Marker = $ppMarker })
+    }
+}
+# ... and 170's activity sentence names the audit item without adding a bullet to the card master writes for an account whose mail is read (the same standard closing).
+foreach ($stCase in @('al170-sync-1c', 'al170-sync-1p', 'al170-only-1c', 'al170-only-2p', 'al170-only-5c', 'al170-only-5p')) {
+    $cwBudgetRows.Add(@{ Card = 'STORAGE_WARNING'; Name = "the audit item in the activity sentence ($stCase)"; Case = $stCase; Twin = 'al170-reads'; Extra = 0; Limit = 7; Marker = 'observed in the' })
+}
 
 # The money bullet of every INACTIVE_HOLD arm that carries the disclosure.
 $cwMoneyRows = @(
@@ -278,6 +294,12 @@ BeforeAll {
         param([string]$Card)
         return @([regex]::Matches($Card, 'font-weight:600;padding:2px 8px;border-radius:3px">(?<text>[^<]*)</div>') |
             ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups['text'].Value) })
+    }
+    # The callouts of a rendered card ("Note: ..."), decoded, lead word included: blocks of their own that the renderer sets after the bullets, not bullets.
+    function script:Get-CwCallouts {
+        param([string]$Card)
+        return @([regex]::Matches($Card, '<div style="margin-top:6px;[^"]*"><strong>(?<lead>[^<]*)</strong> (?<text>.*?)</div>') |
+            ForEach-Object { [System.Net.WebUtility]::HtmlDecode("$($_.Groups['lead'].Value) $($_.Groups['text'].Value)") })
     }
 
     # The cases. Each is one real scenario file on one real seat; New-CwCase adds its row.
@@ -561,7 +583,7 @@ BeforeAll {
     #    the scenario file runs alone, and the row is the one Build-UserRow writes. al-lsa-web / al-fwd-*-web are the twins WITHOUT the audit log (Office on the web is
     #    the item that was already there); -1c / -2c / -5c are one, two and five legs on a complete read, -1p / -2p / -5p the same on a partial one (63 of the 90 days).
     function script:New-CwAuditTenant {
-        param($AuditProfile = @{}, [switch]$Partial, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'))
+        param($AuditProfile = @{}, [switch]$Partial, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'), [switch]$Coverage)
         $t = New-CwTenant
         $days = if ($Partial) { 63 } else { 90 }
         $family = { @{ Loaded = $true; Complete = (-not $Partial); PipelineObserved = $true; DaysRead = $days; RecordCount = 1 } }
@@ -572,7 +594,7 @@ BeforeAll {
         $t['AuditLogProfile'] = $AuditProfile
         $t['AuditLogFamilies'] = @{ powerapps = (& $family); flow = (& $family); copilot = (& $family) }
         $t['AuditLogIngestionEnabled'] = $true
-        $t['AuditLogCoverageConfirmed'] = $false
+        $t['AuditLogCoverageConfirmed'] = [bool]$Coverage
         $t['AuditLogConfirmedFamilies'] = [string[]]@($Confirmed)
         return $t
     }
@@ -641,6 +663,47 @@ BeforeAll {
     $lowWiderTenant = New-CwTenant
     $lowWiderTenant['PbiActivityWindowDays'] = 27
     New-CwAuditCase 'al-fwd-low-wider' '135-ForwardingMailbox.ps1' $lowWider $lowWiderTenant
+
+    # -- audit-log PR 2, Task 4: 050's Power Platform note in every state, on the flat removal (pp-rem-*) and on the right-size arm (pp-rs-*), against the unread twin; and 170's activity sentence with the
+    #    audit item. Every case is the REAL Evaluate output through Build-UserRow, the context stamped by the real Set-AuditLogContextFields. pp-<arm>-unread is the seat on a tenant with no audit keys
+    #    (today's card); -unc is the real state today (the log loaded and the coverage stated, no family confirmed) and must render that card exactly; -obs is every family confirmed with no coverage
+    #    statement (an observed zero), -obsp the same read incompletely (63 of the 90 days) with the coverage stated, -meas every family confirmed and the coverage stated (a measured zero).
+    function script:New-CwNoActSeat {
+        param([ValidateSet('removal', 'rightsize')] [string]$Arm)
+        $c = New-CwCtx @('SPE_E3', 'POWERAPPS_PER_USER')
+        if ($Arm -eq 'removal') { $c.DaysSinceSignIn = 200; $c.LastSignIn = '2025-01-01' } else { $c.DaysSinceSignIn = 15; $c.LastSignIn = '2025-03-16' }
+        return $c
+    }
+    $quietEntry = @{ $script:cwUpn = @{} }
+    foreach ($ppSeat in @(@{ K = 'rem'; Arm = 'removal' }, @{ K = 'rs'; Arm = 'rightsize' })) {
+        New-CwAuditCase "pp-$($ppSeat.K)-unread" '050-NoActivity.ps1' (New-CwNoActSeat $ppSeat.Arm) (New-CwTenant)
+        New-CwAuditCase "pp-$($ppSeat.K)-unc" '050-NoActivity.ps1' (New-CwNoActSeat $ppSeat.Arm) (New-CwAuditTenant -AuditProfile $quietEntry -Confirmed @() -Coverage)
+        New-CwAuditCase "pp-$($ppSeat.K)-obs" '050-NoActivity.ps1' (New-CwNoActSeat $ppSeat.Arm) (New-CwAuditTenant -AuditProfile $quietEntry)
+        New-CwAuditCase "pp-$($ppSeat.K)-obsp" '050-NoActivity.ps1' (New-CwNoActSeat $ppSeat.Arm) (New-CwAuditTenant -AuditProfile $quietEntry -Partial -Coverage)
+        New-CwAuditCase "pp-$($ppSeat.K)-meas" '050-NoActivity.ps1' (New-CwNoActSeat $ppSeat.Arm) (New-CwAuditTenant -AuditProfile $quietEntry -Coverage)
+    }
+    # 170's storage seat: Microsoft 365 E3 with a 15 GB mailbox; -OdSync adds the OneDrive client's sync traffic and nothing else (the true sync-only seat), -Reads a mail reader, -Wide every counter
+    # just under its Low bar (49 emails, 99 reads, 19 Teams actions, 9 OneDrive and 9 SharePoint actions): the longest activity sentence the card can carry before the audit log.
+    function script:New-CwStorageSeat {
+        param([switch]$OdSync, [int]$Reads = 0, [switch]$Wide)
+        $c = New-CwCtx @('SPE_E3')
+        $c.MailboxSizeMB = 15360
+        if ($OdSync) { $c.ODSynced = 5; $c.ODTotal = 5; $c.HasAnyActivity = $true }
+        if ($Reads -gt 0) { $c.EmailRead = $Reads }
+        if ($Wide) { $c.EmailSend = 20; $c.EmailReceive = 29; $c.EmailTotal = 49; $c.EmailRead = 99; $c.TeamsTotal = 19; $c.ODSynced = 5; $c.ODTotal = 9; $c.SPTotal = 9; $c.HasAnyActivity = $true }
+        return $c
+    }
+    New-CwAuditCase 'al170-sync' '170-StorageWarnings.ps1' (New-CwStorageSeat -OdSync) (New-CwTenant)
+    New-CwAuditCase 'al170-sync-unc' '170-StorageWarnings.ps1' (New-CwStorageSeat -OdSync) (New-CwAuditTenant -AuditProfile $alOne -Confirmed @())
+    New-CwAuditCase 'al170-sync-1c' '170-StorageWarnings.ps1' (New-CwStorageSeat -OdSync) (New-CwAuditTenant -AuditProfile $alOne)
+    New-CwAuditCase 'al170-sync-1p' '170-StorageWarnings.ps1' (New-CwStorageSeat -OdSync) (New-CwAuditTenant -AuditProfile $alOne -Partial)
+    New-CwAuditCase 'al170-reads' '170-StorageWarnings.ps1' (New-CwStorageSeat -Reads 25) (New-CwTenant)
+    New-CwAuditCase 'al170-only-1c' '170-StorageWarnings.ps1' (New-CwStorageSeat) (New-CwAuditTenant -AuditProfile $alOne)
+    New-CwAuditCase 'al170-only-2p' '170-StorageWarnings.ps1' (New-CwStorageSeat) (New-CwAuditTenant -AuditProfile $alTwo -Partial)
+    New-CwAuditCase 'al170-only-5c' '170-StorageWarnings.ps1' (New-CwStorageSeat) (New-CwAuditTenant -AuditProfile $alFive)
+    New-CwAuditCase 'al170-only-5p' '170-StorageWarnings.ps1' (New-CwStorageSeat) (New-CwAuditTenant -AuditProfile $alFive -Partial)
+    New-CwAuditCase 'al170-wide' '170-StorageWarnings.ps1' (New-CwStorageSeat -Wide) (New-CwTenant)
+    New-CwAuditCase 'al170-wide-5p' '170-StorageWarnings.ps1' (New-CwStorageSeat -Wide) (New-CwAuditTenant -AuditProfile $alFive -Partial)
 
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
@@ -1184,6 +1247,95 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $script:cwTexts[$Case] | Should -Not -BeLike '*audit log*' -Because "$Case : no audit-log leg"
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
             [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+        }
+    }
+
+    Context '050 and 170 with the audit log (audit-log PR 2, Task 4) -- the Power Platform note and the activity sentence through the real chain' {
+        # The note's first sentence is a callout (a block the renderer sets after the bullets) and its second is a bullet; cleanBody turns the " -- " into ", ".
+        $cwPpCallout = @{
+            unc  = 'Note: user holds Power Apps Premium, Power Automate flows and Power Apps run server-side without generating M365 app activity.'
+            obs  = 'Note: user holds Power Apps Premium, the audit log shows no Power Apps launch, flow authoring or agent event by this account in the last 90 days, but it may not cover every environment.'
+            obsp = 'Note: user holds Power Apps Premium, the audit log shows no Power Apps launch, flow authoring or agent event by this account in the 63 of the last 90 days the audit log covered, but it may not cover every environment.'
+            meas = 'Note: user holds Power Apps Premium, the audit log shows no Power Apps launch, flow authoring or agent event by this account in the last 90 days.'
+        }
+        $cwPpRows = foreach ($ppForm in @(@{ K = 'rem'; Verb = 'removing' }, @{ K = 'rs'; Verb = 'changing the license' })) {
+            foreach ($ppKind in @('unc', 'obs', 'obsp', 'meas')) {
+                $ppBullet = switch ($ppKind) {
+                    'unc' { "Review usage via Power Platform admin center before $($ppForm.Verb)." }
+                    'meas' { 'Flow runs and model-driven app use are not in the audit log, so verify those in the Power Platform admin center if the account relies on them.' }
+                    default { "Flow runs and model-driven app use are not in the audit log, so review usage in the Power Platform admin center before $($ppForm.Verb)." }
+                }
+                @{ Case = "pp-$($ppForm.K)-$ppKind"; Twin = "pp-$($ppForm.K)-unread"; Callout = $cwPpCallout[$ppKind]; Bullet = $ppBullet }
+            }
+        }
+
+        It '<Case>: 050''s Power Platform note is one callout and one whole bullet, with the bullet count and chips of the unread twin, and the card books what the twin books, at Review' -Skip:(-not $script:cwHasNode) -ForEach $cwPpRows {
+            Assert-CwWholeBullets $Case
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $twinBullets.Count | Should -BeGreaterThan 1 -Because "$Twin : non-vacuity, the twin rendered a bullet list"
+            @($bullets | Where-Object { $_ -ceq $Bullet }).Count | Should -Be 1 -Because "$Case : the note's second sentence is one whole bullet"
+            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
+            @($callouts | Where-Object { $_ -ceq $Callout }).Count | Should -Be 1 -Because "$Case : the note's first sentence is the callout"
+            $callouts.Count | Should -Be (@(Get-CwCallouts $script:cwCards[$Twin])).Count -Because "$Case : no callout is added or lost"
+            $bullets.Count | Should -Be $twinBullets.Count -Because "$Case : the same number of bullets as the unread twin"
+            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : no chip is added or lost"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review' -Because "$Case : the note demotes in every state"
+        }
+
+        It 'the real state today (the log loaded, the coverage stated, no family confirmed) renders the unread card exactly: <Unconfirmed> against <Unread>' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Unconfirmed = 'pp-rem-unc'; Unread = 'pp-rem-unread' }
+            @{ Unconfirmed = 'pp-rs-unc'; Unread = 'pp-rs-unread' }
+            @{ Unconfirmed = 'al170-sync-unc'; Unread = 'al170-sync' }
+        ) {
+            $script:cwTexts[$Unconfirmed] | Should -BeExactly $script:cwTexts[$Unread]
+            $script:cwCards[$Unconfirmed] | Should -BeExactly $script:cwCards[$Unread]
+            [decimal]$script:cwRows[$Unconfirmed].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Unread].'Estimated Annual Savings (EUR)')
+            $script:cwTexts[$Unread] | Should -Not -BeLike '*audit log*' -Because "$Unread : master's card names no audit log"
+        }
+
+        It '<Case>: 170''s activity sentence names the audit item as ONE whole bullet, the card closes with the standard wording (never the sync-only one), chips nothing and books nothing' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al170-sync-1c'; Activity = 'Measured activity in the report period: 5 OneDrive actions, 3 Power Apps launches observed in the last 90 days.' }
+            @{ Case = 'al170-sync-1p'; Activity = 'Measured activity in the report period: 5 OneDrive actions, 3 Power Apps launches observed in the collected portions of the last 90 days.' }
+            @{ Case = 'al170-only-1c'; Activity = 'Measured activity in the report period: 3 Power Apps launches observed in the last 90 days.' }
+            @{ Case = 'al170-only-2p'; Activity = 'Measured activity in the report period: 3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days.' }
+            @{ Case = 'al170-only-5c'; Activity = 'Measured activity in the report period: 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days.' }
+            @{ Case = 'al170-only-5p'; Activity = 'Measured activity in the report period: 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.' }
+        ) {
+            # "It may be worth confirming ..." is the card's own second closing sentence, a pronoun-led bullet on master as well (al170-reads has it).
+            Assert-CwWholeBullets $Case -KnownPronounLed @('It may be worth confirming that the stored data is still required and that the storage profile is intentional.')
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            @($bullets | Where-Object { $_ -ceq $Activity }).Count | Should -Be 1 -Because "$Case : the activity sentence, audit item last, is one whole bullet"
+            @($bullets | Where-Object { $_ -ceq 'The account is in use, so this is a data-hygiene observation rather than a licensing finding.' }).Count | Should -Be 1 -Because "$Case : the standard closing"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*only measured activity is OneDrive sync*'
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+            $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
+        }
+
+        It 'the true sync-only card keeps its sync-only closing as one bullet, and the card with every counter just under its Low bar renders whole bullets without the audit item' -Skip:(-not $script:cwHasNode) {
+            Assert-CwWholeBullets 'al170-sync' -KnownPronounLed @()
+            @(Get-CwBullets $script:cwCards['al170-sync'] | Where-Object { $_ -like 'The only measured activity is OneDrive sync traffic*' }).Count | Should -Be 1
+            Assert-CwWholeBullets 'al170-wide' -KnownPronounLed @('It may be worth confirming that the stored data is still required and that the storage profile is intentional.')
+            $script:cwTexts['al170-wide'] | Should -Not -BeLike '*audit log*'
+        }
+
+        It 'the worst 170 shape (every counter just under its Low bar and five audit legs on a partial read) renders one whole activity bullet of its own; its length is reported, not asserted' -Skip:(-not $script:cwHasNode) {
+            # Measured on the real chain: that bullet is 56 words (the same card without the audit item: 27), over the 40-word bar -- a disclosed known limit, reachable only with four counters
+            # within a few events of their Low bars AND five audit legs at once. The plan's form ("Measured activity in the report period: ...; <audit item>.") is kept, so nothing asserts the length.
+            $bullets = @(Get-CwBullets $script:cwCards['al170-wide-5p'])
+            $activity = @($bullets | Where-Object { $_ -like 'Measured activity in the report period:*' })
+            $activity.Count | Should -Be 1
+            $activity[0] | Should -MatchExactly '^[A-Z0-9]'
+            $activity[0] | Should -Match '[.!?]$'
+            $activity[0] | Should -BeLike '*3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.'
+            foreach ($b in $bullets) {
+                $b | Should -MatchExactly '^[A-Z0-9]'
+                $b | Should -Match '[.!?]$'
+            }
+            @(Get-CwChips $script:cwCards['al170-wide-5p']).Count | Should -Be 0
         }
     }
 

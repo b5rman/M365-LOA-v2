@@ -12,7 +12,14 @@ Set-StrictMode -Version Latest
 # Task 3 adds the builder's audit-log item (Get-HumanAppUseEvidence appends Get-AuditLogUseItem's phrase LAST, as ONE item after the web, Cloud PC and Power BI items), the
 # chains through the REAL 130 and 135 Evaluate blocks (Invoke-Scenarios, with the scenario error total asserted) and the Task 2 review's polish pins: the private family-flag
 # reader (a text or a number is no flag), the -Subject case, and the confirmation list's tenant type (only a [hashtable] speaks).
-# Later tasks add their own Describes below (050 and 170, 080 and 081, 265, 125).
+# Task 4 adds 050 and its 170 twin (spec 6.2), every case through the REAL Evaluate blocks (Invoke-Scenarios over the pair, the seat stamped by the real Set-AuditLogContextFields, the
+# scenario error total asserted): 050's activity gate and its passive-sync exclusion read Test-AuditLogHumanUse, so an account the log shows at work gets no NO_ACTIVITY, COLD_STORAGE or
+# BACKGROUND_SYNC and its UNCONFIRMED twin fires exactly as the seat with no audit data; 170's conjunct is the gate's complement and its sync-only wording excludes audit use, naming the
+# audit item in the activity sentence (R2); 050's Power Platform note is three-state, today's two sentences byte for byte while the log cannot speak. The lockstep Describe of
+# tests/Scenarios.Tests.ps1 (BF-073) proves the 050/170 partition exclusive and exhaustive over the audit axis. The fix round after the Task 4 review adds scenario 100: its Copilot
+# reclaim asserts "zero M365 workload activity" and stood down on the PRESENCE of 050's card, which 050 now withdraws on audit use, so the reclaim stands down on the same evidence
+# (a separate flag at its money guard, never a term of the absorbing-claimant flag and never a top-of-Evaluate return).
+# Later tasks add their own Describes below (080 and 081, 265, 125).
 #
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
 # asserted with -BeOfType [int], a blank with a [string] of length 0 and a decision with -BeOfType [bool].
@@ -102,6 +109,128 @@ BeforeAll {
         param($Value, [int]$Expected, [string]$What)
         $Value | Should -BeOfType ([int]) -Because "$What must be the number $Expected, not text"
         $Value | Should -Be $Expected -Because $What
+    }
+
+    # ---- Task 4: 050 and 170 through their REAL Evaluate blocks -------------------------------------------------------------------------------------------------
+    # The BeforeAll of each Task 4 Describe imports ScenarioEngine and calls Initialize-KsNa: a helper parked in another Describe's BeforeAll is invisible under a Describe
+    # filter, and the mutation runner runs one Describe at a time.
+    function script:Initialize-KsNa {
+        $script:ksNaSku = Initialize-SkuData -ScriptRoot $script:ksRoot -WarningAction SilentlyContinue
+        $all = @(Import-Scenarios -Path (Join-Path $script:ksRoot 'scenarios'))
+        $pair = @($all | Where-Object { $_.Tag -in @('NO_ACTIVITY', 'STORAGE_WARNING') } | Sort-Object { $_.Priority })
+        if ($pair.Count -ne 2) { throw "non-vacuity: expected scenarios 050 and 170, found $($pair.Count)" }
+        $script:ksNaPair = $pair
+        # Scenario 100 (the Copilot pipeline), alone and beside 050 in priority order (the pair the reclaim stand-down is about).
+        $copilot = @($all | Where-Object { $_.Tag -eq 'COPILOT' })
+        if ($copilot.Count -ne 1) { throw "non-vacuity: expected scenario 100, found $($copilot.Count)" }
+        $script:ksNaCopilotOnly = $copilot
+        $copilotPair = @($all | Where-Object { $_.Tag -in @('NO_ACTIVITY', 'COPILOT') } | Sort-Object { $_.Priority })
+        if ($copilotPair.Count -ne 2) { throw "non-vacuity: expected scenarios 050 and 100, found $($copilotPair.Count)" }
+        $script:ksNaCopilotPair = $copilotPair
+    }
+
+    # A licensed, enabled member with NO activity at all, the way 050 reads one: -Arm removal (a sign-in 200 days ago, no Cloud PC: the flat removal) or rightsize (a sign-in 15
+    # days ago: the right-size arm, which keeps a licence); -SignInDays overrides the arm's sign-in age; -OdSync adds the OneDrive client's sync traffic and nothing else (050's
+    # BACKGROUND_SYNC seat); -MeetingsOrganized adds organized Teams meetings (a human Teams signal that no counter sees).
+    function script:New-KsNaSeat {
+        param([ValidateSet('removal', 'rightsize')] [string]$Arm = 'removal', [int]$SignInDays = -1, [int]$MailboxMB = 1500, [switch]$OdSync, [string[]]$Skus = @('SPE_E3'), [int]$MeetingsOrganized = 0)
+        $seat = [UserContext]::new()
+        $seat.UPN = $script:ksUpn
+        $seat.IsLicensed = $true
+        $seat.IsAccountEnabled = $true
+        [decimal]$monthly = 0
+        $seat.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($held in $Skus) {
+            foreach ($token in (@($held) + @(@($script:ksNaSku.SuiteIncludes[$held]) | Where-Object { $_ }))) { [void]$seat.EffectiveSkuSet.Add($token) }
+            $monthly += [decimal](Get-SkuMonthlyPrice $held)
+        }
+        $seat.SkuList = [string[]]$Skus
+        $seat.MonthlyCost = [math]::Round($monthly, 2)
+        $seat.AnnualCost = [math]::Round($monthly * 12, 2)
+        $seat.LicenseFriendly = ($Skus -join '+')
+        $seat.SignInDataLoaded = $true
+        $seat.LastSignIn = '2025-03-01'
+        $seat.DaysSinceSignIn = $(if ($SignInDays -ge 0) { $SignInDays } elseif ($Arm -eq 'rightsize') { 15 } else { 200 })
+        $seat.CaPolicies = ''
+        $seat.RiskPolicies = ''
+        $seat.MdoPolicyCoverage = ''
+        $seat.ForwardingTarget = ''
+        $seat.MailboxType = 'UserMailbox'
+        $seat.MailboxLocation = 'Cloud'
+        $seat.MailboxSizeMB = $MailboxMB
+        $seat.HasExchangeEntitlement = $true
+        $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+        $seat.MissingDataSources = [string[]]@()
+        if ($OdSync) { $seat.ODSynced = 5; $seat.ODTotal = 5; $seat.HasAnyActivity = $true }
+        if ($MeetingsOrganized -gt 0) { $seat.TeamsMeetingsOrganized = $MeetingsOrganized }
+        return $seat
+    }
+
+    # The tenant the pair reads, plus the audit-log keys the way the orchestrator threads them (New-KsTenant); -NoAudit leaves every audit key out (a tenant as it was before the
+    # audit-log collector); -Partial reads every family 63 of the 90 days; -DeadPipeline lets no family return a record; -AppsUnmeasured withholds the Microsoft 365 Apps usage report;
+    # -CopilotUnmeasured withholds the Copilot usage report (scenario 100's unmeasured form of the reclaim).
+    function script:New-KsNaTenant {
+        param($AuditProfile = @{}, [string[]]$Confirmed = @(), [bool]$Coverage = $false, [bool]$Loaded = $true, [switch]$Partial, [switch]$DeadPipeline, [switch]$NoAudit, [switch]$AppsUnmeasured, [switch]$CopilotUnmeasured, [int]$InactiveSignInDays = 30)
+        $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+        if ($AppsUnmeasured) { $available = @($available | Where-Object { $_ -ne 'M365AppUsageData' }) }
+        if ($CopilotUnmeasured) { $available = @($available | Where-Object { $_ -ne 'CopilotData' }) }
+        $tenant = @{
+            SkuData                   = $script:ksNaSku
+            AvailableData             = $available
+            ReportPeriod              = 'D90'
+            InactiveSignInDays        = $InactiveSignInDays
+            MdoCoverageChecked        = $true
+            BusinessFamilyProvisioned = 0
+            UserDisabledPlansMap      = @{ $script:ksUpn = @() }
+            Lookups                   = @{ Activations = @{} }
+            ExoConnected              = $true
+            ExoDataPopulated          = $true
+        }
+        if ($NoAudit) { return $tenant }
+        $days = $(if ($Partial) { 63 } else { 90 })
+        $familyOf = { New-KsFamily -Complete (-not $Partial) -Observed (-not $DeadPipeline) -DaysRead $days }
+        $audit = New-KsTenant -AuditProfile $AuditProfile -Confirmed $Confirmed -Coverage $Coverage -Loaded $Loaded -Families @{ powerapps = (& $familyOf); flow = (& $familyOf); copilot = (& $familyOf) }
+        foreach ($key in $audit.Keys) { $tenant[$key] = $audit[$key] }
+        $tenant['AuditLogComplete'] = (-not $Partial)
+        $tenant['AuditLogDaysRead'] = $days
+        return $tenant
+    }
+
+    # One real run of 050 and 170 (or, with -Scenarios, of the scenarios given: 100 alone, 100 beside 050) over a seat stamped by the REAL stamper. -ByHand puts values on the seat BEFORE
+    # the stamping (the way a test or a trait can put a count on a context). The assertion on the scenario error total is here so that EVERY case checks it: an unresolved command
+    # inside an Evaluate block is swallowed as a skipped scenario.
+    function script:Get-KsNaRun {
+        param($Seat, $Tenant, [hashtable]$ByHand = @{}, [hashtable[]]$Scenarios = $null)
+        foreach ($name in $ByHand.Keys) { $Seat.$name = $ByHand[$name] }
+        Set-AuditLogContextFields -Ctx $Seat -Upn $script:ksUpn -Tenant $Tenant
+        Reset-ScenarioErrorTotal
+        $scenarioList = $(if ($null -ne $Scenarios) { $Scenarios } else { $script:ksNaPair })
+        $recs = @(Invoke-Scenarios -Scenarios $scenarioList -Context $Seat -TenantContext $Tenant)
+        (Get-ScenarioErrorTotal) | Should -Be 0 -Because 'an unresolved command inside an Evaluate block is swallowed as a skipped scenario, so the card text alone would fail for the wrong reason'
+        return [pscustomobject]@{ Recs = $recs; Seat = $Seat; Tenant = $Tenant; Tags = @($recs | ForEach-Object { $_.Tag } | Sort-Object) }
+    }
+
+    # The run's card of one tag, or $null (under Set-StrictMode an index into an empty array throws, so the empty case is answered first).
+    function script:Select-KsNaRec {
+        param($Run, [string]$Tag)
+        $matched = @($Run.Recs | Where-Object { $_.Tag -eq $Tag })
+        if ($matched.Count -eq 0) { return $null }
+        return $matched[0]
+    }
+
+    # The run as master books it: the same cards, and on each the same figure, confidence, tier, category and text, byte for byte.
+    function script:Assert-KsNaSameRun {
+        param($Actual, $Expected, [string]$What)
+        ($Actual.Tags -join ',') | Should -BeExactly ($Expected.Tags -join ',') -Because "$What : the same cards fire"
+        foreach ($tag in $Expected.Tags) {
+            $a = Select-KsNaRec $Actual $tag
+            $e = Select-KsNaRec $Expected $tag
+            $a.Savings | Should -Be $e.Savings -Because "$What : $tag figure"
+            $a.Confidence | Should -BeExactly $e.Confidence -Because "$What : $tag confidence"
+            $a.Tier | Should -Be $e.Tier -Because "$What : $tag tier"
+            $a.Category | Should -BeExactly $e.Category -Because "$What : $tag category"
+            $a.Text | Should -BeExactly $e.Text -Because "$What : $tag text"
+        }
     }
 }
 
@@ -1288,6 +1417,487 @@ Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and
         $partial.Rec.Savings | Should -Be 0
         $partial.Rec.Text | Should -Match ([regex]::Escape($Clause))
         $partial.Rec.Text | Should -Not -Match ([regex]::Escape(" -- the license is serving")) -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split of 135, as in 130)"
+    }
+}
+
+Describe 'Task 4 -- 050 reads the audit log: its activity gate and its passive-sync exclusion (the real Evaluate; the confirmed seat, its unconfirmed twin and the seat with no audit data)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsNa
+    }
+
+    # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses.
+    $ksNaLegs = @(
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3 }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2 }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1 }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4 }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5 }
+    )
+    $ksNaGateCases = foreach ($gateArm in @('removal', 'rightsize')) {
+        foreach ($leg in $ksNaLegs) { @{ Arm = $gateArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+    }
+    # BACKGROUND_SYNC has three arms; the sign-in age and the tenant's inactivity threshold put a sync-only seat on each (050 reads a sign-in within 30 days as "recent", and a seat is dormant
+    # from the run's -InactiveSignInDays: a sign-in 45 days ago needs a threshold above 45 to be neither recent nor dormant, which is the grid trait syncStaleSignIn).
+    $ksNaSyncArms = @(
+        @{ SyncArm = 'the 10-day Review arm'; SignIn = 10; Inactive = 30; Unmeasured = $false; Tier = 2; Booked = $false; Lead = 'which contradicts the abandoned-device reading this pattern usually indicates' }
+        @{ SyncArm = 'the apps-unmeasured Review arm'; SignIn = 45; Inactive = 60; Unmeasured = $true; Tier = 2; Booked = $false; Lead = 'could not be measured this run (the Microsoft 365 Apps usage report was not collected)' }
+        @{ SyncArm = 'the stale Tier-1 arm'; SignIn = 45; Inactive = 60; Unmeasured = $false; Tier = 1; Booked = $true; Lead = 'This usually indicates an abandoned, powered-on device.' }
+    )
+    $ksNaSyncCases = foreach ($syncArm in $ksNaSyncArms) {
+        foreach ($leg in $ksNaLegs) {
+            @{ SyncArm = $syncArm.SyncArm; SignIn = $syncArm.SignIn; Inactive = $syncArm.Inactive; Unmeasured = $syncArm.Unmeasured; Tier = $syncArm.Tier; Booked = $syncArm.Booked; Lead = $syncArm.Lead
+               Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value }
+        }
+    }
+
+    It '<Arm> arm: <Name>, once <Family> is confirmed, takes the seat out of NO_ACTIVITY; the unconfirmed twin and the twin confirmed for another family fire exactly as the seat with no audit data' -ForEach $ksNaGateCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $base = Get-KsNaRun (New-KsNaSeat -Arm $Arm) (New-KsNaTenant -NoAudit)
+        $baseRec = Select-KsNaRec $base 'NO_ACTIVITY'
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: this seat is idle on master, and 050 books its Tier-1 card'
+        $baseRec.Tier | Should -Be 1
+        $baseRec.Savings | Should -BeGreaterThan 0
+
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm $Arm) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family))
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        ($hit.Tags -contains 'NO_ACTIVITY') | Should -BeFalse -Because "$Name in a confirmed $Family family is a person at work"
+        ($hit.Tags -contains 'COLD_STORAGE') | Should -BeFalse
+        ($hit.Tags -contains 'BACKGROUND_SYNC') | Should -BeFalse
+        $hit.Recs.Count | Should -Be 0 -Because 'the Tier-1 card is withdrawn, never zeroed in place (OutputWriter would book the whole licence for a Tier-1 rec at 0), and a small mailbox leaves 170 nothing to say'
+
+        $twin = Get-KsNaRun (New-KsNaSeat -Arm $Arm) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @())
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm $Arm) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed $others)) $base 'a twin whose family is not the confirmed one'
+    }
+
+    It 'on <SyncArm>: <Name>, once <Family> is confirmed, takes the sync-only seat out of BACKGROUND_SYNC; the unconfirmed twin fires exactly as the seat with no audit data' -ForEach $ksNaSyncCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $seatArgs = @{ OdSync = $true; SignInDays = $SignIn }
+        $tenantArgs = @{ InactiveSignInDays = $Inactive; AppsUnmeasured = $Unmeasured }
+        $base = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -NoAudit @tenantArgs)
+        $sync = Select-KsNaRec $base 'BACKGROUND_SYNC'
+        $sync | Should -Not -BeNullOrEmpty -Because 'non-vacuity: this seat is the abandoned-device shape on master'
+        $sync.Text | Should -Match ([regex]::Escape($Lead)) -Because "non-vacuity: the seat is on $SyncArm"
+        $sync.Tier | Should -Be $Tier
+        if ($Booked) {
+            $sync.Savings | Should -Be $base.Seat.AnnualCost -Because 'the Tier-1 arm books the whole licence on the abandoned-device premise'
+            $sync.Confidence | Should -BeExactly 'Medium'
+        }
+        else {
+            $sync.Savings | Should -Be 0
+            $sync.Confidence | Should -BeExactly 'Review'
+        }
+
+        $hit = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family) @tenantArgs)
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        ($hit.Tags -contains 'BACKGROUND_SYNC') | Should -BeFalse -Because "$Name is a person at work, not an abandoned device"
+        $hit.Recs.Count | Should -Be 0 -Because 'the seat has a person behind it: 050 reports nothing and a small mailbox leaves 170 nothing to say'
+
+        $twin = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @() @tenantArgs)
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+    }
+
+    It 'reads the audit contribution alone, not the human-use builder: connected hours on a Cloud PC (one of the builder''s other items) leave an idle seat idle, with or without the audit log' {
+        $set = @{ CpcUsageHours = 5 }
+        $base = Get-KsNaRun (New-KsNaSeat -Arm removal) (New-KsNaTenant -NoAudit) -ByHand $set
+        (Select-KsNaRec $base 'NO_ACTIVITY') | Should -Not -BeNullOrEmpty -Because '050 does not read Cloud PC hours: they are not activity this gate counts'
+        @(Get-HumanAppUseEvidence -Ctx $base.Seat -Tenant $base.Tenant).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the builder WOULD name the hours, so a gate that read the builder would take the seat'
+        $quiet = Get-KsNaRun (New-KsNaSeat -Arm removal) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true) -ByHand $set
+        Assert-KsNaSameRun $quiet $base 'connected Cloud PC hours beside a measured zero in the log'
+    }
+
+    It 'counts a confirmed launch from a PARTIAL read with no coverage statement: the seat leaves NO_ACTIVITY on both arms (a positive is a lower bound, and needs neither a complete read nor the switch)' {
+        foreach ($arm in @('removal', 'rightsize')) {
+            $base = Get-KsNaRun (New-KsNaSeat -Arm $arm) (New-KsNaTenant -NoAudit)
+            (Select-KsNaRec $base 'NO_ACTIVITY') | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $arm seat is idle on master"
+            $hit = Get-KsNaRun (New-KsNaSeat -Arm $arm) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Coverage $false -Partial)
+            Assert-KsInt $hit.Seat.PpAppLaunches 3 'PpAppLaunches'
+            $hit.Recs.Count | Should -Be 0 -Because "a launch seen in 63 of the 90 days is a person at work ($arm arm)"
+        }
+    }
+
+    It 'leaves an idle seat idle while the log cannot speak for it, on both arms: <Name>' -ForEach @(
+        @{ Name = 'a launch put on the context by hand while the collection is not loaded (N1)'; Case = 'unloaded' }
+        @{ Name = 'a measured zero (every family confirmed, the coverage stated)'; Case = 'measured' }
+        @{ Name = 'an observed zero (every family confirmed, no coverage statement)'; Case = 'observed' }
+        @{ Name = 'an unreadable launch count under a confirmed family'; Case = 'unreadable' }
+    ) {
+        $allThree = @('powerapps', 'flow', 'copilot')
+        foreach ($arm in @('removal', 'rightsize')) {
+            $byHand = @{}
+            switch ($Case) {
+                'unloaded' {
+                    $tenant = New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed $allThree -Coverage $true -Loaded $false
+                    $byHand = @{ PpAppLaunches = 3 }
+                }
+                'measured' { $tenant = New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed $allThree -Coverage $true }
+                'observed' { $tenant = New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed $allThree -Coverage $false }
+                'unreadable' { $tenant = New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 'abc' } } -Confirmed $allThree -Coverage $true }
+            }
+            $base = Get-KsNaRun (New-KsNaSeat -Arm $arm) (New-KsNaTenant -NoAudit)
+            $run = Get-KsNaRun (New-KsNaSeat -Arm $arm) $tenant -ByHand $byHand
+            (Select-KsNaRec $base 'NO_ACTIVITY') | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $arm seat is idle on master"
+            switch ($Case) {
+                'unloaded' { Assert-KsInt $run.Seat.PpAppLaunches 3 'PpAppLaunches (set by hand: an unloaded collection stamps nothing)' }
+                'measured' { Assert-KsInt $run.Seat.PpAppLaunches 0 'PpAppLaunches (a measured zero is stamped, and is not use)' }
+                'observed' { Assert-KsBlank $run.Seat.PpAppLaunches 'PpAppLaunches (an observed zero stamps nothing)' }
+                'unreadable' { Assert-KsBlank $run.Seat.PpAppLaunches 'PpAppLaunches (an unreadable count is unread)' }
+            }
+            Assert-KsNaSameRun $run $base "$Name ($arm arm)"
+        }
+    }
+}
+
+Describe 'Task 4 -- 170 reads the audit log: the twin of 050''s gate, and the sync-only wording (R2) (the real Evaluate)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsNa
+        $script:ksNaClosing = 'The account is in use, so this is a data-hygiene observation rather than a licensing finding.'
+    }
+
+    $ksNaLegs170 = @(
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches' }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events' }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event' }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions' }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions' }
+    )
+    $ksNaR2Cases = foreach ($seatKind in @('sync', 'audit-only')) {
+        foreach ($leg in $ksNaLegs170) { @{ SeatKind = $seatKind; Name = $leg.Name; Entry = $leg.Entry; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase } }
+    }
+
+    It 'on a <SeatKind> seat with a 15 GB mailbox, <Name> in a confirmed family makes STORAGE_WARNING name it in the activity sentence and close with the standard wording, never "the only measured activity is OneDrive sync"; the unconfirmed twin is the card master writes' -ForEach $ksNaR2Cases {
+        $seatArgs = @{ MailboxMB = 15360 }
+        if ($SeatKind -eq 'sync') { $seatArgs['OdSync'] = $true; $seatArgs['SignInDays'] = 10 }
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $base = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -NoAudit)
+        if ($SeatKind -eq 'sync') {
+            ($base.Tags -join ',') | Should -BeExactly 'BACKGROUND_SYNC,STORAGE_WARNING' -Because 'non-vacuity: master reports this seat as an abandoned device and its storage card says the only activity is sync'
+            (Select-KsNaRec $base 'STORAGE_WARNING').Text | Should -Match 'The only measured activity is OneDrive sync traffic'
+        }
+        else {
+            ($base.Tags -join ',') | Should -BeExactly 'COLD_STORAGE,NO_ACTIVITY' -Because 'non-vacuity: master reports this seat as idle with a big mailbox'
+        }
+
+        $hit = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family))
+        ($hit.Tags -join ',') | Should -BeExactly 'STORAGE_WARNING' -Because 'the seat is no longer idle: 050 books nothing and 170 reports the data'
+        $card = Select-KsNaRec $hit 'STORAGE_WARNING'
+        $counters = $(if ($SeatKind -eq 'sync') { '5 OneDrive actions; ' } else { '' })
+        $card.Text | Should -Match ([regex]::Escape(" Measured activity in the report period: $counters$Phrase observed in the last 90 days. All measured workloads sit below"))
+        $card.Text | Should -Not -Match 'only measured activity is OneDrive sync'
+        $card.Text | Should -Match ([regex]::Escape($script:ksNaClosing))
+        $card.Savings | Should -Be 0
+        $card.Tier | Should -Be 2
+        $card.Confidence | Should -BeExactly 'Review'
+
+        $twin = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @())
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+    }
+
+    It 'keeps the sentence of a true sync-only seat byte for byte: the sync traffic named, the sync-only closing, no audit item' {
+        $run = Get-KsNaRun (New-KsNaSeat -OdSync -SignInDays 10 -MailboxMB 15360) (New-KsNaTenant -NoAudit)
+        (Select-KsNaRec $run 'STORAGE_WARNING').Text | Should -BeExactly "Significant stored data on an account with low measured activity: mailbox 15 GB. Measured activity in the report period: 5 OneDrive actions. All measured workloads sit below this tool's Low-activity thresholds (Exchange 50, Teams 20, OneDrive 10, SharePoint 10). The only measured activity is OneDrive sync traffic, which a powered-on device generates without a person -- confirming the account is genuinely in use may be worth doing before treating this as a data-hygiene question."
+        # ... and with the log loaded, the coverage stated and every family confirmed but nothing seen (a measured zero), it is the same sentence
+        $quiet = Get-KsNaRun (New-KsNaSeat -OdSync -SignInDays 10 -MailboxMB 15360) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true)
+        Assert-KsNaSameRun $quiet $run 'a measured zero'
+    }
+
+    It 'words a PARTIAL read of the family with the partial phrase, in the same activity sentence' {
+        $hit = Get-KsNaRun (New-KsNaSeat -OdSync -SignInDays 10 -MailboxMB 15360) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -Partial)
+        (Select-KsNaRec $hit 'STORAGE_WARNING').Text | Should -Match ([regex]::Escape(' Measured activity in the report period: 5 OneDrive actions; 3 Power Apps launches observed in the collected portions of the last 90 days. All measured workloads sit below'))
+        (Select-KsNaRec $hit 'STORAGE_WARNING').Text | Should -Match ([regex]::Escape($script:ksNaClosing))
+    }
+
+    It 'names the audit item LAST, after the counters and the mail reads, and keeps the organized-meetings fallback for the counters it was written for' {
+        # organized meetings are a human Teams signal no counter sees: the fallback names them, then the audit item follows
+        $meetings = Get-KsNaRun (New-KsNaSeat -MailboxMB 15360 -MeetingsOrganized 6) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps'))
+        (Select-KsNaRec $meetings 'STORAGE_WARNING').Text | Should -Match ([regex]::Escape(' Measured activity in the report period: 6 Teams meetings organized; 3 Power Apps launches observed in the last 90 days. All measured workloads sit below'))
+        # a mailbox somebody reads is named before the audit item
+        $reads = Get-KsNaRun (New-KsNaSeat -MailboxMB 15360) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ FlowAuthoringEvents = 2 } } -Confirmed @('flow')) -ByHand @{ EmailRead = 25 }
+        (Select-KsNaRec $reads 'STORAGE_WARNING').Text | Should -Match ([regex]::Escape(' Measured activity in the report period: 25 messages read; 2 flow authoring events observed in the last 90 days. All measured workloads sit below'))
+        # CONTROL: the same two seats without the audit log say what master says
+        (Select-KsNaRec (Get-KsNaRun (New-KsNaSeat -MailboxMB 15360 -MeetingsOrganized 6) (New-KsNaTenant -NoAudit)) 'STORAGE_WARNING').Text | Should -Match ([regex]::Escape(' Measured activity in the report period: 6 Teams meetings organized. All measured workloads sit below'))
+        (Select-KsNaRec (Get-KsNaRun (New-KsNaSeat -MailboxMB 15360) (New-KsNaTenant -NoAudit) -ByHand @{ EmailRead = 25 }) 'STORAGE_WARNING').Text | Should -Match ([regex]::Escape(' Measured activity in the report period: 25 messages read. All measured workloads sit below'))
+    }
+
+    It 'names the audit contribution ALONE, never the human-use builder''s other items: a seat that also has Cloud PC hours gets only the audit item in the activity sentence' {
+        $hit = Get-KsNaRun (New-KsNaSeat -MailboxMB 15360) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')) -ByHand @{ CpcUsageHours = 5 }
+        @(Get-HumanAppUseEvidence -Ctx $hit.Seat -Tenant $hit.Tenant).Count | Should -Be 2 -Because 'non-vacuity: the builder names the Cloud PC hours AND the audit item for this seat'
+        $text = (Select-KsNaRec $hit 'STORAGE_WARNING').Text
+        $text | Should -Match ([regex]::Escape(' Measured activity in the report period: 3 Power Apps launches observed in the last 90 days. All measured workloads sit below'))
+        $text | Should -Not -Match 'Cloud PC'
+    }
+
+    It 'still needs the size bars: a confirmed launch on a small mailbox gets no storage card, and a big mailbox with busy counters gets none either' {
+        (Get-KsNaRun (New-KsNaSeat -MailboxMB 1500) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps'))).Recs.Count | Should -Be 0
+        $busy = Get-KsNaRun (New-KsNaSeat -MailboxMB 15360) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')) -ByHand @{ EmailSend = 60; EmailReceive = 60; EmailTotal = 120; HasAnyActivity = $true }
+        (Select-KsNaRec $busy 'STORAGE_WARNING') | Should -BeNullOrEmpty -Because 'the Low bars are 170''s own, and the audit term widens the activity conjunct only'
+    }
+}
+
+Describe 'Task 4 -- 050''s Power Platform note is three-state: today''s two sentences while the log cannot speak, the absence stated when it can (both forms, the real Evaluate)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsNa
+        $script:ksNaPpSkus = @('SPE_E3', 'POWERAPPS_PER_USER')
+        # non-vacuity: the friendly name the literals below are written with
+        (Resolve-SkuFriendlyName 'POWERAPPS_PER_USER') | Should -BeExactly 'Power Apps Premium'
+    }
+
+    $ksNaPpStates = @(
+        @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'the coverage stated, but only two of the three families confirmed'; Case = 'twoConfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed and the coverage stated, but the collection is not loaded'; Case = 'unloaded'; Kind = 'unread'; Window = '' }
+        @{ State = 'every family confirmed, no coverage statement (an observed zero)'; Case = 'observed'; Kind = 'observed'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed, the coverage stated, but read incompletely (an observed zero)'; Case = 'partial'; Kind = 'observed'; Window = 'in the 63 of the last 90 days the audit log covered' }
+        @{ State = 'every family confirmed and the coverage stated (a measured zero)'; Case = 'measured'; Kind = 'measured'; Window = 'in the last 90 days' }
+    )
+    $ksNaPpCases = foreach ($ppArm in @('removal', 'rightsize')) {
+        foreach ($ppState in $ksNaPpStates) { @{ Arm = $ppArm; State = $ppState.State; Case = $ppState.Case; Kind = $ppState.Kind; Window = $ppState.Window } }
+    }
+
+    It '<Arm> form, <State>: the note reads as the <Kind> note, nothing else in the card moves, and the card stays at Review' -ForEach $ksNaPpCases {
+        $allThree = @('powerapps', 'flow', 'copilot')
+        $unreadNote = $(if ($Arm -eq 'removal') {
+                ' Note: user holds Power Apps Premium -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing.'
+            } else {
+                ' Note: user holds Power Apps Premium -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before changing the license.'
+            })
+        $action = $(if ($Arm -eq 'removal') { 'removing' } else { 'changing the license' })
+        $expected = switch ($Kind) {
+            'unread' { $unreadNote }
+            'observed' { ' Note: user holds Power Apps Premium -- the audit log shows no Power Apps launch, flow authoring or agent event by this account ' + $Window + ', but it may not cover every environment. Flow runs and model-driven app use are not in the audit log, so review usage in the Power Platform admin center before ' + $action + '.' }
+            'measured' { ' Note: user holds Power Apps Premium -- the audit log shows no Power Apps launch, flow authoring or agent event by this account ' + $Window + '. Flow runs and model-driven app use are not in the audit log, so verify those in the Power Platform admin center if the account relies on them.' }
+        }
+        $quiet = @{ $script:ksUpn = @{} }
+        $tenant = switch ($Case) {
+            'none' { New-KsNaTenant -NoAudit }
+            'unconfirmed' { New-KsNaTenant -AuditProfile $quiet -Confirmed @() -Coverage $true }
+            'twoConfirmed' { New-KsNaTenant -AuditProfile $quiet -Confirmed @('powerapps', 'flow') -Coverage $true }
+            'dead' { New-KsNaTenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true -DeadPipeline }
+            'unreadable' { New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 'abc' } } -Confirmed $allThree -Coverage $true }
+            'unloaded' { New-KsNaTenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true -Loaded $false }
+            'observed' { New-KsNaTenant -AuditProfile $quiet -Confirmed $allThree -Coverage $false }
+            'partial' { New-KsNaTenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true -Partial }
+            'measured' { New-KsNaTenant -AuditProfile $quiet -Confirmed $allThree -Coverage $true }
+        }
+
+        $base = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksNaPpSkus) (New-KsNaTenant -NoAudit)
+        $baseRec = Select-KsNaRec $base 'NO_ACTIVITY'
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: master books the card'
+        ([regex]::Matches($baseRec.Text, [regex]::Escape($unreadNote))).Count | Should -Be 1 -Because 'non-vacuity: master''s note is in master''s card once'
+        $baseRec.Confidence | Should -BeExactly 'Review'
+
+        $run = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksNaPpSkus) $tenant
+        $rec = Select-KsNaRec $run 'NO_ACTIVITY'
+        $rec | Should -Not -BeNullOrEmpty -Because 'the seat is idle in every state: the note is all that changes'
+        $rec.Text | Should -BeExactly $baseRec.Text.Replace($unreadNote, $expected) -Because "$State : only the Power Platform note changes"
+        if ($Kind -eq 'unread') { $rec.Text | Should -BeExactly $baseRec.Text -Because "$State : the unread card is master's card, byte for byte" }
+        else { $rec.Text | Should -Not -BeExactly $baseRec.Text }
+        $rec.Confidence | Should -BeExactly 'Review' -Because 'the note is non-empty in every state, so the Review demotion stays (a zero from the log never raises confidence)'
+        $rec.Tier | Should -Be $baseRec.Tier
+        $rec.Savings | Should -Be $baseRec.Savings
+        $rec.Category | Should -BeExactly $baseRec.Category
+        @($rec.Metadata.Keys | Sort-Object) -join ',' | Should -BeExactly (@($baseRec.Metadata.Keys | Sort-Object) -join ',') -Because 'no hatch and no stamp is added or lost'
+        if ($baseRec.Metadata.ContainsKey('NoActRightsizeSave')) { $rec.Metadata['NoActRightsizeSave'] | Should -Be $baseRec.Metadata['NoActRightsizeSave'] }
+        if ($baseRec.Metadata.ContainsKey('FlaggedSkus')) { (@($rec.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly (@($baseRec.Metadata['FlaggedSkus']) -join ',') }
+    }
+
+    It 'speaks only for a holder of a Power Platform licence: without one the flat removal carries no note in any state and stays High (the demotion rests on the note)' -ForEach @(
+        @{ Case = 'none' }
+        @{ Case = 'observed' }
+        @{ Case = 'measured' }
+    ) {
+        $allThree = @('powerapps', 'flow', 'copilot')
+        $tenant = switch ($Case) {
+            'none' { New-KsNaTenant -NoAudit }
+            'observed' { New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed $allThree -Coverage $false }
+            'measured' { New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed $allThree -Coverage $true }
+        }
+        $base = Get-KsNaRun (New-KsNaSeat -Arm removal) (New-KsNaTenant -NoAudit)
+        $run = Get-KsNaRun (New-KsNaSeat -Arm removal) $tenant
+        (Select-KsNaRec $base 'NO_ACTIVITY').Confidence | Should -BeExactly 'High' -Because 'non-vacuity: a licence-only flat removal is High on master'
+        (Select-KsNaRec $run 'NO_ACTIVITY').Text | Should -Not -Match 'user holds'
+        Assert-KsNaSameRun $run $base "no Power Platform licence, $Case"
+    }
+
+    It 'never reaches the note for a holder the log shows at work: the gate takes the seat first (the clause''s Positive state is unreachable here)' -ForEach @(
+        @{ Arm = 'removal' }
+        @{ Arm = 'rightsize' }
+    ) {
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksNaPpSkus) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2 } } -Confirmed @('powerapps', 'flow'))
+        $hit.Recs.Count | Should -Be 0
+        (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow', 'copilot')).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the clause does answer Positive for this seat, and 050 never builds the note'
+    }
+}
+
+Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the premise it asserts is the one the log contradicts (the real Evaluate of 100, alone and beside 050)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Initialize-KsNa
+        # A Business Premium seat holding Copilot Business (a stack the seat sweep's grid holds), with and without Teams Premium. The add-ons are priced, so the money the cases look for exists.
+        $script:ksCpSkus = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
+        $script:ksCpTpSkus = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS', 'M365_TEAMS_PREMIUM')
+        (Get-SkuMonthlyPrice 'MICROSOFT_365_COPILOT_FOR_BUSINESS') | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM') | Should -BeGreaterThan 0
+        # An account that works in its mailbox: any human activity routes 100 to its WATCHLIST branch and keeps 050 silent.
+        $script:ksCpActive = @{ HasAnyActivity = $true; EmailSend = 60; EmailReceive = 40; EmailTotal = 100 }
+        # ONBOARDING_WATCH is 030's card for an account inside its onboarding window and 100 reads its presence: a stub plays 030's part so that the REAL 100 still runs through Invoke-Scenarios.
+        $script:ksCpWatchStub = @{
+            Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding'; Tier = 2; Confidence = 'Review'; Priority = 30; DependsOn = @()
+            Evaluate = {
+                param($ctx, $priorResults, $tenant)
+                $watch = [Recommendation]::new()
+                $watch.Tag = 'ONBOARDING_WATCH'; $watch.Category = 'Onboarding'; $watch.Savings = 0; $watch.Confidence = 'Review'; $watch.Tier = 2
+                return $watch
+            }
+        }
+    }
+
+    # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses.
+    $ksCpLegs = @(
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3 }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2 }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1 }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4 }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5 }
+    )
+    $ksCpCases = foreach ($cpArm in @('removal', 'rightsize')) {
+        foreach ($leg in $ksCpLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+    }
+
+    It '<Arm> arm: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot seat -- 100 alone books nothing and beside 050 the seat has no card; the unconfirmed twin and the twin confirmed for another family are master''s cards' -ForEach $ksCpCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+
+        # master, 100 alone: nothing claims the seat, so the reclaim books the whole add-on
+        $master = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotOnly
+        ($master.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: with nothing else on the seat, 100 books the reclaim on this idle Copilot seat'
+        $reclaim = Select-KsNaRec $master 'COPILOT_RECLAIM'
+        $reclaim.Savings | Should -BeGreaterThan 0
+        $reclaim.Confidence | Should -BeExactly 'High'
+        $reclaim.Tier | Should -Be 2
+
+        # 100 alone, the leg confirmed: the reclaim is void, and it was the only card 100 wrote for this seat
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotOnly
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "$Name in a confirmed $Family family contradicts 'zero M365 workload activity'"
+        $hit.Recs.Count | Should -Be 0 -Because 'the reclaim was the only card 100 wrote for this seat'
+
+        # beside 050: master has 050's whole-licence card and 100 stands down on its presence; on audit use 050 withdraws it and 100 must not take its place with the add-on's money
+        $pairBase = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotPair
+        ($pairBase.Tags -join ',') | Should -BeExactly 'NO_ACTIVITY' -Because 'non-vacuity: on master 050 books this seat and 100 stands down on its presence'
+        $pair = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotPair
+        Assert-KsInt $pair.Seat.$Prop $Value $Prop
+        $pair.Recs.Count | Should -Be 0 -Because '050 withdraws its card on the audit use and 100 books no Copilot money in its place'
+        @($pair.Recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+
+        # the unconfirmed twin and the twin confirmed for another family are master's cards, byte for byte
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotOnly) $master 'the unconfirmed twin, 100 alone'
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotPair) $pairBase 'the unconfirmed twin, beside 050'
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed $others) -Scenarios $script:ksNaCopilotOnly) $master 'a twin whose family is not the confirmed one'
+    }
+
+    It 'the reclaim''s other forms are void too, for every form asserts "no M365 workload activity": <Form>' -ForEach @(
+        @{ Form = 'the Copilot usage report unavailable (Review, no figure)'; Case = 'unmeasured'; Marker = 'the Copilot usage report was unavailable this run' }
+        @{ Form = 'the account inside its onboarding window (Review, no figure)'; Case = 'onboarding'; Marker = 'still inside its onboarding window' }
+    ) {
+        $auditProfile = @{ $script:ksUpn = @{ AppLaunches = 3 } }
+        $scenarios = @($(if ($Case -eq 'onboarding') { @($script:ksCpWatchStub) + @($script:ksNaCopilotOnly) } else { @($script:ksNaCopilotOnly) }))
+        $tenantArgs = @{ CopilotUnmeasured = ($Case -eq 'unmeasured') }
+        $master = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit @tenantArgs) -Scenarios $scenarios
+        $form = Select-KsNaRec $master 'COPILOT_RECLAIM'
+        $form | Should -Not -BeNullOrEmpty -Because "non-vacuity: master writes the $Form card"
+        $form.Text | Should -Match ([regex]::Escape($Marker))
+        $form.Savings | Should -Be 0
+        $form.Confidence | Should -BeExactly 'Review'
+
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @('powerapps') @tenantArgs) -Scenarios $scenarios
+        ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "a launch in a confirmed family contradicts the premise of the $Form card as it does the booked one"
+        @($hit.Recs | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' }).Count | Should -Be 0 -Because 'the stub''s card is not 100''s; 100 writes nothing else for this seat'
+
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @() @tenantArgs) -Scenarios $scenarios) $master 'the unconfirmed twin'
+    }
+
+    It 'stands down on a POSITIVE only: <Name> leaves the reclaim exactly as master writes it' -ForEach @(
+        @{ Name = 'a measured zero (every family confirmed, the coverage stated)'; Case = 'measured' }
+        @{ Name = 'an observed zero (every family confirmed, no coverage statement)'; Case = 'observed' }
+        @{ Name = 'an unreadable launch count under a confirmed family'; Case = 'unreadable' }
+        @{ Name = 'a launch put on the context by hand while the collection is not loaded (N1)'; Case = 'unloaded' }
+    ) {
+        $allThree = @('powerapps', 'flow', 'copilot')
+        $byHand = @{}
+        $tenant = switch ($Case) {
+            'measured' { New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed $allThree -Coverage $true }
+            'observed' { New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{} } -Confirmed $allThree -Coverage $false }
+            'unreadable' { New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 'abc' } } -Confirmed $allThree -Coverage $true }
+            'unloaded' {
+                $byHand = @{ PpAppLaunches = 3 }
+                New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed $allThree -Coverage $true -Loaded $false
+            }
+        }
+        $master = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotOnly
+        (Select-KsNaRec $master 'COPILOT_RECLAIM') | Should -Not -BeNullOrEmpty -Because 'non-vacuity: master books the reclaim on this idle Copilot seat'
+        $run = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpSkus) $tenant -ByHand $byHand -Scenarios $script:ksNaCopilotOnly
+        (Select-KsNaRec $run 'COPILOT_RECLAIM') | Should -Not -BeNullOrEmpty -Because "$Name is no use: only a positive count stands the reclaim down"
+        Assert-KsNaSameRun $run $master $Name
+    }
+
+    It 'an ACTIVE seat (it reads and writes mail) keeps master''s WATCHLIST card byte for byte when <Name> is confirmed: the stand-down is a guard on the reclaim, not a gate on the pipeline' -ForEach $ksCpLegs {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $base = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        ($base.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'non-vacuity: an active seat with no Copilot usage is 100''s training candidate, and 050 does not fire on it'
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        Assert-KsNaSameRun $hit $base "$Name confirmed on an active seat"
+    }
+
+    It 'an ACTIVE seat with Teams Premium keeps master''s Teams Premium overlap card, the figure included, when <Name> is confirmed: the audit reading is not a term of the flag that card reads' -ForEach $ksCpLegs {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $base = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpTpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        ($base.Tags -join ',') | Should -BeExactly 'AI_ADDON_OVERLAP,COPILOT_WATCHLIST' -Because 'non-vacuity: an active seat with both add-ons and no meetings organized gets the overlap card beside the watchlist'
+        $overlap = Select-KsNaRec $base 'AI_ADDON_OVERLAP'
+        $overlap.Savings | Should -BeGreaterThan 0
+        $overlap.Confidence | Should -BeExactly 'High'
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpTpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        Assert-KsNaSameRun $hit $base "$Name confirmed on an active seat with Teams Premium"
+    }
+
+    It 'CONSEQUENCE of the separate flag (a design call): an idle seat with Teams Premium that the log shows at work gets the overlap card any active seat gets, and no reclaim; its unconfirmed twin is 050''s whole-licence card' {
+        $auditProfile = @{ $script:ksUpn = @{ AppLaunches = 3 } }
+        $active = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpTpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        $activeOverlap = Select-KsNaRec $active 'AI_ADDON_OVERLAP'
+        $activeOverlap | Should -Not -BeNullOrEmpty -Because 'non-vacuity: an active seat with both add-ons gets the overlap card'
+
+        $base = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpTpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotPair
+        ($base.Tags -join ',') | Should -BeExactly 'NO_ACTIVITY' -Because 'non-vacuity: on master 050 books the whole licence of the idle seat and 100 stands down on its presence'
+
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpTpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @('powerapps')) -Scenarios $script:ksNaCopilotPair
+        ($hit.Tags -join ',') | Should -BeExactly 'AI_ADDON_OVERLAP' -Because '050 withdraws, the reclaim stands down on the audit use, and the overlap card (its premise is the meetings organized, not idleness) is the one an active seat gets'
+        $overlap = Select-KsNaRec $hit 'AI_ADDON_OVERLAP'
+        $overlap.Text | Should -BeExactly $activeOverlap.Text
+        $overlap.Savings | Should -Be $activeOverlap.Savings
+        $overlap.Confidence | Should -BeExactly 'High'
+
+        $twin = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpTpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotPair
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+    }
+
+    It 'the Savings-0 information cards are untouched: a Copilot add-on with no qualifying base keeps its PREREQUISITE card whether or not the log shows the account at work' {
+        $skus = @('MICROSOFT_365_COPILOT_FOR_BUSINESS')
+        $base = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $skus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotOnly
+        ($base.Tags -join ',') | Should -BeExactly 'COPILOT_PREREQUISITE' -Because 'non-vacuity: master writes the prerequisite card for an add-on with no base'
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $skus) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps')) -Scenarios $script:ksNaCopilotOnly
+        Assert-KsInt $hit.Seat.PpAppLaunches 3 'PpAppLaunches'
+        Assert-KsNaSameRun $hit $base 'a confirmed launch beside an add-on with no base'
     }
 }
 
