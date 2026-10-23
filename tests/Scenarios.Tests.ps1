@@ -24974,7 +24974,8 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
         $ctx = New-Mv135Ctx -Total 0 -Row
         $ctx.TeamsTotal = 5
         $rec = Get-Mv135Rec $ctx
-        $rec.Text | Should -BeLike "$script:mvLead, and no email was sent or received in the report period. This account also shows active non-email workloads (5 Teams actions)*"
+        $rec.Text | Should -BeLike "$script:mvLead, and no email was sent or received in the report period. This account also shows active non-email workloads (5 Teams actions). The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Review whether*"
+        $rec.Text | Should -Not -BeLike '* -- the license*' -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split, as in 130)"
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 2
@@ -34530,11 +34531,11 @@ Describe 'Batch-5 review follow-ups -- findings raised by the pre-PR adversarial
 
     Context 'BF-012: the onboarding-watch guard hedges the card instead of deleting it' {
         It '100 keeps a COPILOT_RECLAIM card naming the add-on, at Savings 0 / Review' {
-            # Review finding: every other term in $deferMoneyToRemoval names a claimant that
-            # ABSORBS the euros (a Tier-1 DORMANT/NO_ACTIVITY books the whole AnnualCost), so
-            # suppressing the card there is right -- the money is still in the report under
-            # another card. ONBOARDING_WATCH books nothing and names no SKU, so folding it in
-            # deleted the finding outright and the at-risk add-on spend appeared NOWHERE.
+            # Review finding: every other term in $deferMoneyToRemoval names another card already
+            # on this seat (a booked whole-account or shared-mailbox removal, or 050's NO_ACTIVITY /
+            # BACKGROUND_SYNC card), so the reclaim stands down beside it. ONBOARDING_WATCH books
+            # nothing and names no SKU, so folding it in deleted the finding outright and the
+            # at-risk add-on spend appeared NOWHERE.
             # The repo's own unconfirmed-premise shape (RC1/RC2) is: keep the card, zero the
             # savings, demote to Review, say why.
             $ctx = New-BaseUserContext
@@ -43862,6 +43863,24 @@ Describe 'BF-073 lockstep -- the 050/170 partition still holds with mail reads i
         $script:d2Pair = @($script:allScenarios |
             Where-Object { $_.Tag -in @('NO_ACTIVITY', 'STORAGE_WARNING') } | Sort-Object Priority)
         $script:d2PairTenant = New-TestTenantContext
+
+        # Audit-log PR 2 (spec 6.2): a TenantContext that carries the audit-log keys the way the orchestrator threads them, for the REAL stamper
+        # (Set-AuditLogContextFields). The coverage switch is off: a positive needs none, and the cases below are positives.
+        function script:New-D2AuditTenant {
+            param($AuditProfile, [bool]$Confirmed)
+            $t = New-TestTenantContext
+            $family = { @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 } }
+            $t['AuditLogLoaded'] = $true
+            $t['AuditLogComplete'] = $true
+            $t['AuditLogWindowDays'] = 90
+            $t['AuditLogDaysRead'] = 90
+            $t['AuditLogProfile'] = $AuditProfile
+            $t['AuditLogFamilies'] = @{ powerapps = (& $family); flow = (& $family); copilot = (& $family) }
+            $t['AuditLogIngestionEnabled'] = $true
+            $t['AuditLogCoverageConfirmed'] = $false
+            $t['AuditLogConfirmedFamilies'] = [string[]]$(if ($Confirmed) { @('powerapps', 'flow', 'copilot') } else { @() })
+            return $t
+        }
     }
 
     It 'Sanity: the pair really is 050 then 170 (a mis-resolved scenario would make every assertion vacuous)' {
@@ -43903,6 +43922,76 @@ Describe 'BF-073 lockstep -- the 050/170 partition still holds with mail reads i
                 -Because "EmailRead=$reads must land on exactly one side of the activity line, never both"
             (($tags -contains 'COLD_STORAGE') -or ($tags -contains 'STORAGE_WARNING')) | Should -BeTrue `
                 -Because "EmailRead=$reads must land on exactly one side of the activity line, never neither"
+        }
+    }
+
+    # Audit-log PR 2 (spec 6.2). 050's activity gate gained the term Test-AuditLogHumanUse (a person the Purview audit log shows at work: a Power Apps launch, a flow or an agent
+    # authored, an agent or Copilot interaction) and 170's BF-056 conjunct the same call, so the two stay literal complements over the audit axis too. The axis is crossed with
+    # the axes this Describe already has (EmailRead 0 and 25, the plain and the Cloud PC seat) and with the family's confirmation: the strict D1 rule makes an UNCONFIRMED
+    # family's positive no evidence at all, so its row is the control, and it must land exactly where the row with no audit use lands. Every row stamps the seat through the real
+    # Set-AuditLogContextFields and runs the real pair; the expected side is worked out from the axes alone (an account whose mail is read, or that the log shows at work through
+    # a confirmed family, is not idle), never from the scenarios.
+    Context 'the audit-log axis -- 050''s gate and 170''s conjunct stay literal complements over {no audit use, launch, flow, agent authoring, Copilot} x {confirmed, unconfirmed}' {
+        $d2AuditCases = foreach ($auditUse in @(
+                @{ Use = 'no audit use'; Entry = @{}; Used = $false }
+                @{ Use = 'a launch'; Entry = @{ AppLaunches = 3 }; Used = $true }
+                @{ Use = 'a flow authoring event'; Entry = @{ FlowAuthoringEvents = 2 }; Used = $true }
+                @{ Use = 'an agent authoring event'; Entry = @{ AgentAuthoringEvents = 1 }; Used = $true }
+                @{ Use = 'a Copilot interaction'; Entry = @{ CopilotInteractions = 5 }; Used = $true })) {
+            foreach ($isConfirmed in @($true, $false)) {
+                # an account with no audit use has nothing to confirm: one row, not two
+                if (-not $auditUse.Used -and -not $isConfirmed) { continue }
+                foreach ($readCount in @(0, 25)) {
+                    foreach ($seatFlavour in @('plain', 'cpc')) {
+                        @{
+                            Use = $auditUse.Use; Entry = $auditUse.Entry; Used = $auditUse.Used
+                            State = $(if (-not $auditUse.Used) { 'nothing to confirm' } elseif ($isConfirmed) { 'family confirmed' } else { 'family UNCONFIRMED (the control)' })
+                            Confirmed = $isConfirmed; Reads = $readCount; Flavour = $seatFlavour
+                        }
+                    }
+                }
+            }
+        }
+
+        # (a discovery-time variable is not visible in an It body at run time: the count travels as -ForEach data)
+        It 'the axis is complete: five audit uses, the confirmation on four of them, two EmailRead values and two seats' -ForEach @(@{ RowCount = @($d2AuditCases).Count }) {
+            $RowCount | Should -Be ((1 + 4 * 2) * 2 * 2) -Because 'non-vacuity: 36 rows'
+        }
+
+        It '<Use> (<State>), EmailRead <Reads>, <Flavour> seat with a 15 GB mailbox: exactly one side of the line fires, and it is the side the evidence says' -ForEach $d2AuditCases {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            if ($Flavour -eq 'cpc') {
+                $ctx.HasCpcEnterprise = $true; $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700
+                $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
+            }
+            $ctx.EmailRead = $Reads
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-D2AuditTenant -AuditProfile @{ $ctx.UPN = $Entry } -Confirmed $Confirmed
+            Set-AuditLogContextFields -Ctx $ctx -Upn $ctx.UPN -Tenant $tenant
+            # the row encodes what its name says: the audit predicate answers exactly for a used, confirmed row
+            (Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant) | Should -Be ($Used -and $Confirmed) -Because 'non-vacuity: the fixture is the row it claims to be'
+
+            Reset-ScenarioErrorTotal
+            $results = @(Invoke-Scenarios -Scenarios $script:d2Pair -Context $ctx -TenantContext $tenant)
+            (Get-ScenarioErrorTotal) | Should -Be 0 -Because 'an unresolved command inside an Evaluate block is swallowed as a skipped scenario, and the partition below would then fail for the wrong reason'
+            $tags = @($results | ForEach-Object { $_.Tag })
+            $idleSide = (($tags -contains 'NO_ACTIVITY') -or ($tags -contains 'COLD_STORAGE'))
+            $activeSide = ($tags -contains 'STORAGE_WARNING')
+            ($idleSide -and $activeSide) | Should -BeFalse -Because 'never both: two cards opening with contradictory claims about one account (an overlap)'
+            ($idleSide -or $activeSide) | Should -BeTrue -Because 'never neither: a large-data account nobody reports (a gap)'
+
+            $expectActive = ($Reads -gt 0) -or ($Used -and $Confirmed)
+            $activeSide | Should -Be $expectActive -Because 'an account whose mail is read, or that the log shows at work through a CONFIRMED family, is in use: 170 reports it and 050 stays silent'
+            ($tags -contains 'COLD_STORAGE') | Should -Be (-not $expectActive) -Because '050''s big-data card is the idle side of the line'
+            ($tags -contains 'NO_ACTIVITY') | Should -Be (-not $expectActive)
+            if ($expectActive) {
+                $card = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })[0]
+                $card.Savings | Should -Be 0
+                $card.Tier | Should -Be 2
+                if ($Used -and $Confirmed) { $card.Text | Should -Match 'observed in the last 90 days' -Because 'a card admitted on the audit evidence names it' }
+            }
         }
     }
 }
@@ -61221,7 +61310,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r130.Count | Should -Be 1 -Because 'the card stays visible, naming the use'
         $r130[0].Savings | Should -Be 0
         $r130[0].Confidence | Should -Be 'Review'
-        $r130[0].Text | Should -Match ([regex]::Escape("This account also shows activity beyond email ($Evidence) -- a working user"))
+        $r130[0].Text | Should -Match ([regex]::Escape("This account also shows activity beyond email ($Evidence). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise"))
+        $r130[0].Text | Should -Not -Match ([regex]::Escape(" -- a working user")) -Because "R4: the evidence sentence ends at its closing parenthesis and the working-user sentence stands alone"
         @($with | Where-Object { $_.Tag -eq $Fits -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because "$Fits prices the use 130 found, so it books once 130 does not"
         $tier2 = [decimal](@($with | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
         $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost)
@@ -61264,7 +61354,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r = @(Invoke-Scenarios -Scenarios @($s130) -Context $ctx -TenantContext (New-LrTenant -Data '') | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be 0
-        $r[0].Text | Should -Match ([regex]::Escape("activity beyond email ($Phrase)"))
+        $r[0].Text | Should -Match ([regex]::Escape("activity beyond email ($Phrase). A working user, not just a background integration, may be behind the legacy-protocol pattern."))
     }
 
     It '130 names the Mail Contact step only where the mailbox forwards all its mail externally and nothing contradicts the Exchange-only premise -- <Case>' -ForEach @(
@@ -61318,7 +61408,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $fm[0].Savings | Should -Be 0
         $fm[0].Confidence | Should -Be 'Review'
         if ($Branch -eq 'low-email') {
-            $fm[0].Text | Should -Match ([regex]::Escape("This account also shows active non-email workloads ($Evidence) -- the license is serving more than the forwarding mailbox"))
+            $fm[0].Text | Should -Match ([regex]::Escape("This account also shows active non-email workloads ($Evidence). The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable."))
+            $fm[0].Text | Should -Not -Match ([regex]::Escape(" -- the license is serving")) -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split, as in 130)"
         } else {
             $fm[0].Text | Should -Match ([regex]::Escape("This account also shows app use beyond email ($Evidence), which an interactive sign-in record does not capture."))
             $fm[0].Text | Should -Not -Match 'in the selected M365 reporting period' -Because 'the app-use evidence comes from its own reports'' windows'

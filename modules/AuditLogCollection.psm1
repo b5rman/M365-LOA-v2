@@ -100,6 +100,19 @@ $script:AuditLogFamilyDefinitions = @(
     }
 )
 
+# The CONFIRMATION LIST: the audit-log families whose live acceptance criteria (design spec section 9) have been met in a probe run. EMPTY until one has.
+# A family that is not on it stays UNREAD in every consumer: its zeros stay blank in the CSV (condition 5 of Helpers' Test-AuditLogAbsenceMeasurable) and
+# its positives change no assessment (owner decision D1, strict, 2026-10-22); they are still collected, stamped on the context and written to the CSV.
+# A family joins ONLY by a commit that adds its name here and cites the probe run, by its timestamp, in which its criteria were met. Criteria, per family:
+#   powerapps  records of record type powerAppsApp were returned, and LaunchPowerApp is among their operations as Graph spells it;
+#   flow       microsoftFlow records were returned with at least one of the four authoring operations (CreateFlow, EditFlow, EditPermissions,
+#              PutPermissions) as Graph spells it;
+#   copilot    CopilotInteraction records were returned with the identity found where this module reads it (auditData.AppIdentity, then
+#              auditData.CopilotEventData.AppIdentity), AND at least one Bot* authoring operation was seen as Graph spells it (else the family's
+#              agent-authoring zero stays unread).
+# The orchestrator threads a COPY of this list into the TenantContext as AuditLogConfirmedFamilies (Get-AuditLogConfirmedFamilies).
+$script:AuditLogConfirmedFamilies = [string[]]@()
+
 # The operation, identity, host and user-type tables that record classification reads. The strings are the ones the design spec names
 # and Learn documents; the first real run's probe confirms them as Graph returns them.
 #
@@ -202,6 +215,23 @@ function Get-AuditLogFamilies {
     [CmdletBinding()]
     param()
     foreach ($definition in $script:AuditLogFamilyDefinitions) { $definition.Name }
+}
+
+function Get-AuditLogConfirmedFamilies {
+    <#
+    .SYNOPSIS
+        The confirmation list: the audit-log families whose live acceptance criteria were met in a probe run (design spec section 9). Empty today.
+    .DESCRIPTION
+        A COPY of the module's list ($script:AuditLogConfirmedFamilies, written beside the family definitions with the criteria per family), so a
+        caller that changes what it received cannot change the list. One name per output item, like Get-AuditLogFamilies; wrap the call in @() where a
+        single array is needed. The orchestrator threads it into the TenantContext as [string[]]@(Get-AuditLogConfirmedFamilies), where Helpers'
+        Test-AuditLogFamilyConfirmed reads it. A family joins the list only by a commit that cites the probe run (by its timestamp) in which its criteria
+        were met; until then its zeros stay blank and its positives change no assessment.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    foreach ($family in $script:AuditLogConfirmedFamilies) { $family }
 }
 
 function Get-AuditLogWindow {
@@ -2570,4 +2600,5 @@ function Test-AuditLogErrorHandling {
 Export-ModuleMember Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
     Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
     Get-AuditLogCopilotHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
-    Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult, Get-AuditLogProbeSummary, Test-AuditLogErrorHandling
+    Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult, Get-AuditLogProbeSummary, Test-AuditLogErrorHandling,
+    Get-AuditLogConfirmedFamilies

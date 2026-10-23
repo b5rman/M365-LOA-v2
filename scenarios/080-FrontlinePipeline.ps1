@@ -918,7 +918,22 @@
         # this path (the GUARD-3 same-suite fall-through) must never be offered F1 --
         # Microsoft 365 F1 is ABSENT from Learn's Flex qualifying-licence list, so the swap
         # would break the Cloud PC; F3 IS on the list, so the F3 fallback is the safe target.
-        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0) {
+        # Audit-log PR 2 (spec 6.3, owner decision D2, 2026-10-22): a Power Apps launch or a flow authoring event
+        # the Purview audit log CONFIRMS is evidence of the same kind as a mail read -- the account is a person
+        # using something the F1 target does not carry (F1 has no Power Apps or Power Automate rights) -- so the
+        # card falls back to F3 and keeps booking the F3 saving, which that use does not contradict. Every F3
+        # edition carries both: Microsoft Learn's licensing service-plan reference (read 2026-10-22) lists
+        # POWERAPPS_O365_S1 and FLOW_O365_S1, "Power Apps / Power Automate for Office 365 F3", in Office 365 F3,
+        # Office 365 F3 EEA (no Teams), Microsoft 365 F3 and Microsoft 365 F3 EEA (no Teams). The catalogue's
+        # suiteIncludes rows hold no Power Apps token for any F-series licence, so this reads no row: the fact lives
+        # in this comment. The F3 target, its no-Teams variant, its price and every safeguard below are the ones
+        # this branch already resolves ($f3TargetSku above) and nothing in them changes; those F3 rights are not
+        # proof that every observed app or flow needs no premium entitlement, and the card says nothing of the kind.
+        # Only a POSITIVE falls back: an unread log and an observed or a measured zero keep F1, and the F1 note
+        # below states what the log showed. The state is asked once (Helpers' Get-PowerPlatformUseClause, the one
+        # reader of the audit log's counts) and serves both the gate and that note.
+        $ppUse080 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow')
+        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0 -and $ppUse080.State -ne 'Positive') {
             $targetSku = $f1TargetSku
             $targetPrice = Get-SkuMonthlyPrice $targetSku
             $isF1Target = $true
@@ -1111,7 +1126,26 @@
         $bodyNotes080 = [System.Collections.Generic.List[string]]::new()
         $notes = [System.Collections.Generic.List[string]]::new()
         if ($isF1Target) {
-            $bodyNotes080.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams), OneDrive limited to 2 GB (Kiosk), SharePoint is READ-ONLY (no content creation or editing), and Office web apps are VIEW-ONLY (no document editing). F1 also has NO Power Apps/Automate rights (Power Platform usage is invisible to activity reports -- verify manually)")
+            # Audit-log PR 2 (spec 6.3): the second sentence is the Power Platform caution, and it is THREE-state, read from the
+            # same clause that chose the target above ($ppUse080).
+            #   Unread        the log cannot speak (no loaded collection, a family not confirmed or never observed, an unreadable
+            #                 count): TODAY'S sentence, byte for byte. The Positive state cannot get here (it took the F3 target).
+            #   ObservedZero  the log shows no launch and no flow authoring, but its coverage was not established (no coverage
+            #                 statement, or an incomplete read): the F1 rights fact stands alone and the absence is a sentence of its
+            #                 own, with its limit and the manual check kept.
+            #   MeasuredZero  the same with the coverage established: the absence is stated plainly and the verification is NARROWED
+            #                 to what this collector does not read (flow runs and model-driven app use), never dropped. Scoped to the
+            #                 Power Platform: the mailbox, OneDrive, SharePoint and web-app sentences before it stand, because this
+            #                 collector does not read those workloads.
+            # Two sentences, not one: the evidence spike (E1) measured one reaching 45 words on a partial window, over the 40-word bar.
+            $ppAbsence080 = ''
+            if ($ppUse080.State -in @('ObservedZero', 'MeasuredZero')) { $ppAbsence080 = $ppUse080.Absence.Substring(0, 1).ToUpperInvariant() + $ppUse080.Absence.Substring(1) }
+            $ppF1Rights080 = switch ($ppUse080.State) {
+                'ObservedZero' { "F1 also has NO Power Apps/Automate rights. $ppAbsence080, but it may not cover every environment, so verify Power Platform use manually" }
+                'MeasuredZero' { "F1 also has NO Power Apps/Automate rights. $ppAbsence080, so of the Power Platform checks only flow runs and model-driven app use remain to verify manually" }
+                default { 'F1 also has NO Power Apps/Automate rights (Power Platform usage is invisible to activity reports -- verify manually)' }
+            }
+            $bodyNotes080.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams), OneDrive limited to 2 GB (Kiosk), SharePoint is READ-ONLY (no content creation or editing), and Office web apps are VIEW-ONLY (no document editing). $ppF1Rights080")
         } else {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) {
                 $bodyNotes080.Add("Mailbox $($ctx.MailboxSizeMB) MB (F3 Kiosk 2 GB limit: $(if ($ctx.MailboxSizeMB -le 2048) {'OK'} else {'OVER'}))")

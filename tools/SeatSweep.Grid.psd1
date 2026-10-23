@@ -23,8 +23,25 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 223,288 seats
-# (247 shapes x 226 stacks x 2 families x 2 PstnData states) -- 2026-10-14 (the Purview Suite FLW is Microsoft 365 F5
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 271,776 seats
+# (298 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-23 (the early adversarial pass of the audit-log lane's PR 2, carried
+# into its gates task) added five shapes, no trait and no stack, each an existing al* trait on an existing base: the licensed guest beside a
+# confirmed Copilot interaction (gNoMbxAlCopilotC), beside the same count unconfirmed (gNoMbxAlCopilot, the control that no card moves) and
+# beside a confirmed agent interaction (gNoMbxAlAgentChatC) -- the seats on which scenario 100's Copilot reclaim of an idle Copilot holder meets
+# the audit log with nothing in front of it (100 reads no guest flag and 050 never claims a guest), beside 125's guest review -- and the dormant
+# member on a litigation hold beside a confirmed launch (nonGuestDormantHoldAlLaunchC) and beside the unconfirmed one (nonGuestDormantHoldAlLaunch,
+# the control): 040's hold-blocked DORMANT, booked at the full figure at Review and stamped so that the hold-safe consumers read it as no claim,
+# met no audit trait on the grid; 2026-10-22 (the first consumers of the Purview audit-log fields, PR 2 of
+# that lane; the worker now stamps the fourteen fields through the swept tree's own Set-AuditLogContextFields) added twenty-one traits,
+# forty-six shapes and two stacks: the eighteen al* traits (six unconfirmed positives, seven confirmed positives and five zeros,
+# listed after pbiLogAuthor), f1Fit (the seat 080, 081 and 265 offer Microsoft 365 F1 to), odSyncOnly (050's BACKGROUND_SYNC seat, which
+# the grid lacked) and syncStaleSignIn (that seat with a sign-in 45 days ago, on a run started with -InactiveSignInDays 60: 050's
+# Tier-1 abandoned-device arm); the shapes cross a base seat that reaches each consumer's arm on the baseline (nonGuestNoAct,
+# nonGuestNoActBigMbx, nonGuestOdSync, nonGuestOdSyncBigMbx, nonGuestOdSyncStale, nonGuestF1Fit, gNoMbx, gMbx, exLegacy,
+# exForwardEmailOnly, exForwardDormant) with the traits
+# that matter to it (where the grid has both, the unconfirmed twin beside the confirmed one is the control that no card moves);
+# the stacks hold Microsoft 365 E3 beside Power Apps Premium and beside the Power Automate Per User Plan (050's Power Platform
+# note); 2026-10-14 (the Purview Suite FLW is Microsoft 365 F5
 # Compliance renamed) added two stacks, no trait and no shape: the Purview Suite FLW on Microsoft 365 F3 alone and beside
 # the archiving add-on, as each frontline compliance add-on is held; 2026-10-13 (the Purview Suite is not included in a
 # frontline compliance add-on) added sixteen stacks, no trait and no shape: the commercial Purview Suite beside each
@@ -546,6 +563,194 @@
                                            AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
                                        PbiDatasetMap = @{ '00000000-0000-4000-8000-0000000000d1' = '00000000-0000-4000-8000-0000000000a1' }
                                        PbiWorkspaceMapComplete = $true; HasQualifyingPbiCapacity = $true } }
+
+        # 2026-10-22, the first consumers of the Purview audit-log fields (PR 2 of the audit-log lane). The worker stamps the fourteen
+        # audit-log fields through the swept tree's own Set-AuditLogContextFields, from the tenant data an al* trait puts on its seat
+        # (the _Tenant keys M365-LOA-v08.ps1 hands the scenarios: AuditLogLoaded, AuditLogProfile keyed by Base.UPN, AuditLogFamilies,
+        # AuditLogIngestionEnabled, AuditLogCoverageConfirmed, the window and the days read; the token AuditLogData). Every block states
+        # all three families loaded, complete and observed over the whole 90-day window, and the audit-log preflight on, unless the trait
+        # says otherwise. Eighteen traits in three groups:
+        #   unconfirmed positives -- the real state today, where no family is confirmed and the operator passed no coverage statement:
+        #     alLaunch (3 launches), alFlow (2 flow authoring events), alAgentAuthor (1 agent authoring event), alAgentChat (4 agent
+        #     interactions), alCopilot (5 Copilot interactions on 2 days), alLaunchPartial (3 launches from a powerapps read that was NOT
+        #     complete: 63 of 90 days). The stamping copies a positive whatever is confirmed; the Task 2 consumers will not read it.
+        #   confirmed counterparts -- the same blocks with AuditLogConfirmedFamilies naming the family: alLaunchC, alFlowC, alAgentAuthorC,
+        #     alAgentChatC, alCopilotC, alLaunchPartialC (a confirmed positive from a partial read), and alMixedC (a launch AND a flow
+        #     event with ONLY powerapps confirmed).
+        #   zeros -- an empty profile entry: alZeroUnconfirmed (coverage stated, no family confirmed), alZeroObserved (all confirmed, no
+        #     coverage statement), alZeroMeasured (all confirmed, coverage stated: the one that may read as a measured zero), alZeroPartial
+        #     (every family read incompletely) and alZeroDeadPipeline (no family returned a record).
+        alLaunch = @{ _TenantData = @('AuditLogData')
+                      _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                   AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                   AuditLogProfile = @{ 'testuser@contoso.com' = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2099-01-01T00:00:00.0000000Z' } }
+                                   AuditLogFamilies = @{
+                                       powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                       flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                       copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alFlow = @{ _TenantData = @('AuditLogData')
+                    _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                 AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                 AuditLogProfile = @{ 'testuser@contoso.com' = @{ FlowAuthoringEvents = 2 } }
+                                 AuditLogFamilies = @{
+                                     powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                     flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                     copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alAgentAuthor = @{ _TenantData = @('AuditLogData')
+                           _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                        AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                        AuditLogProfile = @{ 'testuser@contoso.com' = @{ AgentAuthoringEvents = 1 } }
+                                        AuditLogFamilies = @{
+                                            powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                            flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                            copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alAgentChat = @{ _TenantData = @('AuditLogData')
+                         _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                      AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                      AuditLogProfile = @{ 'testuser@contoso.com' = @{ AgentInteractions = 4 } }
+                                      AuditLogFamilies = @{
+                                          powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                          flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                          copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilot = @{ _TenantData = @('AuditLogData')
+                       _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                    AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                    AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotDaysActive = 2 } }
+                                    AuditLogFamilies = @{
+                                        powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                        flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                        copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alLaunchPartial = @{ _TenantData = @('AuditLogData')
+                             _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $false; AuditLogWindowDays = 90; AuditLogDaysRead = 63
+                                          AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                          AuditLogProfile = @{ 'testuser@contoso.com' = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2099-01-01T00:00:00.0000000Z' } }
+                                          AuditLogFamilies = @{
+                                              powerapps = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 }
+                                              flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                              copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alZeroUnconfirmed = @{ _TenantData = @('AuditLogData')
+                               _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                            AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                                            AuditLogProfile = @{ 'testuser@contoso.com' = @{} }
+                                            AuditLogFamilies = @{
+                                                powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alZeroObserved = @{ _TenantData = @('AuditLogData')
+                            _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                         AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                         AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                         AuditLogProfile = @{ 'testuser@contoso.com' = @{} }
+                                         AuditLogFamilies = @{
+                                             powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alZeroMeasured = @{ _TenantData = @('AuditLogData')
+                            _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                         AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                                         AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                         AuditLogProfile = @{ 'testuser@contoso.com' = @{} }
+                                         AuditLogFamilies = @{
+                                             powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alZeroPartial = @{ _TenantData = @('AuditLogData')
+                           _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $false; AuditLogWindowDays = 90; AuditLogDaysRead = 63
+                                        AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                                        AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                        AuditLogProfile = @{ 'testuser@contoso.com' = @{} }
+                                        AuditLogFamilies = @{
+                                            powerapps = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 }
+                                            flow      = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 }
+                                            copilot   = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 } } } }
+        alZeroDeadPipeline = @{ _TenantData = @('AuditLogData')
+                                _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                             AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                                             AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                             AuditLogProfile = @{ 'testuser@contoso.com' = @{} }
+                                             AuditLogFamilies = @{
+                                                 powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $false; DaysRead = 90 }
+                                                 flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $false; DaysRead = 90 }
+                                                 copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $false; DaysRead = 90 } } } }
+        alLaunchC = @{ _TenantData = @('AuditLogData')
+                       _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                    AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                    AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                    AuditLogProfile = @{ 'testuser@contoso.com' = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2099-01-01T00:00:00.0000000Z' } }
+                                    AuditLogFamilies = @{
+                                        powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                        flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                        copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alFlowC = @{ _TenantData = @('AuditLogData')
+                     _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                  AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                  AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                  AuditLogProfile = @{ 'testuser@contoso.com' = @{ FlowAuthoringEvents = 2 } }
+                                  AuditLogFamilies = @{
+                                      powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                      flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                      copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alAgentAuthorC = @{ _TenantData = @('AuditLogData')
+                            _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                         AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                         AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                         AuditLogProfile = @{ 'testuser@contoso.com' = @{ AgentAuthoringEvents = 1 } }
+                                         AuditLogFamilies = @{
+                                             powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alAgentChatC = @{ _TenantData = @('AuditLogData')
+                          _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                       AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                       AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                       AuditLogProfile = @{ 'testuser@contoso.com' = @{ AgentInteractions = 4 } }
+                                       AuditLogFamilies = @{
+                                           powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                           flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                           copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilotC = @{ _TenantData = @('AuditLogData')
+                        _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                     AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                     AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                     AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotDaysActive = 2 } }
+                                     AuditLogFamilies = @{
+                                         powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                         flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                         copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alLaunchPartialC = @{ _TenantData = @('AuditLogData')
+                              _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $false; AuditLogWindowDays = 90; AuditLogDaysRead = 63
+                                           AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                           AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                           AuditLogProfile = @{ 'testuser@contoso.com' = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2099-01-01T00:00:00.0000000Z' } }
+                                           AuditLogFamilies = @{
+                                               powerapps = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 }
+                                               flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                               copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alMixedC = @{ _TenantData = @('AuditLogData')
+                      _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                   AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                   AuditLogConfirmedFamilies = @('powerapps')
+                                   AuditLogProfile = @{ 'testuser@contoso.com' = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2099-01-01T00:00:00.0000000Z'; FlowAuthoringEvents = 2 } }
+                                   AuditLogFamilies = @{
+                                       powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                       flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                       copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        # 2026-10-22, the seat 080, 081 and 265 offer Microsoft 365 F1 to: an account that uses the web apps alone and shows no mail, no
+        # OneDrive and no SharePoint activity (the F1 gate of 080 and 081, which also wants the Exchange and OneDrive report rows to exist
+        # and a mailbox under 5 MB; 265 reads the same counters on an F3 holder). HasAnyActivity keeps 050 from claiming the seat.
+        f1Fit      = @{ UsesWeb = $true; M365App = $true; HasAnyActivity = $true; EmailTotal = 0; EmailRead = 0; ODTotal = 0; SPTotal = 0; MailboxSizeMB = 1
+                        Email = @{ 'User Principal Name' = 'testuser@contoso.com' }; OneDrive = @{ 'User Principal Name' = 'testuser@contoso.com' } }
+        # 2026-10-22, 050's BACKGROUND_SYNC seat: OneDrive synced 5 files in the background and nothing else moved (the Base's sign-in 10
+        # days ago makes it the Review / Savings 0 card; an older sign-in would make it the abandoned-device Tier-1 claim). The grid had none.
+        odSyncOnly = @{ ODSynced = 5; ODTotal = 5; HasAnyActivity = $true }
+        # 2026-10-22 (amendment), 050's Tier-1 BACKGROUND_SYNC seat: the abandoned-device claim at the full AnnualCost. odSyncOnly's account with a
+        # sign-in 45 days ago, which is neither "recent" to 050 (its own fixed 30-day line, so the Review / Savings 0 arm above it does not take
+        # the seat) nor dormant. Dormant is DaysSinceSignIn >= the run's -InactiveSignInDays (UserContext.psm1), and 040 and 050 both stand aside
+        # for a dormant account, so the seat needs a run started with a threshold above 45: a real tenant can ask for one (the parameter takes 1
+        # to 365; 050's own notes describe this very state, a sign-in 45 days ago on a tenant configured with a larger threshold). The seat's
+        # tenant carries that threshold itself (_Tenant, 60), so the shared Tenant's 30 and every other seat stay as they are, and the seat
+        # reads the way that run would hand it to the scenarios.
+        syncStaleSignIn = @{ DaysSinceSignIn = 45; _Tenant = @{ InactiveSignInDays = 60 } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -929,6 +1134,78 @@
         # The positive twins of those two (see spLowUse / teamsLowUse): their cards are unchanged.
         nonGuestActiveSpLowUse = @('active', 'spLowUse')
         nonGuestLowTeams       = @('exchangeRows', 'otherActivity', 'teamsLowUse')
+        # 2026-10-22, the first consumers of the Purview audit-log fields (PR 2): each base below is a seat whose arm the BASELINE reaches
+        # (the census in the plan's Task 1), crossed with the al* traits so a consumer's change moves a row here and nowhere else.
+        # nonGuestNoAct + each of the eighteen audit traits: 050's NO_ACTIVITY seat (a licensed member with no activity at all).
+        nonGuestNoActAlLaunch            = @('alLaunch')
+        nonGuestNoActAlFlow              = @('alFlow')
+        nonGuestNoActAlAgentAuthor       = @('alAgentAuthor')
+        nonGuestNoActAlAgentChat         = @('alAgentChat')
+        nonGuestNoActAlCopilot           = @('alCopilot')
+        nonGuestNoActAlLaunchPartial     = @('alLaunchPartial')
+        nonGuestNoActAlZeroUnconfirmed   = @('alZeroUnconfirmed')
+        nonGuestNoActAlZeroObserved      = @('alZeroObserved')
+        nonGuestNoActAlZeroMeasured      = @('alZeroMeasured')
+        nonGuestNoActAlZeroPartial       = @('alZeroPartial')
+        nonGuestNoActAlZeroDeadPipeline  = @('alZeroDeadPipeline')
+        nonGuestNoActAlLaunchC           = @('alLaunchC')
+        nonGuestNoActAlFlowC             = @('alFlowC')
+        nonGuestNoActAlAgentAuthorC      = @('alAgentAuthorC')
+        nonGuestNoActAlAgentChatC        = @('alAgentChatC')
+        nonGuestNoActAlCopilotC          = @('alCopilotC')
+        nonGuestNoActAlLaunchPartialC    = @('alLaunchPartialC')
+        nonGuestNoActAlMixedC            = @('alMixedC')
+        # A 58.6 GB mailbox and no other activity: 050 takes it as NO_ACTIVITY, and with a confirmed launch beside it 170 must take it as
+        # STORAGE_WARNING (the partition is exclusive and exhaustive). The unconfirmed twin is the control that no card moves, and the
+        # plain seat the no-trait control.
+        nonGuestNoActBigMbx              = @('bigMbx')
+        nonGuestNoActBigMbxAlLaunch      = @('bigMbx', 'alLaunch')
+        nonGuestNoActBigMbxAlLaunchC     = @('bigMbx', 'alLaunchC')
+        # 050's BACKGROUND_SYNC seat, with a confirmed launch or flow event beside it, and with a big mailbox (170's sync-only wording).
+        nonGuestOdSync                   = @('odSyncOnly')
+        nonGuestOdSyncAlLaunchC          = @('odSyncOnly', 'alLaunchC')
+        nonGuestOdSyncAlFlowC            = @('odSyncOnly', 'alFlowC')
+        nonGuestOdSyncBigMbx             = @('odSyncOnly', 'bigMbx')
+        nonGuestOdSyncBigMbxAlLaunchC    = @('odSyncOnly', 'bigMbx', 'alLaunchC')
+        # 050's Tier-1 BACKGROUND_SYNC seat (a sign-in 45 days ago on a run started with -InactiveSignInDays 60, see syncStaleSignIn): the
+        # abandoned-device claim at the full AnnualCost, which a person the audit log shows at work is not. With a confirmed launch beside it,
+        # and with the unconfirmed launch (the control that no card moves).
+        nonGuestOdSyncStale              = @('odSyncOnly', 'syncStaleSignIn')
+        nonGuestOdSyncStaleAlLaunchC     = @('odSyncOnly', 'syncStaleSignIn', 'alLaunchC')
+        nonGuestOdSyncStaleAlLaunch      = @('odSyncOnly', 'syncStaleSignIn', 'alLaunch')
+        # The F1 target of 080 (Microsoft 365 E3 and the other premium suites), 081 (Business Basic) and 265 (an F3 holder): web apps alone,
+        # no mail, no OneDrive, no SharePoint, a mailbox under 5 MB. With the launch, the flow event and the zeros beside it.
+        nonGuestF1Fit                    = @('f1Fit')
+        nonGuestF1FitAlLaunchC           = @('f1Fit', 'alLaunchC')
+        nonGuestF1FitAlFlowC             = @('f1Fit', 'alFlowC')
+        nonGuestF1FitAlLaunch            = @('f1Fit', 'alLaunch')
+        nonGuestF1FitAlZeroObserved      = @('f1Fit', 'alZeroObserved')
+        nonGuestF1FitAlZeroMeasured      = @('f1Fit', 'alZeroMeasured')
+        # 125's licensed guest, with and without a mailbox, beside a launch (confirmed and not) and the two zeros that may speak.
+        gNoMbxAlLaunchC                  = @('guest', 'noMbx', 'alLaunchC')
+        gNoMbxAlLaunch                   = @('guest', 'noMbx', 'alLaunch')
+        gNoMbxAlZeroObserved             = @('guest', 'noMbx', 'alZeroObserved')
+        gNoMbxAlZeroMeasured             = @('guest', 'noMbx', 'alZeroMeasured')
+        gMbxAlLaunchC                    = @('guest', 'alLaunchC')
+        # 130's POP3-only mailbox beside a confirmed launch, a confirmed agent authoring event, and the unconfirmed launch (the control).
+        exLegacyAlLaunchC                = @('exchangeRows', 'emailOnly', 'legacyPop', 'alLaunchC')
+        exLegacyAlAgentAuthorC           = @('exchangeRows', 'emailOnly', 'legacyPop', 'alAgentAuthorC')
+        exLegacyAlLaunch                 = @('exchangeRows', 'emailOnly', 'legacyPop', 'alLaunch')
+        # 135's external forward: the email-only mailbox and the dormant one beside a confirmed launch, and the dormant one beside the
+        # unconfirmed launch (the control).
+        exForwardEmailOnlyAlLaunchC      = @('exchangeRows', 'emailOnly', 'b2bFwd', 'alLaunchC')
+        exForwardDormantAlLaunchC        = @('exchangeRows', 'b2bFwd', 'dormant', 'alLaunchC')
+        exForwardDormantAlLaunch         = @('exchangeRows', 'b2bFwd', 'dormant', 'alLaunch')
+        # 2026-10-23 (the early adversarial pass of that lane, carried into its gates task): the licensed guest beside a confirmed Copilot interaction, beside the
+        # unconfirmed one (the control that no card moves) and beside a confirmed agent interaction. Nothing in 100 reads IsGuest and 050 never claims a guest, so
+        # on these seats 100's Copilot reclaim of an idle Copilot holder meets the audit log with nothing standing in front of it, beside 125's guest review.
+        gNoMbxAlCopilotC                 = @('guest', 'noMbx', 'alCopilotC')
+        gNoMbxAlCopilot                  = @('guest', 'noMbx', 'alCopilot')
+        gNoMbxAlAgentChatC               = @('guest', 'noMbx', 'alAgentChatC')
+        # The dormant member on a litigation hold (040's hold-blocked DORMANT, booked at the full figure at Review and stamped so that the hold-safe consumers
+        # read it as no claim) beside a confirmed launch, and beside the unconfirmed one (the control that no card moves).
+        nonGuestDormantHoldAlLaunchC     = @('dormant', 'hold', 'alLaunchC')
+        nonGuestDormantHoldAlLaunch      = @('dormant', 'hold', 'alLaunch')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -1436,7 +1713,12 @@
         # Microsoft 365 E3 grants a mailbox, so the census keeps the leg with or without the Dynamics licence and those seats book what
         # master books.
         @('EMS', 'DYN365_ENTERPRISE_SALES'),
-        @('Microsoft_Teams_Rooms_Pro', 'DYN365_ENTERPRISE_SALES')
+        @('Microsoft_Teams_Rooms_Pro', 'DYN365_ENTERPRISE_SALES'),
+        # 2026-10-22 (the audit-log fields' first consumers): a Power Platform licence beside a suite. 050's Power Platform note ("verify
+        # Power Platform usage by hand") needs a held Power Apps or Power Automate licence beside the suite it right-sizes or removes;
+        # the grid held POWERAPPS_PER_USER only on its own and POWER_AUTOMATE_PER_USER nowhere.
+        @('SPE_E3', 'POWERAPPS_PER_USER'),
+        @('SPE_E3', 'POWER_AUTOMATE_PER_USER')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

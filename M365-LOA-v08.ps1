@@ -45,7 +45,8 @@ using module .\modules\Classes.psm1
     Most audit log searches submitted at once, 1 to 50. Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it. Default: 40.
 .PARAMETER PowerPlatformAuditCoverageConfirmed
     The operator's statement that the customer confirmed every relevant production environment logs to Purview for the audit window.
-    It is necessary, not sufficient, for an absence of activity in the audit log to be read as a measured zero: audit ingestion confirmed on, a complete read and an observed pipeline are needed too. Without it only observed activity is reported.
+    It is necessary, not sufficient, for an absence of activity in the audit log to be read as a measured zero: audit ingestion confirmed on, a complete read, an observed pipeline and a confirmed family are needed too. Without it only observed activity is reported.
+    A family is confirmed only by a commit that adds it to the collector's confirmation list and cites the probe run that met its acceptance criteria (Helpers' Test-AuditLogFamilyConfirmed reads the list), so none is confirmed until such a commit lands.
 .PARAMETER SkipCompliance
     Skip Security & Compliance posture collection (DLP, sensitivity labels, retention). Defaults to the value of -SkipEXO if not specified.
 .PARAMETER VerboseLog
@@ -590,6 +591,10 @@ $TenantContext = @{
     AuditLogFamilies          = $AuditLogData.Families
     AuditLogIngestionEnabled  = $AuditLogIngestion
     AuditLogCoverageConfirmed = ($PowerPlatformAuditCoverageConfirmed.IsPresent)
+    # The collector's CONFIRMATION LIST (spec section 9): the families whose live acceptance criteria were met in a probe run, EMPTY until a commit cites one.
+    # A family not on it stays unread in every consumer (its zeros stay blank, its positives change no assessment). A real string array on purpose, a copy of
+    # the module's list, so no consumer can change the collector's own: Test-AuditLogFamilyConfirmed accepts any list (IList) and refuses text, sets and tables.
+    AuditLogConfirmedFamilies = [string[]]@(Get-AuditLogConfirmedFamilies)
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
     E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)

@@ -122,8 +122,50 @@
         # calendar-only, so selecting it for a mailbox somebody is opening removes the mailbox
         # from a demonstrable reader -- and both F1 texts below assert "no mailbox, OneDrive or
         # SharePoint activity", which a read falsifies. A read falls back to F3, which has one.
+        # Audit-log PR 2 (spec 6.3, owner decision D2, 2026-10-22): a Power Apps launch or a flow authoring event
+        # the Purview audit log CONFIRMS is evidence of the same kind as a mail read -- the account is a person
+        # using something the F1 target does not carry (F1 has no Power Apps or Power Automate rights) -- so the
+        # card falls back to F3 and keeps booking the F3 saving, which that use does not contradict. Every F3
+        # edition carries both: Microsoft Learn's licensing service-plan reference (read 2026-10-22) lists
+        # POWERAPPS_O365_S1 and FLOW_O365_S1, "Power Apps / Power Automate for Office 365 F3", in Office 365 F3,
+        # Office 365 F3 EEA (no Teams), Microsoft 365 F3 and Microsoft 365 F3 EEA (no Teams). The catalogue's
+        # suiteIncludes rows hold no Power Apps token for any F-series licence, so this reads no row: the fact lives
+        # in this comment. The F3 target comes from $sourceMap, and its price guard, storage gate and hedges below
+        # are unchanged (a no-Teams source whose F3 price-inverts therefore stays silent, as it does for a mail
+        # read); the F3 arms carry no Power Platform sentence, and the card does not claim that those F3 rights prove
+        # the observed apps and flows need no premium entitlement. Only a POSITIVE falls back: an unread log and an
+        # observed or a measured zero keep F1, and the F1 sentences below state what the log showed. The state is
+        # asked once (Helpers' Get-PowerPlatformUseClause, the one reader of the audit log's counts).
+        $ppUse081 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow')
         $isF1 = ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
-                 $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive)
+                 $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $ppUse081.State -ne 'Positive')
+
+        # The three F1 arms below (the unmeasured-apps hedge, the booked card, the unverified-hold card) end in a "Note:" callout
+        # that asks the reader to confirm the user does not rely on what F1 lacks, and that caution about Power Apps and Power
+        # Automate is THREE-state (spec 6.3), read from $ppUse081:
+        #   Unread        the log cannot speak: TODAY'S callout, byte for byte, and nothing after it. The Positive state cannot
+        #                 reach an F1 arm (it took the F3 target above), so it reads this wording too.
+        #   ObservedZero  the log shows no launch and no flow authoring, but its coverage was not established: the callout is
+        #                 unchanged and the absence follows as a sentence of its own, with its limit.
+        #   MeasuredZero  the same with the coverage established: the absence follows plainly, and only the Power Platform part
+        #                 of the callout narrows, to what this collector does not read (flow runs and model-driven app use). The
+        #                 mailbox warning stays, and so does the hedge's view-only web apps warning: this collector does not read those either.
+        # The callout takes exactly ONE sentence in the dashboard (the bullet splitter closes a callout at its first full stop),
+        # so the new sentence FOLLOWS the callout and becomes a bullet of its own; on the booked arm it sits BEFORE the closing
+        # money sentence, which must stay last for the euro chip (PR S6).
+        $ppAbsence081 = ''
+        if ($ppUse081.State -in @('ObservedZero', 'MeasuredZero')) { $ppAbsence081 = $ppUse081.Absence.Substring(0, 1).ToUpperInvariant() + $ppUse081.Absence.Substring(1) }
+        $ppFollow081 = switch ($ppUse081.State) {
+            'ObservedZero' { " $ppAbsence081, but it may not cover every environment." }
+            'MeasuredZero' { " $ppAbsence081." }
+            default { '' }
+        }
+        $ppConfirm081 = 'these'
+        $ppConfirmHedge081 = 'these'
+        if ($ppUse081.State -eq 'MeasuredZero') {
+            $ppConfirm081 = 'the mailbox, and on flow runs or model-driven apps,'
+            $ppConfirmHedge081 = 'the mailbox or on editing in the Office web apps, and on flow runs or model-driven apps,'
+        }
 
         $targetSku   = if ($isF1) { $f1Target } else { $f3Target }
         $targetName  = Resolve-SkuFriendlyName $targetSku
@@ -217,7 +259,7 @@
             # both measured F1 legs carry this warning, and the hedge names the same target
             # (Fable round-4 PR 2 review).
             $hedgeF1Note081 = if ($isF1) {
-                " Note: $targetName has NO mailbox rights, view-only Office web apps, and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before any change."
+                " Note: $targetName has NO mailbox rights, view-only Office web apps, and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on $ppConfirmHedge081 before any change.$ppFollow081"
             } else { "" }
 
             $rec = [Recommendation]::new()
@@ -331,7 +373,7 @@
             # so that shape is byte-identical to before this fix.
             $holdNote081 = if ($holdAnswered081) { Get-NoCloudMailboxHoldNote } else { "" }
             if ($isF1) {
-                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdNote081 $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps -- it may match the actual usage profile at a lower cost. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before considering a downgrade. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdNote081 $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps -- it may match the actual usage profile at a lower cost. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on $ppConfirm081 before considering a downgrade.$ppFollow081 Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
             } else {
                 $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote$holdNote081 $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides the same web/mobile access with a 2 GB kiosk mailbox and OneDrive -- it may be worth considering. Note: Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
             }
@@ -347,7 +389,7 @@
             $holdClause081 = " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before considering a downgrade."
             $followOn081 = 'If clear, '
             if ($isF1) {
-                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdClause081 $followOn081$targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before any change."
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdClause081 $followOn081$targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on $ppConfirm081 before any change.$ppFollow081"
             } else {
                 $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote$holdClause081 $followOn081$targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide the same web/mobile access with a 2 GB kiosk mailbox and OneDrive, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change."
             }

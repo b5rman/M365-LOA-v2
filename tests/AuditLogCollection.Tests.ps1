@@ -2134,9 +2134,9 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $namedParameters = @($exportCalls[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] })
         $namedParameters.Count | Should -Be 0 -Because "Export-ModuleMember carries a named parameter (-$($namedParameters.ParameterName -join ', -')); write the function list positionally"
         $listed = @($exportCalls[0].CommandElements | Select-Object -Skip 1 | ForEach-Object { if ($_ -is [System.Management.Automation.Language.ArrayLiteralAst]) { $_.Elements } else { $_ } } | ForEach-Object { $_.Value })
-        $expected = @('Add-AuditLogRecord', 'Complete-AuditLogProfile', 'Complete-AuditLogQueries', 'Get-AuditLogCopilotHosts', 'Get-AuditLogDefaultResult', 'Get-AuditLogFamilies', 'Get-AuditLogFlowAuthoringOperations',
+        $expected = @('Add-AuditLogRecord', 'Complete-AuditLogProfile', 'Complete-AuditLogQueries', 'Get-AuditLogConfirmedFamilies', 'Get-AuditLogCopilotHosts', 'Get-AuditLogDefaultResult', 'Get-AuditLogFamilies', 'Get-AuditLogFlowAuthoringOperations',
             'Get-AuditLogLaunchOperations', 'Get-AuditLogProbeSummary', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogErrorHandling', 'Test-AuditLogUserActor')
-        $expected.Count | Should -Be 17
+        $expected.Count | Should -Be 18
         @($listed | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the statement lists the plan''s functions and no other'
         $module = Get-Module AuditLogCollection
         @($module.ExportedFunctions.Keys | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the imported module exports exactly those functions'
@@ -4258,7 +4258,9 @@ Describe 'ExoCollection.psm1 -- the export statement' {
 # ---------------------------------------------------------------------------------------------------------------------------------
 Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
     BeforeAll {
-        function script:New-StampTenant([object]$Profile, [hashtable]$Fam, [bool]$Cov = $true) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $Cov; AuditLogWindowDays = 90; AuditLogProfile = $Profile; AuditLogFamilies = $Fam } }
+        # Condition 5 of the absence predicate (PR 2): a measured zero needs the family on the collector's confirmation list, so this fixture confirms all three families;
+        # tests/Helpers.Tests.ps1 pins the unconfirmed case.
+        function script:New-StampTenant([object]$Profile, [hashtable]$Fam, [bool]$Cov = $true) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $Cov; AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow', 'copilot'); AuditLogWindowDays = 90; AuditLogProfile = $Profile; AuditLogFamilies = $Fam } }
         function script:New-Fam([bool]$Complete, [bool]$Observed, [int]$DaysRead = 90) { @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = $DaysRead; RecordCount = [int]$Observed } }
         function script:New-Entry { @{ AppLaunches=0; AppsDistinct=0; AppLastLaunchUtc=''; FlowAuthoringEvents=0; CopilotInteractions=0; CopilotPrompts=''; CopilotDaysActive=0; CopilotLastInteractionUtc=''; CopilotHosts=''; CopilotGroundedInteractions=0; CopilotPluginsEnabled=0; AgentInteractions=0; AgentAuthoringEvents=0; CopilotOtherInteractions=0 } }
         # --- fixtures of the strengthening tests -----------------------------------------------------------------------------------
@@ -4694,7 +4696,7 @@ Describe 'UserContext -- the fourteen audit-log fields' {
 Describe 'Set-AuditLogContextFields -- against the profile Complete-AuditLogProfile really returns (the contract between the two)' {
     BeforeAll {
         function script:New-Fam([bool]$Complete, [bool]$Observed, [int]$DaysRead = 90) { @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = $DaysRead; RecordCount = [int]$Observed } }
-        function script:New-RpTenant([hashtable]$Families) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = $script:rpProfile; AuditLogFamilies = $Families } }
+        function script:New-RpTenant([hashtable]$Families) { @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow', 'copilot'); AuditLogWindowDays = 90; AuditLogProfile = $script:rpProfile; AuditLogFamilies = $Families } }
         $script:rpUpn = 'Real.User@Example.test'
         $store = New-AuditLogProfileStore
         $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -4806,7 +4808,7 @@ Describe 'Set-AuditLogContextFields -- what it must not do' {
         $unreadableCtx = [UserContext]::new()
         $badProfileCtx = [UserContext]::new()
         $oneFamily = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 }
-        $unreadableTenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = @{ 'u@x' = @{ AppLaunches = 'abc'; CopilotInteractions = 3.5; CopilotPrompts = 'many' } }; AuditLogFamilies = @{ powerapps = $oneFamily; flow = $oneFamily; copilot = $oneFamily } }
+        $unreadableTenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow', 'copilot'); AuditLogWindowDays = 90; AuditLogProfile = @{ 'u@x' = @{ AppLaunches = 'abc'; CopilotInteractions = 3.5; CopilotPrompts = 'many' } }; AuditLogFamilies = @{ powerapps = $oneFamily; flow = $oneFamily; copilot = $oneFamily } }
         $badProfileTenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = 'not a profile'; AuditLogFamilies = @{ powerapps = $oneFamily; flow = $oneFamily; copilot = $oneFamily } }
         $result = InModuleScope Helpers -Parameters @{ context = $ctx; sparseContext = $sparseCtx; tenant = (New-HygieneTenant); sparse = @{ AuditLogLoaded = $true }; unreadableContext = $unreadableCtx; unreadable = $unreadableTenant; badProfileContext = $badProfileCtx; badProfile = $badProfileTenant } {
             param($context, $sparseContext, $tenant, $sparse, $unreadableContext, $unreadable, $badProfileContext, $badProfile)

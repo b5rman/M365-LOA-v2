@@ -77,6 +77,42 @@
             return $rec
         }
 
+        # Audit-log PR 2 (spec 6.3): what the Purview audit log says about this guest's Power Apps and Power Automate use, asked ONCE here for the two families
+        # such use leaves records in (Helpers' Get-PowerPlatformUseClause, the one reader of the audit log's counts; -Subject guest only changes who its absence
+        # sentence names). It serves the four Power Platform notes below, through the one local function that builds them. (The no-dependency card's activity test
+        # and confidence ask a different question -- is the guest at work at all? -- and read Test-AuditLogHumanUse, see there.) Four states reach this file:
+        #   Unread        the log cannot speak (no loaded collection, a family not confirmed or never observed, an unreadable count): TODAY'S note, byte for byte,
+        #                 at all four sites. No real run reads anything else until a family is confirmed.
+        #   ObservedZero  the log shows no launch and no flow authoring by this guest, but its coverage was not established (no coverage statement, or an
+        #                 incomplete read): today's note stays whole and the absence follows it as a sentence of its own, with its limit.
+        #   MeasuredZero  the same with the coverage established: the absence follows plainly, and the note narrows to what this audit does not read. Flow RUNS are in
+        #                 no audit-log record, but model-driven app use IS, as Dataverse activity, wherever that logging is on (Microsoft Learn, "View Power Automate
+        #                 activity logs in Microsoft Purview" and "View Microsoft Dataverse and model-driven app activity logs in Microsoft Purview", read
+        #                 2026-10-23), so the note may only say that THIS AUDIT does not read them. The verification is narrowed, never dropped.
+        #   Positive      the log shows the guest launching an app or authoring a flow. A launch proves the activity, not which assignment authorises it: Microsoft
+        #                 licenses a guest's Power Platform use through the host tenant OR the guest's home tenant (Microsoft Learn, the Power Platform licensing FAQ
+        #                 and the Power Automate guest-sharing page, read 2026-10-22). So the note names the activity and asks which license supports it; it never says
+        #                 that the assignment under review is the use's prerequisite.
+        # The "Note:" callout takes exactly ONE sentence in the dashboard, so an absence FOLLOWS the callout as a bullet of its own. A Tier-1 card is never zeroed in
+        # place (OutputWriter re-inflates a Tier-1 zero to the full AnnualCost): a Positive changes the no-dependency card's confidence and text, never its figure.
+        $ppUse125 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow') -Subject guest
+        $guestPpAbsence125 = ''
+        if ($ppUse125.State -in @('ObservedZero', 'MeasuredZero')) { $guestPpAbsence125 = $ppUse125.Absence.Substring(0, 1).ToUpperInvariant() + $ppUse125.Absence.Substring(1) }
+        # THE ONE BUILDER of the four notes (the swap card, the increment card, the covered-outright card and the no-dependency card), so the sites cannot drift.
+        # $Ending is the sentence's own closing words, which differ by site and are kept exactly as they have always been: "may require the current license" on the
+        # three dependency cards, "require a license" on the no-dependency card. The unread note is built once and the observed note IS the unread note plus the
+        # absence sentence; any state this switch does not name reads the unread note.
+        $guestPpNote125 = {
+            param([string]$Ending)
+            $unreadNote = "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and $Ending."
+            switch ($ppUse125.State) {
+                'Positive' { "Note: the audit log shows $($ppUse125.Use) by this guest -- verify which license supports that use before changing the guest's assigned licenses." }
+                'MeasuredZero' { "Note: verify the guest does not run flows or model-driven apps -- this audit does not read them, and they $Ending. $guestPpAbsence125." }
+                'ObservedZero' { "$unreadNote $guestPpAbsence125, but it may not cover every environment." }
+                default { $unreadNote }
+            }
+        }
+
         $E = [char]0x20AC
         $hasCA = ($ctx.MatchedScopedCaPolicy -or ($ctx.CaPolicies -and $ctx.CaPolicies -ne ''))
         $hasMDO = $ctx.MdoCoverageNonBuiltIn
@@ -1209,7 +1245,7 @@
                         "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" + $unassessedSentence125 +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
-                        "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
+                        (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 } else {
                     # THE INCREMENT CARD. It names the route it books, what the row already carries and the
                     # remainder -- in figures rather than in a hint, so a reader can see the two cards do not
@@ -1252,7 +1288,7 @@
                         "$guestIncRouteSentence125 " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" + $unassessedSentence125 +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
-                        "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
+                        (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 }
                 $rec.Savings = $nettedSavings
                 $rec.Confidence = 'Review'
@@ -1350,7 +1386,7 @@
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $guestB2bMailboxSentence125 + $guestCoveredSentence125 + $unassessedSentence125 +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
-                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
+                    (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 1
@@ -1496,9 +1532,32 @@
             # stated reason for the review -- a verdict whose cause the card withheld, which is
             # the same withheld-evidence defect the rest of this batch removes.
             $guestHumanTeams = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
-            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams) {
+            # Audit-log PR 2 (spec 6.3; owner decision 2026-10-23): ANY use the CONFIRMED audit log shows is workload activity, as it is for 050's gate, 170's twin, 100's reclaim
+            # guard and 265's fallback sentence -- a Power Apps launch, a flow or an agent authored, an agent or Copilot interaction (a confirmed count is activity, never Copilot
+            # use) -- and it is activity in the same two places the Teams signal is: the clause below and the confidence gate further down. Read ONCE, so the verdict and the
+            # evidence cannot diverge (the cubic PR #157 rule), through Helpers' Test-AuditLogHumanUse, the one decision point. The Power Platform NOTE at the end of the card is a
+            # different question (the rights of the Power Platform license, so it stays keyed on $ppUse125's two families): a guest whose confirmed log shows only agent or Copilot
+            # use gets this clause and Review with the note unchanged. The reader is false wherever the log cannot speak (an unloaded collection, a family not confirmed, a count that
+            # is not positive: strict D1), so every unread card keeps its text and its confidence byte for byte; a Power Apps launch or a flow authoring event implies it. The
+            # figure is untouched: this arm is Tier 1 and a Tier-1 card is never zeroed in place.
+            $guestAuditHumanUse125 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+            # Audit-log PR 2 (Task 9b; the owner's standing rule of 2026-08-28, "maximize usable signals": a card must not ask the reader to establish a fact the audit already
+            # collected). The activity sentence below says THAT this guest is at work and asks what the access is used for; when the confirmed audit log is what shows it, the
+            # sentence after it says WHAT the log shows, once, in the words every other card uses (Helpers' Get-AuditLogUseItem: "4 agent interactions observed in the last 90
+            # days"). THE RULE THAT KEEPS EACH FACT ONCE: the Power Platform note at the end of the card already names a Power Apps launch or a flow authoring event
+            # ($ppUse125.State is 'Positive': "Note: the audit log shows <use> by this guest"), and Get-AuditLogUseItem cannot be scoped to families, so this sentence is
+            # written only while the note names no use. Then every confirmed positive is of the copilot family (an agent interaction, an agent authoring event or a Copilot
+            # interaction: none of them a launch or a flow event) and the sentence names exactly those. A seat holding BOTH a launch (or a flow event) and a copilot-family
+            # count therefore renders the note's launch and no sentence: its copilot-family count is not named on the card. Empty wherever the log cannot speak (strict D1),
+            # so every unread card keeps its text byte for byte; no figure, tier, stamp or confidence term reads it.
+            $guestAuditSentence125 = ''
+            if ($guestAuditHumanUse125 -and $ppUse125.State -ne 'Positive') {
+                $guestAuditItem125 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant
+                if (-not [string]::IsNullOrWhiteSpace($guestAuditItem125)) { $guestAuditSentence125 = "The audit log shows $guestAuditItem125 by this guest. " }
+            }
+            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) {
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
-                "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. "
+                "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. $guestAuditSentence125"
             } else { "" }
             # SIG-04 (signal sweep 2026-08-28): this branch used to assert "No ...
             # dependencies detected" as a determined negative on data that was never
@@ -1518,7 +1577,7 @@
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                 "$guestDepSentence The license may be a candidate for removal. $activityClause$unassessedSentence125" +
-                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license." + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
+                (& $guestPpNote125 'require a license') + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
             $rec.Savings = $ctx.AnnualCost
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
             # it sits outside the tracker item's "rendered claim" wording -- but it promotes a
@@ -1531,7 +1590,7 @@
             # verdict and the rendered evidence cannot diverge again.
             # SIG-04: an unmeasured dependency axis also demotes -- Confidence is evidence
             # strength, and "no dependencies" is only partially evidenced there.
-            $rec.Confidence = if ($guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) { 'Review' } else { 'High' }
             $rec.Tier = 1
             # Tier-1 stamping convention (see the covered-outright arm above): Savings is the
             # account's whole AnnualCost, so this claims the whole PAID stack. The free-SKU

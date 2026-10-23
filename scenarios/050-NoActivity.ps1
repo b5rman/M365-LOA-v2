@@ -119,6 +119,16 @@
         # gate's literal complement and the disjointness is test-pinned in both directions.
         $hasMailReads050 = [int]$ctx.EmailRead -gt 0
 
+        # Audit-log PR 2 (spec 6.2): a person the Purview audit log shows at work -- a Power Apps launch, a flow or an agent authored, an agent
+        # or Copilot interaction (agent authoring included: someone who builds agents without conversing with them is at work) -- is not an idle
+        # account. ONE decision point, Helpers' Test-AuditLogHumanUse: it counts a positive only on a LOADED collection and only for a CONFIRMED
+        # family (strict D1), so on a run where no family is confirmed it answers $false for every account and nothing below moves. Deliberately
+        # NOT Get-HumanAppUseEvidence: that builder also carries Office on the web, Cloud PC hours and Power BI views, which this gate does not
+        # read (HasAnyActivity covers the apps report), so the two would answer different questions.
+        # KEEP IN LOCKSTEP WITH 170's $bf056AuditUse, the same call: that branch's activity conjunct is this gate's literal complement over the
+        # audit axis too, and the lockstep Describe (Scenarios.Tests.ps1, BF-073) proves it exclusive and exhaustive.
+        $hasAuditHumanUse050 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+
         # BF-133: HOISTED from the "Cloud PC or recent sign-in" right-size block below, which
         # the passive-sync branch inside the gate that follows can never reach -- that branch
         # returns first. Same two expressions, one definition, so
@@ -185,7 +195,7 @@
                               (@($tenant.AvailableData) -contains 'M365AppUsageData')
 
         # Check for any workload activity
-        if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050) {
+        if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050 -or $hasAuditHumanUse050) {
             # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
             # Sync client on abandoned device syncs in background - user looks "active" but isn't
             # BF-048: the human-Teams exclusion is load-bearing HERE too, not only on the gate
@@ -197,9 +207,12 @@
             # mail is a human action, so a reader with a syncing OneDrive would otherwise satisfy
             # every clause. 170:287's sibling wording predicate already reads EmailRead on
             # exactly this reasoning ("reading mail is measured human activity").
+            # Audit-log PR 2 (spec 6.2): the audit exclusion is load-bearing here for the same reason. A person launching
+            # Power Apps or authoring a flow or an agent is not an abandoned device, whatever else the OneDrive client syncs; the term sits beside
+            # the other two human-evidence exclusions, and it widens the gate above by the very same call.
             $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
                 $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPViewed -eq 0 -and
-                -not $hasHumanTeams050 -and -not $hasMailReads050 -and
+                -not $hasHumanTeams050 -and -not $hasMailReads050 -and -not $hasAuditHumanUse050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
                 # BF-133 (a): a Cloud PC on this seat makes the Cloud PC the story, and
@@ -403,7 +416,27 @@
             # zero-activity reading may understate real use) is true on both forms and is
             # unchanged; only the action the reader is pointed at follows the card. The
             # removal form is byte-identical to its pre-S3 self (it carries a pinned test).
-            $powerPlatNote = if ($rightSize050Fired) {
+            #
+            # Audit-log PR 2 (spec 6.2): the note is THREE-state, from Helpers' Get-PowerPlatformUseClause over the three families the log speaks for.
+            #   Unread        the log cannot speak (no loaded collection, a family not confirmed or never observed, an unreadable count): TODAY'S two
+            #                 sentences, byte for byte, in both forms -- pinned per form.
+            #   Positive      unreachable in these arms: the activity gate above took every account the log shows at work (Test-AuditLogHumanUse reads
+            #                 the same eligible positives), so such an account never gets here. It reads the Unread wording rather than a third text.
+            #   ObservedZero  the log shows none of the three kinds of event but its coverage was not established (no coverage statement, or an
+            #                 incomplete read): the absence is said with its limit, and the caveat that this collector's blind spots remain is kept.
+            #   MeasuredZero  the same, with the coverage established: the absence is said plainly and the verification is narrowed to the blind
+            #                 spots (what this collector does not read: flow runs and model-driven app use), never dropped.
+            # The Review demotion on the Tier-1 arms (the Confidence lines below) reads $powerPlatNote's presence, and the note is non-empty in every
+            # state, so a zero from the log never raises confidence above Review (spec 3.6). The measured note has no removal verb to key, so it is one
+            # form on both paths, like the Copilot note's measured state below. The second sentence of both new notes names its subject ("this audit")
+            # outright: the renderer sets the note's first sentence (the callout) AFTER the bullets, so a "not in the log either" would be read before the sentence it refers to.
+            $ppUse050 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow', 'copilot')
+            $ppAction050 = if ($rightSize050Fired) { 'changing the license' } else { 'removing' }
+            $powerPlatNote = if ($ppUse050.State -eq 'ObservedZero') {
+                " Note: user holds $ppNames -- $($ppUse050.Absence), but it may not cover every environment. Flow runs and model-driven app use are not read by this audit, so review usage in the Power Platform admin center before $ppAction050."
+            } elseif ($ppUse050.State -eq 'MeasuredZero') {
+                " Note: user holds $ppNames -- $($ppUse050.Absence). Flow runs and model-driven app use are not read by this audit, so verify those in the Power Platform admin center if the account relies on them."
+            } elseif ($rightSize050Fired) {
                 " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before changing the license."
             } else {
                 " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing."

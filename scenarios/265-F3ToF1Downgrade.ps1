@@ -278,23 +278,77 @@
         # and false keeps every arm byte-identical. Confidence needs no new term: a
         # confirmed hold already sets $f1RiskDemote through the CAUTION suffix.
         $holdBlocks265 = [bool]$ctx.IsLitigationHold
-        $confidence = if ($hasCollabActivity -or $f1RiskDemote) { 'Review' } else { 'Medium' }
+        # Audit-log PR 2 (spec 6.3, owner decision D2, 2026-10-22). F1 carries no Power Apps and no Power Automate for Microsoft 365, and F1 is this
+        # scenario's ONLY target, so unlike 080 and 081 (which fall back to F3 for the same evidence) there is nothing to fall back to. The source,
+        # Microsoft 365 F3, carries both: Microsoft Learn's licensing service-plan reference (read 2026-10-22) lists POWERAPPS_O365_S1 and FLOW_O365_S1,
+        # "Power Apps / Power Automate for Office 365 F3", in Office 365 F3, Office 365 F3 EEA (no Teams), Microsoft 365 F3 and Microsoft 365 F3 EEA
+        # (no Teams). The catalogue's suiteIncludes rows hold no such token for any F-series licence, so this reads no row: the fact lives here.
+        # A Power Apps launch or a flow authoring event the Purview audit log CONFIRMS is a person using what the target lacks, so the card stays
+        # visible at Tier 2, books nothing and drops to Review, and states its figure in the comparison voice (the zero-fork contract of PR #175:
+        # the voice follows the booking, so it is decided here, with the savings, before the text is built). The card stamps nothing -- no
+        # Metadata, no FlaggedSkus -- and a zeroed card must claim nothing (PR #182), so the positive card carries no stamp either. Only a POSITIVE
+        # changes the money: an unread log and an observed or a measured zero keep the booked card of master, and the note below states what the
+        # log showed. The state is asked ONCE (Helpers' Get-PowerPlatformUseClause, the one reader of the audit log's counts) and serves the
+        # savings, the confidence, the note and the closing sentence. The Cloud PC blocker card above is reached before this point and is not
+        # touched: it books nothing already and speaks of the Cloud PC, not of the apps.
+        $ppUse265 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow')
+        $ppPositive265 = ($ppUse265.State -eq 'Positive')
+        $auditHumanUse265 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+        # The fallback "No activity detected across any workload in the report period" (built above) claims there is no activity in ANY workload, and
+        # any confirmed audit-log use contradicts it: a Power Apps launch or a flow (the positive's own sentence would stand beside it in the same card)
+        # as much as an agent or a Copilot interaction (on the member seats 050 claims master never wrote it, 050's card held them, and 050 releases them
+        # on this very evidence; on a guest it could stand). So it is dropped on any confirmed use, read through Test-AuditLogHumanUse, the one decision point. The
+        # "Other activity" list stays (every item of it is still true). The reader is false wherever the log cannot speak (an unloaded collection, a
+        # family not confirmed, a count that is not positive: strict D1), so every unread card keeps master's text byte for byte. Money, confidence, the
+        # note and the closing voice stay keyed on $ppPositive265: the F1 rights question is about Power Apps and flows only (whether agent use should
+        # also leave F1 is a filed owner question).
+        if ($auditHumanUse265 -and $f3ActivityParts.Count -eq 0) { $f3ActivityNote = '' }
+        # A positive reading demotes to Review whatever the risk legs say: the card books nothing and asks for a decision.
+        $confidence = if ($hasCollabActivity -or $f1RiskDemote -or $ppPositive265) { 'Review' } else { 'Medium' }
         # $hasCollabActivity zeroes (RC1 ord 87, contradicting evidence) and so does the
         # confirmed hold (ruling 3); the archive, stored-content and size-unmeasured legs
-        # demote and disclose at the SAME booked figure, they never zero.
-        $bookedSavings = if ($hasCollabActivity -or $holdBlocks265) { [decimal]0 } else { $annualSave }
+        # demote and disclose at the SAME booked figure, they never zero. A CONFIRMED Power Apps launch or flow
+        # authoring event zeroes too (audit-log PR 2): the target lacks what that use needs.
+        $bookedSavings = if ($hasCollabActivity -or $holdBlocks265 -or $ppPositive265) { [decimal]0 } else { $annualSave }
 
-        $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
+        # The note's Power Platform caution is THREE-state (spec 6.3), read from the clause that decided the savings above ($ppUse265):
+        #   Unread        the log cannot speak (no loaded collection, a family not confirmed or never observed, an unreadable count): TODAY'S note,
+        #                 byte for byte. The Positive state reads this wording too: its two sentences close the card instead (below).
+        #   ObservedZero  the log shows no launch and no flow authoring, but its coverage was not established (no coverage statement, or an
+        #                 incomplete read): the note is unchanged and the absence follows it as a sentence of its own, with its limit.
+        #   MeasuredZero  the same with the coverage established: the absence follows plainly, and only the Power Platform part of the
+        #                 confirmation narrows, from "Power Apps/Power Automate" to what this collector does not read (flow runs and model-driven
+        #                 app use). The rest of the confirmation stays: this collector does not read the Office web and mobile apps' editing,
+        #                 Forms or To Do either, so the reader is still asked about them, never relieved of the whole question.
+        # The "Note:" callout takes exactly ONE sentence in the dashboard (the bullet splitter closes a callout at its first full stop), so the
+        # absence FOLLOWS the callout and becomes a bullet of its own.
+        $ppAbsence265 = ''
+        if ($ppUse265.State -in @('ObservedZero', 'MeasuredZero')) { $ppAbsence265 = $ppUse265.Absence.Substring(0, 1).ToUpperInvariant() + $ppUse265.Absence.Substring(1) }
+        $ppConfirm265 = 'these'
+        $ppFollow265 = ''
+        if ($ppUse265.State -eq 'ObservedZero') { $ppFollow265 = " $ppAbsence265, but it may not cover every environment." }
+        if ($ppUse265.State -eq 'MeasuredZero') {
+            $ppConfirm265 = 'editing in the Office web and mobile apps, on Forms or To Do, or on flow runs or model-driven apps,'
+            $ppFollow265 = " $ppAbsence265."
+        }
+        $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on $ppConfirm265 before downgrading.$ppFollow265"
 
         # Zero-fork conditional voice (PR #175 contract): on the hold-zeroed arm the
         # figure is comparison-only prose, never the booking voice, and never a trailing
         # money label the renderers would chip into a euro badge on a EUR-0 card. The
         # SharePoint evidence sentence survives a hold co-fire -- it is the only place
         # SPTotal is named (the RC1 ord-87 framing) and the hold does not un-measure it.
+        # The positive arm (audit-log PR 2) speaks in the same comparison voice. Precedence for the money sentence: hold, then positive, then the
+        # SharePoint contradiction, then the default. A confirmed hold blocks the swap whatever the log shows, so the hold voice stays first (and
+        # the audit-log sentence stays out of it); the SharePoint evidence sentence survives wherever $hasCollabActivity is true, and the positive's
+        # two sentences replace only the closing money sentence, exactly as the hold arm's sentence does.
         $spEvidence265 = "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate."
         $closingSentence = if ($holdBlocks265) {
             $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."
             if ($hasCollabActivity) { "$spEvidence265 $holdMoney265" } else { $holdMoney265 }
+        } elseif ($ppPositive265) {
+            $ppMoney265 = "The audit log shows $($ppUse265.Use), and F1 includes no Power Apps or Power Automate for Microsoft 365. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here while the account's Power Platform activity stands."
+            if ($hasCollabActivity) { "$spEvidence265 $ppMoney265" } else { $ppMoney265 }
         } elseif ($hasCollabActivity) {
             "$spEvidence265 A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
         } else {

@@ -1489,13 +1489,13 @@ function Get-HumanPbiSignalPhrase {
 function Get-HumanAppUseEvidence {
     <#
     .SYNOPSIS
-        The evidence phrases for three uses only a person produces beyond email -- Office apps on
-        the web, Cloud PC connected hours, Power BI report views or authoring -- one per signal
-        present, none when nothing was measured.
+        The evidence phrases for the uses only a person produces beyond email -- Office apps on
+        the web, Cloud PC connected hours, Power BI report views or authoring, and the Purview
+        audit log's five counts -- one item per kind present, none when nothing was measured.
     .DESCRIPTION
         Owner rulings 2026-10-03: 130-LegacyServiceAccount reads these as a person at work (its
         Exchange-only replacement books nothing beside them), and 135-ForwardingMailbox's two
-        activity gates read the same three (a Mail Contact would remove them with the account).
+        activity gates read the same uses (a Mail Contact would remove them with the account).
         ONE builder for both cards, so the signal and its words cannot drift (the twin-drift
         class Get-HumanPbiSignalPhrase was written for).
 
@@ -1507,9 +1507,25 @@ function Get-HumanAppUseEvidence {
           IsNullOrWhiteSpace idiom, never `-ne ''`), with a singular and an 'under 0.1' floor.
         - Power BI: Test-HasHumanPbiSignal (Viewer or Author role AND events) and its phrase --
           events the log could not tie to a person ('Unknown') are not a person.
+        - Audit log (audit-log PR 2, spec 6.1; strict D1): the LAST item, and ONE item however
+          many of the five legs are positive -- Power Apps launches, flow authoring events, agent
+          interactions, agent authoring events and Copilot interactions, in that order ("3 Power
+          Apps launches and 2 flow authoring events observed in the last 90 days") -- so 130 and
+          135 list the audit log once. It is Get-AuditLogUseItem's answer and nothing else: only
+          what Get-AuditLogEligiblePositives returns is counted or named, a positive count of a
+          CONFIRMED family on a LOADED collection. A count of an unconfirmed family, a 0, a blank,
+          an unreadable count, an unloaded collection and a profile that is not a dictionary give
+          no item (never an absence), and an agent authoring event alone is enough. The window is
+          worded by the families behind the counted legs (owner decision D3): "observed in the last
+          90 days" when every one was read completely, "observed in the collected portions of the
+          last 90 days" otherwise. The web, Cloud PC and Power BI items do not depend on the audit
+          state.
 
         POSITIVES ONLY: an unread report leaves each field at its empty default and yields no
-        phrase. Emits strings to the pipeline; callers wrap the call in @(...).
+        phrase. Emits strings to the pipeline; callers wrap the call in @(...). 135 reads this
+        builder with no change to how it calls it (its dormant arm and its low-mail arm both
+        do), so it names the audit item beside the other uses; its low-mail sentence was split
+        like 130's (R4), so the evidence list is a bullet of its own.
     #>
     param($Ctx, [hashtable]$Tenant)
     if ($null -eq $Ctx) { return }
@@ -1529,6 +1545,9 @@ function Get-HumanAppUseEvidence {
         }
     }
     if (Test-HasHumanPbiSignal -Ctx $Ctx) { Get-HumanPbiSignalPhrase -Ctx $Ctx -Tenant $Tenant }
+    # The audit log, last and as ONE item (see .DESCRIPTION): '' unless a confirmed family shows a positive count on a loaded collection.
+    $auditUse = Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant
+    if (-not [string]::IsNullOrWhiteSpace($auditUse)) { $auditUse }
 }
 
 #region Audit-log evidence (Purview unified audit log; collector in AuditLogCollection.psm1)
@@ -1599,16 +1618,20 @@ function Test-AuditLogAbsenceMeasurable {
         The ONE place that says whether a ZERO in an audit-log family may be read as a measured zero.
     .DESCRIPTION
         The audit log can prove that something happened and almost never that nothing did, so a zero speaks only through this predicate
-        and a positive never needs it. It is TRUE only when all four of these hold (design spec section 3.6):
+        and a positive never needs it. It is TRUE only when all five of these hold (design spec section 3.6):
           1. AuditLogIngestionEnabled is $true: the Exchange preflight confirmed that audit ingestion is on;
           2. the family is Complete: every one of its weekly searches was read to its end and none hit the record limit;
           3. the family is PipelineObserved: the service returned at least one record of it, so the pipeline is not dead;
           4. AuditLogCoverageConfirmed is $true: the operator passed -PowerPlatformAuditCoverageConfirmed, stating that the customer confirmed
              every relevant production environment logs to Purview for the window. The collector cannot establish this itself: a record from
-             environment A proves nothing about environment B.
+             environment A proves nothing about environment B;
+          5. the family is CONFIRMED (2026-10-22, PR 2): it is on the collector's confirmation list (Get-AuditLogConfirmedFamilies, threaded as the
+             TenantContext key AuditLogConfirmedFamilies), which stays empty until a commit cites a probe run that met design spec section 9's
+             acceptance criteria for that family. Until then the family's zeros stay blank in the CSV and no consumer states an absence for it.
         Condition 3 is NOT coverage; it only rules out a dead pipeline. Every consumer that speaks of an absence calls this predicate: the
         stamping function, the clause helper, the summary buckets, scenario 102. No card raises its confidence above Review on an absence,
-        even when this is true.
+        even when this is true. This predicate does not read AuditLogLoaded (a family can only be confirmed, observed and complete on a loaded
+        collection); Get-PowerPlatformUseClause does.
 
         Only a real boolean counts as a confirmation: the text 'False' casts to $true, 1 is not a statement, and an unread preflight is
         $null, so every doubt reads FALSE, the direction that never lets a saving through. A tenant that is $null, lacks a key or does not
@@ -1616,7 +1639,8 @@ function Test-AuditLogAbsenceMeasurable {
     .PARAMETER Family
         'powerapps', 'flow' or 'copilot'.
     .PARAMETER Tenant
-        The TenantContext: AuditLogIngestionEnabled, AuditLogCoverageConfirmed and AuditLogFamilies (family name -> Complete, PipelineObserved).
+        The TenantContext: AuditLogIngestionEnabled, AuditLogCoverageConfirmed, AuditLogConfirmedFamilies and AuditLogFamilies (family name ->
+        Complete, PipelineObserved).
     .OUTPUTS
         bool
     #>
@@ -1627,6 +1651,7 @@ function Test-AuditLogAbsenceMeasurable {
     if ($ingestion -isnot [bool] -or -not $ingestion) { return $false }
     $coverage = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogCoverageConfirmed'
     if ($coverage -isnot [bool] -or -not $coverage) { return $false }
+    if (-not (Test-AuditLogFamilyConfirmed -Family $Family -Tenant $Tenant)) { return $false }
     $familyState = Get-AuditLogDictionaryValue -Dictionary (Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogFamilies') -Key $Family
     $complete = Get-AuditLogDictionaryValue -Dictionary $familyState -Key 'Complete'
     $observed = Get-AuditLogDictionaryValue -Dictionary $familyState -Key 'PipelineObserved'
@@ -1924,6 +1949,302 @@ function Set-AuditLogContextFields {
     foreach ($stamp in @((Get-AuditLogPowerPlatformStamp -Entry $entry -Tenant $Tenant), (Get-AuditLogCopilotStamp -Entry $entry -Tenant $Tenant))) {
         foreach ($fieldName in $stamp.Keys) { $Ctx.$fieldName = $stamp[$fieldName] }
     }
+}
+
+# ---- Keep signals (audit-log collector PR 2, 2026-10-22): the confirmation gate, the positive reader and the state helper -------------------------------
+# Spec section 9: a family whose live acceptance criteria are not met "stays UNREAD in every consumer" -- its zeros stay blank AND its positives change
+# no assessment (owner decision D1, strict). The collector's confirmation list (AuditLogCollection's Get-AuditLogConfirmedFamilies, threaded as the
+# TenantContext key AuditLogConfirmedFamilies) says which families are confirmed. The eligibility test lives in the helpers below and nowhere else: no
+# scenario reads the list, a raw count or the predicate.
+
+# The metrics a consumer may read as a person at work, in the order their words are listed. Name is the [UserContext] property, Family its family,
+# EntryKey the profile-entry key the stamper read it from, Singular and Plural the noun phrase (through Get-LoaCountPhrase), and Clause whether
+# Get-PowerPlatformUseClause requests it (CopilotInteractions is evidence of use, not a Power Platform metric). The keys avoid the names a hashtable
+# has of its own (Count, Keys, Values), which a dotted read would return instead of the entry.
+$script:AuditLogUseMetrics = @(
+    @{ Name = 'PpAppLaunches'; Family = 'powerapps'; EntryKey = 'AppLaunches'; Singular = 'Power Apps launch'; Plural = 'Power Apps launches'; Clause = $true }
+    @{ Name = 'PpFlowAuthoringEvents'; Family = 'flow'; EntryKey = 'FlowAuthoringEvents'; Singular = 'flow authoring event'; Plural = 'flow authoring events'; Clause = $true }
+    @{ Name = 'PpAgentInteractions'; Family = 'copilot'; EntryKey = 'AgentInteractions'; Singular = 'agent interaction'; Plural = 'agent interactions'; Clause = $true }
+    @{ Name = 'PpAgentAuthoringEvents'; Family = 'copilot'; EntryKey = 'AgentAuthoringEvents'; Singular = 'agent authoring event'; Plural = 'agent authoring events'; Clause = $true }
+    @{ Name = 'CopilotInteractions'; Family = 'copilot'; EntryKey = 'CopilotInteractions'; Singular = 'Copilot interaction'; Plural = 'Copilot interactions'; Clause = $false }
+)
+# What the absence sentence calls an event of each family, in the families' own order (also the order of the families everywhere below).
+$script:AuditLogAbsenceKinds = [ordered]@{ powerapps = 'Power Apps launch'; flow = 'flow authoring'; copilot = 'agent event' }
+
+function Test-AuditLogFamilyConfirmed {
+    <#
+    .SYNOPSIS
+        Is this audit-log family on the collector's confirmation list, the families whose live acceptance criteria (design spec section 9) were met?
+    .DESCRIPTION
+        The list is AuditLogCollection's Get-AuditLogConfirmedFamilies, threaded by the orchestrator as the TenantContext key
+        AuditLogConfirmedFamilies. It is EMPTY until a commit cites a probe run in which a family's criteria were met, so today no family is confirmed and
+        every consumer reads every family as unread. TRUE only when the key holds an array or a list (IList) that has an entry which, trimmed, equals
+        the family without regard to case. Anything else is FALSE -- a tenant that is not a [hashtable] ($null, a text, an [ordered] dictionary), a missing
+        key, $null, a text, a table, a set, an entry that is not text, a blank family -- because unknown never lets a family count. The answer is always a
+        real [bool].
+    .PARAMETER Family
+        'powerapps', 'flow' or 'copilot'.
+    .PARAMETER Tenant
+        The TenantContext.
+    .OUTPUTS
+        bool
+    #>
+    [OutputType([bool])]
+    param([string]$Family, $Tenant)
+    if ($Tenant -isnot [hashtable] -or [string]::IsNullOrWhiteSpace($Family)) { return $false }
+    $confirmed = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogConfirmedFamilies'
+    if ($confirmed -isnot [System.Collections.IList]) { return $false }
+    foreach ($entry in $confirmed) {
+        if ($entry -is [string] -and $entry.Trim() -ieq $Family) { return $true }
+    }
+    return $false
+}
+
+# One family flag of the tenant's per-family block as a real [bool] (private): Loaded, Complete or PipelineObserved. Anything but a real $true reads $false.
+function Get-AuditLogFamilyFlag {
+    param($Tenant, [string]$Family, [string]$Flag)
+    $familyState = Get-AuditLogDictionaryValue -Dictionary (Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogFamilies') -Key $Family
+    $value = Get-AuditLogDictionaryValue -Dictionary $familyState -Key $Flag
+    return (($value -is [bool]) -and $value)
+}
+
+# The ONE reader of a positive count (private): the [int] above zero that a context value holds, else $null. A context count is an [int] or the empty
+# text (PR #208: `0 -ne ''` is $false, so a compare against '' decides nothing), so the value is read through IsNullOrWhiteSpace and a TryParse with
+# InvariantCulture and integer styles. $null, a blank, 0, a negative number, text that is no whole number, a fraction, and anything that is a list
+# or a table (not a count the stamper writes) all read $null. No consumer re-derives this.
+function Get-AuditLogPositiveCount {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return $null }
+    $text = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    $parsed = 0
+    if (-not [int]::TryParse($text, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) { return $null }
+    if ($parsed -le 0) { return $null }
+    return $parsed
+}
+
+# A list of phrases as one clause (private): "A", "A and B", "A, B and C" (no serial comma); -LastWord 'or' gives "A or B", "A, B or C". Blank entries are skipped.
+function Join-AuditLogPhraseList {
+    param([string[]]$Phrases, [string]$LastWord = 'and')
+    $items = @($Phrases | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($items.Count -eq 0) { return '' }
+    if ($items.Count -eq 1) { return $items[0] }
+    return (@($items[0..($items.Count - 2)]) -join ', ') + " $LastWord " + $items[$items.Count - 1]
+}
+
+function Get-AuditLogEligiblePositives {
+    <#
+    .SYNOPSIS
+        THE one eligibility rule: the audit-log counts a consumer may read as a person at work, as an ordered list of objects with Family, Metric, Count
+        and Phrase -- launches, flow authoring, agent interactions, agent authoring, Copilot interactions -- or nothing.
+    .DESCRIPTION
+        Strict D1 (owner decision 2026-10-22) and N1 (the plan's review round 2) in one place. A count is eligible only when
+          1. the TENANT's AuditLogLoaded is a real $true AND its AuditLogProfile is a dictionary -- a count on the context is not proof of a loaded
+             collection: the stamper leaves a prepopulated field alone when the collection is not loaded, and a test or a trait can put a count on a
+             context directly. A profile that is no dictionary ($null, a text, an array, a missing key) is a collection nobody can read: the stamper
+             stamps nothing for it and Get-PowerPlatformUseClause reads it as Unread, so a positive prepopulated under it counts for nothing here
+             either (fail closed). An EMPTY dictionary is a profile, a quiet tenant, and does not stop a count;
+          2. the context value is a positive count (Get-AuditLogPositiveCount: a 0, a blank or anything unreadable is never positive); and
+          3. its family is confirmed (Test-AuditLogFamilyConfirmed): a positive of an unconfirmed family stays on the context and in the CSV and
+             changes no assessment. It is never returned, and it never becomes a zero either.
+        A confirmed family's positive counts from a partial read and without the coverage switch -- a positive is evidence whatever else was read.
+        Phrase is the count phrase ("3 Power Apps launches", "1 flow authoring event", "4 agent interactions", "1 agent authoring event", "1 Copilot
+        interaction"), through Get-LoaCountPhrase. A null context or tenant, a context without the property and a tenant without a key give nothing.
+        Emits the objects one by one; callers wrap the call in @(...). The objects are PSCustomObjects, not tables, because a table's Count is its entry
+        count and not the key of that name.
+    #>
+    param($Ctx, $Tenant)
+    if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return }
+    $loaded = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogLoaded'
+    if ($loaded -isnot [bool] -or -not $loaded) { return }
+    $profileMap = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogProfile'
+    if ($profileMap -isnot [System.Collections.IDictionary]) { return }
+    foreach ($metric in $script:AuditLogUseMetrics) {
+        $property = $Ctx.PSObject.Properties[$metric.Name]
+        if ($null -eq $property) { continue }
+        $count = Get-AuditLogPositiveCount -Value $property.Value
+        if ($null -eq $count) { continue }
+        if (-not (Test-AuditLogFamilyConfirmed -Family $metric.Family -Tenant $Tenant)) { continue }
+        [pscustomobject]@{
+            Family = $metric.Family
+            Metric = $metric.Name
+            Count  = $count
+            Phrase = (Get-LoaCountPhrase -Count $count -Singular $metric.Singular -Plural $metric.Plural)
+        }
+    }
+}
+
+function Test-AuditLogHumanUse {
+    <#
+    .SYNOPSIS
+        Does the audit log show this account at work -- is any of the five audit-log counts positive, for a confirmed family on a loaded collection?
+    .DESCRIPTION
+        The ONE decision point for "a person at work, by the audit log": 050 (its activity gate and its passive-sync exclusion), 170 (its twin of that gate and
+        its sync-only wording), 100 (the COPILOT_RECLAIM money guard), 265 (the "No activity detected across any workload" fallback sentence it drops) and 125 (the
+        no-dependency card's activity clause and confidence gate) all call it, so they cannot drift. It reads Get-AuditLogEligiblePositives and nothing else:
+        positives only, never an absence, so a 0, a blank, an unreadable count, an unconfirmed family, an unloaded collection and a profile that is not a
+        dictionary are all FALSE. A null context or tenant is FALSE, and a context without the audit properties too, never a throw: this runs inside scenario
+        Evaluate blocks, where a throw is swallowed as a skipped scenario. The answer is always a real [bool].
+    .OUTPUTS
+        bool
+    #>
+    [OutputType([bool])]
+    param($Ctx, $Tenant)
+    if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return $false }
+    return (@(Get-AuditLogEligiblePositives -Ctx $Ctx -Tenant $Tenant).Count -gt 0)
+}
+
+# The words that say how much of the window the families behind a POSITIVE were read (private; owner decision D3, 2026-10-22: the caller decides).
+# "observed in the last 90 days" when EVERY family listed was read completely and their plain window phrases agree; otherwise the partial form,
+# "observed in the collected portions of the last 90 days", when the families' partial phrases agree; otherwise the generic
+# "observed in the collected audit log window" (a family that read no whole day, or whose figures cannot be read, has the generic partial phrase).
+function Get-AuditLogUsePhrase {
+    param([string[]]$Families, $Tenant)
+    $generic = 'observed in the collected audit log window'
+    $names = @($Families | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($names.Count -eq 0 -or $Tenant -isnot [hashtable]) { return $generic }
+    $allComplete = $true
+    foreach ($name in $names) {
+        if (-not (Get-AuditLogFamilyFlag -Tenant $Tenant -Family $name -Flag 'Complete')) { $allComplete = $false }
+    }
+    $plainPhrases = @($names | ForEach-Object { Get-AuditLogWindowPhrase -Family $_ -Tenant $Tenant })
+    if ($allComplete -and @($plainPhrases | Select-Object -Unique).Count -eq 1) { return "observed $($plainPhrases[0])" }
+    $partialPhrases = @($names | ForEach-Object { Get-AuditLogWindowPhrase -Family $_ -Tenant $Tenant -Partial })
+    if (@($partialPhrases | Select-Object -Unique).Count -eq 1) { return $partialPhrases[0] }
+    return $generic
+}
+
+function Get-AuditLogUseItem {
+    <#
+    .SYNOPSIS
+        The ONE audit-log evidence phrase -- "3 Power Apps launches and 2 flow authoring events observed in the last 90 days" -- or '' when there is none.
+    .DESCRIPTION
+        The eligible positives' phrases joined "A, B and C", then the window phrase of the families they come from (Get-AuditLogUsePhrase: the plain
+        "observed in the last 90 days" when every family was read completely, the partial form otherwise). Only what Get-AuditLogEligiblePositives
+        returns is named: an unconfirmed family's count, a 0, a blank, an unreadable count, an unloaded collection and a profile that is not a dictionary
+        are left out of the words as well as out of the decision. EXPORTED because scenarios 170 and 125 call it from their Evaluate blocks (the audit
+        contribution ALONE, not the human-use builder's whole result, which also carries web, Cloud PC and Power BI items; 125 only where its Power
+        Platform note does not already name a launch or a flow); Get-HumanAppUseEvidence (130 and 135) adds
+        the same phrase as ONE item, so the cards list it once.
+    .OUTPUTS
+        string
+    #>
+    [OutputType([string])]
+    param($Ctx, $Tenant)
+    $positives = @(Get-AuditLogEligiblePositives -Ctx $Ctx -Tenant $Tenant)
+    if ($positives.Count -eq 0) { return '' }
+    $families = @($positives | ForEach-Object { $_.Family } | Select-Object -Unique)
+    return (Join-AuditLogPhraseList -Phrases @($positives | ForEach-Object { $_.Phrase })) + ' ' + (Get-AuditLogUsePhrase -Families $families -Tenant $Tenant)
+}
+
+# The window an ABSENCE sentence quotes (private): the families' plain phrase when they all agree, else the generic "in the collected audit log window".
+function Get-AuditLogAbsenceWindow {
+    param([string[]]$Families, $Tenant)
+    $phrases = @($Families | ForEach-Object { Get-AuditLogWindowPhrase -Family $_ -Tenant $Tenant })
+    if ($phrases.Count -gt 0 -and @($phrases | Select-Object -Unique).Count -eq 1) { return $phrases[0] }
+    return 'in the collected audit log window'
+}
+
+function Get-PowerPlatformUseClause {
+    <#
+    .SYNOPSIS
+        What the audit log says about Power Platform use by this account, for the named families: use, an observed or measured absence, or nothing.
+    .DESCRIPTION
+        THE one state helper behind 050's Power Platform note, 080's, 081's and 265's F1 hedges and 125's four notes. Returns a table with State, Window,
+        Absence and Use (all text). The states are checked IN THIS ORDER, and every doubt reads Unread:
+          Positive     Get-AuditLogEligiblePositives returns at least one count of a requested family (powerapps: launches; flow: flow authoring;
+                       copilot: agent interactions and agent authoring -- CopilotInteractions is not a Power Platform metric and is not requested).
+                       Use is those counts' phrases joined "A, B and C" plus the window phrase ("3 Power Apps launches observed in the last 90 days"),
+                       Window is that phrase. Positives come first (strict D1): a positive of one family wins over an unread other, and a positive of an
+                       UNCONFIRMED requested family is not a Positive and not an absence -- it is left out of Use, and the other families still answer.
+          Unread       the collection is not loaded (AuditLogLoaded not a real $true), its profile is not a table, a requested family is not Loaded, not
+                       confirmed (Test-AuditLogFamilyConfirmed) or not PipelineObserved (a family that returned no record says nothing), or (R1) a
+                       requested metric's RAW profile value is unreadable ('abc', 3.5, a negative number, a list) or positive while the context holds no
+                       positive. The clause re-reads the account's profile entry through the stamper's own Read-AuditLogEntryCount, because the context
+                       alone cannot tell the stamper's '' for "unreadable" from its '' for "observed zero"; the validation stays in that one reader.
+                       Window, Absence and Use are empty.
+          MeasuredZero every requested metric's stamped context value IS an [int] equal to 0 (never a bare `-eq 0`: PowerShell's `0 -eq ''` is $true, so
+                       a coerced compare would read a blank as a measured zero). The stamper writes a 0 only for a family that passes the five-condition
+                       predicate (Test-AuditLogAbsenceMeasurable) and a readable raw count, so this needs no second predicate call.
+          ObservedZero otherwise: a readable zero, blank or missing count on a loaded, confirmed and observed family that the predicate does not pass
+                       (the coverage switch is off, or the read was incomplete).
+        For MeasuredZero and ObservedZero, Window is the requested families' plain window phrase when they all agree (else "in the collected audit log
+        window") and Absence is "the audit log shows no <kinds> by this <subject> <Window>" -- no capital, no stop; kinds are "Power Apps launch",
+        "flow authoring" and "agent event", joined "A, B or C". The absence predicate does not read AuditLogLoaded; this helper does (a family can only be
+        confirmed, observed and loaded on a loaded collection). A null context or tenant, a missing key and an unknown or empty family list give Unread,
+        never a throw: this runs inside scenario Evaluate blocks.
+    .PARAMETER Ctx
+        The account's [UserContext].
+    .PARAMETER Tenant
+        The TenantContext.
+    .PARAMETER Families
+        The families the card speaks about: 'powerapps', 'flow', 'copilot'.
+    .PARAMETER Subject
+        'account' (default) or 'guest', without regard to case: who the absence sentence names ("this account", "this guest").
+    .OUTPUTS
+        hashtable
+    #>
+    [OutputType([hashtable])]
+    param(
+        $Ctx,
+        $Tenant,
+        [string[]]$Families,
+        [ValidateSet('account', 'guest')] [string]$Subject = 'account'
+    )
+    # [ValidateSet] matches without regard to case but keeps the argument as it was typed, so -Subject Guest would print "this Guest".
+    $Subject = $Subject.ToLowerInvariant()
+    $answer = @{ State = 'Unread'; Window = ''; Absence = ''; Use = '' }
+    if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return $answer }
+    $known = @($script:AuditLogAbsenceKinds.Keys)
+    $wanted = @($Families | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Where-Object { $_ })
+    if ($wanted.Count -eq 0 -or @($wanted | Where-Object { $_ -notin $known }).Count -gt 0) { return $answer }
+    $requested = @($known | Where-Object { $_ -in $wanted })
+    $metrics = @($script:AuditLogUseMetrics | Where-Object { $_.Clause -and $_.Family -in $requested })
+    $metricNames = @($metrics | ForEach-Object { $_.Name })
+
+    # 1. Positive.
+    $positives = @(Get-AuditLogEligiblePositives -Ctx $Ctx -Tenant $Tenant | Where-Object { $_.Metric -in $metricNames })
+    if ($positives.Count -gt 0) {
+        $positiveFamilies = @($positives | ForEach-Object { $_.Family } | Select-Object -Unique)
+        $usePhrase = Get-AuditLogUsePhrase -Families $positiveFamilies -Tenant $Tenant
+        $answer.State = 'Positive'
+        $answer.Window = $usePhrase
+        $answer.Use = (Join-AuditLogPhraseList -Phrases @($positives | ForEach-Object { $_.Phrase })) + ' ' + $usePhrase
+        return $answer
+    }
+
+    # 2. Unread.
+    $loaded = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogLoaded'
+    $profileMap = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogProfile'
+    if ($loaded -isnot [bool] -or -not $loaded -or $profileMap -isnot [System.Collections.IDictionary]) { return $answer }
+    foreach ($family in $requested) {
+        if (-not ((Get-AuditLogFamilyFlag -Tenant $Tenant -Family $family -Flag 'Loaded') -and (Test-AuditLogFamilyConfirmed -Family $family -Tenant $Tenant) -and (Get-AuditLogFamilyFlag -Tenant $Tenant -Family $family -Flag 'PipelineObserved'))) { return $answer }
+    }
+    $entry = $null
+    $upnProperty = $Ctx.PSObject.Properties['UPN']
+    if ($null -ne $upnProperty -and -not [string]::IsNullOrWhiteSpace([string]$upnProperty.Value)) { $entry = Get-AuditLogDictionaryValue -Dictionary $profileMap -Key ([string]$upnProperty.Value) }
+    foreach ($metric in $metrics) {
+        $raw = Read-AuditLogEntryCount -Entry $entry -Key $metric.EntryKey
+        if ($raw.Unreadable -or ($null -ne $raw.Number -and $raw.Number -gt 0)) { return $answer }
+    }
+
+    # 3. MeasuredZero, else 4. ObservedZero.
+    $measured = $true
+    foreach ($zeroMetric in $metrics) {
+        $property = $Ctx.PSObject.Properties[$zeroMetric.Name]
+        $stamped = $null
+        if ($null -ne $property) { $stamped = $property.Value }
+        $isMeasuredZero = ($stamped -is [int] -and $stamped -eq 0)
+        if (-not $isMeasuredZero) { $measured = $false }
+    }
+    $answer.State = 'ObservedZero'
+    if ($measured) { $answer.State = 'MeasuredZero' }
+    $window = Get-AuditLogAbsenceWindow -Families $requested -Tenant $Tenant
+    $kinds = Join-AuditLogPhraseList -Phrases @($requested | ForEach-Object { $script:AuditLogAbsenceKinds[$_] }) -LastWord 'or'
+    $answer.Window = $window
+    $answer.Absence = "the audit log shows no $kinds by this $Subject $window"
+    return $answer
 }
 
 #endregion
@@ -9088,5 +9409,9 @@ Export-ModuleMember -Function @(
     'Test-AuditLogAbsenceMeasurable',
     'Get-AuditLogWindowPhrase',
     'Test-HoldsCopilotLicence',
-    'Set-AuditLogContextFields'
+    'Set-AuditLogContextFields',
+    'Test-AuditLogFamilyConfirmed',
+    'Test-AuditLogHumanUse',
+    'Get-AuditLogUseItem',
+    'Get-PowerPlatformUseClause'
 )
