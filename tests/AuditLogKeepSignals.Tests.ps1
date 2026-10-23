@@ -32,6 +32,9 @@ Set-StrictMode -Version Latest
 # flow runs are not) -- and a confirmed Power Apps launch or flow authoring event is named in the note, which asks which license supports the use and never claims the assignment under review is its prerequisite. A
 # Tier-1 card is never zeroed in place: ANY confirmed audit-log use (a launch, a flow, an agent or Copilot count: the same reader as 050, 170, 100 and 265's fallback, owner decision 2026-10-23) changes the no-dependency card's confidence (High to Review) and adds its activity sentence, never a figure, while the note stays keyed on the Power Apps and flow families (round 2). The same task re-bases 050's observed and measured notes ("are not read by this
 # audit": the early adversarial pass, a card may only say what this audit reads) and adds the measured and partial states of 265's "No activity detected" sentence to the Task 6 Describe.
+# Task 8a (the items the gates task carried) adds two things to existing Describes: the eligibility rule fails closed on a collection whose AuditLogProfile is not a dictionary (a positive prepopulated on a
+# context counts for nothing under it; the N1 Describe, mutant KS-21b), and scenario 100's stand-down is run for a GUEST, with a mailbox and with none (owner decision 2026-10-23: kept for every confirmed
+# count, guests included; mutant KS-25e).
 # Later tasks add their own Describes below.
 #
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
@@ -635,6 +638,62 @@ Describe 'N1 -- a count on a context is not proof of a loaded collection' {
         $unloadedItems = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $unloaded)
         $unloadedItems.Count | Should -Be 3
         @($unloadedItems | Where-Object { $_ -like '*Power Apps*' }).Count | Should -Be 0
+    }
+    # Task 8a, item 2 (the early adversarial pass): the eligibility rule asked only for a real AuditLogLoaded $true. A collection whose AuditLogProfile is not a dictionary is a
+    # collection nobody can read (the stamper stamps nothing for it and the clause reads it as Unread), so a positive PREPOPULATED on a context under it must count for nothing in
+    # every consumer too. Production cannot reach it (the loop builds a fresh context and stamps it once); the rule exists so that a test, a trait or a future caller cannot either.
+    It 'fails closed on a collection whose profile is not a dictionary: a positive PREPOPULATED on a context counts for nothing in any consumer (<Name>), though AuditLogLoaded reads true and every family is confirmed' -ForEach @(
+        @{ Name = 'AuditLogProfile a text'; Case = 'text' }
+        @{ Name = 'AuditLogProfile an array'; Case = 'array' }
+        @{ Name = 'AuditLogProfile a list'; Case = 'list' }
+        @{ Name = 'AuditLogProfile a number'; Case = 'number' }
+        @{ Name = 'AuditLogProfile null'; Case = 'null' }
+        @{ Name = 'no AuditLogProfile key'; Case = 'absent' }
+    ) {
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true
+        switch ($Case) {
+            'text' { $tenant['AuditLogProfile'] = $script:ksUpn }
+            'array' { $tenant['AuditLogProfile'] = @(@{ $script:ksUpn = @{ AppLaunches = 3 } }) }
+            'list' {
+                $entries = [System.Collections.Generic.List[object]]::new()
+                $entries.Add(@{ $script:ksUpn = @{ AppLaunches = 3 } })
+                $tenant['AuditLogProfile'] = $entries
+            }
+            'number' { $tenant['AuditLogProfile'] = 3 }
+            'null' { $tenant['AuditLogProfile'] = $null }
+            'absent' { $tenant.Remove('AuditLogProfile') }
+        }
+        # non-vacuity: the collection reads loaded, and the only thing wrong with this tenant is the profile
+        $tenant['AuditLogLoaded'] | Should -BeOfType ([bool])
+        $tenant['AuditLogLoaded'] | Should -BeTrue
+        $context = New-KsBareContext @{ PpAppLaunches = 3; PpFlowAuthoringEvents = 2; CopilotInteractions = 5 }
+        Assert-KsInt $context.PpAppLaunches 3 'the prepopulated count'
+        Assert-KsReadsNothing (Get-KsAnswers $context $tenant @('powerapps', 'flow', 'copilot')) "a prepopulated context under $Name"
+        @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant).Count | Should -Be 0 -Because "the builder names no audit item under $Name"
+    }
+    It 'CONTROL: the same prepopulated context under a profile that IS a dictionary counts, whatever kind of dictionary it is (<Kind>), so the type of the profile alone decides' -ForEach @(
+        @{ Kind = 'a hashtable'; Make = 'hashtable' }
+        @{ Kind = 'an empty hashtable, a quiet tenant'; Make = 'empty' }
+        @{ Kind = 'an ordered dictionary'; Make = 'ordered' }
+        @{ Kind = 'a case-insensitive Dictionary[string, hashtable], the kind the drain returns'; Make = 'typed' }
+    ) {
+        $tenant = New-KsTenant -Confirmed @('powerapps') -Coverage $true
+        $tenant['AuditLogProfile'] = switch ($Make) {
+            'hashtable' { @{ $script:ksUpn = @{ AppLaunches = 3 } } }
+            'empty' { @{} }
+            'ordered' { [ordered]@{ $script:ksUpn = @{ AppLaunches = 3 } } }
+            'typed' {
+                $typed = [System.Collections.Generic.Dictionary[string, hashtable]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $typed[$script:ksUpn] = @{ AppLaunches = 3 }
+                $typed
+            }
+        }
+        ($tenant['AuditLogProfile'] -is [System.Collections.IDictionary]) | Should -BeTrue -Because 'non-vacuity: the profile is a dictionary of the kind named'
+        $answers = Get-KsAnswers (New-KsBareContext @{ PpAppLaunches = 3 }) $tenant
+        $answers.HumanUse | Should -BeOfType ([bool])
+        $answers.HumanUse | Should -BeTrue -Because $Kind
+        $answers.Item | Should -BeExactly $script:ksLaunches
+        $answers.Clause.State | Should -BeExactly 'Positive'
     }
 }
 
@@ -1956,6 +2015,17 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
                 return $watch
             }
         }
+        # Task 8a, item 1: an idle Copilot GUEST, the seat of the grid's gMbxAl* (with a mailbox) and gNoMbxAl* (with no mailbox) shapes. IsGuest, UserType and IsGuestWithLicense are
+        # what the grid's `guest` trait sets; the mailbox facts are the grid's `noMbx` trait. Nothing else differs from the member seat New-KsNaSeat builds.
+        function script:New-KsCpGuestSeat {
+            param([ValidateSet('with a mailbox', 'with no mailbox')] [string]$Kind)
+            $seat = New-KsNaSeat -Arm removal -Skus $script:ksCpSkus
+            $seat.IsGuest = $true; $seat.UserType = 'Guest'; $seat.IsGuestWithLicense = $true
+            if ($Kind -eq 'with no mailbox') {
+                $seat.MailboxType = ''; $seat.MailboxLocation = 'None'; $seat.HasExchangeEntitlement = $false; $seat.MailboxSizeMB = $null
+            }
+            return $seat
+        }
     }
 
     # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses.
@@ -1968,6 +2038,10 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
     )
     $ksCpCases = foreach ($cpArm in @('removal', 'rightsize')) {
         foreach ($leg in $ksCpLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+    }
+    # Task 8a, item 1: the same five legs on a GUEST, with a mailbox and with none.
+    $ksCpGuestCases = foreach ($cpGuestKind in @('with a mailbox', 'with no mailbox')) {
+        foreach ($leg in $ksCpLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
     }
 
     It '<Arm> arm: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot seat -- 100 alone books nothing and beside 050 the seat has no card; the unconfirmed twin and the twin confirmed for another family are master''s cards' -ForEach $ksCpCases {
@@ -2000,6 +2074,35 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotPair) $pairBase 'the unconfirmed twin, beside 050'
         $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
         Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed $others) -Scenarios $script:ksNaCopilotOnly) $master 'a twin whose family is not the confirmed one'
+    }
+
+    # Task 8a, item 1. Owner decision 2026-10-23: the stand-down is kept for EVERY confirmed count, guests included (a confirmed count is workload activity, never Copilot use). Nothing in 100 reads
+    # IsGuest and 050 never claims a guest, so on master the reclaim books the add-on of an idle guest and this stand-down is all that separates a guest the log shows at work from that card. No test
+    # ran a guest through 100, so the reviewer's mutant "the stand-down skips guests" (-not ($auditHumanUse100 -and -not $ctx.IsGuest) for -not $auditHumanUse100) survived twice (RX-2, MF-A): KS-25e.
+    It 'a GUEST <Guest> is no exception: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot guest -- master books it, and the unconfirmed twin and the twin confirmed for another family are master''s card byte for byte' -ForEach $ksCpGuestCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+
+        # master (no audit keys at all), 100 alone: nothing claims the guest, so the reclaim books the whole add-on
+        $baseSeat = New-KsCpGuestSeat -Kind $Guest
+        $baseSeat.IsGuest | Should -BeTrue -Because 'non-vacuity: the seat IS a guest, which is the whole point of this row'
+        $master = Get-KsNaRun $baseSeat (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotOnly
+        ($master.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: with nothing else on the seat, 100 books the reclaim on this idle Copilot guest'
+        $reclaim = Select-KsNaRec $master 'COPILOT_RECLAIM'
+        $reclaim.Savings | Should -BeGreaterThan 0
+        $reclaim.Confidence | Should -BeExactly 'High'
+        $reclaim.Tier | Should -Be 2
+
+        # the count confirmed: the reclaim is void for the guest too, and it was the only card 100 wrote for this seat
+        $hit = Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotOnly
+        $hit.Seat.IsGuest | Should -BeTrue
+        Assert-KsInt $hit.Seat.$Prop $Value $Prop
+        ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "$Name in a confirmed $Family family contradicts 'zero M365 workload activity' for a guest as for a member"
+        $hit.Recs.Count | Should -Be 0 -Because 'the reclaim was the only card 100 wrote for this guest'
+
+        # the unconfirmed twin and the twin confirmed for another family are master's card, byte for byte
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotOnly) $master 'the unconfirmed guest twin'
+        $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed $others) -Scenarios $script:ksNaCopilotOnly) $master 'a guest twin whose family is not the confirmed one'
     }
 
     It 'the reclaim''s other forms are void too, for every form asserts "no M365 workload activity": <Form>' -ForEach @(

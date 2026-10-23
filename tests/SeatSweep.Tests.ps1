@@ -539,10 +539,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 293
+        $script:grid.Shapes.Count | Should -Be 298
         $script:grid.Stacks.Count | Should -Be 228
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 267216
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 271776
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -760,6 +760,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             nonGuestOdSyncStale = @('odSyncOnly', 'syncStaleSignIn')
             nonGuestF1Fit = @('f1Fit'); gNoMbx = @('guest', 'noMbx'); gMbx = @('guest'); exLegacy = @('exchangeRows', 'emailOnly', 'legacyPop')
             exForwardEmailOnly = @('exchangeRows', 'emailOnly', 'b2bFwd'); exForwardDormant = @('exchangeRows', 'b2bFwd', 'dormant')
+            nonGuestDormantHold = @('dormant', 'hold')
         }
         $alTraits = @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object)
         $alTraits.Count | Should -Be 18
@@ -773,8 +774,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
                 $alShapes.Add($shape)
             }
         }
-        $alShapes.Count | Should -Be 41 -Because 'the audit-log shapes: 18 on nonGuestNoAct, 2 big-mailbox, 3 sync, 2 stale-sign-in sync, 5 F1-fit, 5 guest, 3 POP3, 3 forward'
-        @($alShapes | Sort-Object -Unique).Count | Should -Be 41 -Because 'no shape is built twice'
+        $alShapes.Count | Should -Be 46 -Because 'the audit-log shapes: 18 on nonGuestNoAct, 2 big-mailbox, 3 sync, 2 stale-sign-in sync, 5 F1-fit, 8 guest, 3 POP3, 3 forward, 2 hold-blocked dormant'
+        @($alShapes | Sort-Object -Unique).Count | Should -Be 46 -Because 'no shape is built twice'
         foreach ($plain in @('nonGuestNoActBigMbx', 'nonGuestOdSync', 'nonGuestOdSyncBigMbx', 'nonGuestOdSyncStale', 'nonGuestF1Fit')) {
             @($script:grid.Shapes[$plain]) | Should -Be @($bases[$plain]) -Because "$plain is the no-trait control of its family"
         }

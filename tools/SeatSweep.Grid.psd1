@@ -23,8 +23,15 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 267,216 seats
-# (293 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-22 (the first consumers of the Purview audit-log fields, PR 2 of
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 271,776 seats
+# (298 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-23 (the early adversarial pass of the audit-log lane's PR 2, carried
+# into its gates task) added five shapes, no trait and no stack, each an existing al* trait on an existing base: the licensed guest beside a
+# confirmed Copilot interaction (gNoMbxAlCopilotC), beside the same count unconfirmed (gNoMbxAlCopilot, the control that no card moves) and
+# beside a confirmed agent interaction (gNoMbxAlAgentChatC) -- the seats on which scenario 100's Copilot reclaim of an idle Copilot holder meets
+# the audit log with nothing in front of it (100 reads no guest flag and 050 never claims a guest), beside 125's guest review -- and the dormant
+# member on a litigation hold beside a confirmed launch (nonGuestDormantHoldAlLaunchC) and beside the unconfirmed one (nonGuestDormantHoldAlLaunch,
+# the control): 040's hold-blocked DORMANT, booked at the full figure at Review and stamped so that the hold-safe consumers read it as no claim,
+# met no audit trait on the grid; 2026-10-22 (the first consumers of the Purview audit-log fields, PR 2 of
 # that lane; the worker now stamps the fourteen fields through the swept tree's own Set-AuditLogContextFields) added twenty-one traits,
 # forty-six shapes and two stacks: the eighteen al* traits (six unconfirmed positives, seven confirmed positives and five zeros,
 # listed after pbiLogAuthor), f1Fit (the seat 080, 081 and 265 offer Microsoft 365 F1 to), odSyncOnly (050's BACKGROUND_SYNC seat, which
@@ -1189,6 +1196,16 @@
         exForwardEmailOnlyAlLaunchC      = @('exchangeRows', 'emailOnly', 'b2bFwd', 'alLaunchC')
         exForwardDormantAlLaunchC        = @('exchangeRows', 'b2bFwd', 'dormant', 'alLaunchC')
         exForwardDormantAlLaunch         = @('exchangeRows', 'b2bFwd', 'dormant', 'alLaunch')
+        # 2026-10-23 (the early adversarial pass of that lane, carried into its gates task): the licensed guest beside a confirmed Copilot interaction, beside the
+        # unconfirmed one (the control that no card moves) and beside a confirmed agent interaction. Nothing in 100 reads IsGuest and 050 never claims a guest, so
+        # on these seats 100's Copilot reclaim of an idle Copilot holder meets the audit log with nothing standing in front of it, beside 125's guest review.
+        gNoMbxAlCopilotC                 = @('guest', 'noMbx', 'alCopilotC')
+        gNoMbxAlCopilot                  = @('guest', 'noMbx', 'alCopilot')
+        gNoMbxAlAgentChatC               = @('guest', 'noMbx', 'alAgentChatC')
+        # The dormant member on a litigation hold (040's hold-blocked DORMANT, booked at the full figure at Review and stamped so that the hold-safe consumers
+        # read it as no claim) beside a confirmed launch, and beside the unconfirmed one (the control that no card moves).
+        nonGuestDormantHoldAlLaunchC     = @('dormant', 'hold', 'alLaunchC')
+        nonGuestDormantHoldAlLaunch      = @('dormant', 'hold', 'alLaunch')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

@@ -2039,8 +2039,11 @@ function Get-AuditLogEligiblePositives {
         and Phrase -- launches, flow authoring, agent interactions, agent authoring, Copilot interactions -- or nothing.
     .DESCRIPTION
         Strict D1 (owner decision 2026-10-22) and N1 (the plan's review round 2) in one place. A count is eligible only when
-          1. the TENANT's AuditLogLoaded is a real $true -- a count on the context is not proof of a loaded collection: the stamper leaves a
-             prepopulated field alone when the collection is not loaded, and a test or a trait can put a count on a context directly;
+          1. the TENANT's AuditLogLoaded is a real $true AND its AuditLogProfile is a dictionary -- a count on the context is not proof of a loaded
+             collection: the stamper leaves a prepopulated field alone when the collection is not loaded, and a test or a trait can put a count on a
+             context directly. A profile that is no dictionary ($null, a text, an array, a missing key) is a collection nobody can read: the stamper
+             stamps nothing for it and Get-PowerPlatformUseClause reads it as Unread, so a positive prepopulated under it counts for nothing here
+             either (fail closed). An EMPTY dictionary is a profile, a quiet tenant, and does not stop a count;
           2. the context value is a positive count (Get-AuditLogPositiveCount: a 0, a blank or anything unreadable is never positive); and
           3. its family is confirmed (Test-AuditLogFamilyConfirmed): a positive of an unconfirmed family stays on the context and in the CSV and
              changes no assessment. It is never returned, and it never becomes a zero either.
@@ -2054,6 +2057,8 @@ function Get-AuditLogEligiblePositives {
     if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return }
     $loaded = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogLoaded'
     if ($loaded -isnot [bool] -or -not $loaded) { return }
+    $profileMap = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogProfile'
+    if ($profileMap -isnot [System.Collections.IDictionary]) { return }
     foreach ($metric in $script:AuditLogUseMetrics) {
         $property = $Ctx.PSObject.Properties[$metric.Name]
         if ($null -eq $property) { continue }
