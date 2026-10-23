@@ -24,11 +24,12 @@ Pester test count the change was gated on. The current release is summarised in
   launch or flow the log shows and asks which licence supports it; a guest the log shows at work in
   any confirmed kind moves to review where no dependency was found, naming the activity. Where cards
   mention Power Platform use, the note says what the log observed, or that it may not cover every
-  environment when none was observed. With -PowerPlatformAuditCoverageConfirmed passed and the area
-  read completely, the note's Power Platform question narrows to flow runs and model-driven apps,
-  which this audit does not read. A positive count changes a card only when the collection loaded;
-  an absence keeps every condition of the previous change. Nothing in the audit's Graph calls,
-  permissions or collected columns changes.
+  environment when none was observed. Only where that absence is measured
+  (-PowerPlatformAuditCoverageConfirmed passed, the area read completely and the log seen recording
+  it) does the note's Power Platform question narrow to flow runs and model-driven apps, which this
+  audit does not read. A positive count changes a card only when the collection loaded; an absence
+  keeps every condition of the previous change. Nothing in the audit's Graph calls, permissions or
+  collected columns changes.
 
 - **The audit reads Power Apps, Power Automate and Copilot activity per user from the Microsoft
   Purview audit log.** It writes thirteen new columns at the end of the user CSV: six Power Platform
