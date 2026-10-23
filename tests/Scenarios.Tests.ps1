@@ -34531,11 +34531,11 @@ Describe 'Batch-5 review follow-ups -- findings raised by the pre-PR adversarial
 
     Context 'BF-012: the onboarding-watch guard hedges the card instead of deleting it' {
         It '100 keeps a COPILOT_RECLAIM card naming the add-on, at Savings 0 / Review' {
-            # Review finding: every other term in $deferMoneyToRemoval names a claimant that
-            # ABSORBS the euros (a Tier-1 DORMANT/NO_ACTIVITY books the whole AnnualCost), so
-            # suppressing the card there is right -- the money is still in the report under
-            # another card. ONBOARDING_WATCH books nothing and names no SKU, so folding it in
-            # deleted the finding outright and the at-risk add-on spend appeared NOWHERE.
+            # Review finding: every other term in $deferMoneyToRemoval names another card already
+            # on this seat (a booked whole-account or shared-mailbox removal, or 050's NO_ACTIVITY /
+            # BACKGROUND_SYNC card), so the reclaim stands down beside it. ONBOARDING_WATCH books
+            # nothing and names no SKU, so folding it in deleted the finding outright and the
+            # at-risk add-on spend appeared NOWHERE.
             # The repo's own unconfirmed-premise shape (RC1/RC2) is: keep the card, zero the
             # savings, demote to Review, say why.
             $ctx = New-BaseUserContext

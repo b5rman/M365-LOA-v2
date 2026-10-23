@@ -1541,9 +1541,23 @@
             # is not positive: strict D1), so every unread card keeps its text and its confidence byte for byte; a Power Apps launch or a flow authoring event implies it. The
             # figure is untouched: this arm is Tier 1 and a Tier-1 card is never zeroed in place.
             $guestAuditHumanUse125 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+            # Audit-log PR 2 (Task 9b; the owner's standing rule of 2026-08-28, "maximize usable signals": a card must not ask the reader to establish a fact the audit already
+            # collected). The activity sentence below says THAT this guest is at work and asks what the access is used for; when the confirmed audit log is what shows it, the
+            # sentence after it says WHAT the log shows, once, in the words every other card uses (Helpers' Get-AuditLogUseItem: "4 agent interactions observed in the last 90
+            # days"). THE RULE THAT KEEPS EACH FACT ONCE: the Power Platform note at the end of the card already names a Power Apps launch or a flow authoring event
+            # ($ppUse125.State is 'Positive': "Note: the audit log shows <use> by this guest"), and Get-AuditLogUseItem cannot be scoped to families, so this sentence is
+            # written only while the note names no use. Then every confirmed positive is of the copilot family (an agent interaction, an agent authoring event or a Copilot
+            # interaction: none of them a launch or a flow event) and the sentence names exactly those. A seat holding BOTH a launch (or a flow event) and a copilot-family
+            # count therefore renders the note's launch and no sentence: its copilot-family count is not named on the card. Empty wherever the log cannot speak (strict D1),
+            # so every unread card keeps its text byte for byte; no figure, tier, stamp or confidence term reads it.
+            $guestAuditSentence125 = ''
+            if ($guestAuditHumanUse125 -and $ppUse125.State -ne 'Positive') {
+                $guestAuditItem125 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant
+                if (-not [string]::IsNullOrWhiteSpace($guestAuditItem125)) { $guestAuditSentence125 = "The audit log shows $guestAuditItem125 by this guest. " }
+            }
             $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) {
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
-                "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. "
+                "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. $guestAuditSentence125"
             } else { "" }
             # SIG-04 (signal sweep 2026-08-28): this branch used to assert "No ...
             # dependencies detected" as a determined negative on data that was never

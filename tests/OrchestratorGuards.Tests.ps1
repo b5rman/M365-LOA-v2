@@ -603,7 +603,7 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
         # Task 8 review. -AuditLogMaxInFlight said "the service allows 50" (Learn's figure is a BASELINE of at least 50 queued or running searches per tenant,
         # shared with other applications). -SkipAuditLog said "Without it the audit-log evidence stays blank", which reads as the absence of the switch and is
         # the opposite of what the switch does. -PowerPlatformAuditCoverageConfirmed said it "is what lets" an absence be read as a measured zero; it is
-        # NECESSARY, not sufficient: audit ingestion confirmed on, a complete read and an observed pipeline are the absence predicate's other three conditions.
+        # NECESSARY, not sufficient: audit ingestion confirmed on, a complete read, an observed pipeline and a confirmed family are the absence predicate's other four conditions.
         $help = [regex]::Match($script:orchestratorSource, '(?s)^<#.*?^#>', [System.Text.RegularExpressions.RegexOptions]::Multiline).Value
         $help | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the comment-based help block must be found'
         $section = { param($Name) [regex]::Match($help, "(?s)\.PARAMETER $Name\s*\r?\n(.*?)(?=\r?\n\.PARAMETER |\r?\n#>)").Groups[1].Value }
@@ -623,6 +623,7 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
         $coverage | Should -Match 'ingestion'
         $coverage | Should -Match 'complete read'
         $coverage | Should -Match 'observed pipeline'
+        $coverage | Should -Match 'confirmed family'
         $coverage | Should -Not -Match 'It is what lets'
     }
     It 'Passes only parameters that exist on the real functions, and every mandatory one: the call sites cannot drift from the signatures' {
