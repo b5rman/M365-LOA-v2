@@ -8,6 +8,28 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **Per-user Power Apps, Power Automate and Copilot activity reaches the assessments only for a
+  confirmed kind.** The kinds are Power Apps launches, Power Automate flow authoring and Copilot
+  activity. A later change confirms a kind by naming it, after a first live run on a tenant whose
+  log records it shows its records arrive as expected. No kind is confirmed yet, so a real run
+  changes no card, figure or sentence. Once confirmed, a kind's positive counts are read as a person
+  at work. The no-activity check no longer reads such an account as idle, so it raises no "no
+  activity", background-sync or cold-storage card, and the mailbox-storage card counts it as in use.
+  The legacy-service and forwarding-mailbox checks count it as a person at work beyond email. The
+  Copilot reclaim no longer offers to remove the Copilot licence of a holder the log shows at work,
+  guests included; that evidence never counts as Copilot use. For a person the log shows launching
+  Power Apps or authoring flows, the frontline checks propose an F3 licence, which carries both, not
+  Microsoft 365 F1, which has neither, where F3 costs less than the current licence. The F3-to-F1
+  check puts that move forward for review, booking nothing. The guest review names a Power Apps
+  launch or flow the log shows and asks which licence supports it; a guest the log shows at work in
+  any confirmed kind moves to review where no dependency was found, naming the activity. Where cards
+  mention Power Platform use, the note says what the log observed, or that it may not cover every
+  environment when none was observed. With -PowerPlatformAuditCoverageConfirmed passed and the area
+  read completely, the note's Power Platform question narrows to flow runs and model-driven apps,
+  which this audit does not read. A positive count changes a card only when the collection loaded;
+  an absence keeps every condition of the previous change. Nothing in the audit's Graph calls,
+  permissions or collected columns changes.
+
 - **The audit reads Power Apps, Power Automate and Copilot activity per user from the Microsoft
   Purview audit log.** It writes thirteen new columns at the end of the user CSV: six Power Platform
   columns, filled for every account, and seven Copilot columns, filled only for Microsoft 365

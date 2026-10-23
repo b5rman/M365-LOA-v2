@@ -296,8 +296,8 @@
         $auditHumanUse265 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
         # The fallback "No activity detected across any workload in the report period" (built above) claims there is no activity in ANY workload, and
         # any confirmed audit-log use contradicts it: a Power Apps launch or a flow (the positive's own sentence would stand beside it in the same card)
-        # as much as an agent or a Copilot interaction (master never wrote the sentence on those seats, because 050 held them; 050 releases them on this
-        # very evidence). So it is dropped on any confirmed use, read through Test-AuditLogHumanUse, the one decision point 050, 170 and 100 call. The
+        # as much as an agent or a Copilot interaction (on the member seats 050 claims master never wrote it, 050's card held them, and 050 releases them
+        # on this very evidence; on a guest it could stand). So it is dropped on any confirmed use, read through Test-AuditLogHumanUse, the one decision point. The
         # "Other activity" list stays (every item of it is still true). The reader is false wherever the log cannot speak (an unloaded collection, a
         # family not confirmed, a count that is not positive: strict D1), so every unread card keeps master's text byte for byte. Money, confidence, the
         # note and the closing voice stay keyed on $ppPositive265: the F1 rights question is about Power Apps and flows only (whether agent use should
