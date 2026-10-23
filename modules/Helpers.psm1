@@ -1514,11 +1514,12 @@ function Get-HumanAppUseEvidence {
           135 list the audit log once. It is Get-AuditLogUseItem's answer and nothing else: only
           what Get-AuditLogEligiblePositives returns is counted or named, a positive count of a
           CONFIRMED family on a LOADED collection. A count of an unconfirmed family, a 0, a blank,
-          an unreadable count and an unloaded collection give no item (never an absence), and an
-          agent authoring event alone is enough. The window is worded by the families behind the
-          counted legs (owner decision D3): "observed in the last 90 days" when every one was read
-          completely, "observed in the collected portions of the last 90 days" otherwise. The web,
-          Cloud PC and Power BI items do not depend on the audit state.
+          an unreadable count, an unloaded collection and a profile that is not a dictionary give
+          no item (never an absence), and an agent authoring event alone is enough. The window is
+          worded by the families behind the counted legs (owner decision D3): "observed in the last
+          90 days" when every one was read completely, "observed in the collected portions of the
+          last 90 days" otherwise. The web, Cloud PC and Power BI items do not depend on the audit
+          state.
 
         POSITIVES ONLY: an unread report leaves each field at its empty default and yields no
         phrase. Emits strings to the pipeline; callers wrap the call in @(...). 135 reads this
@@ -2079,11 +2080,12 @@ function Test-AuditLogHumanUse {
     .SYNOPSIS
         Does the audit log show this account at work -- is any of the five audit-log counts positive, for a confirmed family on a loaded collection?
     .DESCRIPTION
-        The ONE decision point for "a person at work, by the audit log" in 050 (its activity gate and its passive-sync exclusion) and in 170's twin of
-        that gate, so the three cannot drift. It reads Get-AuditLogEligiblePositives and nothing else: positives only, never an absence, so a 0, a blank,
-        an unreadable count, an unconfirmed family and an unloaded collection are all FALSE. A null context or tenant is FALSE, and a context without the
-        audit properties too, never a throw: this runs inside scenario Evaluate blocks, where a throw is swallowed as a skipped scenario. The answer is
-        always a real [bool].
+        The ONE decision point for "a person at work, by the audit log": 050 (its activity gate and its passive-sync exclusion), 170 (its twin of that gate and
+        its sync-only wording), 100 (the COPILOT_RECLAIM money guard), 265 (the "No activity detected across any workload" fallback sentence it drops) and 125 (the
+        no-dependency card's activity clause and confidence gate) all call it, so they cannot drift. It reads Get-AuditLogEligiblePositives and nothing else:
+        positives only, never an absence, so a 0, a blank, an unreadable count, an unconfirmed family, an unloaded collection and a profile that is not a
+        dictionary are all FALSE. A null context or tenant is FALSE, and a context without the audit properties too, never a throw: this runs inside scenario
+        Evaluate blocks, where a throw is swallowed as a skipped scenario. The answer is always a real [bool].
     .OUTPUTS
         bool
     #>
@@ -2120,10 +2122,10 @@ function Get-AuditLogUseItem {
     .DESCRIPTION
         The eligible positives' phrases joined "A, B and C", then the window phrase of the families they come from (Get-AuditLogUsePhrase: the plain
         "observed in the last 90 days" when every family was read completely, the partial form otherwise). Only what Get-AuditLogEligiblePositives
-        returns is named: an unconfirmed family's count, a 0, a blank, an unreadable count and an unloaded collection are left out of the words as
-        well as out of the decision. EXPORTED because scenario 170 calls it from its Evaluate block (the audit contribution ALONE, not the human-use
-        builder's whole result, which also carries web, Cloud PC and Power BI items); Get-HumanAppUseEvidence (130 and 135) adds the same phrase as
-        ONE item, so the cards list it once.
+        returns is named: an unconfirmed family's count, a 0, a blank, an unreadable count, an unloaded collection and a profile that is not a dictionary
+        are left out of the words as well as out of the decision. EXPORTED because scenario 170 calls it from its Evaluate block (the audit contribution
+        ALONE, not the human-use builder's whole result, which also carries web, Cloud PC and Power BI items); Get-HumanAppUseEvidence (130 and 135) adds
+        the same phrase as ONE item, so the cards list it once.
     .OUTPUTS
         string
     #>

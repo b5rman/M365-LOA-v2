@@ -318,8 +318,8 @@
         #                 incomplete read): the note is unchanged and the absence follows it as a sentence of its own, with its limit.
         #   MeasuredZero  the same with the coverage established: the absence follows plainly, and only the Power Platform part of the
         #                 confirmation narrows, from "Power Apps/Power Automate" to what this collector does not read (flow runs and model-driven
-        #                 app use). The rest of the confirmation stays: the audit log says nothing about the Office web and mobile apps' editing,
-        #                 Forms or To Do, so the reader is still asked about them, never relieved of the whole question.
+        #                 app use). The rest of the confirmation stays: this collector does not read the Office web and mobile apps' editing,
+        #                 Forms or To Do either, so the reader is still asked about them, never relieved of the whole question.
         # The "Note:" callout takes exactly ONE sentence in the dashboard (the bullet splitter closes a callout at its first full stop), so the
         # absence FOLLOWS the callout and becomes a bullet of its own.
         $ppAbsence265 = ''

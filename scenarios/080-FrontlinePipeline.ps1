@@ -1134,9 +1134,9 @@
             #                 statement, or an incomplete read): the F1 rights fact stands alone and the absence is a sentence of its
             #                 own, with its limit and the manual check kept.
             #   MeasuredZero  the same with the coverage established: the absence is stated plainly and the verification is NARROWED
-            #                 to what no audit-log record can show (flow runs and model-driven app use), never dropped. Scoped to the
-            #                 Power Platform: the mailbox, OneDrive, SharePoint and web-app sentences before it stand, the log says
-            #                 nothing about them.
+            #                 to what this collector does not read (flow runs and model-driven app use), never dropped. Scoped to the
+            #                 Power Platform: the mailbox, OneDrive, SharePoint and web-app sentences before it stand, because this
+            #                 collector does not read those workloads.
             # Two sentences, not one: the evidence spike (E1) measured one reaching 45 words on a partial window, over the 40-word bar.
             $ppAbsence080 = ''
             if ($ppUse080.State -in @('ObservedZero', 'MeasuredZero')) { $ppAbsence080 = $ppUse080.Absence.Substring(0, 1).ToUpperInvariant() + $ppUse080.Absence.Substring(1) }

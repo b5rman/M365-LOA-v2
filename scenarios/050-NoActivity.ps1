@@ -423,13 +423,13 @@
             #   Positive      unreachable in these arms: the activity gate above took every account the log shows at work (Test-AuditLogHumanUse reads
             #                 the same eligible positives), so such an account never gets here. It reads the Unread wording rather than a third text.
             #   ObservedZero  the log shows none of the three kinds of event but its coverage was not established (no coverage statement, or an
-            #                 incomplete read): the absence is said with its limit, and the caveat that the blind spots remain is kept.
+            #                 incomplete read): the absence is said with its limit, and the caveat that this collector's blind spots remain is kept.
             #   MeasuredZero  the same, with the coverage established: the absence is said plainly and the verification is narrowed to the blind
-            #                 spots (flow runs and model-driven app use are in no audit-log record), never dropped.
+            #                 spots (what this collector does not read: flow runs and model-driven app use), never dropped.
             # The Review demotion on the Tier-1 arms (the Confidence lines below) reads $powerPlatNote's presence, and the note is non-empty in every
             # state, so a zero from the log never raises confidence above Review (spec 3.6). The measured note has no removal verb to key, so it is one
-            # form on both paths, like the Copilot note's measured state below. The second sentence of both new notes names "the audit log" outright: the
-            # renderer sets the note's first sentence (the callout) AFTER the bullets, so a "not in the log either" would be read before the sentence it refers to.
+            # form on both paths, like the Copilot note's measured state below. The second sentence of both new notes names its subject ("this audit")
+            # outright: the renderer sets the note's first sentence (the callout) AFTER the bullets, so a "not in the log either" would be read before the sentence it refers to.
             $ppUse050 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow', 'copilot')
             $ppAction050 = if ($rightSize050Fired) { 'changing the license' } else { 'removing' }
             $powerPlatNote = if ($ppUse050.State -eq 'ObservedZero') {

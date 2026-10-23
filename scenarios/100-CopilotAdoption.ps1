@@ -55,9 +55,9 @@
         # add-on reclaimed at full annual cost on the very evidence 030 had just ruled out.
         #
         # It is a SEPARATE flag from $deferMoneyToRemoval on purpose (review follow-up).
-        # Every term in that flag names a claimant that ABSORBS the euros -- a Tier-1
-        # DORMANT/NO_ACTIVITY rec books the whole AnnualCost -- so suppressing the card
-        # entirely is right: the money is still in the report under another card.
+        # Every term in that flag names another card already on this seat (a booked
+        # whole-account or shared-mailbox removal, or 050's NO_ACTIVITY / BACKGROUND_SYNC
+        # card), so this card stands down beside it; the header above gives the reasons.
         # ONBOARDING_WATCH books Savings=0 and its text names no SKU, so folding it in
         # deleted the finding outright and the at-risk add-on spend appeared nowhere at all.
         # This is the repo's standard unconfirmed-premise shape instead (RC1/RC2, e.g. 215's

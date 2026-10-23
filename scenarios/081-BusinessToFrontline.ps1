@@ -148,8 +148,8 @@
         #   ObservedZero  the log shows no launch and no flow authoring, but its coverage was not established: the callout is
         #                 unchanged and the absence follows as a sentence of its own, with its limit.
         #   MeasuredZero  the same with the coverage established: the absence follows plainly, and only the Power Platform part
-        #                 of the callout narrows, to what no audit-log record can show (flow runs and model-driven app use). The
-        #                 mailbox warning stays, and so does the hedge's view-only web apps warning: the log says nothing of them.
+        #                 of the callout narrows, to what this collector does not read (flow runs and model-driven app use). The
+        #                 mailbox warning stays, and so does the hedge's view-only web apps warning: this collector does not read those either.
         # The callout takes exactly ONE sentence in the dashboard (the bullet splitter closes a callout at its first full stop),
         # so the new sentence FOLLOWS the callout and becomes a bullet of its own; on the booked arm it sits BEFORE the closing
         # money sentence, which must stay last for the euro chip (PR S6).
