@@ -452,11 +452,15 @@
         # The TeamsPlatStr term below is KEPT and stays LOAD-BEARING: it is the structural guard
         # for any FUTURE platform column added to UserContext.psm1:253-274 without its boolean --
         # exactly the defect BF-060 was. Do not read it as dead code and do not remove it.
+        # Audit log (PR 3, plan decision D2, owner-approved 2026-10-24): a Microsoft 365 Copilot interaction the CONFIRMED audit log shows hosted in Teams is Teams activity too,
+        # so the gate's last term reads Helpers' Get-AuditLogCopilotHostCount for the exact host label Teams (never the aggregated Chat label, never a substring), which is 0
+        # wherever the log cannot speak (an unconfirmed family, an unloaded collection), so an unread seat keeps today's gate and the term can only withdraw a card.
         if ($ctx.TeamsTotal -gt 0 -or $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
             $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0 -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
             ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
-            $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
+            $ctx.TeamsMeetingsOrganized -gt 0 -or
+            ((Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams') -gt 0)) { return $null }
         if ($ctx.EmailTotal -le 0) { return $null }
 
         # PR #158 (cubic finding 6) -- SUPERSEDES the RC2 note this replaces, which read: "a

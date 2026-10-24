@@ -548,10 +548,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 311
+        $script:grid.Shapes.Count | Should -Be 315
         $script:grid.Stacks.Count | Should -Be 228
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 283632
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 287280
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -821,6 +821,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             nonGuestF1Fit = @('f1Fit'); gNoMbx = @('guest', 'noMbx'); gMbx = @('guest'); exLegacy = @('exchangeRows', 'emailOnly', 'legacyPop')
             exForwardEmailOnly = @('exchangeRows', 'emailOnly', 'b2bFwd'); exForwardDormant = @('exchangeRows', 'b2bFwd', 'dormant')
             nonGuestDormantHold = @('dormant', 'hold')
+            nonGuestEmailEntitled = @('exchangeRows', 'emailOnlyEntitled')
         }
         $alTraits = @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object)
         $alTraits.Count | Should -Be 26
@@ -834,9 +835,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
                 $alShapes.Add($shape)
             }
         }
-        $alShapes.Count | Should -Be 58 -Because 'the audit-log shapes: 26 on nonGuestNoAct (18, and the eight Copilot-intensity ones), 2 big-mailbox, 3 sync, 2 stale-sign-in sync, 7 F1-fit (5, and the two agent-authoring ones), 10 guest (8, and the two beside the prompt trait), 3 POP3, 3 forward, 2 hold-blocked dormant'
-        @($alShapes | Sort-Object -Unique).Count | Should -Be 58 -Because 'no shape is built twice'
-        foreach ($plain in @('nonGuestNoActBigMbx', 'nonGuestOdSync', 'nonGuestOdSyncBigMbx', 'nonGuestOdSyncStale', 'nonGuestF1Fit')) {
+        $alShapes.Count | Should -Be 60 -Because 'the audit-log shapes: 26 on nonGuestNoAct (18, and the eight Copilot-intensity ones), 2 big-mailbox, 3 sync, 2 stale-sign-in sync, 7 F1-fit (5, and the two agent-authoring ones), 10 guest (8, and the two beside the prompt trait), 3 POP3, 3 forward, 2 hold-blocked dormant, 2 entitled email-only (a confirmed and an unconfirmed Teams-hosted Copilot interaction beside 256''s zero-Teams gate)'
+        @($alShapes | Sort-Object -Unique).Count | Should -Be 60 -Because 'no shape is built twice'
+        foreach ($plain in @('nonGuestNoActBigMbx', 'nonGuestOdSync', 'nonGuestOdSyncBigMbx', 'nonGuestOdSyncStale', 'nonGuestF1Fit', 'nonGuestEmailEntitled')) {
             @($script:grid.Shapes[$plain]) | Should -Be @($bases[$plain]) -Because "$plain is the no-trait control of its family"
         }
         @($script:grid.Shapes['nonGuestNoAct']).Count | Should -Be 0 -Because 'nonGuestNoAct is the empty base the 26 audit-log shapes build on'
@@ -914,6 +915,33 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         $script:grid.Traits['guest'].IsGuest | Should -BeTrue
         # The plan-off control is the confirmed authoring shape plus the plan-off trait and nothing else, so the generic twin rule (one trait apart) holds for it.
         (@($script:grid.Shapes['nonGuestF1FitAlAgentAuthorPvaOffC']) | Where-Object { $_ -ne 'disPvaO365' }) | Should -Be @($script:grid.Shapes['nonGuestF1FitAlAgentAuthorC'])
+    }
+    It 'carries the entitled email-only seat beside a confirmed and an unconfirmed Teams-hosted Copilot interaction and beside three real Teams events -- the seats 256''s zero-Teams gate meets the Teams host on (2026-10-24)' {
+        # 090 and 091 fire on an account that is entitled to Teams and shows no Teams activity, and the grid's emailOnly turns the entitlement OFF, so the seat 256 books beside a
+        # confirmed Teams-hosted Copilot interaction (090 withdrawn by decision D2 of the audit-log lane, 256's own gate not yet reading the host) had no row on the grid. The new trait
+        # keeps the Base's entitlement; teamsChat3 is the real Teams use the confirmed form must be read as; each shape is the plain seat plus one trait.
+        $plainShape = @('exchangeRows', 'emailOnlyEntitled')
+        @($script:grid.Shapes['nonGuestEmailEntitled']) | Should -Be $plainShape
+        @($script:grid.Shapes['nonGuestEmailEntitledAlCopilotTeamsC']) | Should -Be ($plainShape + 'alCopilotTeamsC')
+        @($script:grid.Shapes['nonGuestEmailEntitledAlCopilotTeams']) | Should -Be ($plainShape + 'alCopilotTeams')
+        @($script:grid.Shapes['nonGuestEmailEntitledTeamsChat3']) | Should -Be ($plainShape + 'teamsChat3')
+        $entitled = $script:grid.Traits['emailOnlyEntitled']
+        @($entitled.Keys | Sort-Object) | Should -Be @('EmailReceive', 'EmailSend', 'EmailTotal', 'HasAnyActivity') -Because 'email alone and nothing else: no Teams, desktop, web, SharePoint or OneDrive signal and, above all, no entitlement switch'
+        $entitled.ContainsKey('HasTeamsEntitlement') | Should -BeFalse -Because 'emailOnly sets it to $false, which keeps 090 and 091 off the seat; this trait leaves the Base''s value alone'
+        $script:grid.Base.HasTeamsEntitlement | Should -BeTrue -Because 'the Base is entitled to Teams'
+        $script:grid.Traits['emailOnly'].HasTeamsEntitlement | Should -BeFalse -Because 'non-vacuity: the older trait is the one that keeps 090 and 091 off the seat'
+        [int]$entitled.EmailTotal | Should -BeGreaterThan 0 -Because '090 and 256 want mail on the seat'
+        [int]$entitled.EmailTotal | Should -Be ([int]$entitled.EmailSend + [int]$entitled.EmailReceive)
+        $entitled.HasAnyActivity | Should -BeTrue
+        $realTeams = $script:grid.Traits['teamsChat3']
+        @($realTeams.Keys | Sort-Object) | Should -Be @('TeamsChatMsg', 'TeamsTotal')
+        $realTeams.TeamsTotal | Should -BeOfType ([int])
+        [int]$realTeams.TeamsTotal | Should -Be 3
+        [int]$realTeams.TeamsChatMsg | Should -Be 3
+        # the interactions the confirmed and the unconfirmed trait stamp: three of the five are hosted in Teams, the host list every Teams host row reads
+        foreach ($name in @('alCopilotTeams', 'alCopilotTeamsC')) {
+            $script:grid.Traits[$name]._Tenant.AuditLogProfile[$script:grid.Base.UPN].CopilotHosts | Should -BeExactly 'Teams 3; Word 2' -Because "$name hosts three interactions in Teams"
+        }
     }
     It 'holds Microsoft 365 E3 beside a Power Apps and a Power Automate licence, the stacks 050''s Power Platform note needs (2026-10-22)' {
         $keys = @($script:grid.Stacks | ForEach-Object { @($_) -join '+' })

@@ -3788,6 +3788,7 @@ Describe 'Task 4 (PR 3) -- the seven scenario consumers call the PR 3 readers wh
     It '<File>: the zero-Teams gate carries Get-AuditLogCopilotHostCount exactly once, as -Ctx $ctx -Tenant $tenant -Host ''Teams'', and it is the LAST operand of the gate (decision D2)' -ForEach @(
         @{ File = '090-TeamsUnbundling.ps1' }
         @{ File = '091-TeamsStandaloneShelfware.ps1' }
+        @{ File = '256-ExoOnlyDowngrade.ps1' }
     ) {
         $source = Get-KsT4Source $File
         $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogCopilotHostCount')
@@ -3805,8 +3806,8 @@ Describe 'Task 4 (PR 3) -- the seven scenario consumers call the PR 3 readers wh
         foreach ($term in 'TeamsTotal', 'TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile', 'TeamsPlatStr', 'TeamsMeetingsOrganized') { $condition.Extent.Text | Should -BeLike "*$term*" -Because "the PR 3 term joins the gate, it does not replace $term" }
     }
 
-    It '090 and 091 carry the SAME comment sentence for the Teams host term (lockstep, the BF-057 comment): three comment lines, word for word' {
-        $blocks = foreach ($file in @('090-TeamsUnbundling.ps1', '091-TeamsStandaloneShelfware.ps1')) {
+    It '090, 091 and 256 carry the SAME comment sentence for the Teams host term (lockstep, the BF-057 comment): three comment lines, word for word' {
+        $blocks = foreach ($file in @('090-TeamsUnbundling.ps1', '091-TeamsStandaloneShelfware.ps1', '256-ExoOnlyDowngrade.ps1')) {
             $source = Get-KsT4Source $file
             $comments = @($source.Tokens | Where-Object { $_.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment })
             $start = -1
@@ -3818,9 +3819,10 @@ Describe 'Task 4 (PR 3) -- the seven scenario consumers call the PR 3 readers wh
             while ($next -lt $comments.Count -and $comments[$next].Extent.StartLineNumber -eq ($comments[$next - 1].Extent.StartLineNumber + 1)) { $lines.Add($comments[$next].Text.Trim()); $next++ }
             , @($lines)
         }
-        @($blocks).Count | Should -Be 2
+        @($blocks).Count | Should -Be 3
         $blocks[0].Count | Should -BeGreaterOrEqual 3 -Because 'the sentence is spelled over its comment lines'
-        ($blocks[0] -join "`n") | Should -BeExactly ($blocks[1] -join "`n") -Because 'the same words in both files'
+        ($blocks[0] -join "`n") | Should -BeExactly ($blocks[1] -join "`n") -Because 'the same words in 090 and 091'
+        ($blocks[0] -join "`n") | Should -BeExactly ($blocks[2] -join "`n") -Because 'and the same words in 256, the third file whose gate reads the Teams host'
         ($blocks[0] -join ' ') | Should -BeLike '*the exact host label Teams*' -Because 'the sentence names the label rule'
     }
 

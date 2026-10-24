@@ -38729,10 +38729,12 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
         $script:bf57s091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
         $script:bf57s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $script:bf57s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:bf57s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
         $script:bf57s090 | Should -Not -BeNullOrEmpty
         $script:bf57s091 | Should -Not -BeNullOrEmpty
         $script:bf57s145 | Should -Not -BeNullOrEmpty
         $script:bf57s180 | Should -Not -BeNullOrEmpty
+        $script:bf57s256 | Should -Not -BeNullOrEmpty
         $script:bf57Tenant = New-TestTenantContext
 
         # 090's qualifying shape: a Teams-bundling suite with a priced no-Teams target.
@@ -38752,6 +38754,22 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $c.TeamsTotal = 0
             $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0; $c.UsesWeb = $false
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        # 256's qualifying shape (PR 3, plan decision D2, the third zero-Teams gate): a licensed account entitled to Teams whose only activity is email, on a suite 090 and 256 both read -- Microsoft 365 E5
+        # by default, the seat 090 books (a Teams-bundled suite) and 256 books once 090 stands aside. The shape is the file's own qualifying seat (New-B256Ctx, the 256 BF-021 Describe) with the Teams entitlement.
+        function script:New-Bf57256Ctx {
+            param([string]$Sku = 'SPE_E5')
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.HasTeamsEntitlement = $true
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 150; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
             return $c
         }
 
@@ -38776,17 +38794,30 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             return $t
         }
         function script:New-Bf57Seat {
-            param([ValidateSet('090', '091')] [string]$File)
+            param([ValidateSet('090', '091', '256')] [string]$File)
             if ($File -eq '090') { return (New-Bf57090Ctx) }
+            if ($File -eq '256') { return (New-Bf57256Ctx) }
             return (New-Bf57091Ctx)
         }
-        # The cards one of the two scenarios writes for a seat (the seat is stamped first; a tenant with no audit keys stamps nothing, which is master's seat).
+        # The cards one of the three scenarios writes for a seat (the seat is stamped first; a tenant with no audit keys stamps nothing, which is master's seat).
         function script:Get-Bf57Cards {
-            param([ValidateSet('090', '091')] [string]$File, $Ctx, [hashtable]$Tenant)
+            param([ValidateSet('090', '091', '256')] [string]$File, $Ctx, [hashtable]$Tenant)
             Set-AuditLogContextFields -Ctx $Ctx -Upn $Ctx.UPN -Tenant $Tenant
-            $definition = if ($File -eq '090') { $script:bf57s090 } else { $script:bf57s091 }
-            $tag = if ($File -eq '090') { 'TEAMS_UNBUNDLING' } else { 'TEAMS_STANDALONE_SHELFWARE' }
+            $definition = $script:bf57s091
+            $tag = 'TEAMS_STANDALONE_SHELFWARE'
+            if ($File -eq '090') { $definition = $script:bf57s090; $tag = 'TEAMS_UNBUNDLING' }
+            if ($File -eq '256') { $definition = $script:bf57s256; $tag = 'EXO_ONLY_DOWNGRADE' }
             return @(Invoke-Scenarios -Scenarios @($definition) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -eq $tag })
+        }
+        # The cards the REAL chain of 090 then 256 writes for a seat: 090 runs first, so 256 reads its stamp and, where 090 books the suite, stands down behind it (SKU-precise, savings-aware). The seat is
+        # stamped first, and no scenario may throw (a thrown Evaluate reads as no card at all, which would make an empty chain pass for the wrong reason).
+        function script:Get-Bf57Chain {
+            param($Ctx, [hashtable]$Tenant)
+            Set-AuditLogContextFields -Ctx $Ctx -Upn $Ctx.UPN -Tenant $Tenant
+            Reset-ScenarioErrorTotal
+            $cards = @(Invoke-Scenarios -Scenarios @($script:bf57s090, $script:bf57s256) -Context $Ctx -TenantContext $Tenant)
+            (Get-ScenarioErrorTotal) | Should -Be 0 -Because 'no scenario of the chain may throw'
+            return @($cards | Where-Object { $_.Tag -in @('TEAMS_UNBUNDLING', 'EXO_ONLY_DOWNGRADE') })
         }
     }
 
@@ -38950,11 +38981,12 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
         }
     }
 
-    # PR 3, plan decision D2 (owner-approved 2026-10-24): a Microsoft 365 Copilot interaction the CONFIRMED audit log shows hosted in Teams is Teams activity, so BOTH zero-Teams gates carry the
-    # same last term (Helpers' Get-AuditLogCopilotHostCount, the exact host label Teams). Three Its per file: the Teams host writes no card, a Word host (and the aggregated Chat label, which
-    # stands for five surfaces) leaves the card exactly as master writes it, and so does the same Teams host while its family is not confirmed. The seat is stamped by the REAL stamper.
-    Context '090 and 091 -- a confirmed Teams-hosted Copilot interaction is Teams activity (PR 3, plan decision D2)' {
-        It '<File>: a confirmed Teams-hosted interaction is Teams activity, so NO card is written -- while the same seat with no audit data books the card' -ForEach @(@{ File = '090' }, @{ File = '091' }) {
+    # PR 3, plan decision D2 (owner-approved 2026-10-24): a Microsoft 365 Copilot interaction the CONFIRMED audit log shows hosted in Teams is Teams activity, so EVERY zero-Teams gate carries the
+    # same last term (Helpers' Get-AuditLogCopilotHostCount, the exact host label Teams): 090's, 091's and -- the third, found by the adversarial pass on the first form of D2 -- 256's. Three Its per file:
+    # the Teams host writes no card, a Word host (and the aggregated Chat label, which stands for five surfaces) leaves the card exactly as master writes it, and so does the same Teams host while its
+    # family is not confirmed. The seat is stamped by the REAL stamper. 256's seat is the Microsoft 365 E5 account with email alone that 090 books and, once D2 withdraws 090, 256 would have booked.
+    Context '090, 091 and 256 -- a confirmed Teams-hosted Copilot interaction is Teams activity (PR 3, plan decision D2)' {
+        It '<File>: a confirmed Teams-hosted interaction is Teams activity, so NO card is written -- while the same seat with no audit data books the card' -ForEach @(@{ File = '090' }, @{ File = '091' }, @{ File = '256' }) {
             $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
             $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
             $seat = New-Bf57Seat $File
@@ -38964,10 +38996,10 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $seat.CopilotInteractions | Should -Be 5
             $seat.CopilotHosts | Should -BeExactly 'Teams 3; Word 2' -Because 'non-vacuity: the real stamper wrote the host list'
             (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 3 -Because 'non-vacuity: the reader counts three Teams-hosted interactions'
-            $cards.Count | Should -Be 0 -Because 'Copilot used inside Teams is Teams activity, and both cards premise zero Teams activity'
+            $cards.Count | Should -Be 0 -Because 'Copilot used inside Teams is Teams activity, and every one of the three cards premises zero Teams activity'
         }
 
-        It '<File>: a Word host -- or the aggregated Chat label -- is not Teams activity: the card is master''s card, text, figure, tier and confidence' -ForEach @(@{ File = '090' }, @{ File = '091' }) {
+        It '<File>: a Word host -- or the aggregated Chat label -- is not Teams activity: the card is master''s card, text, figure, tier and confidence' -ForEach @(@{ File = '090' }, @{ File = '091' }, @{ File = '256' }) {
             $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
             $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
             foreach ($hosts in @('Word 5', 'Chat 5; Loop 2')) {
@@ -38985,7 +39017,7 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             }
         }
 
-        It '<File>: the same Teams host while the copilot family is NOT confirmed (or the collection is not loaded) is read as nothing: the card is master''s card' -ForEach @(@{ File = '090' }, @{ File = '091' }) {
+        It '<File>: the same Teams host while the copilot family is NOT confirmed (or the collection is not loaded) is read as nothing: the card is master''s card' -ForEach @(@{ File = '090' }, @{ File = '091' }, @{ File = '256' }) {
             $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
             $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
             foreach ($state in @(
@@ -39003,6 +39035,50 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
                 $cards[0].Savings | Should -Be $master[0].Savings
                 $cards[0].Tier | Should -Be $master[0].Tier
                 $cards[0].Confidence | Should -BeExactly $master[0].Confidence
+            }
+        }
+
+        # 256 alone, on each suite the finding names: the Microsoft 365 E5 and the two other E5 spellings 256 admits through its canonical set, Business Premium, Business Standard, Business Basic and Office 365 E1.
+        It '256 on <Sku>: a confirmed Teams-hosted interaction writes no card where the same seat with no audit data books the standalone-Exchange swap' -ForEach @(
+            @{ Sku = 'SPE_E5' }, @{ Sku = 'ENTERPRISEPREMIUM' }, @{ Sku = 'MICROSOFT365_E5' }
+            @{ Sku = 'SPB' }, @{ Sku = 'O365_BUSINESS_PREMIUM' }, @{ Sku = 'O365_BUSINESS_ESSENTIALS' }, @{ Sku = 'STANDARDPACK' }
+        ) {
+            $master = @(Get-Bf57Cards -File '256' -Ctx (New-Bf57256Ctx -Sku $Sku) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because "non-vacuity: 256 books $Sku for an account with email alone"
+            $master[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the swap is a booked saving'
+            $seat = New-Bf57256Ctx -Sku $Sku
+            $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2'
+            $cards = @(Get-Bf57Cards -File '256' -Ctx $seat -Tenant $tenant)
+            (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 3 -Because 'non-vacuity: the reader counts three Teams-hosted interactions'
+            $cards.Count | Should -Be 0 -Because "a confirmed Teams-hosted interaction is Teams activity on $Sku too"
+        }
+
+        # The real chain on the seat the finding is about: 090 books the Microsoft 365 E5 account with email alone and 256 stands down behind it; D2 withdraws 090 on a confirmed Teams-hosted interaction, and
+        # 256 must withdraw with it -- the seat with real Teams use gets neither card (090 does not fire and 256's own gate reads the Teams counters), and the Teams-hosted interaction must reach that outcome.
+        It '090 then 256 through the real Evaluate on a Microsoft 365 E5 account entitled to Teams with email alone: a confirmed Teams-hosted interaction writes NEITHER card, as three real Teams events do' {
+            $plain = @(Get-Bf57Chain -Ctx (New-Bf57256Ctx) -Tenant (New-TestTenantContext))
+            ($plain | ForEach-Object { $_.Tag }) -join ',' | Should -BeExactly 'TEAMS_UNBUNDLING' -Because 'non-vacuity: 090 books the seat and 256 stands down behind 090''s stamp'
+            $plain[0].Savings | Should -BeGreaterThan 0
+
+            $realTeams = New-Bf57256Ctx
+            $realTeams.TeamsTotal = 3; $realTeams.TeamsChatMsg = 3
+            $twin = @(Get-Bf57Chain -Ctx $realTeams -Tenant (New-TestTenantContext))
+            $twin.Count | Should -Be 0 -Because 'non-vacuity: three real Teams events leave neither card (090 does not fire, 256''s gate reads TeamsTotal)'
+
+            $seat = New-Bf57256Ctx
+            $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2'
+            $confirmed = @(Get-Bf57Chain -Ctx $seat -Tenant $tenant)
+            (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 3 -Because 'non-vacuity: the reader counts three Teams-hosted interactions'
+            $confirmed.Count | Should -Be $twin.Count -Because 'the confirmed Teams-hosted interaction reaches the outcome of the seat with real Teams use'
+            $confirmed.Count | Should -Be 0 -Because '090 withdraws on the confirmed Teams host and 256 must not book the swap 090 stood in front of'
+
+            # the controls move nothing: the same Teams host with the family unconfirmed, and a confirmed Word host, leave master's chain (090's card alone, at master's figure)
+            foreach ($control in @(
+                    @{ Name = 'the Teams host with the copilot family not confirmed'; Hosts = 'Teams 3; Word 2'; Confirmed = @() }
+                    @{ Name = 'a confirmed Word host'; Hosts = 'Word 5'; Confirmed = @('powerapps', 'flow', 'copilot') })) {
+                $cards = @(Get-Bf57Chain -Ctx (New-Bf57256Ctx) -Tenant (New-Bf57AuditTenant -Hosts $control.Hosts -Confirmed $control.Confirmed))
+                ($cards | ForEach-Object { $_.Tag }) -join ',' | Should -BeExactly 'TEAMS_UNBUNDLING' -Because "$($control.Name): master's chain"
+                $cards[0].Savings | Should -Be $plain[0].Savings -Because "$($control.Name): master's figure"
             }
         }
     }

@@ -23,8 +23,14 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 283,632 seats
-# (311 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-24 (the Copilot intensity, PR 3 of the audit-log lane: how much the log
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 287,280 seats
+# (315 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-24, later the same day (a confirmed Teams-hosted Copilot interaction beside
+# scenario 256's zero-Teams gate, the third gate of decision D2 of that lane) added two traits, four shapes and no stack: emailOnlyEntitled (email
+# alone, the Base's Teams entitlement left on -- the grid's emailOnly turns it off, so 090 and 091 never fire on it and the seat 256 books beside the
+# confirmed interaction had no row) and teamsChat3 (three real Teams events), and the licensed member with email alone beside a confirmed Teams-hosted
+# Copilot interaction (nonGuestEmailEntitledAlCopilotTeamsC), beside the same interaction unconfirmed (nonGuestEmailEntitledAlCopilotTeams, the control
+# that no card moves), beside the three real Teams events (nonGuestEmailEntitledTeamsChat3, the twin the confirmed form must read as) and plain
+# (nonGuestEmailEntitled); 2026-10-24 (the Copilot intensity, PR 3 of the audit-log lane: how much the log
 # saw of an idle Microsoft 365 Copilot holder, and agent authoring beside the F1 cards) added nine traits, thirteen shapes and no stack: eight
 # audit-log traits on the PR 2 block (alCopilotPrompt and alCopilotTeams, each with a confirmed twin; alCopilotWord / alCopilotWordC, the Word-hosted
 # control; alCopilotPromptPartialC, a 63-of-90-day read; alCopilotUndatedC, interactions whose days the records could not fully date), the plan-off
@@ -856,6 +862,12 @@
         # tenant carries that threshold itself (_Tenant, 60), so the shared Tenant's 30 and every other seat stay as they are, and the seat
         # reads the way that run would hand it to the scenarios.
         syncStaleSignIn = @{ DaysSinceSignIn = 45; _Tenant = @{ InactiveSignInDays = 60 } }
+        # 2026-10-24 (a confirmed Teams-hosted Copilot interaction beside scenario 256's zero-Teams gate): an account whose only activity is email and which IS
+        # entitled to Teams -- the Base's HasTeamsEntitlement stays true here, where emailOnly turns it off and 090 and 091 never fire. On the Teams-bundled suites
+        # 090 books such a seat; a confirmed Teams-hosted interaction withdraws 090 (decision D2), and 256, which reads the same Teams signals, must withdraw with it.
+        emailOnlyEntitled = @{ EmailSend = 50; EmailReceive = 100; EmailTotal = 150; HasAnyActivity = $true }
+        # Three real Teams events (three chat messages): the seat a Teams-hosted Copilot interaction must be read as, because 090, 091 and 256 all treat any of them as Teams activity.
+        teamsChat3 = @{ TeamsTotal = 3; TeamsChatMsg = 3 }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -1340,6 +1352,18 @@
         nonGuestF1FitAlAgentAuthor        = @('f1Fit', 'alAgentAuthor')
         nonGuestF1FitAlAgentAuthorC       = @('f1Fit', 'alAgentAuthorC')
         nonGuestF1FitAlAgentAuthorPvaOffC = @('f1Fit', 'alAgentAuthorC', 'disPvaO365')
+        # 2026-10-24, later the same day (a confirmed Teams-hosted Copilot interaction beside scenario 256's zero-Teams gate, the third gate of decision D2): the
+        # licensed member whose only activity is email and who is entitled to Teams, beside a confirmed Teams-hosted Copilot interaction (alCopilotTeamsC: 5
+        # interactions, hosts Teams 3 and Word 2), beside the same interaction unconfirmed (the control that no card moves), beside three real Teams events (the
+        # twin: what the seat with a Teams-hosted interaction must read as, whose money the confirmed form must equal on every stack) and plain. On the
+        # Teams-bundled suites 090 books the plain seat; on b23e1f2d the confirmed form withdrew 090 and 256 booked its standalone-Exchange swap on the seat
+        # instead (measured 2026-10-24, Enterprise family, PstnData off: Microsoft 365 E5 690.48 of 732.48 a year, Office 365 E5 479.88, Microsoft 365 Business
+        # Standard 110.88, Business Basic 34.44 and Office 365 E1 62.40 where the twin books nothing, and Microsoft 365 Business Premium 187.20 where the twin books
+        # 260's own 76.32).
+        nonGuestEmailEntitled                = @('exchangeRows', 'emailOnlyEntitled')
+        nonGuestEmailEntitledAlCopilotTeamsC = @('exchangeRows', 'emailOnlyEntitled', 'alCopilotTeamsC')
+        nonGuestEmailEntitledAlCopilotTeams  = @('exchangeRows', 'emailOnlyEntitled', 'alCopilotTeams')
+        nonGuestEmailEntitledTeamsChat3      = @('exchangeRows', 'emailOnlyEntitled', 'teamsChat3')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
