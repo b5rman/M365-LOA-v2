@@ -2597,6 +2597,38 @@ function Test-AuditLogAgentAuthoringBlocksF1 {
     return $true
 }
 
+function Get-AuditLogF1RightsItem {
+    <#
+    .SYNOPSIS
+        The audit-log evidence phrase for the rights a move to Microsoft 365 F1 takes away -- Power Apps launches, flow authoring events and agent AUTHORING events, and nothing
+        else -- or '' when there is none. (PR 3, fix round 2026-10-24)
+    .DESCRIPTION
+        A move to F1 removes Power Apps and Power Automate for Microsoft 365 and Copilot Studio for Teams (the service plan Power Virtual Agents for Office 365). A card that says WHY it
+        books nothing must therefore name only the activity that rests on those rights: a Power Apps launch (PpAppLaunches), a flow authoring event (PpFlowAuthoringEvents) and an agent
+        AUTHORING event (PpAgentAuthoringEvents). Agent interactions and Copilot interactions are chat, and chat never blocks F1 (owner decision 2026-10-23): they are not a reason, so they
+        are never named here, even when the account has them and their family is confirmed. -Families copilot would name them, because the copilot family holds three of the five metrics
+        (agent interactions, agent authoring events and Copilot interactions); that is why this reader asks Get-AuditLogUseItem for the metrics by name.
+        Without -AuthoringOnly: the three metrics above. With it: PpAgentAuthoringEvents alone, the one metric Test-AuditLogAgentAuthoringBlocksF1 decides on, for the card of an account whose
+        only reason is authoring. Everything else is Get-AuditLogUseItem's own: the eligibility rule runs first (a family nobody confirmed, a blank, 0 or unreadable count, an unloaded
+        collection and a profile that is no table all give ''), the scope can only take evidence away, and the window phrase is worded over the families that remain. A null context or a
+        tenant that is no table gives '' too, never a throw: this runs inside scenario Evaluate blocks. EXPORTED because scenario 265 calls it from its Evaluate block; the scenario pin
+        (tests/AuditLogKeepSignals.Tests.ps1) bans a scenario from naming a metric, so the two metric lists live HERE, once.
+    .PARAMETER Ctx
+        The account's [UserContext].
+    .PARAMETER Tenant
+        The TenantContext (the audit-log keys).
+    .PARAMETER AuthoringOnly
+        Only the agent authoring metric.
+    .OUTPUTS
+        string
+    #>
+    [OutputType([string])]
+    param($Ctx, $Tenant, [switch]$AuthoringOnly)
+    if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return '' }
+    $metrics = if ($AuthoringOnly) { @('PpAgentAuthoringEvents') } else { @('PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentAuthoringEvents') }
+    return [string](Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant -Metrics $metrics)
+}
+
 #endregion
 
 function Get-AutomationOverrideNote {
@@ -9768,5 +9800,6 @@ Export-ModuleMember -Function @(
     'Get-AuditLogCopilotUse',
     'Get-AuditLogCopilotHostCount',
     'Get-AuditLogCopilotSummaryState',
-    'Test-AuditLogAgentAuthoringBlocksF1'
+    'Test-AuditLogAgentAuthoringBlocksF1',
+    'Get-AuditLogF1RightsItem'
 )

@@ -38754,6 +38754,40 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
             return $c
         }
+
+        # PR 3, plan decision D2 (owner-approved 2026-10-24): the audit log's twin of the two qualifying seats above. The tenant carries the audit-log keys the way the orchestrator threads
+        # them (the collection loaded, every family read whole and observed over 90 days, the coverage statement off) and the entry holds five Microsoft 365 Copilot interactions on two
+        # dated days whose host list is the parameter; the seat is stamped by the REAL Set-AuditLogContextFields, so the host list the gates read is the one the stamper writes and never a
+        # value put on the context by hand. -Confirmed names the families nobody may read until they are confirmed (the list is EMPTY on every real run today); -Loaded $false is a collection
+        # nobody read.
+        function script:New-Bf57AuditTenant {
+            param([string]$Hosts, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'), [bool]$Loaded = $true)
+            $t = New-TestTenantContext
+            $block = { @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 } }
+            $t['AuditLogLoaded'] = $Loaded
+            $t['AuditLogComplete'] = $true
+            $t['AuditLogWindowDays'] = 90
+            $t['AuditLogDaysRead'] = 90
+            $t['AuditLogIngestionEnabled'] = $true
+            $t['AuditLogCoverageConfirmed'] = $false
+            $t['AuditLogConfirmedFamilies'] = [string[]]@($Confirmed)
+            $t['AuditLogFamilies'] = @{ powerapps = (& $block); flow = (& $block); copilot = (& $block) }
+            $t['AuditLogProfile'] = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = $Hosts } }
+            return $t
+        }
+        function script:New-Bf57Seat {
+            param([ValidateSet('090', '091')] [string]$File)
+            if ($File -eq '090') { return (New-Bf57090Ctx) }
+            return (New-Bf57091Ctx)
+        }
+        # The cards one of the two scenarios writes for a seat (the seat is stamped first; a tenant with no audit keys stamps nothing, which is master's seat).
+        function script:Get-Bf57Cards {
+            param([ValidateSet('090', '091')] [string]$File, $Ctx, [hashtable]$Tenant)
+            Set-AuditLogContextFields -Ctx $Ctx -Upn $Ctx.UPN -Tenant $Tenant
+            $definition = if ($File -eq '090') { $script:bf57s090 } else { $script:bf57s091 }
+            $tag = if ($File -eq '090') { 'TEAMS_UNBUNDLING' } else { 'TEAMS_STANDALONE_SHELFWARE' }
+            return @(Invoke-Scenarios -Scenarios @($definition) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -eq $tag })
+        }
     }
 
     Context '090 -- the gate reads every Teams signal' {
@@ -38913,6 +38947,63 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Text | Should -Match 'Teams device usage report was not collected'
+        }
+    }
+
+    # PR 3, plan decision D2 (owner-approved 2026-10-24): a Microsoft 365 Copilot interaction the CONFIRMED audit log shows hosted in Teams is Teams activity, so BOTH zero-Teams gates carry the
+    # same last term (Helpers' Get-AuditLogCopilotHostCount, the exact host label Teams). Three Its per file: the Teams host writes no card, a Word host (and the aggregated Chat label, which
+    # stands for five surfaces) leaves the card exactly as master writes it, and so does the same Teams host while its family is not confirmed. The seat is stamped by the REAL stamper.
+    Context '090 and 091 -- a confirmed Teams-hosted Copilot interaction is Teams activity (PR 3, plan decision D2)' {
+        It '<File>: a confirmed Teams-hosted interaction is Teams activity, so NO card is written -- while the same seat with no audit data books the card' -ForEach @(@{ File = '090' }, @{ File = '091' }) {
+            $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
+            $seat = New-Bf57Seat $File
+            $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2'
+            $cards = @(Get-Bf57Cards -File $File -Ctx $seat -Tenant $tenant)
+            $seat.CopilotInteractions | Should -BeOfType ([int]) -Because 'non-vacuity: the real stamper wrote the interaction count'
+            $seat.CopilotInteractions | Should -Be 5
+            $seat.CopilotHosts | Should -BeExactly 'Teams 3; Word 2' -Because 'non-vacuity: the real stamper wrote the host list'
+            (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 3 -Because 'non-vacuity: the reader counts three Teams-hosted interactions'
+            $cards.Count | Should -Be 0 -Because 'Copilot used inside Teams is Teams activity, and both cards premise zero Teams activity'
+        }
+
+        It '<File>: a Word host -- or the aggregated Chat label -- is not Teams activity: the card is master''s card, text, figure, tier and confidence' -ForEach @(@{ File = '090' }, @{ File = '091' }) {
+            $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
+            foreach ($hosts in @('Word 5', 'Chat 5; Loop 2')) {
+                $seat = New-Bf57Seat $File
+                $tenant = New-Bf57AuditTenant -Hosts $hosts
+                $cards = @(Get-Bf57Cards -File $File -Ctx $seat -Tenant $tenant)
+                $seat.CopilotHosts | Should -BeExactly $hosts -Because 'non-vacuity: the stamper wrote the host list'
+                (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 0 -Because "non-vacuity: $hosts names no Teams host"
+                $cards.Count | Should -Be 1 -Because "$hosts is not Teams activity: the card stays"
+                $cards[0].Text | Should -BeExactly $master[0].Text
+                $cards[0].Savings | Should -Be $master[0].Savings
+                $cards[0].Tier | Should -Be $master[0].Tier
+                $cards[0].Confidence | Should -BeExactly $master[0].Confidence
+                $cards[0].Category | Should -BeExactly $master[0].Category
+            }
+        }
+
+        It '<File>: the same Teams host while the copilot family is NOT confirmed (or the collection is not loaded) is read as nothing: the card is master''s card' -ForEach @(@{ File = '090' }, @{ File = '091' }) {
+            $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
+            foreach ($state in @(
+                    @{ Name = 'nothing confirmed'; Confirmed = @(); Loaded = $true }
+                    @{ Name = 'only powerapps and flow confirmed'; Confirmed = @('powerapps', 'flow'); Loaded = $true }
+                    @{ Name = 'every family confirmed, collection not loaded'; Confirmed = @('powerapps', 'flow', 'copilot'); Loaded = $false })) {
+                $seat = New-Bf57Seat $File
+                $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2' -Confirmed $state.Confirmed -Loaded $state.Loaded
+                # a count put on the context BY HAND beside an unloaded collection is the corner the stamper cannot close: the reader must not read it
+                if (-not $state.Loaded) { $seat.CopilotInteractions = 5; $seat.CopilotHosts = 'Teams 3; Word 2' }
+                $cards = @(Get-Bf57Cards -File $File -Ctx $seat -Tenant $tenant)
+                if ($state.Loaded) { $seat.CopilotHosts | Should -BeExactly 'Teams 3; Word 2' -Because "$($state.Name): non-vacuity, the stamper keeps the positive host list of an unconfirmed family on the context" }
+                $cards.Count | Should -Be 1 -Because "$($state.Name): nothing the log shows may withdraw a card"
+                $cards[0].Text | Should -BeExactly $master[0].Text
+                $cards[0].Savings | Should -Be $master[0].Savings
+                $cards[0].Tier | Should -Be $master[0].Tier
+                $cards[0].Confidence | Should -BeExactly $master[0].Confidence
+            }
         }
     }
 

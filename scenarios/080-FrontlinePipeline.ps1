@@ -929,11 +929,24 @@
         # in this comment. The F3 target, its no-Teams variant, its price and every safeguard below are the ones
         # this branch already resolves ($f3TargetSku above) and nothing in them changes; those F3 rights are not
         # proof that every observed app or flow needs no premium entitlement, and the card says nothing of the kind.
-        # Only a POSITIVE falls back: an unread log and an observed or a measured zero keep F1, and the F1 note
-        # below states what the log showed. The state is asked once (Helpers' Get-PowerPlatformUseClause, the one
-        # reader of the audit log's counts) and serves both the gate and that note.
+        # Of the Power Platform log, only a POSITIVE falls back: an unread log and an observed or a measured zero keep F1, and the F1 note
+        # below states what the log showed -- unless a confirmed agent AUTHORING event keeps the seat off F1 as well, whatever the Power Platform
+        # log says (the block asked below, PR 3 D1). The state is asked once (Helpers' Get-PowerPlatformUseClause, the Power Platform state helper)
+        # and serves both the gate and that note; the gate also reads the authoring block.
         $ppUse080 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow')
-        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0 -and $ppUse080.State -ne 'Positive') {
+        # Audit-log PR 3 (plan decision D1, owner-approved 2026-10-24): a CONFIRMED agent AUTHORING event keeps the seat off F1 while the source's Copilot Studio for Teams plan is live, and
+        # the card falls back to the F3 target exactly as it does for a launch above (the same $f3TargetSku, price guard and safeguards; the F3 arms carry no new sentence). Copilot Studio
+        # for Teams is the service plan Power Virtual Agents for Office 365. What Microsoft Learn publishes (read 2026-10-24): the licensing service plan reference lists it on the Office 365 E3,
+        # Microsoft 365 E3 and Microsoft 365 E3 (no Teams) rows (POWER_VIRTUAL_AGENTS_O365_P2) and on the Office 365 F3, Microsoft 365 F3 and Microsoft 365 F3 EEA (no Teams) rows (POWER_VIRTUAL_AGENTS_O365_F1);
+        # the enterprise-to-frontline comparison marks Copilot Studio for Teams Yes on F3 with Teams, No on F3 (no Teams) -- where the reference row and the comparison differ -- No on both F1 columns, and available
+        # only by adding Teams Enterprise or Teams EEA on E3 and E5 (no Teams). The F3 arms therefore carry no sentence about it, and for every no-Teams spelling, as for every other source suite, the block stands by the
+        # reader's own rule whichever page is right: it keeps the block wherever the off map does not say the plan is off for the account (an unknown never lets a saving through). An authoring record cannot show which
+        # licence carried the plan, so the F1 saving is withheld, never booked on a guess. Helpers' Test-AuditLogAgentAuthoringBlocksF1 decides it in two steps, each with its own direction of doubt: no eligible, confirmed
+        # authoring positive means no block (strict D1), and with one only an EXPLICIT off entry for THIS source licence's own Power Virtual Agents plan releases it -- a statement about
+        # today's entitlement, not about the licence a past event used. It is asked ONCE, with the HELD source spelling ($userPremiumSku). D1b is filed, not decided: whether a co-held
+        # Microsoft 365 Copilot or standalone Copilot Studio licence should release the block. Agent and Copilot CHAT never block (owner decision 2026-10-23).
+        $authoringBlocks080 = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -SourceSku $userPremiumSku
+        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0 -and $ppUse080.State -ne 'Positive' -and -not $authoringBlocks080) {
             $targetSku = $f1TargetSku
             $targetPrice = Get-SkuMonthlyPrice $targetSku
             $isF1Target = $true

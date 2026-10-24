@@ -56,10 +56,14 @@
         # Microsoft ships no ChromeOS Teams desktop client), so all seven platform columns now
         # set a boolean; the TeamsPlatStr term below stays LOAD-BEARING as the structural guard
         # for any FUTURE platform column wired up without its boolean -- it is not dead code.
+        # Audit log (PR 3, plan decision D2, owner-approved 2026-10-24): a Microsoft 365 Copilot interaction the CONFIRMED audit log shows hosted in Teams is Teams activity too,
+        # so the gate's last term reads Helpers' Get-AuditLogCopilotHostCount for the exact host label Teams (never the aggregated Chat label, never a substring), which is 0
+        # wherever the log cannot speak (an unconfirmed family, an unloaded collection), so an unread seat keeps today's gate and the term can only withdraw a card.
         if ($ctx.TeamsTotal -gt 0 -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
             ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
-            $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
+            $ctx.TeamsMeetingsOrganized -gt 0 -or
+            ((Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams') -gt 0)) { return $null }
 
         # BF-057 text lockstep (RC2 rule): every branch below asserts "0 Teams activity". That
         # is true across chats, calls, meetings attended, meetings organized AND every Teams

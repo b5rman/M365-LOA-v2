@@ -286,32 +286,46 @@
         # A Power Apps launch or a flow authoring event the Purview audit log CONFIRMS is a person using what the target lacks, so the card stays
         # visible at Tier 2, books nothing and drops to Review, and states its figure in the comparison voice (the zero-fork contract of PR #175:
         # the voice follows the booking, so it is decided here, with the savings, before the text is built). The card stamps nothing -- no
-        # Metadata, no FlaggedSkus -- and a zeroed card must claim nothing (PR #182), so the positive card carries no stamp either. Only a POSITIVE
-        # changes the money: an unread log and an observed or a measured zero keep the booked card of master, and the note below states what the
-        # log showed. The state is asked ONCE (Helpers' Get-PowerPlatformUseClause, the one reader of the audit log's counts) and serves the
-        # savings, the confidence, the note and the closing sentence. The Cloud PC blocker card above is reached before this point and is not
+        # Metadata, no FlaggedSkus -- and a zeroed card must claim nothing (PR #182), so the positive card carries no stamp either. Of the Power Platform
+        # log, only a POSITIVE changes the money: an unread log and an observed or a measured zero keep the booked card of master, and the note below
+        # states what the log showed -- but a confirmed agent AUTHORING event zeroes the card too, whatever the Power Platform log says (PR 3, D1, read
+        # below). The state is asked ONCE (Helpers' Get-PowerPlatformUseClause, the Power Platform state helper) and serves the savings, the confidence,
+        # the note and the closing sentence, which also read the authoring block. The Cloud PC blocker card above is reached before this point and is not
         # touched: it books nothing already and speaks of the Cloud PC, not of the apps.
         $ppUse265 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow')
         $ppPositive265 = ($ppUse265.State -eq 'Positive')
+        # Audit-log PR 3 (plan decision D1, owner-approved 2026-10-24): a CONFIRMED agent AUTHORING event keeps the seat off Microsoft 365 F1 while the source's Copilot Studio for Teams plan
+        # is live. Copilot Studio for Teams is the service plan Power Virtual Agents for Office 365. What Microsoft Learn publishes (read 2026-10-24): the licensing service plan reference lists
+        # POWER_VIRTUAL_AGENTS_O365_F1 on the Office 365 F3, Microsoft 365 F3 and Microsoft 365 F3 EEA (no Teams) rows; the enterprise-to-frontline comparison marks Copilot Studio for Teams Yes on
+        # F3 with Teams, No on F3 (no Teams) -- where the reference row and the comparison differ -- and No on both F1 columns. An authoring record cannot show which licence carried the plan, so the
+        # saving is WITHHELD, never booked on a guess (an unknown never lets a saving through), and on a no-Teams F3 the block stands by the reader's own rule whichever of the two pages is right:
+        # F1 is this scenario's only target, so, as for a confirmed launch above, there is nothing to fall back to and the card books nothing at Review, its figure in the comparison voice
+        # (decided here, before the text is built, like the launch's). Helpers' Test-AuditLogAgentAuthoringBlocksF1 decides it in two steps, each with its own direction of doubt: no
+        # eligible, confirmed authoring positive means no block at all (strict D1), and with one only an EXPLICIT off entry for THIS licence's own Power Virtual Agents plan releases it -- a
+        # statement about today's entitlement, not about the licence a past event used. It is asked ONCE, with the HELD F3 spelling ($userF3). D1b is filed, not decided: whether a co-held
+        # Microsoft 365 Copilot or standalone Copilot Studio licence should release the block. Agent and Copilot CHAT never block (owner decision 2026-10-23). The card stamps nothing here too.
+        $authoringBlocks265 = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -SourceSku $userF3
         $auditHumanUse265 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
         # The fallback "No activity detected across any workload in the report period" (built above) claims there is no activity in ANY workload, and
         # any confirmed audit-log use contradicts it: a Power Apps launch or a flow (the positive's own sentence would stand beside it in the same card)
         # as much as an agent or a Copilot interaction (on the member seats 050 claims master never wrote it, 050's card held them, and 050 releases them
         # on this very evidence; on a guest it could stand). So it is dropped on any confirmed use, read through Test-AuditLogHumanUse, the one decision point. The
         # "Other activity" list stays (every item of it is still true). The reader is false wherever the log cannot speak (an unloaded collection, a
-        # family not confirmed, a count that is not positive: strict D1), so every unread card keeps master's text byte for byte. Money, confidence, the
-        # note and the closing voice stay keyed on $ppPositive265: the F1 rights question is about Power Apps and flows only (whether agent use should
-        # also leave F1 is a filed owner question).
+        # family not confirmed, a count that is not positive: strict D1), so every unread card keeps master's text byte for byte. Only the note stays keyed
+        # on $ppPositive265 (it speaks of Power Apps and flows only); the money, the confidence and the closing voice also read $authoringBlocks265,
+        # because D1 (owner, 2026-10-24) decided the question this comment used to file: a confirmed agent AUTHORING event keeps the seat off F1 while
+        # the source's Copilot Studio for Teams plan is live, and agent or Copilot CHAT never does (owner decision 2026-10-23).
         if ($auditHumanUse265 -and $f3ActivityParts.Count -eq 0) { $f3ActivityNote = '' }
-        # A positive reading demotes to Review whatever the risk legs say: the card books nothing and asks for a decision.
-        $confidence = if ($hasCollabActivity -or $f1RiskDemote -or $ppPositive265) { 'Review' } else { 'Medium' }
+        # A positive reading demotes to Review whatever the risk legs say: the card books nothing and asks for a decision. So does a confirmed agent authoring event that blocks F1 (D1).
+        $confidence = if ($hasCollabActivity -or $f1RiskDemote -or $ppPositive265 -or $authoringBlocks265) { 'Review' } else { 'Medium' }
         # $hasCollabActivity zeroes (RC1 ord 87, contradicting evidence) and so does the
         # confirmed hold (ruling 3); the archive, stored-content and size-unmeasured legs
         # demote and disclose at the SAME booked figure, they never zero. A CONFIRMED Power Apps launch or flow
-        # authoring event zeroes too (audit-log PR 2): the target lacks what that use needs.
-        $bookedSavings = if ($hasCollabActivity -or $holdBlocks265 -or $ppPositive265) { [decimal]0 } else { $annualSave }
+        # authoring event zeroes too (audit-log PR 2): the target lacks what that use needs. So does a confirmed agent authoring event while the source's Copilot Studio for Teams plan is
+        # live (PR 3, D1, above): F1 lacks that plan.
+        $bookedSavings = if ($hasCollabActivity -or $holdBlocks265 -or $ppPositive265 -or $authoringBlocks265) { [decimal]0 } else { $annualSave }
 
-        # The note's Power Platform caution is THREE-state (spec 6.3), read from the clause that decided the savings above ($ppUse265):
+        # The note's Power Platform caution is THREE-state (spec 6.3), read from the Power Platform clause asked above ($ppUse265), which decides the savings together with the authoring block:
         #   Unread        the log cannot speak (no loaded collection, a family not confirmed or never observed, an unreadable count): TODAY'S note,
         #                 byte for byte. The Positive state reads this wording too: its two sentences close the card instead (below).
         #   ObservedZero  the log shows no launch and no flow authoring, but its coverage was not established (no coverage statement, or an
@@ -338,14 +352,30 @@
         # money label the renderers would chip into a euro badge on a EUR-0 card. The
         # SharePoint evidence sentence survives a hold co-fire -- it is the only place
         # SPTotal is named (the RC1 ord-87 framing) and the hold does not un-measure it.
-        # The positive arm (audit-log PR 2) speaks in the same comparison voice. Precedence for the money sentence: hold, then positive, then the
+        # The positive arm (audit-log PR 2) speaks in the same comparison voice. Precedence for the money sentence: hold, then authoring (PR 3), then positive, then the
         # SharePoint contradiction, then the default. A confirmed hold blocks the swap whatever the log shows, so the hold voice stays first (and
         # the audit-log sentence stays out of it); the SharePoint evidence sentence survives wherever $hasCollabActivity is true, and the positive's
-        # two sentences replace only the closing money sentence, exactly as the hold arm's sentence does.
+        # two sentences replace only the closing money sentence, exactly as the hold arm's sentence does. The authoring arm (plan decision D1) takes the place between the hold and the
+        # Power Platform positive, and it is the ONE arm that can meet a launch or a flow as well, so it has two forms, each sentence standing alone (the dashboard's splitter turns every
+        # sentence into a bullet, and the one-sentence form that named the evidence and both missing rights measured 41 words, over the 40-word bar): authoring alone names the
+        # evidence and the one right F1 lacks, then the comparison; a Power Platform positive beside it names the evidence over launches, flows and authoring, then the two rights in a sentence of
+        # their own, then the comparison. THE EVIDENCE IS THE F1 RIGHTS' (Helpers' Get-AuditLogF1RightsItem): exactly the activity that rests on what F1 removes -- Power Apps launches, flow
+        # authoring events and agent AUTHORING events -- and nothing else. Agent and Copilot CHAT counts never block F1 (owner decision 2026-10-23), so a sentence that says why the card books
+        # nothing never names them, whatever else the account has; the metric lists live in that reader because the scenario pin (tests/AuditLogKeepSignals.Tests.ps1) bans a scenario from naming
+        # a metric. Authoring alone asks it with -AuthoringOnly (the one metric the block rests on); beside a Power Platform positive it asks for all three.
         $spEvidence265 = "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate."
         $closingSentence = if ($holdBlocks265) {
             $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."
             if ($hasCollabActivity) { "$spEvidence265 $holdMoney265" } else { $holdMoney265 }
+        } elseif ($authoringBlocks265) {
+            $authoringMoney265 = if ($ppPositive265) {
+                $auditRights265 = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant
+                "The audit log shows $auditRights265. F1 includes no Power Apps or Power Automate for Microsoft 365 and no Copilot Studio for Teams. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here while the account's Power Platform and agent authoring activity stands."
+            } else {
+                $auditAuthoring265 = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly
+                "The audit log shows $auditAuthoring265, and F1 includes no Copilot Studio for Teams. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here while the account's agent authoring stands."
+            }
+            if ($hasCollabActivity) { "$spEvidence265 $authoringMoney265" } else { $authoringMoney265 }
         } elseif ($ppPositive265) {
             $ppMoney265 = "The audit log shows $($ppUse265.Use), and F1 includes no Power Apps or Power Automate for Microsoft 365. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here while the account's Power Platform activity stands."
             if ($hasCollabActivity) { "$spEvidence265 $ppMoney265" } else { $ppMoney265 }

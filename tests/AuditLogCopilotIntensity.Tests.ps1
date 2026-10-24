@@ -2282,3 +2282,944 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
 
 
 # ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) Describes go below this line ----
+
+Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the copilot family beside the launch its Power Platform note names (-Families, each fact once), 095 the whole item as a sentence of its own after its activity note (the real Evaluate, the seat stamped by the real stamper)' {
+    BeforeAll {
+        $script:t4Sku = Initialize-SkuData -ScriptRoot $script:ciRoot -WarningAction SilentlyContinue
+        $script:t4All3 = @('powerapps', 'flow', 'copilot')
+
+        # A licensed, enabled member the way 095 and 125 read one: the licences' catalogue tokens in EffectiveSkuSet, their price in the cost, sign-in data loaded, the report rows 125 and 095 look at.
+        function script:New-T4Seat {
+            param([string[]]$Skus, [hashtable]$Set = @{})
+            $seat = [UserContext]::new()
+            $seat.UPN = $script:ciUpn
+            $seat.IsLicensed = $true
+            $seat.IsAccountEnabled = $true
+            [decimal]$monthly = 0
+            $seat.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($held in $Skus) {
+                foreach ($token in (@($held) + @(@($script:t4Sku.SuiteIncludes[$held]) | Where-Object { $_ }))) { [void]$seat.EffectiveSkuSet.Add($token) }
+                $monthly += [decimal](Get-SkuMonthlyPrice $held)
+            }
+            $seat.SkuList = [string[]]$Skus
+            $seat.MonthlyCost = [math]::Round($monthly, 2)
+            $seat.AnnualCost = [math]::Round($monthly * 12, 2)
+            $seat.LicenseFriendly = ($Skus -join '+')
+            $seat.SignInDataLoaded = $true
+            $seat.LastSignIn = '2025-03-01'
+            $seat.DaysSinceSignIn = 15
+            $seat.CaPolicies = ''
+            $seat.RiskPolicies = ''
+            $seat.MdoPolicyCoverage = ''
+            $seat.ForwardingTarget = ''
+            $seat.MailboxType = 'UserMailbox'
+            $seat.MailboxLocation = 'Cloud'
+            $seat.MailboxSizeMB = 2000
+            $seat.HasExchangeEntitlement = $true
+            $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
+            $seat.MissingDataSources = [string[]]@()
+            foreach ($name in $Set.Keys) { $seat.$name = $Set[$name] }
+            return $seat
+        }
+
+        # 125's seats (the KS harness's two no-dependency arms): a guest holding Power BI Pro alone (nodep: no licence on it grants a mailbox, so the mailbox axis is verified and master's card is High) or
+        # Microsoft 365 E3 (nodepSuite: the suite owes a mailbox that was not found, so the axis is unverified and master's card is already Review), with no mailbox and nothing in scope.
+        function script:New-T4GuestSeat {
+            param([ValidateSet('nodep', 'nodepSuite')] [string]$Arm)
+            $skus = $(if ($Arm -eq 'nodep') { @('POWER_BI_PRO') } else { @('SPE_E3') })
+            $seat = New-T4Seat -Skus $skus -Set @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
+            $seat.IsGuest = $true
+            $seat.UserType = 'Guest'
+            $seat.IsGuestWithLicense = $true
+            $seat.Capabilities = Merge-UserCapabilities -SkuList $seat.SkuList
+            return $seat
+        }
+
+        # The tenant the two scenarios read, with the audit-log keys the way the orchestrator threads them (New-CiTenant) unless -NoAudit (a tenant as it was before the collector): -Entry is the
+        # account's profile entry, -Confirmed the confirmed families (the PR 3 default is the copilot family alone, the one that decides the copilot sentence), -TenantArgs go to New-CiTenant.
+        function script:New-T4Tenant {
+            param([hashtable]$Entry = $null, $Confirmed = @('copilot'), [switch]$NoAudit, [hashtable]$TenantArgs = @{}, [string[]]$Without = @(), [string[]]$With = @(), [hashtable]$Extra = @{})
+            $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData') + @($With)
+            foreach ($token in $Without) { $available = @($available | Where-Object { $_ -ne $token }) }
+            $base = @{
+                SkuData = $script:t4Sku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = $true; ExoDataPopulated = $true
+            }
+            foreach ($key in $Extra.Keys) { $base[$key] = $Extra[$key] }
+            if ($NoAudit) { return $base }
+            return (New-CiTenant -Entry $Entry -Confirmed $Confirmed -Extra $base @TenantArgs)
+        }
+
+        # One real run of ONE scenario file over a seat (stamped by the real stamper first): the cards it writes, nothing but real cards ($null is no card).
+        function script:Get-T4Cards {
+            param([Parameter(Mandatory)] [string]$File, [Parameter(Mandatory)] $Seat, [Parameter(Mandatory)] [hashtable]$Tenant, [hashtable]$PriorResults = @{})
+            Set-AuditLogContextFields -Ctx $Seat -Upn $script:ciUpn -Tenant $Tenant
+            return @(Invoke-CiScenario -ScenarioFile $File -Ctx $Seat -Tenant $Tenant -PriorResults $PriorResults | Where-Object { $null -ne $_ })
+        }
+        function script:Get-T4Stamp {
+            param($Rec)
+            if ($Rec.Metadata.ContainsKey('FlaggedSkus')) { return (@($Rec.Metadata['FlaggedSkus']) -join ',') }
+            return ''
+        }
+        # The figure, tier and stamp of a card are the other card's: the money fields of two cards that differ in words (and, on 125's no-dependency card, in confidence: any confirmed use
+        # takes it from High to Review, which the callers assert on their own); -WithConfidence adds the confidence for the cards that differ in words only (095's).
+        function script:Assert-T4SameMoney {
+            param($Actual, $Expected, [string]$What, [switch]$WithConfidence)
+            $Actual.Savings | Should -BeOfType ([decimal]) -Because $What
+            $Actual.Savings | Should -Be $Expected.Savings -Because "$What : the figure"
+            $Actual.Tier | Should -Be $Expected.Tier -Because "$What : the tier"
+            (Get-T4Stamp $Actual) | Should -BeExactly (Get-T4Stamp $Expected) -Because "$What : the stamp"
+            if ($WithConfidence) { $Actual.Confidence | Should -BeExactly $Expected.Confidence -Because "$What : the confidence" }
+        }
+        # The count of a text inside another (ordinal): "named once" is a count, not a -Match.
+        function script:Get-T4Occurrences {
+            param([string]$Text, [string]$Part)
+            return ([regex]::Matches($Text, [regex]::Escape($Part))).Count
+        }
+    }
+
+    Context '125 -- the guest card names the copilot family''s evidence beside the launch its note names, each fact once (N2: Get-AuditLogUseItem -Families @(''copilot''))' {
+        BeforeAll {
+            $script:t4Anchor = 'The license may be a candidate for removal. '
+            $script:t4Unread = 'Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license.'
+        }
+
+        # The mixed seats PR 2 left half-named: a launch (or a flow event) beside copilot-family counts. Use is what the Power Platform note names; Item is what the new sentence names.
+        It '<Arm>, <Name>: the note names the launch (and the flow event) once, the sentence names the copilot family''s counts once right after the activity sentence, and the figure, tier, stamp and Review are the card''s' -ForEach @(
+            foreach ($armName in @('nodep', 'nodepSuite')) {
+                @{ Arm = $armName; Name = 'a launch and a Copilot interaction'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; CopilotInteractions = 12 }; Use = '3 Power Apps launches observed in the last 90 days'; Item = '12 Copilot interactions observed in the last 90 days' }
+                @{ Arm = $armName; Name = 'a launch and an agent interaction'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; AgentInteractions = 4 }; Use = '3 Power Apps launches observed in the last 90 days'; Item = '4 agent interactions observed in the last 90 days' }
+                @{ Arm = $armName; Name = 'a flow authoring event and an agent authoring event'; Entry = @{ FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Use = '2 flow authoring events observed in the last 90 days'; Item = '1 agent authoring event observed in the last 90 days' }
+                @{ Arm = $armName; Name = 'all five counts'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+            }
+        ) {
+            $master = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat $Arm) -Tenant (New-T4Tenant -NoAudit))
+            $master.Count | Should -Be 1 -Because 'non-vacuity: master writes the one GUEST_REVIEW card'
+            (Get-T4Occurrences $master[0].Text $script:t4Anchor) | Should -Be 1 -Because 'non-vacuity: the anchor the activity sentence follows is in master''s card once'
+            (Get-T4Occurrences $master[0].Text $script:t4Unread) | Should -Be 1 -Because 'non-vacuity: master''s card carries today''s Power Platform note once'
+            $master[0].Text | Should -Not -BeLike '*audit log*' -Because 'non-vacuity: master''s card names no audit log'
+
+            $seat = New-T4GuestSeat $Arm
+            $tenant = New-T4Tenant -Entry $Entry -Confirmed $script:t4All3
+            $cards = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat $seat -Tenant $tenant)
+            $cards.Count | Should -Be 1
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Families @('copilot')) | Should -BeExactly $Item -Because 'non-vacuity: the scoped phrase is the one the card is expected to carry'
+            (Get-PowerPlatformUseClause -Ctx $seat -Tenant $tenant -Families @('powerapps', 'flow') -Subject guest).Use | Should -BeExactly $Use -Because 'non-vacuity: the note names exactly this use'
+            $activity = "This guest holds $($seat.LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
+            $sentence = "The audit log shows $Item by this guest. "
+            $note = "Note: the audit log shows $Use by this guest -- verify which license supports that use before changing the guest's assigned licenses."
+            $expected = $master[0].Text.Replace($script:t4Unread, $note).Replace($script:t4Anchor, $script:t4Anchor + $activity + $sentence)
+            $cards[0].Text | Should -BeExactly $expected -Because "$Arm card: master's card with the Positive note, the activity sentence and the copilot-family sentence right after it"
+            (Get-T4Occurrences $cards[0].Text $Use) | Should -Be 1 -Because 'the launch (and the flow event) is named once, by the note'
+            (Get-T4Occurrences $cards[0].Text $Item) | Should -Be 1 -Because 'the copilot family''s counts are named once, by the sentence'
+            (Get-T4Occurrences $cards[0].Text 'Power Apps launch') | Should -Be $(if ($Use -like '*Power Apps launch*') { 1 } else { 0 }) -Because 'a launch is never named twice: -Families @(''copilot'') leaves it out of the sentence'
+            $cards[0].Confidence | Should -BeExactly 'Review'
+            Assert-T4SameMoney $cards[0] $master[0] "$Arm card, $Name"
+            $cards[0].Tier | Should -Be 1 -Because 'a Tier-1 card is never zeroed in place'
+        }
+
+        It '<Arm>: the unconfirmed twin (every count stamped, nothing confirmed) is master''s card byte for byte, and the twin whose copilot family alone is confirmed names the copilot counts and NEVER the stamped launch' -ForEach @(@{ Arm = 'nodep' }, @{ Arm = 'nodepSuite' }) {
+            $entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }
+            $master = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat $Arm) -Tenant (New-T4Tenant -NoAudit))
+            $master.Count | Should -Be 1
+
+            $twinSeat = New-T4GuestSeat $Arm
+            $twinTenant = New-T4Tenant -Entry $entry -Confirmed @()
+            $twin = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat $twinSeat -Tenant $twinTenant)
+            Assert-CiInt $twinSeat.PpAppLaunches 3 'PpAppLaunches (stamped on the unconfirmed twin)'
+            Assert-CiInt $twinSeat.CopilotInteractions 12 'CopilotInteractions (stamped on the unconfirmed twin)'
+            $twin.Count | Should -Be 1
+            $twin[0].Text | Should -BeExactly $master[0].Text -Because 'nothing is confirmed: the card is master''s, with no audit log named'
+            Assert-T4SameMoney $twin[0] $master[0] 'the unconfirmed twin' -WithConfidence
+
+            $alone = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat $Arm) -Tenant (New-T4Tenant -Entry $entry -Confirmed @('copilot')))
+            $alone.Count | Should -Be 1
+            $activity = "This guest holds $((New-T4GuestSeat $Arm).LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
+            $sentence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest. '
+            $alone[0].Text | Should -BeExactly $master[0].Text.Replace($script:t4Anchor, $script:t4Anchor + $activity + $sentence) -Because 'the copilot family alone is confirmed: today''s note, and the copilot counts named once; the stamped launch and flow event are nobody''s evidence'
+            $alone[0].Text | Should -Not -BeLike '*Power Apps launch*'
+            $alone[0].Text | Should -Not -BeLike '*flow authoring*'
+        }
+
+        It '<Arm>: a launch alone, with no copilot-family count, writes the Positive note and NO audit sentence of its own (the scoped item is empty)' -ForEach @(@{ Arm = 'nodep' }, @{ Arm = 'nodepSuite' }) {
+            $master = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat $Arm) -Tenant (New-T4Tenant -NoAudit))
+            $seat = New-T4GuestSeat $Arm
+            $tenant = New-T4Tenant -Entry @{ AppLaunches = 3; AppsDistinct = 1 } -Confirmed $script:t4All3
+            $cards = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat $seat -Tenant $tenant)
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Families @('copilot')) | Should -BeExactly '' -Because 'non-vacuity: the copilot family has nothing to name'
+            $activity = "This guest holds $($seat.LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
+            $note = "Note: the audit log shows 3 Power Apps launches observed in the last 90 days by this guest -- verify which license supports that use before changing the guest's assigned licenses."
+            $cards.Count | Should -Be 1
+            $cards[0].Text | Should -BeExactly $master[0].Text.Replace($script:t4Unread, $note).Replace($script:t4Anchor, $script:t4Anchor + $activity)
+            (Get-T4Occurrences $cards[0].Text 'The audit log shows') | Should -Be 0 -Because 'only the note says "the audit log shows" (lower case), and no sentence of its own does'
+            Assert-T4SameMoney $cards[0] $master[0] "$Arm card, a launch alone"
+        }
+
+        It 'each phrase is worded over its OWN family''s read: the launch whole, the copilot counts from a partial read (a mixed tenant), and the other way round' {
+            $entry = @{ AppLaunches = 3; AppsDistinct = 1; CopilotInteractions = 12 }
+            $partialCopilot = New-CiMixedTenant -Copilot @{ Complete = $false; DaysRead = 63 } -Others @{} -Entry $entry -TenantArgs @{ Confirmed = $script:t4All3 }
+            $tenantA = New-T4Tenant -NoAudit
+            foreach ($key in $partialCopilot.Keys) { $tenantA[$key] = $partialCopilot[$key] }
+            $seatA = New-T4GuestSeat 'nodep'
+            $cardsA = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat $seatA -Tenant $tenantA)
+            $cardsA.Count | Should -Be 1
+            $cardsA[0].Text | Should -BeLike '*Note: the audit log shows 3 Power Apps launches observed in the last 90 days by this guest -- verify*' -Because 'powerapps was read whole: the note''s window is the plain one'
+            $cardsA[0].Text | Should -BeLike '*The audit log shows 12 Copilot interactions observed in the collected portions of the last 90 days by this guest. *' -Because 'the copilot family was cut short: its sentence says so, whatever the other families read'
+
+            $partialOthers = New-CiMixedTenant -Copilot @{} -Others @{ Complete = $false; DaysRead = 63 } -Entry $entry -TenantArgs @{ Confirmed = $script:t4All3 }
+            $tenantB = New-T4Tenant -NoAudit
+            foreach ($key in $partialOthers.Keys) { $tenantB[$key] = $partialOthers[$key] }
+            $cardsB = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat 'nodep') -Tenant $tenantB)
+            $cardsB.Count | Should -Be 1
+            $cardsB[0].Text | Should -BeLike '*Note: the audit log shows 3 Power Apps launches observed in the collected portions of the last 90 days by this guest -- verify*'
+            $cardsB[0].Text | Should -BeLike '*The audit log shows 12 Copilot interactions observed in the last 90 days by this guest. *' -Because 'the copilot family was read whole: its sentence is the plain one'
+        }
+    }
+
+    Context '095 -- the INACTIVE_ADDON card names what the confirmed log shows as a sentence of its own right after the activity note, at every site that carries it, and moves no figure' {
+        BeforeAll {
+            $script:t4AllFive = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true }
+            $script:t4AllFiveItem = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
+            # The add-on a seat's card is about: the card whose FlaggedSkus names it (095 writes one card per idle add-on).
+            function script:Select-T4AddOnCard {
+                param($Cards, [string]$Sku)
+                $matched = @($Cards | Where-Object { @($_.Metadata['FlaggedSkus']) -contains $Sku })
+                $matched.Count | Should -Be 1 -Because "095 writes exactly one card for $Sku"
+                return $matched[0]
+            }
+        }
+
+        # Eleven sites are reachable with the catalogue's real add-ons; the twelfth (the generic fall-through of the foot of the loop) holds no real SKU today, and the source pin of
+        # tests/AuditLogKeepSignals.Tests.ps1 reads every site, that one included. Each seat is active elsewhere (120 emails, 45 Teams actions) so every card carries the activity note the audit
+        # sentence follows; the Teams Premium seat that must stay organiser-silent has no Teams actions.
+        It '<Arm> (<Marker>): the confirmed log''s item is ONE sentence right after the activity note and nothing else of the card moves; the unconfirmed twin is master''s card byte for byte' -ForEach @(
+            @{ Arm = 'tp-silent'; Sku = 'Microsoft_Teams_Premium'; Skus = @('SPE_E3', 'Microsoft_Teams_Premium'); Set = @{ TeamsMeetingsOrganized = 0; TeamsTotal = 0; EmailTotal = 120 }; With = @(); Without = @(); Extra = @{}; Marker = 'Premium features are organizer-driven.' }
+            @{ Arm = 'tp-attendee'; Sku = 'Microsoft_Teams_Premium'; Skus = @('SPE_E3', 'Microsoft_Teams_Premium'); Set = @{ TeamsMeetingsOrganized = 2; TeamsTotal = 8; EmailTotal = 120 }; With = @(); Without = @(); Extra = @{}; Marker = 'Attendee-level usage cannot be confirmed' }
+            @{ Arm = 'audio-authoritative'; Sku = 'MCOMEETADV'; Skus = @('STANDARDPACK', 'MCOMEETADV'); Set = @{ EmailTotal = 120; TeamsTotal = 45 }; With = @('PstnData'); Without = @()
+               Extra = @{ PstnCallProfile = @{ 'testuser@contoso.com' = @{ Total = 0; Conference = 0 } }; PstnDirectRoutingLoaded = $true }; Marker = 'records no Audio Conferencing dial-in' }
+            @{ Arm = 'audio-unmeasured'; Sku = 'MCOMEETADV'; Skus = @('STANDARDPACK', 'MCOMEETADV'); Set = @{ TeamsCalls = 0; EmailTotal = 120 }; With = @(); Without = @(); Extra = @{}; Marker = 'Authoritative PSTN dial-in data was not available' }
+            @{ Arm = 'visio-downgrade'; Sku = 'VISIOCLIENT'; Skus = @('SPE_E3', 'VISIOCLIENT'); Set = @{ EmailTotal = 120; TeamsTotal = 45 }; With = @(); Without = @(); Extra = @{}; Marker = 'Option 1: downgrade to Visio Plan 1' }
+            @{ Arm = 'project-downgrade'; Sku = 'PROJECTPROFESSIONAL'; Skus = @('SPE_E3', 'PROJECTPROFESSIONAL'); Set = @{ EmailTotal = 120; TeamsTotal = 45 }; With = @(); Without = @(); Extra = @{}; Marker = 'which keeps basic web-based task updates but drops full Project Online access' }
+            @{ Arm = 'visio-holds-its-downgrade'; Sku = 'VISIOCLIENT'; Skus = @('SPE_E3', 'VISIOCLIENT', 'VISIOONLINE_PLAN1'); Set = @{ EmailTotal = 120; TeamsTotal = 45 }; With = @(); Without = @(); Extra = @{}; Marker = 'The user already holds' }
+            @{ Arm = 'visio-activations-unavailable'; Sku = 'VISIOCLIENT'; Skus = @('SPE_E3', 'VISIOCLIENT'); Set = @{ EmailTotal = 120; TeamsTotal = 45 }; With = @(); Without = @('ActivationsData'); Extra = @{}; Marker = 'the activations report was unavailable for this run' }
+            @{ Arm = 'powerbi'; Sku = 'POWER_BI_PRO'; Skus = @('SPE_E3', 'POWER_BI_PRO'); Set = @{ UsesDesktop = $false; UsesWeb = $false; UsesMobile = $false; SPTotal = 0; EmailTotal = 120; TeamsTotal = 45 }; With = @(); Without = @(); Extra = @{}; Marker = 'Power BI Service usage is not captured' }
+            @{ Arm = 'visio-web'; Sku = 'VISIOONLINE_PLAN1'; Skus = @('SPE_E3', 'VISIOONLINE_PLAN1'); Set = @{ UsesDesktop = $false; UsesWeb = $false; UsesMobile = $false; SPTotal = 0; EmailTotal = 120; TeamsTotal = 45 }; With = @(); Without = @(); Extra = @{}; Marker = 'Visio web app usage is not captured' }
+            @{ Arm = 'project-web'; Sku = 'PROJECTESSENTIALS'; Skus = @('SPE_E3', 'PROJECTESSENTIALS'); Set = @{ UsesDesktop = $false; UsesWeb = $false; UsesMobile = $false; SPTotal = 0; EmailTotal = 120; TeamsTotal = 45 }; With = @(); Without = @(); Extra = @{}; Marker = 'Project Online web app usage is not captured' }
+        ) {
+            $masterCards = @(Get-T4Cards -File '095-Shelfware.ps1' -Seat (New-T4Seat -Skus $Skus -Set $Set) -Tenant (New-T4Tenant -NoAudit -With $With -Without $Without -Extra $Extra))
+            $master = Select-T4AddOnCard $masterCards $Sku
+            $master.Text | Should -BeLike "*$Marker*" -Because 'non-vacuity: the seat reached the arm this row names'
+            $activeNote = [regex]::Match($master.Text, ' User is active elsewhere: [^.]*\.')
+            $activeNote.Success | Should -BeTrue -Because 'non-vacuity: master''s card carries the activity note the audit sentence follows'
+            (Get-T4Occurrences $master.Text $activeNote.Value) | Should -Be 1
+            $master.Text | Should -Not -BeLike '*audit log*' -Because 'non-vacuity: master''s card names no audit log'
+
+            $seat = New-T4Seat -Skus $Skus -Set $Set
+            $tenant = New-T4Tenant -Entry $script:t4AllFive -Confirmed $script:t4All3 -With $With -Without $Without -Extra $Extra
+            $cards = @(Get-T4Cards -File '095-Shelfware.ps1' -Seat $seat -Tenant $tenant)
+            $card = Select-T4AddOnCard $cards $Sku
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant) | Should -BeExactly $script:t4AllFiveItem -Because 'non-vacuity: the log shows all five counts, worded once'
+            $sentence = " The audit log shows $($script:t4AllFiveItem)."
+            $card.Text | Should -BeExactly $master.Text.Replace($activeNote.Value, $activeNote.Value + $sentence) -Because "$Arm : master's card with the audit sentence right after the activity note and nowhere else"
+            (Get-T4Occurrences $card.Text $script:t4AllFiveItem) | Should -Be 1
+            Assert-T4SameMoney $card $master "$Arm card" -WithConfidence
+
+            # the unconfirmed twin: the same counts stamped, nothing confirmed
+            $twinSeat = New-T4Seat -Skus $Skus -Set $Set
+            $twinCards = @(Get-T4Cards -File '095-Shelfware.ps1' -Seat $twinSeat -Tenant (New-T4Tenant -Entry $script:t4AllFive -Confirmed @() -With $With -Without $Without -Extra $Extra))
+            Assert-CiInt $twinSeat.PpAppLaunches 3 'PpAppLaunches (stamped on the unconfirmed twin)'
+            $twin = Select-T4AddOnCard $twinCards $Sku
+            $twin.Text | Should -BeExactly $master.Text -Because "$Arm : nothing confirmed, so master's card byte for byte"
+            Assert-T4SameMoney $twin $master "$Arm unconfirmed twin" -WithConfidence
+        }
+
+        It 'the sentence is worded as every card words the item: a launch alone, from a partial read (the partial window), and a log that shows nothing writes no sentence at all' {
+            $master = Select-T4AddOnCard @(Get-T4Cards -File '095-Shelfware.ps1' -Seat (New-T4Seat -Skus @('SPE_E3', 'VISIOCLIENT') -Set @{ EmailTotal = 120 }) -Tenant (New-T4Tenant -NoAudit)) 'VISIOCLIENT'
+            $activeNote = [regex]::Match($master.Text, ' User is active elsewhere: [^.]*\.').Value
+            $activeNote | Should -Be ' User is active elsewhere: 120 emails.'
+
+            $partial = Select-T4AddOnCard @(Get-T4Cards -File '095-Shelfware.ps1' -Seat (New-T4Seat -Skus @('SPE_E3', 'VISIOCLIENT') -Set @{ EmailTotal = 120 }) -Tenant (New-T4Tenant -Entry @{ AppLaunches = 3; AppsDistinct = 1 } -Confirmed $script:t4All3 -TenantArgs @{ Complete = $false; DaysRead = 63 })) 'VISIOCLIENT'
+            $partial.Text | Should -BeExactly $master.Text.Replace($activeNote, "$activeNote The audit log shows 3 Power Apps launches observed in the collected portions of the last 90 days.")
+
+            # confirmed, loaded, but the entry holds no positive count: the item is empty and the card is master's
+            $quiet = Select-T4AddOnCard @(Get-T4Cards -File '095-Shelfware.ps1' -Seat (New-T4Seat -Skus @('SPE_E3', 'VISIOCLIENT') -Set @{ EmailTotal = 120 }) -Tenant (New-T4Tenant -Entry @{} -Confirmed $script:t4All3)) 'VISIOCLIENT'
+            $quiet.Text | Should -BeExactly $master.Text -Because 'a quiet log has nothing to name: no empty sentence'
+            $quiet.Text | Should -Not -BeLike '*The audit log shows*'
+        }
+
+        It 'a seat with NO activity note still gets the sentence (it follows where the note would stand), and the card''s closing money sentence stays last' {
+            $master = Select-T4AddOnCard @(Get-T4Cards -File '095-Shelfware.ps1' -Seat (New-T4Seat -Skus @('SPE_E3', 'POWER_BI_PRO') -Set @{ UsesDesktop = $false; UsesWeb = $false; UsesMobile = $false; SPTotal = 0 }) -Tenant (New-T4Tenant -NoAudit)) 'POWER_BI_PRO'
+            $master.Text | Should -Not -BeLike '*User is active elsewhere*' -Because 'non-vacuity: this seat has no activity to name'
+            $hit = Select-T4AddOnCard @(Get-T4Cards -File '095-Shelfware.ps1' -Seat (New-T4Seat -Skus @('SPE_E3', 'POWER_BI_PRO') -Set @{ UsesDesktop = $false; UsesWeb = $false; UsesMobile = $false; SPTotal = 0 }) -Tenant (New-T4Tenant -Entry @{ AppLaunches = 3; AppsDistinct = 1 } -Confirmed $script:t4All3)) 'POWER_BI_PRO'
+            $money = ([regex]::Match($master.Text, ' Annual cost: [^ ]+\.$')).Value
+            $money | Should -Not -BeNullOrEmpty -Because 'non-vacuity: master''s card ends in its money sentence'
+            $hit.Text | Should -BeExactly $master.Text.Replace($money, " The audit log shows 3 Power Apps launches observed in the last 90 days.$money")
+            $hit.Text.EndsWith($money, [StringComparison]::Ordinal) | Should -BeTrue -Because 'the sentence goes BEFORE the money sentence, which the dashboard lifts into the euro badge only from the end of the body'
+            Assert-T4SameMoney $hit $master 'the Power BI card with no activity note' -WithConfidence
+        }
+    }
+}
+
+Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Microsoft 365 F1 while the source''s Copilot Studio for Teams plan is live -- 080 and 081 fall back to the F3 target as on a launch, 265 books nothing (the real Evaluate on F1-fit seats, the seat stamped by the real stamper)' {
+    BeforeAll {
+        $script:t4fSku = Initialize-SkuData -ScriptRoot $script:ciRoot -WarningAction SilentlyContinue
+        $script:t4fAll3 = @('powerapps', 'flow', 'copilot')
+        $script:t4fAuthoring = @{ AgentAuthoringEvents = 1 }
+        $script:t4fLaunch = @{ AppLaunches = 3; AppsDistinct = 1 }
+        $script:t4fBoth = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }
+        # The same entries with agent and Copilot CHAT counts beside them (fix round, 2026-10-24): chat never blocks F1 (owner 2026-10-23), so no sentence about F1 may name it.
+        $script:t4fAuthoringChat = @{ AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true }
+        $script:t4fBothChat = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true }
+
+        # The seat 080, 081 and 265 offer Microsoft 365 F1 to (the grid's f1Fit shape): the web apps alone, no mail, no OneDrive, no SharePoint, a mailbox under 5 MB, and the Exchange and OneDrive
+        # report rows present (the F1 gate of all three wants all of it).
+        function script:New-T4FSeat {
+            param([string[]]$Skus, [hashtable]$Set = @{})
+            $seat = [UserContext]::new()
+            $seat.UPN = $script:ciUpn
+            $seat.IsLicensed = $true
+            $seat.IsAccountEnabled = $true
+            [decimal]$monthly = 0
+            $seat.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($held in $Skus) {
+                foreach ($token in (@($held) + @(@($script:t4fSku.SuiteIncludes[$held]) | Where-Object { $_ }))) { [void]$seat.EffectiveSkuSet.Add($token) }
+                $monthly += [decimal](Get-SkuMonthlyPrice $held)
+            }
+            $seat.SkuList = [string[]]$Skus
+            $seat.MonthlyCost = [math]::Round($monthly, 2)
+            $seat.AnnualCost = [math]::Round($monthly * 12, 2)
+            $seat.LicenseFriendly = ($Skus -join '+')
+            $seat.SignInDataLoaded = $true
+            $seat.LastSignIn = '2025-03-01'
+            $seat.DaysSinceSignIn = 15
+            $seat.CaPolicies = ''
+            $seat.RiskPolicies = ''
+            $seat.MdoPolicyCoverage = ''
+            $seat.ForwardingTarget = ''
+            $seat.MailboxType = 'UserMailbox'
+            $seat.MailboxLocation = 'Cloud'
+            $seat.MailboxSizeMB = 1
+            $seat.HasExchangeEntitlement = $true
+            $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
+            $seat.MissingDataSources = [string[]]@()
+            $seat.UsesWeb = $true
+            $seat.M365App = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
+            $seat.HasAnyActivity = $true
+            $seat.EmailTotal = 0
+            $seat.EmailRead = 0
+            $seat.ODTotal = 0
+            $seat.SPTotal = 0
+            $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
+            $seat.OneDrive = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
+            foreach ($name in $Set.Keys) { $seat.$name = $Set[$name] }
+            return $seat
+        }
+
+        # The tenant the three scenarios read. -NoAudit: a tenant as it was before the collector (master's seat). -Entry / -Confirmed / -OffMap / -TenantArgs go to New-CiTenant (the default
+        # confirmation is the copilot family alone: the Power Platform clause the F1 cards also read is then Unread and every F1 card is master's card word for word, which is what lets the
+        # controls compare byte for byte); -ExoUnverified is 081's and 080's unverified-hold arm, -AppsUnmeasured 081's hedge arm.
+        function script:New-T4FTenant {
+            param([hashtable]$Entry = $null, $Confirmed = @('copilot'), [hashtable]$OffMap = $null, [switch]$NoAudit, [switch]$ExoUnverified, [switch]$AppsUnmeasured, [hashtable]$TenantArgs = @{})
+            $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            if ($AppsUnmeasured) { $available = @($available | Where-Object { $_ -ne 'M365AppUsageData' }) }
+            $base = @{
+                SkuData = $script:t4fSku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
+            }
+            if (-not $ExoUnverified) { $base['ExoDataPopulated'] = $true }
+            if ($NoAudit) { return $base }
+            return (New-CiTenant -Entry $Entry -Confirmed $Confirmed -OffMap $OffMap -Extra $base @TenantArgs)
+        }
+
+        # One real run of one scenario file on one seat: the seat is stamped by the real stamper, Cards holds the cards the Evaluate wrote ($null is no card), Card the first.
+        function script:Get-T4FRun {
+            param([Parameter(Mandatory)] [string]$File, [Parameter(Mandatory)] [string[]]$Skus, [Parameter(Mandatory)] [hashtable]$Tenant, [hashtable]$Set = @{})
+            $seat = New-T4FSeat -Skus $Skus -Set $Set
+            Set-AuditLogContextFields -Ctx $seat -Upn $script:ciUpn -Tenant $Tenant
+            $cards = @(Invoke-CiScenario -ScenarioFile $File -Ctx $seat -Tenant $Tenant | Where-Object { $null -ne $_ })
+            $first = $null
+            if ($cards.Count -gt 0) { $first = $cards[0] }
+            return [pscustomobject]@{ Seat = $seat; Tenant = $Tenant; Cards = $cards; Card = $first }
+        }
+        function script:Get-T4FStamp {
+            param($Rec)
+            if ($Rec.Metadata.ContainsKey('FlaggedSkus')) { return (@($Rec.Metadata['FlaggedSkus']) -join ',') }
+            return ''
+        }
+        # Two cards are the same card: the text byte for byte, the figure, the tier, the confidence and the stamp.
+        function script:Assert-T4FSame {
+            param($Actual, $Expected, [string]$What)
+            $Actual | Should -Not -BeNullOrEmpty -Because "$What : a card was written"
+            $Actual.Text | Should -BeExactly $Expected.Text -Because "$What : the text, byte for byte"
+            $Actual.Savings | Should -BeOfType ([decimal]) -Because $What
+            $Actual.Savings | Should -Be $Expected.Savings -Because "$What : the figure"
+            $Actual.Tier | Should -Be $Expected.Tier -Because "$What : the tier"
+            $Actual.Confidence | Should -BeExactly $Expected.Confidence -Because "$What : the confidence"
+            (Get-T4FStamp $Actual) | Should -BeExactly (Get-T4FStamp $Expected) -Because "$What : the stamp"
+        }
+        function script:Get-T4FFigure {
+            param([string]$Source, [string]$Target)
+            return [math]::Round(([decimal](Get-SkuMonthlyPrice $Source) - [decimal](Get-SkuMonthlyPrice $Target)) * 12, 2)
+        }
+        function script:Format-T4FMoney {
+            param([decimal]$Figure)
+            return "$([char]0x20AC)$($Figure.ToString('N2'))"
+        }
+        # The row Build-UserRow writes for the cards one scenario file writes on a seat (the downstream surface: the savings column the headline sums).
+        function script:Get-T4FRow {
+            param([Parameter(Mandatory)] [string]$File, [Parameter(Mandatory)] [string[]]$Skus, [Parameter(Mandatory)] [hashtable]$Tenant)
+            $seat = New-T4FSeat -Skus $Skus
+            Set-AuditLogContextFields -Ctx $seat -Upn $script:ciUpn -Tenant $Tenant
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios @(Get-CiScenarioDefinition -ScenarioFile $File) -Context $seat -TenantContext $Tenant)
+            (Get-ScenarioErrorTotal) | Should -Be 0 -Because 'an error inside an Evaluate block is swallowed as a skipped scenario'
+            return (Build-UserRow -Context $seat -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{})
+        }
+    }
+
+    Context '265 -- a confirmed authoring event leaves nothing to fall back to (F1 is the only target): Savings 0 at Review, Tier 2, no stamp, the figure in the comparison voice, in the plan''s two forms' {
+        BeforeAll {
+            $script:t4fBooking = 'Potential annual savings: '
+            # The two closing forms the plan words exactly. Each sentence stands alone (the dashboard turns every sentence into a bullet; the one-sentence form measured 41 words).
+            function script:Get-T4FAuthoringClosing {
+                param([string]$Item, [string]$Money)
+                return "The audit log shows $Item, and F1 includes no Copilot Studio for Teams. The downgrade would otherwise save about $Money/yr -- shown for comparison only and not booked here while the account's agent authoring stands."
+            }
+            function script:Get-T4FBothClosing {
+                param([string]$Item, [string]$Money)
+                return "The audit log shows $Item. F1 includes no Power Apps or Power Automate for Microsoft 365 and no Copilot Studio for Teams. The downgrade would otherwise save about $Money/yr -- shown for comparison only and not booked here while the account's Power Platform and agent authoring activity stands."
+            }
+        }
+
+        It '<Sku>: authoring alone (the copilot family confirmed) books nothing -- Savings 0, Review, Tier 2, no stamp -- and the card is master''s card with its money sentence replaced by the authoring sentence and the comparison sentence' -ForEach @(
+            @{ Sku = 'SPE_F1'; Name = 'Microsoft 365 F3' }
+            @{ Sku = 'DESKLESSPACK'; Name = 'Office 365 F3' }
+        ) {
+            $figure = Get-T4FFigure $Sku 'M365_F1'
+            $money = Format-T4FMoney $figure
+            $master = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -Be $figure -Because 'non-vacuity: master books the F3 to F1 delta for this seat'
+            $master.Card.Confidence | Should -BeExactly 'Medium'
+            $master.Card.Text.EndsWith("$($script:t4fBooking)$money", [StringComparison]::Ordinal) | Should -BeTrue -Because 'non-vacuity: master''s card ends in the booking voice'
+            $master.Card.Metadata.Count | Should -Be 0 -Because 'non-vacuity: 265 stamps nothing'
+
+            $hit = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)
+            Assert-CiInt $hit.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $hit.Seat -Tenant $hit.Tenant -SourceSku $Sku) | Should -BeTrue -Because 'non-vacuity: the reader blocks this seat'
+            (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow')).State | Should -BeExactly 'Unread' -Because 'non-vacuity: only the copilot family is confirmed, so the note keeps today''s wording'
+            $hit.Cards.Count | Should -Be 1
+            $card = $hit.Card
+            $card.Savings | Should -BeOfType ([decimal])
+            $card.Savings | Should -Be 0
+            $card.Confidence | Should -BeExactly 'Review'
+            $card.Tier | Should -Be 2
+            $closing = Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $money
+            $card.Text | Should -BeExactly $master.Card.Text.Replace("$($script:t4fBooking)$money", $closing) -Because 'the card is master''s card except for its closing money sentence'
+            $card.Text.EndsWith($closing, [StringComparison]::Ordinal) | Should -BeTrue
+            $card.Text | Should -Not -BeLike '*Potential annual savings:*' -Because 'the booking voice at Savings 0 would be chipped into a euro badge on a EUR-0 card'
+            $card.Text | Should -Not -BeLike '*No activity detected*'
+            $card.Metadata.Count | Should -Be 0 -Because 'a zeroed card claims nothing (PR #182): the blocked card carries no stamp either'
+        }
+
+        It '<Sku>: a seat that also holds agent and Copilot CHAT counts -- chat never blocks F1 (owner 2026-10-23), so the closing names the authoring event ONLY, alone and beside a launch and a flow event (fix round)' -ForEach @(
+            @{ Sku = 'SPE_F1' }
+            @{ Sku = 'DESKLESSPACK' }
+        ) {
+            $figure = Get-T4FFigure $Sku 'M365_F1'
+            $money = Format-T4FMoney $figure
+            $master = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit)
+            $booking = "$($script:t4fBooking)$money"
+
+            # authoring alone, the copilot family confirmed alone (the Power Platform note keeps today's wording, so master's card is the oracle of everything but the closing sentence)
+            $alone = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoringChat)
+            Assert-CiInt $alone.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
+            Assert-CiInt $alone.Seat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the chat counts are on the seat)'
+            Assert-CiInt $alone.Seat.CopilotInteractions 12 'CopilotInteractions (non-vacuity: the chat counts are on the seat)'
+            (Get-AuditLogUseItem -Ctx $alone.Seat -Tenant $alone.Tenant -Families @('copilot')) | Should -BeExactly '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'non-vacuity: the copilot family WOULD name the chat counts, which is the sentence this card must not write'
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $alone.Seat -Tenant $alone.Tenant -SourceSku $Sku) | Should -BeTrue -Because 'non-vacuity: the authoring event blocks F1 on this seat'
+            $alone.Cards.Count | Should -Be 1
+            $alone.Card.Text | Should -BeExactly $master.Card.Text.Replace($booking, (Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $money)) -Because 'the authoring-alone sentence names the authoring event and nothing else'
+            $alone.Card.Text | Should -Not -BeLike '*agent interaction*'
+            $alone.Card.Text | Should -Not -BeLike '*Copilot interaction*'
+            $alone.Card.Savings | Should -Be 0
+            $alone.Card.Confidence | Should -BeExactly 'Review'
+            $alone.Card.Tier | Should -Be 2
+            $alone.Card.Metadata.Count | Should -Be 0
+
+            # beside a launch and a flow event (every family confirmed): the launches, the flow events and the authoring event, never the chat counts
+            $both = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fBothChat -Confirmed $script:t4fAll3)
+            Assert-CiInt $both.Seat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the chat counts are on the seat)'
+            Assert-CiInt $both.Seat.CopilotInteractions 12 'CopilotInteractions (non-vacuity: the chat counts are on the seat)'
+            (Get-AuditLogUseItem -Ctx $both.Seat -Tenant $both.Tenant) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'non-vacuity: the unscoped item WOULD name the chat counts'
+            (Get-PowerPlatformUseClause -Ctx $both.Seat -Tenant $both.Tenant -Families @('powerapps', 'flow')).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the launch is a Power Platform positive, so the both-form is the one written'
+            $both.Cards.Count | Should -Be 1
+            $both.Card.Text | Should -BeExactly $master.Card.Text.Replace($booking, (Get-T4FBothClosing '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the last 90 days' $money)) -Because 'the both-form names the launches, the flow events and the authoring event, and nothing else'
+            $both.Card.Text | Should -Not -BeLike '*agent interaction*'
+            $both.Card.Text | Should -Not -BeLike '*Copilot interaction*'
+            $both.Card.Savings | Should -Be 0
+            $both.Card.Confidence | Should -BeExactly 'Review'
+            $both.Card.Tier | Should -Be 2
+            $both.Card.Metadata.Count | Should -Be 0
+        }
+
+        It '<Sku>: with every family confirmed and no coverage statement the Power Platform note is the OBSERVED one and the authoring closing follows it; with a launch and a flow event as well the closing is the three-sentence form' -ForEach @(
+            @{ Sku = 'SPE_F1' }
+            @{ Sku = 'DESKLESSPACK' }
+        ) {
+            $figure = Get-T4FFigure $Sku 'M365_F1'
+            $money = Format-T4FMoney $figure
+            $master = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit)
+            $booking = "$($script:t4fBooking)$money"
+
+            # an observed zero for the two Power Platform families: the quiet twin's card is the oracle of everything but the closing sentence
+            $quiet = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry @{} -Confirmed $script:t4fAll3)
+            $quiet.Card.Text | Should -BeLike '*The audit log shows no Power Apps launch or flow authoring by this account in the last 90 days, but it may not cover every environment.*' -Because 'non-vacuity: the quiet twin is the observed card'
+            $quiet.Card.Text.EndsWith($booking, [StringComparison]::Ordinal) | Should -BeTrue
+            $observed = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed $script:t4fAll3)
+            $observed.Card.Text | Should -BeExactly $quiet.Card.Text.Replace($booking, (Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $money))
+            $observed.Card.Savings | Should -Be 0
+            $observed.Card.Confidence | Should -BeExactly 'Review'
+            $observed.Card.Metadata.Count | Should -Be 0
+
+            # a launch, a flow event and an authoring event: the PR 2 positive note (today's wording), then the evidence, the two missing rights and the comparison, each sentence alone
+            $both = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fBoth -Confirmed $script:t4fAll3)
+            (Get-PowerPlatformUseClause -Ctx $both.Seat -Tenant $both.Tenant -Families @('powerapps', 'flow')).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the launch is a Power Platform positive'
+            $bothClosing = Get-T4FBothClosing '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the last 90 days' $money
+            $both.Card.Text | Should -BeExactly $master.Card.Text.Replace($booking, $bothClosing)
+            $both.Card.Savings | Should -Be 0
+            $both.Card.Confidence | Should -BeExactly 'Review'
+            $both.Card.Tier | Should -Be 2
+            $both.Card.Metadata.Count | Should -Be 0
+            @($bothClosing -split '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 3 -Because 'the evidence, the rights and the comparison are three sentences, never one'
+
+            # a launch alone is still PR 2's card (the authoring term adds nothing without an authoring event)
+            $launchOnly = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed $script:t4fAll3)
+            $launchOnly.Card.Text | Should -BeExactly $master.Card.Text.Replace($booking, "The audit log shows 3 Power Apps launches observed in the last 90 days, and F1 includes no Power Apps or Power Automate for Microsoft 365. The downgrade would otherwise save about $money/yr -- shown for comparison only and not booked here while the account's Power Platform activity stands.")
+        }
+
+        It 'a read cut short words the evidence with the partial window; the no-Teams F3 spelling quotes the delta against the no-Teams F1; a seat with no activity at all loses master''s "No activity detected" sentence (the log shows it at work)' {
+            $money = Format-T4FMoney (Get-T4FFigure 'SPE_F1' 'M365_F1')
+            $master = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -NoAudit)
+            $partial = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -TenantArgs @{ Complete = $false; DaysRead = 63 })
+            $partial.Card.Text | Should -BeExactly $master.Card.Text.Replace("$($script:t4fBooking)$money", (Get-T4FAuthoringClosing '1 agent authoring event observed in the collected portions of the last 90 days' $money))
+
+            $noTeams = 'Microsoft_365_F3_EEA_(no_Teams)'
+            $noTeamsF1 = 'Microsoft_365_F1_EEA_(no_Teams)'
+            $noTeamsMoney = Format-T4FMoney (Get-T4FFigure $noTeams $noTeamsF1)
+            $noTeamsMaster = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($noTeams) -Tenant (New-T4FTenant -NoAudit)
+            $noTeamsMaster.Card.Text | Should -BeLike "*$(Resolve-SkuFriendlyName $noTeamsF1) provides calendar-only Exchange access*" -Because 'non-vacuity: the no-Teams F3 has its own F1 target'
+            $noTeamsHit = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($noTeams) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)
+            $noTeamsHit.Card.Savings | Should -Be 0
+            $noTeamsHit.Card.Text | Should -BeExactly $noTeamsMaster.Card.Text.Replace("$($script:t4fBooking)$noTeamsMoney", (Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $noTeamsMoney))
+
+            $fallback = ' No activity detected across any workload in the report period.'
+            $quietMaster = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -NoAudit) -Set @{ HasAnyActivity = $false }
+            $quietMaster.Card.Text.Contains($fallback) | Should -BeTrue -Because 'non-vacuity: master claims no activity at all for this seat'
+            $quietHit = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -Entry $script:t4fAuthoring) -Set @{ HasAnyActivity = $false }
+            $quietHit.Card.Text | Should -Not -BeLike '*No activity detected*' -Because 'the log shows an authoring event: the card cannot claim there is no activity'
+            $quietHit.Card.Text | Should -BeExactly $quietMaster.Card.Text.Replace($fallback, '').Replace("$($script:t4fBooking)$money", (Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $money))
+            $quietHit.Card.Savings | Should -Be 0
+        }
+
+        It 'a confirmed litigation hold keeps the hold voice (the authoring sentence stays out of it), SharePoint activity keeps its evidence sentence beside the authoring closing, and the Cloud PC blocker card is reached first and does not change' {
+            $money = Format-T4FMoney (Get-T4FFigure 'SPE_F1' 'M365_F1')
+            $holdMaster = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -NoAudit) -Set @{ IsLitigationHold = $true }
+            $holdMaster.Card.Savings | Should -Be 0 -Because 'non-vacuity: the hold already zeroes master''s card'
+            $holdMaster.Card.Text.EndsWith('the litigation hold blocks the swap until it is released.', [StringComparison]::Ordinal) | Should -BeTrue
+            $holdHit = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -Entry $script:t4fAuthoring) -Set @{ IsLitigationHold = $true }
+            Assert-T4FSame $holdHit.Card $holdMaster.Card 'a confirmed authoring event beside a confirmed hold'
+            $holdHit.Card.Text | Should -Not -BeLike '*audit log*'
+
+            $spMaster = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -NoAudit) -Set @{ SPTotal = 7 }
+            $reduce = "A confirmed downgrade would reduce spend by $money/yr."
+            $spMaster.Card.Text.EndsWith($reduce, [StringComparison]::Ordinal) | Should -BeTrue -Because 'non-vacuity: master''s card closes in the SharePoint voice'
+            $spHit = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -Entry $script:t4fAuthoring) -Set @{ SPTotal = 7 }
+            $spHit.Card.Text | Should -BeExactly $spMaster.Card.Text.Replace($reduce, (Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $money))
+            $spHit.Card.Text | Should -BeLike '*SharePoint activity in the period (7 actions) suggests the user is working with content*'
+            $spHit.Card.Savings | Should -Be 0
+
+            $cpcMaster = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -NoAudit) -Set @{ HasCpcEnterprise = $true }
+            $cpcMaster.Card.Text | Should -BeLike '*acting on this downgrade would break the Cloud PC assignment*' -Because 'non-vacuity: the blocker card'
+            $cpcHit = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @('SPE_F1') -Tenant (New-T4FTenant -Entry $script:t4fAuthoring) -Set @{ HasCpcEnterprise = $true }
+            Assert-T4FSame $cpcHit.Card $cpcMaster.Card 'the Cloud PC blocker card beside a confirmed authoring event'
+        }
+
+        It '<Sku>: the controls keep master''s F1 card byte for byte -- the unconfirmed twin, agent and Copilot CHAT alone, the source''s own Power Virtual Agents plan switched off -- and a plan off on ANOTHER licence, or another plan off on the source, keeps the block' -ForEach @(
+            @{ Sku = 'SPE_F1'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
+            @{ Sku = 'DESKLESSPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
+        ) {
+            $master = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: master books'
+
+            $twin = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed @())
+            Assert-CiInt $twin.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents (stamped on the unconfirmed twin)'
+            Assert-T4FSame $twin.Card $master.Card 'the unconfirmed twin'
+
+            $chat = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry @{ AgentInteractions = 4; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true })
+            Assert-CiInt $chat.Seat.PpAgentInteractions 4 'PpAgentInteractions'
+            (Test-AuditLogHumanUse -Ctx $chat.Seat -Tenant $chat.Tenant) | Should -BeTrue -Because 'non-vacuity: the log shows use'
+            Assert-T4FSame $chat.Card $master.Card 'agent and Copilot chat alone'
+
+            $off = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $Sku = @('EXCHANGE_S_DESKLESS', $Plan) })
+            (Get-LoaUserLicenseOffEntry -Ctx $off.Seat -Tenant $off.Tenant).ContainsKey($Sku) | Should -BeTrue -Because 'non-vacuity: the off map names the source'
+            Assert-T4FSame $off.Card $master.Card "the plan $Plan switched off on $Sku"
+
+            foreach ($stands in @(
+                    @{ Name = 'the plan off on another licence only'; OffMap = @{ SPE_E3 = @('POWER_VIRTUAL_AGENTS_O365_P2') } }
+                    @{ Name = 'another plan off on the source'; OffMap = @{ $Sku = @('EXCHANGE_S_DESKLESS') } }
+                    @{ Name = 'nothing off on the source, the plan off elsewhere'; OffMap = @{ $Sku = @(); SPE_E3 = @('POWER_VIRTUAL_AGENTS_O365_P2') } })) {
+                $kept = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap $stands.OffMap)
+                $kept.Card.Savings | Should -Be 0 -Because "$($stands.Name): an unknown never lets the saving through"
+                $kept.Card.Confidence | Should -BeExactly 'Review'
+            }
+        }
+
+        It '<Sku>: the downstream row books nothing for a confirmed authoring event (Tier 2, so the full-cost fallback of Tier 1 never applies), master''s row books the F1 delta, and the released controls book it again' -ForEach @(
+            @{ Sku = 'SPE_F1'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
+            @{ Sku = 'DESKLESSPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
+        ) {
+            $figure = Get-T4FFigure $Sku 'M365_F1'
+            [decimal](Get-T4FRow -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit)).'Estimated Annual Savings (EUR)' | Should -Be $figure -Because 'non-vacuity: master''s row'
+            [decimal](Get-T4FRow -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)).'Estimated Annual Savings (EUR)' | Should -Be 0
+            [decimal](Get-T4FRow -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $Sku = @($Plan) })).'Estimated Annual Savings (EUR)' | Should -Be $figure
+            [decimal](Get-T4FRow -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed @())).'Estimated Annual Savings (EUR)' | Should -Be $figure
+        }
+
+        It 'a held VARIANT spelling is read with its OWN off entry, never with the canonical one (RV-1 twin): Microsoft_365_F3_EEA_(no_Teams) with POWER_VIRTUAL_AGENTS_O365_F1 (the plan Learn lists on its row) switched off on that spelling releases the block (master''s card); the same plan off on the canonical SPE_F1 only keeps it' {
+            $held = 'Microsoft_365_F3_EEA_(no_Teams)'
+            $plan = 'POWER_VIRTUAL_AGENTS_O365_F1'
+            $figure = Get-T4FFigure $held 'Microsoft_365_F1_EEA_(no_Teams)'
+            $money = Format-T4FMoney $figure
+            $booking = "$($script:t4fBooking)$money"
+            (Resolve-SkuCanonicalBase -Sku $held -SkuData $script:t4fSku) | Should -BeExactly 'SPE_F1' -Because 'non-vacuity: the canonical spelling of the held variant is another licence, and an off entry is kept per licence'
+            $master = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($held) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -Be $figure -Because 'non-vacuity: master books the no-Teams F3 to F1 delta for this seat'
+            $master.Card.Confidence | Should -BeExactly 'Medium'
+            $master.Card.Text.EndsWith($booking, [StringComparison]::Ordinal) | Should -BeTrue -Because 'non-vacuity: master''s card ends in the booking voice'
+
+            # the block: authoring confirmed, no off map
+            $blocked = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $blocked.Seat -Tenant $blocked.Tenant -SourceSku $held) | Should -BeTrue -Because 'non-vacuity: the authoring event blocks F1 on this seat'
+            $blocked.Card.Savings | Should -Be 0
+            $blocked.Card.Confidence | Should -BeExactly 'Review'
+            $blocked.Card.Text | Should -BeExactly $master.Card.Text.Replace($booking, (Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $money))
+
+            # the plan off on the HELD spelling: the entry is the held licence's own, the block is released, and the card is master's byte for byte
+            $released = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $held = @($plan) })
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $released.Seat -Tenant $released.Tenant -SourceSku $held) | Should -BeFalse
+            Assert-T4FSame $released.Card $master.Card 'the plan off on the held variant releases the block'
+
+            # the same plan off on the CANONICAL spelling only: this seat holds the variant, so the entry is another licence's and the block stands
+            $other = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ 'SPE_F1' = @($plan) })
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $other.Seat -Tenant $other.Tenant -SourceSku $held) | Should -BeTrue
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $other.Seat -Tenant $other.Tenant -SourceSku 'SPE_F1') | Should -BeFalse -Because 'non-vacuity: the entry is the canonical licence''s own, so a reader asked with the canonical spelling WOULD release'
+            Assert-T4FSame $other.Card $blocked.Card 'the plan off on the canonical SPE_F1 only keeps the block'
+        }
+    }
+
+    Context '081 -- a confirmed authoring event sends the seat to the F3 target the file already resolves for a launch or a mail read, in all three F1 arms' {
+        It '<Arm> arm, <Sku>: authoring (the copilot family alone, then every family) is, text and figure, the card a confirmed launch writes and master writes for a mail read; the F1 card is master''s for the seat with no audit data' -ForEach @(
+            foreach ($armName in @('booked', 'hold', 'hedge')) {
+                @{ Arm = $armName; Sku = 'O365_BUSINESS_ESSENTIALS' }
+                @{ Arm = $armName; Sku = 'STANDARDPACK' }
+            }
+        ) {
+            $switches = @{ ExoUnverified = ($Arm -eq 'hold'); AppsUnmeasured = ($Arm -eq 'hedge') }
+            $master = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit @switches)
+            $master.Card.Text | Should -BeLike '*Microsoft 365 F1 (*' -Because 'non-vacuity: master offers F1 to this seat'
+            $reads = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit @switches) -Set @{ EmailRead = 25 }
+            $reads.Card.Text | Should -BeLike '*Office 365 F3 (*' -Because 'non-vacuity: a mail read is what sends master''s seat to F3'
+            $launch = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps') @switches)
+            Assert-T4FSame $launch.Card $reads.Card 'a confirmed launch against a mail read'
+
+            $f1Figure = Get-T4FFigure $Sku 'M365_F1'
+            $f3Figure = Get-T4FFigure $Sku 'DESKLESSPACK'
+            $f3Figure | Should -BeLessThan $f1Figure -Because 'non-vacuity: the fall-back moves the row down'
+            foreach ($confirmed in @(@('copilot'), $script:t4fAll3)) {
+                $hit = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed $confirmed @switches)
+                Assert-CiInt $hit.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
+                (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $hit.Seat -Tenant $hit.Tenant -SourceSku $Sku) | Should -BeTrue -Because 'non-vacuity: the reader blocks this seat'
+                $hit.Cards.Count | Should -Be 1
+                Assert-T4FSame $hit.Card $launch.Card "authoring against a launch, $($confirmed -join '+') confirmed"
+                $hit.Card.Tier | Should -Be 2
+                $hit.Card.Text | Should -Not -BeLike '*Microsoft 365 F1*'
+                $hit.Card.Text | Should -Not -BeLike '*Power Apps*' -Because 'the F3 arms carry no Power Platform sentence'
+                $hit.Card.Text | Should -Not -BeLike '*audit log*' -Because 'the F3 arms carry no audit sentence either: the authoring is no premise of this card'
+                if ($Arm -eq 'booked') {
+                    $hit.Card.Savings | Should -Be $f3Figure -Because 'the F3 saving is booked, never zeroed'
+                    $hit.Card.Confidence | Should -BeExactly 'Medium'
+                }
+                else {
+                    $hit.Card.Savings | Should -Be 0
+                    $hit.Card.Confidence | Should -BeExactly 'Review'
+                }
+            }
+        }
+
+        It '<Sku>: the controls keep master''s F1 card byte for byte (the unconfirmed twin, agent and Copilot chat alone, the source''s own plan switched off); a plan off elsewhere or another plan off on the source keeps the F3 fall-back' -ForEach @(
+            @{ Sku = 'O365_BUSINESS_ESSENTIALS'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
+            @{ Sku = 'STANDARDPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
+        ) {
+            $master = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -Be (Get-T4FFigure $Sku 'M365_F1') -Because 'non-vacuity: master books the F1 delta'
+            $f3Card = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps'))
+
+            $twin = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed @())
+            Assert-CiInt $twin.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents (stamped on the unconfirmed twin)'
+            Assert-T4FSame $twin.Card $master.Card 'the unconfirmed twin'
+            $chat = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry @{ AgentInteractions = 4; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true })
+            (Test-AuditLogHumanUse -Ctx $chat.Seat -Tenant $chat.Tenant) | Should -BeTrue -Because 'non-vacuity: the log shows use'
+            Assert-T4FSame $chat.Card $master.Card 'agent and Copilot chat alone'
+            $off = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $Sku = @($Plan) })
+            Assert-T4FSame $off.Card $master.Card "the plan $Plan switched off on $Sku"
+            foreach ($stands in @(
+                    @{ Name = 'the plan off on another licence only'; OffMap = @{ SPE_E3 = @('POWER_VIRTUAL_AGENTS_O365_P2') } }
+                    @{ Name = 'another plan off on the source'; OffMap = @{ $Sku = @('EXCHANGE_S_ENTERPRISE') } })) {
+                $kept = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap $stands.OffMap)
+                Assert-T4FSame $kept.Card $f3Card.Card "$($stands.Name): the block stands, the F3 card is written"
+            }
+        }
+
+        It 'the fall-back goes through the file''s own F3 resolution: a Business Basic (no Teams) seat, whose no-Teams F3 costs MORE than the source, gets NO card on a confirmed authoring event -- exactly as for a launch and a mail read -- where its F1 card books on master; the downstream rows follow' {
+            $source = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
+            [decimal](Get-SkuMonthlyPrice 'Microsoft_365_F3_EEA_(no_Teams)') | Should -BeGreaterThan ([decimal](Get-SkuMonthlyPrice $source)) -Because 'non-vacuity: this F3 price inverts against its source'
+            $master = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($source) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -Be (Get-T4FFigure $source 'Microsoft_365_F1_EEA_(no_Teams)') -Because 'non-vacuity: master books the no-Teams F1 delta'
+            (Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($source) -Tenant (New-T4FTenant -NoAudit) -Set @{ EmailRead = 25 }).Cards.Count | Should -Be 0 -Because 'a mail read already ends in the silent price guard'
+            (Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps'))).Cards.Count | Should -Be 0
+            (Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)).Cards.Count | Should -Be 0 -Because 'the F3 target is resolved as it is for a mail read, and this price guard is silent'
+            (Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed @())).Cards.Count | Should -Be 1 -Because 'the unconfirmed twin is master''s F1 card'
+        }
+
+        It '<Sku>: the downstream row books the F3 saving for a confirmed authoring event -- the launch case''s row -- below master''s F1 row, and the released controls book the F1 delta again' -ForEach @(
+            @{ Sku = 'O365_BUSINESS_ESSENTIALS'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
+            @{ Sku = 'STANDARDPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
+        ) {
+            $f1Row = [decimal](Get-T4FRow -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit)).'Estimated Annual Savings (EUR)'
+            $launchRow = [decimal](Get-T4FRow -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps'))).'Estimated Annual Savings (EUR)'
+            $f1Row | Should -Be (Get-T4FFigure $Sku 'M365_F1') -Because 'non-vacuity: master''s row is the F1 delta'
+            $launchRow | Should -Be (Get-T4FFigure $Sku 'DESKLESSPACK')
+            [decimal](Get-T4FRow -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)).'Estimated Annual Savings (EUR)' | Should -Be $launchRow
+            [decimal](Get-T4FRow -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $Sku = @($Plan) })).'Estimated Annual Savings (EUR)' | Should -Be $f1Row
+            [decimal](Get-T4FRow -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed @())).'Estimated Annual Savings (EUR)' | Should -Be $f1Row
+        }
+
+        It 'a held VARIANT spelling is read with its OWN off entry, never with the canonical one (RV-1, third consumer): Office_365_E1_(no_Teams) with POWER_VIRTUAL_AGENTS_O365_P1 (the plan Learn lists on its row) switched off on that spelling releases the block (master''s F1 card); the same plan off on the canonical STANDARDPACK only keeps it (no card: the no-Teams F3 price-inverts)' {
+            $held = 'Office_365_E1_(no_Teams)'
+            $plan = 'POWER_VIRTUAL_AGENTS_O365_P1'
+            (Resolve-SkuCanonicalBase -Sku $held -SkuData $script:t4fSku) | Should -BeExactly 'STANDARDPACK' -Because 'non-vacuity: the canonical spelling of the held variant is another licence, and an off entry is kept per licence'
+            [decimal](Get-SkuMonthlyPrice 'Office_365_F3_EEA_(no_Teams)') | Should -BeGreaterThan ([decimal](Get-SkuMonthlyPrice $held)) -Because 'non-vacuity: the no-Teams F3 price-inverts against this source, so the fall-back card is silent (the file''s own price guard)'
+            $master = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($held) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -Be (Get-T4FFigure $held 'Microsoft_365_F1_EEA_(no_Teams)') -Because 'non-vacuity: master books the no-Teams F1 delta for this seat'
+            (Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps'))).Cards.Count | Should -Be 0 -Because 'non-vacuity: a launch already ends in the silent price guard on this seat'
+
+            # the block: authoring confirmed, no off map -- no card
+            $blocked = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $blocked.Seat -Tenant $blocked.Tenant -SourceSku $held) | Should -BeTrue -Because 'non-vacuity: the authoring event blocks F1 on this seat'
+            $blocked.Cards.Count | Should -Be 0
+
+            # the plan off on the HELD spelling releases the block: master's F1 card byte for byte
+            $released = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $held = @($plan) })
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $released.Seat -Tenant $released.Tenant -SourceSku $held) | Should -BeFalse
+            Assert-T4FSame $released.Card $master.Card 'the plan off on the held variant releases the block'
+
+            # the same plan off on the CANONICAL spelling only: the entry is another licence's, the block stands, no card
+            $other = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ 'STANDARDPACK' = @($plan) })
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $other.Seat -Tenant $other.Tenant -SourceSku $held) | Should -BeTrue
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $other.Seat -Tenant $other.Tenant -SourceSku 'STANDARDPACK') | Should -BeFalse -Because 'non-vacuity: the entry is the canonical licence''s own, so a reader asked with the canonical spelling WOULD release'
+            $other.Cards.Count | Should -Be 0
+        }
+    }
+
+    Context '080 -- a confirmed authoring event sends the Microsoft 365 E3 seat to the F3 target the file already resolves for a launch or a mail read' {
+        It '<Source>, <Arm> arm: authoring (the copilot family alone, then every family) is, text and figure, the card a confirmed launch writes and master writes for a mail read; the F1 card is master''s for the seat with no audit data' -ForEach @(
+            @{ Source = 'SPE_E3'; Arm = 'booked'; F3 = 'SPE_F1'; F1 = 'M365_F1' }
+            @{ Source = 'SPE_E3'; Arm = 'hold'; F3 = 'SPE_F1'; F1 = 'M365_F1' }
+            @{ Source = 'Microsoft_365_E3_(no_Teams)'; Arm = 'booked'; F3 = 'Microsoft_365_F3_EEA_(no_Teams)'; F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
+        ) {
+            $switches = @{ ExoUnverified = ($Arm -eq 'hold') }
+            $master = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -NoAudit @switches)
+            $master.Card.Text | Should -BeLike "*A downgrade to $(Resolve-SkuFriendlyName $F1) (*" -Because 'non-vacuity: master offers F1 to this seat'
+            $reads = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -NoAudit @switches) -Set @{ EmailRead = 25 }
+            $reads.Card.Text | Should -BeLike "*A downgrade to $(Resolve-SkuFriendlyName $F3) (*" -Because 'non-vacuity: a mail read is what sends master''s seat to F3'
+            $launch = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps') @switches)
+            Assert-T4FSame $launch.Card $reads.Card 'a confirmed launch against a mail read'
+
+            $f1Figure = Get-T4FFigure $Source $F1
+            $f3Figure = Get-T4FFigure $Source $F3
+            $f3Figure | Should -BeLessThan $f1Figure -Because 'non-vacuity: the fall-back moves the row down'
+            foreach ($confirmed in @(@('copilot'), $script:t4fAll3)) {
+                $hit = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed $confirmed @switches)
+                Assert-CiInt $hit.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
+                (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $hit.Seat -Tenant $hit.Tenant -SourceSku $Source) | Should -BeTrue -Because 'non-vacuity: the reader blocks this seat'
+                $hit.Cards.Count | Should -Be 1
+                Assert-T4FSame $hit.Card $launch.Card "authoring against a launch, $($confirmed -join '+') confirmed"
+                $hit.Card.Tier | Should -Be 2
+                $hit.Card.Text | Should -Not -BeLike "*$(Resolve-SkuFriendlyName $F1)*"
+                $hit.Card.Text | Should -Not -BeLike '*NO Power Apps/Automate rights*' -Because 'the F3 arms carry no Power Platform sentence'
+                $hit.Card.Text | Should -Not -BeLike '*audit log*' -Because 'the F3 arms carry no audit sentence either: the authoring is no premise of this card'
+                if ($Arm -eq 'booked') {
+                    $hit.Card.Savings | Should -Be $f3Figure -Because 'the F3 saving is booked, never zeroed'
+                    $hit.Card.Confidence | Should -BeExactly 'Medium'
+                }
+                else {
+                    $hit.Card.Savings | Should -Be 0
+                    $hit.Card.Confidence | Should -BeExactly 'Review'
+                }
+            }
+        }
+
+        It 'the controls keep master''s F1 card byte for byte (the unconfirmed twin, agent and Copilot chat alone, the source''s own Power Virtual Agents plan switched off); a plan off elsewhere or another plan off on the source keeps the F3 fall-back' {
+            $source = 'SPE_E3'
+            $master = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -Be (Get-T4FFigure $source 'M365_F1') -Because 'non-vacuity: master books the F1 delta'
+            $f3Card = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps'))
+
+            $twin = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed @())
+            Assert-CiInt $twin.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents (stamped on the unconfirmed twin)'
+            Assert-T4FSame $twin.Card $master.Card 'the unconfirmed twin'
+            $chat = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry @{ AgentInteractions = 4; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true })
+            (Test-AuditLogHumanUse -Ctx $chat.Seat -Tenant $chat.Tenant) | Should -BeTrue -Because 'non-vacuity: the log shows use'
+            Assert-T4FSame $chat.Card $master.Card 'agent and Copilot chat alone'
+            $off = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $source = @('POWER_VIRTUAL_AGENTS_O365_P2') })
+            Assert-T4FSame $off.Card $master.Card 'the plan POWER_VIRTUAL_AGENTS_O365_P2 switched off on SPE_E3'
+            foreach ($stands in @(
+                    @{ Name = 'the plan off on another licence only'; OffMap = @{ SPE_F1 = @('POWER_VIRTUAL_AGENTS_O365_F1') } }
+                    @{ Name = 'another plan off on the source'; OffMap = @{ $source = @('EXCHANGE_S_ENTERPRISE') } })) {
+                $kept = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap $stands.OffMap)
+                Assert-T4FSame $kept.Card $f3Card.Card "$($stands.Name): the block stands, the F3 card is written"
+            }
+        }
+
+        It 'the downstream row books the F3 saving for a confirmed authoring event -- the launch case''s row -- below master''s F1 row, and the released controls book the F1 delta again' {
+            $source = 'SPE_E3'
+            $f1Row = [decimal](Get-T4FRow -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -NoAudit)).'Estimated Annual Savings (EUR)'
+            $launchRow = [decimal](Get-T4FRow -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps'))).'Estimated Annual Savings (EUR)'
+            $f1Row | Should -Be (Get-T4FFigure $source 'M365_F1') -Because 'non-vacuity: master''s row is the F1 delta'
+            $launchRow | Should -Be (Get-T4FFigure $source 'SPE_F1')
+            [decimal](Get-T4FRow -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)).'Estimated Annual Savings (EUR)' | Should -Be $launchRow
+            [decimal](Get-T4FRow -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $source = @('POWER_VIRTUAL_AGENTS_O365_P2') })).'Estimated Annual Savings (EUR)' | Should -Be $f1Row
+            [decimal](Get-T4FRow -File '080-FrontlinePipeline.ps1' -Skus @($source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed @())).'Estimated Annual Savings (EUR)' | Should -Be $f1Row
+        }
+
+        It 'a held VARIANT spelling is read with its OWN off entry, never with the canonical one (RV-1): Microsoft_365_E3_(no_Teams) with POWER_VIRTUAL_AGENTS_O365_P2 (the plan Learn lists on its row) switched off on that spelling releases the block (master''s F1 card); the same plan off on the canonical SPE_E3 only keeps the F3 fall-back' {
+            $held = 'Microsoft_365_E3_(no_Teams)'
+            $plan = 'POWER_VIRTUAL_AGENTS_O365_P2'
+            (Resolve-SkuCanonicalBase -Sku $held -SkuData $script:t4fSku) | Should -BeExactly 'SPE_E3' -Because 'non-vacuity: the canonical spelling of the held variant is another licence, and an off entry is kept per licence'
+            $master = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($held) -Tenant (New-T4FTenant -NoAudit)
+            $master.Card.Savings | Should -Be (Get-T4FFigure $held 'Microsoft_365_F1_EEA_(no_Teams)') -Because 'non-vacuity: master books the no-Teams F1 delta for this seat'
+            $launch = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps'))
+            $launch.Card.Savings | Should -Be (Get-T4FFigure $held 'Microsoft_365_F3_EEA_(no_Teams)') -Because 'non-vacuity: the launch case is the F3 fall-back card'
+            $launch.Card.Savings | Should -Not -Be $master.Card.Savings
+
+            # the block: authoring confirmed, no off map -- the F3 fall-back, exactly the launch case's card
+            $blocked = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring)
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $blocked.Seat -Tenant $blocked.Tenant -SourceSku $held) | Should -BeTrue -Because 'non-vacuity: the authoring event blocks F1 on this seat'
+            Assert-T4FSame $blocked.Card $launch.Card 'authoring on the no-Teams variant: the F3 fall-back, as on a launch'
+
+            # the plan off on the HELD spelling: the entry is the held licence's own, the block is released, and the card is master's F1 card byte for byte
+            $released = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ $held = @($plan) })
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $released.Seat -Tenant $released.Tenant -SourceSku $held) | Should -BeFalse
+            Assert-T4FSame $released.Card $master.Card 'the plan off on the held variant releases the block'
+
+            # the same plan off on the CANONICAL spelling only: this seat holds the variant, so the entry is another licence's and the F3 fall-back stands
+            $other = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($held) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -OffMap @{ 'SPE_E3' = @($plan) })
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $other.Seat -Tenant $other.Tenant -SourceSku $held) | Should -BeTrue
+            (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $other.Seat -Tenant $other.Tenant -SourceSku 'SPE_E3') | Should -BeFalse -Because 'non-vacuity: the entry is the canonical licence''s own, so a reader asked with the canonical spelling WOULD release'
+            Assert-T4FSame $other.Card $launch.Card 'the plan off on the canonical SPE_E3 only keeps the F3 fall-back'
+        }
+    }
+
+    Context 'Get-AuditLogF1RightsItem -- the evidence a card about F1 may name is Power Apps launches, flow authoring events and agent AUTHORING events, never agent or Copilot chat (fix round, 2026-10-24)' {
+        It '<Name>: the phrase and the -AuthoringOnly phrase are exactly what the F1 rights concern' -ForEach @(
+            @{ Name = 'authoring alone'; Entry = @{ AgentAuthoringEvents = 1 }; Confirmed = @('copilot'); TenantArgs = @{}; Expected = '1 agent authoring event observed in the last 90 days'; ExpectedAuthoring = '1 agent authoring event observed in the last 90 days' }
+            @{ Name = 'authoring with agent and Copilot interactions also present'; Entry = @{ AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12 }; Confirmed = @('copilot'); TenantArgs = @{}; Expected = '1 agent authoring event observed in the last 90 days'; ExpectedAuthoring = '1 agent authoring event observed in the last 90 days' }
+            @{ Name = 'a launch, a flow event and an authoring event'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{}; Expected = '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the last 90 days'; ExpectedAuthoring = '1 agent authoring event observed in the last 90 days' }
+            @{ Name = 'a launch, a flow event and an authoring event with agent and Copilot interactions also present'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{}; Expected = '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the last 90 days'; ExpectedAuthoring = '1 agent authoring event observed in the last 90 days' }
+            @{ Name = 'a launch alone'; Entry = @{ AppLaunches = 3; AppsDistinct = 1 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{}; Expected = '3 Power Apps launches observed in the last 90 days'; ExpectedAuthoring = '' }
+            @{ Name = 'a flow event alone'; Entry = @{ FlowAuthoringEvents = 2 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{}; Expected = '2 flow authoring events observed in the last 90 days'; ExpectedAuthoring = '' }
+            @{ Name = 'agent and Copilot interactions alone: chat is no reason'; Entry = @{ AgentInteractions = 4; CopilotInteractions = 12 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{}; Expected = ''; ExpectedAuthoring = '' }
+            @{ Name = 'a read cut short words the partial window'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{ Complete = $false; DaysRead = 63 }; Expected = '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the collected portions of the last 90 days'; ExpectedAuthoring = '1 agent authoring event observed in the collected portions of the last 90 days' }
+            @{ Name = 'nothing confirmed: every count stays out'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12 }; Confirmed = @(); TenantArgs = @{}; Expected = ''; ExpectedAuthoring = '' }
+            @{ Name = 'the copilot family confirmed alone: the launch and the flow event of unconfirmed families stay out'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12 }; Confirmed = @('copilot'); TenantArgs = @{}; Expected = '1 agent authoring event observed in the last 90 days'; ExpectedAuthoring = '1 agent authoring event observed in the last 90 days' }
+            @{ Name = 'a collection that is not loaded'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{ Loaded = $false }; Expected = ''; ExpectedAuthoring = '' }
+            @{ Name = 'a measured zero is no positive'; Entry = @{ AgentAuthoringEvents = 0; AgentInteractions = 4 }; Confirmed = @('powerapps', 'flow', 'copilot'); TenantArgs = @{}; Expected = ''; ExpectedAuthoring = '' }
+        ) {
+            $tenant = New-T4FTenant -Entry $Entry -Confirmed $Confirmed -TenantArgs $TenantArgs
+            $seat = New-T4FSeat -Skus @('SPE_F1')
+            Set-AuditLogContextFields -Ctx $seat -Upn $script:ciUpn -Tenant $tenant
+            $item = Get-AuditLogF1RightsItem -Ctx $seat -Tenant $tenant
+            $authoringItem = Get-AuditLogF1RightsItem -Ctx $seat -Tenant $tenant -AuthoringOnly
+            $item | Should -BeOfType ([string]) -Because 'a real string on every path, never $null'
+            $authoringItem | Should -BeOfType ([string])
+            $item | Should -BeExactly $Expected
+            $authoringItem | Should -BeExactly $ExpectedAuthoring
+            # the reader adds nothing of its own: it is the use item asked for exactly the metrics the F1 rights concern
+            $item | Should -BeExactly (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Metrics @('PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentAuthoringEvents'))
+            $authoringItem | Should -BeExactly (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Metrics @('PpAgentAuthoringEvents'))
+            # chat is never named, whatever else the seat holds
+            foreach ($phrase in @($item, $authoringItem)) {
+                $phrase | Should -Not -BeLike '*agent interaction*'
+                $phrase | Should -Not -BeLike '*Copilot interaction*'
+            }
+        }
+
+        It 'non-vacuity: on a seat that holds chat counts the copilot family WOULD name them -- the very phrase the reader must not write' {
+            $tenant = New-T4FTenant -Entry @{ AgentAuthoringEvents = 1; AgentInteractions = 4; CopilotInteractions = 12 } -Confirmed @('copilot')
+            $seat = New-T4FSeat -Skus @('SPE_F1')
+            Set-AuditLogContextFields -Ctx $seat -Upn $script:ciUpn -Tenant $tenant
+            Assert-CiInt $seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
+            Assert-CiInt $seat.PpAgentInteractions 4 'PpAgentInteractions'
+            Assert-CiInt $seat.CopilotInteractions 12 'CopilotInteractions'
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Families @('copilot')) | Should -BeExactly '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant) | Should -BeExactly '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
+            (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $tenant) | Should -BeExactly '1 agent authoring event observed in the last 90 days'
+            (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $tenant -AuthoringOnly) | Should -BeExactly '1 agent authoring event observed in the last 90 days'
+        }
+
+        It 'counts put on the context by hand count for nothing without a loaded collection, a profile table and a confirmed family: <Name>' -ForEach @(
+            @{ Name = 'an unloaded collection'; Tenant = @{ AuditLogLoaded = $false; AuditLogProfile = @{}; AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow', 'copilot') } }
+            @{ Name = 'a loaded collection whose profile is no table'; Tenant = @{ AuditLogLoaded = $true; AuditLogProfile = 'not a table'; AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow', 'copilot') } }
+            @{ Name = 'a loaded collection with no family confirmed'; Tenant = @{ AuditLogLoaded = $true; AuditLogProfile = @{}; AuditLogConfirmedFamilies = [string[]]@() } }
+            @{ Name = 'a loaded flag that is the text true, not a real boolean'; Tenant = @{ AuditLogLoaded = 'true'; AuditLogProfile = @{}; AuditLogConfirmedFamilies = [string[]]@('powerapps', 'flow', 'copilot') } }
+            @{ Name = 'a tenant without any audit-log key'; Tenant = @{} }
+        ) {
+            $seat = New-T4FSeat -Skus @('SPE_F1')
+            $seat.PpAppLaunches = 3
+            $seat.PpFlowAuthoringEvents = 2
+            $seat.PpAgentAuthoringEvents = 1
+            $seat.PpAgentInteractions = 4
+            $seat.CopilotInteractions = 12
+            $control = New-T4FTenant -Entry @{} -Confirmed $script:t4fAll3
+            (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $control) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the last 90 days' -Because 'CONTROL: the same context under a loaded collection with a profile table and the families confirmed names the three counts, so the empty answers below come from the tenant alone'
+            (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $Tenant) | Should -BeExactly ''
+            (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $Tenant -AuthoringOnly) | Should -BeExactly ''
+        }
+
+        It 'fails closed: a null context, a null tenant and a tenant that is no table give the empty text (a real string), never a throw' {
+            $tenant = New-T4FTenant -Entry $script:t4fBothChat -Confirmed $script:t4fAll3
+            $seat = New-T4FSeat -Skus @('SPE_F1')
+            Set-AuditLogContextFields -Ctx $seat -Upn $script:ciUpn -Tenant $tenant
+            (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $tenant) | Should -Not -BeNullOrEmpty -Because 'non-vacuity: this seat and tenant do give a phrase'
+            foreach ($case in @(
+                    @{ What = 'a null context'; Ctx = $null; Tenant = $tenant }
+                    @{ What = 'a null tenant'; Ctx = $seat; Tenant = $null }
+                    @{ What = 'a text for a tenant'; Ctx = $seat; Tenant = 'tenant' }
+                    @{ What = 'an array for a tenant'; Ctx = $seat; Tenant = @($tenant) })) {
+                foreach ($authoringOnly in @($false, $true)) {
+                    $answer = if ($authoringOnly) { Get-AuditLogF1RightsItem -Ctx $case.Ctx -Tenant $case.Tenant -AuthoringOnly } else { Get-AuditLogF1RightsItem -Ctx $case.Ctx -Tenant $case.Tenant }
+                    $answer | Should -BeOfType ([string]) -Because "$($case.What), AuthoringOnly $authoringOnly"
+                    $answer | Should -BeExactly '' -Because "$($case.What), AuthoringOnly $authoringOnly"
+                }
+            }
+        }
+
+        It 'is exported, takes -Ctx, -Tenant and a [switch] -AuthoringOnly and declares a [string] answer' {
+            (Get-Module Helpers).ExportedFunctions.Keys | Should -Contain 'Get-AuditLogF1RightsItem'
+            $command = Get-Command Get-AuditLogF1RightsItem
+            (@($command.Parameters.Keys | Where-Object { $_ -notin [System.Management.Automation.PSCmdlet]::CommonParameters } | Sort-Object) -join ',') | Should -BeExactly 'AuthoringOnly,Ctx,Tenant'
+            $command.Parameters['AuthoringOnly'].SwitchParameter | Should -BeTrue
+            $command.OutputType.Type | Should -Be ([string])
+        }
+    }
+}

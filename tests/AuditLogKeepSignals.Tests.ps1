@@ -39,7 +39,7 @@ Set-StrictMode -Version Latest
 # Task 9b (the owner's "maximize usable signals" rule, 2026-08-28) makes 125's no-dependency card NAME the confirmed audit-log evidence that made it Review when nothing else on the card does: the activity sentence
 # is followed by "The audit log shows <evidence> by this guest." (Helpers' Get-AuditLogUseItem, the phrase 170 and the 130 / 135 builder use) for an agent interaction, an agent authoring event or a Copilot
 # interaction. A Power Apps launch or a flow authoring event is named by the Power Platform note and never twice, and because Get-AuditLogUseItem cannot be scoped to families the rule that never repeats a fact
-# is "write the sentence only while the note names no use": a seat holding BOTH a launch and a Copilot count renders the note's launch alone, and its Copilot count is not named on the card.
+# is "write the sentence only while the note names no use": a seat holding BOTH a launch and a Copilot count renders the note's launch alone, and its Copilot count is not named on the card. PR 3 (review finding N2) scopes the phrase with -Families @('copilot') instead: the same seat renders the note's launch AND the sentence for its copilot-family counts, each fact once.
 # Later tasks add their own Describes below.
 #
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
@@ -2787,8 +2787,10 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
         $other.Savings | Should -Be 0
     }
 
+    # PR 3, plan decision D1 (owner-approved 2026-10-24): a confirmed agent AUTHORING event is no longer one of the rows below. It keeps the seat off F1, so the card is not "master's card minus
+    # the fallback sentence" any more but the blocked card (Savings 0 at Review, the authoring closing); that card, and the fallback sentence going from it, are pinned in
+    # tests/AuditLogCopilotIntensity.Tests.ps1 (Task 4, 265). Agent and Copilot CHAT never block (owner decision 2026-10-23), so the two rows that remain are unchanged.
     It 'the fallback "No activity detected across any workload" is dropped beside <Name> too (any confirmed use contradicts it): master''s card without that sentence, at master''s figure, confidence, tier and category; the unconfirmed twins and a count put on the context by hand are master''s card byte for byte; a launch beside it still zeroes the card as before' -ForEach @(
-        @{ Name = 'a confirmed agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Value = 1 }
         @{ Name = 'a confirmed agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Value = 4 }
         @{ Name = 'a confirmed Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Value = 5 }
     ) {
@@ -3341,7 +3343,7 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
     }
 }
 
-Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evidence the Power Platform note does not, once: a sentence of its own right after the activity sentence for an agent interaction, an agent authoring event or a Copilot interaction, none for a Power Apps launch or a flow authoring event (the note names it), and a seat holding both renders the note''s launch alone (the real Evaluate)' {
+Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evidence the Power Platform note does not, once: a sentence of its own right after the activity sentence for an agent interaction, an agent authoring event or a Copilot interaction, none for a Power Apps launch or a flow authoring event (the note names it), and a seat holding both renders the note''s launch AND that sentence for the copilot family, each fact once (PR 3: the phrase is scoped with -Families; the real Evaluate)' {
     BeforeAll {
         Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
         Initialize-KsGuest
@@ -3427,17 +3429,18 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard)
     }
 
-    # A seat that holds BOTH a launch (or a flow event) AND a copilot-family count: Get-AuditLogUseItem cannot be scoped to the families the note does not cover, so the card writes no evidence sentence and
-    # renders the note's launch alone. The copilot-family count is not named anywhere on the card -- the limit of the rule that never repeats a fact, pinned here so it cannot change unseen.
+    # A seat that holds BOTH a launch (or a flow event) AND a copilot-family count. PR 2 left the copilot-family count off the card there (Get-AuditLogUseItem could not be scoped to the
+    # families the note does not cover); PR 3 (review finding N2) scopes the phrase with -Families @('copilot'), so the card renders the note's launch AND the sentence for the copilot family:
+    # each fact once, the launch by the note and the copilot-family counts by the sentence right after the activity sentence. CopilotItem is what that sentence names.
     $ks9bMixed = @(
-        @{ Name = 'a launch and a Copilot interaction'; Entry = @{ AppLaunches = 3; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 12 Copilot interactions observed in the last 90 days'; Withheld = @('Copilot interaction') }
-        @{ Name = 'a launch and an agent interaction'; Entry = @{ AppLaunches = 3; AgentInteractions = 4 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 4 agent interactions observed in the last 90 days'; Withheld = @('agent interaction') }
-        @{ Name = 'a flow authoring event and an agent authoring event'; Entry = @{ FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Families = $ks9bAll3; Use = '2 flow authoring events observed in the last 90 days'; Item = '2 flow authoring events and 1 agent authoring event observed in the last 90 days'; Withheld = @('agent authoring') }
-        @{ Name = 'a launch, a flow authoring event and all three copilot-family counts'; Entry = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; Withheld = @('Copilot interaction', 'agent interaction', 'agent authoring') }
+        @{ Name = 'a launch and a Copilot interaction'; Entry = @{ AppLaunches = 3; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 12 Copilot interactions observed in the last 90 days'; CopilotItem = '12 Copilot interactions observed in the last 90 days' }
+        @{ Name = 'a launch and an agent interaction'; Entry = @{ AppLaunches = 3; AgentInteractions = 4 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 4 agent interactions observed in the last 90 days'; CopilotItem = '4 agent interactions observed in the last 90 days' }
+        @{ Name = 'a flow authoring event and an agent authoring event'; Entry = @{ FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Families = $ks9bAll3; Use = '2 flow authoring events observed in the last 90 days'; Item = '2 flow authoring events and 1 agent authoring event observed in the last 90 days'; CopilotItem = '1 agent authoring event observed in the last 90 days' }
+        @{ Name = 'a launch, a flow authoring event and all three copilot-family counts'; Entry = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; CopilotItem = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
     )
     $ks9bMixedCases = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($leg in $ks9bMixed) { $leg + @{ Arm = $armName } } }
 
-    It '<Arm> card, <Name>: the seat renders the note''s launch alone -- no evidence sentence, and the copilot-family count is named nowhere on the card (the builder holds more than the note does)' -ForEach $ks9bMixedCases {
+    It '<Arm> card, <Name>: the seat renders the note''s launch (or flow event) AND the sentence for the copilot family''s counts -- each fact once, the sentence right after the activity sentence (PR 3: the phrase is scoped to the copilot family)' -ForEach $ks9bMixedCases {
         $unreadNote = Get-KsGuestUnreadNote $Arm
         $anchor = 'The license may be a candidate for removal. '
         $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
@@ -3445,17 +3448,17 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $Entry } -Confirmed $Families -Coverage $true)
         (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the note names a use'
         $builder = Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant
-        $builder | Should -BeExactly $Item -Because 'non-vacuity: the builder holds the copilot-family count the note does not'
-        $builder.Length | Should -BeGreaterThan $Use.Length -Because 'non-vacuity: there is evidence the card leaves off'
+        $builder | Should -BeExactly $Item -Because 'non-vacuity: the unscoped builder holds the launch and the copilot-family counts together'
+        (Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('copilot')) | Should -BeExactly $CopilotItem -Because 'non-vacuity: the scoped phrase holds the copilot family alone'
         $card = Get-KsGuestCard $hit
-        $expected = $masterCard.Text.Replace($unreadNote, (Get-KsGuestPositiveNote $Use)).Replace($anchor, $anchor + (Get-KsGuestActivitySentence $hit.Seat.LicenseFriendly))
-        $card.Text | Should -BeExactly $expected -Because "$Arm card: exactly the Task 7 card of the launch or flow event"
-        ([regex]::Matches($card.Text, 'The audit log shows (?!no )')).Count | Should -Be 0
-        foreach ($phrase in $Withheld) { $card.Text | Should -Not -BeLike "*$phrase*" -Because "the card does not name $phrase (the rule that never repeats a fact leaves it off)" }
+        $expected = $masterCard.Text.Replace($unreadNote, (Get-KsGuestPositiveNote $Use)).Replace($anchor, $anchor + (Get-KsGuestActivitySentence $hit.Seat.LicenseFriendly) + (Get-KsGuestEvidenceSentence $CopilotItem))
+        $card.Text | Should -BeExactly $expected -Because "$Arm card: the Task 7 card of the launch or flow event plus the copilot-family sentence right after the activity sentence"
+        ([regex]::Matches($card.Text, [regex]::Escape($Use))).Count | Should -Be 1 -Because 'the launch (and the flow event) is named once, by the note'
+        ([regex]::Matches($card.Text, [regex]::Escape($CopilotItem))).Count | Should -Be 1 -Because 'the copilot-family counts are named once, by the sentence'
+        ([regex]::Matches($card.Text, 'The audit log shows (?!no )')).Count | Should -Be 1 -Because 'the sentence is the only one that opens "The audit log shows <evidence>" (the note''s own is lower case)'
         $card.Confidence | Should -BeExactly 'Review'
         $card.Savings | Should -Be $masterCard.Savings
     }
-
     It '<Arm> card: a launch beside a Copilot count whose family is NOT confirmed is the Task 7 launch card (the unconfirmed count is never named)' -ForEach @(@{ Arm = 'nodep' }, @{ Arm = 'nodepSuite' }) {
         $unreadNote = Get-KsGuestUnreadNote $Arm
         $anchor = 'The license may be a candidate for removal. '
@@ -3504,10 +3507,10 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         $runs | Should -Be 4
     }
 
-    It 'the source asks the audit-log evidence builder exactly once, as -Ctx $ctx -Tenant $tenant' {
+    It 'the source asks the audit-log evidence builder exactly once, as -Ctx $ctx -Tenant $tenant -Families @(''copilot'') (PR 3)' {
         $calls = @($script:ksGuestAst9b.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogUseItem' }, $true))
         $calls.Count | Should -Be 1 -Because '125 names the evidence from the one builder the other cards use, once'
-        ($calls[0].Extent.Text -replace '\s+', ' ') | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant'
+        ($calls[0].Extent.Text -replace '\s+', ' ') | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @(''copilot'')' -Because 'PR 3 scopes the phrase to the copilot family: the Power Platform note names a launch or a flow event, so the two never name one fact twice'
     }
 }
 
@@ -3634,6 +3637,8 @@ $blocked = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -Source
 $item = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
 $human = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
 $clause = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps')
+$rights = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant
+$authoring = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly
 '@
         $tokens = $null
         $errors = $null
@@ -3756,4 +3761,125 @@ Describe 'Task 3 (PR 3) -- scenario 100 beside 050 and 125 through Invoke-Scenar
 
 
 # ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) Describes go below this line ----
+
+Describe 'Task 4 (PR 3) -- the seven scenario consumers call the PR 3 readers where the plan puts them (source pins read off the AST: 090 and 091 the Teams host term, 095 the audit sentence, 080, 081 and 265 the F1 block)' {
+    BeforeAll {
+        # The parsed source of one scenario file, its tokens kept (the lockstep comment is read off them).
+        function script:Get-KsT4Source {
+            param([string]$File)
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $script:ksRoot 'scenarios') $File), [ref]$tokens, [ref]$errors)
+            @($errors).Count | Should -Be 0 -Because "$File must parse for its calls to be read"
+            return [pscustomobject]@{ Ast = $ast; Tokens = $tokens }
+        }
+        # The commands of one name in a parsed source, as normalised text (white space folded).
+        function script:Get-KsT4Calls {
+            param($Ast, [string]$Name)
+            return @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $Name }, $true) | ForEach-Object { $_.Extent.Text -replace '\s+', ' ' })
+        }
+        # How many times a variable is mentioned in a parsed source (an assignment's left side is a mention too).
+        function script:Get-KsT4Mentions {
+            param($Ast, [string]$Variable)
+            return @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq $Variable }, $true)).Count
+        }
+    }
+
+    It '<File>: the zero-Teams gate carries Get-AuditLogCopilotHostCount exactly once, as -Ctx $ctx -Tenant $tenant -Host ''Teams'', and it is the LAST operand of the gate (decision D2)' -ForEach @(
+        @{ File = '090-TeamsUnbundling.ps1' }
+        @{ File = '091-TeamsStandaloneShelfware.ps1' }
+    ) {
+        $source = Get-KsT4Source $File
+        $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogCopilotHostCount')
+        $calls.Count | Should -Be 1 -Because "$File reads the Teams host count once, in the gate"
+        $calls[0] | Should -BeExactly "Get-AuditLogCopilotHostCount -Ctx `$ctx -Tenant `$tenant -Host 'Teams'" -Because 'the exact host label Teams, never a pattern, never the aggregated Chat label'
+        $gates = @($source.Ast.FindAll({ param($node)
+                    $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text.Contains('TeamsPlatStr') -and $node.Clauses[0].Item1.Extent.Text.Contains('TeamsMeetingsOrganized') }, $true))
+        $gates.Count | Should -Be 1 -Because 'non-vacuity: the file has exactly one zero-Teams gate (the Teams client, platform and organiser terms of BF-057)'
+        $condition = $gates[0].Clauses[0].Item1
+        $condition.Extent.Text | Should -BeLike '*Get-AuditLogCopilotHostCount*' -Because 'the call is inside the gate'
+        $top = $condition.PipelineElements[0].Expression
+        $top | Should -BeOfType ([System.Management.Automation.Language.BinaryExpressionAst]) -Because 'the gate is a chain of -or terms'
+        ($top.Right.Extent.Text -replace '\s+', ' ') | Should -BeExactly "((Get-AuditLogCopilotHostCount -Ctx `$ctx -Tenant `$tenant -Host 'Teams') -gt 0)" -Because 'the Teams host term is the gate''s LAST operand, as the plan words it'
+        # the six terms that were there before it are all still in the gate
+        foreach ($term in 'TeamsTotal', 'TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile', 'TeamsPlatStr', 'TeamsMeetingsOrganized') { $condition.Extent.Text | Should -BeLike "*$term*" -Because "the PR 3 term joins the gate, it does not replace $term" }
+    }
+
+    It '090 and 091 carry the SAME comment sentence for the Teams host term (lockstep, the BF-057 comment): three comment lines, word for word' {
+        $blocks = foreach ($file in @('090-TeamsUnbundling.ps1', '091-TeamsStandaloneShelfware.ps1')) {
+            $source = Get-KsT4Source $file
+            $comments = @($source.Tokens | Where-Object { $_.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment })
+            $start = -1
+            for ($index = 0; $index -lt $comments.Count; $index++) { if ($comments[$index].Text -like '# Audit log (PR 3, plan decision D2*') { $start = $index; break } }
+            $start | Should -BeGreaterOrEqual 0 -Because "$file carries the D2 sentence in its BF-057 comment"
+            $lines = [System.Collections.Generic.List[string]]::new()
+            $lines.Add($comments[$start].Text.Trim())
+            $next = $start + 1
+            while ($next -lt $comments.Count -and $comments[$next].Extent.StartLineNumber -eq ($comments[$next - 1].Extent.StartLineNumber + 1)) { $lines.Add($comments[$next].Text.Trim()); $next++ }
+            , @($lines)
+        }
+        @($blocks).Count | Should -Be 2
+        $blocks[0].Count | Should -BeGreaterOrEqual 3 -Because 'the sentence is spelled over its comment lines'
+        ($blocks[0] -join "`n") | Should -BeExactly ($blocks[1] -join "`n") -Because 'the same words in both files'
+        ($blocks[0] -join ' ') | Should -BeLike '*the exact host label Teams*' -Because 'the sentence names the label rule'
+    }
+
+    It '095: the audit item is asked once, as -Ctx $ctx -Tenant $tenant (the whole item), and EVERY site that carries the activity note carries the audit sentence right after it -- twelve sites, never a thirteenth without it' {
+        $source = Get-KsT4Source '095-Shelfware.ps1'
+        $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogUseItem')
+        $calls.Count | Should -Be 1
+        $calls[0] | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant'
+        $strings = @($source.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true))
+        $carriers = @($strings | Where-Object { $_.Extent.Text.Contains('$swActNote') })
+        $carriers.Count | Should -Be 12 -Because 'non-vacuity: twelve strings carry the activity note (the plan listed ten lines; the catalogue''s generic branches add two more)'
+        foreach ($carrier in $carriers) {
+            ([regex]::Matches($carrier.Extent.Text, [regex]::Escape('$swActNote'))).Count | Should -Be 1 -Because 'each site mentions the note once'
+            $carrier.Extent.Text | Should -BeLike '*$swActNote$swAuditNote095*' -Because "this site must carry the audit sentence right after the activity note: $($carrier.Extent.StartLineNumber)"
+        }
+        (Get-KsT4Mentions $source.Ast 'swAuditNote095') | Should -Be 13 -Because 'one assignment and the twelve sites: the sentence stands nowhere else'
+        (Get-KsT4Mentions $source.Ast 'swActNote') | Should -Be 13 -Because 'one assignment and the twelve sites'
+    }
+
+    It '<File>: the F1 block reader is asked exactly once, as -Ctx $ctx -Tenant $tenant -SourceSku and the HELD source spelling, and its result stands in the F1 gate and nowhere else but where the plan puts it (decision D1)' -ForEach @(
+        @{ File = '080-FrontlinePipeline.ps1'; Variable = 'authoringBlocks080'; Held = '$userPremiumSku'; Mentions = 2 }
+        @{ File = '081-BusinessToFrontline.ps1'; Variable = 'authoringBlocks081'; Held = '$sourceSku'; Mentions = 2 }
+        @{ File = '265-F3ToF1Downgrade.ps1'; Variable = 'authoringBlocks265'; Held = '$userF3'; Mentions = 4 }
+    ) {
+        $parsed = Get-KsT4Source $File
+        $calls = @(Get-KsT4Calls $parsed.Ast 'Test-AuditLogAgentAuthoringBlocksF1')
+        $calls.Count | Should -Be 1
+        $calls[0] | Should -BeExactly "Test-AuditLogAgentAuthoringBlocksF1 -Ctx `$ctx -Tenant `$tenant -SourceSku $Held" -Because 'the HELD source spelling (a canonical or literal source would read another licence''s off entry)'
+        (Get-KsT4Mentions $parsed.Ast $Variable) | Should -Be $Mentions -Because "$Variable is assigned once and read only at the sites the plan names (the F3 arms of 080 and 081 carry no new sentence; 265 reads it in its confidence, its figure and its closing voice)"
+    }
+
+    It '080 and 081: the F1 gate ends in -not and the block variable, so a block sends the seat to the F3 target the file already resolves' {
+        $source080 = Get-KsT4Source '080-FrontlinePipeline.ps1'
+        $gates = @($source080.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text.Contains('$ppUse080.State -ne') }, $true))
+        $gates.Count | Should -Be 1
+        ($gates[0].Clauses[0].Item1.Extent.Text -replace '\s+', ' ') | Should -BeLike "*-and `$ppUse080.State -ne 'Positive' -and -not `$authoringBlocks080" -Because 'the condition of the if, without its own parentheses'
+        $source081 = Get-KsT4Source '081-BusinessToFrontline.ps1'
+        $assignments = @($source081.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$isF1' }, $true))
+        $assignments.Count | Should -Be 1
+        ($assignments[0].Right.Extent.Text -replace '\s+', ' ') | Should -BeLike "*-and `$ppUse081.State -ne 'Positive' -and -not `$authoringBlocks081)"
+    }
+
+    It '265: the block zeroes the figure and demotes to Review (the zero-fork voice is decided with the savings); the evidence is the F1 rights reader asked twice -- plain beside a Power Platform positive, -AuthoringOnly otherwise -- never Get-AuditLogUseItem (a family scope names the chat counts), never a metric name' {
+        $source = Get-KsT4Source '265-F3ToF1Downgrade.ps1'
+        foreach ($name in 'confidence', 'bookedSavings') {
+            $assignments = @($source.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq ('$' + $name) }, $true))
+            $assignments.Count | Should -Be 1
+            ($assignments[0].Right.Extent.Text -replace '\s+', ' ') | Should -BeLike '*-or $authoringBlocks265) *' -Because "the block is the last term of `$$name"
+        }
+        @(Get-KsT4Calls $source.Ast 'Get-AuditLogUseItem').Count | Should -Be 0 -Because 'chat never blocks F1 (owner 2026-10-23): the closing must not be able to name it, and the use item is the one reader that can (a family scope is not an authoring scope)'
+        $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogF1RightsItem')
+        $calls.Count | Should -Be 2 -Because 'the closing voice asks for the evidence twice: over the three F1 rights beside a Power Platform positive, over the authoring metric alone otherwise'
+        @($calls | Sort-Object) | Should -Be @('Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant', 'Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly' | Sort-Object)
+        # which call sits in which arm: the if/else on the Power Platform positive inside the authoring arm (the outer chain's elseif has four clauses and a different first condition)
+        $arms = @($source.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses.Count -eq 1 -and $null -ne $node.ElseClause -and ($node.Clauses[0].Item1.Extent.Text -replace '\s+', '') -eq '$ppPositive265' }, $true))
+        $arms.Count | Should -Be 1 -Because 'non-vacuity: the authoring arm holds exactly one if/else on the Power Platform positive'
+        @(Get-KsT4Calls $arms[0].Clauses[0].Item2 'Get-AuditLogF1RightsItem') | Should -Be @('Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant') -Because 'beside a Power Platform positive the evidence is over the launches, the flow events and the authoring events'
+        @(Get-KsT4Calls $arms[0].ElseClause 'Get-AuditLogF1RightsItem') | Should -Be @('Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly') -Because 'authoring alone: the one metric the block rests on'
+        ($source.Ast.Extent.Text -match 'PpAgentAuthoringEvents') | Should -BeFalse -Because 'a scenario never names the authoring metric: the F1 rights reader owns it'
+    }
+}
 
