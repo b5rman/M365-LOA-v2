@@ -23,8 +23,17 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 300,048 seats
-# (329 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-24, the last change that day (every loader of this file passes -SkipLimitCheck, THE SIZE
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 316,020 seats
+# (345 shapes x 229 stacks x 2 families x 2 PstnData states) -- 2026-10-24, the last change that day (the Power Apps review card, PR 4 of the audit-log lane: scenario 283 points
+# the consultant at a Power Apps Premium licence on an enabled member whose canvas-app launches, flow authoring and Copilot Studio agent interactions and authoring the confirmed
+# audit log MEASURES at zero, and books nothing) added two traits, sixteen shapes and one stack: alZeroMeasuredCopilot and alZeroMeasuredMsAgent (alZeroMeasured's tenant --
+# coverage stated, every family confirmed and read whole -- carrying alCopilotC's, resp. alMsAgentC's, profile entry key for key: a Microsoft 365 Copilot interaction, resp. an
+# interaction with a Microsoft first-party agent, beside Power Platform counts that are measured zeros; the controls of decision D4, because those interactions are a person at
+# work and not Power Apps use, so the card still fires); twelve shapes on the active member nonGuestActive (the five zero states, the unconfirmed launch, the four confirmed
+# positives and the two D4 traits); four controls beside the measured zero (a shared mailbox, a disabled account and a dormant member on a litigation hold, each the gate that keeps
+# the card away, and an active admin, which must fire: admins are not excluded); and the stack Microsoft 365 E3 beside the Power Apps per app plan (decision D2: the per app plan
+# alone never reaches the card; the stack beside Power Apps Premium is older). The file went past the data-file size cap with it (THE SIZE LIMIT, below); 2026-10-24, the change
+# before it (every loader of this file passes -SkipLimitCheck, THE SIZE
 # LIMIT below) added two shapes, no trait and no stack: the 58.6 GB mailbox beside the first-party-agent pair (nonGuestNoActBigMbxAlMsAgentC and its unconfirmed twin,
 # 170's side of 050's gate, which the identity fix left out to keep the last units of the cap free); 2026-10-24, later still (the Copilot identity fix: an
 # interaction with a Microsoft
@@ -269,13 +278,14 @@
 # two controls) for 040-Dormant's DORMANT_ADMIN hand-off -- 108 shapes. Nothing here is read by
 # the audit itself.
 #
-# THE SIZE LIMIT. THIS FILE SITS AT THE DEFAULT SIZE CAP OF Import-PowerShellDataFile: ONE MORE KEY OR SHAPE TAKES IT PAST, SO EVERY LOADER PASSES -SkipLimitCheck (a
-# switch since PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare; Microsoft documents the default cap as 500 keys and a maximum of
-# 5000 AST nodes). Measured 2026-10-24 on pwsh 7.6.4, the file's unit is one for every key, one for every scalar value (a string, a number, $true, $false) and one more
-# for every non-empty array on top of its elements; an empty array or table, a comment and a blank line cost nothing. The Copilot identity fix left the file 9 units
-# under the cap and the 58.6 GB mailbox pair spent 8 of them, so the file still loads without the switch today -- but a load without it is no evidence the switch is in
-# place, and past the cap a loader without it fails with an error that does not name the cause: "Cannot generate a PowerShell object for a ScriptBlock evaluating
-# dynamic expressions", followed by the whole file. The switch lifts the size cap only: the file is still read as data and never run (measured 2026-10-24 on pwsh 7.6.4:
+# THE SIZE LIMIT. THIS FILE IS PAST THE DEFAULT SIZE CAP OF Import-PowerShellDataFile, SO IT LOADS ONLY WITH -SkipLimitCheck AND EVERY LOADER PASSES IT (a switch since
+# PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare; Microsoft documents the default cap as 500 keys and a maximum of 5000 AST nodes).
+# Measured 2026-10-24 on pwsh 7.6.4, the file's unit is one for every key, one for every scalar value (a string, a number, $true, $false) and one more for every non-empty
+# array on top of its elements; an empty array or table, a comment and a blank line cost nothing; a file of 4,999 units loads and one of 5,000 is refused. The Copilot identity
+# fix left the file 9 units under the cap and the 58.6 GB mailbox pair spent 8 of them (4,998 units, room for one more); the Power Apps review card (PR 4 of the audit-log
+# lane: two traits, sixteen shapes and one stack, 181 units) took it to 5,179, 180 over the largest size that loads. A load without the switch therefore fails now, with an
+# error that does not name the cause: "Cannot generate a PowerShell object for a ScriptBlock evaluating dynamic expressions", followed by the whole file. The switch lifts
+# the size cap only: the file is still read as data and never run (measured 2026-10-24 on pwsh 7.6.4:
 # a data file holding a command or a subexpression is refused with the switch too, and nothing in it ran). tests/SeatSweep.Tests.ps1 fails by name on any
 # Import-PowerShellDataFile call in tools/ or tests/ without the switch (the readers of other, small data files are listed there) and sweeps a copy grown far past the
 # cap end to end, so a new loader of this file passes the switch too.
@@ -900,6 +910,32 @@
                                          powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
                                          flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
                                          copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        # 2026-10-24, the Power Apps review card (PR 4 of the audit-log lane), decision D4: a Microsoft 365 Copilot interaction, and an interaction with a Microsoft first-party agent,
+        # on a seat whose Power Platform counts are MEASURED ZEROS. Each trait is alZeroMeasured's tenant -- the operator's coverage statement, every family confirmed and read whole
+        # over the 90 days, the pipeline seen -- so the four counts the card reads (canvas-app launches, flow authoring, Copilot Studio agent interactions and authoring) stamp as a real 0;
+        # its profile entry is the one alCopilotC, resp. alMsAgentC, carries, copied key for key (5 Copilot interactions on 2 dated days, resp. 6 first-party-agent interactions). The entry
+        # holds no Power Platform count, and the stamping reads a count the entry does not hold as the measured zero when the absence can be measured (the Describe on the first-party-agent
+        # traits pins that regime). They are the CONTROLS of the decision: the Power Apps review card still fires beside them, because those interactions are a person at work
+        # (Test-AuditLogHumanUse reads True) and not Power Apps use -- the card names its four counts exactly and claims nothing about any other activity. Measured on master 1dcd3f1e
+        # (the plan's evidence E1): Get-PowerPlatformUseClause answers MeasuredZero on both seats, with copilotInt=5, resp. msAgent=6, stamped beside the four zeros.
+        alZeroMeasuredCopilot = @{ _TenantData = @('AuditLogData')
+                                   _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                                AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                                                AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                                AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotDaysActive = 2; CopilotDaysVerified = $true } }
+                                                AuditLogFamilies = @{
+                                                    powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                    flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                    copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alZeroMeasuredMsAgent = @{ _TenantData = @('AuditLogData')
+                                   _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                                AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                                                AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                                AuditLogProfile = @{ 'testuser@contoso.com' = @{ MicrosoftAgentInteractions = 6 } }
+                                                AuditLogFamilies = @{
+                                                    powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                    flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                    copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
         # 2026-10-22, the seat 080, 081 and 265 offer Microsoft 365 F1 to: an account that uses the web apps alone and shows no mail, no
         # OneDrive and no SharePoint activity (the F1 gate of 080 and 081, which also wants the Exchange and OneDrive report rows to exist
         # and a mailbox under 5 MB; 265 reads the same counters on an F3 holder). HasAnyActivity keeps 050 from claiming the seat.
@@ -1439,6 +1475,43 @@
         nonGuestEmailEntitledAlMsAgent   = @('exchangeRows', 'emailOnlyEntitled', 'alMsAgent')
         nonGuestNoActBigMbxAlMsAgentC    = @('bigMbx', 'alMsAgentC')
         nonGuestNoActBigMbxAlMsAgent     = @('bigMbx', 'alMsAgent')
+        # 2026-10-24, the Power Apps review card (PR 4 of the audit-log lane): scenario 283 reads a Power Apps Premium licence (POWERAPPS_PER_USER) on an enabled member -- not a guest, a
+        # shared mailbox or a room, an admin included -- whose four Power Platform counts the confirmed audit log MEASURES at zero (canvas-app launches, flow authoring, Copilot Studio agent
+        # interactions and authoring), and it books nothing. It can reach these sixteen shapes only on the two stacks that hold the licence (alone, and beside Microsoft 365 E3); the stack
+        # SPE_E3 + POWERAPPS_PER_APP is its control (decision D2). Twelve of the shapes are the ACTIVE MEMBER (nonGuestActive, a person at work in every workload) crossed with each state the
+        # clause can answer:
+        #   AlZeroMeasured          -- the measured zero, the one state that reads MeasuredZero: the card's trigger;
+        #   AlZeroObserved          -- the same zeros with the operator's coverage statement off (ObservedZero), AlZeroUnconfirmed -- no family confirmed (Unread), AlZeroPartial -- 63 of the
+        #                              90 days read (ObservedZero) and AlZeroDeadPipeline -- no family returned a record (Unread): zeros that are not measured, so no card;
+        #   AlLaunch                -- a launch the log shows but no family confirms (Unread), and the four confirmed positives AlLaunchC, AlFlowC, AlAgentChatC (a Copilot Studio agent
+        #                              interaction) and AlAgentAuthorC: no card;
+        #   AlZeroMeasuredCopilot, AlZeroMeasuredMsAgent -- the controls of decision D4 (a Copilot, resp. first-party-agent, interaction beside the measured zeros): a person at work and not
+        #                              Power Apps use, so the card FIRES.
+        # The other four are controls beside the measured zero, each exercising one gate of the card (the guest, gNoMbxAlZeroMeasured, and the member with no activity,
+        # nonGuestNoActAlZeroMeasured, are older; so is the F1-fit seat, nonGuestF1FitAlZeroMeasured, whose F1 cards are right-sizes and not routes, so the card stands beside them):
+        #   nonGuestSharedMbxAlZeroMeasured   -- a shared mailbox: the shared-mailbox gate (020's booked removal is a whole-account route as well);
+        #   disabledPlainAlZeroMeasured       -- a disabled account: the enabled gate (010's removal is a route too);
+        #   nonGuestDormantHoldAlZeroMeasured -- a dormant member on a litigation hold: 040's DORMANT removal books at Review and is stamped hold-blocked, which the hold-safe consumers read as
+        #                                        no claim; the card has no such reading (its presence list and its route test both see the DORMANT card), so it stands down;
+        #   nonGuestActiveAdminAlZeroMeasured -- an ACTIVE ADMIN, which must FIRE: admins are not excluded (unlike 280, whose admin gate this card does not copy -- admin status alone does not
+        #                                        say whether the licence needs review); on SPE_E3 + POWERAPPS_PER_USER the seat books 060's ADMIN_REVIEW, a Savings-0 review and no route.
+        # PREDICTED, to be measured by the sweep once the scenario is in the tree: the card on the measured active member, the two D4 controls and the admin; on no other shape of this block.
+        nonGuestActiveAlZeroMeasured        = @('active', 'alZeroMeasured')
+        nonGuestActiveAlZeroObserved        = @('active', 'alZeroObserved')
+        nonGuestActiveAlZeroUnconfirmed     = @('active', 'alZeroUnconfirmed')
+        nonGuestActiveAlZeroPartial         = @('active', 'alZeroPartial')
+        nonGuestActiveAlZeroDeadPipeline    = @('active', 'alZeroDeadPipeline')
+        nonGuestActiveAlLaunch              = @('active', 'alLaunch')
+        nonGuestActiveAlLaunchC             = @('active', 'alLaunchC')
+        nonGuestActiveAlFlowC               = @('active', 'alFlowC')
+        nonGuestActiveAlAgentChatC          = @('active', 'alAgentChatC')
+        nonGuestActiveAlAgentAuthorC        = @('active', 'alAgentAuthorC')
+        nonGuestActiveAlZeroMeasuredCopilot = @('active', 'alZeroMeasuredCopilot')
+        nonGuestActiveAlZeroMeasuredMsAgent = @('active', 'alZeroMeasuredMsAgent')
+        nonGuestSharedMbxAlZeroMeasured     = @('sharedMbx', 'alZeroMeasured')
+        disabledPlainAlZeroMeasured         = @('disabled', 'alZeroMeasured')
+        nonGuestDormantHoldAlZeroMeasured   = @('dormant', 'hold', 'alZeroMeasured')
+        nonGuestActiveAdminAlZeroMeasured   = @('active', 'admin', 'alZeroMeasured')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -1951,6 +2024,10 @@
         # Power Platform usage by hand") needs a held Power Apps or Power Automate licence beside the suite it right-sizes or removes;
         # the grid held POWERAPPS_PER_USER only on its own and POWER_AUTOMATE_PER_USER nowhere.
         @('SPE_E3', 'POWERAPPS_PER_USER'),
+        # 2026-10-24 (the Power Apps review card, decision D2): the per app plan beside the same suite, the control of the stack above. A per app plan is allocated to an environment and consumed
+        # when an app is shared with a user, not a licence a per-user card can measure or reclaim (Learn, "About Power Apps per app plans"), so the card reads POWERAPPS_PER_USER only: a seat that
+        # holds the per app plan and not Power Apps Premium must never reach it.
+        @('SPE_E3', 'POWERAPPS_PER_APP'),
         @('SPE_E3', 'POWER_AUTOMATE_PER_USER')
     )
 
