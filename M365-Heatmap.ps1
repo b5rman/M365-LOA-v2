@@ -2972,8 +2972,16 @@ function renderCopilotHero() {
     verdictTitle = 'Wide reach, <span class="cp-em">shallow daily depth</span>';
     verdictSub = 'Almost every seat has tried Copilot at least once, but only a minority are still using it on a typical day.';
   } else if (isLowReach) {
-    verdictTitle = 'Fewer than half have <span class="cp-em">ever used it</span>';
-    verdictSub = 'Most Copilot licenses in this tenant show no recorded use at all in the last ' + COPILOT_PERIOD_LABEL + '.';
+    // Audit-log PR 3 (cubic, PR #367): outside the Unread state a holder the confirmed audit log shows using Copilot without a verified prompt is
+    // counted on the watchlist, not as active, so "ever used it" and "no recorded use at all" would be false for that holder. There the verdict
+    // names the two readings it rests on; an Unread page keeps the verdict it always had, byte for byte.
+    if (d.auditState === 'Observed' || d.auditState === 'Measured') {
+      verdictTitle = 'Fewer than half show <span class="cp-em">confirmed use</span>';
+      verdictSub = 'Most Copilot licenses in this tenant show no Copilot activity in the usage report in the last ' + COPILOT_PERIOD_LABEL + ' and no verified prompt in the audit log.';
+    } else {
+      verdictTitle = 'Fewer than half have <span class="cp-em">ever used it</span>';
+      verdictSub = 'Most Copilot licenses in this tenant show no recorded use at all in the last ' + COPILOT_PERIOD_LABEL + '.';
+    }
   } else if (isGrowing) {
     verdictTitle = 'Adoption is <span class="cp-em">trending up</span>';
     verdictSub = 'Daily active use in the recent window is meaningfully higher than earlier in the period.';

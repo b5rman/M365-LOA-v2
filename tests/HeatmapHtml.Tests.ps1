@@ -6012,6 +6012,57 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
         }
     }
 
+    Context 'the low-reach verdict beside the audit log: a confirmed read never calls a holder the log shows at work unused (cubic, PR #367)' {
+        BeforeAll {
+            # Five holders, one counted active by the summary: the low-reach verdict fires (at least 5 holders, the usage report measured, fewer than
+            # half active). Two of the four others carry audit interactions with no verified prompt, the watchlist shape that made "ever used it" and
+            # "no recorded use at all" false outside the Unread state.
+            function script:New-CaLowReachHolders {
+                @(
+                    (New-CaHolder -Upn 'lr1@contoso.com' -Name 'LR1' -AllTags 'COPILOT_ACTIVE' -Category 'Copilot Active' -Interactions '12' -Days '5' -Hosts 'Word 12' -Grounded '2' -Prompts '3'),
+                    (New-CaHolder -Upn 'lr2@contoso.com' -Name 'LR2' -Interactions '4' -Days '2' -Hosts 'Teams 4' -Grounded '1' -Prompts ''),
+                    (New-CaHolder -Upn 'lr3@contoso.com' -Name 'LR3' -Interactions '2' -Days '1' -Hosts 'Word 2' -Grounded '0' -Prompts ''),
+                    (New-CaHolder -Upn 'lr4@contoso.com' -Name 'LR4'),
+                    (New-CaHolder -Upn 'lr5@contoso.com' -Name 'LR5')
+                )
+            }
+            $lowReachActive = [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot usage detected)'; Users = '1'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+            $script:caLowReachObserved = Invoke-CaPage -Rows (New-CaLowReachHolders) -State $script:caObservedCoverage -Extra @($lowReachActive)
+            $script:caLowReachMeasured = Invoke-CaPage -Rows (New-CaLowReachHolders) -State $script:caMeasured -Extra @($lowReachActive)
+            $script:caLowReachUnread = Invoke-CaPage -Rows (New-CaLowReachHolders) -Extra @($lowReachActive)
+        }
+
+        It 'the three pages carry the low-reach inputs: 5 holders, 1 active, the usage report measured, and the state each is built for' {
+            foreach ($case in @(@($script:caLowReachObserved, 'Observed'), @($script:caLowReachMeasured, 'Measured'), @($script:caLowReachUnread, ''))) {
+                $roi = Get-CaRoi -Html $case[0]
+                $roi.total | Should -Be 5
+                $roi.active | Should -Be 1
+                $roi.measured | Should -BeTrue
+                if ($case[1]) { $roi.auditState | Should -Be $case[1] } else { @($roi.PSObject.Properties.Name) | Should -Not -Contain 'auditState' }
+            }
+        }
+
+        It 'a <State> read: the verdict names the usage report and the audit log, and never says the holders did not use it (node)' -Skip:(-not $script:hasNode) -ForEach @(
+            @{ State = 'Observed' }
+            @{ State = 'Measured' }
+        ) {
+            $html = if ($State -eq 'Observed') { $script:caLowReachObserved } else { $script:caLowReachMeasured }
+            $hero = Invoke-CaHero -Html $html
+            $hero | Should -BeLike '*Fewer than half show <span class="cp-em">confirmed use</span>*'
+            $hero | Should -BeLike '*<div class="cp-verdict-sub">Most Copilot licenses in this tenant show no Copilot activity in the usage report in the last * and no verified prompt in the audit log.</div>*'
+            $hero | Should -Not -BeLike '*ever used it*'
+            $hero | Should -Not -BeLike '*no recorded use at all*'
+        }
+
+        It 'an Unread page keeps the low-reach verdict it always had (node)' -Skip:(-not $script:hasNode) {
+            $hero = Invoke-CaHero -Html $script:caLowReachUnread
+            $hero | Should -BeLike '*Fewer than half have <span class="cp-em">ever used it</span>*'
+            $hero | Should -BeLike '*<div class="cp-verdict-sub">Most Copilot licenses in this tenant show no recorded use at all in the last *.</div>*'
+            $hero | Should -Not -BeLike '*confirmed use*'
+            $hero | Should -Not -BeLike '*verified prompt*'
+        }
+    }
+
     Context 'the Watchlist category: the page reads the new key, else the old one an older executive summary carries' {
         It 'reads <Name>' -ForEach @(
             @{ Name = 'the new key'; Rows = @(@{ C = 'Watchlist (Copilot adoption to review, active M365)'; U = '3' }); Expected = 3 }
