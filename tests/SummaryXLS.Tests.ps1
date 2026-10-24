@@ -1047,8 +1047,9 @@ Describe 'M365-SummaryXLS.ps1 -- a rebuilt category tab keeps its fills' -Skip:(
     }
 }
 
-# The thirteen audit-log evidence columns (audit-log collector, PR 1) stay out of the CUSTOMER-FACING workbook.
-# OutputWriter appends 'Power Apps Launches' ... 'Copilot Other Interactions' after column 108, and the INTERNAL workbook
+# The fourteen audit-log evidence columns (the thirteen of audit-log collector PR 1 and, since the Copilot identity fix of 2026-10-24, 'Microsoft First-Party Agent
+# Interactions' as column 122) stay out of the CUSTOMER-FACING workbook.
+# OutputWriter appends 'Power Apps Launches' ... 'Microsoft First-Party Agent Interactions' after column 108, and the INTERNAL workbook
 # (modules/ExcelWriter.psm1) keeps them on 'User Report' and on every category tab it writes. The workbook this script produces
 # leaves them out on every sheet (owner decision 2026-10-19, plan revision 8c), the way it leaves out 'Savings Breakdown', until a
 # later PR explains them on a card. The fixture is the real pipeline up to this script: Build-UserRow rows -> Export-LicenseOptimizationXlsx
@@ -1067,7 +1068,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $script:auditColumns = @(
             'Power Apps Launches', 'Power Apps Distinct', 'Power Apps Last Launch', 'Flow Authoring Events', 'Agent Interactions',
             'Agent Authoring Events', 'Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts',
-            'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions'
+            'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions', 'Microsoft First-Party Agent Interactions'
         )
         $script:neighbourColumns = @('Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)', 'Archive Size (MB)', 'Unassessed Licence Cost (EUR)', 'Unassessed Licence Claimed (EUR)')
 
@@ -1085,6 +1086,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
             $ctx.PpAgentInteractions = 2; $ctx.PpAgentAuthoringEvents = 1
             $ctx.CopilotInteractions = 47; $ctx.CopilotPrompts = 12; $ctx.CopilotDaysActive = 9; $ctx.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'
             $ctx.CopilotHosts = 'Teams 30; Word 17'; $ctx.CopilotGroundedInteractions = 8; $ctx.CopilotPluginsEnabled = 2; $ctx.CopilotOtherInteractions = 4
+            $ctx.MicrosoftAgentInteractions = 6
             return $ctx
         }
         function script:New-AuditColumnsRec {
@@ -1134,25 +1136,26 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $script:sxLog | Should -Match "Tab 'Compliance Gap': rebuilt 1\W+2 rows" -Because 'the Compliance Gap tab is the one this script deletes and re-exports'
     }
 
-    It 'CONTROL: the internal workbook still carries all thirteen, together and in the CSV order, on every sheet that lists users' {
+    It 'CONTROL: the internal workbook still carries all fourteen, together and in the CSV order, on every sheet that lists users' {
+        $script:auditColumns.Count | Should -Be 14 -Because 'non-vacuity: the thirteen of audit-log PR 1 and the first-party agent column'
         foreach ($sheet in @('User Report', 'Dormant', 'Compliance Gap', 'Guest Account Review')) {
             $headers = Get-SheetHeaders -Path $script:internalFile -Sheet $sheet
             $headers | Should -Not -BeNullOrEmpty -Because "non-vacuity: the internal workbook has a '$sheet' sheet"
             $first = [array]::IndexOf($headers, $script:auditColumns[0])
             $first | Should -BeGreaterThan 0 -Because "'$sheet' of the internal workbook must keep $($script:auditColumns[0])"
-            @($headers[$first..($first + 12)]) | Should -Be $script:auditColumns -Because "'$sheet' of the internal workbook keeps the thirteen together, in the CSV order"
+            @($headers[$first..($first + 13)]) | Should -Be $script:auditColumns -Because "'$sheet' of the internal workbook keeps the fourteen together, in the CSV order"
         }
     }
 
-    It 'User Report has none of the thirteen and keeps every other column in its order' {
+    It 'User Report has none of the fourteen and keeps every other column in its order' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'User Report'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'User Report'
         @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer.Count | Should -Be ($internal.Count - 13)
+        $customer.Count | Should -Be ($internal.Count - 14)
         $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
     }
 
-    It 'A category tab this script keeps (Dormant) has none of the thirteen and keeps every other column in its order' {
+    It 'A category tab this script keeps (Dormant) has none of the fourteen and keeps every other column in its order' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Dormant'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Dormant'
         $customer | Should -Not -BeNullOrEmpty
@@ -1160,7 +1163,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
     }
 
-    It 'A category tab this script rebuilds (Compliance Gap) has none of the thirteen and keeps every other column in its order' {
+    It 'A category tab this script rebuilds (Compliance Gap) has none of the fourteen and keeps every other column in its order' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Compliance Gap'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Compliance Gap'
         $customer | Should -Not -BeNullOrEmpty
@@ -1168,7 +1171,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
     }
 
-    It 'A category tab this script does not manage (Guest Account Review) has none of the thirteen either' {
+    It 'A category tab this script does not manage (Guest Account Review) has none of the fourteen either' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Guest Account Review'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Guest Account Review'
         $customer | Should -Not -BeNullOrEmpty

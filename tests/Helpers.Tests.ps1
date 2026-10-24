@@ -1605,9 +1605,10 @@ Describe 'Test-AuditLogFamilyConfirmed' {
 
 Describe 'Set-AuditLogContextFields -- condition 5: a family that is not confirmed gets no measured zero, though the coverage switch is on' {
     BeforeAll {
-        # The stamper writes into any object that has the fourteen properties; a PSCustomObject stands in for the [UserContext] (this container has no using module).
-        $script:c5Names = @('PpAppLaunches', 'PpAppsDistinct', 'PpAppLastLaunchUtc', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
-        $script:c5Counts = @('PpAppLaunches', 'PpAppsDistinct', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
+        # The stamper writes into any object that has the fifteen properties (fourteen until the Copilot identity fix of 2026-10-24 added MicrosoftAgentInteractions, and the stamper THROWS on a
+        # property its target lacks); a PSCustomObject stands in for the [UserContext] (this container has no using module).
+        $script:c5Names = @('PpAppLaunches', 'PpAppsDistinct', 'PpAppLastLaunchUtc', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'MicrosoftAgentInteractions', 'CopilotInteractions', 'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
+        $script:c5Counts = @('PpAppLaunches', 'PpAppsDistinct', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'MicrosoftAgentInteractions', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
         function script:New-C5Context { $context = [ordered]@{}; foreach ($name in $script:c5Names) { $context[$name] = '' }; [pscustomobject]$context }
         function script:New-C5Tenant($Confirmed, $AuditProfile = @{}) {
             $family = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 5 }
@@ -1631,7 +1632,7 @@ Describe 'Set-AuditLogContextFields -- condition 5: a family that is not confirm
         Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant $confirmed)
         foreach ($name in $script:c5Names) { Assert-C5Blank $context.$name "$name ($Name)" }
     }
-    It 'CONTROL: the same tenant with all three families confirmed stamps the ten measured zeros, and the prompt figure, the dates and the host list stay blank' {
+    It 'CONTROL: the same tenant with all three families confirmed stamps the eleven measured zeros, and the prompt figure, the dates and the host list stay blank' {
         $context = New-C5Context
         Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant ([string[]]@('powerapps', 'flow', 'copilot')))
         foreach ($name in $script:c5Names) {
@@ -1641,7 +1642,7 @@ Describe 'Set-AuditLogContextFields -- condition 5: a family that is not confirm
     It 'reads the list per family: with only <Only> confirmed, only its metrics are zeros' -ForEach @(
         @{ Only = 'powerapps'; Zeros = @('PpAppLaunches', 'PpAppsDistinct') }
         @{ Only = 'flow'; Zeros = @('PpFlowAuthoringEvents') }
-        @{ Only = 'copilot'; Zeros = @('PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions') }
+        @{ Only = 'copilot'; Zeros = @('PpAgentInteractions', 'PpAgentAuthoringEvents', 'MicrosoftAgentInteractions', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions') }
     ) {
         $context = New-C5Context
         Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant ([string[]]@($Only)))

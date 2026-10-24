@@ -49,15 +49,21 @@
       - the summary of Get-AuditLogProbeSummary: whether ingestion is on, off or unread; how many searches were planned, accepted by the service,
         left pending or not submitted; the days read; the run's warnings, verbatim (they are fixed texts: a family name, a slice number, counts, an
         exception type name and an HTTP status; a refused poll shows with its permission sentence); and for each area its slices, records returned
-        and counted, the DISTINCT operation strings of the records returned with a count each and what the collector does with each; for Copilot
-        also the identity families seen (microsoftCopilot, studio, other, absent) with counts, where the identity was found (auditData, eventData)
-        with counts, the DISTINCT application hosts per identity family with counts, each marked as inside or outside the collector's fallback
+        and counted, the DISTINCT operation strings of the records returned with a count each and what the collector does with each, and for
+        every operation the records by actor category (eligible human actor, explicit non-human actor, missing or unresolved actor); for Copilot
+        also the identity families seen (microsoftCopilot, microsoftAgent, studio, other, absent) with counts, where the identity was found
+        (auditData, eventData) with counts, the identity FORMS with counts and by licence-type category (Premium, Starter, missing,
+        unrecognised), the DISTINCT application hosts per identity family with counts, each marked as inside or outside the collector's fallback
         table, and the records with and without message metadata; the number of Launched-app records; the time the submission and the reading took.
+    An identity FORM is built only from the collector's identity prefixes and its finite allowlists: the prefix, a listed surface or a listed app prints as
+    its canonical label, while the agent component of a MicrosoftAgent identity, the remainder of a Copilot Studio identity (an application id)
+    and every unknown or extra component print as <masked>. The licence type is printed only as one of its four categories.
     Operation and host strings are Microsoft's own labels (LaunchPowerApp, CopilotInteraction, Word, Teams ...) and are printed as they come, in
     quotes, cut down to printable ASCII and 64 characters. A value that holds an '@', a '/' or a '\' (a user name, a link, a path) is not a label:
     it is printed as (not a label), one line for each distinct value, and counted like any other. NOTHING ELSE of a record leaves the collector:
-    no user name, no tenant name or id, no search id, no date or time of a search, no link, no file or app name, no message or thread, and not the
-    raw application identity (a Copilot Studio identity carries an application id; only its normalised family is counted). Connect-LOA's own
+    no user name, no tenant name or id, no search id, no date or time of a search, no link, no file name, no app name (a listed Microsoft app label inside an identity form is the one exception), no message or thread, and not the
+    raw application identity (a Copilot Studio identity carries an application id; only its normalised family and its allowlisted form, every
+    other component masked, are counted). Connect-LOA's own
     console lines, warnings and non-terminating errors, which name the tenant and the application, are not shown. This is the reading of the
     setup script's promise that the audit log is read to count activity and that no file name, URL, message content or other raw audit content
     is kept, logged or exported.
@@ -217,7 +223,7 @@ try {
 
     $step = 'drain'
     $observations = [System.Collections.Generic.List[object]]::new()
-    $observe = { param($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource) $observations.Add(@($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource)) }
+    $observe = { param($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource, $IdentityForm, $LicenceCategory, $ActorCategory) $observations.Add(@($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource, $IdentityForm, $LicenceCategory, $ActorCategory)) }
     $result = & $Drain $handle $WaitMinutes $warn $observe
     $timer.Stop()
 

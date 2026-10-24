@@ -297,7 +297,7 @@ $tenantOpReservedTokens = @('PstnData')
 # inline test.
 $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
-# The orchestrator stamps the fourteen audit-log fields of every user through Helpers' Set-AuditLogContextFields (PR #365), once, after
+# The orchestrator stamps the fifteen audit-log fields of every user through Helpers' Set-AuditLogContextFields (PR #365), once, after
 # Build-UserContext and before the scenarios run (M365-LOA-v08.ps1, "Purview audit-log evidence"). The worker calls the SWEPT tree's own
 # copy for each seat, from the tenant data a trait put on the seat, so a change to the stamping is measured and a consumer of the fields
 # sees what the audit would hand it. A tree from before the function (a baseline from an older release) has none: the fields keep their

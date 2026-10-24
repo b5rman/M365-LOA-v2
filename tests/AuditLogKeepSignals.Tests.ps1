@@ -712,13 +712,14 @@ Describe 'N1 -- a count on a context is not proof of a loaded collection' {
     }
 }
 
-Describe 'Test-AuditLogHumanUse -- the five counts' {
+Describe 'Test-AuditLogHumanUse -- the six counts' {
     It 'reads <Metric> alone as a person at work once <Family> is confirmed, and as nothing while it is not' -ForEach @(
         @{ Metric = 'PpAppLaunches'; Family = 'powerapps' }
         @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow' }
         @{ Metric = 'PpAgentInteractions'; Family = 'copilot' }
         @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot' }
         @{ Metric = 'CopilotInteractions'; Family = 'copilot' }
+        @{ Metric = 'MicrosoftAgentInteractions'; Family = 'copilot' }
     ) {
         $context = New-KsBareContext @{ $Metric = 1 }
         $confirmed = Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed @($Family))
@@ -731,10 +732,10 @@ Describe 'Test-AuditLogHumanUse -- the five counts' {
         (Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed @())) | Should -BeFalse -Because 'the real, empty list'
         (Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed $null)) | Should -BeFalse -Because 'no list at all'
     }
-    It 'reads a count of 1, 3 and the numeric texts "3" and " 3 " as positive, and never a 0, a blank, an unreadable or a negative value, for any of the five' {
+    It 'reads a count of 1, 3 and the numeric texts "3" and " 3 " as positive, and never a 0, a blank, an unreadable or a negative value, for any of the six' {
         $metrics = @(
             @{ Metric = 'PpAppLaunches'; Family = 'powerapps' }, @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow' }, @{ Metric = 'PpAgentInteractions'; Family = 'copilot' },
-            @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot' }, @{ Metric = 'CopilotInteractions'; Family = 'copilot' })
+            @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot' }, @{ Metric = 'CopilotInteractions'; Family = 'copilot' }, @{ Metric = 'MicrosoftAgentInteractions'; Family = 'copilot' })
         $tenant = New-KsTenant -Confirmed @('powerapps', 'flow', 'copilot')
         $positives = @(1, 3, '3', ' 3 ', [long]7)
         $neverPositive = @(0, '', '   ', 'abc', -1, '-1', 3.5, '3.5', '1,234', $null, $true, $false, @(), @(3), @{ n = 3 }, [long]3000000000, '3 apples')
@@ -753,7 +754,7 @@ Describe 'Test-AuditLogHumanUse -- the five counts' {
                 $checked++
             }
         }
-        $checked | Should -Be 110 -Because 'non-vacuity: 5 metrics x (5 positive + 17 never-positive) values were decided'
+        $checked | Should -Be 132 -Because 'non-vacuity: 6 metrics x (5 positive + 17 never-positive) values were decided'
     }
     It 'needs one positive count only: a zero or a blank beside it changes nothing' {
         $tenant = New-KsTenant -Confirmed @('powerapps', 'flow', 'copilot')
@@ -3554,7 +3555,8 @@ Describe 'No scenario reads the audit-log gate, a family block or a raw count it
         # PR 3 (the Copilot readers): the pin's two lists live HERE, once. The scan of the scenario files and the self-check below read the SAME two lists, so a name taken out of
         # one is seen by the self-check (which spells the seven Copilot fields and every reader out literally). Commands: the PR 2 gate, then the stamper's raw readers and every
         # PRIVATE Copilot helper of Helpers.psm1 (the exported readers are the only way a scenario reaches the Copilot fields). Names: the tenant keys and the context counts, then the
-        # seven Copilot fields PR 3 adds (CopilotInteractions was already here).
+        # seven Copilot fields PR 3 adds (CopilotInteractions was already here), then MicrosoftAgentInteractions (the Copilot identity fix, 2026-10-24: a scenario reads the
+        # first-party agent evidence through the exported readers only, like every other count).
         $script:ksPinCommands = @(
             'Test-AuditLogAbsenceMeasurable', 'Test-AuditLogFamilyConfirmed', 'Get-AuditLogEligiblePositives', 'Get-AuditLogPositiveCount', 'Get-AuditLogConfirmedFamilies', 'Get-AuditLogFamilyFlag', 'Set-AuditLogContextFields',
             'Read-AuditLogEntryCount', 'Get-AuditLogCopilotStamp', 'Get-AuditLogPromptValue',
@@ -3562,7 +3564,8 @@ Describe 'No scenario reads the audit-log gate, a family block or a raw count it
         )
         $script:ksPinNames = @(
             'AuditLogConfirmedFamilies', 'AuditLogFamilies', 'AuditLogProfile', 'AuditLogCoverageConfirmed', 'AuditLogIngestionEnabled', 'PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions',
-            'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions'
+            'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions',
+            'MicrosoftAgentInteractions'
         )
         # What one parsed source breaks: "calls <command>" for each forbidden command it invokes by name and "reads <name>" for each forbidden name it spells as a string constant
         # (a member name after a dot is one). Emits the findings one by one, nothing when the source is clean: callers wrap the call in @(...).
@@ -3596,6 +3599,7 @@ Describe 'No scenario reads the audit-log gate, a family block or a raw count it
         @{ What = 'read of $ctx.CopilotPluginsEnabled'; Source = '$null = $ctx.CopilotPluginsEnabled'; Expected = 'reads CopilotPluginsEnabled' }
         @{ What = 'read of $ctx.CopilotOtherInteractions'; Source = '$null = $ctx.CopilotOtherInteractions'; Expected = 'reads CopilotOtherInteractions' }
         @{ What = 'read of $ctx.CopilotInteractions (PR 2)'; Source = '$null = $ctx.CopilotInteractions'; Expected = 'reads CopilotInteractions' }
+        @{ What = 'read of $ctx.MicrosoftAgentInteractions (the Copilot identity fix)'; Source = '$null = $ctx.MicrosoftAgentInteractions'; Expected = 'reads MicrosoftAgentInteractions' }
         @{ What = 'read of a context count by an indexer string'; Source = '$null = $ctx[''CopilotPrompts'']'; Expected = 'reads CopilotPrompts' }
         @{ What = 'metric name handed to Get-AuditLogUseItem -Metrics (the authoring metric is the F1 reader''s alone)'; Source = '$null = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Metrics @(''PpAgentAuthoringEvents'')'; Expected = 'reads PpAgentAuthoringEvents' }
         @{ What = 'call of Read-AuditLogEntryCount'; Source = '$null = Read-AuditLogEntryCount -Entry $entry -Key ''CopilotPrompts'''; Expected = 'calls Read-AuditLogEntryCount' }

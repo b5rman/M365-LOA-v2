@@ -8,6 +8,22 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The audit log collector reads the Copilot identities a real tenant writes, and counts
+  Microsoft's own agents as activity, not as paid Copilot use.** The first probe on a tenant whose
+  log records found two identity forms the collector did not read: Copilot.M365Copilot. and
+  MicrosoftAgent. identities. Copilot.M365Copilot. now counts as Microsoft 365 Copilot, beside the
+  documented Copilot.MicrosoftCopilot. form. Interactions with Microsoft's own agents, inside
+  Outlook, Word and PowerPoint, have a measure of their own. They count as a person at work, which
+  stands down inactivity findings and the Copilot reclaim, but never as use of the paid Microsoft
+  365 Copilot licence. An idle Copilot holder seen only through them gets the Copilot watchlist card
+  at no saving, with the sentence "The interactions with Microsoft first-party agents show activity,
+  but do not establish use of the paid Microsoft 365 Copilot license." No kind is confirmed yet, so
+  no assessment or figure changes on a real run. Every run changes the collected data: the user CSV
+  gains the column Microsoft First-Party Agent Interactions, and an alias interaction moves from
+  Copilot Other Interactions into the Copilot counts it belongs to. The probe prints more: identity
+  forms from fixed lists, everything else masked, and licence-type and actor categories. The licence
+  type decides nothing.
+
 - **Copilot holders the confirmed audit log shows prompting are read as active, and the Watchlist
   wording no longer claims zero use.** No kind is confirmed yet, so the log-based changes reach no
   real run until a later change confirms a kind by naming it, after a first live run on a tenant

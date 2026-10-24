@@ -70,17 +70,18 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 121 properties' {
+        It 'Returns PSCustomObject with 122 properties' {
             # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
             # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
             # 105 -> 106: column 106 'Archive Size (MB)'.
             # 106 -> 107 on 2026-10-12 (tenant spend): column 107 'Unassessed Licence Cost (EUR)'.
             # 107 -> 108 on 2026-10-12 (the second owner decision): column 108 'Unassessed Licence Claimed (EUR)'.
             # 108 -> 121 on 2026-10-19 (audit-log collector PR 1): columns 109-121, the thirteen audit-log evidence columns.
+            # 121 -> 122 on 2026-10-24 (the Copilot identity fix): column 122 'Microsoft First-Party Agent Interactions'.
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 121
+            $propCount | Should -Be 122
         }
 
         It 'Emits Unassessed Licence Cost (EUR) as column 107: the context''s UnassessedAnnualCost, unconditionally, 0 for an account that holds no Dynamics 365 app licence' {
@@ -101,7 +102,7 @@ Describe 'Build-UserRow' {
             $heldRow.'Annual License Cost (EUR)' | Should -Be 476.04 -Because 'the assessable cost is its own figure, not the sum of the two'
         }
 
-        It 'Emits Unassessed Licence Claimed (EUR) as column 108: unconditionally, 0 on a row that claims nothing, with the thirteen audit-log columns appended after it (2026-10-12, the second owner decision)' {
+        It 'Emits Unassessed Licence Claimed (EUR) as column 108: unconditionally, 0 on a row that claims nothing, with the audit-log columns appended after it (2026-10-12, the second owner decision)' {
             # Same row-zero rule as every column since 99: the CSV header comes from the first row alone, so a conditional column would vanish from the whole
             # file when the first row to sort claimed nothing. Column 107 keeps the whole Dynamics cost (it is still in the spend); column 108 is the part of it
             # the row BOOKS, which is what lifts the cap.
@@ -109,7 +110,7 @@ Describe 'Build-UserRow' {
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $row.PSObject.Properties.Name | Should -Contain 'Unassessed Licence Claimed (EUR)'
             $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
-            $row.PSObject.Properties.Name[107] | Should -Be 'Unassessed Licence Claimed (EUR)' -Because 'column 108 is the 108th property: the thirteen audit-log columns are appended after it, nothing is inserted before it'
+            $row.PSObject.Properties.Name[107] | Should -Be 'Unassessed Licence Claimed (EUR)' -Because 'column 108 is the 108th property: the audit-log columns are appended after it, nothing is inserted before it'
             # CONTROL: an account that holds a Dynamics licence but whose cards claim none still reads 0 here, and 1,092.00 in column 107.
             $held = New-MinimalUserContext
             $held.UnassessedAnnualCost = [decimal]1092.00
@@ -224,9 +225,9 @@ Describe 'Build-UserRow' {
             [array]::IndexOf($names, 'Unassessed Licence Cost (EUR)') | Should -Be ($base + 8)
             # Column 108 (2026-10-12, the second owner decision) appends after that.
             [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') | Should -Be ($base + 9)
-            # And these nine are followed by exactly the thirteen audit-log columns (2026-10-19, audit-log collector PR 1) and nothing else, so this stays an
-            # append rather than an insert.
-            $names.Count | Should -Be ($base + 10 + 13)
+            # And these nine are followed by exactly the fourteen audit-log columns (the thirteen of 2026-10-19, audit-log collector PR 1, and column 122 of the
+            # Copilot identity fix, 2026-10-24) and nothing else, so this stays an append rather than an insert.
+            $names.Count | Should -Be ($base + 10 + 14)
         }
 
         It 'emits Archive Size after Guest Invitation for a trimmed context that lacks the property' {
@@ -793,7 +794,7 @@ Describe 'Build-UserRow' {
     }
 }
 
-Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (audit-log collector PR 1, 2026-10-19)' {
+Describe 'Build-UserRow -- the fourteen audit-log evidence columns, 109-122 (audit-log collector PR 1, 2026-10-19; column 122 the Copilot identity fix, 2026-10-24)' {
     BeforeAll {
         # Test-HoldsCopilotLicence reads the module-scope catalogue Initialize-SkuData loaded, and nothing else in this file loads one. The seven Copilot columns are
         # surfaced for a Copilot licence HOLDER, so this Describe loads the real catalogue and gives the module-scope variable back afterwards (Initialize-SkuData
@@ -801,8 +802,8 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
         $script:alSavedCatalogue = & (Get-Module Helpers) { $script:SkuData }
         $script:alRepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
         Initialize-SkuData -ScriptRoot $script:alRepoRoot -WarningAction SilentlyContinue | Out-Null
-        # The thirteen columns in the plan's order, each with the context field it reads. The context holds FOURTEEN audit-log fields: CopilotLastInteractionUtc has
-        # NO column (the plan names thirteen, and the last-interaction date is not among them).
+        # The fourteen columns in the plan's order (the thirteen of audit-log PR 1, then column 122 of the Copilot identity fix), each with the context field it reads. The
+        # context holds FIFTEEN audit-log fields: CopilotLastInteractionUtc has NO column (the plan names thirteen, and the last-interaction date is not among them).
         $script:alColumns = [ordered]@{
             'Power Apps Launches'           = 'PpAppLaunches'
             'Power Apps Distinct'           = 'PpAppsDistinct'
@@ -817,6 +818,8 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
             'Copilot Grounded Interactions' = 'CopilotGroundedInteractions'
             'Copilot Plugins Enabled'       = 'CopilotPluginsEnabled'
             'Copilot Other Interactions'    = 'CopilotOtherInteractions'
+            # Column 122 is NOT a Copilot-licence column (it is not in $script:alCopilotColumns below): it is written for every account, a Copilot holder or not (DC).
+            'Microsoft First-Party Agent Interactions' = 'MicrosoftAgentInteractions'
         }
         $script:alCopilotColumns = @('Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts', 'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions')
         $script:alTextFields = @('PpAppLastLaunchUtc', 'CopilotLastInteractionUtc', 'CopilotHosts')
@@ -824,7 +827,7 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
         $script:alValues = [ordered]@{
             PpAppLaunches = 41; PpAppsDistinct = 42; PpAppLastLaunchUtc = '2026-10-10T08:30:15Z'; PpFlowAuthoringEvents = 44; PpAgentInteractions = 45
             PpAgentAuthoringEvents = 46; CopilotInteractions = 47; CopilotPrompts = 48; CopilotDaysActive = 49; CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'
-            CopilotHosts = 'Teams 47; Word 3'; CopilotGroundedInteractions = 51; CopilotPluginsEnabled = 52; CopilotOtherInteractions = 53
+            CopilotHosts = 'Teams 47; Word 3'; CopilotGroundedInteractions = 51; CopilotPluginsEnabled = 52; CopilotOtherInteractions = 53; MicrosoftAgentInteractions = 54
         }
         function script:New-AlContext {
             param([string[]]$Skus = @('SPE_E3'), [switch]$Filled, [switch]$Zeros)
@@ -854,13 +857,16 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
         & (Get-Module Helpers) { param($saved) $script:SkuData = $saved } $script:alSavedCatalogue
     }
 
-    It 'Emits the thirteen audit-log columns unconditionally, blank at their unread defaults, after column 108' {
+    It 'Emits the fourteen audit-log columns unconditionally, blank at their unread defaults, after column 108, column 122 last' {
         $ctx = New-MinimalUserContext
         $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
         $names = $row.PSObject.Properties.Name
-        $cols = @('Power Apps Launches','Power Apps Distinct','Power Apps Last Launch','Flow Authoring Events','Agent Interactions','Agent Authoring Events','Copilot Interactions','Copilot Prompts','Copilot Days Active','Copilot Hosts','Copilot Grounded Interactions','Copilot Plugins Enabled','Copilot Other Interactions')
+        $cols = @('Power Apps Launches','Power Apps Distinct','Power Apps Last Launch','Flow Authoring Events','Agent Interactions','Agent Authoring Events','Copilot Interactions','Copilot Prompts','Copilot Days Active','Copilot Hosts','Copilot Grounded Interactions','Copilot Plugins Enabled','Copilot Other Interactions','Microsoft First-Party Agent Interactions')
+        $cols.Count | Should -Be 14 -Because 'non-vacuity: the thirteen of audit-log PR 1 and the first-party agent column'
         [array]::IndexOf($names, $cols[0]) | Should -Be ([array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') + 1)
         for ($i = 1; $i -lt $cols.Count; $i++) { [array]::IndexOf($names, $cols[$i]) | Should -Be ([array]::IndexOf($names, $cols[$i-1]) + 1) }
+        [array]::IndexOf($names, 'Microsoft First-Party Agent Interactions') | Should -Be 121 -Because 'column 122 is the 122nd property, and it is the last one'
+        $names[$names.Count - 1] | Should -BeExactly 'Microsoft First-Party Agent Interactions'
         foreach ($c in $cols) { $row.$c | Should -Be '' }
     }
     It 'Round-trips Power Platform values for any holder, and Copilot values only for a Copilot licence holder' {
@@ -899,7 +905,7 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
             if ($script:alColumns[$column] -in $script:alTextFields) { Assert-AlBlank $row.$column $column } else { Assert-AlZero $row.$column $column }
         }
     }
-    It 'surfaces the six Power Platform columns for any account and blanks the seven Copilot columns for one without a Copilot licence, whatever the context holds: <Name>' -ForEach @(
+    It 'surfaces the seven licence-independent columns (the six Power Platform ones and column 122) for any account and blanks the seven Copilot columns for one without a Copilot licence, whatever the context holds: <Name>' -ForEach @(
         @{ Name = 'a suite alone'; Skus = @('SPE_E3') }
         @{ Name = 'Copilot Studio alone'; Skus = @('SPE_E3', 'COPILOT_STUDIO') }
         @{ Name = 'Security Copilot alone'; Skus = @('SPE_E3', 'MICROSOFT_SECURITY_COPILOT') }
@@ -919,7 +925,7 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
             }
         }
     }
-    It 'keeps a measured zero of a non-holder in the six Power Platform columns and blanks the Copilot ones' {
+    It 'keeps a measured zero of a non-holder in the six Power Platform columns and in column 122, and blanks the Copilot ones' {
         $row = Get-AlRow (New-AlContext -Skus @('SPE_E3') -Zeros)
         foreach ($column in $script:alColumns.Keys) {
             $field = $script:alColumns[$column]
@@ -969,7 +975,7 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
         }
     }
     It 'reads every audit-log column through a property guard: the shipped expression gives the empty text, under strict mode, for a context that lacks the field, and its value otherwise' {
-        # A [UserContext] built in a test always has the fourteen fields, so the guard's else branch cannot be reached through Build-UserRow itself (the same is true of
+        # A [UserContext] built in a test always has the fifteen fields, so the guard's else branch cannot be reached through Build-UserRow itself (the same is true of
         # 'Archive Size (MB)'); it exists for a class loaded from before the field, where an unguarded read throws under StrictMode. So the expression of each column is
         # LIFTED from the shipped source and evaluated here against a bare object, under Set-StrictMode, with the holder flag as the only other input.
         $tokens = $null; $parseErrors = $null
@@ -1002,7 +1008,7 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
             }
         }
     }
-    It 'writes all thirteen headers to the CSV even when row zero is a non-holder that read nothing, and each cell survives the CSV: blank, a measured 0, a count, a date, a host list' {
+    It 'writes all fourteen headers to the CSV even when row zero is a non-holder that read nothing, and each cell survives the CSV: blank, a measured 0, a count, a date, a host list' {
         $folder = Join-Path $TestDrive 'audit-log-columns'
         $zeroRow = Get-AlRow (New-AlContext -Skus @('SPE_E3'))
         $holder = New-AlContext -Skus @('SPE_E3', 'Microsoft_365_Copilot') -Filled
@@ -1012,7 +1018,7 @@ Describe 'Build-UserRow -- the thirteen audit-log evidence columns, 109-121 (aud
         $path = Export-LicenseOptimizationCsv -Rows @($zeroRow, $holderRow) -OutputFolder $folder -Timestamp '20261019_100000'
         $header = [System.IO.File]::ReadAllLines($path)[0]
         $quoted = ($script:alColumns.Keys | ForEach-Object { '"' + [regex]::Escape($_) + '"' }) -join ','
-        $header | Should -Match ('"Unassessed Licence Claimed \(EUR\)",' + $quoted + '$') -Because 'the thirteen headers follow column 108 in order and end the file'
+        $header | Should -Match ('"Unassessed Licence Claimed \(EUR\)",' + $quoted + '$') -Because 'the fourteen headers follow column 108 in order and end the file'
         $back = @(Import-Csv -LiteralPath $path)
         $back.Count | Should -Be 2
         foreach ($column in $script:alColumns.Keys) { $back[0].$column | Should -BeExactly '' -Because "row zero read nothing in $column" }
@@ -1048,20 +1054,22 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 121 columns' {
+    It 'Header row has 122 columns' {
         # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
         # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
         # 105 -> 106: column 106 'Archive Size (MB)'.
         # 106 -> 107 on 2026-10-12 (tenant spend): column 107 'Unassessed Licence Cost (EUR)'.
         # 107 -> 108 on 2026-10-12 (the second owner decision): column 108 'Unassessed Licence Claimed (EUR)'.
         # 108 -> 121 on 2026-10-19 (audit-log collector PR 1): columns 109-121, the thirteen audit-log evidence columns.
+        # 121 -> 122 on 2026-10-24 (the Copilot identity fix): column 122 'Microsoft First-Party Agent Interactions'.
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 121
-        $firstLine | Should -Match '"Copilot Other Interactions"$' -Because 'column 121 is the last header even when row zero holds no Copilot licence and nothing was read from the audit log'
+        $columnCount | Should -Be 122
+        $firstLine | Should -Match '"Microsoft First-Party Agent Interactions"$' -Because 'column 122 is the last header even when row zero holds no Copilot licence and nothing was read from the audit log'
+        $firstLine | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions"$' -Because 'column 122 follows column 121 directly: nothing is wedged between them'
         $firstLine | Should -Match '"Unassessed Licence Cost \(EUR\)","Unassessed Licence Claimed \(EUR\)","Power Apps Launches"' -Because 'columns 107 and 108 stay where they were, and column 109 follows 108 directly, even when row zero claims no Dynamics licence'
         $firstLine | Should -Match '"Archive Size \(MB\)","Unassessed Licence Cost \(EUR\)"' -Because 'column 106 stays where it was'
     }
@@ -1722,7 +1730,7 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00))
         $path = Export-LicenseOptimizationCsv -Rows @($row) -OutputFolder $folder -Timestamp '20261012_130100'
         $back = @(Import-Csv -LiteralPath $path)[0]
-        [array]::IndexOf($back.PSObject.Properties.Name, 'Unassessed Licence Claimed (EUR)') | Should -Be 107 -Because 'column 108 keeps its place: the thirteen audit-log columns follow it'
+        [array]::IndexOf($back.PSObject.Properties.Name, 'Unassessed Licence Claimed (EUR)') | Should -Be 107 -Because 'column 108 keeps its place: the audit-log columns follow it'
         [decimal]::Parse($back.'Unassessed Licence Claimed (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) | Should -Be 1092.00
     }
 }

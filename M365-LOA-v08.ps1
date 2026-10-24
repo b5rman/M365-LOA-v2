@@ -240,6 +240,7 @@ $_requiredCtxProps = @(
     'PpFlowAuthoringEvents',
     'PpAgentInteractions',
     'PpAgentAuthoringEvents',
+    'MicrosoftAgentInteractions',
     'CopilotInteractions',
     'CopilotPrompts',
     'CopilotDaysActive',
@@ -908,7 +909,7 @@ foreach ($upn in $allUPNs) {
         # -- Purview audit-log evidence (pre-computed, stages 3-0 and 3h) --
         # Stamped HERE like the Power BI fields below, and not by Build-UserContext, which receives no audit-log data (a new parameter on its signature is
         # the catastrophic-failure class: a renamed or extra parameter made every user throw). ONE call per user, before the scenarios and the CSV row read
-        # the context: it sets the fourteen fields metric by metric, copies every observed positive, and stamps a zero only for a family whose absence
+        # the context: it sets the fifteen fields metric by metric, copies every observed positive, and stamps a zero only for a family whose absence
         # Test-AuditLogAbsenceMeasurable says is measurable (else the field stays blank). It writes nothing and logs nothing: the user principal name
         # is only its lookup key.
         Set-AuditLogContextFields -Ctx $ctx -Upn $upn -Tenant $TenantContext
