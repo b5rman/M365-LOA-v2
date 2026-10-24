@@ -23,8 +23,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 298,224 seats
-# (327 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-24, later still (the Copilot identity fix: an interaction with a Microsoft
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 300,048 seats
+# (329 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-24, the last change that day (every loader of this file passes -SkipLimitCheck, THE SIZE
+# LIMIT below) added two shapes, no trait and no stack: the 58.6 GB mailbox beside the first-party-agent pair (nonGuestNoActBigMbxAlMsAgentC and its unconfirmed twin,
+# 170's side of 050's gate, which the identity fix left out to keep the last units of the cap free); 2026-10-24, later still (the Copilot identity fix: an
+# interaction with a Microsoft
 # first-party agent is a person at work once the copilot family is confirmed, and nothing more) added two traits, twelve shapes and no stack: alMsAgentC (the
 # copilot family confirmed, a profile entry whose only key is MicrosoftAgentInteractions = 6) and its unconfirmed twin alMsAgent (the control that no card
 # moves), each on six base seats the audit-log consumers meet it on -- the member with no activity (050's NO_ACTIVITY and, on the two stacks that hold Copilot,
@@ -33,7 +36,7 @@
 # the F1-fit seat (080, 081 and 265: no F1 effect, the F1 rule reads agent authoring alone) and the entitled email-only seat (090, 091 and 256: no Teams effect,
 # the interaction names no host). THE ENTRY IS SPARSE, as alAgentChat's is: the stamping reads a count the entry does not hold exactly as the zero or the blank of a
 # complete entry (tests/SeatSweep.Tests.ps1 pins it in both regimes, the coverage statement off and an absence the log can measure), so the zeros and the two false
-# flags a complete entry lists would stamp nothing more and only spend the room the file does not have (THE SIZE LIMIT, below). THE COLLECTOR'S IDENTITY ALIAS IS
+# flags a complete entry lists would stamp nothing more and were left out while the file was at its size cap (THE SIZE LIMIT, below). THE COLLECTOR'S IDENTITY ALIAS IS
 # INVISIBLE TO THE GRID: a real tenant writes the Microsoft 365 Copilot identity as Copilot.M365Copilot.<surface> (Apps, BizChat, WebChat, CoworkChat), which the
 # collector now classifies as that family beside Learn's Copilot.MicrosoftCopilot.<surface>, but a trait carries the profile entry the collector would have written
 # AFTER classification, so no identity string ever reaches a seat and a sweep cannot tell the two forms apart; tests/AuditLogCollection.Tests.ps1 covers the alias.
@@ -266,16 +269,16 @@
 # two controls) for 040-Dormant's DORMANT_ADMIN hand-off -- 108 shapes. Nothing here is read by
 # the audit itself.
 #
-# THE SIZE LIMIT. THIS FILE IS NEARLY AT THE LIMIT OF Import-PowerShellDataFile: PowerShell refuses to turn a data file above a size into a table unless the caller passes
-# -SkipLimitCheck (a switch since PowerShell 7.2; Microsoft documents the default as 500 keys and a maximum of 5000 AST nodes). Measured 2026-10-24 on pwsh 7.6.4 by adding
-# filler shapes to master 0b4be729, the file's unit is one for every key, one for every scalar value (a string, a number, $true, $false) and one more for every non-empty
-# array on top of its elements; an empty array or table, a comment and a blank line cost nothing. A grid over the limit loads through NONE of its loaders
-# (tools/Invoke-SeatSweep.ps1, tools/SeatSweep.Worker.ps1 and the tests that import it; none passes -SkipLimitCheck), and the error does not name the cause: "Cannot generate
-# a PowerShell object for a ScriptBlock evaluating dynamic expressions", followed by the whole file. Master had 170 units of room. A shape of one trait costs 3 and a shape of
-# four traits 6; a trait with its family table costs 49 to 54, and the eight extra keys of a complete Copilot entry 16 more. The Copilot identity fix spent 161 (two traits 103,
-# twelve shapes 58) and left 9; complete entries and fourteen shapes would have needed 201. A trait or a shape beyond that needs -SkipLimitCheck on every loader (PowerShell
-# 7.2 or later), which is a change to those files and to the tests that import the grid; tests/SeatSweep.Tests.ps1 fails by name when the file stops loading, and its
-# Get-GridCopyText starts every grid copy a test grows (a trait, a shape or a stack of its own) from this grid without the audit-log traits that test does not sweep.
+# THE SIZE LIMIT. THIS FILE SITS AT THE DEFAULT SIZE CAP OF Import-PowerShellDataFile: ONE MORE KEY OR SHAPE TAKES IT PAST, SO EVERY LOADER PASSES -SkipLimitCheck (a
+# switch since PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare; Microsoft documents the default cap as 500 keys and a maximum of
+# 5000 AST nodes). Measured 2026-10-24 on pwsh 7.6.4, the file's unit is one for every key, one for every scalar value (a string, a number, $true, $false) and one more
+# for every non-empty array on top of its elements; an empty array or table, a comment and a blank line cost nothing. The Copilot identity fix left the file 9 units
+# under the cap and the 58.6 GB mailbox pair spent 8 of them, so the file still loads without the switch today -- but a load without it is no evidence the switch is in
+# place, and past the cap a loader without it fails with an error that does not name the cause: "Cannot generate a PowerShell object for a ScriptBlock evaluating
+# dynamic expressions", followed by the whole file. The switch lifts the size cap only: the file is still read as data and never run (measured 2026-10-24 on pwsh 7.6.4:
+# a data file holding a command or a subexpression is refused with the switch too, and nothing in it ran). tests/SeatSweep.Tests.ps1 fails by name on any
+# Import-PowerShellDataFile call in tools/ or tests/ without the switch (the readers of other, small data files are listed there) and sweeps a copy grown far past the
+# cap end to end, so a new loader of this file passes the switch too.
 #
 # A TRAIT KEY THE SWEPT TREE'S CLASS DOES NOT DECLARE IS SKIPPED THERE, not fatal: the
 # worker leaves the property at its class default, records the key under the run's
@@ -875,7 +878,7 @@
         # nothing more: not a Copilot interaction, a prompt, a day, a host, an agent interaction or an authoring event, no Teams use, and no proof that the paid Microsoft 365
         # Copilot licence was used. The entry holds the one count the collector writes for an account whose only record is such an interaction, MicrosoftAgentInteractions = 6, and
         # nothing else: sparse like alAgentChat's, because the stamping reads a count the entry does not hold exactly as the zero or the blank of the complete entry the collector
-        # writes (every count 0 or blank, the two verified flags false), and the file has no room for the zeros (the header, THE SIZE LIMIT). Two traits, the confirmed form being
+        # writes (every count 0 or blank, the two verified flags false), and the zeros were left out while the file was at its size cap (the header, THE SIZE LIMIT). Two traits, the confirmed form being
         # the unconfirmed one plus the confirmation list, as every pair above is:
         #   alMsAgent  -- the unconfirmed state, the real one today: the stamping keeps the count and no card moves (the control);
         #   alMsAgentC -- the same entry with every family confirmed.
@@ -1415,12 +1418,13 @@
         nonGuestEmailEntitledAlCopilotTeamsC = @('exchangeRows', 'emailOnlyEntitled', 'alCopilotTeamsC')
         nonGuestEmailEntitledAlCopilotTeams  = @('exchangeRows', 'emailOnlyEntitled', 'alCopilotTeams')
         nonGuestEmailEntitledTeamsChat3      = @('exchangeRows', 'emailOnlyEntitled', 'teamsChat3')
-        # 2026-10-24, the Copilot identity fix: the first-party-agent traits on the six base seats the audit-log consumers meet a person-at-work reading on, each confirmed form
+        # 2026-10-24, the Copilot identity fix: the first-party-agent traits on the base seats the audit-log consumers meet a person-at-work reading on, each confirmed form
         # beside its unconfirmed twin (the control that no card moves). nonGuestNoAct is 050's NO_ACTIVITY seat AND, on the two stacks that hold Copilot, the idle Copilot holder of 100:
         # the stack decides holding, so an idle holder has no shape of its own (a second pair on the same traits would be the same seat twice). Then 125's licensed guest without a
         # mailbox (and 100 beside it), 135's dormant external forward and 130's POP3-only mailbox; and the two controls: the F1-fit seat (080, 081 and 265 -- the F1 rule reads agent
         # authoring alone, so no F1 card moves on the interaction) and the licensed member with email alone who is entitled to Teams (090, 091 and 256 -- the interaction names no
-        # host, so no Teams decision moves). The 58.6 GB mailbox (nonGuestNoActBigMbx, 170's twin of 050's gate) has no pair here: it would take 8 of the 9 units the file has left.
+        # host, so no Teams decision moves). Then, added later the same day, the 58.6 GB mailbox with no other activity (nonGuestNoActBigMbx), 170's side of 050's gate: with the
+        # confirmed interaction 050's NO_ACTIVITY stands down and 170's STORAGE_WARNING takes the seat, as beside a confirmed launch; unconfirmed, the seat books as the plain one.
         nonGuestNoActAlMsAgentC          = @('alMsAgentC')
         nonGuestNoActAlMsAgent           = @('alMsAgent')
         gNoMbxAlMsAgentC                 = @('guest', 'noMbx', 'alMsAgentC')
@@ -1433,6 +1437,8 @@
         nonGuestF1FitAlMsAgent           = @('f1Fit', 'alMsAgent')
         nonGuestEmailEntitledAlMsAgentC  = @('exchangeRows', 'emailOnlyEntitled', 'alMsAgentC')
         nonGuestEmailEntitledAlMsAgent   = @('exchangeRows', 'emailOnlyEntitled', 'alMsAgent')
+        nonGuestNoActBigMbxAlMsAgentC    = @('bigMbx', 'alMsAgentC')
+        nonGuestNoActBigMbxAlMsAgent     = @('bigMbx', 'alMsAgent')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

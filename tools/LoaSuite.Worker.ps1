@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 <#
 .SYNOPSIS
     One shard of tools/Invoke-LoaSuite.ps1: runs the test files of a job under Pester and writes a small JSON result.

@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 <#
 .SYNOPSIS
     Runs the Pester suite as balanced shards in parallel child processes, and fails on anything that is not a clean pass.

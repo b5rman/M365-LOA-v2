@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 <#
 .SYNOPSIS
     Differential seat sweep: the implementer gate for any change that decides a euro figure.
@@ -137,7 +137,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Ref') {
 Test-SweepTree -Path $baselineRoot -What 'Baseline'
 if (-not $CandidateLabel) { $CandidateLabel = Split-Path -Leaf $candidateRoot }
 
-$grid = Import-PowerShellDataFile -Path $gridFull
+# -SkipLimitCheck (PowerShell 7.2, hence the #Requires line): the grid sits at the data-file size cap
+# Import-PowerShellDataFile applies by default, so one more key or shape takes it past. The switch lifts the
+# cap only; the file is still read as data and never run (the grid header, THE SIZE LIMIT).
+$grid = Import-PowerShellDataFile -Path $gridFull -SkipLimitCheck
 # Unmeasured is not zero: a grid without removal tags would make the co-fire pass look for
 # nothing and report "0 new pairs" as if it had checked. Refuse it.
 $removalTags = @()

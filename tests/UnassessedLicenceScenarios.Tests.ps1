@@ -53,7 +53,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     $script:ulRoot = (Resolve-Path "$PSScriptRoot\..").Path
     $script:ulSku = Initialize-SkuData -ScriptRoot $script:ulRoot -WarningAction SilentlyContinue 6> $null
-    $script:ulGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:ulGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:ulScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:ulEur = [string][char]0x20AC
     $script:ulDyn = 'DYN365_ENTERPRISE_SALES'            # a Dynamics 365 app licence with a price (91.00 a month)

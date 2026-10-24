@@ -18,7 +18,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
     $script:glSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
-    $script:glGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:glGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:glScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:gl130 = @($script:glScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]
 

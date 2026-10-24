@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 <#
 .SYNOPSIS
     The per-tree half of the seat sweep: runs the FULL scenario set of ONE tree over the grid
@@ -53,8 +53,8 @@ $ErrorActionPreference = 'Stop'
 # colour codes (some hosts emit them even into a redirected log), a wrapped line's continuation
 # no longer starts with the error view's "|" gutter, so the message cannot be read back in one
 # piece -- tests/SeatSweep.Tests.ps1 matched it only where no codes were written (2026-10-02).
-# $PSStyle exists from PowerShell 7.2; this script declares 7.0 and runs under strict mode.
-if (Get-Variable -Name PSStyle -Scope Global -ErrorAction SilentlyContinue) { $PSStyle.OutputRendering = 'PlainText' }
+# $PSStyle exists from PowerShell 7.2, the version this script declares.
+$PSStyle.OutputRendering = 'PlainText'
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
@@ -95,7 +95,10 @@ $allScenarios = @(Import-Scenarios -Path (Join-Path $Root 'scenarios'))
 if ($allScenarios.Count -eq 0) { throw "No scenario loaded from $Root\scenarios" }
 Reset-ScenarioErrorTotal
 
-$grid = Import-PowerShellDataFile -Path $GridPath
+# -SkipLimitCheck: the grid sits at the data-file size cap Import-PowerShellDataFile applies by default, so one more
+# key or shape takes it past (the grid header, THE SIZE LIMIT). The switch lifts the cap only; the file is still
+# read as data and never run.
+$grid = Import-PowerShellDataFile -Path $GridPath -SkipLimitCheck
 
 # -- disabled plans: resolved by the SWEPT tree's own code --
 # A trait's _DisabledPlans names a Microsoft service plan switched off on a held licence, the way

@@ -36,7 +36,7 @@ BeforeAll {
     # The SAME object Helpers holds (Initialize-SkuData returns its module-scope SkuData by
     # reference), so removing a price row from THIS map is what Get-SkuMonthlyPrice sees.
     $script:gdSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
-    $script:gdGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:gdGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:gdScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:gdInv = [System.Globalization.CultureInfo]::InvariantCulture
 

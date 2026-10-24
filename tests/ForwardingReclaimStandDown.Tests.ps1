@@ -21,7 +21,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
     $script:frSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
-    $script:frGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:frGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:frScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:fr135 = @($script:frScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })[0]
 

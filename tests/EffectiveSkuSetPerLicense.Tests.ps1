@@ -70,7 +70,7 @@ BeforeAll {
     # maps from the grid's ServicePlans through SkuInventory's helpers, EffectiveSkuSet per licence
     # (or, with -NoLicenseMap, the flat filter and no map -- what master built), and the two
     # entitlement flags read off it as Build-UserContext reads them. Returns the recs.
-    $script:esGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:esGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     $script:esScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     function script:Invoke-EsGridSeat {

@@ -31,7 +31,7 @@ BeforeAll {
     $script:pbSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
     $script:pbRows = $script:pbSkuData.SuiteIncludes
     $script:pbScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
-    $script:pbGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:pbGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:pbUpn = $script:pbGrid.Base.UPN
     $script:pbEur = [char]0x20AC
     $script:pbProAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)

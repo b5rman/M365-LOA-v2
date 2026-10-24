@@ -29,7 +29,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     $script:cpRoot = (Resolve-Path "$PSScriptRoot\..").Path
     $script:cpSku = Initialize-SkuData -ScriptRoot $script:cpRoot -WarningAction SilentlyContinue
-    $script:cpGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:cpGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:cpScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:cpEur = [string][char]0x20AC
 
