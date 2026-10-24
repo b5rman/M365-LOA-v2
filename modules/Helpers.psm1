@@ -2142,7 +2142,7 @@ function Get-AuditLogUseItem {
         The eligible positives' phrases joined "A, B and C", then the window phrase of the families they come from (Get-AuditLogUsePhrase: the plain
         "observed in the last 90 days" when every family was read completely, the partial form otherwise). Only what Get-AuditLogEligiblePositives
         returns is named: an unconfirmed family's count, a 0, a blank, an unreadable count, an unloaded collection and a profile that is not a dictionary
-        are left out of the words as well as out of the decision. EXPORTED because scenarios 170 and 125 call it from their Evaluate blocks (the audit
+        are left out of the words as well as out of the decision. EXPORTED because scenarios 170, 125, 095 and 100 call it from their Evaluate blocks (and Test-AuditLogFirstPartyAgentUse and Get-AuditLogF1RightsItem through -Metrics) (the audit
         contribution ALONE, not the human-use builder's whole result, which also carries web, Cloud PC and Power BI items; 125 only where its Power
         Platform note does not already name a launch or a flow); Get-HumanAppUseEvidence (130 and 135) adds
         the same phrase as ONE item, so the cards list it once.

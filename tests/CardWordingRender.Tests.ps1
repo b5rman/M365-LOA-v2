@@ -2665,7 +2665,7 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         ($Words -gt 40) | Should -Be ($Verdict -like 'OVER*') -Because "$Case : the verdict follows the measurement"
         ($FiveWords -gt 40) | Should -Be ($FiveVerdict -like 'already over*') -Because "$Five : the five-leg verdict follows the measurement"
         $wholeBullets = { Assert-CwWholeBullets $Case -KnownPronounLed @($evidence, $script:cwContradicts) }
-        if ($Check -eq 'refuses') { $wholeBullets | Should -Throw -Because "$Case : the 40-word rule bites on this bullet, so the limit is disclosed here and not hidden" }
+        if ($Check -eq 'refuses') { $wholeBullets | Should -Throw -ExpectedMessage '*rendered bullet over 40 words*' -Because "$Case : the 40-word rule bites on this bullet, so the limit is disclosed here and not hidden" }
         else { $wholeBullets | Should -Not -Throw }
         @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the comparison figure is prose and never a chip"
         [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"

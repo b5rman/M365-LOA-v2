@@ -1537,7 +1537,7 @@ Describe 'The consumer census -- an agent-only CONFIRMED seat against its UNCONF
         Assert-IdfSameRun $census.Quiet $census.Master 'the quiet control'
     }
 
-    It '<Name>: a confirmed first-party agent count moves NOTHING -- merged master''s card byte for byte with the copilot family confirmed (the unconfirmed twin and the quiet control too), and the quiet control''s card with every family confirmed and the coverage stated -- <Why>' -ForEach @(
+    It '<Name>: a confirmed first-party agent count moves NOTHING -- the card this tree writes with no audit data (these consumers are master''s code), byte for byte, with the copilot family confirmed (the unconfirmed twin and the quiet control too), and the quiet control''s card with every family confirmed and the coverage stated -- <Why>' -ForEach @(
         @{ Name = '080 F1 body note'; Files = @('080-FrontlinePipeline.ps1'); Make = { New-IdfF1Seat }; Tag = 'FRONTLINE'; Why = 'no launch, no flow event and no authoring event: F1 is neither blocked nor sent to F3' }
         @{ Name = '081 F1 callout (Business Basic)'; Files = @('081-BusinessToFrontline.ps1'); Make = { New-IdfF1Seat -Skus @('O365_BUSINESS_ESSENTIALS') }; Tag = 'FRONTLINE_DOWNGRADE'; Why = 'the same, on 081''s booked arm' }
         @{ Name = '265 booked F1 card (F3 holder)'; Files = @('265-F3ToF1Downgrade.ps1'); Make = { New-IdfF1Seat -Skus @('SPE_F1') }; Tag = 'F3_TO_F1'; Why = 'the F1 saving stands: chat never blocks F1' }

@@ -428,7 +428,7 @@
                     $wlDetail = if ($wlParts.Count -gt 0) { " ($($wlParts -join ', '))" } else { "" }
 
                     # Audit-log PR 3 (spec 6.2 and 6.4): what the log shows is a sentence of its own after the lead -- "The audit log shows <item>." -- and never a part of
-                    # the lead's workload list (five signals on a partial window measured 33 words on their own, plan finding N5). Where that evidence includes Copilot
+                    # the lead's workload list (five signals on a partial window measured 33 words on their own, plan finding N5; six since the identity fix, 39 words). Where that evidence includes Copilot
                     # interactions, a second sentence says none of them is a verified prompt (a verified prompt makes the holder COPILOT_ACTIVE above, so on this arm none
                     # is). Both are empty while nothing is confirmed (strict D1); the unmeasured arm puts them before its notice.
                     # Owner decision 2026-10-24 (ledger I3-5), a wording decision only: being on this watchlist never establishes ZERO Copilot use -- the usage report may be unavailable, or
