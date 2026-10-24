@@ -240,6 +240,7 @@ $_requiredCtxProps = @(
     'PpFlowAuthoringEvents',
     'PpAgentInteractions',
     'PpAgentAuthoringEvents',
+    'MicrosoftAgentInteractions',
     'CopilotInteractions',
     'CopilotPrompts',
     'CopilotDaysActive',

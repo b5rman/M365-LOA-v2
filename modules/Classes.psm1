@@ -313,6 +313,15 @@ class UserContext {
     # agents created, published or shared. Neither is Microsoft 365 Copilot use.
     [object]$PpAgentInteractions = ''
     [object]$PpAgentAuthoringEvents = ''
+    # Microsoft first-party agents (family copilot; the Copilot identity fix, 2026-10-24):
+    # interactions with the agents Microsoft ships inside its own apps (identity
+    # MicrosoftAgent.* on a CopilotInteraction record). Human workload activity ONLY: never a
+    # Microsoft 365 Copilot interaction, prompt, day, host, grounded or plugin count, never
+    # Copilot Studio use or authoring, and never evidence that a paid Copilot seat was
+    # consumed. Stamped like the counts above (a readable positive is kept whatever the
+    # confirmation and the licence, a zero only through the absence predicate) and written to
+    # CSV column 122 for EVERY account, a Copilot holder or not: it is not a Copilot-licence fact.
+    [object]$MicrosoftAgentInteractions = ''
     # Microsoft 365 Copilot (family copilot): interactions (identity-confirmed or by the host
     # fallback), the verified prompts among them, the distinct UTC days with one, the last one,
     # the per-host counts as "Teams 12; Word 3; Chat 40", the interactions that touched at least

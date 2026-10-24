@@ -1468,10 +1468,10 @@ Describe 'Strict D1 across the readers -- on an UNCONFIRMED family every one fai
     }
 }
 
-Describe 'The Helpers exports of PR 3 -- five readers exported, four helpers private, -Host an alias, -Families and -Metrics optional string arrays' {
-    It 'exports the five readers and keeps the helpers they share private' {
+Describe 'The Helpers exports of PR 3 -- six readers exported (Get-AuditLogF1RightsItem is the sixth), the helpers they share private, -Host an alias, -Families and -Metrics optional string arrays' {
+    It 'exports the six readers (and Get-AuditLogUseItem, which gained -Families and -Metrics) and keeps the helpers they share private' {
         $exported = (Get-Module Helpers).ExportedFunctions.Keys
-        foreach ($name in 'Test-AuditLogCopilotPromptVerified', 'Get-AuditLogCopilotUse', 'Get-AuditLogCopilotHostCount', 'Get-AuditLogCopilotSummaryState', 'Test-AuditLogAgentAuthoringBlocksF1', 'Get-AuditLogUseItem') { $exported | Should -Contain $name }
+        foreach ($name in 'Test-AuditLogCopilotPromptVerified', 'Get-AuditLogCopilotUse', 'Get-AuditLogCopilotHostCount', 'Get-AuditLogCopilotSummaryState', 'Test-AuditLogAgentAuthoringBlocksF1', 'Get-AuditLogF1RightsItem', 'Get-AuditLogUseItem') { $exported | Should -Contain $name }
         foreach ($name in 'Test-AuditLogCopilotEligible', 'Get-AuditLogCopilotCountMember', 'ConvertFrom-AuditLogCopilotHostList', 'Get-AuditLogCopilotHostSentence', 'Get-AuditLogCopilotStamp', 'Get-AuditLogPromptValue', 'Read-AuditLogEntryCount') {
             $exported | Should -Not -Contain $name -Because "$name is private"
             InModuleScope Helpers -Parameters @{ name = $name } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $name, which the module is expected to define"

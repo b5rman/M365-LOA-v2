@@ -4483,7 +4483,7 @@ Describe 'ExoCollection.psm1 -- the export statement' {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------------
-# Task 7: the fourteen UserContext fields and Helpers' Set-AuditLogContextFields (the per-metric stamping table, spec section 5)
+# Task 7: the fifteen UserContext fields (fourteen when this Describe was written, fifteen since the Copilot identity fix of 2026-10-24) and Helpers' Set-AuditLogContextFields (the per-metric stamping table, spec section 5)
 #
 # Two Pester facts shape the assertions below (measured on Pester 5.7.1, 2026-10-19): Should -Be compares "Expected -eq Actual", so
 # 0 | Should -Be '' FAILS but '' | Should -Be 0 PASSES (0 -eq '' is true in PowerShell). A blank field therefore cannot hide behind
@@ -4498,8 +4498,8 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         function script:New-Fam([bool]$Complete, [bool]$Observed, [int]$DaysRead = 90) { @{ Loaded = $true; Complete = $Complete; PipelineObserved = $Observed; DaysRead = $DaysRead; RecordCount = [int]$Observed } }
         function script:New-Entry { @{ AppLaunches=0; AppsDistinct=0; AppLastLaunchUtc=''; FlowAuthoringEvents=0; CopilotInteractions=0; CopilotPrompts=''; CopilotDaysActive=0; CopilotLastInteractionUtc=''; CopilotHosts=''; CopilotGroundedInteractions=0; CopilotPluginsEnabled=0; AgentInteractions=0; AgentAuthoringEvents=0; CopilotOtherInteractions=0 } }
         # --- fixtures of the strengthening tests -----------------------------------------------------------------------------------
-        # The fourteen fields of the plan, and the three that hold text (a UTC date or a host list); the other eleven hold a count.
-        $script:auditFieldNames = @('PpAppLaunches', 'PpAppsDistinct', 'PpAppLastLaunchUtc', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
+        # The fifteen fields (the plan's fourteen and the Copilot identity fix's MicrosoftAgentInteractions), and the three that hold text (a UTC date or a host list); the other twelve hold a count.
+        $script:auditFieldNames = @('PpAppLaunches', 'PpAppsDistinct', 'PpAppLastLaunchUtc', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'MicrosoftAgentInteractions', 'CopilotInteractions', 'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
         $script:auditTextFields = @('PpAppLastLaunchUtc', 'CopilotLastInteractionUtc', 'CopilotHosts')
         # Every count and text of an entry at a distinct positive value, so a field read from the wrong key shows.
         function script:New-FullEntry { @{ AppLaunches = 4; AppsDistinct = 2; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; FlowAuthoringEvents = 3; CopilotInteractions = 12; CopilotPrompts = 5; CopilotPromptsVerified = $false; CopilotDaysActive = 6; CopilotDaysVerified = $true; CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; CopilotHosts = 'Chat 4; Teams 8'; CopilotGroundedInteractions = 7; CopilotPluginsEnabled = 2; AgentInteractions = 9; AgentAuthoringEvents = 1; CopilotOtherInteractions = 11 } }
@@ -4581,14 +4581,14 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         Assert-StampedBlank $ctx.CopilotInteractions 'CopilotInteractions (copilot never observed)'
         Assert-StampedBlank $ctx.PpAgentInteractions 'PpAgentInteractions (copilot never observed)'
     }
-    It 'with every family measurable and no entry, the ten counts are measured zeros and the prompt figure, the dates and the host list stay blank' {
+    It 'with every family measurable and no entry, the eleven counts are measured zeros and the prompt figure, the dates and the host list stay blank' {
         $t = New-StampTenant @{} @{ powerapps = (New-Fam $true $true); flow = (New-Fam $true $true); copilot = (New-Fam $true $true) }
         $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'nobody@x' -Tenant $t
         foreach ($name in $script:auditFieldNames) {
             if ($name -in $script:auditTextFields -or $name -eq 'CopilotPrompts') { Assert-StampedBlank $ctx.$name $name } else { Assert-StampedZero $ctx.$name $name }
         }
     }
-    It 'with no family measurable, a user without an entry has all fourteen fields blank' {
+    It 'with no family measurable, a user without an entry has all fifteen fields blank' {
         $t = New-StampTenant @{} @{ powerapps = (New-Fam $false $true); flow = (New-Fam $true $false); copilot = (New-Fam $false $false 0) }
         $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'nobody@x' -Tenant $t
         foreach ($name in $script:auditFieldNames) { Assert-StampedBlank $ctx.$name $name }
@@ -4615,7 +4615,7 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
     It 'reads each metric against the predicate of its OWN family: only <Only> measurable' -ForEach @(
         @{ Only = 'powerapps'; Zeros = @('PpAppLaunches', 'PpAppsDistinct') }
         @{ Only = 'flow'; Zeros = @('PpFlowAuthoringEvents') }
-        @{ Only = 'copilot'; Zeros = @('PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions') }
+        @{ Only = 'copilot'; Zeros = @('PpAgentInteractions', 'PpAgentAuthoringEvents', 'MicrosoftAgentInteractions', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions') }
     ) {
         $families = @{ powerapps = (New-Fam $false $false 0); flow = (New-Fam $false $false 0); copilot = (New-Fam $false $false 0) }
         $families[$Only] = New-Fam $true $true
@@ -4661,7 +4661,7 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         # the entry says something is there that the stamping cannot read, which is not the same fact as "nothing was seen".
         $family = Get-FamilyState 'measurable'
         $e = New-Entry
-        foreach ($key in 'AppLaunches', 'AppsDistinct', 'FlowAuthoringEvents', 'AgentInteractions', 'AgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions', 'CopilotPrompts') { $e[$key] = $Raw }
+        foreach ($key in 'AppLaunches', 'AppsDistinct', 'FlowAuthoringEvents', 'AgentInteractions', 'AgentAuthoringEvents', 'MicrosoftAgentInteractions', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions', 'CopilotPrompts') { $e[$key] = $Raw }
         $e.CopilotPromptsVerified = $true
         $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
         foreach ($fieldName in $script:auditFieldNames) { Assert-StampedBlank $ctx.$fieldName "$fieldName (every count unreadable)" }
@@ -4884,19 +4884,19 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
     }
 }
 
-Describe 'UserContext -- the fourteen audit-log fields' {
+Describe 'UserContext -- the fifteen audit-log fields' {
     BeforeAll {
         # Name -> declared .NET type: a count is [object] holding an [int] or '' (tested with IsNullOrWhiteSpace, never -ne ''), a date or a
         # host list is a [string].
         $script:auditFieldTypes = [ordered]@{
             PpAppLaunches = 'Object'; PpAppsDistinct = 'Object'; PpAppLastLaunchUtc = 'String'; PpFlowAuthoringEvents = 'Object'
-            PpAgentInteractions = 'Object'; PpAgentAuthoringEvents = 'Object'; CopilotInteractions = 'Object'; CopilotPrompts = 'Object'
+            PpAgentInteractions = 'Object'; PpAgentAuthoringEvents = 'Object'; MicrosoftAgentInteractions = 'Object'; CopilotInteractions = 'Object'; CopilotPrompts = 'Object'
             CopilotDaysActive = 'Object'; CopilotLastInteractionUtc = 'String'; CopilotHosts = 'String'; CopilotGroundedInteractions = 'Object'
             CopilotPluginsEnabled = 'Object'; CopilotOtherInteractions = 'Object'
         }
     }
-    It 'declares all fourteen with the declared type' {
-        $script:auditFieldTypes.Count | Should -Be 14
+    It 'declares all fifteen with the declared type' {
+        $script:auditFieldTypes.Count | Should -Be 15
         foreach ($name in $script:auditFieldTypes.Keys) {
             $property = [UserContext].GetProperty($name)
             $property | Should -Not -BeNullOrEmpty -Because "UserContext declares $name"

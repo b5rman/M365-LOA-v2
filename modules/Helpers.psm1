@@ -1491,7 +1491,7 @@ function Get-HumanAppUseEvidence {
     .SYNOPSIS
         The evidence phrases for the uses only a person produces beyond email -- Office apps on
         the web, Cloud PC connected hours, Power BI report views or authoring, and the Purview
-        audit log's five counts -- one item per kind present, none when nothing was measured.
+        audit log's six counts -- one item per kind present, none when nothing was measured.
     .DESCRIPTION
         Owner rulings 2026-10-03: 130-LegacyServiceAccount reads these as a person at work (its
         Exchange-only replacement books nothing beside them), and 135-ForwardingMailbox's two
@@ -1508,8 +1508,9 @@ function Get-HumanAppUseEvidence {
         - Power BI: Test-HasHumanPbiSignal (Viewer or Author role AND events) and its phrase --
           events the log could not tie to a person ('Unknown') are not a person.
         - Audit log (audit-log PR 2, spec 6.1; strict D1): the LAST item, and ONE item however
-          many of the five legs are positive -- Power Apps launches, flow authoring events, agent
-          interactions, agent authoring events and Copilot interactions, in that order ("3 Power
+          many of the six legs are positive -- Power Apps launches, flow authoring events, agent
+          interactions, agent authoring events, Copilot interactions and (the Copilot identity
+          fix, 2026-10-24) interactions with Microsoft first-party agents, in that order ("3 Power
           Apps launches and 2 flow authoring events observed in the last 90 days") -- so 130 and
           135 list the audit log once. It is Get-AuditLogUseItem's answer and nothing else: only
           what Get-AuditLogEligiblePositives returns is counted or named, a positive count of a
@@ -1863,7 +1864,7 @@ function Get-AuditLogPromptValue {
     return ''
 }
 
-# The Copilot, agent and Copilot Studio fields (private): ctx property name -> stamped value. The last-interaction date and the host list
+# The Copilot, agent, Microsoft first-party agent and Copilot Studio fields (private): ctx property name -> stamped value. The last-interaction date and the host list
 # are copied only beside a positive interaction count; a day count of 0 beside interactions is a count the records could not date, so it
 # is unread rather than a zero. THE DAY RULE (PR 3, finding R4), enforced ONCE below both branches and whatever the interaction count says: a
 # POSITIVE day count is stamped only when the entry's CopilotDaysVerified is a real $true (every interaction carried a readable timestamp, the way
@@ -1873,9 +1874,13 @@ function Get-AuditLogCopilotStamp {
     param($Entry, [hashtable]$Tenant)
     $measurable = Test-AuditLogAbsenceMeasurable -Family 'copilot' -Tenant $Tenant
     # ctx property -> the entry key it is read from. All of these are plain counts: a positive is copied, anything else goes through the predicate.
+    # MicrosoftAgentInteractions (the Copilot identity fix, 2026-10-24) is one of them, and RETENTION is not ELIGIBILITY: a readable positive is copied whatever the family's
+    # confirmation says, a 0 is stamped only through the predicate above, and an unreadable or negative count is blank. This function adds no confirmation gate for it or
+    # for any other count -- whether the positive may DECIDE anything is the shared readers' business (Get-AuditLogEligiblePositives), never the stamper's.
     $plainCounts = [ordered]@{
         PpAgentInteractions         = 'AgentInteractions'
         PpAgentAuthoringEvents      = 'AgentAuthoringEvents'
+        MicrosoftAgentInteractions  = 'MicrosoftAgentInteractions'
         CopilotInteractions         = 'CopilotInteractions'
         CopilotGroundedInteractions = 'CopilotGroundedInteractions'
         CopilotPluginsEnabled       = 'CopilotPluginsEnabled'
@@ -1907,7 +1912,7 @@ function Get-AuditLogCopilotStamp {
 function Set-AuditLogContextFields {
     <#
     .SYNOPSIS
-        Stamps one account's fourteen audit-log fields on its [UserContext], metric by metric (design spec section 5).
+        Stamps one account's fifteen audit-log fields on its [UserContext], metric by metric (design spec section 5).
     .DESCRIPTION
         Called once per user by the orchestrator's per-user loop, beside the Power BI stamping, with the account's user principal name and
         the TenantContext. It reads AuditLogLoaded, AuditLogProfile and AuditLogFamilies itself, and AuditLogIngestionEnabled and
@@ -1916,10 +1921,10 @@ function Set-AuditLogContextFields {
 
         The rule is PER METRIC, whether or not the profile holds an entry for the account, and each metric reads the shared predicate
         (Test-AuditLogAbsenceMeasurable) for its OWN family: powerapps (launches, distinct apps), flow (flow authoring), copilot (agent
-        interactions, agent authoring and every Copilot field).
+        interactions, agent authoring, Microsoft first-party agent interactions and every Copilot field).
           - an observed positive (an [int] above zero after a TryParse) is ALWAYS copied, for every account, whatever the Copilot licence,
             the coverage switch or how much of the window was read: it is a lower bound when the family is not Complete. The CSV applies
-            the Copilot holder rule (Test-HoldsCopilotLicence), not this function;
+            the Copilot holder rule (Test-HoldsCopilotLicence) to its seven Copilot columns, not this function and not to column 122;
           - a count the entry holds that is there but UNREADABLE ('abc', 3.5, '1,234', a number beyond Int32, a boolean, an empty list or a
             list of several values) is '' (unread), whatever the predicate says: the entry says something is there that cannot be read, which
             is not the fact "nothing was seen", and a measured 0 would assert that. A NEGATIVE count is unreadable too: counts are never
@@ -1969,12 +1974,17 @@ function Set-AuditLogContextFields {
 # EntryKey the profile-entry key the stamper read it from, Singular and Plural the noun phrase (through Get-LoaCountPhrase), and Clause whether
 # Get-PowerPlatformUseClause requests it (CopilotInteractions is evidence of use, not a Power Platform metric). The keys avoid the names a hashtable
 # has of its own (Count, Keys, Values), which a dotted read would return instead of the entry.
+# MicrosoftAgentInteractions (the Copilot identity fix, 2026-10-24; owner decision ID-8) is the LAST row: interactions with the agents Microsoft ships inside
+# its own apps are workload activity, a person at work, so every reader of this table (human use, the evidence phrase, the human-use builder) follows it
+# through this one row. It is NOT a Power Platform metric (Clause is $false) and NOT Copilot use: the readers that must not see it -- the veto, the Copilot
+# statistics, the F1 block and the F1 rights phrase -- read named metrics or named fields, never this table as a whole, so none of them changes.
 $script:AuditLogUseMetrics = @(
     @{ Name = 'PpAppLaunches'; Family = 'powerapps'; EntryKey = 'AppLaunches'; Singular = 'Power Apps launch'; Plural = 'Power Apps launches'; Clause = $true }
     @{ Name = 'PpFlowAuthoringEvents'; Family = 'flow'; EntryKey = 'FlowAuthoringEvents'; Singular = 'flow authoring event'; Plural = 'flow authoring events'; Clause = $true }
     @{ Name = 'PpAgentInteractions'; Family = 'copilot'; EntryKey = 'AgentInteractions'; Singular = 'agent interaction'; Plural = 'agent interactions'; Clause = $true }
     @{ Name = 'PpAgentAuthoringEvents'; Family = 'copilot'; EntryKey = 'AgentAuthoringEvents'; Singular = 'agent authoring event'; Plural = 'agent authoring events'; Clause = $true }
     @{ Name = 'CopilotInteractions'; Family = 'copilot'; EntryKey = 'CopilotInteractions'; Singular = 'Copilot interaction'; Plural = 'Copilot interactions'; Clause = $false }
+    @{ Name = 'MicrosoftAgentInteractions'; Family = 'copilot'; EntryKey = 'MicrosoftAgentInteractions'; Singular = 'interaction with Microsoft first-party agents'; Plural = 'interactions with Microsoft first-party agents'; Clause = $false }
 )
 # What the absence sentence calls an event of each family, in the families' own order (also the order of the families everywhere below).
 $script:AuditLogAbsenceKinds = [ordered]@{ powerapps = 'Power Apps launch'; flow = 'flow authoring'; copilot = 'agent event' }
@@ -2045,7 +2055,7 @@ function Get-AuditLogEligiblePositives {
     <#
     .SYNOPSIS
         THE one eligibility rule: the audit-log counts a consumer may read as a person at work, as an ordered list of objects with Family, Metric, Count
-        and Phrase -- launches, flow authoring, agent interactions, agent authoring, Copilot interactions -- or nothing.
+        and Phrase -- launches, flow authoring, agent interactions, agent authoring, Copilot interactions, Microsoft first-party agent interactions -- or nothing.
     .DESCRIPTION
         Strict D1 (owner decision 2026-10-22) and N1 (the plan's review round 2) in one place. A count is eligible only when
           1. the TENANT's AuditLogLoaded is a real $true AND its AuditLogProfile is a dictionary -- a count on the context is not proof of a loaded
@@ -2058,7 +2068,8 @@ function Get-AuditLogEligiblePositives {
              changes no assessment. It is never returned, and it never becomes a zero either.
         A confirmed family's positive counts from a partial read and without the coverage switch -- a positive is evidence whatever else was read.
         Phrase is the count phrase ("3 Power Apps launches", "1 flow authoring event", "4 agent interactions", "1 agent authoring event", "1 Copilot
-        interaction"), through Get-LoaCountPhrase. A null context or tenant, a context without the property and a tenant without a key give nothing.
+        interaction", "6 interactions with Microsoft first-party agents"), through Get-LoaCountPhrase. A null context or tenant, a context without the
+        property and a tenant without a key give nothing.
         Emits the objects one by one; callers wrap the call in @(...). The objects are PSCustomObjects, not tables, because a table's Count is its entry
         count and not the key of that name.
     #>
@@ -2086,7 +2097,7 @@ function Get-AuditLogEligiblePositives {
 function Test-AuditLogHumanUse {
     <#
     .SYNOPSIS
-        Does the audit log show this account at work -- is any of the five audit-log counts positive, for a confirmed family on a loaded collection?
+        Does the audit log show this account at work -- is any of the six audit-log counts positive, for a confirmed family on a loaded collection?
     .DESCRIPTION
         The ONE decision point for "a person at work, by the audit log": 050 (its activity gate and its passive-sync exclusion), 170 (its twin of that gate and
         its sync-only wording), 100 (the COPILOT_RECLAIM money guard), 265 (the "No activity detected across any workload" fallback sentence it drops) and 125 (the
@@ -2138,8 +2149,8 @@ function Get-AuditLogUseItem {
 
         SCOPE (PR 3, review finding N2): -Families and -Metrics, both optional, narrow the phrase to some of the eligible positives AFTER the eligibility rule
         has run, so a scope can only take evidence away, never admit any. -Families names families ('powerapps', 'flow', 'copilot'); -Metrics names rows of the use
-        table by their Name (PpAppLaunches, PpFlowAuthoringEvents, PpAgentInteractions, PpAgentAuthoringEvents, CopilotInteractions). The copilot family holds three
-        of the five metrics, so -Families copilot is NOT an authoring-only reader: the F1 reader (Test-AuditLogAgentAuthoringBlocksF1) asks for the one metric. Names
+        table by their Name (PpAppLaunches, PpFlowAuthoringEvents, PpAgentInteractions, PpAgentAuthoringEvents, CopilotInteractions, MicrosoftAgentInteractions). The
+        copilot family holds four of the six metrics, so -Families copilot is NOT an authoring-only reader: the F1 reader (Test-AuditLogAgentAuthoringBlocksF1) asks for the one metric. Names
         compare without regard to case; a blank name is ignored, and with no name left a scope is off. Both given means a positive must pass both. A scope that
         matches nothing gives ''. The window phrase is worded over the families that REMAIN, not over the families that were eligible. Called with neither, the
         answer is PR 2's phrase byte for byte (130, 135 and 170 call it so).
@@ -2179,7 +2190,8 @@ function Get-PowerPlatformUseClause {
         THE one state helper behind 050's Power Platform note, 080's, 081's and 265's F1 hedges and 125's four notes. Returns a table with State, Window,
         Absence and Use (all text). The states are checked IN THIS ORDER, and every doubt reads Unread:
           Positive     Get-AuditLogEligiblePositives returns at least one count of a requested family (powerapps: launches; flow: flow authoring;
-                       copilot: agent interactions and agent authoring -- CopilotInteractions is not a Power Platform metric and is not requested).
+                       copilot: agent interactions and agent authoring -- CopilotInteractions and MicrosoftAgentInteractions are not Power Platform metrics
+                       and are not requested).
                        Use is those counts' phrases joined "A, B and C" plus the window phrase ("3 Power Apps launches observed in the last 90 days"),
                        Window is that phrase. Positives come first (strict D1): a positive of one family wins over an unread other, and a positive of an
                        UNCONFIRMED requested family is not a Positive and not an absence -- it is left out of Use, and the other families still answer.
@@ -2357,8 +2369,10 @@ function Test-AuditLogCopilotPromptVerified {
 
         What a counted prompt is (design spec 3.5): the collector counts a message with a boolean isPrompt = true ONLY on an IDENTITY-CONFIRMED Microsoft 365 Copilot
         interaction (identity Copilot.MicrosoftCopilot.<app>) that carried message metadata, so these never supply one: a HOST-ONLY interaction (no identity, a host
-        the fallback table lists), a Copilot Studio agent conversation (identity Copilot.Studio.<id>), an agent AUTHORING event (a Bot* operation) and an interaction of
-        ANOTHER product or an unknown identity (CopilotOtherInteractions); nor does an interaction whose messages hold no prompt. The interaction count is a different field
+        the fallback table lists), a Copilot Studio agent conversation (identity Copilot.Studio.<id>), an agent AUTHORING event (a Bot* operation), an interaction with a
+        Microsoft first-party agent (identity MicrosoftAgent.*, the context's MicrosoftAgentInteractions: workload activity, and never a prompt even when its record carried
+        prompt metadata -- the collector counts no prompt on it) and an interaction of ANOTHER product or an unknown identity (CopilotOtherInteractions); nor does an interaction
+        whose messages hold no prompt. The interaction count is a different field
         (CopilotInteractions): twelve interactions with no prompt are not a prompt and are never read here, so an account with interactions and a blank prompt count is
         $false.
     .OUTPUTS
@@ -2548,7 +2562,8 @@ function Test-AuditLogAgentAuthoringBlocksF1 {
         TWO decisions in order, each with its OWN direction of doubt (plan finding Q2):
           1. Is there an eligible, confirmed authoring positive -- Get-AuditLogUseItem -Metrics PpAgentAuthoringEvents is not empty? If not, $false: STRICT D1, missing or
              unconfirmed evidence never creates a block. A null context or tenant, a blank, 0 or unreadable count, an unloaded collection, a profile that is no table and an
-             unconfirmed copilot family are all this case. Agent INTERACTIONS and Copilot interactions are chat, not authoring (owner 2026-10-23): they never block.
+             unconfirmed copilot family are all this case. Agent INTERACTIONS, Copilot interactions and interactions with Microsoft first-party agents are chat, not
+             authoring (owner 2026-10-23; ID-8, 2026-10-24): they never block.
           2. With that positive established, is the source licence's Power Virtual Agents for Office 365 plan EXPLICITLY switched off for this account? Only then, $false (the
              block is released). No off map for the account, no entry for the source licence, a blank source and an off entry on ANOTHER held licence all keep the block,
              $true: an unknown must never be what lets a saving through. The entry is the source's own (Get-LoaUserLicenseOffEntry: part number -> that licence's switched-off
@@ -2605,9 +2620,10 @@ function Get-AuditLogF1RightsItem {
     .DESCRIPTION
         A move to F1 removes Power Apps and Power Automate for Microsoft 365 and Copilot Studio for Teams (the service plan Power Virtual Agents for Office 365). A card that says WHY it
         books nothing must therefore name only the activity that rests on those rights: a Power Apps launch (PpAppLaunches), a flow authoring event (PpFlowAuthoringEvents) and an agent
-        AUTHORING event (PpAgentAuthoringEvents). Agent interactions and Copilot interactions are chat, and chat never blocks F1 (owner decision 2026-10-23): they are not a reason, so they
-        are never named here, even when the account has them and their family is confirmed. -Families copilot would name them, because the copilot family holds three of the five metrics
-        (agent interactions, agent authoring events and Copilot interactions); that is why this reader asks Get-AuditLogUseItem for the metrics by name.
+        AUTHORING event (PpAgentAuthoringEvents). Agent interactions, Copilot interactions and interactions with Microsoft first-party agents are chat, and chat never blocks F1 (owner
+        decisions 2026-10-23 and ID-8, 2026-10-24): they are not a reason, so they are never named here, even when the account has them and their family is confirmed. -Families copilot
+        would name them, because the copilot family holds four of the six metrics (agent interactions, agent authoring events, Copilot interactions and Microsoft first-party agent
+        interactions); that is why this reader asks Get-AuditLogUseItem for the metrics by name.
         Without -AuthoringOnly: the three metrics above. With it: PpAgentAuthoringEvents alone, the one metric Test-AuditLogAgentAuthoringBlocksF1 decides on, for the card of an account whose
         only reason is authoring. Everything else is Get-AuditLogUseItem's own: the eligibility rule runs first (a family nobody confirmed, a blank, 0 or unreadable count, an unloaded
         collection and a profile that is no table all give ''), the scope can only take evidence away, and the window phrase is worded over the families that remain. A null context or a

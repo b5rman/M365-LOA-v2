@@ -45,7 +45,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 121 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', and columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions').
+        PSCustomObject with all 122 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', and column 122 is 'Microsoft First-Party Agent Interactions').
     #>
     [CmdletBinding()]
     param(
@@ -501,7 +501,7 @@ function Build-UserRow {
         # Copilot columns, surfaced for an account that HOLDS a Copilot licence only (design spec section 1): $holdsCopilot, computed once
         # above, blanks them for every other account WHATEVER the context holds, so an observed positive on an account without the licence
         # reaches no column. The context's CopilotLastInteractionUtc has NO column here: the plan names thirteen columns, and the
-        # last-interaction date is not among them.
+        # last-interaction date is not among them. Column 122, below the thirteen, is the fourteenth (the Copilot identity fix, 2026-10-24).
         'Power Apps Launches'              = $(if ($ctx.PSObject.Properties['PpAppLaunches']) { $ctx.PpAppLaunches } else { '' })
         'Power Apps Distinct'              = $(if ($ctx.PSObject.Properties['PpAppsDistinct']) { $ctx.PpAppsDistinct } else { '' })
         'Power Apps Last Launch'           = $(if ($ctx.PSObject.Properties['PpAppLastLaunchUtc']) { $ctx.PpAppLastLaunchUtc } else { '' })
@@ -515,6 +515,13 @@ function Build-UserRow {
         'Copilot Grounded Interactions'    = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotGroundedInteractions']) { $ctx.CopilotGroundedInteractions } else { '' })
         'Copilot Plugins Enabled'          = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotPluginsEnabled']) { $ctx.CopilotPluginsEnabled } else { '' })
         'Copilot Other Interactions'       = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotOtherInteractions']) { $ctx.CopilotOtherInteractions } else { '' })
+        # Column 122 (2026-10-24, the Copilot identity fix; owner decisions ID-8 and DC): interactions with the agents Microsoft ships inside its own apps
+        # (identity MicrosoftAgent.*), stamped by the same Set-AuditLogContextFields. Emitted UNCONDITIONALLY for the same reason as every column since 99 (the
+        # CSV header is derived from row zero only) and written for EVERY account, like 'Agent Interactions' and unlike the seven Copilot columns above: an
+        # interaction with a first-party agent is workload activity, not a Microsoft 365 Copilot licence fact, so it does NOT read $holdsCopilot and a positive
+        # on an account without the licence reaches this column. Property-guarded like the thirteen above (a context from before the field reads '').
+        # Needs no Missing-Data token: '' IS the unread state, and a 0 is a MEASURED zero. The customer workbook leaves the column out.
+        'Microsoft First-Party Agent Interactions' = $(if ($ctx.PSObject.Properties['MicrosoftAgentInteractions']) { $ctx.MicrosoftAgentInteractions } else { '' })
     }
 }
 

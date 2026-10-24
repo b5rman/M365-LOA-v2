@@ -497,7 +497,8 @@ Describe 'Orchestrator wiring -- Power BI activity collection (Task 3)' {
 
 Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
     # The audit-log lane (modules/AuditLogCollection.psm1): the orchestrator submits the Purview audit searches right after the connection,
-    # drains them after the sign-in stage, threads eight tenant keys and stamps the fourteen context fields once per user. Nothing reads the
+    # drains them after the sign-in stage, threads eight tenant keys and stamps the context fields once per user (fourteen when this Describe was written, fifteen since
+    # the Copilot identity fix of 2026-10-24 added MicrosoftAgentInteractions). Nothing reads the
     # new fields yet, so these pins are what keeps the wiring honest until a consumer does. The first eight Its are the plan's; the rest pin
     # what the plan's text implies (the order against the compliance stage, the crash-safe wrap, real booleans, the call signatures) and run
     # the extracted blocks against stand-ins, because a source-shape pin alone passes on a block that does the wrong thing.
@@ -1323,10 +1324,13 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         $script:probeList | Should -Contain 'UnassessedSkus'
     }
 
-    It 'Includes the fourteen audit-log fields' {
-        # The per-user loop ASSIGNS all fourteen through Set-AuditLogContextFields, so a long-lived session holding the older class would throw
-        # "The property 'PpAppLaunches' cannot be found on this object" for every user in the tenant -- the abort the probe exists to pre-empt.
-        foreach ($p in @('PpAppLaunches','PpAppsDistinct','PpAppLastLaunchUtc','PpFlowAuthoringEvents','PpAgentInteractions','PpAgentAuthoringEvents','CopilotInteractions','CopilotPrompts','CopilotDaysActive','CopilotLastInteractionUtc','CopilotHosts','CopilotGroundedInteractions','CopilotPluginsEnabled','CopilotOtherInteractions')) { $script:probeList | Should -Contain $p }
+    It 'Includes the fifteen audit-log fields' {
+        # The per-user loop ASSIGNS all fifteen through Set-AuditLogContextFields, so a long-lived session holding the older class would throw
+        # "The property 'PpAppLaunches' cannot be found on this object" for every user in the tenant -- the abort the probe exists to pre-empt. The fifteenth,
+        # MicrosoftAgentInteractions (the Copilot identity fix, 2026-10-24), is the same failure mode one field later: the stamper writes it for EVERY user.
+        $auditFields = @('PpAppLaunches','PpAppsDistinct','PpAppLastLaunchUtc','PpFlowAuthoringEvents','PpAgentInteractions','PpAgentAuthoringEvents','MicrosoftAgentInteractions','CopilotInteractions','CopilotPrompts','CopilotDaysActive','CopilotLastInteractionUtc','CopilotHosts','CopilotGroundedInteractions','CopilotPluginsEnabled','CopilotOtherInteractions')
+        $auditFields.Count | Should -Be 15 -Because 'non-vacuity: the fourteen of audit-log PR 1 and the first-party agent count'
+        foreach ($p in $auditFields) { $script:probeList | Should -Contain $p }
     }
 
     It 'the declaration scan reads array-typed and generic-typed fields, so the probe can name them (UnassessedSkus is [string[]])' {

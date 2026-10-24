@@ -138,7 +138,8 @@ $removeCategories.Add('No Findings') | Out-Null
 #  - 'Savings Breakdown' carries RAW per-assessment figures (pre-cap, pre-Tier-1-supersede) that do not reconcile with the
 #    'Estimated Annual Savings (EUR)' next to it. modules/ExcelWriter.psm1 already leaves it out of its own sheets, so it can only
 #    reach this script in a legacy or externally produced workbook.
-#  - The thirteen audit-log evidence columns (audit-log collector PR 1; owner decision 2026-10-19) stay in the CSV and in the INTERNAL
+#  - The fourteen audit-log evidence columns (thirteen from audit-log collector PR 1, owner decision 2026-10-19; the fourteenth, 'Microsoft
+#    First-Party Agent Interactions', column 122, from the Copilot identity fix, 2026-10-24) stay in the CSV and in the INTERNAL
 #    workbook, which keeps them (ExcelWriter.psm1 is not changed). The customer workbook leaves them out until a later PR explains
 #    them on a card. Names exactly as OutputWriter.psm1 writes them, in the CSV order.
 $customerHiddenColumns = @(
@@ -156,6 +157,7 @@ $customerHiddenColumns = @(
     'Copilot Grounded Interactions'
     'Copilot Plugins Enabled'
     'Copilot Other Interactions'
+    'Microsoft First-Party Agent Interactions'
 )
 
 $tabCategoryMap = [ordered]@{
