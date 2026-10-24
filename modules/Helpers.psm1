@@ -5525,8 +5525,8 @@ function Get-AvailableDataTokens {
           -AuditLogLoaded $false withholds it with ONE WARN. Unlike its siblings, a caller
           that does not pass -AuditLogLoaded has said nothing about the audit log and gets
           neither the token nor a WARN, so its output is exactly what it was before the
-          parameter existed (the orchestrator passes it on every run). No scenario reads
-          the token yet; a scenario that does will declare it in DependsOn.
+          parameter existed (the orchestrator passes it on every run). One scenario
+          declares it in DependsOn: 283-PowerAppsActivityReview, skipped without it.
         Without -ReportLoadStatus (legacy callers/tests), falls back to the old
         rows-present heuristic on the lookups. A WARN is logged whenever a token
         is withheld, with ONE exception: AuditLogData when -AuditLogLoaded is not
@@ -5664,13 +5664,13 @@ function Get-AvailableDataTokens {
     # AuditLogData: the Purview unified audit log read through Graph Audit Search
     # (AuditLogCollection.psm1; the orchestrator passes Complete-AuditLogQueries' AuditLogLoaded).
     # Withheld on a skipped, failed or empty-and-unverified collection, never read as zero use.
-    # No scenario reads it yet. A caller that does not pass -AuditLogLoaded has said nothing
+    # 283-PowerAppsActivityReview gates on it. A caller that does not pass -AuditLogLoaded has said nothing
     # about the audit log: no token and no WARN, so its output is what it was before this
     # parameter existed. Only an explicit $false is a statement worth a WARN.
     if ($AuditLogLoaded) {
         [void]$tokens.Add('AuditLogData')
     } elseif ($PSBoundParameters.ContainsKey('AuditLogLoaded')) {
-        Write-Log "Audit log collection unavailable -- AuditLogData withheld from scenario gating (no scenario reads it yet)" -Level WARN
+        Write-Log "Audit log collection unavailable -- AuditLogData withheld from scenario gating (283-PowerAppsActivityReview is skipped)" -Level WARN
     }
     return ,[string[]]$tokens.ToArray()
 }

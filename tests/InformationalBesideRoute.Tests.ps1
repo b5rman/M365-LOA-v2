@@ -7,8 +7,8 @@
 # removal, 025's non-human removal, and the dormancy removals (030/040, a booked shared-mailbox conversion, 050's flat
 # card). Beside one, the money cards already stood down (PRs #341, #343, #346); the informational cards did not, and
 # kept advising on the use or fit of a licence the route removes. Now:
-#   - the eleven Savings-0 scenarios after 020 that advise on a licence's use or fit (142, 170, 225, 235, 245, 270, 271,
-#     274, 279, 280, 285) read ONE predicate, Helpers' Test-WholeAccountRouteBooked: savings-aware (a route at 0 leaves
+#   - the twelve Savings-0 scenarios after 020 that advise on a licence's use or fit (142, 170, 225, 235, 245, 270, 271,
+#     274, 279, 280, 283, 285) read ONE predicate, Helpers' Test-WholeAccountRouteBooked: savings-aware (a route at 0 leaves
 #     the card live) and with no hold-safe reading (a removal that waits on a litigation hold is still a route here);
 #   - 215-WindowsLicenseWaste keeps ONE card beside a route: a VDA-channel licence or Windows Enterprise E5 with no
 #     Windows activation may be serving an on-premises virtual desktop that no report collects, which the route would take
@@ -229,7 +229,7 @@ BeforeAll {
     }
 }
 
-Describe 'Test-WholeAccountRouteBooked is the one predicate the eleven informational cards read -- the closed class, read from the sources' {
+Describe 'Test-WholeAccountRouteBooked is the one predicate the twelve informational cards read -- the closed class, read from the sources' {
     BeforeAll {
         # The scenarios that call the predicate, found with the PowerShell parser (a comment or a string never counts).
         $script:ibCallers = @(Get-ChildItem -LiteralPath $script:ibScenarioDir -Filter '*.ps1' | ForEach-Object {
@@ -241,14 +241,14 @@ Describe 'Test-WholeAccountRouteBooked is the one predicate the eleven informati
         })
     }
 
-    It 'is read by exactly the twelve scenarios the ruling names, and by no other' {
+    It 'is read by exactly the thirteen scenarios of the closed class (the ruling''s twelve and 283, the Power Apps review card), and by no other' {
         $expected = @('142-ComplianceCoverageReview.ps1', '170-StorageWarnings.ps1', '215-WindowsLicenseWaste.ps1', '225-IntuneShelfware.ps1',
                       '235-OneDriveKioskWaste.ps1', '245-SharePointMismatch.ps1', '270-StaleActivation.ps1', '271-NeverActivated.ps1',
-                      '274-UnattendedRpaReview.ps1', '279-StandaloneAppsReview.ps1', '280-UsageObservations.ps1', '285-PurviewUnderutilized.ps1')
+                      '274-UnattendedRpaReview.ps1', '279-StandaloneAppsReview.ps1', '280-UsageObservations.ps1', '283-PowerAppsActivityReview.ps1', '285-PurviewUnderutilized.ps1')
         @($script:ibCallers.Name | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'a new Savings-0 card that advises on a licence the route removes has to join the class on purpose, and a scenario outside it has to stay outside on purpose'
     }
 
-    It 'each of the eleven informational scenarios makes the call exactly once, as a stand-down that returns nothing' {
+    It 'each of the twelve informational scenarios makes the call exactly once, as a stand-down that returns nothing' {
         foreach ($caller in @($script:ibCallers | Where-Object { $_.Name -notlike '215-*' })) {
             $caller.Calls.Count | Should -Be 1 -Because "$($caller.Name) reads the predicate once"
             $stmt = $caller.Calls[0].Parent

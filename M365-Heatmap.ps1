@@ -614,6 +614,8 @@ $_autoTileDesc = @{
     'Power BI PPU Unused'              = 'Premium Per User assigned, no activity recorded'
     'Power BI PPU to Pro'              = 'Activity recorded, no Premium Per User workspace used'
     'Power BI PPU Unclassified'        = 'Premium Per User in use, workspace capacity mode unread'
+    # 283-PowerAppsActivityReview (audit-log lane PR 4): the category and the tag label are the same text, so one entry serves both lookups.
+    'Power Apps Review'                = 'No canvas-app launch, flow edit or Copilot Studio use'
     'OneDrive Plan 2 Review'           = 'OD Plan 2, under 1 TB usage'
     'OneDrive Storage Warning'         = 'OneDrive approaching capacity'
     'Over-Licensed Archive'            = 'Archive on plan exceeding needs'
@@ -4189,6 +4191,8 @@ const CAT_COLORS = {
   // EX-10 (274): 'Unattended License Review' matches no other key and would fall through
   // to the muted default; 'Unattended License Compliance' rides the 'compliance' key below.
   'unattended license review': '#5b89b6',  // navy (review family)
+  // 283 (Power Apps Premium review, Savings 0): no earlier key is a substring of this one, so catColor() answers here.
+  'power apps review':    '#5b89b6',       // navy (review family)
   'compliance':           '#d94070',       // deep pink
   'copilot reclaim':      '#5b89b6',       // navy
   'copilot at risk':      '#2ec4b6',       // deep teal
@@ -4662,6 +4666,7 @@ function showTileGuide() {
     'OneDrive Kiosk Warning':'Frontline (F1/F3) user is approaching or has reached the 2 GB OneDrive Kiosk storage ceiling. Sync stops once the limit is reached, though existing data is preserved -- restoring a license with OneDrive Plan 1 (1 TB), or migrating files to a shared location, may be worth considering.',
     'Over-Licensed Archive':'Exchange Online Archiving add-on is assigned to a small mailbox with no archive actually provisioned. On a Plan 1-tier mailbox, this add-on is also what authorizes litigation or in-place hold -- confirm no hold applies before treating it as reclaimable; when Exchange Online data was not collected this run, hold status is unverified and the savings figure stays conditional.',
     'PBI PPU Overlap':'User holds the full Power BI Premium Per User SKU alongside Power BI Pro obtained separately or through a suite -- PPU is a superset of Pro. Swapping to the cheaper PPU Add-On (which layers Premium features on top of an included Pro), or removing the redundant Pro, may be worth considering; verify how the license was assigned before changing it.',
+    'Power Apps Review':'Power Apps Premium is assigned to an account for which the audit log shows no canvas-app launch, no flow authoring and no Copilot Studio agent interaction or authoring over the audited window, and the customer confirmed that every relevant production environment logs to Purview. The audit does not read model-driven app use or flow runs, so the license may still be in use -- nothing is booked, and any price the card shows is for comparison only. In the Power Platform admin center, download the Power Apps Active users and All licensed users reports, match the account, and check its model-driven apps and the flows that depend on the license before changing it.',
     'Power BI Activity Review':'Author/viewer classification for Power BI Pro holders, based on the tenant\'s Power BI activity log -- available for the last 27 days (Microsoft retains 28 days of that log; the audit stays one day inside it), a much shorter window than the rest of this audit\'s reporting period. An author is never flagged here. A view-only user whose entire view set sits on Fabric F64+ or Premium P capacity may be a candidate for the free Fabric license; a view-only user touching any other content, or holding Premium Per User, cannot move to Fabric (Free) on that evidence.',
     'Power BI Pro Unused':'No Power BI activity was recorded for this account in the collected activity log, which covers the last 27 days (Microsoft retains 28 days of that log; the audit stays one day inside it) -- a shorter window than the rest of this audit, since Power BI activity events are only retained for about that long. Consider whether the license is still needed, or verify recent use in the Power BI admin usage metrics before treating it as unused.',
     'Power BI Viewer on Capacity':'In the collected activity log (the last 27 days; Microsoft retains 28 days of that log and the audit stays one day inside it) this account only viewed Power BI content, and every workspace it viewed sits on Fabric F64+ or Premium P capacity, where view-only users do not need Power BI Pro. This also requires each report\'s underlying semantic model to be hosted on that same capacity, which the activity log cannot show -- confirm that before changing the license. Consider whether this account could move to Fabric (Free).',

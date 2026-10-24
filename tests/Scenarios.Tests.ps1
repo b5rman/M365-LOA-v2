@@ -464,7 +464,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 70 scenario files load successfully' {
+    It 'All 71 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
         # structurally unverifiable (Graph does not attribute individual seat assignments
         # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
@@ -477,7 +477,9 @@ Describe 'Scenario contract compliance' {
         # with no Power BI licence -- the compliance mirror of 176): 68 -> 69.
         # 178-PowerBiPpuActivityReview added 2026-09-03 (B1: Premium Per User classified from
         # the activity log -- the rung above 176's Pro question): 69 -> 70.
-        $script:allScenarios.Count | Should -Be 70
+        # 283-PowerAppsActivityReview added 2026-10-24 (audit-log lane PR 4: the Savings-0 Power
+        # Apps Premium review card, comparison figure only): 70 -> 71.
+        $script:allScenarios.Count | Should -Be 71
     }
 
     It 'All scenarios have required keys' {
@@ -511,7 +513,7 @@ Describe 'Scenario contract compliance' {
     }
 
     It 'DependsOn contains only valid dependency names' {
-        $validDeps = @('SignInData', 'ActivityData', 'ActivationsData', 'PstnData', 'PbiActivityData')
+        $validDeps = @('SignInData', 'ActivityData', 'ActivationsData', 'PstnData', 'PbiActivityData', 'AuditLogData')
         foreach ($s in $script:allScenarios) {
             foreach ($dep in $s.DependsOn) {
                 $dep | Should -BeIn $validDeps -Because "$($s._SourceFile) declares unknown DependsOn: $dep"
@@ -4741,18 +4743,37 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
         # allow-list; a money scenario placed above 281 would let this card carry its euros
         # again, and a savings-0 scenario placed there must join the list deliberately.
         # Rec-level priorities (030's 9999 ONBOARDING_WATCH) are not definitions.
-        $informationalAbove = @('PURVIEW_UNDERUTILIZED')
+        # 283-PowerAppsActivityReview (audit-log lane PR 4, 2026-10-24) is the one allowed definition that is Tier 2: the owner approved it as a Tier 2 / Review card that books
+        # Savings 0 on EVERY arm (decision D1), so the Tier-3 argument below is unavailable for it. Its proof of being informational is its SOURCE: every .Savings write in the
+        # file is a literal 0 (OutputWriter sums Savings for Tier <= 2, and a zero adds nothing), checked in the loop below.
+        $informationalAbove = @('PURVIEW_UNDERUTILIZED', 'POWER_APPS_REVIEW')
+        $savingsZeroOnly = @('POWER_APPS_REVIEW')
         # DEFINITIONS, not unique tags (Sol, review round 2): a second definition reusing an
         # allowed tag must be counted, and an allowed definition must still be INFORMATIONAL --
         # Tier 3 at the definition AND no rec-level Tier 1/2 write anywhere in its source file
         # (OutputWriter sums Savings only for Tier <= 2, so a Tier-3-only scenario cannot book).
         $aboveDefs = @($script:allScenarios | Where-Object { [int]$_.Priority -gt [int]$script:scenario281.Priority })
-        $aboveDefs.Count | Should -Be $informationalAbove.Count -Because 'every definition above 281 is on the allow-list, and nothing else is (285-PurviewUnderutilized today)'
+        $aboveDefs.Count | Should -Be $informationalAbove.Count -Because 'every definition above 281 is on the allow-list, and nothing else is (283-PowerAppsActivityReview and 285-PurviewUnderutilized today)'
         foreach ($def in $aboveDefs) {
             $def.Tag | Should -BeIn $informationalAbove -Because 'only savings-0 informational definitions may sit above the overlap card'
-            [int]$def.Tier | Should -Be 3 -Because "$($def.Tag) must stay a Tier-3 (compliance) definition to remain informational"
             $def['_SourceFile'] | Should -Not -BeNullOrEmpty -Because 'Import-Scenarios records the file name; the source scan below needs it'
             $defSrc = Get-Content -LiteralPath (Join-Path "$PSScriptRoot\..\scenarios" $def['_SourceFile']) -Raw
+            if ($def.Tag -in $savingsZeroOnly) {
+                [int]$def.Tier | Should -Be 2 -Because "$($def.Tag) is the one Tier-2 definition above the overlap card, approved as Savings 0 on every arm"
+                # Every write to Savings -- the property write `$rec.Savings = 0` and a `Savings = ...` key in a literal, plain or compound (+=, -=, *=, /=) -- must be a plain
+                # `= 0`; a `$Savings` variable is not a write to the card.
+                $savingsWrites = @([regex]::Matches($defSrc, '(?<![\w$])\.?Savings\s*([-+*/]?=)\s*([^;\r\n}]+)'))
+                $savingsWrites.Count | Should -BeGreaterThan 0 -Because "non-vacuity: $($def.Tag) writes its Savings somewhere, and the scan has to see it"
+                foreach ($savingsWrite in $savingsWrites) {
+                    $savingsWrite.Groups[1].Value | Should -BeExactly '=' -Because "$($def.Tag) never adds to, subtracts from or scales Savings while it sits above the overlap card"
+                    $savingsWrite.Groups[2].Value.Trim() | Should -BeExactly '0' -Because "$($def.Tag) may only ever write a literal 0 to Savings while it sits above the overlap card"
+                }
+                # And never Tier 1, in either assignment form: OutputWriter books a Tier-1 rec whose Savings is 0 at the account's FULL AnnualCost, so a Savings-0 card that wrote
+                # Tier 1 would book the whole licence stack.
+                $defSrc | Should -Not -Match '(^|[^\w.])Tier\s*=\s*1\b|\.Tier\s*=\s*1\b' -Because "$($def.Tag) must never emit a Tier-1 rec: a Tier-1 rec at Savings 0 books the full AnnualCost"
+                continue
+            }
+            [int]$def.Tier | Should -Be 3 -Because "$($def.Tag) must stay a Tier-3 (compliance) definition to remain informational"
             # Both assignment forms (CodeRabbit): the property write `$rec.Tier = 1` AND the
             # definition literal `Tier = 1` inside the returned hashtable.
             $defSrc | Should -Not -Match '(^|[^\w.])Tier\s*=\s*[12]\b|\.Tier\s*=\s*[12]\b' -Because "$($def.Tag) must never emit a Tier-1/2 (money-summed) rec while it sits above the overlap card"
