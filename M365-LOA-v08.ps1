@@ -1337,6 +1337,11 @@ if ($TenantContext.PbiActivityLoaded -and $TenantContext.PbiActivityProfile) {
         if ([int]$_pbiGuestFacts.SharedWorkspaceCount -gt 0) { $_pbiGuestConsumers++ }
     }
 }
+# PR 3 (audit-log Copilot intensity): the Purview audit log's copilot family reaches BOTH summary generators below as ONE tenant-wide state, read ONCE here
+# the way the Purview and Power BI counts above travel: Unread (nothing audit-driven is written: no state row, no bucket row, no .txt line), Observed (with
+# its reason) or Measured (with its window). Helpers' Get-AuditLogCopilotSummaryState is the one reader; both generators default to Unread, so a call that
+# omits the three parameters writes no audit rows or lines: they are written only outside the Unread state, and the Unread state adds nothing.
+$_cpAudit = Get-AuditLogCopilotSummaryState -Tenant $TenantContext
 $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `
     -SubscribedSkus @($SkuInventoryData.SubscribedSkus) -TenantDisplayName $tenantDisplayName `
     -InactiveSignInDays $InactiveSignInDays `
@@ -1347,6 +1352,7 @@ $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $Sku
     -MdoUnassignedUnits $exMdoUnassignedUnits `
     -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention `
     -PbiGuestConsumerCount $_pbiGuestConsumers `
+    -CopilotAuditState $_cpAudit.State -CopilotAuditReason $_cpAudit.Reason -CopilotAuditWindow $_cpAudit.Window `
     -PbiCapacityCandidateCount $_pbiCapacityCandidates -PbiQualifyingCapacityState $_pbiCapacityState
 Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
 
@@ -1363,6 +1369,7 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -MdoUnassignedUnits $exMdoUnassignedUnits `
     -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention `
     -PbiGuestConsumerCount $_pbiGuestConsumers `
+    -CopilotAuditState $_cpAudit.State -CopilotAuditReason $_cpAudit.Reason -CopilotAuditWindow $_cpAudit.Window `
     -PbiCapacityCandidateCount $_pbiCapacityCandidates -PbiQualifyingCapacityState $_pbiCapacityState
 
 # ==============================================================================

@@ -515,7 +515,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Bundle Opportunity';      Desc='Standalone apps cheaper as suite'; CatKey='bundle.opportunity';               TagKey=@('BUNDLE_OPPORTUNITY');     Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Web-Only Mailbox'; Desc='Web-only usage, <2 GB mailbox';  CatKey='^exchange.kiosk.candidate$';         TagKey=@('EXO_KIOSK');              Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding all mail';    CatKey='^forwarding.mailbox$';            TagKey=@('FORWARDING_MAILBOX');     Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Zero usage, active in M365';       CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Copilot adoption to review, active in M365'; CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
     [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3; LicenseFilter='licensed'; LicenseFilterTags=@('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') }
@@ -588,7 +588,7 @@ $_autoTileDesc = @{
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
     'Copilot'                          = 'Copilot license holder'
-    'Copilot Watchlist'                = 'Zero Copilot usage, active in M365'
+    'Copilot Watchlist'                = 'Copilot adoption to review, active in M365'
     'Copilot Prerequisite'             = 'Missing prerequisite for Copilot'
     'Copilot Studio'                   = 'Copilot Studio license holder'
     'AI Add-On Overlap'                = 'AI add-on covered by existing suite'
@@ -634,7 +634,7 @@ $_autoTileDesc = @{
     'Business Premium Review'          = 'Business Premium, security features unused'
     'Copilot Adoption'                 = 'Copilot license holder'
     'Copilot Active'                   = 'Active Copilot user (any secondary savings shown)'
-    'Copilot At Risk'                  = 'Zero Copilot usage, active in M365'
+    'Copilot At Risk'                  = 'Copilot adoption to review, active in M365'
     'Defender Overlap'                 = 'Defender add-on covered by E5 suite'
     'E3 to E1 Review'                  = 'E3, web-only with small mailbox'
     'Exchange Kiosk Candidate'         = 'EXO Plan 1 OWA-only, under 2 GB'
@@ -1028,6 +1028,13 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
     $u = $_
     if ($rowsByUpn.ContainsKey($u.UPN)) {
         $r = $rowsByUpn[$u.UPN]
+        # Copilot is USED in the Provisioned vs Used matrix when the usage report lists an app for the account OR the row carries
+        # COPILOT_ACTIVE: the card reports the person at work and the column reports the usage report, and the two can differ (a prompt
+        # the audit log verified is a person at work with this column blank). The tag is an exact token after the '; ' split, like every
+        # tag read on this page. Scenario 100 writes COPILOT_ACTIVE only when the usage report lists an app and OutputWriter writes the
+        # column from the same list, so on a row written that way the tag leg adds nothing and the flag is what the column alone gave.
+        $coUsed = [bool]($r.'Copilot Active Apps' -and $r.'Copilot Active Apps' -ne '')
+        if (-not $coUsed) { $coUsed = @("$($r.'All Tags')" -split ';\s*' | ForEach-Object { $_.Trim() }) -contains 'COPILOT_ACTIVE' }
         [PSCustomObject]@{
             n   = $u.Name
             upn = $u.UPN
@@ -1050,7 +1057,7 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
             spU = ($r.'SharePoint Intensity'   -and $r.'SharePoint Intensity' -notmatch '^(Low|None|)$')
             spI = if ($r.'SharePoint Intensity') { $r.'SharePoint Intensity' } else { '' }
             co  = [bool]($r.'License Friendly Names' -match 'Copilot')
-            coU = [bool]($r.'Copilot Active Apps'    -and $r.'Copilot Active Apps' -ne '')
+            coU = $coUsed
             adm = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
         }
     }
@@ -1269,6 +1276,55 @@ $copilotRoi = @{}
 foreach ($cr in @($summaryRows | Where-Object { $_.'Tier' -eq 'Copilot' })) {
     $copilotRoi[$cr.'Category'] = $cr.'Users'
 }
+# -- Copilot audit-log state (audit-log PR 3, Task 6) ---------------------------------------------------------------------
+# ONE tenant-wide state that every Copilot audit surface of this page follows: the per-holder fields embedded in CP_HOLDERS, the gap
+# modals' audit columns, the holder detail, the hero's median KPI and its note. It is read from the executive summary's state row
+# (Tier 'Copilot', Category 'Copilot audit log: ...'), the way the Teams Rooms total is read above, and SummaryEngine writes that row
+# only OUTSIDE the Unread state:
+#   Copilot audit log: measured <window>                      -> Measured (the window is the text after 'measured ')
+#   Copilot audit log: observed (period incomplete)           -> Observed, reason 'period incomplete'
+#   Copilot audit log: observed (coverage not confirmed)      -> Observed, reason 'coverage not confirmed'
+# Anything else is Unread: an absent row (no family is confirmed yet, or an older run) AND a row this reader cannot parse. It fails
+# CLOSED on purpose. The user CSV keeps an unconfirmed Copilot family's positives (audit-log PR 1's contract: a positive is always
+# written, for a Copilot holder), so a page that guessed a state on doubt would show an unconfirmed count as evidence (review finding
+# R1). Both patterns are exact and case-sensitive ([regex]::Match is), and the reason is the closed pair Get-AuditLogCopilotSummaryState
+# writes (plan decision D3): a third reason, when one is added there, has to be added here too.
+$cpAuditMeasuredPattern = '^Copilot audit log: measured (?<window>\S.*)$'
+$cpAuditObservedPattern = '^Copilot audit log: observed \((?<reason>period incomplete|coverage not confirmed)\)$'
+$copilotAuditState = 'Unread'
+$copilotAuditReason = ''
+$copilotAuditWindow = ''
+$cpAuditRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Copilot' -and "$($_.'Category')" -like 'Copilot audit log:*' }) | Select-Object -First 1
+if ($cpAuditRow) {
+    $cpAuditText = "$($cpAuditRow.'Category')".Trim()
+    $cpAuditMeasured = [regex]::Match($cpAuditText, $cpAuditMeasuredPattern)
+    $cpAuditObserved = [regex]::Match($cpAuditText, $cpAuditObservedPattern)
+    if ($cpAuditMeasured.Success) {
+        $copilotAuditState = 'Measured'
+        $copilotAuditWindow = $cpAuditMeasured.Groups['window'].Value.Trim()
+    } elseif ($cpAuditObserved.Success) {
+        $copilotAuditState = 'Observed'
+        $copilotAuditReason = $cpAuditObserved.Groups['reason'].Value
+    }
+}
+# One cell of the user CSV, property-guarded like Mailbox Location below (an older CSV has no such column and StrictMode would throw on
+# a bare read): the trimmed text, '' when the column is missing or blank.
+function Get-CpAuditText {
+    param($Row, [string]$Column)
+    $cell = $Row.PSObject.Properties[$Column]
+    if ($null -eq $cell) { return '' }
+    return "$($cell.Value)".Trim()
+}
+# A count cell: the whole number, or '' when the cell is blank, missing or no whole non-negative number. NEVER 0 for a blank: '' is "the
+# audit log was not read", and a 0 is a measured zero (PR 1 stamps one only where its absence predicate holds), so the two stay apart
+# all the way to the browser.
+function Get-CpAuditCount {
+    param($Row, [string]$Column)
+    $text = Get-CpAuditText -Row $Row -Column $Column
+    $number = 0
+    if ([int]::TryParse($text, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$number) -and $number -ge 0) { return $number }
+    return ''
+}
 # Copilot per-app adoption (from userData)
 $copilotHolders = @($rows | Where-Object { $_.'Assigned Licenses' -match 'Microsoft_365_Copilot|Copilot' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' })
 $cpAppStats = @{ Teams=0; Word=0; Excel=0; PowerPoint=0; Outlook=0; OneNote=0; Loop=0; Chat=0 }
@@ -1286,7 +1342,7 @@ foreach ($ch in $copilotHolders) {
     }
 }
 $cpHolderJs = @($copilotHolders | ForEach-Object {
-    [PSCustomObject]@{
+    $cpHolder = [ordered]@{
         Name   = $_.'Display Name'
         UPN    = $_.'User Principal Name'
         Dept   = if ($_.'Department') { $_.'Department' } else { '' }
@@ -1297,8 +1353,52 @@ $cpHolderJs = @($copilotHolders | ForEach-Object {
         # sweep could not answer", and neither may render as a confirmed no-mailbox finding.
         MbxLoc = if ($_.PSObject.Properties['Mailbox Location'] -and $_.'Mailbox Location') { $_.'Mailbox Location' } else { '' }
     }
+    # The audit-log fields (CSV columns 115-119 of audit-log PR 1; audit-log PR 3, Task 6): embedded ONLY in the Observed and Measured
+    # states, so in the Unread state the keys are not emitted at all and CP_HOLDERS is byte for byte what it was. The reason is that
+    # the CSV keeps an unconfirmed family's positives by PR 1's contract (a positive is always written, for a holder), and the state
+    # is Unread until a commit confirms a family: a field embedded whatever the state would put an unconfirmed count in front of the
+    # reader as evidence (review finding R1). A count is the whole number or '' (not read, never a 0 for a blank); '' and 0 stay
+    # apart so the browser can say "not read" for the first and show the second.
+    if ($copilotAuditState -ne 'Unread') {
+        $cpHolder['CpInteractions'] = Get-CpAuditCount -Row $_ -Column 'Copilot Interactions'
+        $cpHolder['CpDays']         = Get-CpAuditCount -Row $_ -Column 'Copilot Days Active'
+        $cpHolder['CpHosts']        = Get-CpAuditText -Row $_ -Column 'Copilot Hosts'
+        $cpHolder['CpGrounded']     = Get-CpAuditCount -Row $_ -Column 'Copilot Grounded Interactions'
+        $cpHolder['CpPrompts']      = Get-CpAuditCount -Row $_ -Column 'Copilot Prompts'
+    }
+    [PSCustomObject]$cpHolder
 })
 $jsCpHolders = To-JsonString $cpHolderJs
+
+# The median of interactions per active holder (spec 6.4, review findings N1 and R4), computed HERE and never in the browser. The
+# population is the executive summary's: a holder is a row carrying COPILOT_ACTIVE, COPILOT_WATCHLIST or COPILOT_RECLAIM in All Tags
+# (so a holder with a PREREQUISITE card alone is not in it), and only a holder with a day count of 1 or more counts. A holder whose
+# interactions the audit log could not date (blank Copilot Days Active beside positive interactions) has activity the records could
+# not place, so it is left out of the median and COUNTED, for the KPI's note. The median is asserted in the Measured state alone: over
+# the positives of an Observed read it would be a lower bound presented as a figure. $null when nothing qualifies, and the KPI is then
+# not drawn. A cell is read through Get-CpAuditCount and tested by TYPE (-is [int]): '' is no reading, and 0 -eq '' is true.
+$cpMedianInteractions = $null
+[int]$cpMedianExcluded = 0
+if ($copilotAuditState -ne 'Unread') {
+    $cpMedianValues = [System.Collections.Generic.List[int]]::new()
+    $cpCardTags = @('COPILOT_ACTIVE', 'COPILOT_WATCHLIST', 'COPILOT_RECLAIM')
+    foreach ($medianHolder in $copilotHolders) {
+        $medianTags = @("$($medianHolder.'All Tags')" -split ';\s*' | ForEach-Object { $_.Trim() })
+        if (@($medianTags | Where-Object { $_ -in $cpCardTags }).Count -eq 0) { continue }
+        $medianInteractions = Get-CpAuditCount -Row $medianHolder -Column 'Copilot Interactions'
+        $medianDays = Get-CpAuditCount -Row $medianHolder -Column 'Copilot Days Active'
+        if ($medianDays -is [int]) {
+            if ($medianDays -ge 1 -and $medianInteractions -is [int]) { $cpMedianValues.Add($medianInteractions) }
+        } elseif ($medianInteractions -is [int] -and $medianInteractions -gt 0) {
+            $cpMedianExcluded++
+        }
+    }
+    if ($copilotAuditState -eq 'Measured' -and $cpMedianValues.Count -gt 0) {
+        $cpMedianSorted = @($cpMedianValues | Sort-Object)
+        $cpMedianMid = [int][math]::Floor($cpMedianSorted.Count / 2)
+        $cpMedianInteractions = if ($cpMedianSorted.Count % 2 -eq 1) { $cpMedianSorted[$cpMedianMid] } else { ($cpMedianSorted[$cpMedianMid - 1] + $cpMedianSorted[$cpMedianMid]) / 2 }
+    }
+}
 
 # ── Copilot adoption trend (tenant-wide daily enabled/active users) ─────────
 # Per-app active series: embedded only when the CSV actually carries the per-app
@@ -1416,22 +1516,41 @@ if ($welcomeExPriced) {
 # every holder's per-user usage row absent, which reads identically to genuine zero
 # usage (100-CopilotAdoption.ps1's own $copilotMeasured gate exists for exactly this
 # -- audit #8). The heatmap is a standalone CSV-reading post-processor with no access
-# to $tenant.AvailableData, so it detects the failure via that scenario's own unique
-# fallback wording, which fires tenant-wide whenever the report was unavailable
-# (RECLAIM's unmeasured branch): a false here must not let the hero verdict assert a
-# confident "majority unused" finding on data that was never actually collected
-# (cubic PR #74 catch).
-$copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Assessment' -match 'Copilot usage report was unavailable this run' } | Select-Object -First 1)
+# to $tenant.AvailableData, so it detects the failure via the wording that scenario
+# writes on every card of an unmeasured run: a false here must not let the hero verdict
+# assert a confident "majority unused" finding on data that was never actually collected
+# (cubic PR #74 catch). The phrase is the one EVERY unavailable-report card shares,
+# 'Copilot usage report was unavailable': RECLAIM's unmeasured arm and the audit-only ACTIVE
+# lead (audit-log PR 3) say "... was unavailable this run", but the unmeasured WATCHLIST arm
+# says "(the Copilot usage report was unavailable)" and carries no "this run", so the
+# literal this flag matched up to audit-log PR 3 never matched it and a run whose only
+# unmeasured cards were watchlist cards read as MEASURED in the hero and the gap modals
+# (review finding T1). The shorter phrase still matches every older CSV. The flag stays
+# independent of the audit collection's state: the two sources are collected separately.
+$copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Assessment' -match 'Copilot usage report was unavailable' } | Select-Object -First 1)
 
-$copilotRoiData = [PSCustomObject]@{
+# The ROI constant AssessmentDoc re-reads (one line, see the CONTRACT comment at the const). The audit keys are present ONLY outside the
+# Unread state, so on an Unread run the const is what it was: the same keys, values and order (the order of the nested apps table is
+# the per-process one a hashtable always had). medianInteractions is $null unless the state is Measured and a holder qualifies (JSON null).
+$copilotRoiFields = [ordered]@{
     total     = $copilotHolders.Count
     active    = if ($copilotRoi.ContainsKey('Active Users (Copilot usage detected)')) { [int]$copilotRoi['Active Users (Copilot usage detected)'] } else { 0 }
-    watchlist = if ($copilotRoi.ContainsKey('Watchlist (zero Copilot, active M365)')) { [int]$copilotRoi['Watchlist (zero Copilot, active M365)'] } else { 0 }
+    # The Watchlist category was renamed in audit-log PR 3 (review findings R3 and Q1: the population holds holders whose usage report never
+    # downloaded, so it asserts no non-use): the new key first, else the old one an older executive-summary CSV still carries.
+    watchlist = if ($copilotRoi.ContainsKey('Watchlist (Copilot adoption to review, active M365)')) { [int]$copilotRoi['Watchlist (Copilot adoption to review, active M365)'] } elseif ($copilotRoi.ContainsKey('Watchlist (zero Copilot, active M365)')) { [int]$copilotRoi['Watchlist (zero Copilot, active M365)'] } else { 0 }
     reclaim   = if ($copilotRoi.ContainsKey('Reclaim (zero Copilot, zero M365)'))    { [int]$copilotRoi['Reclaim (zero Copilot, zero M365)'] }    else { 0 }
     annualInvestment = $copilotAnnualInvestment
     apps      = $cpAppStats
     measured  = $copilotUsageMeasured
 }
+if ($copilotAuditState -ne 'Unread') {
+    $copilotRoiFields['auditState']         = $copilotAuditState
+    $copilotRoiFields['auditReason']        = $copilotAuditReason
+    $copilotRoiFields['auditWindow']        = $copilotAuditWindow
+    $copilotRoiFields['medianInteractions'] = $cpMedianInteractions
+    $copilotRoiFields['medianExcluded']     = $cpMedianExcluded
+}
+$copilotRoiData = [PSCustomObject]$copilotRoiFields
 
 # -- Copilot Adoption tab visibility (owner rule, 2026-08-28) -----------------
 # THREE STATES, and the discriminator is LICENSE data, never usage data:
@@ -2822,6 +2941,29 @@ function renderCopilotHero() {
       + peakWeekKpi;
   }
 
+  // Audit log (audit-log PR 3, Task 6): drawn ONLY outside the Unread state, so an Unread page's hero is the hero it was. The median is
+  // computed in PowerShell, in the Measured state alone, over the holders with a Copilot card whose interactions the log could date
+  // (review findings N1 and R4): d.medianInteractions is a number or null, and the KPI exists only for a number. The Observed state
+  // draws a note of its own beside the blank, with the reason: the positives of a read that was not measured are a lower bound, and a
+  // median over them would be a figure the data does not support. A KPI built here must also be CONCATENATED into the output below
+  // (the PR #116 splice-site class: a value that is computed and never spliced in renders nothing), which a splice pin proves.
+  let medianKpi = '';
+  let auditNote = '';
+  if (typeof d.medianInteractions === 'number') {
+    const medianExcluded = Number(d.medianExcluded) || 0;
+    // The window phrase is the one Get-AuditLogWindowPhrase wrote ("in the last 90 days", "in the 63 of the last 90 days the audit log
+    // covered", "in the 1 day of the last 90 days the audit log covered", "in the collected audit log window"): each of them begins with
+    // "in", so it closes the sentence as a clause of its own and the note never names the audit log twice in a row.
+    const medianWindow = d.auditWindow ? ', ' + escHtml(d.auditWindow) : '';
+    // A median of two middle values can end in .5: a whole number prints as it is, a fraction through the page's own one-decimal format.
+    medianKpi = kpi('Median interactions per active holder',
+      Number.isInteger(d.medianInteractions) ? String(d.medianInteractions) : trendFmt1(d.medianInteractions),
+      'Holders with a Copilot card whose interactions the log could date' + medianWindow
+        + (medianExcluded > 0 ? ' &middot; ' + medianExcluded + ' holder(s) with activity on undated records are not in the median' : ''));
+  } else if (d.auditState === 'Observed') {
+    auditNote = '<div class="cp-nodata" style="margin-top:12px">audit log: activity observed, ' + escHtml(d.auditReason || '') + ' -- no median asserted</div>';
+  }
+
   let verdictTitle, verdictSub;
   if (isHealthy) {
     verdictTitle = 'Strong, <span class="cp-em">everyday adoption</span>';
@@ -2830,8 +2972,16 @@ function renderCopilotHero() {
     verdictTitle = 'Wide reach, <span class="cp-em">shallow daily depth</span>';
     verdictSub = 'Almost every seat has tried Copilot at least once, but only a minority are still using it on a typical day.';
   } else if (isLowReach) {
-    verdictTitle = 'Fewer than half have <span class="cp-em">ever used it</span>';
-    verdictSub = 'Most Copilot licenses in this tenant show no recorded use at all in the last ' + COPILOT_PERIOD_LABEL + '.';
+    // Audit-log PR 3 (cubic, PR #367): outside the Unread state a holder the confirmed audit log shows using Copilot without a verified prompt is
+    // counted on the watchlist, not as active, so "ever used it" and "no recorded use at all" would be false for that holder. There the verdict
+    // names the two readings it rests on; an Unread page keeps the verdict it always had, byte for byte.
+    if (d.auditState === 'Observed' || d.auditState === 'Measured') {
+      verdictTitle = 'Fewer than half show <span class="cp-em">confirmed use</span>';
+      verdictSub = 'Most Copilot licenses in this tenant show no Copilot activity in the usage report in the last ' + COPILOT_PERIOD_LABEL + ' and no verified prompt in the audit log.';
+    } else {
+      verdictTitle = 'Fewer than half have <span class="cp-em">ever used it</span>';
+      verdictSub = 'Most Copilot licenses in this tenant show no recorded use at all in the last ' + COPILOT_PERIOD_LABEL + '.';
+    }
   } else if (isGrowing) {
     verdictTitle = 'Adoption is <span class="cp-em">trending up</span>';
     verdictSub = 'Daily active use in the recent window is meaningfully higher than earlier in the period.';
@@ -2863,7 +3013,8 @@ function renderCopilotHero() {
     + '<div class="cp-eyebrow">Copilot Adoption &mdash; the one-line verdict</div>'
     + '<div class="cp-verdict">' + verdictTitle + '</div>'
     + '<div class="cp-verdict-sub">' + verdictSub + '</div>'
-    + '<div class="kpis" style="margin-top:14px">' + kpiHtml + '</div>'
+    + '<div class="kpis" style="margin-top:14px">' + kpiHtml + medianKpi + '</div>'
+    + auditNote
     + '<div class="cp-pipefoot">' + pipeHtml + euroHtml + '</div>'
     + '</div>';
 }
@@ -3196,17 +3347,82 @@ function showCopilotTrendModal(appKey) {
   });
 }
 
+// The audit-log fields of the Copilot holders are on the page only OUTSIDE the Unread state (audit-log PR 3, Task 6): the PowerShell side
+// embeds CpInteractions / CpDays / CpHosts / CpGrounded / CpPrompts in CP_HOLDERS and writes COPILOT_ROI.auditState only then, and neither
+// exists in the Unread state (the CSV keeps an unconfirmed family's positives, so a field shown on doubt would be shown as evidence). This is
+// the ONE test every renderer below asks, so a page with no state renders no audit field at all.
+function copilotAuditShown() {
+  return !!COPILOT_ROI && (COPILOT_ROI.auditState === 'Observed' || COPILOT_ROI.auditState === 'Measured');
+}
+// One audit value as a table cell, escaped like every value here (host labels are data), or "not read" in the dim colour for a blank: the
+// log was not read for it, which is not the same fact as a 0. An unread cell carries an EMPTY data-sort, so the column's numeric sort keeps
+// its numbers together and puts the unread cells last in both directions (lsortCellText reads an explicit data-sort first).
+function copilotAuditCell(v) {
+  const unread = (v === '' || v === null || v === undefined);
+  return '<td' + (unread ? ' data-sort=""' : '') + ' style="padding:10px 12px;font-size:11px;color:var(--text-secondary)">'
+    + (unread ? '<span style="color:var(--text-dim)">not read</span>' : escHtml(String(v))) + '</td>';
+}
+// The Hosts value of one holder, by what the interactions count says. The stamper copies a host list only beside a POSITIVE interactions
+// count, so an empty list is three different facts and "not read" is true of one of them only: a list that is there is shown in full; no
+// list beside a measured 0 is "none" (the log was read for this holder and recorded no interaction, so no host); no list beside a positive
+// count is "none recorded" (the log recorded interactions that carry no host label); no list beside a blank count is "not read" (the log was
+// not read for this holder). The count is tested by TYPE: CpInteractions is the NUMBER 0, a positive number, or '' when unread, and a blank
+// count is never turned into a 0. Returns the escaped markup and whether the value is unread (an unread cell carries the empty sort key).
+function copilotAuditHostsView(h) {
+  const hosts = h.CpHosts;
+  if (hosts !== '' && hosts !== null && hosts !== undefined) return { html: escHtml(String(hosts)), unread: false };
+  const interactions = h.CpInteractions;
+  const dim = words => '<span style="color:var(--text-dim)">' + words + '</span>';
+  if (interactions === 0) return { html: dim('none'), unread: false };
+  if (typeof interactions === 'number' && interactions > 0) return { html: dim('none recorded'), unread: false };
+  return { html: dim('not read'), unread: true };
+}
+// The Hosts cell of the gap modal: the view above in a table cell, with the empty sort key only when the value is unread.
+function copilotAuditHostsCell(h) {
+  const view = copilotAuditHostsView(h);
+  return '<td' + (view.unread ? ' data-sort=""' : '') + ' style="padding:10px 12px;font-size:11px;color:var(--text-secondary)">' + view.html + '</td>';
+}
+// The "Audit log" block of one holder's detail: the five values and the host list in FULL (a card names three hosts at most), or '' when
+// there is no such holder or the page has no audit state. A blank count is "not read", never a 0; the Hosts line follows the view above.
+function copilotAuditDetailHtml(h) {
+  if (!h || !copilotAuditShown()) return '';
+  const item = (label, v) => '<li>' + escHtml(label) + ': ' + ((v === '' || v === null || v === undefined)
+    ? '<span style="color:var(--text-dim)">not read</span>' : escHtml(String(v))) + '</li>';
+  return '<hr class="modal-divider">'
+    + '<div class="modal-field">'
+    + '<div class="mf-label">Audit log</div>'
+    + '<div class="mf-value" style="margin-top:4px"><ul style="padding-left:16px;margin:0">'
+    + item('Interactions', h.CpInteractions) + item('Active days', h.CpDays) + item('Interactions with accessed resources', h.CpGrounded)
+    + item('Prompts', h.CpPrompts) + '<li>Hosts: ' + copilotAuditHostsView(h).html + '</li>'
+    + '</ul></div></div>';
+}
+
 function showCopilotAppGap(appName) {
   if (!CP_HOLDERS || CP_HOLDERS.length === 0) return;
   const notUsing = CP_HOLDERS.filter(u => !u.CpApps || !u.CpApps.match(new RegExp(appName, 'i')));
   if (notUsing.length === 0) return;
   clearBackState();
   const displayName = appName === 'Chat' ? 'Copilot Chat' : appName;
-  let html = '<h2 style="color:var(--p-teal);margin-bottom:4px">No Copilot ' + escHtml(displayName) + ' Activity</h2>';
-  html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no Copilot ' + escHtml(displayName) + ' activity in ' + COPILOT_PERIOD_LABEL + '</div>';
-  html += '<table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active In</th></tr></thead><tbody>';
+  // The wording follows whether the Copilot USAGE REPORT was read this run (COPILOT_ROI.measured, false when any holder's card says the
+  // report was unavailable, whichever arm wrote it). Read, the claim is scoped to that report -- "in the usage report" -- because the audit
+  // log and the other reports are separate sources and this modal reads the usage report alone (review finding R3). Not read, the report
+  // measured nothing: the heading says "not reported" and the subtitle says why, never "no activity" (review finding Q1). The Chat key
+  // already carries the product word, so it is not prefixed with "Copilot" a second time.
+  const measured = !!(COPILOT_ROI && COPILOT_ROI.measured);
+  const appPhrase = appName === 'Chat' ? displayName : 'Copilot ' + displayName;
+  const auditOn = copilotAuditShown();
+  let html = '<h2 style="color:var(--p-teal);margin-bottom:4px">' + escHtml(measured ? 'No ' + appPhrase + ' activity in the usage report' : appPhrase + ' activity not reported') + '</h2>';
+  html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + (measured
+    ? notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no ' + escHtml(appPhrase) + ' activity in the usage report in ' + COPILOT_PERIOD_LABEL
+    : 'The Copilot usage report was unavailable this run, so no ' + escHtml(displayName) + ' activity is reported for ' + notUsing.length + ' of ' + CP_HOLDERS.length + ' holder(s)') + '</div>';
+  // Three more columns under "Audit log" outside the Unread state; one header row, so the sort helpers keep their column indexes.
+  const auditHead = auditOn
+    ? ['Interactions', 'Active days', 'Hosts'].map(label => '<th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Audit log: ' + label + '</th>').join('')
+    : '';
+  html += '<table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active in (usage report)</th>' + auditHead + '</tr></thead><tbody>';
   notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
-    const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:var(--text-dim)">None</span>';
+    const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:var(--text-dim)">' + (measured ? 'None' : 'not reported') + '</span>';
+    const auditCells = auditOn ? copilotAuditCell(u.CpInteractions) + copilotAuditCell(u.CpDays) + copilotAuditHostsCell(u) : '';
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
     const click = hasDetail ? 'onclick="showCopilotUserDetail(' + escHtml(JSON.stringify(u.UPN||'')) + ')"' : '';
     const cursor = hasDetail ? 'cursor:pointer' : 'cursor:default';
@@ -3226,6 +3442,7 @@ function showCopilotAppGap(appName) {
       + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + mbxBadge + '</td>'
       + '<td style="padding:10px 12px">' + escHtml(u.Dept||'') + '</td>'
       + '<td style="padding:10px 12px;font-size:11px;color:var(--text-secondary)">' + activeIn + '</td>'
+      + auditCells
       + '</tr>';
   });
   html += '</tbody></table>';
@@ -3237,6 +3454,11 @@ function showCopilotUserDetail(upn) {
   const u = USERS.find(x => x.UPN === upn);
   if (!u) return;
   showUserDetail(u);
+  // The same holder's audit-log values (audit-log PR 3, Task 6), under an "Audit log" heading after the modal showUserDetail just drew:
+  // the five values and the host list in full. Nothing outside the Audit-log states (copilotAuditDetailHtml answers ''). Appended with
+  // insertAdjacentHTML, which leaves the modal's existing nodes alone (an innerHTML += would re-parse everything showUserDetail drew).
+  const auditHtml = copilotAuditDetailHtml((CP_HOLDERS || []).find(h => h.UPN === upn));
+  if (auditHtml) document.getElementById('modal-content').insertAdjacentHTML('beforeend', auditHtml);
 }
 
 function extractAmount(body) {
@@ -4352,7 +4574,7 @@ function showTileGuide() {
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',
-    'Copilot At Risk':'Zero Copilot usage but the user is active in M365. Enablement or training may drive adoption.',
+    'Copilot At Risk':'Copilot adoption to review: the user is active in M365 workloads, and either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
     'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',

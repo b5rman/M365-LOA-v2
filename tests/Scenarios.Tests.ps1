@@ -4201,7 +4201,7 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
     }
 
     Context 'RC2 (finding #34) -- COPILOT_WATCHLIST hedges when Copilot usage was not measured' {
-        It 'Drops the "zero Copilot activity" assertion and demotes to Review when CopilotData is withheld' {
+        It 'Says the usage "could not be measured from the usage report" (no activity claimed, never zero) and demotes to Review when CopilotData is withheld' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
             $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 100
@@ -4213,11 +4213,12 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
             $watchlist | Should -Not -BeNullOrEmpty
             $watchlist.Confidence | Should -Be 'Review'
             $watchlist.Savings | Should -Be 0
-            $watchlist.Text | Should -Match 'could not be measured'
+            $watchlist.Text | Should -Match 'could not be measured from the usage report \(the Copilot usage report was unavailable\)' -Because 'the owner''s phrase (decision 2026-10-24), with the parenthesis the dashboard''s availability flag reads'
             $watchlist.Text | Should -Not -Match 'zero Copilot activity'
+            $watchlist.Text | Should -Not -Match 'No Copilot activity recorded' -Because 'the report was not available, so it recorded nothing to quote'
         }
 
-        It 'Stays Medium with the "zero Copilot activity" assertion when CopilotData is present (unchanged behavior -- every pre-existing fixture)' {
+        It 'Stays Medium and Savings 0, and says "No Copilot activity recorded in the usage report." -- never "zero Copilot activity" -- when CopilotData is present (owner decision 2026-10-24: the wording changed on every run; classification, confidence and savings did not)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
             $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 100
@@ -4226,7 +4227,9 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
             $watchlist = $results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' }
             $watchlist | Should -Not -BeNullOrEmpty
             $watchlist.Confidence | Should -Be 'Medium'
-            $watchlist.Text | Should -Match 'zero Copilot activity'
+            $watchlist.Savings | Should -Be 0
+            $watchlist.Text | Should -Match 'No Copilot activity recorded in the usage report\.'
+            $watchlist.Text | Should -Not -Match 'zero Copilot activity'
         }
     }
 }
@@ -38729,10 +38732,12 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
         $script:bf57s091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
         $script:bf57s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $script:bf57s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:bf57s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
         $script:bf57s090 | Should -Not -BeNullOrEmpty
         $script:bf57s091 | Should -Not -BeNullOrEmpty
         $script:bf57s145 | Should -Not -BeNullOrEmpty
         $script:bf57s180 | Should -Not -BeNullOrEmpty
+        $script:bf57s256 | Should -Not -BeNullOrEmpty
         $script:bf57Tenant = New-TestTenantContext
 
         # 090's qualifying shape: a Teams-bundling suite with a priced no-Teams target.
@@ -38753,6 +38758,69 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0; $c.UsesWeb = $false
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
             return $c
+        }
+
+        # 256's qualifying shape (PR 3, plan decision D2, the third zero-Teams gate): a licensed account entitled to Teams whose only activity is email, on a suite 090 and 256 both read -- Microsoft 365 E5
+        # by default, the seat 090 books (a Teams-bundled suite) and 256 books once 090 stands aside. The shape is the file's own qualifying seat (New-B256Ctx, the 256 BF-021 Describe) with the Teams entitlement.
+        function script:New-Bf57256Ctx {
+            param([string]$Sku = 'SPE_E5')
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.HasTeamsEntitlement = $true
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 150; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
+            return $c
+        }
+
+        # PR 3, plan decision D2 (owner-approved 2026-10-24): the audit log's twin of the two qualifying seats above. The tenant carries the audit-log keys the way the orchestrator threads
+        # them (the collection loaded, every family read whole and observed over 90 days, the coverage statement off) and the entry holds five Microsoft 365 Copilot interactions on two
+        # dated days whose host list is the parameter; the seat is stamped by the REAL Set-AuditLogContextFields, so the host list the gates read is the one the stamper writes and never a
+        # value put on the context by hand. -Confirmed names the families nobody may read until they are confirmed (the list is EMPTY on every real run today); -Loaded $false is a collection
+        # nobody read.
+        function script:New-Bf57AuditTenant {
+            param([string]$Hosts, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'), [bool]$Loaded = $true)
+            $t = New-TestTenantContext
+            $block = { @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 } }
+            $t['AuditLogLoaded'] = $Loaded
+            $t['AuditLogComplete'] = $true
+            $t['AuditLogWindowDays'] = 90
+            $t['AuditLogDaysRead'] = 90
+            $t['AuditLogIngestionEnabled'] = $true
+            $t['AuditLogCoverageConfirmed'] = $false
+            $t['AuditLogConfirmedFamilies'] = [string[]]@($Confirmed)
+            $t['AuditLogFamilies'] = @{ powerapps = (& $block); flow = (& $block); copilot = (& $block) }
+            $t['AuditLogProfile'] = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = $Hosts } }
+            return $t
+        }
+        function script:New-Bf57Seat {
+            param([ValidateSet('090', '091', '256')] [string]$File)
+            if ($File -eq '090') { return (New-Bf57090Ctx) }
+            if ($File -eq '256') { return (New-Bf57256Ctx) }
+            return (New-Bf57091Ctx)
+        }
+        # The cards one of the three scenarios writes for a seat (the seat is stamped first; a tenant with no audit keys stamps nothing, which is master's seat).
+        function script:Get-Bf57Cards {
+            param([ValidateSet('090', '091', '256')] [string]$File, $Ctx, [hashtable]$Tenant)
+            Set-AuditLogContextFields -Ctx $Ctx -Upn $Ctx.UPN -Tenant $Tenant
+            $definition = $script:bf57s091
+            $tag = 'TEAMS_STANDALONE_SHELFWARE'
+            if ($File -eq '090') { $definition = $script:bf57s090; $tag = 'TEAMS_UNBUNDLING' }
+            if ($File -eq '256') { $definition = $script:bf57s256; $tag = 'EXO_ONLY_DOWNGRADE' }
+            return @(Invoke-Scenarios -Scenarios @($definition) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -eq $tag })
+        }
+        # The cards the REAL chain of 090 then 256 writes for a seat: 090 runs first, so 256 reads its stamp and, where 090 books the suite, stands down behind it (SKU-precise, savings-aware). The seat is
+        # stamped first, and no scenario may throw (a thrown Evaluate reads as no card at all, which would make an empty chain pass for the wrong reason).
+        function script:Get-Bf57Chain {
+            param($Ctx, [hashtable]$Tenant)
+            Set-AuditLogContextFields -Ctx $Ctx -Upn $Ctx.UPN -Tenant $Tenant
+            Reset-ScenarioErrorTotal
+            $cards = @(Invoke-Scenarios -Scenarios @($script:bf57s090, $script:bf57s256) -Context $Ctx -TenantContext $Tenant)
+            (Get-ScenarioErrorTotal) | Should -Be 0 -Because 'no scenario of the chain may throw'
+            return @($cards | Where-Object { $_.Tag -in @('TEAMS_UNBUNDLING', 'EXO_ONLY_DOWNGRADE') })
         }
     }
 
@@ -38913,6 +38981,108 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Text | Should -Match 'Teams device usage report was not collected'
+        }
+    }
+
+    # PR 3, plan decision D2 (owner-approved 2026-10-24): a Microsoft 365 Copilot interaction the CONFIRMED audit log shows hosted in Teams is Teams activity, so EVERY zero-Teams gate carries the
+    # same last term (Helpers' Get-AuditLogCopilotHostCount, the exact host label Teams): 090's, 091's and -- the third, found by the adversarial pass on the first form of D2 -- 256's. Three Its per file:
+    # the Teams host writes no card, a Word host (and the aggregated Chat label, which stands for five surfaces) leaves the card exactly as master writes it, and so does the same Teams host while its
+    # family is not confirmed. The seat is stamped by the REAL stamper. 256's seat is the Microsoft 365 E5 account with email alone that 090 books and, once D2 withdraws 090, 256 would have booked.
+    Context '090, 091 and 256 -- a confirmed Teams-hosted Copilot interaction is Teams activity (PR 3, plan decision D2)' {
+        It '<File>: a confirmed Teams-hosted interaction is Teams activity, so NO card is written -- while the same seat with no audit data books the card' -ForEach @(@{ File = '090' }, @{ File = '091' }, @{ File = '256' }) {
+            $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
+            $seat = New-Bf57Seat $File
+            $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2'
+            $cards = @(Get-Bf57Cards -File $File -Ctx $seat -Tenant $tenant)
+            $seat.CopilotInteractions | Should -BeOfType ([int]) -Because 'non-vacuity: the real stamper wrote the interaction count'
+            $seat.CopilotInteractions | Should -Be 5
+            $seat.CopilotHosts | Should -BeExactly 'Teams 3; Word 2' -Because 'non-vacuity: the real stamper wrote the host list'
+            (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 3 -Because 'non-vacuity: the reader counts three Teams-hosted interactions'
+            $cards.Count | Should -Be 0 -Because 'Copilot used inside Teams is Teams activity, and every one of the three cards premises zero Teams activity'
+        }
+
+        It '<File>: a Word host -- or the aggregated Chat label -- is not Teams activity: the card is master''s card, text, figure, tier and confidence' -ForEach @(@{ File = '090' }, @{ File = '091' }, @{ File = '256' }) {
+            $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
+            foreach ($hosts in @('Word 5', 'Chat 5; Loop 2')) {
+                $seat = New-Bf57Seat $File
+                $tenant = New-Bf57AuditTenant -Hosts $hosts
+                $cards = @(Get-Bf57Cards -File $File -Ctx $seat -Tenant $tenant)
+                $seat.CopilotHosts | Should -BeExactly $hosts -Because 'non-vacuity: the stamper wrote the host list'
+                (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 0 -Because "non-vacuity: $hosts names no Teams host"
+                $cards.Count | Should -Be 1 -Because "$hosts is not Teams activity: the card stays"
+                $cards[0].Text | Should -BeExactly $master[0].Text
+                $cards[0].Savings | Should -Be $master[0].Savings
+                $cards[0].Tier | Should -Be $master[0].Tier
+                $cards[0].Confidence | Should -BeExactly $master[0].Confidence
+                $cards[0].Category | Should -BeExactly $master[0].Category
+            }
+        }
+
+        It '<File>: the same Teams host while the copilot family is NOT confirmed (or the collection is not loaded) is read as nothing: the card is master''s card' -ForEach @(@{ File = '090' }, @{ File = '091' }, @{ File = '256' }) {
+            $master = @(Get-Bf57Cards -File $File -Ctx (New-Bf57Seat $File) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because 'non-vacuity: master books this seat'
+            foreach ($state in @(
+                    @{ Name = 'nothing confirmed'; Confirmed = @(); Loaded = $true }
+                    @{ Name = 'only powerapps and flow confirmed'; Confirmed = @('powerapps', 'flow'); Loaded = $true }
+                    @{ Name = 'every family confirmed, collection not loaded'; Confirmed = @('powerapps', 'flow', 'copilot'); Loaded = $false })) {
+                $seat = New-Bf57Seat $File
+                $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2' -Confirmed $state.Confirmed -Loaded $state.Loaded
+                # a count put on the context BY HAND beside an unloaded collection is the corner the stamper cannot close: the reader must not read it
+                if (-not $state.Loaded) { $seat.CopilotInteractions = 5; $seat.CopilotHosts = 'Teams 3; Word 2' }
+                $cards = @(Get-Bf57Cards -File $File -Ctx $seat -Tenant $tenant)
+                if ($state.Loaded) { $seat.CopilotHosts | Should -BeExactly 'Teams 3; Word 2' -Because "$($state.Name): non-vacuity, the stamper keeps the positive host list of an unconfirmed family on the context" }
+                $cards.Count | Should -Be 1 -Because "$($state.Name): nothing the log shows may withdraw a card"
+                $cards[0].Text | Should -BeExactly $master[0].Text
+                $cards[0].Savings | Should -Be $master[0].Savings
+                $cards[0].Tier | Should -Be $master[0].Tier
+                $cards[0].Confidence | Should -BeExactly $master[0].Confidence
+            }
+        }
+
+        # 256 alone, on each suite the finding names: the Microsoft 365 E5 and the two other E5 spellings 256 admits through its canonical set, Business Premium, Business Standard, Business Basic and Office 365 E1.
+        It '256 on <Sku>: a confirmed Teams-hosted interaction writes no card where the same seat with no audit data books the standalone-Exchange swap' -ForEach @(
+            @{ Sku = 'SPE_E5' }, @{ Sku = 'ENTERPRISEPREMIUM' }, @{ Sku = 'MICROSOFT365_E5' }
+            @{ Sku = 'SPB' }, @{ Sku = 'O365_BUSINESS_PREMIUM' }, @{ Sku = 'O365_BUSINESS_ESSENTIALS' }, @{ Sku = 'STANDARDPACK' }
+        ) {
+            $master = @(Get-Bf57Cards -File '256' -Ctx (New-Bf57256Ctx -Sku $Sku) -Tenant (New-TestTenantContext))
+            $master.Count | Should -Be 1 -Because "non-vacuity: 256 books $Sku for an account with email alone"
+            $master[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the swap is a booked saving'
+            $seat = New-Bf57256Ctx -Sku $Sku
+            $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2'
+            $cards = @(Get-Bf57Cards -File '256' -Ctx $seat -Tenant $tenant)
+            (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 3 -Because 'non-vacuity: the reader counts three Teams-hosted interactions'
+            $cards.Count | Should -Be 0 -Because "a confirmed Teams-hosted interaction is Teams activity on $Sku too"
+        }
+
+        # The real chain on the seat the finding is about: 090 books the Microsoft 365 E5 account with email alone and 256 stands down behind it; D2 withdraws 090 on a confirmed Teams-hosted interaction, and
+        # 256 must withdraw with it -- the seat with real Teams use gets neither card (090 does not fire and 256's own gate reads the Teams counters), and the Teams-hosted interaction must reach that outcome.
+        It '090 then 256 through the real Evaluate on a Microsoft 365 E5 account entitled to Teams with email alone: a confirmed Teams-hosted interaction writes NEITHER card, as three real Teams events do' {
+            $plain = @(Get-Bf57Chain -Ctx (New-Bf57256Ctx) -Tenant (New-TestTenantContext))
+            ($plain | ForEach-Object { $_.Tag }) -join ',' | Should -BeExactly 'TEAMS_UNBUNDLING' -Because 'non-vacuity: 090 books the seat and 256 stands down behind 090''s stamp'
+            $plain[0].Savings | Should -BeGreaterThan 0
+
+            $realTeams = New-Bf57256Ctx
+            $realTeams.TeamsTotal = 3; $realTeams.TeamsChatMsg = 3
+            $twin = @(Get-Bf57Chain -Ctx $realTeams -Tenant (New-TestTenantContext))
+            $twin.Count | Should -Be 0 -Because 'non-vacuity: three real Teams events leave neither card (090 does not fire, 256''s gate reads TeamsTotal)'
+
+            $seat = New-Bf57256Ctx
+            $tenant = New-Bf57AuditTenant -Hosts 'Teams 3; Word 2'
+            $confirmed = @(Get-Bf57Chain -Ctx $seat -Tenant $tenant)
+            (Get-AuditLogCopilotHostCount -Ctx $seat -Tenant $tenant -Host 'Teams') | Should -Be 3 -Because 'non-vacuity: the reader counts three Teams-hosted interactions'
+            $confirmed.Count | Should -Be $twin.Count -Because 'the confirmed Teams-hosted interaction reaches the outcome of the seat with real Teams use'
+            $confirmed.Count | Should -Be 0 -Because '090 withdraws on the confirmed Teams host and 256 must not book the swap 090 stood in front of'
+
+            # the controls move nothing: the same Teams host with the family unconfirmed, and a confirmed Word host, leave master's chain (090's card alone, at master's figure)
+            foreach ($control in @(
+                    @{ Name = 'the Teams host with the copilot family not confirmed'; Hosts = 'Teams 3; Word 2'; Confirmed = @() }
+                    @{ Name = 'a confirmed Word host'; Hosts = 'Word 5'; Confirmed = @('powerapps', 'flow', 'copilot') })) {
+                $cards = @(Get-Bf57Chain -Ctx (New-Bf57256Ctx) -Tenant (New-Bf57AuditTenant -Hosts $control.Hosts -Confirmed $control.Confirmed))
+                ($cards | ForEach-Object { $_.Tag }) -join ',' | Should -BeExactly 'TEAMS_UNBUNDLING' -Because "$($control.Name): master's chain"
+                $cards[0].Savings | Should -Be $plain[0].Savings -Because "$($control.Name): master's figure"
+            }
         }
     }
 

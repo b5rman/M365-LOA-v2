@@ -18,7 +18,8 @@ Set-StrictMode -Version Latest
 # audit item in the activity sentence (R2); 050's Power Platform note is three-state, today's two sentences byte for byte while the log cannot speak. The lockstep Describe of
 # tests/Scenarios.Tests.ps1 (BF-073) proves the 050/170 partition exclusive and exhaustive over the audit axis. The fix round after the Task 4 review adds scenario 100: its Copilot
 # reclaim asserts "zero M365 workload activity" and stood down on the PRESENCE of 050's card, which 050 now withdraws on audit use, so the reclaim stands down on the same evidence
-# (a separate flag at its money guard, never a term of the absorbing-claimant flag and never a top-of-Evaluate return).
+# (PR 2: a separate flag at its money guard; PR 3, Task 3: a term of 100's own workload gate, so the idle holder the log shows at work takes the WATCHLIST card at Savings 0; never a term of the
+# absorbing-claimant flag and never a top-of-Evaluate return).
 # Task 5 adds 080 and 081, the two scenarios that offer Microsoft 365 F1 (spec 6.3, owner decision D2), every case through the REAL Evaluate blocks (each scenario alone, the seat stamped by the real
 # stamper, the scenario error total asserted): a launch or a flow authoring event of a CONFIRMED family sends the F1-fit seat to the F3 target the files already fall back to for a mail read (BF-063),
 # at the F3 figure; its unconfirmed twin and the seat with no audit data keep F1 and today's text byte for byte; and the F1 sentences are three-state, today's wording while the log cannot speak.
@@ -38,7 +39,7 @@ Set-StrictMode -Version Latest
 # Task 9b (the owner's "maximize usable signals" rule, 2026-08-28) makes 125's no-dependency card NAME the confirmed audit-log evidence that made it Review when nothing else on the card does: the activity sentence
 # is followed by "The audit log shows <evidence> by this guest." (Helpers' Get-AuditLogUseItem, the phrase 170 and the 130 / 135 builder use) for an agent interaction, an agent authoring event or a Copilot
 # interaction. A Power Apps launch or a flow authoring event is named by the Power Platform note and never twice, and because Get-AuditLogUseItem cannot be scoped to families the rule that never repeats a fact
-# is "write the sentence only while the note names no use": a seat holding BOTH a launch and a Copilot count renders the note's launch alone, and its Copilot count is not named on the card.
+# is "write the sentence only while the note names no use": a seat holding BOTH a launch and a Copilot count renders the note's launch alone, and its Copilot count is not named on the card. PR 3 (review finding N2) scopes the phrase with -Families @('copilot') instead: the same seat renders the note's launch AND the sentence for its copilot-family counts, each fact once.
 # Later tasks add their own Describes below.
 #
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
@@ -2040,25 +2041,54 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
             }
             return $seat
         }
+        # PR 3 (Task 3), the re-pointing: the confirmed count is now workload activity in 100's gate, so the idle holder the log shows at work takes the WATCHLIST card (Savings 0) where PR 2
+        # asserted "no card". The helpers below say what that card is. The evidence sentence of its own (and, beside Copilot interactions, the prompt sentence) follow the lead. Owner decision
+        # 2026-10-24 (ledger I3-5): the card never says "zero", whatever the audit state. The measured lead is the licence and the workloads, then "No Copilot activity recorded in the usage
+        # report." as a sentence of its own, on every run and beside every kind of evidence (it no longer depends on the log); the unmeasured arm says "Copilot usage could not be measured from
+        # the usage report (the Copilot usage report was unavailable)". -Measured is the arm (the usage report was downloaded) and decides the sentence that follows the evidence.
+        function script:Get-KsCpWatchMiddle {
+            param([string]$Phrase, [bool]$CopilotUse, [bool]$Measured = $true)
+            $audit = " The audit log shows $Phrase observed in the last 90 days."
+            if ($CopilotUse) { $audit += ' None of the Copilot interactions is a verified prompt.' }
+            if (-not $Measured) { return " assigned; user is active in M365 workloads.$audit Copilot usage could not be measured from the usage report (the Copilot usage report was unavailable)" }
+            return " assigned, and the user is active in M365 workloads. No Copilot activity recorded in the usage report.$audit Candidate for enablement/training before reclaiming."
+        }
+        function script:Assert-KsCpWatchCard {
+            param($Rec, [string]$Phrase, [bool]$CopilotUse, [bool]$Measured = $true, [string]$What)
+            $Rec | Should -Not -BeNullOrEmpty -Because "$What : the holder the log shows at work gets a card"
+            $Rec.Tag | Should -BeExactly 'COPILOT_WATCHLIST' -Because $What
+            $Rec.Savings | Should -Be 0 -Because "$What : the watchlist card books nothing"
+            $Rec.Tier | Should -Be 2 -Because $What
+            $Rec.Category | Should -BeExactly 'Copilot At Risk' -Because $What
+            $Rec.Confidence | Should -BeExactly $(if ($Measured) { 'Medium' } else { 'Review' }) -Because "$What : the confidence is the arm's own, as on master"
+            $Rec.Text | Should -BeLike ('M365 Copilot (Business) (*' + [WildcardPattern]::Escape((Get-KsCpWatchMiddle -Phrase $Phrase -CopilotUse $CopilotUse -Measured $Measured)) + '*') -Because "$What : the lead (with, on the measured arm, the owner's usage-report sentence), the evidence sentence of its own and (beside Copilot interactions) the prompt sentence, in this order"
+            $Rec.Text | Should -Not -BeLike '*zero Copilot activity*' -Because "$What : being on the watchlist never establishes zero Copilot use, so no form of the card says it (owner decision 2026-10-24)"
+            $Rec.Text | Should -Not -BeLike '*The usage report showed no Copilot activity*' -Because "$What : those are the audit-only ACTIVE card's words; the watchlist card says what the report recorded"
+            if ($CopilotUse) { $Rec.Text | Should -BeLike '*None of the Copilot interactions is a verified prompt.*' -Because "$What : Copilot interactions are named, so the prompt sentence follows" }
+            else { $Rec.Text | Should -Not -BeLike '*None of the Copilot interactions*' -Because "$What : no Copilot interaction is named, so no sentence about a verified prompt" }
+        }
     }
 
-    # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses.
+    # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses. PR 3 (Task 3)
+    # adds the evidence phrase the WATCHLIST card names ("3 Power Apps launches") and whether the evidence is a Copilot interaction (CopilotUse: adds the sentence "None of the Copilot
+    # interactions is a verified prompt."). The lead is the same beside every leg (owner decision 2026-10-24). No leg carries a prompt: a verified prompt makes the holder COPILOT_ACTIVE,
+    # which the Intensity container pins.
     $ksCpLegs = @(
-        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3 }
-        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2 }
-        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1 }
-        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4 }
-        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5 }
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches'; CopilotUse = $false }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events'; CopilotUse = $false }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event'; CopilotUse = $false }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions'; CopilotUse = $false }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions'; CopilotUse = $true }
     )
     $ksCpCases = foreach ($cpArm in @('removal', 'rightsize')) {
-        foreach ($leg in $ksCpLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+        foreach ($leg in $ksCpLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
     }
     # Task 8a, item 1: the same five legs on a GUEST, with a mailbox and with none.
     $ksCpGuestCases = foreach ($cpGuestKind in @('with a mailbox', 'with no mailbox')) {
-        foreach ($leg in $ksCpLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+        foreach ($leg in $ksCpLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
     }
 
-    It '<Arm> arm: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot seat -- 100 alone books nothing and beside 050 the seat has no card; the unconfirmed twin and the twin confirmed for another family are master''s cards' -ForEach $ksCpCases {
+    It '<Arm> arm: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot seat -- 100 alone writes the WATCHLIST card at Savings 0 and beside 050 (which withdraws its own card) the same card and no money; the unconfirmed twin and the twin confirmed for another family are master''s cards' -ForEach $ksCpCases {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
 
         # master, 100 alone: nothing claims the seat, so the reclaim books the whole add-on
@@ -2069,18 +2099,21 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         $reclaim.Confidence | Should -BeExactly 'High'
         $reclaim.Tier | Should -Be 2
 
-        # 100 alone, the leg confirmed: the reclaim is void, and it was the only card 100 wrote for this seat
+        # 100 alone, the leg confirmed (PR 3, Task 3): the reclaim is void -- the confirmed count is workload activity in 100's gate -- and the one card 100 writes is the watchlist card
         $hit = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotOnly
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
         ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "$Name in a confirmed $Family family contradicts 'zero M365 workload activity'"
-        $hit.Recs.Count | Should -Be 0 -Because 'the reclaim was the only card 100 wrote for this seat'
+        ($hit.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'the reclaim was the only card 100 wrote for this seat; the log shows the holder at work, so the watchlist card takes its place'
+        Assert-KsCpWatchCard -Rec (Select-KsNaRec $hit 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -What "100 alone, $Name"
 
         # beside 050: master has 050's whole-licence card and 100 stands down on its presence; on audit use 050 withdraws it and 100 must not take its place with the add-on's money
         $pairBase = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotPair
         ($pairBase.Tags -join ',') | Should -BeExactly 'NO_ACTIVITY' -Because 'non-vacuity: on master 050 books this seat and 100 stands down on its presence'
         $pair = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotPair
         Assert-KsInt $pair.Seat.$Prop $Value $Prop
-        $pair.Recs.Count | Should -Be 0 -Because '050 withdraws its card on the audit use and 100 books no Copilot money in its place'
+        ($pair.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because '050 withdraws its card on the audit use and 100 writes the watchlist card, not the add-on''s money, in its place'
+        Assert-KsCpWatchCard -Rec (Select-KsNaRec $pair 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -What "100 beside 050, $Name"
+        (Select-KsNaRec $pair 'COPILOT_WATCHLIST').Text | Should -BeExactly (Select-KsNaRec $hit 'COPILOT_WATCHLIST').Text -Because 'beside 050 the card is the one 100 writes alone'
         @($pair.Recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
 
         # the unconfirmed twin and the twin confirmed for another family are master's cards, byte for byte
@@ -2093,7 +2126,7 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
     # Task 8a, item 1. Owner decision 2026-10-23: the stand-down is kept for EVERY confirmed count, guests included (a confirmed count is workload activity, never Copilot use). Nothing in 100 reads
     # IsGuest and 050 never claims a guest, so on master the reclaim books the add-on of an idle guest and this stand-down is all that separates a guest the log shows at work from that card. No test
     # ran a guest through 100, so the reviewer's mutant "the stand-down skips guests" (-not ($auditHumanUse100 -and -not $ctx.IsGuest) for -not $auditHumanUse100) survived twice (RX-2, MF-A): KS-25e.
-    It 'a GUEST <Guest> is no exception: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot guest -- master books it, and the unconfirmed twin and the twin confirmed for another family are master''s card byte for byte' -ForEach $ksCpGuestCases {
+    It 'a GUEST <Guest> is no exception: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot guest and takes the watchlist card -- master books the reclaim, and the unconfirmed twin and the twin confirmed for another family are master''s card byte for byte' -ForEach $ksCpGuestCases {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
 
         # master (no audit keys at all), 100 alone: nothing claims the guest, so the reclaim books the whole add-on
@@ -2106,12 +2139,14 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         $reclaim.Confidence | Should -BeExactly 'High'
         $reclaim.Tier | Should -Be 2
 
-        # the count confirmed: the reclaim is void for the guest too, and it was the only card 100 wrote for this seat
+        # the count confirmed: the reclaim is void for the guest too (PR 3, Task 3: the confirmed count is workload activity in 100's gate, whoever the account is), and the one card
+        # 100 writes for this guest is the watchlist card at Savings 0
         $hit = Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotOnly
         $hit.Seat.IsGuest | Should -BeTrue
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
         ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "$Name in a confirmed $Family family contradicts 'zero M365 workload activity' for a guest as for a member"
-        $hit.Recs.Count | Should -Be 0 -Because 'the reclaim was the only card 100 wrote for this guest'
+        ($hit.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'the reclaim was the only card 100 wrote for this guest; the log shows the guest at work, so the watchlist card takes its place'
+        Assert-KsCpWatchCard -Rec (Select-KsNaRec $hit 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -What "100 on a guest $Guest, $Name"
 
         # the unconfirmed twin and the twin confirmed for another family are master's card, byte for byte
         Assert-KsNaSameRun (Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotOnly) $master 'the unconfirmed guest twin'
@@ -2119,9 +2154,9 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsNaSameRun (Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed $others) -Scenarios $script:ksNaCopilotOnly) $master 'a guest twin whose family is not the confirmed one'
     }
 
-    It 'the reclaim''s other forms are void too, for every form asserts "no M365 workload activity": <Form>' -ForEach @(
-        @{ Form = 'the Copilot usage report unavailable (Review, no figure)'; Case = 'unmeasured'; Marker = 'the Copilot usage report was unavailable this run' }
-        @{ Form = 'the account inside its onboarding window (Review, no figure)'; Case = 'onboarding'; Marker = 'still inside its onboarding window' }
+    It 'the reclaim''s other forms are void too, for every form asserts "no M365 workload activity", and the watchlist card of that arm takes their place: <Form>' -ForEach @(
+        @{ Form = 'the Copilot usage report unavailable (Review, no figure)'; Case = 'unmeasured'; Marker = 'the Copilot usage report was unavailable this run'; Measured = $false }
+        @{ Form = 'the account inside its onboarding window (Review, no figure)'; Case = 'onboarding'; Marker = 'still inside its onboarding window'; Measured = $true }
     ) {
         $auditProfile = @{ $script:ksUpn = @{ AppLaunches = 3 } }
         $scenarios = @($(if ($Case -eq 'onboarding') { @($script:ksCpWatchStub) + @($script:ksNaCopilotOnly) } else { @($script:ksNaCopilotOnly) }))
@@ -2135,7 +2170,9 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
 
         $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @('powerapps') @tenantArgs) -Scenarios $scenarios
         ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "a launch in a confirmed family contradicts the premise of the $Form card as it does the booked one"
-        @($hit.Recs | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' }).Count | Should -Be 0 -Because 'the stub''s card is not 100''s; 100 writes nothing else for this seat'
+        $copilotCards = @($hit.Recs | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' })
+        $copilotCards.Count | Should -Be 1 -Because 'the stub''s card is not 100''s; 100 writes the one watchlist card for this seat'
+        Assert-KsCpWatchCard -Rec $copilotCards[0] -Phrase '3 Power Apps launches' -CopilotUse $false -Measured $Measured -What "100, $Form"
 
         Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @() @tenantArgs) -Scenarios $scenarios) $master 'the unconfirmed twin'
     }
@@ -2164,13 +2201,27 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsNaSameRun $run $master $Name
     }
 
-    It 'an ACTIVE seat (it reads and writes mail) keeps master''s WATCHLIST card byte for byte when <Name> is confirmed: the stand-down is a guard on the reclaim, not a gate on the pipeline' -ForEach $ksCpLegs {
+    It 'an ACTIVE seat (it reads and writes mail) gets the WATCHLIST card of a seat the log says nothing about (the owner''s wording) with the audit sentence added after the usage-report sentence when <Name> is confirmed: the stand-down is no gate on the pipeline, and the card is otherwise that card' -ForEach $ksCpLegs {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
         $base = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
         ($base.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'non-vacuity: an active seat with no Copilot usage is 100''s training candidate, and 050 does not fire on it'
         $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
-        Assert-KsNaSameRun $hit $base "$Name confirmed on an active seat"
+        # the unaudited seat's card plus exactly the sentences the log adds, after the lead and the usage-report sentence: the lead is the owner's wording (decision 2026-10-24) beside every
+        # leg, so it no longer depends on what the log holds
+        $baseCard = Select-KsNaRec $base 'COPILOT_WATCHLIST'
+        $hitCard = Select-KsNaRec $hit 'COPILOT_WATCHLIST'
+        $baseCard.Text | Should -BeLike '*assigned, and the user is active in M365 workloads (100 emails). No Copilot activity recorded in the usage report. Candidate for enablement/training*' -Because 'non-vacuity: the owner''s lead and usage-report sentence stand on a seat the log says nothing about, and the seat''s workload detail follows the lead'
+        $audit = " The audit log shows $Phrase observed in the last 90 days."
+        if ($CopilotUse) { $audit += ' None of the Copilot interactions is a verified prompt.' }
+        $expectedText = $baseCard.Text.Replace(' Candidate for enablement/training', "$audit Candidate for enablement/training")
+        $expectedText | Should -Not -BeExactly $baseCard.Text -Because 'non-vacuity: the expected card differs from the unaudited seat''s'
+        $hitCard.Text | Should -BeExactly $expectedText -Because "$Name confirmed on an active seat: the unaudited seat's card with the evidence sentence of its own after the usage-report sentence"
+        $hitCard.Savings | Should -Be $baseCard.Savings
+        $hitCard.Confidence | Should -BeExactly $baseCard.Confidence
+        $hitCard.Tier | Should -Be $baseCard.Tier
+        $hitCard.Category | Should -BeExactly $baseCard.Category
+        $hit.Tags | Should -Be $base.Tags
     }
 
     It 'an ACTIVE seat with Teams Premium keeps master''s Teams Premium overlap card, the figure included, when <Name> is confirmed: the audit reading is not a term of the flag that card reads' -ForEach $ksCpLegs {
@@ -2182,10 +2233,14 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         $overlap.Confidence | Should -BeExactly 'High'
         $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpTpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
-        Assert-KsNaSameRun $hit $base "$Name confirmed on an active seat with Teams Premium"
+        $hit.Tags | Should -Be $base.Tags -Because 'the same two cards fire'
+        # the overlap card alone, byte for byte (the watchlist card beside it is the one the previous It pins)
+        $hitOverlap = [pscustomobject]@{ Recs = @(Select-KsNaRec $hit 'AI_ADDON_OVERLAP'); Tags = @('AI_ADDON_OVERLAP') }
+        $baseOverlap = [pscustomobject]@{ Recs = @($overlap); Tags = @('AI_ADDON_OVERLAP') }
+        Assert-KsNaSameRun $hitOverlap $baseOverlap "$Name confirmed on an active seat with Teams Premium"
     }
 
-    It 'CONSEQUENCE of the separate flag (a design call): an idle seat with Teams Premium that the log shows at work gets the overlap card any active seat gets, and no reclaim; its unconfirmed twin is 050''s whole-licence card' {
+    It 'CONSEQUENCE of keeping the audit reading out of the absorbing-claimant flag (a design call): an idle seat with Teams Premium that the log shows at work gets the two cards an active seat gets (the overlap card and the watchlist card) and no reclaim; its unconfirmed twin is 050''s whole-licence card' {
         $auditProfile = @{ $script:ksUpn = @{ AppLaunches = 3 } }
         $active = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpTpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
         $activeOverlap = Select-KsNaRec $active 'AI_ADDON_OVERLAP'
@@ -2195,11 +2250,13 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         ($base.Tags -join ',') | Should -BeExactly 'NO_ACTIVITY' -Because 'non-vacuity: on master 050 books the whole licence of the idle seat and 100 stands down on its presence'
 
         $hit = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpTpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @('powerapps')) -Scenarios $script:ksNaCopilotPair
-        ($hit.Tags -join ',') | Should -BeExactly 'AI_ADDON_OVERLAP' -Because '050 withdraws, the reclaim stands down on the audit use, and the overlap card (its premise is the meetings organized, not idleness) is the one an active seat gets'
+        ($hit.Tags -join ',') | Should -BeExactly 'AI_ADDON_OVERLAP,COPILOT_WATCHLIST' -Because '050 withdraws, the reclaim stands down on the audit use, the watchlist card takes the holder, and the overlap card (its premise is the meetings organized, not idleness) is the one an active seat gets'
         $overlap = Select-KsNaRec $hit 'AI_ADDON_OVERLAP'
         $overlap.Text | Should -BeExactly $activeOverlap.Text
         $overlap.Savings | Should -Be $activeOverlap.Savings
         $overlap.Confidence | Should -BeExactly 'High'
+        (Select-KsNaRec $hit 'COPILOT_RECLAIM') | Should -BeNullOrEmpty
+        (Select-KsNaRec $hit 'COPILOT_WATCHLIST').Savings | Should -Be 0
 
         $twin = Get-KsNaRun (New-KsNaSeat -Arm removal -Skus $script:ksCpTpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotPair
         Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
@@ -2722,8 +2779,10 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
         $other.Savings | Should -Be 0
     }
 
+    # PR 3, plan decision D1 (owner-approved 2026-10-24): a confirmed agent AUTHORING event is no longer one of the rows below. It keeps the seat off F1, so the card is not "master's card minus
+    # the fallback sentence" any more but the blocked card (Savings 0 at Review, the authoring closing); that card, and the fallback sentence going from it, are pinned in
+    # tests/AuditLogCopilotIntensity.Tests.ps1 (Task 4, 265). Agent and Copilot CHAT never block (owner decision 2026-10-23), so the two rows that remain are unchanged.
     It 'the fallback "No activity detected across any workload" is dropped beside <Name> too (any confirmed use contradicts it): master''s card without that sentence, at master''s figure, confidence, tier and category; the unconfirmed twins and a count put on the context by hand are master''s card byte for byte; a launch beside it still zeroes the card as before' -ForEach @(
-        @{ Name = 'a confirmed agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Value = 1 }
         @{ Name = 'a confirmed agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Value = 4 }
         @{ Name = 'a confirmed Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Value = 5 }
     ) {
@@ -3276,7 +3335,7 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
     }
 }
 
-Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evidence the Power Platform note does not, once: a sentence of its own right after the activity sentence for an agent interaction, an agent authoring event or a Copilot interaction, none for a Power Apps launch or a flow authoring event (the note names it), and a seat holding both renders the note''s launch alone (the real Evaluate)' {
+Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evidence the Power Platform note does not, once: a sentence of its own right after the activity sentence for an agent interaction, an agent authoring event or a Copilot interaction, none for a Power Apps launch or a flow authoring event (the note names it), and a seat holding both renders the note''s launch AND that sentence for the copilot family, each fact once (PR 3: the phrase is scoped with -Families; the real Evaluate)' {
     BeforeAll {
         Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
         Initialize-KsGuest
@@ -3362,17 +3421,18 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard)
     }
 
-    # A seat that holds BOTH a launch (or a flow event) AND a copilot-family count: Get-AuditLogUseItem cannot be scoped to the families the note does not cover, so the card writes no evidence sentence and
-    # renders the note's launch alone. The copilot-family count is not named anywhere on the card -- the limit of the rule that never repeats a fact, pinned here so it cannot change unseen.
+    # A seat that holds BOTH a launch (or a flow event) AND a copilot-family count. PR 2 left the copilot-family count off the card there (Get-AuditLogUseItem could not be scoped to the
+    # families the note does not cover); PR 3 (review finding N2) scopes the phrase with -Families @('copilot'), so the card renders the note's launch AND the sentence for the copilot family:
+    # each fact once, the launch by the note and the copilot-family counts by the sentence right after the activity sentence. CopilotItem is what that sentence names.
     $ks9bMixed = @(
-        @{ Name = 'a launch and a Copilot interaction'; Entry = @{ AppLaunches = 3; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 12 Copilot interactions observed in the last 90 days'; Withheld = @('Copilot interaction') }
-        @{ Name = 'a launch and an agent interaction'; Entry = @{ AppLaunches = 3; AgentInteractions = 4 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 4 agent interactions observed in the last 90 days'; Withheld = @('agent interaction') }
-        @{ Name = 'a flow authoring event and an agent authoring event'; Entry = @{ FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Families = $ks9bAll3; Use = '2 flow authoring events observed in the last 90 days'; Item = '2 flow authoring events and 1 agent authoring event observed in the last 90 days'; Withheld = @('agent authoring') }
-        @{ Name = 'a launch, a flow authoring event and all three copilot-family counts'; Entry = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; Withheld = @('Copilot interaction', 'agent interaction', 'agent authoring') }
+        @{ Name = 'a launch and a Copilot interaction'; Entry = @{ AppLaunches = 3; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 12 Copilot interactions observed in the last 90 days'; CopilotItem = '12 Copilot interactions observed in the last 90 days' }
+        @{ Name = 'a launch and an agent interaction'; Entry = @{ AppLaunches = 3; AgentInteractions = 4 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 4 agent interactions observed in the last 90 days'; CopilotItem = '4 agent interactions observed in the last 90 days' }
+        @{ Name = 'a flow authoring event and an agent authoring event'; Entry = @{ FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Families = $ks9bAll3; Use = '2 flow authoring events observed in the last 90 days'; Item = '2 flow authoring events and 1 agent authoring event observed in the last 90 days'; CopilotItem = '1 agent authoring event observed in the last 90 days' }
+        @{ Name = 'a launch, a flow authoring event and all three copilot-family counts'; Entry = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; CopilotItem = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
     )
     $ks9bMixedCases = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($leg in $ks9bMixed) { $leg + @{ Arm = $armName } } }
 
-    It '<Arm> card, <Name>: the seat renders the note''s launch alone -- no evidence sentence, and the copilot-family count is named nowhere on the card (the builder holds more than the note does)' -ForEach $ks9bMixedCases {
+    It '<Arm> card, <Name>: the seat renders the note''s launch (or flow event) AND the sentence for the copilot family''s counts -- each fact once, the sentence right after the activity sentence (PR 3: the phrase is scoped to the copilot family)' -ForEach $ks9bMixedCases {
         $unreadNote = Get-KsGuestUnreadNote $Arm
         $anchor = 'The license may be a candidate for removal. '
         $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
@@ -3380,17 +3440,17 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $Entry } -Confirmed $Families -Coverage $true)
         (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the note names a use'
         $builder = Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant
-        $builder | Should -BeExactly $Item -Because 'non-vacuity: the builder holds the copilot-family count the note does not'
-        $builder.Length | Should -BeGreaterThan $Use.Length -Because 'non-vacuity: there is evidence the card leaves off'
+        $builder | Should -BeExactly $Item -Because 'non-vacuity: the unscoped builder holds the launch and the copilot-family counts together'
+        (Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('copilot')) | Should -BeExactly $CopilotItem -Because 'non-vacuity: the scoped phrase holds the copilot family alone'
         $card = Get-KsGuestCard $hit
-        $expected = $masterCard.Text.Replace($unreadNote, (Get-KsGuestPositiveNote $Use)).Replace($anchor, $anchor + (Get-KsGuestActivitySentence $hit.Seat.LicenseFriendly))
-        $card.Text | Should -BeExactly $expected -Because "$Arm card: exactly the Task 7 card of the launch or flow event"
-        ([regex]::Matches($card.Text, 'The audit log shows (?!no )')).Count | Should -Be 0
-        foreach ($phrase in $Withheld) { $card.Text | Should -Not -BeLike "*$phrase*" -Because "the card does not name $phrase (the rule that never repeats a fact leaves it off)" }
+        $expected = $masterCard.Text.Replace($unreadNote, (Get-KsGuestPositiveNote $Use)).Replace($anchor, $anchor + (Get-KsGuestActivitySentence $hit.Seat.LicenseFriendly) + (Get-KsGuestEvidenceSentence $CopilotItem))
+        $card.Text | Should -BeExactly $expected -Because "$Arm card: the Task 7 card of the launch or flow event plus the copilot-family sentence right after the activity sentence"
+        ([regex]::Matches($card.Text, [regex]::Escape($Use))).Count | Should -Be 1 -Because 'the launch (and the flow event) is named once, by the note'
+        ([regex]::Matches($card.Text, [regex]::Escape($CopilotItem))).Count | Should -Be 1 -Because 'the copilot-family counts are named once, by the sentence'
+        ([regex]::Matches($card.Text, 'The audit log shows (?!no )')).Count | Should -Be 1 -Because 'the sentence is the only one that opens "The audit log shows <evidence>" (the note''s own is lower case)'
         $card.Confidence | Should -BeExactly 'Review'
         $card.Savings | Should -Be $masterCard.Savings
     }
-
     It '<Arm> card: a launch beside a Copilot count whose family is NOT confirmed is the Task 7 launch card (the unconfirmed count is never named)' -ForEach @(@{ Arm = 'nodep' }, @{ Arm = 'nodepSuite' }) {
         $unreadNote = Get-KsGuestUnreadNote $Arm
         $anchor = 'The license may be a candidate for removal. '
@@ -3439,10 +3499,10 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         $runs | Should -Be 4
     }
 
-    It 'the source asks the audit-log evidence builder exactly once, as -Ctx $ctx -Tenant $tenant' {
+    It 'the source asks the audit-log evidence builder exactly once, as -Ctx $ctx -Tenant $tenant -Families @(''copilot'') (PR 3)' {
         $calls = @($script:ksGuestAst9b.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogUseItem' }, $true))
         $calls.Count | Should -Be 1 -Because '125 names the evidence from the one builder the other cards use, once'
-        ($calls[0].Extent.Text -replace '\s+', ' ') | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant'
+        ($calls[0].Extent.Text -replace '\s+', ' ') | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @(''copilot'')' -Because 'PR 3 scopes the phrase to the copilot family: the Power Platform note names a launch or a flow event, so the two never name one fact twice'
     }
 }
 
@@ -3490,9 +3550,32 @@ Describe 'Task 7 -- 125''s source asks the state helper once, for the two famili
 }
 
 Describe 'No scenario reads the audit-log gate, a family block or a raw count itself' {
+    BeforeAll {
+        # PR 3 (the Copilot readers): the pin's two lists live HERE, once. The scan of the scenario files and the self-check below read the SAME two lists, so a name taken out of
+        # one is seen by the self-check (which spells the seven Copilot fields and every reader out literally). Commands: the PR 2 gate, then the stamper's raw readers and every
+        # PRIVATE Copilot helper of Helpers.psm1 (the exported readers are the only way a scenario reaches the Copilot fields). Names: the tenant keys and the context counts, then the
+        # seven Copilot fields PR 3 adds (CopilotInteractions was already here).
+        $script:ksPinCommands = @(
+            'Test-AuditLogAbsenceMeasurable', 'Test-AuditLogFamilyConfirmed', 'Get-AuditLogEligiblePositives', 'Get-AuditLogPositiveCount', 'Get-AuditLogConfirmedFamilies', 'Get-AuditLogFamilyFlag', 'Set-AuditLogContextFields',
+            'Read-AuditLogEntryCount', 'Get-AuditLogCopilotStamp', 'Get-AuditLogPromptValue',
+            'Test-AuditLogCopilotEligible', 'Get-AuditLogCopilotCountMember', 'ConvertFrom-AuditLogCopilotHostList', 'Get-AuditLogCopilotHostSentence'
+        )
+        $script:ksPinNames = @(
+            'AuditLogConfirmedFamilies', 'AuditLogFamilies', 'AuditLogProfile', 'AuditLogCoverageConfirmed', 'AuditLogIngestionEnabled', 'PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions',
+            'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions'
+        )
+        # What one parsed source breaks: "calls <command>" for each forbidden command it invokes by name and "reads <name>" for each forbidden name it spells as a string constant
+        # (a member name after a dot is one). Emits the findings one by one, nothing when the source is clean: callers wrap the call in @(...).
+        function script:Get-KsPinFinding {
+            param($Ast)
+            $commandNames = @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+            foreach ($forbidden in $script:ksPinCommands) { if ($commandNames -contains $forbidden) { "calls $forbidden" } }
+            $constants = @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+            foreach ($forbidden in $script:ksPinNames) { if ($constants -contains $forbidden) { "reads $forbidden" } }
+        }
+    }
+
     It 'finds none of the gate''s functions, tenant keys or context counts in any scenario file -- they reach the audit log through the three shared helpers only' {
-        $forbiddenCommands = @('Test-AuditLogAbsenceMeasurable', 'Test-AuditLogFamilyConfirmed', 'Get-AuditLogEligiblePositives', 'Get-AuditLogPositiveCount', 'Get-AuditLogConfirmedFamilies', 'Get-AuditLogFamilyFlag', 'Set-AuditLogContextFields')
-        $forbiddenNames = @('AuditLogConfirmedFamilies', 'AuditLogFamilies', 'AuditLogProfile', 'AuditLogCoverageConfirmed', 'AuditLogIngestionEnabled', 'PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions')
         $files = @(Get-ChildItem -Path (Join-Path $script:ksRoot 'scenarios') -Filter '*.ps1' -File)
         $files.Count | Should -BeGreaterThan 50 -Because 'non-vacuity: the scenario files must be found'
         foreach ($file in $files) {
@@ -3500,10 +3583,297 @@ Describe 'No scenario reads the audit-log gate, a family block or a raw count it
             $errors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
             @($errors).Count | Should -Be 0 -Because "$($file.Name) must parse for its calls to be read"
-            $commandNames = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
-            foreach ($forbidden in $forbiddenCommands) { $commandNames | Should -Not -Contain $forbidden -Because "$($file.Name) must not call $forbidden" }
-            $constants = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
-            foreach ($forbidden in $forbiddenNames) { $constants | Should -Not -Contain $forbidden -Because "$($file.Name) must not read $forbidden" }
+            @(Get-KsPinFinding $ast) | Should -BeNullOrEmpty -Because "$($file.Name) must not call a forbidden audit-log function or read a forbidden name"
+        }
+    }
+
+    It 'the pin can FAIL (PR 3, the seven Copilot fields and every private reader): a planted <What> in a scenario is reported as "<Expected>"' -ForEach @(
+        @{ What = 'read of $ctx.CopilotPrompts'; Source = '$null = $ctx.CopilotPrompts'; Expected = 'reads CopilotPrompts' }
+        @{ What = 'read of $ctx.CopilotDaysActive'; Source = '$null = $ctx.CopilotDaysActive'; Expected = 'reads CopilotDaysActive' }
+        @{ What = 'read of $ctx.CopilotLastInteractionUtc'; Source = '$null = $ctx.CopilotLastInteractionUtc'; Expected = 'reads CopilotLastInteractionUtc' }
+        @{ What = 'read of $ctx.CopilotHosts'; Source = '$null = $ctx.CopilotHosts'; Expected = 'reads CopilotHosts' }
+        @{ What = 'read of $ctx.CopilotGroundedInteractions'; Source = '$null = $ctx.CopilotGroundedInteractions'; Expected = 'reads CopilotGroundedInteractions' }
+        @{ What = 'read of $ctx.CopilotPluginsEnabled'; Source = '$null = $ctx.CopilotPluginsEnabled'; Expected = 'reads CopilotPluginsEnabled' }
+        @{ What = 'read of $ctx.CopilotOtherInteractions'; Source = '$null = $ctx.CopilotOtherInteractions'; Expected = 'reads CopilotOtherInteractions' }
+        @{ What = 'read of $ctx.CopilotInteractions (PR 2)'; Source = '$null = $ctx.CopilotInteractions'; Expected = 'reads CopilotInteractions' }
+        @{ What = 'read of a context count by an indexer string'; Source = '$null = $ctx[''CopilotPrompts'']'; Expected = 'reads CopilotPrompts' }
+        @{ What = 'metric name handed to Get-AuditLogUseItem -Metrics (the authoring metric is the F1 reader''s alone)'; Source = '$null = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Metrics @(''PpAgentAuthoringEvents'')'; Expected = 'reads PpAgentAuthoringEvents' }
+        @{ What = 'call of Read-AuditLogEntryCount'; Source = '$null = Read-AuditLogEntryCount -Entry $entry -Key ''CopilotPrompts'''; Expected = 'calls Read-AuditLogEntryCount' }
+        @{ What = 'call of Get-AuditLogCopilotStamp'; Source = '$null = Get-AuditLogCopilotStamp -Entry $entry -Tenant $tenant'; Expected = 'calls Get-AuditLogCopilotStamp' }
+        @{ What = 'call of Get-AuditLogPromptValue'; Source = '$null = Get-AuditLogPromptValue -Entry $entry -AbsenceMeasurable $true'; Expected = 'calls Get-AuditLogPromptValue' }
+        @{ What = 'call of Test-AuditLogCopilotEligible'; Source = '$null = Test-AuditLogCopilotEligible -Tenant $tenant'; Expected = 'calls Test-AuditLogCopilotEligible' }
+        @{ What = 'call of Get-AuditLogCopilotCountMember'; Source = '$null = Get-AuditLogCopilotCountMember -Ctx $ctx -Name ''x'''; Expected = 'calls Get-AuditLogCopilotCountMember' }
+        @{ What = 'call of ConvertFrom-AuditLogCopilotHostList'; Source = '$null = ConvertFrom-AuditLogCopilotHostList -HostList ''Teams 1'''; Expected = 'calls ConvertFrom-AuditLogCopilotHostList' }
+        @{ What = 'call of Get-AuditLogCopilotHostSentence'; Source = '$null = Get-AuditLogCopilotHostSentence -HostList ''Teams 1'''; Expected = 'calls Get-AuditLogCopilotHostSentence' }
+    ) {
+        # The planted source sits INSIDE an Evaluate block, the way every scenario file is written (review finding RV-1): a pin that stopped searching nested script blocks would see nothing
+        # of a real scenario and would still find a statement planted at the top level of a source.
+        $tokens = $null
+        $errors = $null
+        $scenario = '@{ Tag = ''PLANTED''; Evaluate = { param($ctx, $priorResults, $tenant) ' + $Source + ' } }'
+        $planted = [System.Management.Automation.Language.Parser]::ParseInput($scenario, [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0 -Because 'the planted source must parse for the pin to read it'
+        $shallow = @($planted.FindAll({ param($node) $true }, $false)).Count
+        $deep = @($planted.FindAll({ param($node) $true }, $true)).Count
+        $deep | Should -BeGreaterThan $shallow -Because 'non-vacuity: the planted source sits in a nested script block, as it does in a real scenario file'
+        @(Get-KsPinFinding $planted) | Should -Contain $Expected
+    }
+
+    It 'CONTROL: a scenario that reaches the Copilot evidence through the exported readers only is clean, so the pin does not ban the way in' {
+        $source = @'
+$use = Get-AuditLogCopilotUse -Ctx $ctx -Tenant $tenant
+if ($use.State -eq 'Positive' -and $use.Interactions -gt 0 -and (Test-AuditLogCopilotPromptVerified -Ctx $ctx -Tenant $tenant)) { $use.Sentence; $use.HostSentence; $use.Hosts; $use.Prompts; $use.DaysActive; $use.Grounded }
+$teams = Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams'
+$summary = Get-AuditLogCopilotSummaryState -Tenant $tenant
+$blocked = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -SourceSku 'DESKLESSPACK'
+$item = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
+$human = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+$clause = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps')
+$rights = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant
+$authoring = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly
+'@
+        $tokens = $null
+        $errors = $null
+        $scenario = '@{ Tag = ''CLEAN''; Evaluate = { param($ctx, $priorResults, $tenant)' + "`r`n" + $source + "`r`n" + '} }'
+        $clean = [System.Management.Automation.Language.Parser]::ParseInput($scenario, [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        @(Get-KsPinFinding $clean) | Should -BeNullOrEmpty
+    }
+}
+
+# ---- Task 3 (scenario 100) Describes go below this line ----
+
+Describe 'Task 3 (PR 3) -- scenario 100 beside 050 and 125 through Invoke-Scenarios: the veto and the watchlist routing move no row upward (the real engine, seats stamped by the real stamper, master''s own scenario 100 as the twin)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        Initialize-KsGuest
+        # Master's scenario 100: the immutable base commit of PR 3 (origin/master after PR #366), read with git show into a folder of its own and imported the way the engine imports the real
+        # scenarios, so that the twin runs through the same Invoke-Scenarios as the code under test.
+        $script:ks3BaseCommit = '4254313'
+        $masterLines = @(& git -C $script:ksRoot show "$($script:ks3BaseCommit):scenarios/100-CopilotAdoption.ps1" 2>$null)
+        $script:ks3GitExit = $LASTEXITCODE
+        $masterFolder = Join-Path $TestDrive 'master-scenario-100'
+        New-Item -ItemType Directory -Force -Path $masterFolder | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $masterFolder '100-CopilotAdoption.ps1'), ($masterLines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+        $script:ks3Master100 = @(Import-Scenarios -Path $masterFolder)
+        $script:ks3This100 = @($script:ksNaCopilotOnly)
+        $script:ks3Skus = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
+        # 050 beside 100 (the pair), with master's 100 or this tree's.
+        $script:ks3Pair050 = @($script:ksNaCopilotPair | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        # An idle Copilot GUEST (the grid's gMbxAl* and gNoMbxAl* seats): a licensed guest holding Copilot Business on Business Premium, with a mailbox or with none.
+        function script:New-Ks3GuestSeat {
+            param([ValidateSet('with a mailbox', 'with no mailbox')] [string]$Kind)
+            $seat = New-KsNaSeat -Arm removal -Skus $script:ks3Skus
+            $seat.IsGuest = $true; $seat.UserType = 'Guest'; $seat.IsGuestWithLicense = $true
+            if ($Kind -eq 'with no mailbox') { $seat.MailboxType = ''; $seat.MailboxLocation = 'None'; $seat.HasExchangeEntitlement = $false; $seat.MailboxSizeMB = $null }
+            return $seat
+        }
+        # The row Build-UserRow writes for a run: its booked figure is what the report sums, so the figure of the whole row (not of one card) is what "no row higher" is asked of.
+        function script:Get-Ks3RowSavings {
+            param($Run)
+            $row = Build-UserRow -Context $Run.Seat -Recommendations $Run.Recs -PrimaryCategory (Get-PrimaryCategory -Results $Run.Recs) -SkuInventoryData @{}
+            return [decimal]$row.'Estimated Annual Savings (EUR)'
+        }
+    }
+
+    It 'non-vacuity: the twin is master''s scenario 100 (the PR 2 guard term, no veto) and this tree''s is the PR 3 code' {
+        $script:ks3GitExit | Should -Be 0 -Because "git show $($script:ks3BaseCommit):scenarios/100-CopilotAdoption.ps1 failed: the twin would compare a tree with nothing"
+        $script:ks3Master100.Count | Should -Be 1
+        $script:ks3Master100[0].Tag | Should -BeExactly 'COPILOT'
+        $script:ks3Master100[0].Evaluate.ToString() | Should -BeLike '*if (-not $deferMoneyToRemoval -and -not $auditHumanUse100) {*'
+        $script:ks3Master100[0].Evaluate.ToString() | Should -Not -BeLike '*Test-AuditLogCopilotPromptVerified*'
+        $script:ks3This100[0].Evaluate.ToString() | Should -BeLike '*Test-AuditLogCopilotPromptVerified*'
+        $script:ks3Pair050.Count | Should -Be 1
+    }
+
+    Context 'an idle member seat beside 050 (the pair): the evidence that withdraws 050''s card hands the seat to 100''s own cards, and no card books money' {
+        It '<Arm> arm: unconfirmed = master''s NO_ACTIVITY alone; a confirmed verified prompt = COPILOT_ACTIVE alone; confirmed interactions without a prompt = COPILOT_WATCHLIST alone -- none of the three books more than master''s row' -ForEach @(
+            @{ Arm = 'removal' }
+            @{ Arm = 'rightsize' }
+        ) {
+            $prompt = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4 }
+            $interactions = @{ CopilotInteractions = 12 }
+            $masterPair = @($script:ks3Pair050) + $script:ks3Master100
+            $thisPair = $script:ksNaCopilotPair
+            $master = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ks3Skus) (New-KsNaTenant -NoAudit) -Scenarios $masterPair
+            ($master.Tags -join ',') | Should -BeExactly 'NO_ACTIVITY' -Because 'non-vacuity: master''s 050 books the idle seat and 100 stands down on its presence'
+            $masterSavings = Get-Ks3RowSavings $master
+            $masterSavings | Should -BeGreaterThan 0
+
+            $twin = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ks3Skus) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = $prompt } -Confirmed @()) -Scenarios $thisPair
+            Assert-KsNaSameRun $twin $master 'the unconfirmed twin (this tree) against master''s own scenario 100'
+            (Get-Ks3RowSavings $twin) | Should -Be $masterSavings
+
+            $veto = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ks3Skus) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = $prompt } -Confirmed @('copilot')) -Scenarios $thisPair
+            ($veto.Tags -join ',') | Should -BeExactly 'COPILOT_ACTIVE' -Because '050 withdraws on the audit use and the verified prompt makes the holder active'
+            (Select-KsNaRec $veto 'COPILOT_ACTIVE').Savings | Should -Be 0
+            (Get-Ks3RowSavings $veto) | Should -BeLessOrEqual $masterSavings
+
+            $watch = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ks3Skus) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = $interactions } -Confirmed @('copilot')) -Scenarios $thisPair
+            ($watch.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because '050 withdraws on the audit use; Copilot interactions without a verified prompt are workload activity, not Copilot use'
+            (Select-KsNaRec $watch 'COPILOT_WATCHLIST').Savings | Should -Be 0
+            (Get-Ks3RowSavings $watch) | Should -BeLessOrEqual $masterSavings
+        }
+    }
+
+    Context 'an idle Copilot GUEST beside 125 (100 runs first, so 125 nets 100''s claim): the veto withdraws the reclaim and 125 books what it had netted -- the row does not move' {
+        It 'a guest <Kind>: the unconfirmed twin is master''s two cards byte for byte; a confirmed verified prompt or confirmed Copilot interactions replace the reclaim by a Savings-0 card and the guest review books the whole figure; the row is master''s' -ForEach @(
+            @{ Kind = 'with a mailbox' }
+            @{ Kind = 'with no mailbox' }
+        ) {
+            $prompt = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4 }
+            $interactions = @{ CopilotInteractions = 12 }
+            $masterChain = @($script:ks3Master100) + $script:ksGuestOnly125
+            $thisChain = @($script:ks3This100) + $script:ksGuestOnly125
+            $master = Get-KsNaRun (New-Ks3GuestSeat -Kind $Kind) (New-KsNaTenant -NoAudit) -Scenarios $masterChain
+            ($master.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM,GUEST_REVIEW' -Because 'non-vacuity: master books the reclaim of the idle Copilot guest and the guest review beside it'
+            $masterReclaim = Select-KsNaRec $master 'COPILOT_RECLAIM'
+            $masterReclaim.Savings | Should -BeGreaterThan 0
+            $masterSavings = Get-Ks3RowSavings $master
+
+            $twin = Get-KsNaRun (New-Ks3GuestSeat -Kind $Kind) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = $prompt } -Confirmed @()) -Scenarios $thisChain
+            Assert-KsNaSameRun $twin $master 'the unconfirmed guest twin against master''s own scenario 100'
+            (Get-Ks3RowSavings $twin) | Should -Be $masterSavings
+
+            foreach ($case in @(@{ Name = 'a verified prompt'; Entry = $prompt; Tag = 'COPILOT_ACTIVE' }, @{ Name = 'Copilot interactions without a verified prompt'; Entry = $interactions; Tag = 'COPILOT_WATCHLIST' })) {
+                $hit = Get-KsNaRun (New-Ks3GuestSeat -Kind $Kind) (New-KsNaTenant -AuditProfile @{ $script:ksUpn = $case.Entry } -Confirmed @('copilot')) -Scenarios $thisChain
+                ($hit.Tags -join ',') | Should -BeExactly "$($case.Tag),GUEST_REVIEW" -Because "$($case.Name): the reclaim is withdrawn, the guest review stays"
+                (Select-KsNaRec $hit $case.Tag).Savings | Should -Be 0
+                (Select-KsNaRec $hit 'GUEST_REVIEW').Savings | Should -BeGreaterThan 0
+                # the cascade, measured: with the reclaim gone 125 books the figure it had netted off the claim, so the row is the one master books -- and never higher
+                $hitSavings = Get-Ks3RowSavings $hit
+                $hitSavings | Should -BeLessOrEqual $masterSavings -Because "$($case.Name) on a guest $Kind : money moves down only"
+                $hitSavings | Should -Be $masterSavings -Because "$($case.Name) on a guest $Kind : 125 re-books exactly what 100's claim had taken out of its figure"
+            }
         }
     }
 }
+
+
+
+# ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) Describes go below this line ----
+
+Describe 'Task 4 (PR 3) -- the seven scenario consumers call the PR 3 readers where the plan puts them (source pins read off the AST: 090 and 091 the Teams host term, 095 the audit sentence, 080, 081 and 265 the F1 block)' {
+    BeforeAll {
+        # The parsed source of one scenario file, its tokens kept (the lockstep comment is read off them).
+        function script:Get-KsT4Source {
+            param([string]$File)
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $script:ksRoot 'scenarios') $File), [ref]$tokens, [ref]$errors)
+            @($errors).Count | Should -Be 0 -Because "$File must parse for its calls to be read"
+            return [pscustomobject]@{ Ast = $ast; Tokens = $tokens }
+        }
+        # The commands of one name in a parsed source, as normalised text (white space folded).
+        function script:Get-KsT4Calls {
+            param($Ast, [string]$Name)
+            return @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $Name }, $true) | ForEach-Object { $_.Extent.Text -replace '\s+', ' ' })
+        }
+        # How many times a variable is mentioned in a parsed source (an assignment's left side is a mention too).
+        function script:Get-KsT4Mentions {
+            param($Ast, [string]$Variable)
+            return @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq $Variable }, $true)).Count
+        }
+    }
+
+    It '<File>: the zero-Teams gate carries Get-AuditLogCopilotHostCount exactly once, as -Ctx $ctx -Tenant $tenant -Host ''Teams'', and it is the LAST operand of the gate (decision D2)' -ForEach @(
+        @{ File = '090-TeamsUnbundling.ps1' }
+        @{ File = '091-TeamsStandaloneShelfware.ps1' }
+        @{ File = '256-ExoOnlyDowngrade.ps1' }
+    ) {
+        $source = Get-KsT4Source $File
+        $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogCopilotHostCount')
+        $calls.Count | Should -Be 1 -Because "$File reads the Teams host count once, in the gate"
+        $calls[0] | Should -BeExactly "Get-AuditLogCopilotHostCount -Ctx `$ctx -Tenant `$tenant -Host 'Teams'" -Because 'the exact host label Teams, never a pattern, never the aggregated Chat label'
+        $gates = @($source.Ast.FindAll({ param($node)
+                    $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text.Contains('TeamsPlatStr') -and $node.Clauses[0].Item1.Extent.Text.Contains('TeamsMeetingsOrganized') }, $true))
+        $gates.Count | Should -Be 1 -Because 'non-vacuity: the file has exactly one zero-Teams gate (the Teams client, platform and organiser terms of BF-057)'
+        $condition = $gates[0].Clauses[0].Item1
+        $condition.Extent.Text | Should -BeLike '*Get-AuditLogCopilotHostCount*' -Because 'the call is inside the gate'
+        $top = $condition.PipelineElements[0].Expression
+        $top | Should -BeOfType ([System.Management.Automation.Language.BinaryExpressionAst]) -Because 'the gate is a chain of -or terms'
+        ($top.Right.Extent.Text -replace '\s+', ' ') | Should -BeExactly "((Get-AuditLogCopilotHostCount -Ctx `$ctx -Tenant `$tenant -Host 'Teams') -gt 0)" -Because 'the Teams host term is the gate''s LAST operand, as the plan words it'
+        # the six terms that were there before it are all still in the gate
+        foreach ($term in 'TeamsTotal', 'TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile', 'TeamsPlatStr', 'TeamsMeetingsOrganized') { $condition.Extent.Text | Should -BeLike "*$term*" -Because "the PR 3 term joins the gate, it does not replace $term" }
+    }
+
+    It '090, 091 and 256 carry the SAME comment sentence for the Teams host term (lockstep, the BF-057 comment): three comment lines, word for word' {
+        $blocks = foreach ($file in @('090-TeamsUnbundling.ps1', '091-TeamsStandaloneShelfware.ps1', '256-ExoOnlyDowngrade.ps1')) {
+            $source = Get-KsT4Source $file
+            $comments = @($source.Tokens | Where-Object { $_.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment })
+            $start = -1
+            for ($index = 0; $index -lt $comments.Count; $index++) { if ($comments[$index].Text -like '# Audit log (PR 3, plan decision D2*') { $start = $index; break } }
+            $start | Should -BeGreaterOrEqual 0 -Because "$file carries the D2 sentence in its BF-057 comment"
+            $lines = [System.Collections.Generic.List[string]]::new()
+            $lines.Add($comments[$start].Text.Trim())
+            $next = $start + 1
+            while ($next -lt $comments.Count -and $comments[$next].Extent.StartLineNumber -eq ($comments[$next - 1].Extent.StartLineNumber + 1)) { $lines.Add($comments[$next].Text.Trim()); $next++ }
+            , @($lines)
+        }
+        @($blocks).Count | Should -Be 3
+        $blocks[0].Count | Should -BeGreaterOrEqual 3 -Because 'the sentence is spelled over its comment lines'
+        ($blocks[0] -join "`n") | Should -BeExactly ($blocks[1] -join "`n") -Because 'the same words in 090 and 091'
+        ($blocks[0] -join "`n") | Should -BeExactly ($blocks[2] -join "`n") -Because 'and the same words in 256, the third file whose gate reads the Teams host'
+        ($blocks[0] -join ' ') | Should -BeLike '*the exact host label Teams*' -Because 'the sentence names the label rule'
+    }
+
+    It '095: the audit item is asked once, as -Ctx $ctx -Tenant $tenant (the whole item), and EVERY site that carries the activity note carries the audit sentence right after it -- twelve sites, never a thirteenth without it' {
+        $source = Get-KsT4Source '095-Shelfware.ps1'
+        $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogUseItem')
+        $calls.Count | Should -Be 1
+        $calls[0] | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant'
+        $strings = @($source.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true))
+        $carriers = @($strings | Where-Object { $_.Extent.Text.Contains('$swActNote') })
+        $carriers.Count | Should -Be 12 -Because 'non-vacuity: twelve strings carry the activity note (the plan listed ten lines; the catalogue''s generic branches add two more)'
+        foreach ($carrier in $carriers) {
+            ([regex]::Matches($carrier.Extent.Text, [regex]::Escape('$swActNote'))).Count | Should -Be 1 -Because 'each site mentions the note once'
+            $carrier.Extent.Text | Should -BeLike '*$swActNote$swAuditNote095*' -Because "this site must carry the audit sentence right after the activity note: $($carrier.Extent.StartLineNumber)"
+        }
+        (Get-KsT4Mentions $source.Ast 'swAuditNote095') | Should -Be 13 -Because 'one assignment and the twelve sites: the sentence stands nowhere else'
+        (Get-KsT4Mentions $source.Ast 'swActNote') | Should -Be 13 -Because 'one assignment and the twelve sites'
+    }
+
+    It '<File>: the F1 block reader is asked exactly once, as -Ctx $ctx -Tenant $tenant -SourceSku and the HELD source spelling, and its result stands in the F1 gate and nowhere else but where the plan puts it (decision D1)' -ForEach @(
+        @{ File = '080-FrontlinePipeline.ps1'; Variable = 'authoringBlocks080'; Held = '$userPremiumSku'; Mentions = 2 }
+        @{ File = '081-BusinessToFrontline.ps1'; Variable = 'authoringBlocks081'; Held = '$sourceSku'; Mentions = 2 }
+        @{ File = '265-F3ToF1Downgrade.ps1'; Variable = 'authoringBlocks265'; Held = '$userF3'; Mentions = 4 }
+    ) {
+        $parsed = Get-KsT4Source $File
+        $calls = @(Get-KsT4Calls $parsed.Ast 'Test-AuditLogAgentAuthoringBlocksF1')
+        $calls.Count | Should -Be 1
+        $calls[0] | Should -BeExactly "Test-AuditLogAgentAuthoringBlocksF1 -Ctx `$ctx -Tenant `$tenant -SourceSku $Held" -Because 'the HELD source spelling (a canonical or literal source would read another licence''s off entry)'
+        (Get-KsT4Mentions $parsed.Ast $Variable) | Should -Be $Mentions -Because "$Variable is assigned once and read only at the sites the plan names (the F3 arms of 080 and 081 carry no new sentence; 265 reads it in its confidence, its figure and its closing voice)"
+    }
+
+    It '080 and 081: the F1 gate ends in -not and the block variable, so a block sends the seat to the F3 target the file already resolves' {
+        $source080 = Get-KsT4Source '080-FrontlinePipeline.ps1'
+        $gates = @($source080.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text.Contains('$ppUse080.State -ne') }, $true))
+        $gates.Count | Should -Be 1
+        ($gates[0].Clauses[0].Item1.Extent.Text -replace '\s+', ' ') | Should -BeLike "*-and `$ppUse080.State -ne 'Positive' -and -not `$authoringBlocks080" -Because 'the condition of the if, without its own parentheses'
+        $source081 = Get-KsT4Source '081-BusinessToFrontline.ps1'
+        $assignments = @($source081.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$isF1' }, $true))
+        $assignments.Count | Should -Be 1
+        ($assignments[0].Right.Extent.Text -replace '\s+', ' ') | Should -BeLike "*-and `$ppUse081.State -ne 'Positive' -and -not `$authoringBlocks081)"
+    }
+
+    It '265: the block zeroes the figure and demotes to Review (the zero-fork voice is decided with the savings); the evidence is the F1 rights reader asked twice -- plain beside a Power Platform positive, -AuthoringOnly otherwise -- never Get-AuditLogUseItem (a family scope names the chat counts), never a metric name' {
+        $source = Get-KsT4Source '265-F3ToF1Downgrade.ps1'
+        foreach ($name in 'confidence', 'bookedSavings') {
+            $assignments = @($source.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq ('$' + $name) }, $true))
+            $assignments.Count | Should -Be 1
+            ($assignments[0].Right.Extent.Text -replace '\s+', ' ') | Should -BeLike '*-or $authoringBlocks265) *' -Because "the block is the last term of `$$name"
+        }
+        @(Get-KsT4Calls $source.Ast 'Get-AuditLogUseItem').Count | Should -Be 0 -Because 'chat never blocks F1 (owner 2026-10-23): the closing must not be able to name it, and the use item is the one reader that can (a family scope is not an authoring scope)'
+        $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogF1RightsItem')
+        $calls.Count | Should -Be 2 -Because 'the closing voice asks for the evidence twice: over the three F1 rights beside a Power Platform positive, over the authoring metric alone otherwise'
+        @($calls | Sort-Object) | Should -Be @('Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant', 'Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly' | Sort-Object)
+        # which call sits in which arm: the if/else on the Power Platform positive inside the authoring arm (the outer chain's elseif has four clauses and a different first condition)
+        $arms = @($source.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses.Count -eq 1 -and $null -ne $node.ElseClause -and ($node.Clauses[0].Item1.Extent.Text -replace '\s+', '') -eq '$ppPositive265' }, $true))
+        $arms.Count | Should -Be 1 -Because 'non-vacuity: the authoring arm holds exactly one if/else on the Power Platform positive'
+        @(Get-KsT4Calls $arms[0].Clauses[0].Item2 'Get-AuditLogF1RightsItem') | Should -Be @('Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant') -Because 'beside a Power Platform positive the evidence is over the launches, the flow events and the authoring events'
+        @(Get-KsT4Calls $arms[0].ElseClause 'Get-AuditLogF1RightsItem') | Should -Be @('Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly') -Because 'authoring alone: the one metric the block rests on'
+        ($source.Ast.Extent.Text -match 'PpAgentAuthoringEvents') | Should -BeFalse -Because 'a scenario never names the authoring metric: the F1 rights reader owns it'
+    }
+}
+

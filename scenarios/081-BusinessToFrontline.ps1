@@ -133,12 +133,24 @@
         # in this comment. The F3 target comes from $sourceMap, and its price guard, storage gate and hedges below
         # are unchanged (a no-Teams source whose F3 price-inverts therefore stays silent, as it does for a mail
         # read); the F3 arms carry no Power Platform sentence, and the card does not claim that those F3 rights prove
-        # the observed apps and flows need no premium entitlement. Only a POSITIVE falls back: an unread log and an
-        # observed or a measured zero keep F1, and the F1 sentences below state what the log showed. The state is
-        # asked once (Helpers' Get-PowerPlatformUseClause, the one reader of the audit log's counts).
+        # the observed apps and flows need no premium entitlement. Of the Power Platform log, only a POSITIVE falls back: an unread log and an
+        # observed or a measured zero keep F1, and the F1 sentences below state what the log showed -- unless a confirmed agent AUTHORING event keeps
+        # the seat off F1 as well, whatever the Power Platform log says (the block asked below, PR 3 D1). The state is asked once (Helpers'
+        # Get-PowerPlatformUseClause, the Power Platform state helper).
         $ppUse081 = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow')
+        # Audit-log PR 3 (plan decision D1, owner-approved 2026-10-24): a CONFIRMED agent AUTHORING event keeps the seat off F1 while the source's Copilot Studio for Teams plan is live, and the
+        # card falls back to the F3 target from $sourceMap exactly as it does for a launch above (its price guard, storage gate and hedges are unchanged, and a no-Teams source whose F3 price-
+        # inverts stays silent, as it does for a mail read; the F3 arms carry no new sentence). Copilot Studio for Teams is the service plan Power Virtual Agents for Office 365. Microsoft
+        # Learn's licensing service plan reference (read 2026-10-24) lists POWER_VIRTUAL_AGENTS_O365_P1 on the Office 365 E1 row; for Business Basic ONLY the "no Teams" and "EEA (no Teams)"
+        # rows list POWER_VIRTUAL_AGENTS_O365_P1, while the classic O365_BUSINESS_ESSENTIALS row lists 14 plans without it, and the block stands there by the reader's own rule (an unknown never
+        # lets a saving through; whether Business Basic should release it is for the owner). Learn's enterprise-to-frontline comparison lists no such plan on Microsoft 365 F1. An authoring record
+        # cannot show which licence carried the plan, so the F1 saving is withheld, never booked on a guess. Helpers' Test-AuditLogAgentAuthoringBlocksF1 decides it in two steps, each with its
+        # own direction of doubt: no eligible, confirmed authoring positive means no block (strict D1), and with one only an EXPLICIT off entry for THIS source licence's own Power Virtual
+        # Agents plan releases it -- a statement about today's entitlement, not about the licence a past event used. It is asked ONCE, with the HELD source spelling ($sourceSku). D1b is
+        # filed, not decided: whether a co-held Microsoft 365 Copilot or standalone Copilot Studio licence should release the block. Agent and Copilot CHAT never block (owner decision 2026-10-23).
+        $authoringBlocks081 = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -SourceSku $sourceSku
         $isF1 = ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
-                 $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $ppUse081.State -ne 'Positive')
+                 $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $ppUse081.State -ne 'Positive' -and -not $authoringBlocks081)
 
         # The three F1 arms below (the unmeasured-apps hedge, the booked card, the unverified-hold card) end in a "Note:" callout
         # that asks the reader to confirm the user does not rely on what F1 lacks, and that caution about Power Apps and Power

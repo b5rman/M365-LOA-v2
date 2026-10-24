@@ -47,8 +47,8 @@
         $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $sharedMbxBooked100
-        # Audit-log PR 2 (spec 6.2): the Purview audit log is deliberately NOT a term of this flag -- it voids the reclaim's premise at the reclaim's own money
-        # guard, with the reasons beside it (see the RECLAIM branch below).
+        # Audit-log PR 2 and 3 (spec 6.2): the Purview audit log is deliberately NOT a term of this flag -- a confirmed count is workload activity and joins
+        # $workloadReady below, so the reclaim is never reached for such a seat (the reasons are beside the RECLAIM branch).
         # BF-012 (2026-08-14): ONBOARDING_WATCH (030, PR #80) is the 30-59-day provisioning
         # -lag band -- an explicit statement that this account's zero usage is EXPECTED and
         # inconclusive, not evidence of shelfware. A 31-day hire was getting their Copilot
@@ -237,7 +237,12 @@
                 # never had.
                 $copilotActiveApps = [System.Collections.Generic.List[string]]::new()
                 @(Get-CopilotActiveApps -CopilotUsage $copilotRow) | ForEach-Object { $copilotActiveApps.Add($_) }
-                $copilotActive = $copilotActiveApps.Count -gt 0
+                # Audit-log PR 3 (spec 6.4, owner decision 2026-10-18): THE veto. A holder the usage report shows idle but the Purview audit log shows PROMPTING is active.
+                # Helpers' Test-AuditLogCopilotPromptVerified is $true only for a verified prompt on a loaded collection whose copilot family is confirmed (strict D1): a Copilot
+                # interaction without a verified prompt, an agent interaction, an agent authoring event and an other-identity record are no proof of Copilot use, so they never
+                # make a holder active. The veto can only withdraw the reclaim below (or the card an idle holder would otherwise get), so it moves money down and never up.
+                $copilotPromptVerified100 = Test-AuditLogCopilotPromptVerified -Ctx $ctx -Tenant $tenant
+                $copilotActive = $copilotActiveApps.Count -gt 0 -or $copilotPromptVerified100
 
                 # Workload readiness: is this user actively using M365 base apps?
                 # BF-048: HasAnyActivity excludes TeamsMeetingsOrganized (not one of TeamsTotal's
@@ -257,15 +262,27 @@
                 # The term is LOCAL: adding EmailRead to UserContext.HasAnyActivity itself is
                 # the module-wide BF-120 class and needs its own consumer sweep across every
                 # scenario that reads the flag, several of which gate money on it.
+                # Audit-log PR 2 and 3 (spec 6.2, owner decision 2026-10-23): a CONFIRMED audit-log count (a Power Apps launch, a flow authored, an agent or a Copilot
+                # interaction, an agent authored) is workload activity -- never Copilot use, which only the veto above proves. Helpers' Test-AuditLogHumanUse is the one
+                # decision point (strict D1: while no family is confirmed it is $false and nothing here moves). An idle holder the log shows at work therefore takes the
+                # WATCHLIST branch below, at Savings 0 and with the evidence named: PR 2 left such a holder with no Copilot card at all (050 withdrew its own card and the
+                # reclaim stood down), and before PR 2 the reclaim booked the add-on on a seat 050 never claims.
+                $auditHumanUse100 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
                 $workloadReady = $ctx.HasAnyActivity -or ([int]$ctx.EmailRead -gt 0) -or
-                    (Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized)
+                    (Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized) -or $auditHumanUse100
 
                 # Was Copilot usage actually measured this run? The Copilot report can
                 # fail to download (CopilotData token withheld by Get-AvailableDataTokens); when
-                # it does, $copilotRow is null and $copilotActive stays false -- indistinguishable
-                # from genuine non-use. The RECLAIM branch must not assert confirmed-zero usage
-                # and book full savings on unmeasured data. (audit #8)
+                # it does, $copilotRow is null, so the usage report adds no app to $copilotActive
+                # (only the audit-log veto above can still make it true) and its silence is
+                # indistinguishable from genuine non-use. The RECLAIM branch must not assert
+                # confirmed-zero usage and book full savings on unmeasured data. (audit #8)
                 $copilotMeasured = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
+
+                # Audit-log PR 3 (spec 6.4): what the audit log says about this holder's Microsoft 365 Copilot use, asked ONCE for the arms below (Helpers'
+                # Get-AuditLogCopilotUse: a State, the stamped figures, the one intensity sentence and the host sentence). Every state but Positive gives
+                # no sentence, so a card that does not name the log is byte for byte master's.
+                $copilotUse100 = Get-AuditLogCopilotUse -Ctx $ctx -Tenant $tenant
 
                 # UNMET MICROSOFT PREREQUISITE. Microsoft supports Copilot mailbox grounding
                 # only for primary mailboxes hosted in Exchange Online; Learn's dedicated
@@ -321,44 +338,43 @@
                         elseif ($_.DaysAgo -eq 0)  { "$($_.App) (today)" }
                         else                       { "$($_.App) ($($_.DaysAgo)d ago)" }
                     }) -join ", "
+                    # Audit-log PR 3 (spec 6.4): when the log shows Copilot interactions the card says how much it saw -- the intensity sentence ("The audit log shows N Copilot
+                    # interactions on M days observed in the last 90 days, K with accessed resources, P prompts.") and, where the log carries a host list, the host sentence ("Most used
+                    # in Teams (12), Word (3) and Chat (2), with 2 other hosts."), each a sentence of its own (the page turns every sentence into a bullet and a semicolon into a comma) and
+                    # each written only when it is non-empty. They sit BEFORE $copilotMailboxNote, which stays the last sentence of the card: its NOTE: sentence is the one callout the page
+                    # sets after the bullets. No threshold and no booking: the card stays Savings 0.
+                    $copilotAuditText100 = (@($copilotUse100.Sentence, $copilotUse100.HostSentence) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ' '
+                    $copilotAuditSplice100 = if ($copilotAuditText100) { " $copilotAuditText100" } else { '' }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_ACTIVE'; $rec.Category = 'Copilot Active'
-                    $rec.Text = "$copilotVariant license assigned, active in: $annotated. Monitor adoption depth for ROI.$copilotMailboxNote"
+                    if ($copilotActiveApps.Count -gt 0) {
+                        $rec.Text = "$copilotVariant license assigned, active in: $annotated. Monitor adoption depth for ROI.$copilotAuditSplice100$copilotMailboxNote"
+                    } else {
+                        # The veto ALONE made this holder active (the usage report shows no app). The lead says what the usage report said, and follows $copilotMeasured the way the
+                        # reclaim and watchlist arms do (review finding R2): a report that was downloaded and is silent says so; a report that never downloaded says THAT, in the
+                        # literal M365-Heatmap.ps1 matches ('Copilot usage report was unavailable', which it already reads off the unmeasured reclaim and watchlist arms), so the
+                        # dashboard's measured flag stays consistent on such a run. $ctx.CopilotActiveApps stays '' above: that CSV column reports the usage report, not the log.
+                        $copilotUsageLead100 = if ($copilotMeasured) { 'The usage report showed no Copilot activity.' } else { 'The Copilot usage report was unavailable this run.' }
+                        $rec.Text = "$copilotVariant license assigned. $copilotUsageLead100$copilotAuditSplice100 Monitor adoption depth for ROI.$copilotMailboxNote"
+                    }
                     $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } elseif (-not $workloadReady) {
-                    # RECLAIM - zero Copilot AND zero workload activity. Money-bearing (both
-                    # its measured and unmeasured-usage forms are the same reclaim advice) --
-                    # deferred when a full-cost removal already claimed this account (see
-                    # $deferMoneyToRemoval above), and void when the audit log shows the account
-                    # at work: every form of the card below asserts that there is no M365 workload
-                    # activity, which that evidence contradicts.
-                    #
-                    # Audit-log PR 2 (spec 6.2, fix round after the Task 4 review). On master a seat 050
-                    # read as idle stood this reclaim down on the PRESENCE of 050's NO_ACTIVITY /
-                    # BACKGROUND_SYNC card ($deferMoneyToRemoval above), so a seat the Purview audit log
-                    # shows at work (a Power Apps launch, a flow or an agent authored, an agent or Copilot
-                    # interaction) never reached it. 050 now withdraws that card on confirmed audit-log
-                    # use (Helpers' Test-AuditLogHumanUse: a loaded collection and a confirmed family
-                    # only, strict D1), which would have RELEASED the reclaim on a premise the log
-                    # contradicts (the add-on's whole annual cost, booked at High); it stands down on the
-                    # same evidence instead. A SEPARATE flag and not a term of $deferMoneyToRemoval, on the
-                    # BF-012 precedent ($onboardingWatch above): each term of that flag names another card
-                    # already on this seat (a booked whole-account or shared-mailbox removal, or 050's
-                    # NO_ACTIVITY / BACKGROUND_SYNC card), while this one voids the reclaim's own premise
-                    # outright; and the Teams Premium overlap block further
-                    # down reads $deferMoneyToRemoval too -- its premise ("organized 0 meetings") is
-                    # untouched by audit use, so a seat the log shows at work keeps that card exactly as an
-                    # active seat does on master. Applied ONLY at this money guard, never as a
-                    # top-of-Evaluate return: the savings-0 information cards and the WATCHLIST branch are
-                    # untouched, and the helper is asked only here, for an idle Copilot holder. REACH: every
-                    # idle Copilot holder the log shows at work, including seats 050 never claims (a guest,
-                    # an onboarding-window account, a hold-blocked removal), where master booked this
-                    # reclaim. Spec 6.4 (PR 3) is a different rule: a verified prompt makes the holder
-                    # COPILOT_ACTIVE; its 'does not veto' list is about proving Copilot use, not about this
-                    # card's "zero M365 workload activity" premise.
-                    $auditHumanUse100 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
-                    if (-not $deferMoneyToRemoval -and -not $auditHumanUse100) {
+                    # RECLAIM - zero Copilot AND zero workload activity. Money-bearing (both its
+                    # measured and unmeasured-usage forms are the same reclaim advice) -- deferred when a
+                    # full-cost removal already claimed this account (see $deferMoneyToRemoval above). The
+                    # Purview audit log's confirmed use is workload activity, so it is a term of $workloadReady
+                    # and not of this guard: every form of the card below asserts "no M365 workload activity",
+                    # which that evidence contradicts, and an idle holder the log shows at work (guests
+                    # included, and seats 050 never claims, which master booked this reclaim for) takes the
+                    # WATCHLIST branch instead. PR 2 stood the reclaim down with a separate term at this guard;
+                    # with the reading in $workloadReady, a copy here could never be false (this branch is
+                    # entered only while $workloadReady is $false), and a guard that cannot fail is a finding,
+                    # so the reading lives in the gate that decides. Its EFFECT is what the tests pin (the real
+                    # Evaluate, alone and beside 050), not the shape of a line. It is not a term of
+                    # $deferMoneyToRemoval either: the Teams Premium overlap card below reads that flag, and
+                    # its premise (0 meetings organized) is untouched by audit use.
+                    if (-not $deferMoneyToRemoval) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
                         if ($onboardingWatch) {
@@ -391,7 +407,8 @@
                         $results.Add($rec)
                     }
                 } else {
-                    # WATCHLIST - zero Copilot but active workloads (training candidate)
+                    # WATCHLIST - Copilot adoption to review: active workloads, and either no Copilot activity in the usage report (a training candidate), usage that
+                    # could not be measured (verify first), or Copilot use only the audit log shows (the evidence sentences below).
                     $wlParts = [System.Collections.Generic.List[string]]::new()
                     if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
                     # BF-145: same second half as BF-048 below -- routing the reader here is
@@ -410,17 +427,38 @@
                     if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
                     $wlDetail = if ($wlParts.Count -gt 0) { " ($($wlParts -join ', '))" } else { "" }
 
+                    # Audit-log PR 3 (spec 6.2 and 6.4): what the log shows is a sentence of its own after the lead -- "The audit log shows <item>." -- and never a part of
+                    # the lead's workload list (five signals on a partial window measured 33 words on their own, plan finding N5). Where that evidence includes Copilot
+                    # interactions, a second sentence says none of them is a verified prompt (a verified prompt makes the holder COPILOT_ACTIVE above, so on this arm none
+                    # is). Both are empty while nothing is confirmed (strict D1); the unmeasured arm puts them before its notice.
+                    # Owner decision 2026-10-24 (ledger I3-5), a wording decision only: being on this watchlist never establishes ZERO Copilot use -- the usage report may be unavailable, or
+                    # the confirmed audit log may show Copilot activity -- so no form of the card says "zero", whatever the audit state. The evidence distinctions are in the supporting text, in
+                    # the owner's phrases: a usage report that was read and holds no activity says "No Copilot activity recorded in the usage report." (the sentence after the lead, on EVERY
+                    # run, so the lead no longer depends on what the audit log holds and every bullet stays inside the 40-word rule on the widest seats), a report that was not available says
+                    # "Copilot usage could not be measured from the usage report" (the unmeasured arm below), and the audit sentences describe what the log saw without implying inactivity.
+                    # Classification, confidence, savings, tier, the at-risk tail and the mailbox note are untouched.
+                    $wlAuditItem100 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant
+                    $wlAuditText100 = ''
+                    if (-not [string]::IsNullOrWhiteSpace($wlAuditItem100)) {
+                        $wlAuditText100 = " The audit log shows $wlAuditItem100."
+                        if ($copilotUse100.State -eq 'Positive') { $wlAuditText100 += ' None of the Copilot interactions is a verified prompt.' }
+                    }
+                    $wlLead100 = "assigned, and the user is active in M365 workloads$wlDetail. No Copilot activity recorded in the usage report."
+
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
                     # RC2 (finding #34): mirrors the RECLAIM branch's own $copilotMeasured
-                    # check above -- when the Copilot report failed to download, "zero
-                    # Copilot activity" is unmeasured, not confirmed, so a genuinely active
+                    # check above -- when the Copilot report failed to download, "no Copilot
+                    # activity" is unmeasured, not confirmed, so a genuinely active
                     # Copilot user must not be asserted a non-adopter/training candidate.
+                    # The unmeasured notice below keeps the parenthesis "(the Copilot usage report was unavailable)" byte for byte: M365-Heatmap.ps1's
+                    # availability flag ($copilotUsageMeasured) matches the phrase "Copilot usage report was unavailable" on the cards of a run, so the
+                    # dashboard still reads such a run as unmeasured (plan finding T1).
                     if ($copilotMeasured) {
-                        $rec.Text = "$copilotVariant $cpPriceTag assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming.$cpAtRiskTail$copilotMailboxNote"
+                        $rec.Text = "$copilotVariant $cpPriceTag $wlLead100$wlAuditText100 Candidate for enablement/training before reclaiming.$cpAtRiskTail$copilotMailboxNote"
                         $rec.Confidence = 'Medium'
                     } else {
-                        $rec.Text = "$copilotVariant $cpPriceTag assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate.$cpAtRiskTail$copilotMailboxNote"
+                        $rec.Text = "$copilotVariant $cpPriceTag assigned; user is active in M365 workloads$wlDetail.$wlAuditText100 Copilot usage could not be measured from the usage report (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate.$cpAtRiskTail$copilotMailboxNote"
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = 0; $rec.Tier = 2

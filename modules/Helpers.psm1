@@ -1865,7 +1865,10 @@ function Get-AuditLogPromptValue {
 
 # The Copilot, agent and Copilot Studio fields (private): ctx property name -> stamped value. The last-interaction date and the host list
 # are copied only beside a positive interaction count; a day count of 0 beside interactions is a count the records could not date, so it
-# is unread rather than a zero.
+# is unread rather than a zero. THE DAY RULE (PR 3, finding R4), enforced ONCE below both branches and whatever the interaction count says: a
+# POSITIVE day count is stamped only when the entry's CopilotDaysVerified is a real $true (every interaction carried a readable timestamp, the way
+# a zero prompt count needs CopilotPromptsVerified); a day count the records could not fully date is a lower bound and is UNREAD (''), while the
+# interactions, the hosts and every other count beside it are kept. A measured zero day count is no positive count and is not the rule's business.
 function Get-AuditLogCopilotStamp {
     param($Entry, [hashtable]$Tenant)
     $measurable = Test-AuditLogAbsenceMeasurable -Family 'copilot' -Tenant $Tenant
@@ -1895,6 +1898,9 @@ function Get-AuditLogCopilotStamp {
         if ($null -ne $daysActive.Number -and $daysActive.Number -gt 0) { $stamp['CopilotDaysActive'] = $daysActive.Number }
     }
     else { $stamp['CopilotDaysActive'] = Get-AuditLogMetricValue -Count $daysActive.Number -AbsenceMeasurable $measurable -Unreadable $daysActive.Unreadable }
+    # THE DAY RULE, the one place it is enforced: whichever branch copied a positive day count, it stays only beside a real $true CopilotDaysVerified.
+    $daysVerified = Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'CopilotDaysVerified'
+    if ($null -ne (Get-AuditLogPositiveCount -Value $stamp['CopilotDaysActive']) -and -not ($daysVerified -is [bool] -and $daysVerified)) { $stamp['CopilotDaysActive'] = '' }
     return $stamp
 }
 
@@ -1921,7 +1927,9 @@ function Set-AuditLogContextFields {
           - anything else the entry holds for the metric (0, blank, missing) is "no observed activity", which is a measured 0 only
             when the family passes the predicate, and '' (unread) otherwise;
           - a date and the host list are copied only beside a positive count, dates re-read as UTC ISO text; a day count or a distinct-app
-            count of 0 beside a positive base count is unread, not a zero;
+            count of 0 beside a positive base count is unread, not a zero; and a positive Copilot day count is copied only when the entry's
+            CopilotDaysVerified is a real $true (every interaction carried a readable timestamp), whatever the interaction count says, else
+            it is unread: a day count the records could not fully date is a lower bound, and the interactions beside it are kept;
           - CopilotPrompts: blank stays blank, a positive is kept, and a 0 is stamped only when the entry's CopilotPromptsVerified is a real
             $true (every interaction was identity-confirmed and carried message metadata) AND the copilot family passes the predicate.
         A collection that is not loaded (AuditLogLoaded is not a real $true: -SkipAuditLog, a failed or empty-and-unverified drain) stamps
@@ -2127,12 +2135,29 @@ function Get-AuditLogUseItem {
         contribution ALONE, not the human-use builder's whole result, which also carries web, Cloud PC and Power BI items; 125 only where its Power
         Platform note does not already name a launch or a flow); Get-HumanAppUseEvidence (130 and 135) adds
         the same phrase as ONE item, so the cards list it once.
+
+        SCOPE (PR 3, review finding N2): -Families and -Metrics, both optional, narrow the phrase to some of the eligible positives AFTER the eligibility rule
+        has run, so a scope can only take evidence away, never admit any. -Families names families ('powerapps', 'flow', 'copilot'); -Metrics names rows of the use
+        table by their Name (PpAppLaunches, PpFlowAuthoringEvents, PpAgentInteractions, PpAgentAuthoringEvents, CopilotInteractions). The copilot family holds three
+        of the five metrics, so -Families copilot is NOT an authoring-only reader: the F1 reader (Test-AuditLogAgentAuthoringBlocksF1) asks for the one metric. Names
+        compare without regard to case; a blank name is ignored, and with no name left a scope is off. Both given means a positive must pass both. A scope that
+        matches nothing gives ''. The window phrase is worded over the families that REMAIN, not over the families that were eligible. Called with neither, the
+        answer is PR 2's phrase byte for byte (130, 135 and 170 call it so).
+    .PARAMETER Families
+        Optional: only the positives of these families.
+    .PARAMETER Metrics
+        Optional: only the positives of these use-table rows, by Name.
     .OUTPUTS
         string
     #>
     [OutputType([string])]
-    param($Ctx, $Tenant)
+    param($Ctx, $Tenant, [string[]]$Families, [string[]]$Metrics)
     $positives = @(Get-AuditLogEligiblePositives -Ctx $Ctx -Tenant $Tenant)
+    if ($positives.Count -eq 0) { return '' }
+    $scopeFamilies = @($Families | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    $scopeMetrics = @($Metrics | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    if ($scopeFamilies.Count -gt 0) { $positives = @($positives | Where-Object { $_.Family -in $scopeFamilies }) }
+    if ($scopeMetrics.Count -gt 0) { $positives = @($positives | Where-Object { $_.Metric -in $scopeMetrics }) }
     if ($positives.Count -eq 0) { return '' }
     $families = @($positives | ForEach-Object { $_.Family } | Select-Object -Unique)
     return (Join-AuditLogPhraseList -Phrases @($positives | ForEach-Object { $_.Phrase })) + ' ' + (Get-AuditLogUsePhrase -Families $families -Tenant $Tenant)
@@ -2245,6 +2270,363 @@ function Get-PowerPlatformUseClause {
     $answer.Window = $window
     $answer.Absence = "the audit log shows no $kinds by this $Subject $window"
     return $answer
+}
+
+# ---- Copilot intensity (audit-log collector PR 3, 2026-10-24): the readers of the Copilot fields ---------------------------------------------------------------
+# Strict D1 governs every function below as it governs the readers of PR 2: the Copilot fields of a context are read only on a LOADED collection whose profile is a
+# table and whose copilot family is CONFIRMED, and anything else gets the fail-closed answer (no veto, an Unread state, a 0, no sentence, no block). A positive of an
+# unconfirmed family stays on the context and in the CSV and changes nothing, and no reader turns a blank into a zero: a measured zero is an [int] 0 on the stamped
+# value and nothing else. Every function is property-guarded because it runs inside scenario Evaluate blocks, where a throw is swallowed as a skipped scenario: a null
+# context or tenant, a missing property and an unreadable value give the fail-closed answer and never an error. No scenario calls a private reader below or reads a
+# Copilot field: the last Describe of tests/AuditLogKeepSignals.Tests.ps1 keeps every scenario file, by AST, off them.
+
+# Does a POSITIVE Copilot count count under this tenant? (private) Asked of THE one eligibility rule itself (Get-AuditLogEligiblePositives), so its three conditions --
+# the collection loaded (a real $true AuditLogLoaded), its profile a table, the copilot family confirmed -- are stated there and nowhere else: a probe context holding
+# one Copilot interaction is handed to the rule and the answer is whether that count is eligible. Every Copilot reader below asks this FIRST and looks at no Copilot
+# field of the context until it holds. A null or foreign tenant is $false, and the answer is always a real [bool].
+function Test-AuditLogCopilotEligible {
+    [OutputType([bool])]
+    param($Tenant)
+    $probe = [pscustomobject]@{ CopilotInteractions = 1 }
+    return (@(Get-AuditLogEligiblePositives -Ctx $probe -Tenant $Tenant | Where-Object { $_.Metric -eq 'CopilotInteractions' }).Count -gt 0)
+}
+
+# One stamped Copilot count as the members of Get-AuditLogCopilotUse show it (private): a positive count as an [int], an [int] 0 (the stamper's measured zero, which it
+# writes only through the absence predicate), else '' -- a blank, text, a negative number and every other type read '' and are never turned into a 0. A missing
+# property reads ''.
+function Get-AuditLogCopilotCountMember {
+    param($Ctx, [string]$Name)
+    $property = $Ctx.PSObject.Properties[$Name]
+    if ($null -eq $property) { return '' }
+    $stampedValue = $property.Value
+    if ($stampedValue -is [int] -and $stampedValue -eq 0) { return 0 }
+    $positiveValue = Get-AuditLogPositiveCount -Value $stampedValue
+    if ($null -ne $positiveValue) { return $positiveValue }
+    return ''
+}
+
+# The stamped CopilotHosts text ("Teams 12; Word 3; Chat 40") as one object per part, in the order written (private): @{ Label; Count }. A part is "<label> <count>":
+# the COUNT is the LAST whitespace-separated token (a label may hold spaces: "Copilot in Azure 300") and must be a positive whole number (Get-AuditLogPositiveCount);
+# a part with no label, no count, a count that is no positive whole number or a blank part is dropped. A label is the words before the count joined by single spaces.
+# Emits the objects one by one; callers wrap the call in @(...).
+function ConvertFrom-AuditLogCopilotHostList {
+    param([string]$HostList)
+    foreach ($part in @($HostList -split ';')) {
+        $partText = $part.Trim()
+        if ($partText.Length -eq 0) { continue }
+        $tokens = @($partText -split '\s+')
+        if ($tokens.Count -lt 2) { continue }
+        $hostCount = Get-AuditLogPositiveCount -Value $tokens[$tokens.Count - 1]
+        if ($null -eq $hostCount) { continue }
+        [pscustomobject]@{ Label = ($tokens[0..($tokens.Count - 2)] -join ' '); Count = $hostCount }
+    }
+}
+
+# The host sentence of Get-AuditLogCopilotUse (private): "Most used in A (n), B (n) and C (n), with N other hosts." over the THREE hosts with the highest counts, ties in
+# label order (ordinal, without regard to case: the collector's own order), "with 1 other host" for one more, no remainder at three or fewer, "Most used in A (n)." for
+# one and "A (n) and B (n)" for two; '' when the list holds no readable part. The full list stays in the CSV and the dashboard: with a three-word label such as "Copilot
+# in Azure" a one-sentence host list measured 41 words through the dashboard's renderer (plan evidence E2c), the split form 20.
+function Get-AuditLogCopilotHostSentence {
+    param([string]$HostList)
+    $hostParts = [System.Collections.Generic.List[object]]::new()
+    foreach ($hostPart in @(ConvertFrom-AuditLogCopilotHostList -HostList $HostList)) { $hostParts.Add($hostPart) }
+    if ($hostParts.Count -eq 0) { return '' }
+    $hostParts.Sort([System.Comparison[object]] {
+            param($left, $right)
+            $byCount = $right.Count.CompareTo($left.Count)
+            if ($byCount -ne 0) { return $byCount }
+            return [string]::Compare($left.Label, $right.Label, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+    $shown = @($hostParts | Select-Object -First 3 | ForEach-Object { "$($_.Label) ($($_.Count.ToString([System.Globalization.CultureInfo]::InvariantCulture)))" })
+    $text = 'Most used in ' + (Join-AuditLogPhraseList -Phrases $shown)
+    $others = $hostParts.Count - $shown.Count
+    if ($others -gt 0) { $text += ', with ' + (Get-LoaCountPhrase -Count $others -Singular 'other host' -Plural 'other hosts') }
+    return $text + '.'
+}
+
+function Test-AuditLogCopilotPromptVerified {
+    <#
+    .SYNOPSIS
+        Does the audit log show a VERIFIED Copilot prompt for this account -- THE veto that makes a Microsoft 365 Copilot holder the usage report shows idle read as active?
+    .DESCRIPTION
+        $true only when the copilot family is eligible (Get-AuditLogEligiblePositives' three conditions: the collection loaded, its profile a table, the family
+        confirmed) AND the context's CopilotPrompts is a positive count (Get-AuditLogPositiveCount). A null context or tenant, a context without the property, a blank,
+        a 0 (a measured zero prompt count is no prompt), text, a negative number and any other unreadable value are $false, never an error. The answer is always a real
+        [bool]. It is THE veto of the owner decision of 2026-10-18 (a holder with a verified prompt is active whatever the usage report shows): it can only withdraw a Copilot
+        reclaim, so it moves money only DOWN. Consumer: scenario 100, whose COPILOT_RECLAIM stands down on it.
+
+        What a counted prompt is (design spec 3.5): the collector counts a message with a boolean isPrompt = true ONLY on an IDENTITY-CONFIRMED Microsoft 365 Copilot
+        interaction (identity Copilot.MicrosoftCopilot.<app>) that carried message metadata, so these never supply one: a HOST-ONLY interaction (no identity, a host
+        the fallback table lists), a Copilot Studio agent conversation (identity Copilot.Studio.<id>), an agent AUTHORING event (a Bot* operation) and an interaction of
+        ANOTHER product or an unknown identity (CopilotOtherInteractions); nor does an interaction whose messages hold no prompt. The interaction count is a different field
+        (CopilotInteractions): twelve interactions with no prompt are not a prompt and are never read here, so an account with interactions and a blank prompt count is
+        $false.
+    .OUTPUTS
+        bool
+    #>
+    [OutputType([bool])]
+    param($Ctx, $Tenant)
+    if ($null -eq $Ctx) { return $false }
+    if (-not (Test-AuditLogCopilotEligible -Tenant $Tenant)) { return $false }
+    $promptProperty = $Ctx.PSObject.Properties['CopilotPrompts']
+    if ($null -eq $promptProperty) { return $false }
+    return ($null -ne (Get-AuditLogPositiveCount -Value $promptProperty.Value))
+}
+
+function Get-AuditLogCopilotUse {
+    <#
+    .SYNOPSIS
+        What the audit log says about this account's Microsoft 365 Copilot use: a state, the stamped figures, the one intensity sentence and the host sentence.
+    .DESCRIPTION
+        Returns @{ State; Interactions; DaysActive; Prompts; Hosts; Grounded; Sentence; HostSentence }. Nothing of the context is read until Test-AuditLogCopilotEligible
+        holds (strict D1: the collection loaded, its profile a table, the copilot family confirmed); without it the answer is State Unread with every other member ''.
+        A context that has no CopilotInteractions property at all (not a [UserContext], not an object the stamper wrote to) is Unread too, never an observed zero: a blank VALUE
+        is ObservedZero, a missing property says nothing.
+        The states are checked IN THIS ORDER, every doubt reading Unread (the order of Get-PowerPlatformUseClause):
+          Positive     CopilotInteractions is an eligible positive (Get-AuditLogEligiblePositives, the one rule: a positive count of a confirmed family on a loaded
+                       collection, a partial read and a missing coverage statement included).
+          Unread       the copilot family was not Loaded or its pipeline not observed, or (R1) the account's RAW profile entry for the count is unreadable or positive
+                       while the context shows no positive. The entry is re-read through the stamper's own Read-AuditLogEntryCount, because the context alone cannot
+                       tell the stamper's '' for "unreadable" from its '' for "observed zero".
+          MeasuredZero CopilotInteractions IS an [int] equal to 0, which the stamper writes only through the absence predicate (Test-AuditLogAbsenceMeasurable). The
+                       test is `-is [int] -and -eq 0` on the stamped value and nothing else: PowerShell's `0 -eq ''` is $true, so a bare or reversed compare would read a
+                       blank as a measured zero.
+          ObservedZero otherwise: a blank, or a count the predicate did not pass, on a loaded, confirmed, observed family.
+        The members are the stamped values as an [int] or '' (a blank stays blank and is never turned into a 0; a measured zero is [int] 0; DaysActive is '' whenever the
+        stamper left it unread, which it does for a day count the records could not fully date -- Get-AuditLogCopilotStamp). Hosts is the stamped host list, and only in
+        the Positive state.
+
+        Sentence, '' unless Positive, is the ONE intensity sentence: "The audit log shows N Copilot interaction(s)" + " on M day(s)" (only when DaysActive is positive,
+        so a day count that is unread leaves it out) + " " + the window phrase of the copilot family (plain "observed in the last 90 days", or the partial form, or the
+        generic one: Get-AuditLogUsePhrase) + ", K with accessed resources" (only when Grounded is positive) + ", P prompt(s)" (only when Prompts is positive) + ".". It
+        carries NO host list. HostSentence, '' unless Positive and the stamped host list holds a readable part, is a sentence of its own: "Most used in A (n), B (n) and
+        C (n), with N other hosts." over the three hosts with the highest counts. Measured through the dashboard's renderer (plan evidence E2c): the intensity sentence at
+        its longest (four-digit counts, the partial window, every optional part) is 26 words, the host sentence with the three longest labels 20; a one-sentence form
+        with the host list measured 41 and was rejected.
+    .PARAMETER Ctx
+        The account's [UserContext].
+    .PARAMETER Tenant
+        The TenantContext.
+    .OUTPUTS
+        hashtable
+    #>
+    [OutputType([hashtable])]
+    param($Ctx, $Tenant)
+    $answer = @{ State = 'Unread'; Interactions = ''; DaysActive = ''; Prompts = ''; Hosts = ''; Grounded = ''; Sentence = ''; HostSentence = '' }
+    if ($null -eq $Ctx) { return $answer }
+    if (-not (Test-AuditLogCopilotEligible -Tenant $Tenant)) { return $answer }
+    # An object that carries no CopilotInteractions property at all is no context the stamper ever wrote to: nothing is known about the account, and a missing value is never an observed zero.
+    $interactionsProperty = $Ctx.PSObject.Properties['CopilotInteractions']
+    if ($null -eq $interactionsProperty) { return $answer }
+
+    # 1. Positive.
+    $positive = @(Get-AuditLogEligiblePositives -Ctx $Ctx -Tenant $Tenant | Where-Object { $_.Metric -eq 'CopilotInteractions' })
+    if ($positive.Count -gt 0) {
+        $answer.State = 'Positive'
+        $answer.Interactions = $positive[0].Count
+        $answer.DaysActive = Get-AuditLogCopilotCountMember -Ctx $Ctx -Name 'CopilotDaysActive'
+        $answer.Prompts = Get-AuditLogCopilotCountMember -Ctx $Ctx -Name 'CopilotPrompts'
+        $answer.Grounded = Get-AuditLogCopilotCountMember -Ctx $Ctx -Name 'CopilotGroundedInteractions'
+        $hostsProperty = $Ctx.PSObject.Properties['CopilotHosts']
+        if ($null -ne $hostsProperty -and $hostsProperty.Value -is [string]) { $answer.Hosts = $hostsProperty.Value.Trim() }
+        $sentence = "The audit log shows $($positive[0].Phrase)"
+        if ($answer.DaysActive -is [int] -and $answer.DaysActive -gt 0) { $sentence += ' on ' + (Get-LoaCountPhrase -Count $answer.DaysActive -Singular 'day' -Plural 'days') }
+        $sentence += ' ' + (Get-AuditLogUsePhrase -Families @('copilot') -Tenant $Tenant)
+        if ($answer.Grounded -is [int] -and $answer.Grounded -gt 0) { $sentence += ", $($answer.Grounded) with accessed resources" }
+        if ($answer.Prompts -is [int] -and $answer.Prompts -gt 0) { $sentence += ', ' + (Get-LoaCountPhrase -Count $answer.Prompts -Singular 'prompt' -Plural 'prompts') }
+        $answer.Sentence = $sentence + '.'
+        $answer.HostSentence = Get-AuditLogCopilotHostSentence -HostList $answer.Hosts
+        return $answer
+    }
+
+    # 2. Unread: the family did not read, or the raw entry says something the context does not show.
+    if (-not ((Get-AuditLogFamilyFlag -Tenant $Tenant -Family 'copilot' -Flag 'Loaded') -and (Get-AuditLogFamilyFlag -Tenant $Tenant -Family 'copilot' -Flag 'PipelineObserved'))) { return $answer }
+    $profileEntry = $null
+    $upnProperty = $Ctx.PSObject.Properties['UPN']
+    if ($null -ne $upnProperty -and -not [string]::IsNullOrWhiteSpace([string]$upnProperty.Value)) {
+        $profileEntry = Get-AuditLogDictionaryValue -Dictionary (Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogProfile') -Key ([string]$upnProperty.Value)
+    }
+    $rawInteractions = Read-AuditLogEntryCount -Entry $profileEntry -Key 'CopilotInteractions'
+    if ($rawInteractions.Unreadable -or ($null -ne $rawInteractions.Number -and $rawInteractions.Number -gt 0)) { return $answer }
+
+    # 3. MeasuredZero, else 4. ObservedZero. The members are the stamped values.
+    $stampedInteractions = $interactionsProperty.Value
+    $isZeroMeasured = ($stampedInteractions -is [int] -and $stampedInteractions -eq 0)
+    $answer.State = 'ObservedZero'
+    if ($isZeroMeasured) { $answer.State = 'MeasuredZero' }
+    $answer.Interactions = Get-AuditLogCopilotCountMember -Ctx $Ctx -Name 'CopilotInteractions'
+    $answer.DaysActive = Get-AuditLogCopilotCountMember -Ctx $Ctx -Name 'CopilotDaysActive'
+    $answer.Prompts = Get-AuditLogCopilotCountMember -Ctx $Ctx -Name 'CopilotPrompts'
+    $answer.Grounded = Get-AuditLogCopilotCountMember -Ctx $Ctx -Name 'CopilotGroundedInteractions'
+    return $answer
+}
+
+function Get-AuditLogCopilotHostCount {
+    <#
+    .SYNOPSIS
+        How many Copilot interactions the audit log shows this account in ONE host (an app label such as Teams), or 0.
+    .DESCRIPTION
+        0 unless Get-AuditLogCopilotUse is Positive (strict D1: a confirmed copilot family on a loaded collection, with a positive interaction count). Then the stamped
+        CopilotHosts list ("Teams 12; Word 3; Chat 40") is split on ';', each part is "<label> <count>" with the count the LAST whitespace-separated token (a label may
+        hold spaces, such as "Copilot in Azure"), and the answer is the count of the part whose label equals the one asked for (ordinal, without regard to case, after Trim). A
+        part whose count cannot be read counts 0 and a label that is absent counts 0. NEVER a substring match ("Team" is not "Teams", "Azure" is not "Copilot in Azure"),
+        and never an inference from another label: the collector's "Chat" label stands for five surfaces and says nothing about Teams. A label listed twice (it never is
+        by the collector) adds its counts. A blank label is 0, and a null context or tenant is 0, never an error.
+
+        The parameter is -HostLabel, with the alias -Host: PowerShell's $Host is a constant and cannot be bound as a parameter name, and callers write -Host 'Teams'.
+        Plan decision D2 (owner-approved 2026-10-24): a Positive Copilot use whose Teams count is above 0 is Teams activity for the zero-Teams gates of scenarios 090 and 091,
+        its consumers. Only the exact label Teams counts; an interaction hosted in Word, Chat or Outlook changes nothing there.
+    .PARAMETER HostLabel
+        The host label to count, for example Teams (alias Host).
+    .OUTPUTS
+        int
+    #>
+    [OutputType([int])]
+    param($Ctx, $Tenant, [Alias('Host')] [string]$HostLabel)
+    $wantedLabel = ([string]$HostLabel).Trim()
+    if ($wantedLabel.Length -eq 0) { return 0 }
+    $use = Get-AuditLogCopilotUse -Ctx $Ctx -Tenant $Tenant
+    if ($use.State -ne 'Positive') { return 0 }
+    $total = 0
+    foreach ($hostPart in @(ConvertFrom-AuditLogCopilotHostList -HostList $use.Hosts)) {
+        if ([string]::Equals($hostPart.Label, $wantedLabel, [System.StringComparison]::OrdinalIgnoreCase)) { $total += $hostPart.Count }
+    }
+    return $total
+}
+
+function Get-AuditLogCopilotSummaryState {
+    <#
+    .SYNOPSIS
+        The tenant-wide state of the Copilot audit evidence: Unread, Observed (with the reason) or Measured -- THE one state every summary surface follows.
+    .DESCRIPTION
+        Returns @{ State; Reason; Window }. The orchestrator reads it ONCE and passes it to both summary generators, so the executive summary rows, the .txt twins, the
+        dashboard's fields and KPI and the Word report cannot disagree (owner decision D3, 2026-10-24: one state reader, three states, the reason named).
+          Measured  Test-AuditLogAbsenceMeasurable -Family copilot is $true: all five conditions hold (ingestion on, the family read completely and observed, the operator's
+                    coverage statement, the family confirmed), so an exact day count and a measured zero mean what they say.
+          Observed  the family is Loaded, confirmed and PipelineObserved but the predicate is not true. Reason is 'period incomplete' when the family's Complete flag is not a
+                    real $true (a positive is a lower bound), else 'coverage not confirmed' -- the conditions left: the operator's coverage statement, and the preflight's
+                    confirmation that auditing is on (an unread preflight, as on a run without Exchange Online, is a log whose coverage nobody confirmed either; the
+                    vocabulary has two reasons).
+          Unread    everything else, an UNCONFIRMED family included (strict D1: a family nobody has confirmed adds nothing audit-driven anywhere), with Reason ''.
+        The checks run IN THIS ORDER and every doubt reads Unread: (1) Test-AuditLogCopilotEligible -- the collection loaded, its profile a table and the copilot family confirmed
+        (strict D1; a hand-built tenant whose family flags all read true on a collection that is not loaded is Unread); (2) the copilot block is Loaded and PipelineObserved -- a block
+        nothing was read from, or one that returned no record, has no state; this comes BEFORE the Measured decision because the absence predicate reads Complete and PipelineObserved but
+        not Loaded, and Get-AuditLogCopilotUse checks the two flags in the same order for a seat with no positive, so on such a seat the two readers never disagree (a block with
+        Loaded false and every other flag true is Unread in both; a seat with a positive count reads Positive in Get-AuditLogCopilotUse before any flag is asked, which the
+        collector cannot pair with an unloaded or unobserved block, since a returned copilot record sets both flags); (3) Measured when the predicate holds; (4) Observed otherwise. Window is the copilot family's plain window phrase (Get-AuditLogWindowPhrase: "in the
+        last 90 days", "in the 63 of the last 90 days the audit log covered"), and '' when the state is Unread. A null or foreign tenant is Unread, never an error.
+    .PARAMETER Tenant
+        The TenantContext.
+    .OUTPUTS
+        hashtable
+    #>
+    [OutputType([hashtable])]
+    param($Tenant)
+    $answer = @{ State = 'Unread'; Reason = ''; Window = '' }
+    if (-not (Test-AuditLogCopilotEligible -Tenant $Tenant)) { return $answer }
+    # The block must have been read, and have returned a record, before ANY state but Unread: this check comes BEFORE the Measured decision, because the absence predicate does not read the
+    # Loaded flag, and it is the order Get-AuditLogCopilotUse checks them in for a seat with no positive (on such a seat the two readers never disagree).
+    if (-not ((Get-AuditLogFamilyFlag -Tenant $Tenant -Family 'copilot' -Flag 'Loaded') -and (Get-AuditLogFamilyFlag -Tenant $Tenant -Family 'copilot' -Flag 'PipelineObserved'))) { return $answer }
+    if (Test-AuditLogAbsenceMeasurable -Family 'copilot' -Tenant $Tenant) {
+        $answer.State = 'Measured'
+        $answer.Window = Get-AuditLogWindowPhrase -Family 'copilot' -Tenant $Tenant
+        return $answer
+    }
+    $answer.State = 'Observed'
+    $answer.Reason = 'coverage not confirmed'
+    if (-not (Get-AuditLogFamilyFlag -Tenant $Tenant -Family 'copilot' -Flag 'Complete')) { $answer.Reason = 'period incomplete' }
+    $answer.Window = Get-AuditLogWindowPhrase -Family 'copilot' -Tenant $Tenant
+    return $answer
+}
+
+function Test-AuditLogAgentAuthoringBlocksF1 {
+    <#
+    .SYNOPSIS
+        Does a CONFIRMED agent authoring event keep this seat off Microsoft 365 F1 -- the saving 080, 081 and 265 would book -- because the source licence's Copilot Studio for
+        Teams plan is still live for the account? (owner decision D1, 2026-10-24)
+    .DESCRIPTION
+        TWO decisions in order, each with its OWN direction of doubt (plan finding Q2):
+          1. Is there an eligible, confirmed authoring positive -- Get-AuditLogUseItem -Metrics PpAgentAuthoringEvents is not empty? If not, $false: STRICT D1, missing or
+             unconfirmed evidence never creates a block. A null context or tenant, a blank, 0 or unreadable count, an unloaded collection, a profile that is no table and an
+             unconfirmed copilot family are all this case. Agent INTERACTIONS and Copilot interactions are chat, not authoring (owner 2026-10-23): they never block.
+          2. With that positive established, is the source licence's Power Virtual Agents for Office 365 plan EXPLICITLY switched off for this account? Only then, $false (the
+             block is released). No off map for the account, no entry for the source licence, a blank source and an off entry on ANOTHER held licence all keep the block,
+             $true: an unknown must never be what lets a saving through. The entry is the source's own (Get-LoaUserLicenseOffEntry: part number -> that licence's switched-off
+             plan names; the source compared zero-width-stripped, trimmed, ordinally and without regard to case) and the plan is any member starting POWER_VIRTUAL_AGENTS_O365.
+        Why: Copilot Studio for Teams IS the service plan Power Virtual Agents for Office 365, and Learn's licensing service plan reference (read 2026-10-23 and
+        2026-10-24) lists it on Office 365 E1 (POWER_VIRTUAL_AGENTS_O365_P1), on Office 365 E3, Microsoft 365 E3 and Business Standard (_P2) and on every F3 edition (_F1,
+        the EEA no-Teams spellings included); for Business Basic only the "no Teams" and "EEA (no Teams)" rows list _P1, while the O365_BUSINESS_ESSENTIALS row lists 14
+        plans without it (a row visibly shorter than its siblings), and the block stands there by rule 2 like any other unknown. The enterprise-to-frontline comparison
+        lists none on Microsoft 365 F1. The catalogue has no token for the plan, so the fact lives HERE. An authoring
+        record cannot show which licence carried the plan, and Learn says existing Dataverse for Teams environments run until the upgrade deadline of 2027-10-30 (only new
+        ones stop on 2026-11-15), so the saving is withheld, not booked on a guess. The release is a statement about the CURRENT entitlement only: the source does not
+        provide the right today, so the downgrade does not newly remove it. The off map is a snapshot of the current assignment and says nothing about which licence a past
+        event used. D1b is FILED, not decided: whether a co-held Microsoft 365 Copilot or standalone Copilot Studio licence should release the block; no co-held-licence
+        exception exists until its capability is established.
+        Consumers: the F1 gates of 080 and 081, which fall back to F3 as they do on a launch, and of 265, which books 0 at Review in the comparison voice.
+    .PARAMETER Ctx
+        The account's [UserContext].
+    .PARAMETER Tenant
+        The TenantContext (the audit-log keys and UserLicenseOffTokensMap).
+    .PARAMETER SourceSku
+        The held part number the F1 move would replace (zero-width characters and surrounding spaces are ignored).
+    .OUTPUTS
+        bool
+    #>
+    [OutputType([bool])]
+    param($Ctx, $Tenant, [string]$SourceSku)
+    # 1. No eligible, confirmed authoring positive: no block (strict D1). The use item is '' for everything that is not one.
+    if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return $false }
+    $authoringItem = Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant -Metrics @('PpAgentAuthoringEvents')
+    if ([string]::IsNullOrWhiteSpace($authoringItem)) { return $false }
+    # 2. The positive stands: only an EXPLICIT off entry for the source releases the block.
+    $zeroWidth = @([string][char]0x200B, [string][char]0xFEFF)
+    $wantedSource = ([string]$SourceSku).Replace($zeroWidth[0], '').Replace($zeroWidth[1], '').Trim()
+    if ($wantedSource.Length -eq 0) { return $true }
+    $offEntry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+    if ($null -eq $offEntry) { return $true }
+    foreach ($heldSku in @($offEntry.Keys)) {
+        # Ordinal and without regard to case, on the STRIPPED text: PowerShell's own -eq and -ne ignore zero-width characters (measured: they read "DESKLESSPACK" and
+        # "DESKLESSPACK" + U+200B as equal, -ceq included), so the stripping above would never decide anything through them.
+        $heldClean = ([string]$heldSku).Replace($zeroWidth[0], '').Replace($zeroWidth[1], '').Trim()
+        if (-not [string]::Equals($heldClean, $wantedSource, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        foreach ($offPlan in @($offEntry[$heldSku])) {
+            if ([string]$offPlan -match '^POWER_VIRTUAL_AGENTS_O365') { return $false }
+        }
+    }
+    return $true
+}
+
+function Get-AuditLogF1RightsItem {
+    <#
+    .SYNOPSIS
+        The audit-log evidence phrase for the rights a move to Microsoft 365 F1 takes away -- Power Apps launches, flow authoring events and agent AUTHORING events, and nothing
+        else -- or '' when there is none. (PR 3, fix round 2026-10-24)
+    .DESCRIPTION
+        A move to F1 removes Power Apps and Power Automate for Microsoft 365 and Copilot Studio for Teams (the service plan Power Virtual Agents for Office 365). A card that says WHY it
+        books nothing must therefore name only the activity that rests on those rights: a Power Apps launch (PpAppLaunches), a flow authoring event (PpFlowAuthoringEvents) and an agent
+        AUTHORING event (PpAgentAuthoringEvents). Agent interactions and Copilot interactions are chat, and chat never blocks F1 (owner decision 2026-10-23): they are not a reason, so they
+        are never named here, even when the account has them and their family is confirmed. -Families copilot would name them, because the copilot family holds three of the five metrics
+        (agent interactions, agent authoring events and Copilot interactions); that is why this reader asks Get-AuditLogUseItem for the metrics by name.
+        Without -AuthoringOnly: the three metrics above. With it: PpAgentAuthoringEvents alone, the one metric Test-AuditLogAgentAuthoringBlocksF1 decides on, for the card of an account whose
+        only reason is authoring. Everything else is Get-AuditLogUseItem's own: the eligibility rule runs first (a family nobody confirmed, a blank, 0 or unreadable count, an unloaded
+        collection and a profile that is no table all give ''), the scope can only take evidence away, and the window phrase is worded over the families that remain. A null context or a
+        tenant that is no table gives '' too, never a throw: this runs inside scenario Evaluate blocks. EXPORTED because scenario 265 calls it from its Evaluate block; the scenario pin
+        (tests/AuditLogKeepSignals.Tests.ps1) bans a scenario from naming a metric, so the two metric lists live HERE, once.
+    .PARAMETER Ctx
+        The account's [UserContext].
+    .PARAMETER Tenant
+        The TenantContext (the audit-log keys).
+    .PARAMETER AuthoringOnly
+        Only the agent authoring metric.
+    .OUTPUTS
+        string
+    #>
+    [OutputType([string])]
+    param($Ctx, $Tenant, [switch]$AuthoringOnly)
+    if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return '' }
+    $metrics = if ($AuthoringOnly) { @('PpAgentAuthoringEvents') } else { @('PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentAuthoringEvents') }
+    return [string](Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant -Metrics $metrics)
 }
 
 #endregion
@@ -9413,5 +9795,11 @@ Export-ModuleMember -Function @(
     'Test-AuditLogFamilyConfirmed',
     'Test-AuditLogHumanUse',
     'Get-AuditLogUseItem',
-    'Get-PowerPlatformUseClause'
+    'Get-PowerPlatformUseClause',
+    'Test-AuditLogCopilotPromptVerified',
+    'Get-AuditLogCopilotUse',
+    'Get-AuditLogCopilotHostCount',
+    'Get-AuditLogCopilotSummaryState',
+    'Test-AuditLogAgentAuthoringBlocksF1',
+    'Get-AuditLogF1RightsItem'
 )

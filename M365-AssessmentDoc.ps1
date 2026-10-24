@@ -401,11 +401,17 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($trimmed -match 'Total Copilot license holders\s*:\s*(\d+)') {
                 $result.copilot.totalHolders = [int]$Matches[1]
             }
-            if ($trimmed -match '[├└─]+\s*(.+?)\s*:\s*(\d+)') {
+            # The state line of the audit-log twin ("+-- Audit log : measured in the last 90 days" or "... : observed (period incomplete)") holds WORDS after
+            # its colon, which the numeric tree pattern below can never match, so an explicit branch reads it first and keeps its value verbatim (PR 3, review
+            # finding R6). The tree pattern accepts the box-drawing tree of older runs and the ASCII "+--" tree SummaryEngine writes; until PR 3 only the first
+            # form matched, so every Copilot pipeline line was dropped from the Word table and the three counts came from the heatmap override alone.
+            if ($trimmed -match '^(?:[├└─]+|\+--)\s*Audit log\s*:\s*(.+)$') {
+                $result.copilot.items += @(, @('Audit log', $Matches[1].Trim()))
+            } elseif ($trimmed -match '(?:[├└─]+|\+--)\s*(.+?)\s*:\s*(\d+)') {
                 $label = $Matches[1].Trim()
                 $count = $Matches[2]
                 $note = ''
-                if ($trimmed -match '←\s*(.+)') { $note = $Matches[1].Trim() }
+                if ($trimmed -match '(?:←|<-)\s*(.+)') { $note = $Matches[1].Trim() }
                 $result.copilot.items += @(, @($label, "$count — $note".Trim(' — ')))
                 # Extract numeric counts for metrics
                 if ($label -match 'KEEP.*active') { $result.copilot.activeCount = [int]$count }
@@ -415,11 +421,13 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # Dual pattern (PR #85 precedent): 'Watchlist at-risk' matches pre-v0.9.64
             # .txt outputs on re-runs of old folders; 'Watchlist \(at risk\)' matches the
             # current count-only wording (the euro figure was dropped from that line --
-            # it was always another finding's money).
-            if ($trimmed -match 'Reclaim savings|Watchlist at-risk|Watchlist \(at risk\)') {
+            # it was always another finding's money). Anchored at the line start (PR 3): the
+            # tree line "+-- WATCHLIST (at risk)" holds the same words and, unanchored, was
+            # read a second time with the whole "+-- WATCHLIST (at risk)" text as its label.
+            if ($trimmed -match '^(Reclaim savings|Watchlist at-risk|Watchlist \(at risk\))') {
                 $parts = $trimmed -split '\s*:\s*', 2
                 if ($parts.Count -eq 2) {
-                    $result.copilot.items += @(, @($parts[0].Trim(), ($parts[1] -split '←')[0].Trim()))
+                    $result.copilot.items += @(, @($parts[0].Trim(), ($parts[1] -split '←|<-')[0].Trim()))
                 }
             }
         }

@@ -1650,7 +1650,7 @@ Describe 'Set-AuditLogContextFields -- condition 5: a family that is not confirm
         }
     }
     It 'still copies every positive of an unconfirmed family: the confirmation gates zeros, never observations (strict D1 keeps them on the context and in the CSV)' {
-        $entry = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 5; CopilotDaysActive = 2 }
+        $entry = @{ AppLaunches = 3; AppsDistinct = 1; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 5; CopilotDaysActive = 2; CopilotDaysVerified = $true }
         $context = New-C5Context
         Set-AuditLogContextFields -Ctx $context -Upn 'u@contoso.com' -Tenant (New-C5Tenant ([string[]]@()) @{ 'u@contoso.com' = $entry })
         foreach ($pair in @(@('PpAppLaunches', 3), @('PpAppsDistinct', 1), @('PpFlowAuthoringEvents', 2), @('PpAgentInteractions', 4), @('PpAgentAuthoringEvents', 1), @('CopilotInteractions', 5), @('CopilotDaysActive', 2))) {

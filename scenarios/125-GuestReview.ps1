@@ -1544,15 +1544,16 @@
             # Audit-log PR 2 (Task 9b; the owner's standing rule of 2026-08-28, "maximize usable signals": a card must not ask the reader to establish a fact the audit already
             # collected). The activity sentence below says THAT this guest is at work and asks what the access is used for; when the confirmed audit log is what shows it, the
             # sentence after it says WHAT the log shows, once, in the words every other card uses (Helpers' Get-AuditLogUseItem: "4 agent interactions observed in the last 90
-            # days"). THE RULE THAT KEEPS EACH FACT ONCE: the Power Platform note at the end of the card already names a Power Apps launch or a flow authoring event
-            # ($ppUse125.State is 'Positive': "Note: the audit log shows <use> by this guest"), and Get-AuditLogUseItem cannot be scoped to families, so this sentence is
-            # written only while the note names no use. Then every confirmed positive is of the copilot family (an agent interaction, an agent authoring event or a Copilot
-            # interaction: none of them a launch or a flow event) and the sentence names exactly those. A seat holding BOTH a launch (or a flow event) and a copilot-family
-            # count therefore renders the note's launch and no sentence: its copilot-family count is not named on the card. Empty wherever the log cannot speak (strict D1),
-            # so every unread card keeps its text byte for byte; no figure, tier, stamp or confidence term reads it.
+            # days"). THE RULE THAT KEEPS EACH FACT ONCE (PR 3, review finding N2, which gave the phrase a family scope): the Power Platform note at the end of the card names a
+            # Power Apps launch or a flow authoring event ($ppUse125.State is 'Positive': "Note: the audit log shows <use> by this guest"), so this sentence is asked for the
+            # COPILOT family only (-Families @('copilot'): an agent interaction, an agent authoring event, a Copilot interaction -- none of them a launch or a flow event), and
+            # the two never repeat a fact. It is written whenever the log shows any use ($guestAuditHumanUse125) and the copilot family has something to name, so a seat holding
+            # BOTH a launch (or a flow event) and a copilot-family count renders the note's launch AND this sentence for the rest, each fact once (PR 2 left the copilot count
+            # off the card there). With no copilot-family count the item is empty and nothing is written; where the log cannot speak (strict D1) the item is empty too, so every
+            # unread card keeps its text byte for byte. No figure, tier, stamp or confidence term reads it.
             $guestAuditSentence125 = ''
-            if ($guestAuditHumanUse125 -and $ppUse125.State -ne 'Positive') {
-                $guestAuditItem125 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant
+            if ($guestAuditHumanUse125) {
+                $guestAuditItem125 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
                 if (-not [string]::IsNullOrWhiteSpace($guestAuditItem125)) { $guestAuditSentence125 = "The audit log shows $guestAuditItem125 by this guest. " }
             }
             $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) {
