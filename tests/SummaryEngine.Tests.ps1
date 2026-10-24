@@ -25,7 +25,12 @@ BeforeAll {
             [string]$Department = '',
             [string]$MissingSources = '',
             [string]$Tags = '',
-            [string]$Breakdown
+            [string]$Breakdown,
+            # The two audit-log columns the Copilot buckets read (CSV columns 109-121 hold them; Build-UserRow writes them for a Copilot holder). Like
+            # 'Savings Breakdown' they are added ONLY when the caller passes them, so every earlier fixture keeps the older-CSV shape (no such column)
+            # and exercises the property-guarded read. [object] on purpose: an in-memory row holds an [int] or '', a row imported from the CSV holds text.
+            [object]$CopilotDays,
+            [object]$CopilotInteractions
         )
         $row = [PSCustomObject]@{
             'User Principal Name'            = $UPN
@@ -49,6 +54,12 @@ BeforeAll {
         # exercises the back-compat fallback path -- the same property-guard the engine uses.
         if ($PSBoundParameters.ContainsKey('Breakdown')) {
             $row | Add-Member -NotePropertyName 'Savings Breakdown' -NotePropertyValue $Breakdown
+        }
+        if ($PSBoundParameters.ContainsKey('CopilotInteractions')) {
+            $row | Add-Member -NotePropertyName 'Copilot Interactions' -NotePropertyValue $CopilotInteractions
+        }
+        if ($PSBoundParameters.ContainsKey('CopilotDays')) {
+            $row | Add-Member -NotePropertyName 'Copilot Days Active' -NotePropertyValue $CopilotDays
         }
         $row
     }
@@ -901,7 +912,7 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
             (New-MockUserRow -UPN 'b@c.com' -Category 'Never Signed In' -Savings 100 -Tags 'NEVER_SIGNED_IN;COPILOT_RECLAIM')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
-        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (zero Copilot, active M365)' }
+        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (Copilot adoption to review, active M365)' }
         $reclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
         $watchRow.Users | Should -Be 1
         $reclaimRow.Users | Should -Be 1
@@ -970,6 +981,488 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
         $content = Get-Content $outPath -Raw
         $content | Should -Match 'RECLAIM \(no readiness\)\s*:\s*1\b'
         $content | Should -Match 'Reclaim savings\s*:\s*.400[.,]00'
+    }
+}
+
+# ================================================================
+# PR 3 (audit-log Copilot intensity), Task 5 -- the Copilot audit-log state row, the day buckets and their .txt twins
+# ================================================================
+# The orchestrator reads the tenant-wide state of the Purview audit log's copilot family ONCE (Helpers' Get-AuditLogCopilotSummaryState) and hands it to
+# both generators. UNREAD (the default) writes NOTHING: no state row, no bucket row, no .txt line -- the only differences from the release before PR 3 are
+# the words the Watchlist labels lost (the exec category and two .txt lines; review findings R3 and Q1). MEASURED writes the state row and four day buckets,
+# OBSERVED the state row with its reason and two buckets (one observed day could hide twenty unread ones, so no bounded range is ever asserted). The buckets
+# run over the holders the 'Total Copilot Holders' row counts (the tag-based union) and read 'Copilot Days Active' / 'Copilot Interactions' as a digits-only
+# count: a blank is UNREAD, never a zero (`0 -eq ''` is $true). Rows are built by hand where a case needs a cell no writer produces (text, a negative number,
+# a missing column) and by the real Build-UserRow where the column NAMES are the point.
+Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins (PR 3, Task 5)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+
+        # Nine rows: seven holders (a COPILOT_ACTIVE / COPILOT_WATCHLIST / COPILOT_RECLAIM tag, a secondary one included) and two that are not.
+        #   Measured: no active day h0 | 1-2 days h1 h2 | 3 or more h3 h7 | usage unread hb (interactions beside a BLANK day count: the undated holder) and hx (no column)
+        #   Observed: activity observed h1 h2 h3 h7 hb | usage unread h0 (interactions 0) and hx (no column)
+        #   Not holders: np (prerequisite only) and nh (no Copilot tag) carry audit columns that must never be counted.
+        $script:cpaRows = @(
+            (New-MockUserRow -UPN 'h0@c.com' -Category 'Copilot Reclaim' -Savings 312 -Tags 'COPILOT_RECLAIM' -CopilotDays 0 -CopilotInteractions 0)
+            (New-MockUserRow -UPN 'h1@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE' -CopilotDays 1 -CopilotInteractions 4)
+            (New-MockUserRow -UPN 'h2@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE' -CopilotDays '2' -CopilotInteractions '9')
+            (New-MockUserRow -UPN 'h3@c.com' -Category 'Copilot At Risk' -Tags 'COPILOT_WATCHLIST' -CopilotDays 3 -CopilotInteractions 12)
+            (New-MockUserRow -UPN 'h7@c.com' -Category 'Dormant' -Tags 'DORMANT;COPILOT_ACTIVE' -CopilotDays 7 -CopilotInteractions 30)
+            (New-MockUserRow -UPN 'hb@c.com' -Category 'Copilot At Risk' -Tags 'COPILOT_WATCHLIST' -CopilotDays '' -CopilotInteractions 3)
+            (New-MockUserRow -UPN 'hx@c.com' -Category 'Copilot Reclaim' -Tags 'COPILOT_RECLAIM')
+            (New-MockUserRow -UPN 'np@c.com' -Category 'Copilot Prerequisite' -Tags 'COPILOT_PREREQUISITE' -CopilotDays 4 -CopilotInteractions 8)
+            (New-MockUserRow -UPN 'nh@c.com' -Category 'Dormant' -Tags 'DORMANT' -CopilotDays 5 -CopilotInteractions 40)
+        )
+        # The block's three real holders (one of each tag, 312 on the reclaim) with audit columns that would bucket them, so the Unread cases prove the columns are ignored.
+        $script:cpaThree = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE' -CopilotDays 1 -CopilotInteractions 4)
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Copilot At Risk' -Tags 'COPILOT_WATCHLIST' -CopilotDays 3 -CopilotInteractions 12)
+            (New-MockUserRow -UPN 'c@c.com' -Category 'Copilot Reclaim' -Savings 312 -Tags 'COPILOT_RECLAIM' -CopilotDays 0 -CopilotInteractions 0)
+        )
+        # MASTER's block (4254313) for those three holders in the invariant culture: the lines the Unread state must still write, less the two Watchlist wordings.
+        $script:cpaMasterBlock = @(
+            'COPILOT RECLAIM PIPELINE:'
+            '  Total Copilot license holders  : 3'
+            '  +-- Properly licensed           : 3'
+            '  +-- KEEP (active usage)         : 1 <- Copilot activity detected across M365 apps'
+            '  +-- WATCHLIST (at risk)         : 1 <- zero Copilot activity but active in M365 workloads (enablement candidate)'
+            '  +-- RECLAIM (no readiness)      : 1 <- zero Copilot AND zero workload activity; candidate for reassignment'
+            '  +-- Prerequisite missing        : 0 <- Copilot assigned without qualifying base license'
+            '  +-- Copilot Studio              : 0 <- admin/developer tool, separate from productivity Copilot'
+            ('  Reclaim savings                : ' + [string][char]0x20AC + '312.00/yr  (immediate -- no usage, no readiness)')
+            '  Watchlist (at risk)             : 1 users  (zero Copilot usage but active in M365 workloads -- enablement candidates)'
+        )
+
+        function Get-CpTier { param($Summary) @($Summary | Where-Object { $_.Tier -eq 'Copilot' }) }
+        function Get-CpRow { param($Summary, [string]$Category) @(Get-CpTier $Summary | Where-Object { $_.Category -ceq $Category }) }
+        function Get-CpCategoryList { param($Summary) ((Get-CpTier $Summary).Category -join ' | ') }
+        function Get-CpRowText { param($Summary) (@($Summary | ForEach-Object { "$($_.Tier)|$($_.Category)|$($_.Users)|$($_.'Annual Amount (EUR)')|$($_.'Pct of Spend')" }) -join "`n") }
+        # Builds the exec rows and the .txt for one fixture, in the invariant culture, and cuts out the COPILOT RECLAIM PIPELINE block (to the first blank line).
+        function New-CpaOutput {
+            param([object[]]$Rows, [hashtable]$AuditArgs = @{}, [string]$Stamp)
+            $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+                $summary = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{} @AuditArgs
+                $path = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp @AuditArgs
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture }
+            $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+            $header = [array]::IndexOf($lines, 'COPILOT RECLAIM PIPELINE:')
+            $block = [System.Collections.Generic.List[string]]::new()
+            if ($header -ge 0) { for ($i = $header; $i -lt $lines.Count; $i++) { if ($lines[$i].Trim() -eq '') { break }; $block.Add($lines[$i]) } }
+            [PSCustomObject]@{ Summary = $summary; Lines = $lines; Block = @($block) }
+        }
+    }
+
+    # ---- Measured ----
+    It 'Measured: the state row and the four day buckets follow the Reclaim row, over the seven holders and nothing else' {
+        $summary = Build-ExecutiveSummary -UserRows $script:cpaRows -SkuInventoryData @{} -CopilotAuditState 'Measured' -CopilotAuditWindow 'in the last 90 days'
+        (Get-CpCategoryList $summary) | Should -BeExactly (@(
+                'Total Copilot Holders'
+                'Active Users (Copilot usage detected)'
+                'Watchlist (Copilot adoption to review, active M365)'
+                'Reclaim (zero Copilot, zero M365)'
+                'Copilot audit log: measured in the last 90 days'
+                'Copilot holders with no active day'
+                'Copilot holders with 1-2 active days'
+                'Copilot holders with 3 or more active days'
+                'Copilot holders with usage unread'
+            ) -join ' | ')
+        $state = @(Get-CpRow $summary 'Copilot audit log: measured in the last 90 days')
+        $state.Count | Should -Be 1
+        $state[0].Users | Should -BeOfType ([string]) -Because 'the state row is count-only: a blank, never a 0'
+        $state[0].Users | Should -BeExactly ''
+        $state[0].'Annual Amount (EUR)' | Should -BeExactly ''
+        $state[0].'Pct of Spend' | Should -BeExactly ''
+        $expectedCounts = [ordered]@{
+            'Copilot holders with no active day'         = 1
+            'Copilot holders with 1-2 active days'       = 2
+            'Copilot holders with 3 or more active days' = 2
+            'Copilot holders with usage unread'          = 2
+        }
+        foreach ($label in $expectedCounts.Keys) {
+            $row = @(Get-CpRow $summary $label)
+            $row.Count | Should -Be 1 -Because $label
+            $row[0].Users | Should -BeOfType ([int]) -Because "$label is a count"
+            $row[0].Users | Should -Be $expectedCounts[$label] -Because $label
+            $row[0].'Annual Amount (EUR)' | Should -BeExactly '' -Because "$label is count-only"
+        }
+        $total = @(Get-CpRow $summary 'Total Copilot Holders')[0].Users
+        $total | Should -Be 7 -Because 'seven rows carry one of the three holder tags (h7 as a secondary tag), the prerequisite-only row and the untagged row do not'
+        (($expectedCounts.Values | Measure-Object -Sum).Sum) | Should -Be $total -Because 'every holder is in exactly one bucket'
+    }
+
+    It 'Measured: every bucket row of the state is written whatever its count, with an [int] count' {
+        $rows = @(New-MockUserRow -UPN 'only@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE' -CopilotDays 3 -CopilotInteractions 9)
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -CopilotAuditState 'Measured' -CopilotAuditWindow 'in the last 90 days'
+        foreach ($case in @(
+                @{ Label = 'Copilot holders with no active day'; Count = 0 }
+                @{ Label = 'Copilot holders with 1-2 active days'; Count = 0 }
+                @{ Label = 'Copilot holders with 3 or more active days'; Count = 1 }
+                @{ Label = 'Copilot holders with usage unread'; Count = 0 })) {
+            $row = @(Get-CpRow $summary $case.Label)
+            $row.Count | Should -Be 1 -Because "$($case.Label) is written even at 0"
+            $row[0].Users | Should -BeOfType ([int])
+            $row[0].Users | Should -Be $case.Count -Because $case.Label
+        }
+    }
+
+    It 'Measured: a day count is a digits-only count -- <Cell> is read into: <Bucket>' -ForEach @(
+        @{ Cell = ''; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = $null; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = ' '; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = 'abc'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '-1'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '1.5'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '2.0'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '3.00'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '1,2'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '0'; Bucket = 'Copilot holders with no active day' }
+        @{ Cell = 0; Bucket = 'Copilot holders with no active day' }
+        @{ Cell = '1'; Bucket = 'Copilot holders with 1-2 active days' }
+        @{ Cell = 2; Bucket = 'Copilot holders with 1-2 active days' }
+        @{ Cell = ' 3 '; Bucket = 'Copilot holders with 3 or more active days' }
+        @{ Cell = '12'; Bucket = 'Copilot holders with 3 or more active days' }
+    ) {
+        $rows = @(New-MockUserRow -UPN 'one@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE' -CopilotDays $Cell -CopilotInteractions 5)
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -CopilotAuditState 'Measured' -CopilotAuditWindow 'in the last 90 days'
+        $bucketLabels = @('Copilot holders with no active day', 'Copilot holders with 1-2 active days', 'Copilot holders with 3 or more active days', 'Copilot holders with usage unread')
+        foreach ($label in $bucketLabels) {
+            $row = @(Get-CpRow $summary $label)
+            $row.Count | Should -Be 1
+            $row[0].Users | Should -Be $(if ($label -ceq $Bucket) { 1 } else { 0 }) -Because "the holder belongs in '$Bucket' alone, never also in '$label'"
+        }
+    }
+
+    It 'Measured: a CSV from before the audit columns existed reads every holder as unread (the column is absent, not zero)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Copilot At Risk' -Tags 'COPILOT_WATCHLIST')
+            (New-MockUserRow -UPN 'c@c.com' -Category 'Copilot Reclaim' -Tags 'COPILOT_RECLAIM')
+        )
+        $rows[0].PSObject.Properties['Copilot Days Active'] | Should -BeNullOrEmpty -Because 'non-vacuity: the fixture really has no such column'
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -CopilotAuditState 'Measured' -CopilotAuditWindow 'in the last 90 days'
+        @(Get-CpRow $summary 'Copilot holders with usage unread')[0].Users | Should -Be 3
+        @(Get-CpRow $summary 'Copilot holders with no active day')[0].Users | Should -Be 0 -Because 'an absent column is not a measured zero'
+        @(Get-CpRow $summary 'Copilot holders with 1-2 active days')[0].Users | Should -Be 0
+        @(Get-CpRow $summary 'Copilot holders with 3 or more active days')[0].Users | Should -Be 0
+    }
+
+    It 'a holder is counted once: two rows for one user principal name fall in ONE bucket, so the buckets still add up to Total Copilot Holders' {
+        $rows = @(
+            (New-MockUserRow -UPN 'twice@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE' -CopilotDays 1 -CopilotInteractions 4)
+            (New-MockUserRow -UPN 'twice@c.com' -Category 'Copilot At Risk' -Tags 'COPILOT_WATCHLIST' -CopilotDays 5 -CopilotInteractions 9)
+            (New-MockUserRow -UPN 'other@c.com' -Category 'Copilot Reclaim' -Tags 'COPILOT_RECLAIM' -CopilotDays 0 -CopilotInteractions 0)
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -CopilotAuditState 'Measured' -CopilotAuditWindow 'in the last 90 days'
+        $total = @(Get-CpRow $summary 'Total Copilot Holders')[0].Users
+        $total | Should -Be 2 -Because 'the tag-based union counts a user once'
+        $bucketSum = 0
+        foreach ($label in 'Copilot holders with no active day', 'Copilot holders with 1-2 active days', 'Copilot holders with 3 or more active days', 'Copilot holders with usage unread') {
+            $bucketSum += @(Get-CpRow $summary $label)[0].Users
+        }
+        $bucketSum | Should -Be $total -Because 'a user in two rows is one holder in one bucket (the first row)'
+    }
+
+    # ---- Observed ----
+    It 'Observed (<Reason>): the state row names its reason, two buckets follow, and NO Measured bucket is written' -ForEach @(
+        @{ Reason = 'period incomplete' }
+        @{ Reason = 'coverage not confirmed' }
+    ) {
+        $summary = Build-ExecutiveSummary -UserRows $script:cpaRows -SkuInventoryData @{} -CopilotAuditState 'Observed' -CopilotAuditReason $Reason -CopilotAuditWindow 'in the last 90 days'
+        (Get-CpCategoryList $summary) | Should -BeExactly (@(
+                'Total Copilot Holders'
+                'Active Users (Copilot usage detected)'
+                'Watchlist (Copilot adoption to review, active M365)'
+                'Reclaim (zero Copilot, zero M365)'
+                "Copilot audit log: observed ($Reason)"
+                "Copilot holders with activity observed ($Reason)"
+                'Copilot holders with usage unread'
+            ) -join ' | ')
+        @(Get-CpTier $summary | Where-Object { $_.Category -match 'active day|active days' }).Count | Should -Be 0 -Because 'a Measured-only bucket in the Observed state would assert a bounded range'
+        $state = @(Get-CpRow $summary "Copilot audit log: observed ($Reason)")
+        $state[0].Users | Should -BeOfType ([string])
+        $state[0].Users | Should -BeExactly ''
+        $observed = @(Get-CpRow $summary "Copilot holders with activity observed ($Reason)")
+        $observed[0].Users | Should -BeOfType ([int])
+        $observed[0].Users | Should -Be 5 -Because 'h1 h2 h3 h7 and hb carry a positive interaction count (hb has no day count: the days are not read in this state)'
+        $unread = @(Get-CpRow $summary 'Copilot holders with usage unread')
+        $unread[0].Users | Should -BeOfType ([int])
+        $unread[0].Users | Should -Be 2 -Because 'h0 holds 0 interactions and hx has no column'
+        $totalHolders = @(Get-CpRow $summary 'Total Copilot Holders')[0].Users
+        ($observed[0].Users + $unread[0].Users) | Should -Be $totalHolders -Because 'every holder is in exactly one of the two buckets'
+    }
+
+    It 'Observed: interactions are a digits-only count -- <Cell> is read into: <Bucket>' -ForEach @(
+        @{ Cell = ''; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = $null; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '0'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = 0; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = 'abc'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '-4'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '2.5'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '2.0'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '3.00'; Bucket = 'Copilot holders with usage unread' }
+        @{ Cell = '1'; Bucket = 'Copilot holders with activity observed (period incomplete)' }
+        @{ Cell = 12; Bucket = 'Copilot holders with activity observed (period incomplete)' }
+        @{ Cell = ' 7 '; Bucket = 'Copilot holders with activity observed (period incomplete)' }
+    ) {
+        # The day count is set to 5 on every case: the Observed state must not read it.
+        $rows = @(New-MockUserRow -UPN 'one@c.com' -Category 'Copilot At Risk' -Tags 'COPILOT_WATCHLIST' -CopilotDays 5 -CopilotInteractions $Cell)
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -CopilotAuditState 'Observed' -CopilotAuditReason 'period incomplete'
+        foreach ($label in @('Copilot holders with activity observed (period incomplete)', 'Copilot holders with usage unread')) {
+            $row = @(Get-CpRow $summary $label)
+            $row.Count | Should -Be 1
+            $row[0].Users | Should -Be $(if ($label -ceq $Bucket) { 1 } else { 0 }) -Because "the holder belongs in '$Bucket' alone"
+        }
+    }
+
+    It 'a state row without a reason or a window carries no empty parentheses and no trailing space' {
+        $measured = Build-ExecutiveSummary -UserRows $script:cpaRows -SkuInventoryData @{} -CopilotAuditState 'Measured'
+        @(Get-CpRow $measured 'Copilot audit log: measured').Count | Should -Be 1
+        $observed = Build-ExecutiveSummary -UserRows $script:cpaRows -SkuInventoryData @{} -CopilotAuditState 'Observed'
+        @(Get-CpRow $observed 'Copilot audit log: observed').Count | Should -Be 1
+        @(Get-CpRow $observed 'Copilot holders with activity observed').Count | Should -Be 1
+    }
+
+    # ---- Unread ----
+    It 'Unread (the defaults): the Tier Copilot category list equals a literal of master''s four labels, with the renamed Watchlist label' {
+        $summary = Build-ExecutiveSummary -UserRows $script:cpaRows -SkuInventoryData @{}
+        (Get-CpCategoryList $summary) | Should -BeExactly (@(
+                'Total Copilot Holders'
+                'Active Users (Copilot usage detected)'
+                'Watchlist (Copilot adoption to review, active M365)'
+                'Reclaim (zero Copilot, zero M365)'
+            ) -join ' | ') -Because 'master wrote exactly four Copilot rows, and the Watchlist one is the only label that changed (N4, N8)'
+        @($summary | Where-Object { $_.Category -match 'audit log|Copilot holders with' }).Count | Should -Be 0
+        @($summary | Where-Object { $_.Category -ceq 'Watchlist (zero Copilot, active M365)' }).Count | Should -Be 0 -Because 'the label that claimed "zero Copilot" is gone'
+    }
+
+    It 'Unread is nothing at all: the reason and the window change nothing, and a state the function does not know reads as Unread (rows and .txt) -- <Name>' -ForEach @(
+        @{ Name = 'Unread with a reason and a window'; AuditArgs = @{ CopilotAuditState = 'Unread'; CopilotAuditReason = 'period incomplete'; CopilotAuditWindow = 'in the last 90 days' } }
+        @{ Name = 'an unknown state'; AuditArgs = @{ CopilotAuditState = 'Bogus'; CopilotAuditReason = 'period incomplete'; CopilotAuditWindow = 'in the last 90 days' } }
+        @{ Name = 'a blank state'; AuditArgs = @{ CopilotAuditState = ''; CopilotAuditReason = 'coverage not confirmed'; CopilotAuditWindow = 'in the last 90 days' } }
+    ) {
+        $default = New-CpaOutput -Rows $script:cpaRows -Stamp 'CPAUNR0'
+        $variant = New-CpaOutput -Rows $script:cpaRows -AuditArgs $AuditArgs -Stamp 'CPAUNR1'
+        (Get-CpRowText $variant.Summary) | Should -BeExactly (Get-CpRowText $default.Summary)
+        ($variant.Block -join "`n") | Should -BeExactly ($default.Block -join "`n")
+        $variant.Lines.Count | Should -Be $default.Lines.Count -Because 'not one line of the .txt more or less'
+        @($variant.Lines | Where-Object { $_ -match 'Audit log\s*:|Holders, ' }).Count | Should -Be 0
+    }
+
+    It 'the state names are compared exactly: <State> is not a name the function knows, so it reads as Unread (rows and .txt)' -ForEach @(
+        @{ State = 'measured'; Exact = 'Measured' }
+        @{ State = ' Measured'; Exact = 'Measured' }
+        @{ State = 'Measured '; Exact = 'Measured' }
+        @{ State = 'MEASURED'; Exact = 'Measured' }
+        @{ State = 'observed'; Exact = 'Observed' }
+        @{ State = ' Observed'; Exact = 'Observed' }
+        @{ State = 'Observed '; Exact = 'Observed' }
+        @{ State = 'OBSERVED'; Exact = 'Observed' }
+    ) {
+        $default = New-CpaOutput -Rows $script:cpaRows -Stamp 'CPAEXACT'
+        $variant = New-CpaOutput -Rows $script:cpaRows -AuditArgs @{ CopilotAuditState = $State; CopilotAuditReason = 'period incomplete'; CopilotAuditWindow = 'in the last 90 days' } -Stamp 'CPAEXACT'
+        (Get-CpRowText $variant.Summary) | Should -BeExactly (Get-CpRowText $default.Summary) -Because "'$State' is not 'Measured' or 'Observed' spelled exactly"
+        @($variant.Summary | Where-Object { $_.Category -match '^Copilot audit log|^Copilot holders with' }).Count | Should -Be 0
+        ($variant.Block -join "`n") | Should -BeExactly ($default.Block -join "`n")
+        # Non-vacuity: the exact spelling of the same state does write its rows through the same call.
+        $exact = New-CpaOutput -Rows $script:cpaRows -AuditArgs @{ CopilotAuditState = $Exact; CopilotAuditReason = 'period incomplete'; CopilotAuditWindow = 'in the last 90 days' } -Stamp 'CPAEXACT'
+        @($exact.Summary | Where-Object { $_.Category -match '^Copilot audit log' }).Count | Should -Be 1 -Because "'$Exact' is read as the state"
+    }
+
+    It 'the audit rows and lines are ADDITIONS: in the state <Name> every other exec row and every other .txt line is the Unread one' -ForEach @(
+        @{ Name = 'Measured'; AuditArgs = @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' } }
+        @{ Name = 'Observed'; AuditArgs = @{ CopilotAuditState = 'Observed'; CopilotAuditReason = 'coverage not confirmed'; CopilotAuditWindow = 'in the last 90 days' } }
+    ) {
+        # The same timestamp for both runs: the .txt lists its own file names (a FILES section), and each call reads its file back before the next overwrites it.
+        $unread = New-CpaOutput -Rows $script:cpaRows -Stamp "CPAADD$Name"
+        $audited = New-CpaOutput -Rows $script:cpaRows -AuditArgs $AuditArgs -Stamp "CPAADD$Name"
+        $unreadRows = @($unread.Summary | Where-Object { $_.Category -notmatch '^Copilot audit log|^Copilot holders with' })
+        $auditedRows = @($audited.Summary | Where-Object { $_.Category -notmatch '^Copilot audit log|^Copilot holders with' })
+        $unreadRows.Count | Should -BeGreaterThan 50 -Because 'non-vacuity: the whole executive summary was compared, not the Copilot tier alone'
+        (Get-CpRowText $auditedRows) | Should -BeExactly (Get-CpRowText $unreadRows) -Because 'no subtotal, headline or other row reads the audit rows'
+        $auditedRows.Count | Should -BeLessThan @($audited.Summary).Count -Because 'non-vacuity: the audited run did write audit rows'
+        # The .txt without its audit lines and without its date line (the second line) is the Unread .txt.
+        $unreadLines = @($unread.Lines | Select-Object -Skip 2 | Where-Object { $_ -notmatch '^  \+-- (Audit log|Holders, )' })
+        $auditedLines = @($audited.Lines | Select-Object -Skip 2 | Where-Object { $_ -notmatch '^  \+-- (Audit log|Holders, )' })
+        $unreadLines.Count | Should -BeGreaterThan 100
+        ($auditedLines -join "`n") | Should -BeExactly ($unreadLines -join "`n")
+        $audited.Lines.Count | Should -BeGreaterThan $unread.Lines.Count
+    }
+
+    It 'Unread: the .txt block equals master''s lines amended by exactly the two named Watchlist wording changes (N4, N8)' {
+        # The two permitted differences, each named; everything else in the block is master's line for line.
+        $permitted = @(
+            @{ Difference = 'R3, Q1 (N8): the tree WATCHLIST line reads "Copilot adoption to review" in place of "zero Copilot activity ... (enablement candidate)"'
+                Master = '  +-- WATCHLIST (at risk)         : 1 <- zero Copilot activity but active in M365 workloads (enablement candidate)'
+                Now = '  +-- WATCHLIST (at risk)         : 1 <- Copilot adoption to review, active in M365 workloads' }
+            @{ Difference = 'R3, Q1 (N8): the trailing Watchlist line reads "(Copilot adoption to review, ...)" in place of "(zero Copilot usage ... -- enablement candidates)"'
+                Master = '  Watchlist (at risk)             : 1 users  (zero Copilot usage but active in M365 workloads -- enablement candidates)'
+                Now = '  Watchlist (at risk)             : 1 users  (Copilot adoption to review, active in M365 workloads)' }
+        )
+        $expected = [System.Collections.Generic.List[string]]::new([string[]]$script:cpaMasterBlock)
+        foreach ($difference in $permitted) {
+            $at = $expected.IndexOf($difference.Master)
+            $at | Should -BeGreaterOrEqual 0 -Because "master's literal holds the line for: $($difference.Difference)"
+            $expected[$at] = $difference.Now
+        }
+        $output = New-CpaOutput -Rows $script:cpaThree -Stamp 'CPAUNR2'
+        $output.Block.Count | Should -Be 10 -Because 'non-vacuity: the header and nine lines were found'
+        ($output.Block -join "`n") | Should -BeExactly ($expected -join "`n")
+    }
+
+    # ---- the .txt twins ----
+    It '.txt Measured: the audit lines follow the Copilot Studio line and precede the Reclaim line, each with its count and one clause' {
+        $output = New-CpaOutput -Rows $script:cpaRows -AuditArgs @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' } -Stamp 'CPAMEAS'
+        $studio = @($output.Block | Where-Object { $_ -like '*Copilot Studio*' })
+        $studio.Count | Should -Be 1
+        $at = [array]::IndexOf($output.Block, $studio[0])
+        (@($output.Block[($at + 1)..($at + 5)]) -join "`n") | Should -BeExactly ((@(
+                    '  +-- Audit log                   : measured in the last 90 days'
+                    '  +-- Holders, no active day      : 1 <- a measured zero: no Copilot interaction in the window'
+                    '  +-- Holders, 1-2 active days    : 2 <- Copilot interactions dated on 1-2 days'
+                    '  +-- Holders, 3 or more active days : 2 <- Copilot interactions dated on 3 or more days'
+                    "  +-- Holders, usage unread       : 2 <- the log could not date every interaction, or the holder's count could not be read"
+                ) -join "`n"))
+        $output.Block[$at + 6] | Should -BeLike '  Reclaim savings*' -Because 'the audit lines are tree lines: they sit with the tree, above the two summary lines'
+        $output.Block.Count | Should -Be 15
+    }
+
+    It '.txt Observed (<Reason>): the state line and the two audit lines follow the Copilot Studio line' -ForEach @(
+        @{ Reason = 'period incomplete'
+            Lines = @(
+                '  +-- Audit log                   : observed (period incomplete)'
+                '  +-- Holders, activity observed  : 5 <- Copilot interactions in the collected portions of the window, no day range asserted'
+                '  +-- Holders, usage unread       : 2 <- no Copilot interaction recorded in the collected portions of the window (not a measured zero), or an unread count') }
+        @{ Reason = 'coverage not confirmed'
+            Lines = @(
+                '  +-- Audit log                   : observed (coverage not confirmed)'
+                '  +-- Holders, activity observed  : 5 <- Copilot interactions in the window, coverage not confirmed, no day range asserted'
+                '  +-- Holders, usage unread       : 2 <- no Copilot interaction recorded in the window, coverage not confirmed (not a measured zero), or an unread count') }
+    ) {
+        $output = New-CpaOutput -Rows $script:cpaRows -AuditArgs @{ CopilotAuditState = 'Observed'; CopilotAuditReason = $Reason; CopilotAuditWindow = 'in the last 90 days' } -Stamp "CPAOBS$($Reason.Length)"
+        $studio = @($output.Block | Where-Object { $_ -like '*Copilot Studio*' })
+        $at = [array]::IndexOf($output.Block, $studio[0])
+        (@($output.Block[($at + 1)..($at + 3)]) -join "`n") | Should -BeExactly ($Lines -join "`n")
+        $output.Block[$at + 4] | Should -BeLike '  Reclaim savings*'
+        @($output.Block | Where-Object { $_ -match 'active day' }).Count | Should -Be 0 -Because 'no Measured bucket in the Observed state'
+    }
+
+    It '.txt notes -- <Name>: only the Measured "no active day" note claims a measured zero; the Observed usage-unread note is a log reading ("not a measured zero") and no other bucket note asserts an absence' -ForEach @(
+        @{ Name = 'Measured'; AuditArgs = @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' } }
+        @{ Name = 'Observed (period incomplete)'; AuditArgs = @{ CopilotAuditState = 'Observed'; CopilotAuditReason = 'period incomplete' } }
+        @{ Name = 'Observed (coverage not confirmed)'; AuditArgs = @{ CopilotAuditState = 'Observed'; CopilotAuditReason = 'coverage not confirmed' } }
+    ) {
+        $output = New-CpaOutput -Rows $script:cpaRows -AuditArgs $AuditArgs -Stamp "CPANOTE$($Name.Length)"
+        $notes = [ordered]@{}
+        foreach ($line in @($output.Block | Where-Object { $_ -match '^  \+-- Holders, ' })) {
+            $parts = $line -split ' <- ', 2
+            $parts.Count | Should -Be 2 -Because "'$line' has a note"
+            $labelText = ($parts[0] -replace '^  \+-- ', '') -replace '\s*:\s*\d+\s*$', ''
+            $notes[$labelText] = $parts[1]
+        }
+        $notes.Count | Should -BeGreaterThan 1 -Because 'non-vacuity: the bucket notes were found'
+        foreach ($label in $notes.Keys) {
+            $note = $notes[$label]
+            if ($label -ceq 'Holders, no active day') {
+                $note | Should -BeLike 'a measured zero:*' -Because 'a stamped 0 exists only when the absence predicate holds (complete read, coverage confirmed), so this bucket may say so'
+            }
+            else {
+                $note | Should -Not -Match '(?<!not a )measured zero' -Because "'$label' does not rest on a measured zero"
+                $note | Should -Not -Match '^no Copilot interaction in ' -Because "'$label' must not assert an absence the state cannot establish"
+                $note | Should -Not -Match '(?i)\bnone\b|\bnever\b' -Because "'$label' names no absence"
+            }
+        }
+        if ($Name -like 'Observed*') {
+            $notes['Holders, usage unread'] | Should -BeLike 'no Copilot interaction recorded in *(not a measured zero), or an unread count' -Because 'the Observed usage-unread note says what the log held and that it is not a measured zero'
+        }
+    }
+
+    It '.txt twin, same gate as the CSV rows -- <Name>: the lines exist exactly when the rows do, and each line''s count is its row''s count' -ForEach @(
+        @{ Name = 'Unread'; AuditArgs = @{}; Rows = 0; Lines = 0 }
+        @{ Name = 'Measured'; AuditArgs = @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' }; Rows = 5; Lines = 5 }
+        @{ Name = 'Observed'; AuditArgs = @{ CopilotAuditState = 'Observed'; CopilotAuditReason = 'period incomplete' }; Rows = 3; Lines = 3 }
+    ) {
+        $output = New-CpaOutput -Rows $script:cpaRows -AuditArgs $AuditArgs -Stamp "CPAGATE$Name"
+        $auditRows = @(Get-CpTier $output.Summary | Where-Object { $_.Category -match '^Copilot audit log|^Copilot holders with' })
+        $auditRows.Count | Should -Be $Rows
+        $auditLines = @($output.Block | Where-Object { $_ -match '^  \+-- (Audit log|Holders, )' })
+        $auditLines.Count | Should -Be $Lines
+        # The bucket rows (every audit row but the state row) and the bucket lines (every audit line but the state line) pair up in order, count for count.
+        $bucketRows = @($auditRows | Where-Object { $_.Category -notmatch '^Copilot audit log' })
+        $bucketLines = @($auditLines | Where-Object { $_ -notmatch '^  \+-- Audit log' })
+        $bucketLines.Count | Should -Be $bucketRows.Count
+        for ($i = 0; $i -lt $bucketRows.Count; $i++) {
+            $bucketLines[$i] | Should -Match ":\s*$($bucketRows[$i].Users) <- " -Because "line $($i + 1) is the count of '$($bucketRows[$i].Category)'"
+        }
+    }
+
+    It '.txt twin: the audit lines use the block''s label column (the colon at the same place), a longer label keeps one space before it' {
+        $output = New-CpaOutput -Rows $script:cpaRows -AuditArgs @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' } -Stamp 'CPAALIGN'
+        $studio = @($output.Block | Where-Object { $_ -like '*Copilot Studio*' })[0]
+        $column = $studio.IndexOf(':')
+        $column | Should -Be 34 -Because 'non-vacuity: the block''s own column'
+        $auditLines = @($output.Block | Where-Object { $_ -match '^  \+-- (Audit log|Holders, )' })
+        $auditLines.Count | Should -Be 5
+        foreach ($line in $auditLines) {
+            $label = ($line -replace '^  \+-- ', '') -replace '\s*:.*$', ''
+            if ($label.Length -lt 28) { $line.IndexOf(':') | Should -Be $column -Because "'$label' is padded to the block's column" }
+            else { $line | Should -Match ([regex]::Escape($label) + ' : ') -Because "'$label' is longer than the column and keeps one space before the colon" }
+        }
+    }
+
+    # ---- the signature and the column names ----
+    It 'both generators declare -CopilotAuditState, -CopilotAuditReason and -CopilotAuditWindow as strings defaulting to Unread, blank and blank' {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot\..\modules\SummaryEngine.psm1").Path, [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        $expected = [ordered]@{ CopilotAuditState = 'Unread'; CopilotAuditReason = ''; CopilotAuditWindow = '' }
+        foreach ($functionName in 'Build-ExecutiveSummary', 'Export-OptimizationSummaryText') {
+            $definition = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName }, $true))
+            $definition.Count | Should -Be 1 -Because $functionName
+            foreach ($parameterName in $expected.Keys) {
+                $parameterAst = @($definition[0].Body.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $parameterName })
+                $parameterAst.Count | Should -Be 1 -Because "$functionName declares -$parameterName"
+                $parameterAst[0].StaticType | Should -Be ([string]) -Because "$functionName -$parameterName is a string, never a bool"
+                $parameterAst[0].DefaultValue | Should -BeOfType ([System.Management.Automation.Language.StringConstantExpressionAst])
+                $parameterAst[0].DefaultValue.Value | Should -BeExactly $expected[$parameterName] -Because "$functionName -$parameterName defaults to '$($expected[$parameterName])'"
+            }
+        }
+    }
+
+    It 'reads the columns Build-UserRow writes: a real Copilot holder row lands in the 1-2 day bucket (Measured) and the activity-observed bucket (Observed)' {
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'real@contoso.com'
+        $ctx.DisplayName = 'Real'
+        $ctx.CaPolicies = ''
+        $ctx.RiskPolicies = ''
+        $ctx.MdoPolicyCoverage = ''
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.AnnualCost = 717.00
+        $ctx.CopilotInteractions = 12
+        $ctx.CopilotDaysActive = 2
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'COPILOT_ACTIVE'
+        $rec.Category = 'Copilot Active'
+        $rec.Text = 'Microsoft 365 Copilot license assigned, active in: Teams.'
+        $rec.Savings = 0
+        $rec.Confidence = 'High'
+        $rec.Tier = 2
+        $rec.Priority = 100
+        $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory $rec.Category -SkuInventoryData @{}
+        $row.PSObject.Properties['Copilot Days Active'] | Should -Not -BeNullOrEmpty -Because 'the writer''s column name is the reader''s'
+        $row.'Copilot Days Active' | Should -Be 2
+        $row.'Copilot Interactions' | Should -Be 12
+        $measured = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{} -CopilotAuditState 'Measured' -CopilotAuditWindow 'in the last 90 days'
+        @(Get-CpRow $measured 'Copilot holders with 1-2 active days')[0].Users | Should -Be 1
+        @(Get-CpRow $measured 'Copilot holders with usage unread')[0].Users | Should -Be 0 -Because 'a column the reader could not find would leave every holder here'
+        $observed = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{} -CopilotAuditState 'Observed' -CopilotAuditReason 'period incomplete'
+        @(Get-CpRow $observed 'Copilot holders with activity observed (period incomplete)')[0].Users | Should -Be 1
+        @(Get-CpRow $observed 'Copilot holders with usage unread')[0].Users | Should -Be 0
     }
 }
 
@@ -1609,7 +2102,7 @@ Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, nar
             (New-MockUserRow -UPN 'wl@c.com' -AnnualCost 400 -Category 'Automation Account' -Savings 400 -Tags 'AUTOMATION_ACCOUNT;COPILOT_WATCHLIST')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
-        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (zero Copilot, active M365)' }
+        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (Copilot adoption to review, active M365)' }
         $watchRow.Users | Should -Be 1
         $watchRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the 400 belongs to Automation Account, not to the always-Savings-0 Watchlist tag'
     }

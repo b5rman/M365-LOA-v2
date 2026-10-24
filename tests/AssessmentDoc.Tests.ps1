@@ -1044,3 +1044,228 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         $script:docSrc.Contains('spendNotAssessed     = $null') | Should -BeTrue
     }
 }
+
+# ================================================================
+# The Copilot pipeline block reaches the Word report (PR 3, Task 5; plan evidence E1 and E1b)
+# ================================================================
+# SummaryEngine writes the COPILOT RECLAIM PIPELINE tree with ASCII "+--" lines and a "<-" note, but this parser's COPILOT case read only the box-drawing tree and the
+# left arrow. Until PR 3 every tree line was therefore dropped from the Word items table (the three counts read 0 from the .txt; the heatmap's COPILOT_ROI override hid
+# it) and one tree line was read a second time by the unanchored second pattern. The audit-log twin adds a STATE line whose value is words ("measured in the last 90
+# days"), which the numeric tree pattern can never match, so an explicit branch reads it first. The real parse loop is lifted out of M365-AssessmentDoc.ps1 (anchor to
+# anchor, never a copy kept here) and run over blocks written by the REAL Export-OptimizationSummaryText. No HTML is present, so the COPILOT_ROI override never runs and
+# the counts come from the .txt alone -- which is what makes the parser's own reading visible.
+Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tree, the <- note, the audit-log lines; PR 3, Task 5)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6> $null
+
+        # The shipped parse loop, from its first helper function to the heatmap-override comment, run under StrictMode exactly as the script runs it.
+        function script:Invoke-CopilotParseFixture {
+            param([string[]]$TxtLines)
+            $startIdx = $script:docSrc.IndexOf('function Get-LineValue([string]$line) {')
+            $endIdx   = $script:docSrc.IndexOf('Override financial data from HTML heatmap')
+            if ($startIdx -lt 0 -or $endIdx -lt 0 -or $endIdx -le $startIdx) {
+                throw 'Could not locate the .txt parse loop anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness'
+            }
+            $blockText = $script:docSrc.Substring($startIdx, $endIdx - $startIdx)
+            $lines = @($TxtLines)
+            $CustomerName = 'Contoso'
+            $sb = [scriptblock]::Create("Set-StrictMode -Version Latest`n" + $blockText + "`n`$result")
+            & $sb
+        }
+
+        # Three real holders -- one Active, one Watchlist, one Reclaim with 312.00 -- written through the REAL summary generators. Their audit columns give the
+        # plan's E1b counts: Measured 1 / 1 / 1 / 0 (no active day / 1-2 / 3 or more / unread), Observed 2 observed and 1 unread.
+        function script:New-CopilotTxtLines {
+            param([hashtable]$AuditArgs = @{}, [string]$Stamp)
+            $row = {
+                param($Upn, $Category, $Savings, $Tags, $Days, $Interactions)
+                [PSCustomObject]@{
+                    'User Principal Name' = $Upn; 'Assessment Category' = $Category; 'Annual License Cost (EUR)' = [decimal]717
+                    'Estimated Annual Savings (EUR)' = [decimal]$Savings; 'Assigned Licenses' = 'Microsoft 365 E3'; 'Assessment' = ''
+                    'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
+                    'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = $Tags
+                    'Copilot Interactions' = $Interactions; 'Copilot Days Active' = $Days
+                }
+            }
+            $rows = @(
+                (& $row 'active@contoso.com' 'Copilot Active' 0 'COPILOT_ACTIVE' 1 4)
+                (& $row 'watch@contoso.com' 'Copilot At Risk' 0 'COPILOT_WATCHLIST' 3 12)
+                (& $row 'reclaim@contoso.com' 'Copilot Reclaim' 312 'COPILOT_RECLAIM' 0 0)
+            )
+            $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+                $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} @AuditArgs
+                $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp @AuditArgs
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture }
+            , @(Get-Content -LiteralPath $path -Encoding UTF8)
+        }
+
+        $script:dash = [string][char]0x2014   # the " -- " the parser puts between a count and its note ("$count -- $note")
+        # What the parser must read from each block: label -> value, in order. Written once here so every It reads the same table.
+        $script:cpTreeLabels = @('Properly licensed', 'KEEP (active usage)', 'WATCHLIST (at risk)', 'RECLAIM (no readiness)', 'Prerequisite missing', 'Copilot Studio', 'Reclaim savings', 'Watchlist (at risk)')
+    }
+
+    It 'E1: the real block (Unread) parses every tree line once -- 3 holders, active 1 / watchlist 1 / reclaim 1, eight items, none starting with "+--", no audit-log item' {
+        $lines = New-CopilotTxtLines -Stamp 'ADCP01'
+        @($lines | Where-Object { $_ -match '^  \+-- ' }).Count | Should -BeGreaterThan 5 -Because 'non-vacuity: the emitter wrote the ASCII tree this parser could not read'
+        $r = Invoke-CopilotParseFixture $lines
+        $r.copilot.totalHolders | Should -Be 3
+        $r.copilot.activeCount | Should -Be 1
+        $r.copilot.watchlistCount | Should -Be 1
+        $r.copilot.reclaimCount | Should -Be 1
+        $labels = @($r.copilot.items | ForEach-Object { $_[0] })
+        $labels.Count | Should -Be 8
+        ($labels -join '|') | Should -BeExactly ($script:cpTreeLabels -join '|') -Because 'each label once, in the block''s order (the tree line WATCHLIST (at risk) and the trailing Watchlist (at risk) differ in case only)'
+        @($labels | Where-Object { $_ -like '+--*' }).Count | Should -Be 0 -Because 'the unanchored second pattern read the WATCHLIST tree line a second time with its "+--" prefix in the label'
+        @($labels | Where-Object { $_ -match 'Audit' }).Count | Should -Be 0 -Because 'the Unread state writes no audit-log line'
+        # The <- note reaches the value (the shipped parser expected the left arrow and dropped it).
+        $keep = @($r.copilot.items | Where-Object { $_[0] -ceq 'KEEP (active usage)' })
+        $keep.Count | Should -Be 1
+        $keep[0][1] | Should -BeExactly ("1 $($script:dash) Copilot activity detected across M365 apps")
+        @($r.copilot.items | Where-Object { $_[1] -match '<-' }).Count | Should -Be 0 -Because 'no ASCII arrow is left in a value'
+    }
+
+    It 'Measured: the state row once with its value verbatim, every bucket row once with its count and note, thirteen items, the counts unchanged' {
+        $lines = New-CopilotTxtLines -AuditArgs @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' } -Stamp 'ADCP02'
+        $r = Invoke-CopilotParseFixture $lines
+        $r.copilot.totalHolders | Should -Be 3
+        $r.copilot.activeCount | Should -Be 1
+        $r.copilot.watchlistCount | Should -Be 1
+        $r.copilot.reclaimCount | Should -Be 1
+        $labels = @($r.copilot.items | ForEach-Object { $_[0] })
+        $labels.Count | Should -Be 13
+        # The emitter writes the audit lines straight after the last tree line (Copilot Studio), above the two summary lines: that is the order the table keeps.
+        ($labels -join '|') | Should -BeExactly ((@($script:cpTreeLabels[0..5]) + @('Audit log', 'Holders, no active day', 'Holders, 1-2 active days', 'Holders, 3 or more active days', 'Holders, usage unread') + @($script:cpTreeLabels[6..7])) -join '|')
+        @($labels | Where-Object { $_ -like '+--*' }).Count | Should -Be 0
+        $expected = [ordered]@{
+            'Audit log'                      = 'measured in the last 90 days'
+            'Holders, no active day'         = "1 $($script:dash) a measured zero: no Copilot interaction in the window"
+            'Holders, 1-2 active days'       = "1 $($script:dash) Copilot interactions dated on 1-2 days"
+            'Holders, 3 or more active days' = "1 $($script:dash) Copilot interactions dated on 3 or more days"
+            'Holders, usage unread'          = "0 $($script:dash) the log could not date every interaction, or the holder's count could not be read"
+        }
+        foreach ($label in $expected.Keys) {
+            $item = @($r.copilot.items | Where-Object { $_[0] -ceq $label })
+            $item.Count | Should -Be 1 -Because "'$label' is one row of the Word table"
+            $item[0][1] | Should -BeExactly $expected[$label] -Because "the value of '$label' reaches the table verbatim"
+        }
+    }
+
+    It 'Observed (<Reason>): the state row once with its reason verbatim, the two bucket rows once each, eleven items, the counts unchanged' -ForEach @(
+        @{ Reason = 'period incomplete'; Activity = 'Copilot interactions in the collected portions of the window, no day range asserted'; Unread = 'no Copilot interaction recorded in the collected portions of the window (not a measured zero), or an unread count' }
+        @{ Reason = 'coverage not confirmed'; Activity = 'Copilot interactions in the window, coverage not confirmed, no day range asserted'; Unread = 'no Copilot interaction recorded in the window, coverage not confirmed (not a measured zero), or an unread count' }
+    ) {
+        $lines = New-CopilotTxtLines -AuditArgs @{ CopilotAuditState = 'Observed'; CopilotAuditReason = $Reason; CopilotAuditWindow = 'in the last 90 days' } -Stamp "ADCP03$($Reason.Length)"
+        $r = Invoke-CopilotParseFixture $lines
+        $r.copilot.totalHolders | Should -Be 3
+        $r.copilot.activeCount | Should -Be 1
+        $r.copilot.watchlistCount | Should -Be 1
+        $r.copilot.reclaimCount | Should -Be 1
+        $labels = @($r.copilot.items | ForEach-Object { $_[0] })
+        $labels.Count | Should -Be 11
+        ($labels -join '|') | Should -BeExactly ((@($script:cpTreeLabels[0..5]) + @('Audit log', 'Holders, activity observed', 'Holders, usage unread') + @($script:cpTreeLabels[6..7])) -join '|')
+        @($labels | Where-Object { $_ -match 'active day' }).Count | Should -Be 0 -Because 'no Measured bucket in the Observed state'
+        $expected = [ordered]@{
+            'Audit log'                  = "observed ($Reason)"
+            'Holders, activity observed' = "2 $($script:dash) $Activity"
+            'Holders, usage unread'      = "1 $($script:dash) $Unread"
+        }
+        foreach ($label in $expected.Keys) {
+            $item = @($r.copilot.items | Where-Object { $_[0] -ceq $label })
+            $item.Count | Should -Be 1 -Because "'$label' is one row of the Word table"
+            $item[0][1] | Should -BeExactly $expected[$label]
+        }
+    }
+
+    It 'the state line is read by its own branch BEFORE the numeric tree pattern: words after the colon stay whole, even when they hold a digit' {
+        $block = @(
+            'COPILOT RECLAIM PIPELINE:'
+            '  Total Copilot license holders  : 3'
+            '  +-- Audit log                   : 7 days read'
+            '  +-- Holders, usage unread       : 1 <- an unread count'
+        )
+        $r = Invoke-CopilotParseFixture $block
+        $state = @($r.copilot.items | Where-Object { $_[0] -ceq 'Audit log' })
+        $state.Count | Should -Be 1
+        $state[0][1] | Should -BeExactly '7 days read' -Because 'the numeric tree pattern would have read label "Audit log" and count 7, losing "days read"'
+        @($r.copilot.items).Count | Should -Be 2
+    }
+
+    It 'the state branch accepts the box-drawing tree of an older run beside the ASCII tree' {
+        $tee = [string][char]0x251C
+        $bar = [string][char]0x2500
+        $block = @('COPILOT RECLAIM PIPELINE:', "  $tee$bar Audit log : measured in the last 90 days")
+        $r = Invoke-CopilotParseFixture $block
+        @($r.copilot.items).Count | Should -Be 1
+        $r.copilot.items[0][0] | Should -BeExactly 'Audit log'
+        $r.copilot.items[0][1] | Should -BeExactly 'measured in the last 90 days'
+    }
+
+    It 'back-compat: an older run''s box-drawing block with the left arrow still parses -- 3 holders, 1 / 1 / 1, eight items, each once, the note in the value' {
+        $tee = [string][char]0x251C
+        $corner = [string][char]0x2514
+        $bar = [string][char]0x2500
+        $arrow = [string][char]0x2190
+        $euro = [string][char]0x20AC
+        $block = @(
+            'COPILOT RECLAIM PIPELINE:'
+            '  Total Copilot license holders  : 3'
+            "  $tee$bar Properly licensed           : 3"
+            "  $tee$bar KEEP (active usage)         : 1 $arrow Copilot activity detected across M365 apps"
+            "  $tee$bar WATCHLIST (at risk)         : 1 $arrow zero Copilot activity but active in M365 workloads (enablement candidate)"
+            "  $tee$bar RECLAIM (no readiness)      : 1 $arrow zero Copilot AND zero workload activity; candidate for reassignment"
+            "  $tee$bar Prerequisite missing        : 0 $arrow Copilot assigned without qualifying base license"
+            "  $corner$bar Copilot Studio              : 0 $arrow admin/developer tool, separate from productivity Copilot"
+            "  Reclaim savings                : ${euro}312.00/yr  (immediate -- no usage, no readiness)"
+            '  Watchlist (at risk)             : 1 users  (zero Copilot usage but active in M365 workloads -- enablement candidates)'
+        )
+        $r = Invoke-CopilotParseFixture $block
+        $r.copilot.totalHolders | Should -Be 3
+        $r.copilot.activeCount | Should -Be 1
+        $r.copilot.watchlistCount | Should -Be 1
+        $r.copilot.reclaimCount | Should -Be 1
+        $labels = @($r.copilot.items | ForEach-Object { $_[0] })
+        $labels.Count | Should -Be 8 -Because 'the tree line WATCHLIST (at risk) was read twice by the unanchored second pattern, which also kept its glyph prefix in the label'
+        ($labels -join '|') | Should -BeExactly ($script:cpTreeLabels -join '|')
+        $keep = @($r.copilot.items | Where-Object { $_[0] -ceq 'KEEP (active usage)' })
+        $keep[0][1] | Should -BeExactly ("1 $($script:dash) Copilot activity detected across M365 apps")
+    }
+
+    It 'the second pattern''s value split accepts the ASCII arrow beside the left arrow: a note after either arrow is cut off the value' {
+        $arrow = [string][char]0x2190
+        $block = @(
+            'COPILOT RECLAIM PIPELINE:'
+            '  Reclaim savings                : 312.00/yr <- a note after the ASCII arrow'
+            "  Watchlist (at risk)             : 2 users $arrow a note after the left arrow"
+        )
+        $r = Invoke-CopilotParseFixture $block
+        $r.copilot.items.Count | Should -Be 2
+        $r.copilot.items[0][1] | Should -BeExactly '312.00/yr'
+        $r.copilot.items[1][1] | Should -BeExactly '2 users'
+    }
+
+    It 'the Word page shows the audit-log rows the parser now keeps: the parser result, as JSON, gives the Copilot pipeline table with the state and bucket rows (node)' -Skip:(-not $script:rmCanRender) {
+        $lines = New-CopilotTxtLines -AuditArgs @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' } -Stamp 'ADCP04'
+        $r = Invoke-CopilotParseFixture $lines
+        $root = (Resolve-Path "$PSScriptRoot\..").Path
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-adcp-$([guid]::NewGuid().ToString('N'))")
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $jsonPath = Join-Path $dir 'in.json'; $docxPath = Join-Path $dir 'out.docx'; $textPath = Join-Path $dir 'text.txt'
+            [System.IO.File]::WriteAllText($jsonPath, ($r | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& node (Join-Path $root 'generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
+            $LASTEXITCODE | Should -Be 0 -Because "generate-report.js must accept the parser's JSON. Output:`n$raw"
+            $probe = 'const { docxText } = require(process.argv[1]); require("fs").writeFileSync(process.argv[3], docxText(process.argv[2]), "utf8");'
+            $null = & node -e $probe (Join-Path $root 'tests/js/helpers/docx.js') $docxPath $textPath 2>&1
+            $text = [System.IO.File]::ReadAllText($textPath, [System.Text.Encoding]::UTF8)
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        $text | Should -BeLike '*Copilot Adoption*'
+        $text | Should -BeLike '*KEEP (active usage)*Copilot activity detected across M365 apps*' -Because 'the five pipeline lines the parser used to drop are in the table'
+        $text | Should -BeLike '*Audit log measured in the last 90 days*'
+        $text | Should -BeLike '*Holders, 1-2 active days*Copilot interactions dated on 1-2 days*'
+    }
+}

@@ -2356,3 +2356,139 @@ Describe 'PR C (C3) -- the Power BI capacity-trade count and state are wired int
         $countIdx | Should -BeLessThan $rowIdx -Because 'the count runs inside the same per-user try block'
     }
 }
+
+Describe 'PR 3 (audit-log Copilot intensity) -- the Copilot audit state is read ONCE and wired into BOTH summary surfaces' {
+    # The Purview and capacity-trade Describes above pin the wiring with a regex over the source (two occurrences of each parameter, one per generator). This one
+    # keeps that form and sharpens it with the orchestrator's AST, because the state has THREE parts and a call that fed a generator two of them would pass a count:
+    # the reader (Helpers' Get-AuditLogCopilotSummaryState) is called ONCE, with the TenantContext, into $_cpAudit, as a statement of the SAME block as the two generator
+    # calls (the orchestrator's stages 3-6 sit inside its crash-safe try, so "the same block" is what makes the read run whenever the generators do) and ABOVE both, and
+    # each generator is called once with -CopilotAuditState / -CopilotAuditReason / -CopilotAuditWindow, each carrying the matching member ($_cpAudit.State / .Reason /
+    # .Window). Without the wiring the rows are dead code on every live run: both generators keep their Unread default and write nothing. The judge runs over the real
+    # orchestrator AND over planted wrong sources, so the pin is shown to be able to fail.
+    BeforeDiscovery {
+        # Shared by the planted cases below (Discovery variables: the -ForEach data is built before any BeforeAll runs).
+        $discoveryReader = '$_cpAudit = Get-AuditLogCopilotSummaryState -Tenant $TenantContext'
+        $discoveryArgs = '-CopilotAuditState $_cpAudit.State -CopilotAuditReason $_cpAudit.Reason -CopilotAuditWindow $_cpAudit.Window'
+    }
+    BeforeAll {
+        $script:caOrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
+        $script:caParameterNames = @('CopilotAuditState', 'CopilotAuditReason', 'CopilotAuditWindow')
+        $script:caMemberOf = @{ CopilotAuditState = 'State'; CopilotAuditReason = 'Reason'; CopilotAuditWindow = 'Window' }
+        # Returns the problems a source has (an empty array = the wiring is right). The statement of a node is its ancestor whose parent is a block (the script's own
+        # block or a try / if / loop body).
+        # The result is returned with a leading comma, so a caller assigns it and never wraps it in @().
+        $script:caJudge = {
+            param([string]$Source)
+            $problems = [System.Collections.Generic.List[string]]::new()
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$tokens, [ref]$errors)
+            if (@($errors).Count -gt 0) { $problems.Add('the source does not parse'); return , $problems.ToArray() }
+            $statementOf = {
+                param($Node)
+                while ($null -ne $Node.Parent -and $Node.Parent -isnot [System.Management.Automation.Language.NamedBlockAst] -and $Node.Parent -isnot [System.Management.Automation.Language.StatementBlockAst]) { $Node = $Node.Parent }
+                $Node
+            }
+            $readers = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogCopilotSummaryState' }, $true))
+            if ($readers.Count -ne 1) { $problems.Add("the state is read $($readers.Count) times, not once") }
+            $readerStatement = $null
+            if ($readers.Count -eq 1) {
+                $elements = @($readers[0].CommandElements)
+                $isTenantCall = ($elements.Count -eq 3 -and $elements[1] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[1].ParameterName -eq 'Tenant' -and $elements[2].Extent.Text -ceq '$TenantContext')
+                if (-not $isTenantCall) { $problems.Add('the reader is not called as: Get-AuditLogCopilotSummaryState -Tenant $TenantContext') }
+                # The call is the right-hand side of `$_cpAudit = ...`.
+                $pipeline = $readers[0].Parent
+                if ($pipeline -is [System.Management.Automation.Language.PipelineAst] -and $pipeline.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $pipeline.Parent.Left.Extent.Text -ceq '$_cpAudit') {
+                    $readerStatement = $pipeline.Parent
+                }
+                else { $problems.Add('the reader''s result is not assigned to $_cpAudit') }
+            }
+            $assignments = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$_cpAudit' }, $true))
+            if ($assignments.Count -ne 1) { $problems.Add("`$_cpAudit is assigned $($assignments.Count) times, not once") }
+            foreach ($generator in 'Build-ExecutiveSummary', 'Export-OptimizationSummaryText') {
+                $calls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $generator }, $true))
+                if ($calls.Count -ne 1) { $problems.Add("$generator is called $($calls.Count) times, not once"); continue }
+                $elements = @($calls[0].CommandElements)
+                foreach ($parameterName in $script:caParameterNames) {
+                    $positions = @(0..($elements.Count - 1) | Where-Object { $elements[$_] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$_].ParameterName -eq $parameterName })
+                    if ($positions.Count -ne 1) { $problems.Add("$generator is given -$parameterName $($positions.Count) times, not once"); continue }
+                    $argumentText = ''
+                    if ($positions[0] + 1 -lt $elements.Count) { $argumentText = $elements[$positions[0] + 1].Extent.Text }
+                    $wanted = '$_cpAudit.' + $script:caMemberOf[$parameterName]
+                    if ($argumentText -cne $wanted) { $problems.Add("$generator -$parameterName is '$argumentText', not $wanted") }
+                }
+                if ($null -ne $readerStatement) {
+                    $callStatement = & $statementOf $calls[0]
+                    if ($callStatement.Extent.StartOffset -le $readerStatement.Extent.StartOffset) { $problems.Add("the state is read BELOW the $generator call") }
+                    if (-not [object]::ReferenceEquals($callStatement.Parent, $readerStatement.Parent)) { $problems.Add("the reader and the $generator call are not statements of the same block (the read would not run whenever the call does)") }
+                }
+            }
+            return , $problems.ToArray()
+        }
+        # Composes a small script from its three parts, so a planted case changes ONE thing.
+        $script:caCompose = {
+            param([string]$Reader, [string]$BuildArgs, [string]$ExportArgs, [bool]$ReaderFirst = $true)
+            $build = '$summaryRows = Build-ExecutiveSummary -UserRows $u ' + $BuildArgs
+            $export = 'Export-OptimizationSummaryText -UserRows $u -SummaryRows $summaryRows ' + $ExportArgs
+            if ($ReaderFirst) { return (@($Reader, $build, $export) -join "`n") }
+            return (@($build, $export, $Reader) -join "`n")
+        }
+    }
+
+    It 'passes all three -CopilotAudit* parameters into BOTH summary functions: two occurrences of each, the Purview Describe''s form' {
+        foreach ($name in $script:caParameterNames) {
+            ([regex]::Matches($script:caOrchSrc, '-' + $name + '\s')).Count |
+                Should -Be 2 -Because "-$name must feed Build-ExecutiveSummary AND Export-OptimizationSummaryText"
+        }
+        $script:caOrchSrc | Should -Match '-CopilotAuditState \$_cpAudit\.State'
+        $script:caOrchSrc | Should -Match '-CopilotAuditReason \$_cpAudit\.Reason'
+        $script:caOrchSrc | Should -Match '-CopilotAuditWindow \$_cpAudit\.Window'
+    }
+
+    It 'the shipped orchestrator reads the state once, above both generator calls, and feeds each generator all three members (the AST judge finds no problem)' {
+        $reads = @($script:orchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogCopilotSummaryState' }, $true))
+        $reads.Count | Should -Be 1 -Because 'non-vacuity: the orchestrator calls the reader (Helpers'' Get-AuditLogCopilotSummaryState) once'
+        $problems = & $script:caJudge $script:caOrchSrc
+        ($problems -join '; ') | Should -BeExactly '' -Because 'the judge lists every wiring defect it finds'
+    }
+
+    It 'only the three members State, Reason and Window of $_cpAudit are read, each by both generators' {
+        $accesses = @($script:orchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Expression.Extent.Text -ceq '$_cpAudit' }, $true))
+        $accesses.Count | Should -Be 6
+        foreach ($member in 'State', 'Reason', 'Window') {
+            @($accesses | Where-Object { $_.Member.Value -ceq $member }).Count | Should -Be 2 -Because "`$_cpAudit.$member feeds one parameter of each generator"
+        }
+    }
+
+    It 'the judge can fail -- <Name>' -ForEach @(
+        @{ Name = 'the correct shape is accepted (non-vacuity)'; Expect = ''; Reader = $discoveryReader; BuildArgs = $discoveryArgs; ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'Build-ExecutiveSummary is not given the window'; Expect = 'Build-ExecutiveSummary is given -CopilotAuditWindow 0 times'
+            Reader = $discoveryReader; BuildArgs = '-CopilotAuditState $_cpAudit.State -CopilotAuditReason $_cpAudit.Reason'; ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'Build-ExecutiveSummary is not fed at all'; Expect = 'Build-ExecutiveSummary is given -CopilotAuditState 0 times'
+            Reader = $discoveryReader; BuildArgs = ''; ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'Export-OptimizationSummaryText is not fed at all'; Expect = 'Export-OptimizationSummaryText is given -CopilotAuditState 0 times'
+            Reader = $discoveryReader; BuildArgs = $discoveryArgs; ExportArgs = ''; ReaderFirst = $true }
+        @{ Name = 'a parameter carries the wrong member'; Expect = 'Export-OptimizationSummaryText -CopilotAuditReason is ''$_cpAudit.State'', not $_cpAudit.Reason'
+            Reader = $discoveryReader; BuildArgs = $discoveryArgs; ExportArgs = '-CopilotAuditState $_cpAudit.State -CopilotAuditReason $_cpAudit.State -CopilotAuditWindow $_cpAudit.Window'; ReaderFirst = $true }
+        @{ Name = 'a parameter is given twice'; Expect = 'Build-ExecutiveSummary is given -CopilotAuditState 2 times'
+            Reader = $discoveryReader; BuildArgs = ($discoveryArgs + ' -CopilotAuditState $_cpAudit.State'); ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'the reader is not given the tenant'; Expect = 'the reader is not called as'
+            Reader = '$_cpAudit = Get-AuditLogCopilotSummaryState'; BuildArgs = $discoveryArgs; ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'the reader''s result is kept in another variable'; Expect = 'the reader''s result is not assigned to $_cpAudit'
+            Reader = '$_other = Get-AuditLogCopilotSummaryState -Tenant $TenantContext'; BuildArgs = $discoveryArgs; ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'the reader sits inside a condition'; Expect = 'the reader and the Build-ExecutiveSummary call are not statements of the same block'
+            Reader = 'if ($TenantContext) { $_cpAudit = Get-AuditLogCopilotSummaryState -Tenant $TenantContext }'; BuildArgs = $discoveryArgs; ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'the state is read twice'; Expect = 'the state is read 2 times, not once'
+            Reader = ($discoveryReader + "`n" + '$_second = Get-AuditLogCopilotSummaryState -Tenant $TenantContext'); BuildArgs = $discoveryArgs; ExportArgs = $discoveryArgs; ReaderFirst = $true }
+        @{ Name = 'the state is read below the generator calls'; Expect = 'the state is read BELOW the Build-ExecutiveSummary call'
+            Reader = $discoveryReader; BuildArgs = $discoveryArgs; ExportArgs = $discoveryArgs; ReaderFirst = $false }
+    ) {
+        $source = & $script:caCompose $Reader $BuildArgs $ExportArgs $ReaderFirst
+        $problems = & $script:caJudge $source
+        if ($Expect -eq '') { $problems.Count | Should -Be 0 -Because "non-vacuity: the unchanged source has no problem (it said: $($problems -join '; '))" }
+        else {
+            $problems.Count | Should -BeGreaterThan 0 -Because "the judge must reject: $Name"
+            @($problems | Where-Object { $_ -like "*$Expect*" }).Count | Should -BeGreaterThan 0 -Because "the judge names the defect '$Expect' (it said: $($problems -join '; '))"
+        }
+    }
+}

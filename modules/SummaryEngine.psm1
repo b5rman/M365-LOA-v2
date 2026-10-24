@@ -324,6 +324,123 @@ function Get-LoaLegacyMarketingRetiredNote {
     return " (retired $retiredMonth)"
 }
 
+# One CSV cell that should hold a count: a whole number of 0 or more, else $null. A blank cell, a decimal, a negative number and text are all UNREAD, never a
+# zero: PowerShell coerces '' to the other operand's type, so `0 -eq ''` is $true and a comparison on the raw cell would put every blank in the zero bucket
+# (the PR #208 trap). The cell is read as TEXT through an invariant, digits-only TryParse, so an in-memory row (an [int] or '') and a row imported from the
+# CSV (always text) read the same.
+function ConvertTo-LoaAuditCount {
+    param([AllowNull()]$Value)
+    $number = 0
+    if ([int]::TryParse("$Value".Trim(), [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return $number }
+    return $null
+}
+
+# The Copilot audit-log view (PR 3): the state row, the bucket rows and the .txt twin lines under COPILOT RECLAIM PIPELINE. ONE reading shared by
+# Build-ExecutiveSummary and Export-OptimizationSummaryText, so the CSV and the narrative can never count the holders two ways (the pattern of
+# Get-LoaSpendCountedNotAssessed). The tenant-wide state is the orchestrator's (Helpers' Get-AuditLogCopilotSummaryState: Unread, Observed with a reason,
+# Measured with a window); this function only turns it into rows.
+#   Unread, and any value this function does not know: Written = $false and nothing else -- no state row, no bucket row, no .txt line. The state names are
+#     compared EXACTLY (case-sensitive, untrimmed): 'measured', ' Measured' and 'MEASURED' are values this function does not know, so they read as Unread.
+#     Strict D1: nothing audit-driven is written until a family is confirmed, so on a run where no activity type is confirmed yet the audit adds nothing to
+#     either surface.
+#   Measured: the log was read completely, its coverage confirmed and the family confirmed, so a day count is a fact. The holders fall into four buckets by
+#     the 'Copilot Days Active' column: 0 (no active day), 1 or 2, 3 or more, and BLANK = usage unread. A blank day count beside interactions is how the
+#     collector says it could not date every interaction (the day flag of PR 3), so no exact bucket rests on a count the records could not fully date.
+#   Observed: the family is confirmed but the read is not a measurement (the period incomplete, or the coverage statement missing), so a day count is only a
+#     lower bound and no bounded range may be asserted -- one observed day could hide twenty unread ones. Two buckets: the holders with a positive
+#     'Copilot Interactions' (activity observed) and the rest (usage unread). The reason says why the read is not a measurement.
+# A holder is a row carrying COPILOT_ACTIVE, COPILOT_WATCHLIST or COPILOT_RECLAIM: the tag-based union the 'Total Copilot Holders' row counts, taken from the
+# caller's own tag index so the two cannot disagree, and each holder is counted once. A CSV from before the audit columns existed has neither column: every
+# holder reads as unread (a property-guarded read, never an error). Every bucket row of a state is returned whatever its count (the file's idiom) and no bucket
+# of the other state is ever returned: a Measured-only row in the Observed state would assert a bounded range.
+# Returns a [PSCustomObject]: Written; StateWords ('measured in the last 90 days' or 'observed (period incomplete)': the text after "Copilot audit log: " in the
+# CSV and after "Audit log" in the .txt); Buckets, each Category (the CSV label), Users (the count), TxtLabel and TxtNote (the .txt twin's label and one clause).
+function Get-LoaCopilotAuditView {
+    param(
+        [Parameter()][AllowNull()][object[]]$UserRows = @(),
+        [Parameter(Mandatory)][hashtable]$TagUsers,
+        [Parameter()][string]$State = 'Unread',
+        [Parameter()][string]$Reason = '',
+        [Parameter()][string]$Window = ''
+    )
+    # The state names are compared exactly (-ceq, no trim): anything but 'Measured' or 'Observed' -- 'Unread' included -- is Unread, the one answer that adds nothing.
+    $isMeasured = ($State -ceq 'Measured')
+    $isObserved = ($State -ceq 'Observed')
+    $reasonText = "$Reason".Trim()
+    $windowText = "$Window".Trim()
+    if (-not $isMeasured -and -not $isObserved) {
+        return [PSCustomObject]@{ Written = $false; StateWords = ''; Buckets = @() }
+    }
+
+    $holders = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($holderTag in @('COPILOT_ACTIVE', 'COPILOT_WATCHLIST', 'COPILOT_RECLAIM')) {
+        if ($TagUsers.ContainsKey($holderTag)) { foreach ($holderUpn in $TagUsers[$holderTag]) { [void]$holders.Add($holderUpn) } }
+    }
+    $counted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $noActiveDay = 0
+    $oneOrTwoDays = 0
+    $threeOrMoreDays = 0
+    $activityObserved = 0
+    $usageUnread = 0
+    foreach ($row in @($UserRows)) {
+        $upn = "$($row.'User Principal Name')"
+        if (-not $holders.Contains($upn) -or -not $counted.Add($upn)) { continue }
+        if ($isMeasured) {
+            $daysCell = $null
+            $daysProperty = $row.PSObject.Properties['Copilot Days Active']
+            if ($null -ne $daysProperty) { $daysCell = $daysProperty.Value }
+            $days = ConvertTo-LoaAuditCount -Value $daysCell
+            if ($null -eq $days) { $usageUnread++ }
+            elseif ($days -eq 0) { $noActiveDay++ }
+            elseif ($days -le 2) { $oneOrTwoDays++ }
+            else { $threeOrMoreDays++ }
+        }
+        else {
+            $interactionsCell = $null
+            $interactionsProperty = $row.PSObject.Properties['Copilot Interactions']
+            if ($null -ne $interactionsProperty) { $interactionsCell = $interactionsProperty.Value }
+            $interactions = ConvertTo-LoaAuditCount -Value $interactionsCell
+            if ($null -ne $interactions -and $interactions -gt 0) { $activityObserved++ } else { $usageUnread++ }
+        }
+    }
+
+    if ($isMeasured) {
+        $stateWords = 'measured'
+        if ($windowText) { $stateWords = "measured $windowText" }
+        $buckets = @(
+            [PSCustomObject]@{ Category = 'Copilot holders with no active day'; Users = $noActiveDay; TxtLabel = 'Holders, no active day'
+                TxtNote = 'a measured zero: no Copilot interaction in the window' }
+            [PSCustomObject]@{ Category = 'Copilot holders with 1-2 active days'; Users = $oneOrTwoDays; TxtLabel = 'Holders, 1-2 active days'
+                TxtNote = 'Copilot interactions dated on 1-2 days' }
+            [PSCustomObject]@{ Category = 'Copilot holders with 3 or more active days'; Users = $threeOrMoreDays; TxtLabel = 'Holders, 3 or more active days'
+                TxtNote = 'Copilot interactions dated on 3 or more days' }
+            [PSCustomObject]@{ Category = 'Copilot holders with usage unread'; Users = $usageUnread; TxtLabel = 'Holders, usage unread'
+                TxtNote = "the log could not date every interaction, or the holder's count could not be read" }
+        )
+    }
+    else {
+        $stateWords = 'observed'
+        $observedLabel = 'Copilot holders with activity observed'
+        if ($reasonText) { $stateWords = "observed ($reasonText)"; $observedLabel = "$observedLabel ($reasonText)" }
+        # The notes name the part of the window the log was read for; 'period incomplete' is the only reason that narrows it, any other reason (the coverage
+        # statement missing) is named after the window. The usage-unread note states a LOG READING and never a zero: no zero is stamped in this state (the
+        # absence predicate needs a complete read AND the coverage statement, and 'period incomplete' is the reason even when the coverage is also missing), so
+        # what every holder in the bucket has in common is "no positive count": nothing recorded in what was read (not a measured zero), or a count that could
+        # not be read. Only the Measured state's 'no active day' bucket rests on a measured zero, and its note says so.
+        $portion = 'the window'
+        $reasonTail = ''
+        if ($reasonText -eq 'period incomplete') { $portion = 'the collected portions of the window' }
+        elseif ($reasonText) { $reasonTail = ", $reasonText" }
+        $buckets = @(
+            [PSCustomObject]@{ Category = $observedLabel; Users = $activityObserved; TxtLabel = 'Holders, activity observed'
+                TxtNote = "Copilot interactions in $portion$reasonTail, no day range asserted" }
+            [PSCustomObject]@{ Category = 'Copilot holders with usage unread'; Users = $usageUnread; TxtLabel = 'Holders, usage unread'
+                TxtNote = "no Copilot interaction recorded in $portion$reasonTail (not a measured zero), or an unread count" }
+        )
+    }
+    return [PSCustomObject]@{ Written = $true; StateWords = $stateWords; Buckets = $buckets }
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -386,7 +503,16 @@ function Build-ExecutiveSummary {
         # own (Sol verdict 2). Both default to the unmeasured sentinel so every pre-existing
         # caller and fixture renders no row; the .txt twin gates on the same two values.
         [Parameter()][int]$PbiCapacityCandidateCount = -1,
-        [Parameter()][int]$PbiQualifyingCapacityState = -1
+        [Parameter()][int]$PbiQualifyingCapacityState = -1,
+        # PR 3 (audit-log Copilot intensity): the tenant-wide state of the Purview audit log's copilot family, read ONCE by the orchestrator
+        # (Helpers' Get-AuditLogCopilotSummaryState) and handed to BOTH generators the way the Purview and Power BI counts travel. 'Unread'
+        # (the default) writes NOTHING audit-driven: no state row and no bucket row, whatever the other two parameters say. 'Measured' writes the
+        # state row and the four day buckets, 'Observed' the state row (with its reason) and the two observed / unread buckets -- see
+        # Get-LoaCopilotAuditView.
+        # A string, never a bool: the state has three values and an unknown one reads as Unread, the only answer that adds nothing.
+        [Parameter()][string]$CopilotAuditState = 'Unread',
+        [Parameter()][string]$CopilotAuditReason = '',
+        [Parameter()][string]$CopilotAuditWindow = ''
     )
 
     $execRows = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -1260,8 +1386,23 @@ function Build-ExecutiveSummary {
     # so the $tagSavings figure previously shown here was ALWAYS some other finding's
     # euros (e.g. a co-fired Automation Account reclaim), never the Watchlist tag's own
     # money. Count-only now. Reclaim stays untouched -- regression-locked, PR #31.
-    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
+    # The label asserts nothing about the usage report (PR 3, review findings R3 and Q1): the WATCHLIST population also holds the holders the
+    # audit log shows interacting without a verified prompt and the holders whose usage report was never downloaded (100's unmeasured arm,
+    # a Review card that asks for the usage to be verified and asserts no non-use), so no aggregate line may say "zero Copilot" or call them
+    # enablement candidates. The dashboard reads this category and the pre-PR-3 one (an older exec CSV).
+    & $addRow "Copilot" "Watchlist (Copilot adoption to review, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
     & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
+    # The Purview audit log's view of the same holders (PR 3). Count-only, like every row of this tier (no Amount, no subtotal): a state row that says
+    # how much of the log was read, then the buckets of Get-LoaCopilotAuditView over the holders $cpTotal counts. Written ONLY outside the Unread
+    # state, so a run on which no activity type is confirmed yet writes none of it; the .txt twin under COPILOT RECLAIM PIPELINE reads the same
+    # function with the same gate. The dashboard reads the state row by its 'Copilot audit log:' prefix.
+    $cpAuditRows = Get-LoaCopilotAuditView -UserRows $UserRows -TagUsers $tagUsers -State $CopilotAuditState -Reason $CopilotAuditReason -Window $CopilotAuditWindow
+    if ($cpAuditRows.Written) {
+        & $addRow "Copilot" "Copilot audit log: $($cpAuditRows.StateWords)" "" "" ""
+        foreach ($cpAuditBucket in $cpAuditRows.Buckets) {
+            & $addRow "Copilot" $cpAuditBucket.Category $cpAuditBucket.Users "" ""
+        }
+    }
 
     # -- Cloud PC --
     # BF-172 (2026-08-28): these labels used to claim '90 days'. The aggregated Cloud PC
@@ -1422,7 +1563,13 @@ function Export-OptimizationSummaryText {
         # sentence through the one private builder -- the parity and identity pins fail if
         # either side moves alone.
         [Parameter()][int]$PbiCapacityCandidateCount = -1,
-        [Parameter()][int]$PbiQualifyingCapacityState = -1
+        [Parameter()][int]$PbiQualifyingCapacityState = -1,
+        # PR 3 narrative twin of Build-ExecutiveSummary's Copilot audit-log rows. Same names, same types, same defaults, and the SAME rows through the one
+        # private builder (Get-LoaCopilotAuditView) -- the gate is the builder's, so the .txt lines exist exactly when the CSV rows do. 'Unread' (the default)
+        # writes nothing.
+        [Parameter()][string]$CopilotAuditState = 'Unread',
+        [Parameter()][string]$CopilotAuditReason = '',
+        [Parameter()][string]$CopilotAuditWindow = ''
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -2432,12 +2579,27 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Total Copilot license holders  : $copilotTotal")
     [void]$sb.AppendLine("  +-- Properly licensed           : $copilotProperly")
     [void]$sb.AppendLine("  +-- KEEP (active usage)         : $copilotActiveTag <- Copilot activity detected across M365 apps")
-    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRiskTag <- zero Copilot activity but active in M365 workloads (enablement candidate)")
+    # The two WATCHLIST lines are neutral (PR 3, review findings R3 and Q1): the population also holds the holders the audit log shows interacting without a
+    # verified prompt and the holders whose usage report never downloaded (100's unmeasured arm asks for the usage to be verified and asserts no non-use), so
+    # no aggregate line may say "zero Copilot" or call them enablement candidates. The parser (M365-AssessmentDoc.ps1) reads the counts off the labels, which
+    # did not change.
+    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRiskTag <- Copilot adoption to review, active in M365 workloads")
     [void]$sb.AppendLine("  +-- RECLAIM (no readiness)      : $copilotReclaimTag <- zero Copilot AND zero workload activity; candidate for reassignment")
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
+    # The Purview audit log's view of the same holders (PR 3), straight after the last tree line and only outside the Unread state: the builder's gate is the
+    # CSV rows' gate. The label column is the block's own (28 wide, the colon at the same place); a longer label keeps one space before the colon. The parser
+    # reads the state line through an explicit branch (its words after the colon are no count) and the bucket lines through the tree pattern.
+    $cpAuditTxt = Get-LoaCopilotAuditView -UserRows $UserRows -TagUsers $tagUserSet -State $CopilotAuditState -Reason $CopilotAuditReason -Window $CopilotAuditWindow
+    if ($cpAuditTxt.Written) {
+        [void]$sb.AppendLine("  +-- $('Audit log'.PadRight(28)): $($cpAuditTxt.StateWords)")
+        foreach ($cpAuditTxtBucket in $cpAuditTxt.Buckets) {
+            $cpAuditTxtPad = [math]::Max(28, $cpAuditTxtBucket.TxtLabel.Length + 1)
+            [void]$sb.AppendLine("  +-- $($cpAuditTxtBucket.TxtLabel.PadRight($cpAuditTxtPad)): $($cpAuditTxtBucket.Users) <- $($cpAuditTxtBucket.TxtNote)")
+        }
+    }
     [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (zero Copilot usage but active in M365 workloads -- enablement candidates)")
+    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (Copilot adoption to review, active in M365 workloads)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 27 days)")
