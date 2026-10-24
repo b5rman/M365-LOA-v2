@@ -5994,9 +5994,9 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
 
     Context 'the Provisioned vs Used matrix reads Copilot as used when the row carries COPILOT_ACTIVE, whatever the usage report column says (the verified-prompt shape of audit-log PR 3, Task 3)' {
         BeforeAll {
-            # HAND-BUILT rows. This tree is Task 6's own commit and does not carry Task 3's scenario 100, so the real Evaluate cannot write the
-            # verified-prompt shape here (COPILOT_ACTIVE beside a BLANK 'Copilot Active Apps'): the rows are the cells such a seat's CSV row carries.
-            # Every row holds a Copilot licence (the cell is then Active or Unused, never N/A) and is in the assessable set the matrix is built from:
+            # HAND-BUILT rows: each CSV cell is chosen so that every case of the flag is present, the lookalike tags a real run never writes included.
+            # The verified-prompt shape written by the REAL scenario 100 (COPILOT_ACTIVE beside a BLANK 'Copilot Active Apps', Task 3's veto) is pinned
+            # in the real-row Context below. Every row holds a Copilot licence (the cell is then Active or Unused, never N/A) and is in the assessable set the matrix is built from:
             # a PURE Copilot Active row with no money is not in the matrix at all, so the Copilot Active rows here carry savings or a compliance cost.
             # Group 'master' = a row master writes (the tag only ever beside an app the usage report lists, the scenario and the column reading the
             # same list); 'new' = the verified-prompt shape; 'lookalike' = a tag that only CONTAINS the token.
@@ -6060,14 +6060,17 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
         }
     }
 
-    Context 'the availability flag and the gap modal wording, on rows built by the REAL scenario 100 and Build-UserRow (T1, R3, Q1)' {
+    Context 'the availability flag, the gap modal wording and the Provisioned vs Used matrix, on rows built by the REAL scenario 100 and Build-UserRow (T1, R3, Q1, and the verified-prompt shape of audit-log PR 3, Task 3)' {
         BeforeAll {
             # One child session (the real modules and scenario 100, a Copilot holder on Microsoft 365 E3 + Microsoft 365 Copilot per seat). The
             # tenant WITHOUT the CopilotData token is a run whose Copilot usage report never downloaded: its holders active in workloads take the
             # unmeasured WATCHLIST arm, its idle holders the unmeasured RECLAIM arm; the tenant WITH the token is the control. The fourth group
             # carries positive audit-log values stamped by the real Set-AuditLogContextFields on a tenant whose copilot family is NOT confirmed
-            # (today's real state), so the CSV holds them and the Unread page must not show them. The result goes through a FILE read back as
-            # UTF-8, never a pipe: a euro sign in a card must reach this file unchanged.
+            # (today's real state), so the CSV holds them and the Unread page must not show them. The confirmed-family groups (Task 3) are stamped
+            # the same way on a tenant whose copilot family IS confirmed: the audit-only ACTIVE form (an idle holder with a verified prompt and no
+            # app in the usage report, without and with the CopilotData token) and the three matrix rows (the same verified-prompt holder beside a
+            # REAL 095 finding that gives the row money, an interaction-only WATCHLIST holder, a usage-report holder). The result goes through a
+            # FILE read back as UTF-8, never a pipe: a euro sign in a card must reach this file unchanged.
             function script:Get-CaRealRows {
                 $repo = (Resolve-Path "$PSScriptRoot\..").Path
                 $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-ca-real-$([guid]::NewGuid().ToString('N')).ps1")
@@ -6081,23 +6084,27 @@ Import-Module '__REPO__\modules\OutputWriter.psm1' -Force -DisableNameChecking
 $skuData = Initialize-SkuData -ScriptRoot '__REPO__' -WarningAction SilentlyContinue
 $s100 = @(Import-Scenarios -Path '__REPO__\scenarios' | Where-Object { $_._SourceFile -like '*100-CopilotAdoption.ps1' })
 if ($s100.Count -ne 1) { throw "expected one scenario 100, found $($s100.Count)" }
-$skus = @('SPE_E3', 'Microsoft_365_Copilot')
+# 095 (an idle Teams Premium add-on) is the REAL second finding that gives a Copilot holder's row money beside its Copilot card, so the row is in the
+# assessable set the Provisioned vs Used matrix is built from (a pure Copilot Active row with no money is not).
+$s095 = @(Import-Scenarios -Path '__REPO__\scenarios' | Where-Object { $_._SourceFile -like '*095-Shelfware.ps1' })
+if ($s095.Count -ne 1) { throw "expected one scenario 095, found $($s095.Count)" }
+$baseSkus = @('SPE_E3', 'Microsoft_365_Copilot')
 function New-CaCtx {
-    param([string]$Upn, [bool]$Active)
+    param([string]$Upn, [bool]$Active, [string[]]$Skus = $baseSkus, $CopilotUsage = $null)
     $ctx = [UserContext]::new()
     $ctx.UPN = $Upn; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
     [decimal]$monthly = 0
     $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($sku in $skus) {
+    foreach ($sku in $Skus) {
         [void]$ctx.EffectiveSkuSet.Add($sku)
         foreach ($token in @(@($skuData.SuiteIncludes[$sku]) | Where-Object { $_ })) { [void]$ctx.EffectiveSkuSet.Add($token) }
         $monthly += [decimal](Get-SkuMonthlyPrice $sku)
     }
-    $ctx.SkuList = [string[]]$skus
-    $ctx.AssignedSkus = ($skus -join '; ')
+    $ctx.SkuList = [string[]]$Skus
+    $ctx.AssignedSkus = ($Skus -join '; ')
     $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
-    $ctx.LicenseFriendly = ($skus -join '+')
-    $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $skus -SkuData $skuData)
+    $ctx.LicenseFriendly = ($Skus -join '+')
+    $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $skuData)
     $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
     $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
     $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
@@ -6105,7 +6112,7 @@ function New-CaCtx {
     $ctx.HasExchangeEntitlement = $true
     $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $Upn }
     $ctx.MissingDataSources = [string[]]@()
-    $ctx.CopilotUsage = $null
+    $ctx.CopilotUsage = $CopilotUsage
     if ($Active) {
         $ctx.HasAnyActivity = $true; $ctx.EmailSend = 5; $ctx.EmailReceive = 7; $ctx.EmailRead = 4; $ctx.EmailTotal = 12; $ctx.TeamsChatMsg = 3
     } else {
@@ -6121,8 +6128,11 @@ function New-CaTenant {
               BusinessFamilyProvisioned = 0; UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} } }
 }
 function New-CaRealRow {
-    param([string]$Upn, [bool]$Active, [bool]$WithCopilotData, $AuditEntry = $null)
-    $ctx = New-CaCtx -Upn $Upn -Active $Active
+    # One holder through the REAL Evaluate of the given scenarios (100 alone unless told otherwise) and the REAL Build-UserRow. An audit entry is stamped by the real
+    # Set-AuditLogContextFields on a tenant whose copilot family is confirmed only when -ConfirmedFamilies says so (the default is today's real state: none).
+    param([string]$Upn, [bool]$Active, [bool]$WithCopilotData, $AuditEntry = $null, [string[]]$ConfirmedFamilies = @(), [bool]$CoverageConfirmed = $false,
+          [string[]]$Skus = $baseSkus, $CopilotUsage = $null, $Scenarios = $s100)
+    $ctx = New-CaCtx -Upn $Upn -Active $Active -Skus $Skus -CopilotUsage $CopilotUsage
     $tenant = New-CaTenant -WithCopilotData $WithCopilotData
     if ($null -ne $AuditEntry) {
         $family = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
@@ -6131,21 +6141,39 @@ function New-CaRealRow {
         $tenant.AuditLogFamilies = @{ powerapps = $family; flow = $family; copilot = $family }
         $tenant.AuditLogWindowDays = 90
         $tenant.AuditLogIngestionEnabled = $true
-        $tenant.AuditLogCoverageConfirmed = $false
-        $tenant.AuditLogConfirmedFamilies = [string[]]@()
+        $tenant.AuditLogCoverageConfirmed = $CoverageConfirmed
+        $tenant.AuditLogConfirmedFamilies = [string[]]$ConfirmedFamilies
         Set-AuditLogContextFields -Ctx $ctx -Upn $Upn -Tenant $tenant
     }
-    $recs = @(Invoke-Scenarios -Scenarios $s100 -Context $ctx -TenantContext $tenant)
-    if ($recs.Count -lt 1) { throw "scenario 100 wrote nothing for $Upn" }
+    $recs = @(Invoke-Scenarios -Scenarios $Scenarios -Context $ctx -TenantContext $tenant)
+    if ($recs.Count -lt 1) { throw "the scenarios wrote nothing for $Upn" }
     return (Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{})
 }
 $entry = @{ CopilotInteractions = 4817; CopilotDaysActive = 29; CopilotDaysVerified = $true; CopilotHosts = 'Teams 4817; Word 33'
             CopilotGroundedInteractions = 3141; CopilotPrompts = 2718; CopilotPromptsVerified = $true }
+# The two stamped entries of the confirmed-family groups (the shape of a finalized profile entry): a holder the log shows PROMPTING (a verified prompt, no app in the
+# usage report), and a holder the log shows interacting with Copilot WITHOUT a verified prompt.
+$promptEntry = @{ CopilotInteractions = 12; CopilotDaysActive = 4; CopilotDaysVerified = $true; CopilotHosts = 'Teams 9; Word 3'
+                  CopilotGroundedInteractions = 7; CopilotPrompts = 5; CopilotPromptsVerified = $true }
+$interactionEntry = @{ CopilotInteractions = 8; CopilotDaysActive = 3; CopilotDaysVerified = $true; CopilotHosts = 'Teams 8'
+                       CopilotGroundedInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false }
+$confirmed = @('copilot')
+$tpSkus = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+$usageReport = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).AddDays(-2).ToString('yyyy-MM-dd'); 'Word Copilot Last Activity Date' = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd') }
 $out = [ordered]@{}
 $out.wlUnmeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "wlu$_@contoso.com" -Active $true -WithCopilotData $false })
 $out.reclaimUnmeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "rcu$_@contoso.com" -Active $false -WithCopilotData $false })
 $out.wlMeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "wlm$_@contoso.com" -Active $true -WithCopilotData $true })
 $out.real = @(1..2 | ForEach-Object { New-CaRealRow -Upn "real$_@contoso.com" -Active $true -WithCopilotData $true -AuditEntry $entry })
+# The audit-only ACTIVE form (Task 3's verified-prompt veto): an IDLE holder, nothing in the usage report, a verified prompt in a confirmed copilot family. Without the
+# CopilotData token the card says the usage report was unavailable; with it (the report downloaded and silent) it says the report showed no activity.
+$out.activeUnmeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "veu$_@contoso.com" -Active $false -WithCopilotData $false -AuditEntry $promptEntry -ConfirmedFamilies $confirmed -CoverageConfirmed $true })
+$out.activeMeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "vem$_@contoso.com" -Active $false -WithCopilotData $true -AuditEntry $promptEntry -ConfirmedFamilies $confirmed -CoverageConfirmed $true })
+# The matrix rows: the same verified-prompt holder with an idle Teams Premium add-on (095 books it, so the row has money and is in the matrix), a holder with
+# confirmed Copilot interactions and no verified prompt (WATCHLIST), and a holder the usage report lists apps for (the master-identity control, with the same add-on).
+$out.mxVeto = @(New-CaRealRow -Upn 'mxveto1@contoso.com' -Active $false -WithCopilotData $true -AuditEntry $promptEntry -ConfirmedFamilies $confirmed -CoverageConfirmed $true -Skus $tpSkus -Scenarios @($s095 + $s100))
+$out.mxWatch = @(New-CaRealRow -Upn 'mxwatch1@contoso.com' -Active $true -WithCopilotData $true -AuditEntry $interactionEntry -ConfirmedFamilies $confirmed -CoverageConfirmed $true)
+$out.mxUsage = @(New-CaRealRow -Upn 'mxusage1@contoso.com' -Active $true -WithCopilotData $true -CopilotUsage $usageReport -Skus $tpSkus -Scenarios @($s095 + $s100))
 [System.IO.File]::WriteAllText('__OUT__', ($out | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
 '@
                 $body = $body.Replace('__REPO__', $repo).Replace('__OUT__', $childOut)
@@ -6162,6 +6190,9 @@ $out.real = @(1..2 | ForEach-Object { New-CaRealRow -Upn "real$_@contoso.com" -A
             }
 
             $script:caReal = Get-CaRealRows
+            $script:caPageActiveUnmeasured = Invoke-CaPage -Rows @($script:caReal.activeUnmeasured) -NoSummary
+            $script:caPageActiveMeasured = Invoke-CaPage -Rows @($script:caReal.activeMeasured) -NoSummary
+            $script:caPageMxReal = Invoke-CaPage -Rows @(@($script:caReal.mxVeto) + @($script:caReal.mxWatch) + @($script:caReal.mxUsage)) -NoSummary
             $script:caPageWlUnmeasured = Invoke-CaPage -Rows @($script:caReal.wlUnmeasured) -NoSummary
             $script:caPageReclaimUnmeasured = Invoke-CaPage -Rows @($script:caReal.reclaimUnmeasured) -NoSummary
             $script:caPageWlMeasured = Invoke-CaPage -Rows @($script:caReal.wlMeasured) -NoSummary
@@ -6282,6 +6313,105 @@ $out.real = @(1..2 | ForEach-Object { New-CaRealRow -Upn "real$_@contoso.com" -A
             $modal | Should -BeExactly (Invoke-CaModal -Html $script:caPageRealControl -App 'Word')
             $detail = Invoke-CaDetail -Html $script:caPageRealUnread -Upn 'real1@contoso.com'
             $detail | Should -Match '^<h2>.+</h2>$' -Because 'non-vacuity: the holder is in USERS, so the detail drew its modal, and nothing is appended in the Unread state'
+        }
+
+        # ---- Task 3's audit-only ACTIVE form (the verified-prompt veto): T1 and the matrix, on rows the real scenario 100 wrote ----
+        It 'T1 on the audit-only ACTIVE form, the rows are what the scenario writes: a verified prompt and no app in the usage report is COPILOT_ACTIVE, and its lead says "unavailable this run" without the CopilotData token and "showed no Copilot activity" with it' {
+            foreach ($group in 'activeUnmeasured', 'activeMeasured') {
+                @($script:caReal.$group).Count | Should -Be 2 -Because "non-vacuity: the child session wrote two rows for $group, so the loops below really run"
+            }
+            foreach ($row in @($script:caReal.activeUnmeasured)) {
+                $row.'All Tags' | Should -BeExactly 'COPILOT_ACTIVE' -Because 'the veto alone made the idle holder active: no reclaim card, no watchlist card'
+                $row.'Copilot Active Apps' | Should -BeExactly '' -Because 'that CSV column reports the usage report, and the report listed no app'
+                $row.'Copilot Prompts' | Should -Be 5 -Because 'the real stamper wrote the verified prompt this card is built from'
+                $row.Assessment | Should -BeLike 'M365 Copilot license assigned. The Copilot usage report was unavailable this run. The audit log shows 12 Copilot interactions *5 prompts.*Monitor adoption depth for ROI.'
+                $row.Assessment | Should -Not -BeLike '*showed no Copilot activity*'
+            }
+            foreach ($row in @($script:caReal.activeMeasured)) {
+                $row.'All Tags' | Should -BeExactly 'COPILOT_ACTIVE'
+                $row.'Copilot Active Apps' | Should -BeExactly ''
+                $row.'Copilot Prompts' | Should -Be 5
+                $row.Assessment | Should -BeLike 'M365 Copilot license assigned. The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions *5 prompts.*Monitor adoption depth for ROI.'
+                $row.Assessment | Should -Not -BeLike '*unavailable*'
+            }
+        }
+
+        It 'T1 on the audit-only ACTIVE form: a run whose ACTIVE cards say the usage report was unavailable reads as unmeasured, and the same holders with the report downloaded read as measured (COPILOT_ROI.measured)' {
+            $unavailable = Get-CaRoi -Html $script:caPageActiveUnmeasured
+            $unavailable.total | Should -Be 2
+            ($unavailable.measured -is [bool]) | Should -BeTrue -Because 'a missing key reads falsy: the flag must be a real [bool] before BeFalse means anything'
+            $unavailable.measured | Should -BeFalse
+            $twin = Get-CaRoi -Html $script:caPageActiveMeasured
+            $twin.total | Should -Be 2
+            ($twin.measured -is [bool]) | Should -BeTrue
+            $twin.measured | Should -BeTrue
+        }
+
+        It 'the availability flag of the audit-only ACTIVE form is independent of the audit collection''s state too: unmeasured beside every audit state, and the downloaded twin measured' {
+            foreach ($state in @($script:caMeasured, $script:caObservedPeriod, $script:caObservedCoverage)) {
+                $unavailable = (Get-CaRoi -Html (Invoke-CaPage -Rows @($script:caReal.activeUnmeasured) -State $state)).measured
+                ($unavailable -is [bool]) | Should -BeTrue -Because "a missing key reads falsy: the flag must be a real [bool] ($state)"
+                $unavailable | Should -BeFalse -Because "an unavailable usage report is unavailable whatever the audit log says ($state)"
+                $twin = (Get-CaRoi -Html (Invoke-CaPage -Rows @($script:caReal.activeMeasured) -State $state)).measured
+                ($twin -is [bool]) | Should -BeTrue
+                $twin | Should -BeTrue -Because "a usage report that was read stays read ($state)"
+            }
+        }
+
+        It 'on the audit-only ACTIVE form the gap modal follows the flag: an unavailable report reads "not reported" and why (node)' -Skip:(-not $script:hasNode) {
+            $parts = Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageActiveUnmeasured -App 'Word')
+            $parts.Heading | Should -BeExactly 'Copilot Word activity not reported'
+            $parts.Subtitle | Should -BeExactly 'The Copilot usage report was unavailable this run, so no Word activity is reported for 2 of 2 holder(s)'
+            $parts.Rows.Count | Should -Be 2
+            foreach ($row in $parts.Rows) { $row[2].Text | Should -BeExactly 'not reported' }
+            $twin = Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageActiveMeasured -App 'Word')
+            $twin.Heading | Should -BeExactly 'No Copilot Word activity in the usage report' -Because 'the same holders with the report downloaded: the claim is scoped to the usage report'
+        }
+
+        It 'the matrix rows are what the scenario writes: the verified-prompt holder is COPILOT_ACTIVE with a blank apps column beside a money-bearing 095 finding, the interaction-only holder is WATCHLIST, the usage-report holder lists its apps' {
+            foreach ($group in 'mxVeto', 'mxWatch', 'mxUsage') {
+                @($script:caReal.$group).Count | Should -Be 1 -Because "non-vacuity: the child session wrote the one $group row, so the checks below really run"
+            }
+            $veto = @($script:caReal.mxVeto)[0]
+            @($veto.'All Tags' -split ';\s*') | Should -Contain 'COPILOT_ACTIVE'
+            @($veto.'All Tags' -split ';\s*') | Should -Contain 'INACTIVE_ADDON' -Because 'the real 095 finding is what gives the row money'
+            $veto.'Copilot Active Apps' | Should -BeExactly '' -Because 'the veto alone made the holder active: the usage report listed no app'
+            ([decimal]$veto.'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0
+            $veto.'Assessment Category' | Should -Not -BeExactly 'Copilot Active' -Because 'the primary is the money-bearing finding, so the row is no pure Copilot Active row and is in the matrix'
+            $veto.Assessment | Should -BeLike '*M365 Copilot license assigned. The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions*5 prompts.*'
+            $watch = @($script:caReal.mxWatch)[0]
+            $watch.'All Tags' | Should -BeExactly 'COPILOT_WATCHLIST'
+            $watch.'Copilot Active Apps' | Should -BeExactly ''
+            $watch.'Copilot Interactions' | Should -Be 8 -Because 'the log saw Copilot interactions for this holder ...'
+            $watch.'Copilot Prompts' | Should -BeExactly '' -Because '... and no verified prompt'
+            $watch.Assessment | Should -BeLike '*The audit log shows 8 Copilot interactions observed in the last 90 days. None of the Copilot interactions is a verified prompt.*'
+            $usage = @($script:caReal.mxUsage)[0]
+            @($usage.'All Tags' -split ';\s*') | Should -Contain 'COPILOT_ACTIVE'
+            @($usage.'All Tags' -split ';\s*') | Should -Contain 'INACTIVE_ADDON'
+            $usage.'Copilot Active Apps' | Should -BeExactly 'Teams; Word' -Because 'the usage report listed these apps'
+            $usage.Assessment | Should -BeLike '*M365 Copilot license assigned, active in: Teams (*), Word (*). Monitor adoption depth for ROI.'
+        }
+
+        It 'the matrix flag on REAL rows: coU is true for the verified-prompt holder and for the usage-report holder, false for the confirmed WATCHLIST holder' {
+            $users = @(Get-CaConst -Html $script:caPageMxReal -Name 'CAP_USERS' | ConvertFrom-Json)
+            $users.Count | Should -Be 3 -Because 'non-vacuity: all three real rows are in the matrix, so the loop below really runs for each'
+            foreach ($case in @(@('mxveto1@contoso.com', $true), @('mxwatch1@contoso.com', $false), @('mxusage1@contoso.com', $true))) {
+                $user = @($users | Where-Object { $_.upn -eq $case[0] })
+                $user.Count | Should -Be 1 -Because "$($case[0]) is in CAP_USERS"
+                $user[0].co | Should -BeTrue -Because 'the row holds a Copilot licence, so the cell is Active or Unused and never N/A'
+                ($user[0].coU -is [bool]) | Should -BeTrue
+                $user[0].coU | Should -Be $case[1] -Because "$($case[0]) must read used = $($case[1])"
+            }
+        }
+
+        It 'the page''s own matrix shows Copilot Active for the verified-prompt holder and the usage-report holder, and Unused for the confirmed WATCHLIST holder (Copilot interactions, no verified prompt) -- TODAY''S behaviour, pinned: the legend question for that holder waits for the owner (node)' -Skip:(-not $script:hasNode) {
+            $labels = Get-CaMatrixLabels -Markup (Invoke-CaMatrix -Html $script:caPageMxReal)
+            $labels.Count | Should -Be 3 -Because 'non-vacuity: the matrix drew a row for each real row'
+            foreach ($case in @(@('mxveto1@contoso.com', 'Active'), @('mxwatch1@contoso.com', 'Unused'), @('mxusage1@contoso.com', 'Active'))) {
+                $cells = @($labels[$case[0]])
+                $cells.Count | Should -Be 6 -Because "$($case[0]) has the six workload cells, Copilot the last of them"
+                $cells[5] | Should -BeExactly $case[1] -Because "$($case[0]): the Copilot cell"
+            }
         }
     }
 
