@@ -137,9 +137,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Ref') {
 Test-SweepTree -Path $baselineRoot -What 'Baseline'
 if (-not $CandidateLabel) { $CandidateLabel = Split-Path -Leaf $candidateRoot }
 
-# -SkipLimitCheck (PowerShell 7.2, hence the #Requires line): the grid is larger than the data-file size cap
-# Import-PowerShellDataFile applies by default. The switch lifts the cap only; the file is still read as data
-# and never run (the grid header, THE SIZE LIMIT).
+# -SkipLimitCheck (PowerShell 7.2, hence the #Requires line): the grid sits at the data-file size cap
+# Import-PowerShellDataFile applies by default, so one more key or shape takes it past. The switch lifts the
+# cap only; the file is still read as data and never run (the grid header, THE SIZE LIMIT).
 $grid = Import-PowerShellDataFile -Path $gridFull -SkipLimitCheck
 # Unmeasured is not zero: a grid without removal tags would make the co-fire pass look for
 # nothing and report "0 new pairs" as if it had checked. Refuse it.

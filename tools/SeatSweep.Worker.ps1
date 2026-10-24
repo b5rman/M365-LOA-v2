@@ -95,8 +95,9 @@ $allScenarios = @(Import-Scenarios -Path (Join-Path $Root 'scenarios'))
 if ($allScenarios.Count -eq 0) { throw "No scenario loaded from $Root\scenarios" }
 Reset-ScenarioErrorTotal
 
-# -SkipLimitCheck: the grid is larger than the data-file size cap Import-PowerShellDataFile applies by default
-# (the grid header, THE SIZE LIMIT). The switch lifts the cap only; the file is still read as data and never run.
+# -SkipLimitCheck: the grid sits at the data-file size cap Import-PowerShellDataFile applies by default, so one more
+# key or shape takes it past (the grid header, THE SIZE LIMIT). The switch lifts the cap only; the file is still
+# read as data and never run.
 $grid = Import-PowerShellDataFile -Path $GridPath -SkipLimitCheck
 
 # -- disabled plans: resolved by the SWEPT tree's own code --

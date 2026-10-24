@@ -1030,12 +1030,13 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
 }
 
-Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so the grid can grow past the data-file size cap (2026-10-25)' {
+Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so the grid can grow past the data-file size cap (2026-10-24)' {
     # Import-PowerShellDataFile refuses to turn a data file above a size into a table unless the caller passes -SkipLimitCheck (Microsoft documents the default as 500 keys and a
-    # maximum of 5000 AST nodes; the switch exists from PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare). The grid reached that cap on
-    # 2026-10-24 with the Copilot identity fix, and over it the error does not name the cause -- "Cannot generate a PowerShell object for a ScriptBlock evaluating dynamic
-    # expressions", followed by the whole file. So every call in tools/ and tests/ passes the switch, except the recorded readers of other, small data files. The switch lifts the
-    # size cap only: the file is still read as data and never run (Microsoft Learn, Import-PowerShellDataFile; measured 2026-10-25 on pwsh 7.6.4: a data file holding a command or a
+    # maximum of 5000 AST nodes; the switch exists from PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare). The grid sits at that cap:
+    # it still loads without the switch, and one more key or shape takes it past, where the error does not name the cause -- "Cannot generate a PowerShell object for a
+    # ScriptBlock evaluating dynamic expressions", followed by the whole file. A load of the grid without the switch is therefore no evidence the switch is in place: the scan
+    # and the copy grown past the cap are. Every call in tools/ and tests/ passes the switch, except the recorded readers of other, small data files. The switch lifts the
+    # size cap only: the file is still read as data and never run (Microsoft Learn, Import-PowerShellDataFile; measured 2026-10-24 on pwsh 7.6.4: a data file holding a command or a
     # subexpression is refused with the switch too, and nothing in it ran).
     BeforeAll {
         # The readers of other data files, each by its file and the text of its path argument. Each must still be found, so the list cannot outlive what it names.
@@ -1047,6 +1048,7 @@ Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so 
             'tests/SeatSweep.Tests.ps1|-Path $script:slOverCap'
         )
         $script:slCalls = [System.Collections.Generic.List[object]]::new()
+        $script:slUnparsed = [System.Collections.Generic.List[string]]::new()
         $scanned = @(Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'tools'), (Join-Path $script:repoRoot 'tests') -Recurse -File |
             Where-Object { $_.Extension -in @('.ps1', '.psm1') })
         $script:slFileCount = $scanned.Count
@@ -1055,15 +1057,22 @@ Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so 
             $parseErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
             $rel = $file.FullName.Substring($script:repoRoot.Length).TrimStart('\', '/').Replace('\', '/')
+            # a file that does not parse could hide a loader from the scan
+            if (@($parseErrors).Count -gt 0) { $script:slUnparsed.Add($rel) }
             $found = $ast.FindAll({
                     param($node)
-                    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Import-PowerShellDataFile'
+                    # the plain name and the module-qualified one (Microsoft.PowerShell.Utility\Import-PowerShellDataFile)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and ([string]$node.GetCommandName() -split '\\')[-1] -eq 'Import-PowerShellDataFile'
                 }, $true)
             foreach ($call in $found) {
                 $hasSwitch = $false
                 $argParts = [System.Collections.Generic.List[string]]::new()
                 foreach ($element in @($call.CommandElements | Select-Object -Skip 1)) {
-                    if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -ieq 'SkipLimitCheck') { $hasSwitch = $true; continue }
+                    if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -ieq 'SkipLimitCheck') {
+                        # -SkipLimitCheck:$false is no switch
+                        $hasSwitch = ($null -eq $element.Argument) -or ($element.Argument.Extent.Text -ieq '$true')
+                        continue
+                    }
                     $argParts.Add($element.Extent.Text)
                 }
                 $argText = $argParts -join ' '
@@ -1073,6 +1082,7 @@ Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so 
     }
     It 'passes -SkipLimitCheck on every Import-PowerShellDataFile call in tools/ and tests/ but the recorded readers of other data files' {
         $script:slFileCount | Should -BeGreaterThan 50 -Because 'non-vacuity: the scan read the scripts of tools/ and tests/'
+        @($script:slUnparsed).Count | Should -Be 0 -Because ('a script that does not parse could hide a loader from the scan: ' + ($script:slUnparsed -join ', '))
         $offenders = @($script:slCalls | Where-Object { -not $_.HasSwitch -and $script:slOtherReaders -notcontains $_.Key } | ForEach-Object { "$($_.Rel):$($_.Line) $($_.ArgText)" })
         @($offenders).Count | Should -Be 0 -Because ('a loader of the grid without -SkipLimitCheck fails once the grid is past the size cap, with an error that does not name the cause; pass the switch (or, for a reader of another data file, record it above): ' + ($offenders -join '; '))
     }
@@ -1100,7 +1110,7 @@ Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so 
         if ($text.Contains("`r`n")) { $eol = "`r`n" }
         $shapesAnchor = "    Shapes = @{$eol"
         ($text.Split(@($shapesAnchor), [System.StringSplitOptions]::None).Count - 1) | Should -Be 1 -Because 'the copy is grown at its Shapes list'
-        # 600 shapes of two traits each, about 2,400 units over a cap the real grid already reached: far past it, so the loads below cannot pass by a margin.
+        # 600 shapes of two traits each, about 2,400 units over a cap the real grid sits one unit under: far past it, so the loads below cannot pass by a margin.
         $filler = [System.Text.StringBuilder]::new()
         foreach ($i in 1..600) { [void]$filler.Append(('        zzCapFiller{0:000} = @(''bigMbx'', ''alMsAgentC''){1}' -f $i, $eol)) }
         $script:slOverCap = Join-Path $TestDrive 'grid-over-cap.psd1'
@@ -1173,7 +1183,7 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
     It 'builds the first-party-agent shapes on the seven base seats the audit-log consumers meet the interaction on, each confirmed form beside an unconfirmed twin, each with its no-audit twin in the grid' {
         # nonGuestNoAct is 050's NO_ACTIVITY seat and, on a stack that holds Copilot, the idle Copilot holder of 100 (the stack decides holding): the seven consumer groups of the
         # plan are six base seats. 125's guest without a mailbox, 135's dormant forward, 130's POP3-only mailbox, and the two controls, the F1-fit seat (080, 081 and 265) and the
-        # entitled email-only seat (090, 091 and 256); and since 2026-10-25 the 58.6 GB mailbox, 170's side of 050's gate -- fourteen shapes.
+        # entitled email-only seat (090, 091 and 256); and, added later the same day, the 58.6 GB mailbox, 170's side of 050's gate -- fourteen shapes.
         $want = [ordered]@{
             nonGuestNoActAlMsAgentC = @('alMsAgentC'); nonGuestNoActAlMsAgent = @('alMsAgent')
             gNoMbxAlMsAgentC = @('guest', 'noMbx', 'alMsAgentC'); gNoMbxAlMsAgent = @('guest', 'noMbx', 'alMsAgent')
@@ -3824,9 +3834,8 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker stamps the audit-log fields through
 '@
         [System.IO.File]::WriteAllText((Join-Path $script:apTree 'scenarios\999-ZzAuditProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
 
-        # The real grid plus ONE test-only trait and shape: the
-        # collection is not loaded (AuditLogLoaded false) while its profile holds a positive in every metric, the case "a count on the profile is not proof of a loaded
-        # collection". The eighteen PR 2 audit traits of the real grid are the ones swept here.
+        # The real grid plus ONE test-only trait and shape: the collection is not loaded (AuditLogLoaded false) while its profile holds a positive in every metric, the
+        # case "a count on the profile is not proof of a loaded collection". The eighteen PR 2 audit traits of the real grid are the ones swept here.
         $script:apTraits = @('alLaunch', 'alFlow', 'alAgentAuthor', 'alAgentChat', 'alCopilot', 'alLaunchPartial',
                              'alLaunchC', 'alFlowC', 'alAgentAuthorC', 'alAgentChatC', 'alCopilotC', 'alLaunchPartialC', 'alMixedC',
                              'alZeroUnconfirmed', 'alZeroObserved', 'alZeroMeasured', 'alZeroPartial', 'alZeroDeadPipeline')

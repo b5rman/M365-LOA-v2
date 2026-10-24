@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 # LoaSuite.psm1 -- the logic of tools/Invoke-LoaSuite.ps1 and tools/LoaSuite.Worker.ps1.
 #
 # The runner starts the shard processes and the worker runs Pester inside one of them; everything else
