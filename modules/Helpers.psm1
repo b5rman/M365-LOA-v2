@@ -2645,6 +2645,33 @@ function Get-AuditLogF1RightsItem {
     return [string](Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant -Metrics $metrics)
 }
 
+function Test-AuditLogFirstPartyAgentUse {
+    <#
+    .SYNOPSIS
+        Does the confirmed audit log show this account interacting with Microsoft first-party agents -- an eligible, positive MicrosoftAgentInteractions count? (the Copilot identity fix,
+        owner decisions ID-8 and DB, 2026-10-24)
+    .DESCRIPTION
+        $true only when Get-AuditLogUseItem, scoped to the one metric MicrosoftAgentInteractions, names it: the shared eligibility rule (Get-AuditLogEligiblePositives) let the count through,
+        which means a loaded collection, a profile that is a table, the copilot family CONFIRMED (strict D1) and a context value that is a positive whole number. A zero, a blank, an
+        unreadable count, an unconfirmed family, an unloaded collection, a profile that is no table, a null context and a tenant that is no table are all $false, never an error: this runs inside
+        scenario Evaluate blocks, where a throw is swallowed as a skipped scenario. The answer is always a real [bool].
+        EXPORTED because scenario 100 calls it from its COPILOT_WATCHLIST arm: when it is $true the card appends the owner's caveat sentence ("The interactions with Microsoft first-party agents
+        show activity, but do not establish use of the paid Microsoft 365 Copilot license.") after the evidence sentence. The scenario pin (tests/AuditLogKeepSignals.Tests.ps1) bans a scenario from
+        naming a metric, so the metric's name lives HERE, once, as Get-AuditLogF1RightsItem's metric lists do. It decides one sentence of one Savings-0 card and nothing else: an interaction with
+        a first-party agent is workload activity, never Copilot use (Test-AuditLogCopilotPromptVerified and Get-AuditLogCopilotUse do not read it) and never evidence that the paid seat was consumed.
+    .PARAMETER Ctx
+        The account's [UserContext].
+    .PARAMETER Tenant
+        The TenantContext (the audit-log keys).
+    .OUTPUTS
+        bool
+    #>
+    [OutputType([bool])]
+    param($Ctx, $Tenant)
+    if ($null -eq $Ctx -or $Tenant -isnot [hashtable]) { return $false }
+    return (-not [string]::IsNullOrWhiteSpace([string](Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant -Metrics @('MicrosoftAgentInteractions'))))
+}
+
 #endregion
 
 function Get-AutomationOverrideNote {
@@ -9817,5 +9844,6 @@ Export-ModuleMember -Function @(
     'Get-AuditLogCopilotHostCount',
     'Get-AuditLogCopilotSummaryState',
     'Test-AuditLogAgentAuthoringBlocksF1',
-    'Get-AuditLogF1RightsItem'
+    'Get-AuditLogF1RightsItem',
+    'Test-AuditLogFirstPartyAgentUse'
 )

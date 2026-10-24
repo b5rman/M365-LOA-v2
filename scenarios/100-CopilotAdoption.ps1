@@ -437,11 +437,17 @@
                     # run, so the lead no longer depends on what the audit log holds and every bullet stays inside the 40-word rule on the widest seats), a report that was not available says
                     # "Copilot usage could not be measured from the usage report" (the unmeasured arm below), and the audit sentences describe what the log saw without implying inactivity.
                     # Classification, confidence, savings, tier, the at-risk tail and the mailbox note are untouched.
+                    # Copilot identity fix (owner decisions ID-8 and DB, 2026-10-24): interactions with Microsoft first-party agents are workload activity and nothing more, so when the
+                    # confirmed log shows them (Helpers' Test-AuditLogFirstPartyAgentUse: the scenario pin bans a scenario from naming a metric, so the reader names it) a sentence of its own,
+                    # after the evidence sentence, says they do not establish use of the paid license -- with an explicit subject, because the evidence sentence can also name launches or flows.
+                    # Both card forms below splice $wlAuditText100, so the measured arm and the unavailable-report arm carry it alike. COPILOT_ACTIVE reads Get-AuditLogCopilotUse, which
+                    # excludes the metric, so the sentence belongs to this arm alone and no other arm changes.
                     $wlAuditItem100 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant
                     $wlAuditText100 = ''
                     if (-not [string]::IsNullOrWhiteSpace($wlAuditItem100)) {
                         $wlAuditText100 = " The audit log shows $wlAuditItem100."
                         if ($copilotUse100.State -eq 'Positive') { $wlAuditText100 += ' None of the Copilot interactions is a verified prompt.' }
+                        if (Test-AuditLogFirstPartyAgentUse -Ctx $ctx -Tenant $tenant) { $wlAuditText100 += ' The interactions with Microsoft first-party agents show activity, but do not establish use of the paid Microsoft 365 Copilot license.' }
                     }
                     $wlLead100 = "assigned, and the user is active in M365 workloads$wlDetail. No Copilot activity recorded in the usage report."
 
