@@ -3578,3 +3578,10 @@ $clause = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powe
         @(Get-KsPinFinding $clean) | Should -BeNullOrEmpty
     }
 }
+
+# ---- Task 3 (scenario 100) Describes go below this line ----
+
+
+
+# ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) Describes go below this line ----
+

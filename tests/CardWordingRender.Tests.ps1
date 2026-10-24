@@ -929,6 +929,12 @@ BeforeAll {
     New-CwAuditCase 'g125-nodep-five' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $alFive -Coverage)
     New-CwAuditCase 'g125-nodep-five-p' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $alFive -Partial -Coverage)
 
+    # ---- Task 3 (scenario 100) cases go below this line ----
+
+
+
+    # ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) cases go below this line ----
+
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
     # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
@@ -2048,4 +2054,11 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $text | Should -BeLike "*$Note*"
         }
     }
+
+    # ---- Task 3 (scenario 100) Contexts go below this line ----
+
+
+
+    # ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) Contexts go below this line ----
+
 }
