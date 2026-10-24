@@ -415,7 +415,7 @@ BeforeAll {
     }
 
     # ---- Identity-fix fixtures (Task 1 of plan 2026-10-24-audit-log-identity-fix.md; synthetic records, contoso labels only) ---------------------
-    # A copilot-family record shaped like the ones the first probe on a recording tenant showed: the identity at the top of auditData, and the host, the
+    # A copilot-family record shaped like the ones the owner's Purview export of a recording tenant showed: the identity at the top of auditData, and the host, the
     # messages (a prompt flag on the first, none on the second) and, when $Licence is given, the undocumented LicenseType in CopilotEventData. $Identity
     # $null leaves the identity out. $Extra is merged into CopilotEventData (AccessedResources, AISystemPlugin ...). $DaysAgo moves the timestamp.
     function script:New-IdRecord {
@@ -5514,8 +5514,8 @@ Describe 'The probe''s identity forms, licence-type categories and actor categor
             @{ Identity = 'MicrosoftAgent.0123abcd-0000-0000-0000-00000000ZZ00.SomeAgentZZ'; Form = 'MicrosoftAgent.<masked>.<masked>'; Family = 'microsoftAgent'; Hidden = '0123abcd|00000000ZZ00|SomeAgentZZ' }
             @{ Identity = 'MicrosoftAgent.NewAppZZ.SomeAgentZZ'; Form = 'MicrosoftAgent.<masked>.<masked>'; Family = 'microsoftAgent'; Hidden = 'NewAppZZ|SomeAgentZZ' }
             @{ Identity = 'MicrosoftAgent.Word.'; Form = 'MicrosoftAgent.Word.<masked>'; Family = 'microsoftAgent'; Hidden = $null }
-            # Any other value, present: masked as a whole, and counted under the family other.
             @{ Identity = 'MicrosoftAgent.Word.Excel'; Form = 'MicrosoftAgent.Word.<masked>'; Family = 'microsoftAgent'; Hidden = 'Excel' }
+            # Any other value, present: masked as a whole, and counted under the family other.
             @{ Identity = 'Copilot.NewGroupZZ.Apps'; Form = '<masked>'; Family = 'other'; Hidden = 'NewGroupZZ' }
             @{ Identity = 'Copilot.Security.SecurityCopilotZZ'; Form = '<masked>'; Family = 'other'; Hidden = 'SecurityCopilotZZ|Copilot\.Security' }
             @{ Identity = 'Foo.Bar.BazZZ'; Form = '<masked>'; Family = 'other'; Hidden = 'BazZZ|Foo\.Bar' }

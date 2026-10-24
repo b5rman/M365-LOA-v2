@@ -31,7 +31,7 @@
 # A Copilot record is classified by its documented AppIdentity FIRST (owner decision 2026-10-18, "AppIdentity before AppHost"): the prefix
 # Copilot.Studio. is a Copilot Studio agent, Copilot.MicrosoftCopilot. is Microsoft 365 Copilot and any other identity is something else,
 # whatever the host. Since the identity fix (owner decisions ID-1 to ID-8, 2026-10-24) Copilot.M365Copilot. is Microsoft 365 Copilot too (an
-# OBSERVED alias, first seen on the probe of a tenant whose log records, not a documented schema guarantee) and MicrosoftAgent. on a
+# OBSERVED alias, first seen in the owner's Purview export of a tenant whose log records, not a documented schema guarantee) and MicrosoftAgent. on a
 # CopilotInteraction is a Microsoft first-party agent, a class and a counter of its own that is never a Copilot interaction. Only a record with
 # no identity at all falls back to its AppHost, through a short explicit table of hosts that are
 # documented Microsoft 365 Copilot surfaces no agent is published to; a shared host such as Teams is not in it. Only a prompt on an
@@ -112,7 +112,7 @@ $script:AuditLogFamilyDefinitions = @(
 #   flow       microsoftFlow records were returned with at least one of the four authoring operations (CreateFlow, EditFlow, EditPermissions,
 #              PutPermissions) as Graph spells it;
 #   copilot    CopilotInteraction records were returned carrying an identity in Learn's form (Copilot.MicrosoftCopilot.<app>) or in the observed
-#              alias (Copilot.M365Copilot.<surface>, first seen on the probe of 2026-10-24), the identity found where this module reads it
+#              alias (Copilot.M365Copilot.<surface>, first seen in the owner's Purview export of 2026-10-24), the identity found where this module reads it
 #              (auditData.AppIdentity, then auditData.CopilotEventData.AppIdentity), AND at least one Bot* authoring operation was seen as Graph
 #              spells it (else the family's agent-authoring zero stays unread).
 # The orchestrator threads a COPY of this list into the TenantContext as AuditLogConfirmedFamilies (Get-AuditLogConfirmedFamilies).
@@ -132,9 +132,9 @@ $script:AuditLogFlowAuthoringOperations = [string[]]@('CreateFlow', 'EditFlow', 
 # custom Copilot Studio app uses Copilot.Studio.<appId>, and every other product has a family of its own (Copilot.Security.*,
 # Copilot.Fabric.*, Copilot.TeamCopilot.*, ConnectedAIApp.*, AIApp.*). A prefix is matched whole, dots included, at the start of the
 # value, and needs a remainder that is not blank. This list is the one place the recognised families are written.
-# Copilot.M365Copilot.<surface> is an OBSERVED ALIAS of the Microsoft 365 Copilot family (the first probe on a tenant whose audit log records,
-# 2026-10-24: Apps, Bizchat, WebChat and CoworkChat, never the documented Copilot.MicrosoftCopilot.* form there); it is not in Learn's schema.
-# MicrosoftAgent.<app>.<agent> is a Microsoft first-party agent (61 drafting-agent records on that probe): its own family, so it can never
+# Copilot.M365Copilot.<surface> is an OBSERVED ALIAS of the Microsoft 365 Copilot family (the owner's Purview export of a tenant whose audit log records,
+# 2026-10-24, read through a count script; the Graph probe that day read them all as other: Apps, Bizchat, WebChat and CoworkChat, never the documented Copilot.MicrosoftCopilot.* form there); it is not in Learn's schema.
+# MicrosoftAgent.<app>.<agent> is a Microsoft first-party agent (61 drafting-agent records in that export): its own family, so it can never
 # be read as Microsoft 365 Copilot or as a Copilot Studio agent. Get-AuditLogRecordClass says what each family becomes.
 $script:AuditLogIdentityFamilies = @(
     @{ Prefix = 'Copilot.MicrosoftCopilot.'; Family = 'microsoftCopilot' }
@@ -204,12 +204,12 @@ $script:AuditLogUserTypes = [string[]]@('regular', 'admin', 'guest')
 # What the probe prints for any identity component, Studio remainder or agent name that is not on a list.
 $script:AuditLogMaskedLabel = '<masked>'
 # The surface of a Microsoft 365 Copilot identity, the component after Copilot.MicrosoftCopilot. and after Copilot.M365Copilot.: the four surfaces
-# the first probe on a recording tenant showed (Bizchat there and BizChat in Learn are one entry, printed as BizChat) and Learn's Microsoft365Copilot.
+# the Purview export of a recording tenant showed (Bizchat there and BizChat in Learn are one entry, printed as BizChat) and Learn's Microsoft365Copilot.
 $script:AuditLogIdentitySurfaceNames = [string[]]@('Apps', 'BizChat', 'WebChat', 'CoworkChat', 'Microsoft365Copilot')
 # The app of a MicrosoftAgent identity, the component after MicrosoftAgent.: the drafting agent's app and the Microsoft 365 apps. The AGENT component
 # that follows it is never on a list: it always prints masked.
 $script:AuditLogIdentityAgentAppNames = [string[]]@('OutlookDraftsChatSteering', 'Word', 'Excel', 'PowerPoint', 'Outlook')
-# The licence types the probe names (the field is undocumented; the first probe showed Premium, Starter or nothing). Any other value is only counted as
+# The licence types the probe names (the field is undocumented; the Purview export showed Premium, Starter or nothing; no Graph probe has read it yet). Any other value is only counted as
 # unrecognised, and no licence type changes a class, a count or a reader (ID-4).
 $script:AuditLogLicenceTypeNames = [string[]]@('Premium', 'Starter')
 $script:AuditLogLicenceMissing = 'missing'
@@ -1814,7 +1814,8 @@ function Get-AuditLogIdentityForm {
 # Premium, Starter, missing (the field is absent or blank) or unrecognised (anything else, a value that is not text included). THE ONE place in this
 # module that reads the record's raw LicenseType, and Get-AuditLogObservation is its only caller: no class, count, stamp or reader uses the field or
 # the category (a Starter interaction counts like any other, and what a licence type means for an entitlement is unverified). The field is undocumented.
-# It is read from CopilotEventData first and from auditData second, like the identity, and the first value that is not blank decides.
+# It is read from CopilotEventData first and from auditData second -- the reverse of the identity's order, because the export showed it inside
+# CopilotEventData -- and the first value that is not blank decides.
 function Get-AuditLogLicenceTypeCategory {
     [OutputType([string])]
     param([Parameter(Mandatory)][hashtable]$Record)
