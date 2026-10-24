@@ -16,7 +16,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     $script:kcSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
-    $script:kcGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:kcGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:kcScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:kc205 = @($script:kcScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
     $script:kc130 = @($script:kcScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]

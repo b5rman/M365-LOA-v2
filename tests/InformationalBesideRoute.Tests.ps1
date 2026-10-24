@@ -94,7 +94,7 @@ BeforeAll {
     # helpers, and without it every Power BI verdict past "no events" throws.
     Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
     $script:ibSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
-    $script:ibGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:ibGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:ibScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
 
     # One grid value as the seat's own copy (the worker's Copy-SweepTenantValue): a map of maps must not be shared

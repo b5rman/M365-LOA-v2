@@ -34,7 +34,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
     $script:npRoot = (Resolve-Path "$PSScriptRoot\..").Path
     $script:npSku = Initialize-SkuData -ScriptRoot $script:npRoot -WarningAction SilentlyContinue
-    $script:npGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:npGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:npScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:npEur = [string][char]0x20AC
     $script:npStepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'

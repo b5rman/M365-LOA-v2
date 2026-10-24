@@ -30,7 +30,7 @@ BeforeAll {
     # helpers, and without it every Power BI verdict past "no events" throws.
     Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
     $script:hbSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
-    $script:hbGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:hbGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1" -SkipLimitCheck
     $script:hbScenarioDir = "$PSScriptRoot\..\scenarios"
     $script:hbScenarios = @(Import-Scenarios -Path $script:hbScenarioDir)
     $script:hbClaimTags = @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')

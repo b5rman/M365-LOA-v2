@@ -111,41 +111,9 @@ BeforeAll {
         return Compare-SeatSweepRuns -Baseline $Baseline -Candidate $Candidate -RemovalTags $script:swRemoval
     }
     function script:Get-GridCopyText {
-        # The text of the default grid for a test that GROWS a copy of it -- a trait, a shape or a stack of its own -- and sweeps the copy. Import-PowerShellDataFile refuses a data
-        # file above a size (the Describe on the size limit says how it is counted), the real grid is nearly at it, and a copy that gained something would not load: 30 tests failed
-        # on it the day the first-party-agent traits went in. The copy therefore starts without the audit-log traits the sweep does not use (the al* ones except -KeepTraits) and
-        # without the shapes that carry one. A trait is the line that opens it (eight spaces, its name, = @{) with the lines under it that are indented deeper, a shape is one line;
-        # the seats the sweep builds are the same seats.
-        param([string[]]$KeepTraits = @())
-        $gridFile = Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'
-        $text = [System.IO.File]::ReadAllText($gridFile)
-        $real = Import-PowerShellDataFile -Path $gridFile
-        $dropTraits = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-        foreach ($traitName in $real.Traits.Keys) {
-            if ($traitName -cmatch '^al[A-Z]' -and $KeepTraits -cnotcontains $traitName) { [void]$dropTraits.Add($traitName) }
-        }
-        $dropShapes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-        foreach ($shapeName in $real.Shapes.Keys) {
-            if (@($real.Shapes[$shapeName] | Where-Object { $dropTraits.Contains([string]$_) }).Count -gt 0) { [void]$dropShapes.Add($shapeName) }
-        }
-        $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-        $kept = [System.Collections.Generic.List[string]]::new()
-        $inDroppedTrait = $false
-        foreach ($line in ($text -split "\r?\n")) {
-            $indent = $line.Length - $line.TrimStart().Length
-            if ($inDroppedTrait -and $indent -gt 8) { continue }
-            $inDroppedTrait = $false
-            if ($indent -eq 8) {
-                $opens = [regex]::Match($line, '^ {8}(\w+)\s*=\s*@[{(]')
-                if ($opens.Success) {
-                    $entryName = $opens.Groups[1].Value
-                    if ($dropTraits.Contains($entryName)) { $inDroppedTrait = $true; continue }
-                    if ($dropShapes.Contains($entryName)) { continue }
-                }
-            }
-            $kept.Add($line)
-        }
-        return ($kept -join $eol)
+        # The text of the default grid for a test that GROWS a copy of it -- a trait, a shape or a stack of its own -- and sweeps the copy. A copy may pass the data-file
+        # size cap Import-PowerShellDataFile applies by default; the sweep's loaders pass -SkipLimitCheck (the Describe on the size limit pins it), so the copy loads as the grid does.
+        return [System.IO.File]::ReadAllText((Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'))
     }
 }
 
@@ -527,7 +495,7 @@ Describe 'Format-SeatSweepMarkdown' {
 Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     BeforeAll {
         $script:gridPath = Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'
-        $script:grid = Import-PowerShellDataFile -Path $script:gridPath
+        $script:grid = Import-PowerShellDataFile -Path $script:gridPath -SkipLimitCheck
         $script:ctxProps = @([UserContext].GetProperties() | ForEach-Object { $_.Name })
         function script:ConvertTo-GridCanonical {
             # A grid value as one string, the keys of every table sorted and every scalar tagged with its type: two values read alike only when they
@@ -585,10 +553,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 327
+        $script:grid.Shapes.Count | Should -Be 329
         $script:grid.Stacks.Count | Should -Be 228
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 298224
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 300048
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -875,8 +843,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
                 $alShapes.Add($shape)
             }
         }
-        $alShapes.Count | Should -Be 72 -Because 'the audit-log shapes: 28 on nonGuestNoAct (18, the eight Copilot-intensity ones and the two first-party-agent ones), 2 big-mailbox, 3 sync, 2 stale-sign-in sync, 9 F1-fit (5, the two agent-authoring ones and the two first-party-agent ones), 12 guest (8, the two beside the prompt trait and the two first-party-agent ones), 5 POP3 (3, and the two first-party-agent ones), 5 forward (3, and the two first-party-agent ones), 2 hold-blocked dormant, 4 entitled email-only (a confirmed and an unconfirmed Teams-hosted Copilot interaction beside 256''s zero-Teams gate, and the two first-party-agent ones)'
-        @($alShapes | Sort-Object -Unique).Count | Should -Be 72 -Because 'no shape is built twice'
+        $alShapes.Count | Should -Be 74 -Because 'the audit-log shapes: 28 on nonGuestNoAct (18, the eight Copilot-intensity ones and the two first-party-agent ones), 4 big-mailbox (2, and the two first-party-agent ones), 3 sync, 2 stale-sign-in sync, 9 F1-fit (5, the two agent-authoring ones and the two first-party-agent ones), 12 guest (8, the two beside the prompt trait and the two first-party-agent ones), 5 POP3 (3, and the two first-party-agent ones), 5 forward (3, and the two first-party-agent ones), 2 hold-blocked dormant, 4 entitled email-only (a confirmed and an unconfirmed Teams-hosted Copilot interaction beside 256''s zero-Teams gate, and the two first-party-agent ones)'
+        @($alShapes | Sort-Object -Unique).Count | Should -Be 74 -Because 'no shape is built twice'
         foreach ($plain in @('nonGuestNoActBigMbx', 'nonGuestOdSync', 'nonGuestOdSyncBigMbx', 'nonGuestOdSyncStale', 'nonGuestF1Fit', 'nonGuestEmailEntitled')) {
             @($script:grid.Shapes[$plain]) | Should -Be @($bases[$plain]) -Because "$plain is the no-trait control of its family"
         }
@@ -1062,26 +1030,110 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
 }
 
-Describe 'Seat sweep grid size limit -- the data file loads through Import-PowerShellDataFile without -SkipLimitCheck (2026-10-24)' {
-    # PowerShell refuses to turn a data file above a size into a table unless the caller passes -SkipLimitCheck (Microsoft documents the default as 500 keys and a maximum of 5000
-    # AST nodes; the switch exists from PowerShell 7.2). Measured on pwsh 7.6.4 by adding filler shapes to master 0b4be729, which had 170 units of room, the file's unit is one for
-    # every key, one for every scalar value and one more for every non-empty array on top of its elements (the grid header says more). The error does not name the cause --
-    # "Cannot generate a PowerShell object for a ScriptBlock evaluating dynamic expressions", followed by the whole file -- and tools/Invoke-SeatSweep.ps1,
-    # tools/SeatSweep.Worker.ps1 and the tests that import the grid pass no -SkipLimitCheck, so a grid over the limit loads nowhere. This test names the cause.
-    It 'loads the default grid, so a trait or a shape added to it still fits' {
-        $gridFile = Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'
-        $loaded = $null
-        $failure = ''
-        try { $loaded = Import-PowerShellDataFile -Path $gridFile } catch { $failure = ($_.Exception.Message -split "\r?\n")[0] }
-        $failure | Should -BeNullOrEmpty -Because ("tools/SeatSweep.Grid.psd1 no longer loads ($failure): Import-PowerShellDataFile caps the size of a data file (a unit for every key, every scalar value and every non-empty array on top of its elements) and no loader passes -SkipLimitCheck. Shrink what was added (a trait that names only the keys it needs, a shape fewer), or add -SkipLimitCheck to tools/Invoke-SeatSweep.ps1, tools/SeatSweep.Worker.ps1 and every test that imports the grid")
+Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so the grid can grow past the data-file size cap (2026-10-25)' {
+    # Import-PowerShellDataFile refuses to turn a data file above a size into a table unless the caller passes -SkipLimitCheck (Microsoft documents the default as 500 keys and a
+    # maximum of 5000 AST nodes; the switch exists from PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare). The grid reached that cap on
+    # 2026-10-24 with the Copilot identity fix, and over it the error does not name the cause -- "Cannot generate a PowerShell object for a ScriptBlock evaluating dynamic
+    # expressions", followed by the whole file. So every call in tools/ and tests/ passes the switch, except the recorded readers of other, small data files. The switch lifts the
+    # size cap only: the file is still read as data and never run (Microsoft Learn, Import-PowerShellDataFile; measured 2026-10-25 on pwsh 7.6.4: a data file holding a command or a
+    # subexpression is refused with the switch too, and nothing in it ran).
+    BeforeAll {
+        # The readers of other data files, each by its file and the text of its path argument. Each must still be found, so the list cannot outlive what it names.
+        $script:slOtherReaders = @(
+            'tools/Invoke-LoaScriptAnalysis.ps1|-LiteralPath $settingsPath'
+            'tools/LoaSuite.psm1|-LiteralPath $TimingsFile'
+            'tests/LoaSuite.Tests.ps1|-LiteralPath $file'
+            'tests/LoaSuite.Tests.ps1|-LiteralPath $script:pass.Timings'
+            'tests/SeatSweep.Tests.ps1|-Path $script:slOverCap'
+        )
+        $script:slCalls = [System.Collections.Generic.List[object]]::new()
+        $scanned = @(Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'tools'), (Join-Path $script:repoRoot 'tests') -Recurse -File |
+            Where-Object { $_.Extension -in @('.ps1', '.psm1') })
+        $script:slFileCount = $scanned.Count
+        foreach ($file in $scanned) {
+            $tokens = $null
+            $parseErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+            $rel = $file.FullName.Substring($script:repoRoot.Length).TrimStart('\', '/').Replace('\', '/')
+            $found = $ast.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Import-PowerShellDataFile'
+                }, $true)
+            foreach ($call in $found) {
+                $hasSwitch = $false
+                $argParts = [System.Collections.Generic.List[string]]::new()
+                foreach ($element in @($call.CommandElements | Select-Object -Skip 1)) {
+                    if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -ieq 'SkipLimitCheck') { $hasSwitch = $true; continue }
+                    $argParts.Add($element.Extent.Text)
+                }
+                $argText = $argParts -join ' '
+                $script:slCalls.Add([pscustomobject]@{ Rel = $rel; Line = $call.Extent.StartLineNumber; HasSwitch = $hasSwitch; ArgText = $argText; Key = "$rel|$argText" })
+            }
+        }
+    }
+    It 'passes -SkipLimitCheck on every Import-PowerShellDataFile call in tools/ and tests/ but the recorded readers of other data files' {
+        $script:slFileCount | Should -BeGreaterThan 50 -Because 'non-vacuity: the scan read the scripts of tools/ and tests/'
+        $offenders = @($script:slCalls | Where-Object { -not $_.HasSwitch -and $script:slOtherReaders -notcontains $_.Key } | ForEach-Object { "$($_.Rel):$($_.Line) $($_.ArgText)" })
+        @($offenders).Count | Should -Be 0 -Because ('a loader of the grid without -SkipLimitCheck fails once the grid is past the size cap, with an error that does not name the cause; pass the switch (or, for a reader of another data file, record it above): ' + ($offenders -join '; '))
+    }
+    It 'guards the loaders it is about: the orchestrator and the worker each load the grid once with the switch, and every call that names the grid file passes it' {
+        foreach ($tool in @('tools/Invoke-SeatSweep.ps1', 'tools/SeatSweep.Worker.ps1')) {
+            @($script:slCalls | Where-Object { $_.Rel -eq $tool }).Count | Should -Be 1 -Because "$tool loads the grid in one place"
+            @($script:slCalls | Where-Object { $_.Rel -eq $tool -and $_.HasSwitch }).Count | Should -Be 1 -Because "$tool loads the grid with -SkipLimitCheck"
+        }
+        $byName = @($script:slCalls | Where-Object { $_.ArgText -like '*SeatSweep.Grid.psd1*' })
+        $byName.Count | Should -BeGreaterOrEqual 20 -Because 'non-vacuity: the tests that read the grid file by name'
+        @($byName | Where-Object { -not $_.HasSwitch }).Count | Should -Be 0 -Because 'every call that names the grid file passes the switch'
+    }
+    It 'still finds every recorded reader of another data file, without the switch' {
+        foreach ($key in $script:slOtherReaders) {
+            @($script:slCalls | Where-Object { $_.Key -eq $key -and -not $_.HasSwitch }).Count | Should -BeGreaterThan 0 -Because "the recorded reader $key must still exist; drop it from the list when it goes"
+        }
+    }
+    It 'loads the default grid' {
+        $loaded = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $loaded.Shapes.Count | Should -BeGreaterThan 300 -Because 'non-vacuity: what loaded is the grid'
+    }
+    It 'refuses a copy grown far past the cap without the switch, loads it with the switch, and sweeps it end to end through the orchestrator and the worker' {
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'))
+        $eol = "`n"
+        if ($text.Contains("`r`n")) { $eol = "`r`n" }
+        $shapesAnchor = "    Shapes = @{$eol"
+        ($text.Split(@($shapesAnchor), [System.StringSplitOptions]::None).Count - 1) | Should -Be 1 -Because 'the copy is grown at its Shapes list'
+        # 600 shapes of two traits each, about 2,400 units over a cap the real grid already reached: far past it, so the loads below cannot pass by a margin.
+        $filler = [System.Text.StringBuilder]::new()
+        foreach ($i in 1..600) { [void]$filler.Append(('        zzCapFiller{0:000} = @(''bigMbx'', ''alMsAgentC''){1}' -f $i, $eol)) }
+        $script:slOverCap = Join-Path $TestDrive 'grid-over-cap.psd1'
+        [System.IO.File]::WriteAllText($script:slOverCap, $text.Replace($shapesAnchor, $shapesAnchor + $filler.ToString()), [System.Text.Encoding]::ASCII)
+
+        $refused = ''
+        try { $null = Import-PowerShellDataFile -Path $script:slOverCap } catch { $refused = ($_.Exception.Message -split "\r?\n")[0] }
+        $refused | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the copy is past the cap, so a load without the switch fails and the loads below prove the switch'
+
+        $real = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $grown = Import-PowerShellDataFile -Path $script:slOverCap -SkipLimitCheck
+        $grown.Shapes.Count | Should -Be ($real.Shapes.Count + 600) -Because 'the switch loads the whole copy'
+
+        $out = Join-Path $TestDrive 'over-cap'
+        $result = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -GridPath $script:slOverCap `
+            -Families 'Enterprise' -PstnData $false -Shapes @('zzCapFiller001', 'nonGuestNoAct') -Stacks @('SPE_E3') `
+            -OutputDirectory $out -BaselineLabel 'left' -CandidateLabel 'right' -PassThru 6>&1
+        $diff = @($result | Where-Object { $_ -isnot [string] -and $null -ne $_.PSObject.Properties['invariants'] })[0]
+        $diff | Should -Not -BeNullOrEmpty -Because 'the orchestrator loaded the copy and returned its comparison'
+        $diff.invariants.verdict | Should -Be 'PASS'
+        $diff.seatsCompared | Should -Be 2
+        foreach ($side in @('baseline', 'candidate')) {
+            $run = Get-Content (Join-Path $out "run-$side.json") -Raw | ConvertFrom-Json
+            @($run.seats | Where-Object { $_.shape -eq 'zzCapFiller001' }).Count | Should -Be 1 -Because "${side}: the worker built the seat only the grown copy declares"
+            $run.scenarioErrors | Should -Be 0 -Because $side
+        }
     }
 }
 
 Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the Copilot identity fix)' {
     BeforeAll {
         Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
-        $script:fpGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:fpGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:fpUpn = $script:fpGrid.Base.UPN
         $script:fpCtxProps = @([UserContext].GetProperties() | ForEach-Object { $_.Name })
         function script:ConvertTo-FpCanonical {
@@ -1118,10 +1170,10 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
             $script:fpGrid.Traits[$name]._Tenant.AuditLogProfile[$script:fpUpn].ContainsKey('MicrosoftAgentInteractions') | Should -BeFalse -Because "$name predates the fix and must not carry the new key"
         }
     }
-    It 'builds the first-party-agent shapes on the six base seats the audit-log consumers meet the interaction on, each confirmed form beside an unconfirmed twin, each with its no-audit twin in the grid' {
+    It 'builds the first-party-agent shapes on the seven base seats the audit-log consumers meet the interaction on, each confirmed form beside an unconfirmed twin, each with its no-audit twin in the grid' {
         # nonGuestNoAct is 050's NO_ACTIVITY seat and, on a stack that holds Copilot, the idle Copilot holder of 100 (the stack decides holding): the seven consumer groups of the
         # plan are six base seats. 125's guest without a mailbox, 135's dormant forward, 130's POP3-only mailbox, and the two controls, the F1-fit seat (080, 081 and 265) and the
-        # entitled email-only seat (090, 091 and 256) -- twelve shapes.
+        # entitled email-only seat (090, 091 and 256); and since 2026-10-25 the 58.6 GB mailbox, 170's side of 050's gate -- fourteen shapes.
         $want = [ordered]@{
             nonGuestNoActAlMsAgentC = @('alMsAgentC'); nonGuestNoActAlMsAgent = @('alMsAgent')
             gNoMbxAlMsAgentC = @('guest', 'noMbx', 'alMsAgentC'); gNoMbxAlMsAgent = @('guest', 'noMbx', 'alMsAgent')
@@ -1129,9 +1181,10 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
             exLegacyAlMsAgentC = @('exchangeRows', 'emailOnly', 'legacyPop', 'alMsAgentC'); exLegacyAlMsAgent = @('exchangeRows', 'emailOnly', 'legacyPop', 'alMsAgent')
             nonGuestF1FitAlMsAgentC = @('f1Fit', 'alMsAgentC'); nonGuestF1FitAlMsAgent = @('f1Fit', 'alMsAgent')
             nonGuestEmailEntitledAlMsAgentC = @('exchangeRows', 'emailOnlyEntitled', 'alMsAgentC'); nonGuestEmailEntitledAlMsAgent = @('exchangeRows', 'emailOnlyEntitled', 'alMsAgent')
+            nonGuestNoActBigMbxAlMsAgentC = @('bigMbx', 'alMsAgentC'); nonGuestNoActBigMbxAlMsAgent = @('bigMbx', 'alMsAgent')
         }
-        $want.Count | Should -Be 12 -Because 'six base seats, each with a confirmed form and an unconfirmed twin'
-        @($script:fpGrid.Shapes.Keys | Where-Object { $_ -cmatch 'AlMsAgent' }).Count | Should -Be 12 -Because 'no first-party-agent shape beyond the twelve'
+        $want.Count | Should -Be 14 -Because 'seven base seats, each with a confirmed form and an unconfirmed twin'
+        @($script:fpGrid.Shapes.Keys | Where-Object { $_ -cmatch 'AlMsAgent' }).Count | Should -Be 14 -Because 'no first-party-agent shape beyond the fourteen'
         $plainSeats = @{}
         foreach ($shapeName in $script:fpGrid.Shapes.Keys) { $plainSeats[(@($script:fpGrid.Shapes[$shapeName]) -join ',')] = $shapeName }
         foreach ($name in $want.Keys) {
@@ -1157,14 +1210,14 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
             $seen.ContainsKey($seatKey) | Should -BeFalse -Because "shape $shapeName carries the same traits as $($seen[$seatKey]): the same seat twice doubles its sweep cost and tells a census nothing"
             $seen[$seatKey] = $shapeName
         }
-        $seen.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the grid carries 73 shapes with an audit-log trait, and a loop over none would pass'
+        $seen.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the grid carries 75 shapes with an audit-log trait, and a loop over none would pass'
     }
     It 'stamps the sparse entry exactly as the complete entry the collector writes for an account whose only record is a first-party-agent interaction: <Regime>' -ForEach @(
         @{ Regime = 'the coverage statement off, the state of every positive trait'; Coverage = $false }
         @{ Regime = 'an absence the log can measure, coverage stated with every family confirmed and read whole'; Coverage = $true }
     ) {
         # ConvertTo-AuditLogProfileEntry's entry for such an account: every count 0 or blank, the two verified flags false (neither is verified without a Copilot interaction), and the
-        # one count. The traits carry only the count (the file has no room for the rest), which is the same entry to the stamping -- a count the entry does not hold reads as the zero or
+        # one count. The traits carry only the count (the rest was left out while the grid file was at its size cap), which is the same entry to the stamping -- a count the entry does not hold reads as the zero or
         # the blank of the complete one -- in both regimes: unread while the absence cannot be measured, a measured 0 when it can.
         $complete = @{
             AppLaunches = 0; AppsDistinct = 0; AppLastLaunchUtc = ''; FlowAuthoringEvents = 0
@@ -1216,7 +1269,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
     BeforeAll {
         Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
         $null = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
-        $script:skGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:skGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         # Spellings the catalogue does not carry, each on purpose or on record:
         #   ZZ_TOTALLY_UNKNOWN_SUITE -- the deliberate unknown suite, alone and beside a known one;
         #   the two EEA no-Teams spellings -- ported verbatim from the PR #255 prototype. Neither
@@ -1338,7 +1391,7 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
     # the ServicePlans table does not list there is a grid Graph could never produce, and a shape
     # without its twin leaves a sweep nothing to compare the switched-off plan against.
     BeforeAll {
-        $script:dpGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:dpGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:dpTraits = @($script:dpGrid.Traits.Keys | Where-Object { $script:dpGrid.Traits[$_].ContainsKey('_DisabledPlans') } | Sort-Object)
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
@@ -1505,7 +1558,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
     # collector's shape and keyed by the Base UPN, with the context fields the audit stamps from
     # the same data set to agree with it.
     BeforeAll {
-        $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:tdUpn = $script:tdGrid.Base.UPN
     }
     It 'declares the five Cloud PC and Power BI tenant-data traits, the twenty-eight audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits and the two first-party-agent ones 2026-10-24), and no other' {
@@ -1644,7 +1697,7 @@ Describe 'SeatSweep.Compare.psm1 -- the worker copy is the pre-helper code: the 
             foreach ($v in $vals) { $names.Add($v); $i = $v.IndexOf('_'); if ($i -gt 0) { $names.Add($v.Substring(0, $i) + '_S_' + $v.Substring($i + 1)) } }
         }
         foreach ($n in @('EXCHANGE_S_STANDARD', 'EXCHANGE_S_ENTERPRISE', 'EXCHANGE_S_DESKLESS', 'EXCHANGE_S_FOUNDATION')) { $names.Add($n) }
-        $wcGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $wcGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         foreach ($lic in $wcGrid.ServicePlans.Keys) { foreach ($pn in @($wcGrid.ServicePlans[$lic])) { $names.Add($pn) } }
         $script:wcNames = $names.ToArray()
         $script:wcTreeMap = & $script:wcSku { param($Names, $Suites) Get-LoaPlanNameToStringIdMap -ServicePlanNames $Names -SuiteIncludes $Suites } $script:wcNames $script:wcSuites
@@ -2180,7 +2233,7 @@ Describe 'SeatSweep.Grid.psd1 -- the 2026-10-12 tenant-spend stacks, and the lic
     BeforeAll {
         # Self-contained: Test-SkuKnown and the two predicates read Helpers' module-scope catalogue, so this Describe loads and initialises it itself.
         Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
-        $script:tsGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:tsGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:tsSku = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
         $script:tsKeys = @($script:tsGrid.Stacks | ForEach-Object { @($_) -join '+' })
     }
@@ -3297,7 +3350,7 @@ Describe 'Compare-SeatSweepRuns -- a Tier-1 figure zeroed without the hatch is t
 
 Describe 'SeatSweep.Grid.psd1 -- shape names say what the OneDrive trait sets' {
     It 'uses the 60 GB trait on every *BigOd* shape and the 5 GB trait on the *Od5g* shapes' {
-        $grid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $grid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $big = @($grid.Shapes.Keys | Where-Object { $_ -like '*BigOd*' })
         $big.Count | Should -BeGreaterThan 0
         foreach ($s in $big) { @($grid.Shapes[$s]) | Should -Contain 'bigOd' -Because "$s says BigOd" }
@@ -3771,13 +3824,13 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker stamps the audit-log fields through
 '@
         [System.IO.File]::WriteAllText((Join-Path $script:apTree 'scenarios\999-ZzAuditProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
 
-        # The real grid without the audit-log traits this sweep does not use (the file has no room to grow, see Get-GridCopyText), plus ONE test-only trait and shape: the
+        # The real grid plus ONE test-only trait and shape: the
         # collection is not loaded (AuditLogLoaded false) while its profile holds a positive in every metric, the case "a count on the profile is not proof of a loaded
         # collection". The eighteen PR 2 audit traits of the real grid are the ones swept here.
         $script:apTraits = @('alLaunch', 'alFlow', 'alAgentAuthor', 'alAgentChat', 'alCopilot', 'alLaunchPartial',
                              'alLaunchC', 'alFlowC', 'alAgentAuthorC', 'alAgentChatC', 'alCopilotC', 'alLaunchPartialC', 'alMixedC',
                              'alZeroUnconfirmed', 'alZeroObserved', 'alZeroMeasured', 'alZeroPartial', 'alZeroDeadPipeline')
-        $gridText = Get-GridCopyText -KeepTraits $script:apTraits
+        $gridText = Get-GridCopyText
         $eol = "`n"
         if ($gridText.Contains("`r`n")) { $eol = "`r`n" }
         $unloadedTrait = @'
@@ -3997,7 +4050,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
 '@
         [System.IO.File]::WriteAllText((Join-Path $script:pvTree 'scenarios\999-ZzPvaProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
         # EVERY stack of the grid, three shapes each: the plain F1-fit seat, the confirmed authoring seat (its twin) and the control, which takes the plan off.
-        $script:pvGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:pvGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:pvOff = $script:pvGrid.Traits['disPvaO365']._DisabledPlans
         $script:pvStacks = @($script:pvGrid.Stacks | ForEach-Object { @{ Key = (@($_) -join '+'); Skus = [string[]]@($_) } })
         $script:pvShapes = @('nonGuestF1Fit', 'nonGuestF1FitAlAgentAuthorC', 'nonGuestF1FitAlAgentAuthorPvaOffC')

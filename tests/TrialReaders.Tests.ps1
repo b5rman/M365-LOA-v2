@@ -769,7 +769,7 @@ Describe 'TrialReaders sweep stacks -- Entra ID P2 beside the trial, and the Ent
 
 Describe 'TrialReaders grid -- the six stacks the seat sweep measures' {
     BeforeAll {
-        $script:t7Grid = Import-PowerShellDataFile -Path (Join-Path $script:trRoot 'tools\SeatSweep.Grid.psd1')
+        $script:t7Grid = Import-PowerShellDataFile -Path (Join-Path $script:trRoot 'tools\SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:t7Keys = @($script:t7Grid.Stacks | ForEach-Object { (@($_) -join '+') })
     }
 
