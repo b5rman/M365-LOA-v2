@@ -530,6 +530,42 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **Copilot holders the confirmed audit log shows prompting are read as active, and the Watchlist
+  wording no longer claims zero use.** No kind is confirmed yet, so the log-based changes reach no
+  real run until a later change confirms a kind by naming it, after a first live run on a tenant
+  whose log records it. A Microsoft 365 Copilot holder whom the confirmed log shows sending verified
+  prompts is read as active, with no reclaim, even if the usage report shows no Copilot activity or
+  was not available. The card says whether that report was read and what the log saw: Copilot
+  interactions, dated active days, work-resource use, prompts and the three hosts used most. An idle
+  Copilot holder whom the confirmed log shows at work in any confirmed kind gets the watchlist card,
+  Copilot adoption to review, instead of no Copilot card. That card names the evidence and, beside
+  Copilot interactions with no verified prompt, says that none of them is a verified prompt. Copilot
+  interactions the confirmed log shows inside Teams count as Teams activity, so the no-Teams suite
+  swap, the standalone Teams reclaim and the Exchange-only downgrade are not proposed for that user;
+  cards held back for them show what any Teams user sees. A confirmed agent authoring event
+  (building a Copilot Studio agent) keeps the seat off Microsoft 365 F1 while the current licence's
+  Copilot Studio for Teams plan is switched on: frontline checks propose F3 instead, and the
+  F3-to-F1 review shows its figure for comparison only, booking nothing. Agent or Copilot chat alone
+  never does this. The guest review names a guest's Copilot and agent evidence once, beside any
+  Power Apps or flow evidence its note names. Add-on shelfware cards name the audit-log evidence in
+  a sentence of their own, at the same figure. The executive and text summaries gain a Copilot
+  audit-log row (measured, or observed with its reason) and counts of Copilot holders by dated
+  active days. The dashboard shows each holder's audit-log figures and, only when measured, the
+  median Copilot interactions per active holder; a holder the log shows prompting counts as used in
+  the Provisioned vs Used matrix. In the user CSV, the Copilot Days Active column is left blank when
+  the log could not date every one of a holder's Copilot interactions; the interaction count is
+  kept. The four wording changes below apply to every run, including runs without audit-log
+  collection. Every Watchlist label reads "Copilot adoption to review", and no watchlist text in the
+  summaries or on the dashboard says "zero Copilot usage" any more, because a holder on the
+  watchlist may have no usage report or may show confirmed audit activity. The watchlist card says
+  "No Copilot activity recorded in the usage report." where that report was read, and "Copilot usage
+  could not be measured from the usage report" where it was not. The Word report's Copilot pipeline
+  table again lists the pipeline lines its parser had dropped, and an older run's summary no longer
+  lists the watchlist line twice. The dashboard's Copilot app gap lists say whether the usage report
+  was read, and read "not reported" when it was not. A run whose only unmeasured Copilot cards are
+  watchlist cards now reads as unmeasured on the dashboard, where it read as measured before.
+  Nothing in the audit's Graph calls or permissions changes.
+
 - **Per-user Power Apps, Power Automate and Copilot activity reaches the assessments only for a
   confirmed kind.** The kinds are Power Apps launches, Power Automate flow authoring and Copilot
   activity. A later change confirms a kind by naming it, after a first live run on a tenant whose
