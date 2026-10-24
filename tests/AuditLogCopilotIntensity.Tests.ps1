@@ -115,7 +115,7 @@ BeforeAll {
             AppLaunches = 0; AppsDistinct = 0; AppLastLaunchUtc = ''; FlowAuthoringEvents = 0
             CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true
             CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4; CopilotPluginsEnabled = 1
-            AgentInteractions = 0; AgentAuthoringEvents = 0; CopilotOtherInteractions = 0
+            AgentInteractions = 0; AgentAuthoringEvents = 0; CopilotOtherInteractions = 0; MicrosoftAgentInteractions = 0
         }
         foreach ($key in $Set.Keys) { $entry[$key] = $Set[$key] }
         foreach ($key in $Without) { $entry.Remove($key) }
