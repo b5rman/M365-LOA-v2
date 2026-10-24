@@ -821,7 +821,7 @@ Describe 'Build-UserRow -- the fourteen audit-log evidence columns, 109-122 (aud
             # Column 122 is NOT a Copilot-licence column (it is not in $script:alCopilotColumns below): it is written for every account, a Copilot holder or not (DC).
             'Microsoft First-Party Agent Interactions' = 'MicrosoftAgentInteractions'
         }
-        $script:alCopilotColumns =@('Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts', 'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions')
+        $script:alCopilotColumns = @('Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts', 'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions')
         $script:alTextFields = @('PpAppLastLaunchUtc', 'CopilotLastInteractionUtc', 'CopilotHosts')
         # Every field at its own distinct positive value (the text fields as text), so a column read from the wrong field shows.
         $script:alValues = [ordered]@{

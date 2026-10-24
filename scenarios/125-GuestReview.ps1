@@ -1546,7 +1546,7 @@
             # sentence after it says WHAT the log shows, once, in the words every other card uses (Helpers' Get-AuditLogUseItem: "4 agent interactions observed in the last 90
             # days"). THE RULE THAT KEEPS EACH FACT ONCE (PR 3, review finding N2, which gave the phrase a family scope): the Power Platform note at the end of the card names a
             # Power Apps launch or a flow authoring event ($ppUse125.State is 'Positive': "Note: the audit log shows <use> by this guest"), so this sentence is asked for the
-            # COPILOT family only (-Families @('copilot'): an agent interaction, an agent authoring event, a Copilot interaction -- none of them a launch or a flow event), and
+            # COPILOT family only (-Families @('copilot'): an agent interaction, an agent authoring event, a Copilot interaction or, since the identity fix, a Microsoft first-party agent interaction -- none of them a launch or a flow event), and
             # the two never repeat a fact. It is written whenever the log shows any use ($guestAuditHumanUse125) and the copilot family has something to name, so a seat holding
             # BOTH a launch (or a flow event) and a copilot-family count renders the note's launch AND this sentence for the rest, each fact once (PR 2 left the copilot count
             # off the card there). With no copilot-family count the item is empty and nothing is written; where the log cannot speak (strict D1) the item is empty too, so every
