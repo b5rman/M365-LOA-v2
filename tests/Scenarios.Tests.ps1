@@ -4201,7 +4201,7 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
     }
 
     Context 'RC2 (finding #34) -- COPILOT_WATCHLIST hedges when Copilot usage was not measured' {
-        It 'Drops the "zero Copilot activity" assertion and demotes to Review when CopilotData is withheld' {
+        It 'Says the usage "could not be measured from the usage report" (no activity claimed, never zero) and demotes to Review when CopilotData is withheld' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
             $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 100
@@ -4213,11 +4213,12 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
             $watchlist | Should -Not -BeNullOrEmpty
             $watchlist.Confidence | Should -Be 'Review'
             $watchlist.Savings | Should -Be 0
-            $watchlist.Text | Should -Match 'could not be measured'
+            $watchlist.Text | Should -Match 'could not be measured from the usage report \(the Copilot usage report was unavailable\)' -Because 'the owner''s phrase (decision 2026-10-24), with the parenthesis the dashboard''s availability flag reads'
             $watchlist.Text | Should -Not -Match 'zero Copilot activity'
+            $watchlist.Text | Should -Not -Match 'No Copilot activity recorded' -Because 'the report was not available, so it recorded nothing to quote'
         }
 
-        It 'Stays Medium with the "zero Copilot activity" assertion when CopilotData is present (unchanged behavior -- every pre-existing fixture)' {
+        It 'Stays Medium and Savings 0, and says "No Copilot activity recorded in the usage report." -- never "zero Copilot activity" -- when CopilotData is present (owner decision 2026-10-24: the wording changed on every run; classification, confidence and savings did not)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
             $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 100
@@ -4226,7 +4227,9 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
             $watchlist = $results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' }
             $watchlist | Should -Not -BeNullOrEmpty
             $watchlist.Confidence | Should -Be 'Medium'
-            $watchlist.Text | Should -Match 'zero Copilot activity'
+            $watchlist.Savings | Should -Be 0
+            $watchlist.Text | Should -Match 'No Copilot activity recorded in the usage report\.'
+            $watchlist.Text | Should -Not -Match 'zero Copilot activity'
         }
     }
 }

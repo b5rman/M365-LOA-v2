@@ -2042,53 +2042,50 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
             return $seat
         }
         # PR 3 (Task 3), the re-pointing: the confirmed count is now workload activity in 100's gate, so the idle holder the log shows at work takes the WATCHLIST card (Savings 0) where PR 2
-        # asserted "no card". The helpers below say what that card is. The evidence sentence of its own (and, beside Copilot interactions, the prompt sentence) follow the lead. The measured
-        # lead is master's "assigned with zero Copilot activity, but user is active in M365 workloads" while the log holds no copilot-family evidence (a launch or a flow authoring event is no
-        # Copilot activity, so the sentence stays true); beside ANY copilot-family evidence (agent authoring, agent interactions, Copilot interactions) the lead is split -- the licence and the
-        # workloads without the Copilot clause, then "The usage report showed no Copilot activity." as a sentence of its own (the veto-alone ACTIVE card's words) -- so no bullet runs past
-        # 40 words on the dashboard and "zero" is never said beside Copilot-related use. The unmeasured arm's lead never said zero and is unchanged. -Measured is the arm (the usage
-        # report was downloaded) and decides the sentence that follows the evidence; -CopilotFamily says whether the evidence includes a copilot-family count.
+        # asserted "no card". The helpers below say what that card is. The evidence sentence of its own (and, beside Copilot interactions, the prompt sentence) follow the lead. Owner decision
+        # 2026-10-24 (ledger I3-5): the card never says "zero", whatever the audit state. The measured lead is the licence and the workloads, then "No Copilot activity recorded in the usage
+        # report." as a sentence of its own, on every run and beside every kind of evidence (it no longer depends on the log); the unmeasured arm says "Copilot usage could not be measured from
+        # the usage report (the Copilot usage report was unavailable)". -Measured is the arm (the usage report was downloaded) and decides the sentence that follows the evidence.
         function script:Get-KsCpWatchMiddle {
-            param([string]$Phrase, [bool]$CopilotUse, [bool]$CopilotFamily, [bool]$Measured = $true)
+            param([string]$Phrase, [bool]$CopilotUse, [bool]$Measured = $true)
             $audit = " The audit log shows $Phrase observed in the last 90 days."
             if ($CopilotUse) { $audit += ' None of the Copilot interactions is a verified prompt.' }
-            if (-not $Measured) { return " assigned; user is active in M365 workloads.$audit Copilot usage could not be measured this run (the Copilot usage report was unavailable)" }
-            if ($CopilotFamily) { return " assigned, and the user is active in M365 workloads. The usage report showed no Copilot activity.$audit Candidate for enablement/training before reclaiming." }
-            return " assigned with zero Copilot activity, but user is active in M365 workloads.$audit Candidate for enablement/training before reclaiming."
+            if (-not $Measured) { return " assigned; user is active in M365 workloads.$audit Copilot usage could not be measured from the usage report (the Copilot usage report was unavailable)" }
+            return " assigned, and the user is active in M365 workloads. No Copilot activity recorded in the usage report.$audit Candidate for enablement/training before reclaiming."
         }
         function script:Assert-KsCpWatchCard {
-            param($Rec, [string]$Phrase, [bool]$CopilotUse, [bool]$CopilotFamily, [bool]$Measured = $true, [string]$What)
+            param($Rec, [string]$Phrase, [bool]$CopilotUse, [bool]$Measured = $true, [string]$What)
             $Rec | Should -Not -BeNullOrEmpty -Because "$What : the holder the log shows at work gets a card"
             $Rec.Tag | Should -BeExactly 'COPILOT_WATCHLIST' -Because $What
             $Rec.Savings | Should -Be 0 -Because "$What : the watchlist card books nothing"
             $Rec.Tier | Should -Be 2 -Because $What
             $Rec.Category | Should -BeExactly 'Copilot At Risk' -Because $What
             $Rec.Confidence | Should -BeExactly $(if ($Measured) { 'Medium' } else { 'Review' }) -Because "$What : the confidence is the arm's own, as on master"
-            $Rec.Text | Should -BeLike ('M365 Copilot (Business) (*' + [WildcardPattern]::Escape((Get-KsCpWatchMiddle -Phrase $Phrase -CopilotUse $CopilotUse -CopilotFamily $CopilotFamily -Measured $Measured)) + '*') -Because "$What : the lead, (beside copilot-family evidence) the usage-report sentence, the evidence sentence of its own and (beside Copilot interactions) the prompt sentence, in this order"
-            if ($CopilotFamily) { $Rec.Text | Should -Not -BeLike '*zero Copilot activity*' -Because "$What : the log HAS shown Copilot-related use, so the card never claims zero" }
+            $Rec.Text | Should -BeLike ('M365 Copilot (Business) (*' + [WildcardPattern]::Escape((Get-KsCpWatchMiddle -Phrase $Phrase -CopilotUse $CopilotUse -Measured $Measured)) + '*') -Because "$What : the lead (with, on the measured arm, the owner's usage-report sentence), the evidence sentence of its own and (beside Copilot interactions) the prompt sentence, in this order"
+            $Rec.Text | Should -Not -BeLike '*zero Copilot activity*' -Because "$What : being on the watchlist never establishes zero Copilot use, so no form of the card says it (owner decision 2026-10-24)"
+            $Rec.Text | Should -Not -BeLike '*The usage report showed no Copilot activity*' -Because "$What : those are the audit-only ACTIVE card's words; the watchlist card says what the report recorded"
             if ($CopilotUse) { $Rec.Text | Should -BeLike '*None of the Copilot interactions is a verified prompt.*' -Because "$What : Copilot interactions are named, so the prompt sentence follows" }
             else { $Rec.Text | Should -Not -BeLike '*None of the Copilot interactions*' -Because "$What : no Copilot interaction is named, so no sentence about a verified prompt" }
-            if ($Measured -and -not $CopilotFamily) { $Rec.Text | Should -Not -BeLike '*The usage report showed no Copilot activity*' -Because "$What : with no copilot-family evidence the lead is master's, whole" }
         }
     }
 
     # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses. PR 3 (Task 3)
-    # adds the evidence phrase the WATCHLIST card names ("3 Power Apps launches"), whether the evidence is a Copilot interaction (CopilotUse: adds the sentence "None of the Copilot
-    # interactions is a verified prompt.") and whether it is copilot-family evidence at all (CopilotFamily: splits the lead and adds "The usage report showed no Copilot activity."). No leg
-    # carries a prompt: a verified prompt makes the holder COPILOT_ACTIVE, which the Intensity container pins.
+    # adds the evidence phrase the WATCHLIST card names ("3 Power Apps launches") and whether the evidence is a Copilot interaction (CopilotUse: adds the sentence "None of the Copilot
+    # interactions is a verified prompt."). The lead is the same beside every leg (owner decision 2026-10-24). No leg carries a prompt: a verified prompt makes the holder COPILOT_ACTIVE,
+    # which the Intensity container pins.
     $ksCpLegs = @(
-        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches'; CopilotUse = $false; CopilotFamily = $false }
-        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events'; CopilotUse = $false; CopilotFamily = $false }
-        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event'; CopilotUse = $false; CopilotFamily = $true }
-        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions'; CopilotUse = $false; CopilotFamily = $true }
-        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions'; CopilotUse = $true; CopilotFamily = $true }
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches'; CopilotUse = $false }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events'; CopilotUse = $false }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event'; CopilotUse = $false }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions'; CopilotUse = $false }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions'; CopilotUse = $true }
     )
     $ksCpCases = foreach ($cpArm in @('removal', 'rightsize')) {
-        foreach ($leg in $ksCpLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse; CopilotFamily = $leg.CopilotFamily } }
+        foreach ($leg in $ksCpLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
     }
     # Task 8a, item 1: the same five legs on a GUEST, with a mailbox and with none.
     $ksCpGuestCases = foreach ($cpGuestKind in @('with a mailbox', 'with no mailbox')) {
-        foreach ($leg in $ksCpLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse; CopilotFamily = $leg.CopilotFamily } }
+        foreach ($leg in $ksCpLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
     }
 
     It '<Arm> arm: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot seat -- 100 alone writes the WATCHLIST card at Savings 0 and beside 050 (which withdraws its own card) the same card and no money; the unconfirmed twin and the twin confirmed for another family are master''s cards' -ForEach $ksCpCases {
@@ -2107,7 +2104,7 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
         ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "$Name in a confirmed $Family family contradicts 'zero M365 workload activity'"
         ($hit.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'the reclaim was the only card 100 wrote for this seat; the log shows the holder at work, so the watchlist card takes its place'
-        Assert-KsCpWatchCard -Rec (Select-KsNaRec $hit 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -CopilotFamily $CopilotFamily -What "100 alone, $Name"
+        Assert-KsCpWatchCard -Rec (Select-KsNaRec $hit 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -What "100 alone, $Name"
 
         # beside 050: master has 050's whole-licence card and 100 stands down on its presence; on audit use 050 withdraws it and 100 must not take its place with the add-on's money
         $pairBase = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotPair
@@ -2115,7 +2112,7 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         $pair = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotPair
         Assert-KsInt $pair.Seat.$Prop $Value $Prop
         ($pair.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because '050 withdraws its card on the audit use and 100 writes the watchlist card, not the add-on''s money, in its place'
-        Assert-KsCpWatchCard -Rec (Select-KsNaRec $pair 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -CopilotFamily $CopilotFamily -What "100 beside 050, $Name"
+        Assert-KsCpWatchCard -Rec (Select-KsNaRec $pair 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -What "100 beside 050, $Name"
         (Select-KsNaRec $pair 'COPILOT_WATCHLIST').Text | Should -BeExactly (Select-KsNaRec $hit 'COPILOT_WATCHLIST').Text -Because 'beside 050 the card is the one 100 writes alone'
         @($pair.Recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
 
@@ -2149,7 +2146,7 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
         ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "$Name in a confirmed $Family family contradicts 'zero M365 workload activity' for a guest as for a member"
         ($hit.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'the reclaim was the only card 100 wrote for this guest; the log shows the guest at work, so the watchlist card takes its place'
-        Assert-KsCpWatchCard -Rec (Select-KsNaRec $hit 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -CopilotFamily $CopilotFamily -What "100 on a guest $Guest, $Name"
+        Assert-KsCpWatchCard -Rec (Select-KsNaRec $hit 'COPILOT_WATCHLIST') -Phrase $Phrase -CopilotUse $CopilotUse -What "100 on a guest $Guest, $Name"
 
         # the unconfirmed twin and the twin confirmed for another family are master's card, byte for byte
         Assert-KsNaSameRun (Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotOnly) $master 'the unconfirmed guest twin'
@@ -2175,7 +2172,7 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         ($hit.Tags -contains 'COPILOT_RECLAIM') | Should -BeFalse -Because "a launch in a confirmed family contradicts the premise of the $Form card as it does the booked one"
         $copilotCards = @($hit.Recs | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' })
         $copilotCards.Count | Should -Be 1 -Because 'the stub''s card is not 100''s; 100 writes the one watchlist card for this seat'
-        Assert-KsCpWatchCard -Rec $copilotCards[0] -Phrase '3 Power Apps launches' -CopilotUse $false -CopilotFamily $false -Measured $Measured -What "100, $Form"
+        Assert-KsCpWatchCard -Rec $copilotCards[0] -Phrase '3 Power Apps launches' -CopilotUse $false -Measured $Measured -What "100, $Form"
 
         Assert-KsNaSameRun (Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @() @tenantArgs) -Scenarios $scenarios) $master 'the unconfirmed twin'
     }
@@ -2204,27 +2201,22 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsNaSameRun $run $master $Name
     }
 
-    It 'an ACTIVE seat (it reads and writes mail) gets master''s WATCHLIST card with the audit sentence added after the lead when <Name> is confirmed: the stand-down is no gate on the pipeline, and the card is otherwise master''s' -ForEach $ksCpLegs {
+    It 'an ACTIVE seat (it reads and writes mail) gets the WATCHLIST card of a seat the log says nothing about (the owner''s wording) with the audit sentence added after the usage-report sentence when <Name> is confirmed: the stand-down is no gate on the pipeline, and the card is otherwise that card' -ForEach $ksCpLegs {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
         $base = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
         ($base.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'non-vacuity: an active seat with no Copilot usage is 100''s training candidate, and 050 does not fire on it'
         $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
-        # master's card plus exactly the sentences the log adds (and, beside copilot-family evidence, the lead split in two: the licence and the workloads without the Copilot clause, then the
-        # usage-report sentence of its own, then the audit sentence(s))
+        # the unaudited seat's card plus exactly the sentences the log adds, after the lead and the usage-report sentence: the lead is the owner's wording (decision 2026-10-24) beside every
+        # leg, so it no longer depends on what the log holds
         $baseCard = Select-KsNaRec $base 'COPILOT_WATCHLIST'
         $hitCard = Select-KsNaRec $hit 'COPILOT_WATCHLIST'
-        $baseCard.Text | Should -BeLike '*assigned with zero Copilot activity, but user is active in M365 workloads (100 emails). Candidate for enablement/training*' -Because 'non-vacuity: master''s lead is the one the split replaces, and the seat''s workload detail follows it'
+        $baseCard.Text | Should -BeLike '*assigned, and the user is active in M365 workloads (100 emails). No Copilot activity recorded in the usage report. Candidate for enablement/training*' -Because 'non-vacuity: the owner''s lead and usage-report sentence stand on a seat the log says nothing about, and the seat''s workload detail follows the lead'
         $audit = " The audit log shows $Phrase observed in the last 90 days."
         if ($CopilotUse) { $audit += ' None of the Copilot interactions is a verified prompt.' }
-        if ($CopilotFamily) {
-            $expectedText = $baseCard.Text.Replace('assigned with zero Copilot activity, but user is active in M365 workloads', 'assigned, and the user is active in M365 workloads').Replace(' Candidate for enablement/training', " The usage report showed no Copilot activity.$audit Candidate for enablement/training")
-        }
-        else {
-            $expectedText = $baseCard.Text.Replace(' Candidate for enablement/training', "$audit Candidate for enablement/training")
-        }
-        $expectedText | Should -Not -BeExactly $baseCard.Text -Because 'non-vacuity: the expected card differs from master''s'
-        $hitCard.Text | Should -BeExactly $expectedText -Because "$Name confirmed on an active seat: master's card with the evidence sentence of its own after the lead"
+        $expectedText = $baseCard.Text.Replace(' Candidate for enablement/training', "$audit Candidate for enablement/training")
+        $expectedText | Should -Not -BeExactly $baseCard.Text -Because 'non-vacuity: the expected card differs from the unaudited seat''s'
+        $hitCard.Text | Should -BeExactly $expectedText -Because "$Name confirmed on an active seat: the unaudited seat's card with the evidence sentence of its own after the usage-report sentence"
         $hitCard.Savings | Should -Be $baseCard.Savings
         $hitCard.Confidence | Should -BeExactly $baseCard.Confidence
         $hitCard.Tier | Should -Be $baseCard.Tier

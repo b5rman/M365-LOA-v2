@@ -774,7 +774,10 @@ function Build-ExecutiveSummary {
     $shelfwareSavings = & $catSavings "Shelfware"
     & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)" (& $tagCount @('INACTIVE_ADDON')) $(if ($shelfwareSavings -ne 0) { $shelfwareSavings } else { "" }) ""
     & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
-    & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
+    # The category name stays (it is the assessment category); only the parenthesis changed (owner decision 2026-10-24, ledger I3-5): the WATCHLIST population holds the
+    # holders whose usage report was never downloaded and the holders the confirmed audit log shows using Copilot, so no label may say "zero usage". The same words are on
+    # the dashboard's tile, subtitle and guide entry and on the two .txt lines below; the Reclaim label above is untouched.
+    & $addRow "Tier 1" "Copilot At Risk (Copilot adoption to review, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     # B3 (run 20260903_100239): this label promises the REMOVABLE finding (020's
     # SHARED_MAILBOX card), but $catCount/$catSavings("Shared Mailbox") booked every row
     # whose PRIMARY is that category -- including 020's SHARED_MAILBOX_RETAIN cards, which
@@ -2275,7 +2278,10 @@ function Export-OptimizationSummaryText {
         [void]$sb.AppendLine("    Unused premium add-ons                 : $shelfwareTagCount flagged (no separate amount is shown here; amounts may be attributed to each user's primary finding)")
     }
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
-    [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
+    # Owner decision 2026-10-24 (ledger I3-5): the label says "Copilot adoption to review", never "zero usage" -- the watchlist holds holders whose usage report was never
+    # downloaded and holders the confirmed audit log shows using Copilot. The label is longer than this block's colon column, so it keeps ONE space before the colon (as
+    # the longer labels around it do); every other line of the block is byte for byte what it was.
+    [void]$sb.AppendLine("    Copilot at risk (Copilot adoption to review) : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
     [void]$sb.AppendLine("    Shared mailbox (no license needed <50 GB) : $E$($sharedMbxRemovableSav.ToString('N2'))  ($sharedMbxRemovableCount flagged)")
     [void]$sb.AppendLine("    Never signed in (no Entra sign-in record) : $E$($neverSignedInSav.ToString('N2'))  ($neverSignedIn flagged)")
     [void]$sb.AppendLine("    Shared mailbox candidate (UserMbx as group endpoint) : $E$($sharedMbxCandSav.ToString('N2'))  ($sharedMbxCandCount flagged)")
@@ -2457,7 +2463,8 @@ function Export-OptimizationSummaryText {
         [void]$sb.AppendLine("    Unused premium add-ons                 : $shelfwareTagCount flagged (no separate amount is shown here; amounts may be attributed to each user's primary finding)")
     }
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
-    [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
+    # The same neutral label as the TIER 1 line above (owner decision 2026-10-24, ledger I3-5), one space before the colon.
+    [void]$sb.AppendLine("    Copilot at risk (Copilot adoption to review) : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
     # B10: two lines over the one 'Shared Mailbox' primary partition (see the derivation
     # above). The removal line always renders (it IS the pre-B10 line for a run with no
     # NON_HUMAN_PREMIUM carrier); the downgrade line renders only when that finding exists,

@@ -407,7 +407,8 @@
                         $results.Add($rec)
                     }
                 } else {
-                    # WATCHLIST - zero Copilot but active workloads (training candidate)
+                    # WATCHLIST - Copilot adoption to review: active workloads, and either no Copilot activity in the usage report (a training candidate), usage that
+                    # could not be measured (verify first), or Copilot use only the audit log shows (the evidence sentences below).
                     $wlParts = [System.Collections.Generic.List[string]]::new()
                     if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
                     # BF-145: same second half as BF-048 below -- routing the reader here is
@@ -429,37 +430,35 @@
                     # Audit-log PR 3 (spec 6.2 and 6.4): what the log shows is a sentence of its own after the lead -- "The audit log shows <item>." -- and never a part of
                     # the lead's workload list (five signals on a partial window measured 33 words on their own, plan finding N5). Where that evidence includes Copilot
                     # interactions, a second sentence says none of them is a verified prompt (a verified prompt makes the holder COPILOT_ACTIVE above, so on this arm none
-                    # is). Where it includes ANY copilot-family use (agent interactions, agent authoring or Copilot interactions: the item scoped to the copilot family),
-                    # the measured lead stops saying "zero Copilot activity" -- the log HAS shown Copilot-related use, so a lead claiming zero would read as if it had seen
-                    # none -- and names the licence and the workloads alone; the words the veto-alone ACTIVE card already uses follow as a sentence of their own, "The usage
-                    # report showed no Copilot activity.", before the audit sentences. The split also keeps every bullet inside the 40-word rule (keeping that clause in a
-                    # one-sentence lead would measure 41 words for a Copilot Business holder whose seven workload counts are all positive). All of it is empty while nothing is
-                    # confirmed (strict D1), which leaves the card byte for byte master's, and a launch or a flow event alone keeps master's lead. The unmeasured arm never
-                    # said zero, so its lead is unchanged and its audit sentences sit before the unmeasured notice.
+                    # is). Both are empty while nothing is confirmed (strict D1); the unmeasured arm puts them before its notice.
+                    # Owner decision 2026-10-24 (ledger I3-5), a wording decision only: being on this watchlist never establishes ZERO Copilot use -- the usage report may be unavailable, or
+                    # the confirmed audit log may show Copilot activity -- so no form of the card says "zero", whatever the audit state. The evidence distinctions are in the supporting text, in
+                    # the owner's phrases: a usage report that was read and holds no activity says "No Copilot activity recorded in the usage report." (the sentence after the lead, on EVERY
+                    # run, so the lead no longer depends on what the audit log holds and every bullet stays inside the 40-word rule on the widest seats), a report that was not available says
+                    # "Copilot usage could not be measured from the usage report" (the unmeasured arm below), and the audit sentences describe what the log saw without implying inactivity.
+                    # Classification, confidence, savings, tier, the at-risk tail and the mailbox note are untouched.
                     $wlAuditItem100 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant
-                    $wlCopilotItem100 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
                     $wlAuditText100 = ''
                     if (-not [string]::IsNullOrWhiteSpace($wlAuditItem100)) {
                         $wlAuditText100 = " The audit log shows $wlAuditItem100."
                         if ($copilotUse100.State -eq 'Positive') { $wlAuditText100 += ' None of the Copilot interactions is a verified prompt.' }
                     }
-                    $wlLead100 = if (-not [string]::IsNullOrWhiteSpace($wlCopilotItem100)) {
-                        "assigned, and the user is active in M365 workloads$wlDetail. The usage report showed no Copilot activity."
-                    } else {
-                        "assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail."
-                    }
+                    $wlLead100 = "assigned, and the user is active in M365 workloads$wlDetail. No Copilot activity recorded in the usage report."
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
                     # RC2 (finding #34): mirrors the RECLAIM branch's own $copilotMeasured
-                    # check above -- when the Copilot report failed to download, "zero
-                    # Copilot activity" is unmeasured, not confirmed, so a genuinely active
+                    # check above -- when the Copilot report failed to download, "no Copilot
+                    # activity" is unmeasured, not confirmed, so a genuinely active
                     # Copilot user must not be asserted a non-adopter/training candidate.
+                    # The unmeasured notice below keeps the parenthesis "(the Copilot usage report was unavailable)" byte for byte: M365-Heatmap.ps1's
+                    # availability flag ($copilotUsageMeasured) matches the phrase "Copilot usage report was unavailable" on the cards of a run, so the
+                    # dashboard still reads such a run as unmeasured (plan finding T1).
                     if ($copilotMeasured) {
                         $rec.Text = "$copilotVariant $cpPriceTag $wlLead100$wlAuditText100 Candidate for enablement/training before reclaiming.$cpAtRiskTail$copilotMailboxNote"
                         $rec.Confidence = 'Medium'
                     } else {
-                        $rec.Text = "$copilotVariant $cpPriceTag assigned; user is active in M365 workloads$wlDetail.$wlAuditText100 Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate.$cpAtRiskTail$copilotMailboxNote"
+                        $rec.Text = "$copilotVariant $cpPriceTag assigned; user is active in M365 workloads$wlDetail.$wlAuditText100 Copilot usage could not be measured from the usage report (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate.$cpAtRiskTail$copilotMailboxNote"
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = 0; $rec.Tier = 2

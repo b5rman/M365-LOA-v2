@@ -515,7 +515,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Bundle Opportunity';      Desc='Standalone apps cheaper as suite'; CatKey='bundle.opportunity';               TagKey=@('BUNDLE_OPPORTUNITY');     Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Web-Only Mailbox'; Desc='Web-only usage, <2 GB mailbox';  CatKey='^exchange.kiosk.candidate$';         TagKey=@('EXO_KIOSK');              Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding all mail';    CatKey='^forwarding.mailbox$';            TagKey=@('FORWARDING_MAILBOX');     Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Zero usage, active in M365';       CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Copilot adoption to review, active in M365'; CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
     [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3; LicenseFilter='licensed'; LicenseFilterTags=@('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') }
@@ -588,7 +588,7 @@ $_autoTileDesc = @{
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
     'Copilot'                          = 'Copilot license holder'
-    'Copilot Watchlist'                = 'Zero Copilot usage, active in M365'
+    'Copilot Watchlist'                = 'Copilot adoption to review, active in M365'
     'Copilot Prerequisite'             = 'Missing prerequisite for Copilot'
     'Copilot Studio'                   = 'Copilot Studio license holder'
     'AI Add-On Overlap'                = 'AI add-on covered by existing suite'
@@ -634,7 +634,7 @@ $_autoTileDesc = @{
     'Business Premium Review'          = 'Business Premium, security features unused'
     'Copilot Adoption'                 = 'Copilot license holder'
     'Copilot Active'                   = 'Active Copilot user (any secondary savings shown)'
-    'Copilot At Risk'                  = 'Zero Copilot usage, active in M365'
+    'Copilot At Risk'                  = 'Copilot adoption to review, active in M365'
     'Defender Overlap'                 = 'Defender add-on covered by E5 suite'
     'E3 to E1 Review'                  = 'E3, web-only with small mailbox'
     'Exchange Kiosk Candidate'         = 'EXO Plan 1 OWA-only, under 2 GB'
@@ -4566,7 +4566,7 @@ function showTileGuide() {
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',
-    'Copilot At Risk':'Zero Copilot usage but the user is active in M365. Enablement or training may drive adoption.',
+    'Copilot At Risk':'Copilot adoption to review: the user is active in M365 workloads, and either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
     'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',

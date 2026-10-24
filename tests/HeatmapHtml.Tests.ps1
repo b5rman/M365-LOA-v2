@@ -1465,6 +1465,18 @@ Describe 'M365-Heatmap.ps1 -- tag-based tile membership' {
         $carTiles[0].users | Should -Be 1
     }
 
+    It 'The Copilot At Risk tile of the rendered page carries the subtitle "Copilot adoption to review, active in M365", not the old zero-usage one (owner decision 2026-10-24)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'w@c.com' -Name 'Watch' -Category 'Copilot At Risk' -AllTags 'COPILOT_WATCHLIST' -Savings '0' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-watchlist-desc')
+        $carTiles = @(Get-Tiles $html | Where-Object { $_.label -eq 'Copilot At Risk' })
+        $carTiles.Count | Should -Be 1
+        $carTiles[0].desc | Should -BeExactly 'Copilot adoption to review, active in M365'
+        $html | Should -Not -Match 'Zero usage, active in M365'
+        $html | Should -Not -Match 'Zero Copilot usage'
+    }
+
     It 'Tile JSON carries tags[] and no recKey; the modal matches on RawTags' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10' -Tier '1')
@@ -3176,9 +3188,30 @@ Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh
         $script:autoTileDescBody = ($script:heatmapLines3[($startIdx - 1)..$endIdx]) -join "`n"
     }
 
-    It "Fixes the 'Copilot Watchlist' subtitle -- 100 checks zero usage, not decline" {
+    It "The 'Copilot Watchlist' and 'Copilot At Risk' subtitles say adoption to review -- never zero usage, never decline (owner decision 2026-10-24, ledger I3-5)" {
+        # The watchlist population holds holders whose usage report never downloaded and holders the confirmed audit log shows using Copilot, so it establishes no zero usage.
         $script:autoTileDescBody | Should -Not -Match "'Copilot Watchlist'\s*=\s*'Copilot usage declining'"
-        $script:autoTileDescBody | Should -Match "'Copilot Watchlist'\s*=\s*'Zero Copilot usage, active in M365'"
+        $script:autoTileDescBody | Should -Match "'Copilot Watchlist'\s*=\s*'Copilot adoption to review, active in M365'"
+        $script:autoTileDescBody | Should -Match "'Copilot At Risk'\s*=\s*'Copilot adoption to review, active in M365'"
+        $script:autoTileDescBody | Should -Not -Match "(?i)'Copilot (Watchlist|At Risk)'\s*=\s*'[^']*zero"
+    }
+
+    It "The predefined 'Copilot At Risk' tile's Desc says adoption to review, never zero usage (owner decision 2026-10-24)" {
+        $script:heatmapSrc3 | Should -Match "Label='Copilot At Risk';\s+Desc='Copilot adoption to review, active in M365';"
+        $script:heatmapSrc3 | Should -Not -Match "Label='Copilot At Risk';\s+Desc='Zero"
+    }
+
+    It "The 'Copilot At Risk' guide entry names the three cases -- no activity recorded in the usage report, usage that could not be measured from it, confirmed audit-log activity -- and claims no zero use (owner decision 2026-10-24)" {
+        $entry = [regex]::Match($script:heatmapSrc3, "'Copilot At Risk':'((?:[^'\\]|\\.)*)'")
+        $entry.Success | Should -BeTrue -Because 'the guide (actionMap) must carry exactly this entry'
+        $text = $entry.Groups[1].Value
+        $text | Should -Match '^Copilot adoption to review: the user is active in M365 workloads, and either '
+        $text | Should -Match 'no Copilot activity was recorded in the usage report,' -Because 'case 1: the report was read and holds no activity'
+        $text | Should -Match 'Copilot usage could not be measured from the usage report,' -Because 'case 2: the report was not available'
+        $text | Should -Match 'or the confirmed audit log shows Copilot activity the card describes\.' -Because 'case 3: the confirmed log shows activity, which the card describes'
+        $text | Should -Match 'Enablement or training may drive adoption\.$'
+        $text | Should -Not -Match '(?i)\bzero\b'
+        @([regex]::Matches($script:heatmapSrc3, "'Copilot At Risk':'")).Count | Should -Be 1 -Because 'one guide entry for the category'
     }
 
     It "Cloud PC tileDefs Desc strings drop the false 'in 90 days' window claim (TotalUsageInHour has no date-range parameter)" {

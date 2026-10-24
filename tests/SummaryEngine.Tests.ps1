@@ -1314,6 +1314,53 @@ Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins
         ($output.Block -join "`n") | Should -BeExactly ($expected -join "`n")
     }
 
+    It 'Unread: the Tier 1 Copilot rows and the Copilot lines of the two .txt cost lists equal master''s literals amended by exactly the three named wording differences (owner decision 2026-10-24, ledger I3-5)' {
+        $euro = [string][char]0x20AC
+        # MASTER's (4254313) Tier 1 Copilot categories and its four Copilot lines of the .txt (the TIER 1 Quick Wins list and the Identified waste list each carry the reclaim line and the at-risk
+        # line) for the holders of $script:cpaThree: one reclaim holder booking 312.00 and one watchlist holder booking nothing. The three permitted differences, each named; every other
+        # category and line -- the Reclaim ones included, which the decision leaves alone -- is master's.
+        $masterRowCategories = @('Copilot Reclaim (zero usage & zero readiness)', 'Copilot At Risk (zero usage, active in M365)')
+        $reclaimLine = "    Copilot reclaim (zero usage/readiness) : ${euro}312.00  (1 users)"
+        $atRiskLine = "    Copilot at risk (zero usage, active)   : ${euro}0.00  (1 users)  [advisory -- not in subtotal]"
+        $masterTxtLines = @($reclaimLine, $atRiskLine, $reclaimLine, $atRiskLine)
+        $permitted = @(
+            @{ Difference = 'I3-5 (1): the Tier 1 exec row reads "(Copilot adoption to review, active in M365)" in place of "(zero usage, active in M365)"'
+                Master = $masterRowCategories[1]
+                Now = 'Copilot At Risk (Copilot adoption to review, active in M365)' }
+            @{ Difference = 'I3-5 (2): the TIER 1 Quick Wins .txt line reads "Copilot at risk (Copilot adoption to review)", with ONE space before the colon (the label is longer than the block''s colon column), in place of "Copilot at risk (zero usage, active)   "'
+                Master = $atRiskLine
+                Now = "    Copilot at risk (Copilot adoption to review) : ${euro}0.00  (1 users)  [advisory -- not in subtotal]"
+                Txt = $true }
+            @{ Difference = 'I3-5 (3): the Identified waste .txt line reads the same neutral label, with ONE space before the colon'
+                Master = $atRiskLine
+                Now = "    Copilot at risk (Copilot adoption to review) : ${euro}0.00  (1 users)  [advisory -- not in subtotal]"
+                Txt = $true }
+        )
+        $expectedCategories = [System.Collections.Generic.List[string]]::new([string[]]$masterRowCategories)
+        $expectedTxt = [System.Collections.Generic.List[string]]::new([string[]]$masterTxtLines)
+        foreach ($difference in $permitted) {
+            if ($difference.ContainsKey('Txt')) {
+                # the FIRST line still equal to master's literal (master's two at-risk lines are identical, so each difference takes the next one that is still master's)
+                $at = $expectedTxt.IndexOf($difference.Master)
+                $at | Should -BeGreaterOrEqual 0 -Because "master's literal still holds a line for: $($difference.Difference)"
+                $expectedTxt[$at] = $difference.Now
+            }
+            else {
+                $at = $expectedCategories.IndexOf($difference.Master)
+                $at | Should -BeGreaterOrEqual 0 -Because "master's literal holds the category for: $($difference.Difference)"
+                $expectedCategories[$at] = $difference.Now
+            }
+            $difference.Now | Should -Not -BeExactly $difference.Master -Because "non-vacuity: $($difference.Difference)"
+        }
+        $output = New-CpaOutput -Rows $script:cpaThree -Stamp 'CPAUNR3'
+        $tier1Copilot = @($output.Summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Copilot *' })
+        ($tier1Copilot.Category -join "`n") | Should -BeExactly ($expectedCategories -join "`n")
+        @($tier1Copilot | Where-Object { $_.Category -like 'Copilot At Risk*' })[0].Users | Should -Be 1
+        $actualTxt = @($output.Lines | Where-Object { $_ -match '^\s+Copilot (reclaim|at risk) ' })
+        $actualTxt.Count | Should -Be 4 -Because 'non-vacuity: both cost lists were found, two lines each'
+        ($actualTxt -join "`n") | Should -BeExactly ($expectedTxt -join "`n")
+    }
+
     # ---- the .txt twins ----
     It '.txt Measured: the audit lines follow the Copilot Studio line and precede the Reclaim line, each with its count and one clause' {
         $output = New-CpaOutput -Rows $script:cpaRows -AuditArgs @{ CopilotAuditState = 'Measured'; CopilotAuditWindow = 'in the last 90 days' } -Stamp 'CPAMEAS'
@@ -5865,5 +5912,278 @@ Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its 
         $lineAt = [array]::IndexOf(@($r.Lines | ForEach-Object { $_ -match '^\s*Legacy Marketing licences\s*:' }), $true)
         $lineAt | Should -BeGreaterThan -1
         $r.Lines[$lineAt] | Should -BeLike '*: 2 account(s) hold D365_MARKETING_USER (retired 02/2024), a licence Microsoft no longer renews since September 2025 <- *'
+    }
+}
+
+# ================================================================
+# PR 3, Task 9 -- the Copilot watchlist wording END TO END (owner decision 2026-10-24, ledger I3-5; the pair plan Task 5 deferred)
+# ================================================================
+# Being on the Copilot watchlist never establishes ZERO Copilot use: the usage report may be unavailable, or the confirmed audit log may show Copilot activity. So no label of the population
+# says "zero usage" or calls its holders enablement candidates, on any run, and the evidence distinctions live in the card's supporting text, in the owner's phrases. This pins it through
+# the WHOLE chain, not through one function: the REAL Evaluate of scenario 100 on a seat the REAL stamper (Set-AuditLogContextFields) stamped, the REAL Build-UserRow, the REAL
+# Build-ExecutiveSummary and Export-OptimizationSummaryText (fed the state Get-AuditLogCopilotSummaryState reads, the way the orchestrator feeds them) and the REAL parse loop lifted out of
+# M365-AssessmentDoc.ps1 (anchor to anchor, the way tests/AssessmentDoc.Tests.ps1 lifts it; no HTML is present, so the counts and items come from the .txt alone). Four seats:
+#   A  an idle Copilot holder the CONFIRMED audit log shows interacting (no verified prompt), the usage report downloaded    -> state Measured, WATCHLIST at Medium
+#   B  the same holder on a run whose Copilot usage report never downloaded (no CopilotData token)                            -> state Measured, WATCHLIST at Review, Savings 0
+#   C  a plain holder who works in M365, nothing confirmed, no audit key at all                                                -> state Unread, WATCHLIST at Medium
+#   D  (control) an idle holder, nothing confirmed                                                                              -> state Unread, COPILOT_RECLAIM: the words the scan hunts DO appear
+Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRow, both summary generators and the Word parser (PR 3, Task 9)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:wlRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $script:wlSku = Initialize-SkuData -ScriptRoot $script:wlRoot -WarningAction SilentlyContinue
+        $script:wlScenario = @(Import-Scenarios -Path (Join-Path $script:wlRoot 'scenarios') | Where-Object { $_._SourceFile -like '*100-CopilotAdoption.ps1' })
+        if ($script:wlScenario.Count -ne 1) { throw "expected one scenario 100, found $($script:wlScenario.Count)" }
+        $script:wlDocSource = [System.IO.File]::ReadAllText((Join-Path $script:wlRoot 'M365-AssessmentDoc.ps1'))
+        $script:wlUpn = 'wlseat@contoso.com'
+        $script:wlDash = [string][char]0x2014   # the " -- " the parser puts between a count and its note ("$count -- $note")
+        # The words that call a holder a non-user or an enablement candidate. The Reclaim population legitimately carries "zero" words (it IS zero Copilot and zero M365), so a scan runs over
+        # the lines of the Copilot surfaces and must find them on Reclaim lines ONLY; seat D proves the scan sees them there.
+        $script:wlBanned = '(?i)zero usage|zero Copilot|no Copilot use|non-user|non-adopter|enablement candidate|candidate for enablement'
+
+        function script:New-WlSeat {
+            param([string[]]$Skus = @('SPE_E3', 'Microsoft_365_Copilot'), [bool]$Active)
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $script:wlUpn; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+            [decimal]$monthly = 0
+            $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($sku in $Skus) {
+                [void]$ctx.EffectiveSkuSet.Add($sku)
+                foreach ($token in @(@($script:wlSku.SuiteIncludes[$sku]) | Where-Object { $_ })) { [void]$ctx.EffectiveSkuSet.Add($token) }
+                $monthly += [decimal](Get-SkuMonthlyPrice $sku)
+            }
+            $ctx.SkuList = [string[]]$Skus
+            $ctx.AssignedSkus = ($Skus -join '; ')
+            $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:wlSku)
+            $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+            $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
+            $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 10
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $script:wlUpn }
+            $ctx.MissingDataSources = [string[]]@()
+            $ctx.CopilotUsage = $null
+            if ($Active) {
+                $ctx.HasAnyActivity = $true; $ctx.EmailSend = 5; $ctx.EmailReceive = 7; $ctx.EmailRead = 4; $ctx.EmailTotal = 12; $ctx.TeamsChatMsg = 3
+            }
+            else {
+                $ctx.HasAnyActivity = $false; $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            }
+            return $ctx
+        }
+
+        # The tenant: -WithCopilotData is the usage report's token (absent = the report never downloaded); -AuditEntry puts a stamped audit collection on it (every family loaded, complete and
+        # observed over 90 days, the coverage stated) and -Confirmed says which families are confirmed. Without -AuditEntry there is no audit key at all (a tenant as before the collector).
+        function script:New-WlTenant {
+            param([bool]$WithCopilotData, $AuditEntry = $null, [string[]]$Confirmed = @())
+            $available = @('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            if ($WithCopilotData) { $available += 'CopilotData' }
+            $tenant = @{
+                SkuData = $script:wlSku; AvailableData = [string[]]$available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true
+                BusinessFamilyProvisioned = 0; UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
+            }
+            if ($null -ne $AuditEntry) {
+                $family = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 }
+                $tenant.AuditLogLoaded = $true
+                $tenant.AuditLogComplete = $true
+                $tenant.AuditLogWindowDays = 90
+                $tenant.AuditLogDaysRead = 90
+                $tenant.AuditLogProfile = @{ $script:wlUpn = $AuditEntry }
+                $tenant.AuditLogFamilies = @{ powerapps = $family; flow = $family; copilot = $family }
+                $tenant.AuditLogIngestionEnabled = $true
+                $tenant.AuditLogCoverageConfirmed = $true
+                $tenant.AuditLogConfirmedFamilies = [string[]]$Confirmed
+            }
+            return $tenant
+        }
+
+        # The parse loop of M365-AssessmentDoc.ps1, lifted from its first helper function to the heatmap-override comment and run under StrictMode exactly as the script runs it.
+        function script:Invoke-WlParse {
+            param([string[]]$TxtLines)
+            $startIdx = $script:wlDocSource.IndexOf('function Get-LineValue([string]$line) {')
+            $endIdx = $script:wlDocSource.IndexOf('Override financial data from HTML heatmap')
+            if ($startIdx -lt 0 -or $endIdx -lt 0 -or $endIdx -le $startIdx) {
+                throw 'Could not locate the .txt parse loop anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness'
+            }
+            $blockText = $script:wlDocSource.Substring($startIdx, $endIdx - $startIdx)
+            $lines = @($TxtLines)
+            $CustomerName = 'Contoso'
+            $sb = [scriptblock]::Create("Set-StrictMode -Version Latest`n" + $blockText + "`n`$result")
+            & $sb
+        }
+
+        # One holder through the whole chain. The audit state the generators get is the one the orchestrator reads (Get-AuditLogCopilotSummaryState over the tenant).
+        function script:New-WlRun {
+            param([string]$Stamp, $Seat, [hashtable]$Tenant)
+            Set-AuditLogContextFields -Ctx $Seat -Upn $script:wlUpn -Tenant $Tenant
+            $recs = @(Invoke-Scenarios -Scenarios $script:wlScenario -Context $Seat -TenantContext $Tenant)
+            $row = Build-UserRow -Context $Seat -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
+            $state = Get-AuditLogCopilotSummaryState -Tenant $Tenant
+            $auditArgs = @{ CopilotAuditState = $state.State; CopilotAuditReason = $state.Reason; CopilotAuditWindow = $state.Window }
+            $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+                $summary = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{} @auditArgs
+                $path = Export-OptimizationSummaryText -UserRows @($row) -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp @auditArgs
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture }
+            $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+            [PSCustomObject]@{ Recs = $recs; Row = $row; State = $state; Summary = $summary; Lines = $lines; Parsed = (Invoke-WlParse -TxtLines $lines) }
+        }
+
+        # What the Watchlist population is called on every surface, as one text: the two exec rows, the .txt lines and the Word items that name it.
+        function script:Get-WlSignature {
+            param($Run)
+            $parts = [System.Collections.Generic.List[string]]::new()
+            foreach ($rowOfSummary in @($Run.Summary | Where-Object { $_.Category -like 'Copilot At Risk*' -or ($_.Tier -eq 'Copilot' -and $_.Category -like 'Watchlist*') })) { $parts.Add("exec|$($rowOfSummary.Tier)|$($rowOfSummary.Category)|$($rowOfSummary.Users)") }
+            foreach ($line in @($Run.Lines | Where-Object { $_ -match '(?i)copilot at risk|watchlist' })) { $parts.Add("txt|$line") }
+            foreach ($item in @($Run.Parsed.copilot.items | Where-Object { $_[0] -match '(?i)watchlist' })) { $parts.Add("word|$($item[0])|$($item[1])") }
+            return ($parts -join "`n")
+        }
+
+        $interaction = @{ CopilotInteractions = 8; CopilotDaysActive = 3; CopilotDaysVerified = $true; CopilotHosts = 'Teams 8'; CopilotGroundedInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false }
+        $script:wlRuns = @{}
+        $script:wlRuns['A'] = New-WlRun -Stamp 'WLE2EA' -Seat (New-WlSeat -Active $false) -Tenant (New-WlTenant -WithCopilotData $true -AuditEntry $interaction -Confirmed @('copilot'))
+        $script:wlRuns['B'] = New-WlRun -Stamp 'WLE2EB' -Seat (New-WlSeat -Active $false) -Tenant (New-WlTenant -WithCopilotData $false -AuditEntry $interaction -Confirmed @('copilot'))
+        $script:wlRuns['C'] = New-WlRun -Stamp 'WLE2EC' -Seat (New-WlSeat -Active $true) -Tenant (New-WlTenant -WithCopilotData $true)
+        $script:wlRuns['D'] = New-WlRun -Stamp 'WLE2ED' -Seat (New-WlSeat -Active $false) -Tenant (New-WlTenant -WithCopilotData $true)
+    }
+
+    It 'the harness runs the real chain: each seat wrote ONE card, the audit state is the one the orchestrator reads, and the rows, lines and items exist (non-vacuity of everything below)' {
+        foreach ($case in @(
+                @{ Key = 'A'; Tag = 'COPILOT_WATCHLIST'; State = 'Measured' }
+                @{ Key = 'B'; Tag = 'COPILOT_WATCHLIST'; State = 'Measured' }
+                @{ Key = 'C'; Tag = 'COPILOT_WATCHLIST'; State = 'Unread' }
+                @{ Key = 'D'; Tag = 'COPILOT_RECLAIM'; State = 'Unread' })) {
+            $run = $script:wlRuns[$case.Key]
+            @($run.Recs).Count | Should -Be 1 -Because "seat $($case.Key) wrote exactly one card through the real Evaluate"
+            $run.Recs[0].Tag | Should -BeExactly $case.Tag -Because "seat $($case.Key)"
+            $run.State.State | Should -BeExactly $case.State -Because "seat $($case.Key): the state the orchestrator would read"
+            $run.Row.'All Tags' | Should -BeExactly $case.Tag -Because "seat $($case.Key): the row Build-UserRow wrote"
+            @($run.Summary).Count | Should -BeGreaterThan 20 -Because "seat $($case.Key): the executive summary rows exist"
+            @($run.Lines).Count | Should -BeGreaterThan 20 -Because "seat $($case.Key): the .txt lines exist"
+            $run.Parsed.copilot.totalHolders | Should -Be 1 -Because "seat $($case.Key): the lifted parser read the pipeline block"
+        }
+    }
+
+    It 'seat <Name>: the card is COPILOT_WATCHLIST at <Confidence> and Savings 0, and carries the owner''s phrases for its arm -- no "zero" anywhere in it' -ForEach @(
+        @{ Name = 'A'; Confidence = 'Medium'; Must = @('assigned, and the user is active in M365 workloads. No Copilot activity recorded in the usage report. The audit log shows 8 Copilot interactions observed in the last 90 days. None of the Copilot interactions is a verified prompt. Candidate for enablement/training before reclaiming.'); MustNot = @('could not be measured') }
+        @{ Name = 'B'; Confidence = 'Review'; Must = @('assigned; user is active in M365 workloads. The audit log shows 8 Copilot interactions observed in the last 90 days. None of the Copilot interactions is a verified prompt. Copilot usage could not be measured from the usage report (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate.'); MustNot = @('No Copilot activity recorded') }
+        @{ Name = 'C'; Confidence = 'Medium'; Must = @('No Copilot activity recorded in the usage report. Candidate for enablement/training before reclaiming.'); MustNot = @('could not be measured', 'audit log') }
+    ) {
+        $card = $script:wlRuns[$Name].Recs[0]
+        $card.Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+        $card.Category | Should -BeExactly 'Copilot At Risk'
+        $card.Savings | Should -Be 0
+        $card.Tier | Should -Be 2
+        $card.Confidence | Should -BeExactly $Confidence
+        foreach ($phrase in $Must) { $card.Text | Should -BeLike "*$phrase*" -Because "seat ${Name}: the owner's phrase for its arm" }
+        foreach ($phrase in $MustNot) { $card.Text | Should -Not -BeLike "*$phrase*" -Because "seat ${Name}: that phrase belongs to the other arm" }
+        $card.Text | Should -Not -Match '(?i)\bzero\b' -Because "seat ${Name}: being on the watchlist establishes no zero use"
+        [decimal]$script:wlRuns[$Name].Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "seat ${Name}: the row books nothing"
+    }
+
+    It 'seat <Name>: the executive summary calls the population "Copilot adoption to review" on both rows that name it, and only the Reclaim rows carry the zero-usage words (state <State>)' -ForEach @(
+        @{ Name = 'A'; State = 'Measured' }
+        @{ Name = 'B'; State = 'Measured' }
+        @{ Name = 'C'; State = 'Unread' }
+    ) {
+        $run = $script:wlRuns[$Name]
+        $tier1 = @($run.Summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Copilot At Risk*' })
+        $tier1.Count | Should -Be 1
+        $tier1[0].Category | Should -BeExactly 'Copilot At Risk (Copilot adoption to review, active in M365)'
+        $tier1[0].Users | Should -Be 1
+        $watch = @($run.Summary | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -like 'Watchlist*' })
+        $watch.Count | Should -Be 1
+        $watch[0].Category | Should -BeExactly 'Watchlist (Copilot adoption to review, active M365)'
+        $watch[0].Users | Should -Be 1
+        $copilotRows = @($run.Summary | Where-Object { $_.Category -match '(?i)copilot|watchlist' })
+        $flagged = @($copilotRows | Where-Object { $_.Category -match $script:wlBanned })
+        $flagged.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the scan sees the words -- the Reclaim rows carry them'
+        @($flagged | Where-Object { $_.Category -notmatch 'Reclaim' }).Count | Should -Be 0 -Because "seat ${Name}: no row but a Reclaim row calls a Copilot holder a non-user or an enablement candidate"
+        $stateRows = @($run.Summary | Where-Object { $_.Category -like 'Copilot audit log:*' })
+        if ($State -eq 'Measured') {
+            $stateRows.Count | Should -Be 1
+            $stateRows[0].Category | Should -BeExactly 'Copilot audit log: measured in the last 90 days'
+        }
+        else { $stateRows.Count | Should -Be 0 -Because 'the Unread state writes no audit row' }
+    }
+
+    It 'seat <Name>: the .txt calls the population "Copilot adoption to review" on all four lines that name it, and only Reclaim lines carry the zero-usage words (state <State>)' -ForEach @(
+        @{ Name = 'A'; State = 'Measured' }
+        @{ Name = 'B'; State = 'Measured' }
+        @{ Name = 'C'; State = 'Unread' }
+    ) {
+        $run = $script:wlRuns[$Name]
+        $atRisk = @($run.Lines | Where-Object { $_ -match '^\s+Copilot at risk ' })
+        $atRisk.Count | Should -Be 2 -Because 'one line in the TIER 1 Quick Wins list and one in the Identified waste list'
+        foreach ($line in $atRisk) { $line | Should -BeExactly ("    Copilot at risk (Copilot adoption to review) : $([string][char]0x20AC)0.00  (1 users)  [advisory -- not in subtotal]") }
+        @($run.Lines | Where-Object { $_ -ceq '  +-- WATCHLIST (at risk)         : 1 <- Copilot adoption to review, active in M365 workloads' }).Count | Should -Be 1
+        @($run.Lines | Where-Object { $_ -ceq '  Watchlist (at risk)             : 1 users  (Copilot adoption to review, active in M365 workloads)' }).Count | Should -Be 1
+        # ... plus the assessment-category count line "  Copilot At Risk: 1" (the category keeps its name; that line is a count, not a label of the population)
+        @($run.Lines | Where-Object { $_ -ceq '  Copilot At Risk: 1' }).Count | Should -Be 1
+        $watchLines = @($run.Lines | Where-Object { $_ -match '(?i)copilot at risk|watchlist' })
+        $watchLines.Count | Should -Be 5 -Because 'the two cost-list lines, the pipeline tree line, the trailing summary line and the category count line'
+        foreach ($line in $watchLines) { $line | Should -Not -Match $script:wlBanned -Because "seat ${Name}: $line" }
+        $copilotLines = @($run.Lines | Where-Object { $_ -match '(?i)copilot|watchlist|reclaim' })
+        $flagged = @($copilotLines | Where-Object { $_ -match $script:wlBanned })
+        $flagged.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the scan sees the words -- the Reclaim lines carry them'
+        @($flagged | Where-Object { $_ -notmatch '(?i)reclaim' }).Count | Should -Be 0 -Because "seat ${Name}: no line but a Reclaim line calls a Copilot holder a non-user or an enablement candidate"
+        @($run.Lines | Where-Object { $_ -match '^  \+-- Audit log ' }).Count | Should -Be $(if ($State -eq 'Measured') { 1 } else { 0 }) -Because 'the audit state line exists exactly outside the Unread state'
+    }
+
+    It 'seat <Name>: the Word report''s parsed Copilot items call the population "Copilot adoption to review" and only the Reclaim items carry the zero-usage words (state <State>)' -ForEach @(
+        @{ Name = 'A'; State = 'Measured' }
+        @{ Name = 'B'; State = 'Measured' }
+        @{ Name = 'C'; State = 'Unread' }
+    ) {
+        $parsed = $script:wlRuns[$Name].Parsed
+        $parsed.copilot.totalHolders | Should -Be 1
+        $parsed.copilot.watchlistCount | Should -Be 1
+        $parsed.copilot.activeCount | Should -Be 0
+        $parsed.copilot.reclaimCount | Should -Be 0
+        $items = @($parsed.copilot.items)
+        $watchItems = @($items | Where-Object { $_[0] -match '(?i)watchlist' })
+        $watchItems.Count | Should -Be 2 -Because 'the tree line and the trailing summary line, each once'
+        $watchItems[0][0] | Should -BeExactly 'WATCHLIST (at risk)'
+        $watchItems[0][1] | Should -BeExactly "1 $($script:wlDash) Copilot adoption to review, active in M365 workloads"
+        $watchItems[1][0] | Should -BeExactly 'Watchlist (at risk)'
+        $watchItems[1][1] | Should -BeExactly '1 users  (Copilot adoption to review, active in M365 workloads)'
+        $flagged = @($items | Where-Object { "$($_[0]) $($_[1])" -match $script:wlBanned })
+        $flagged.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the scan sees the words -- the RECLAIM item carries them'
+        @($flagged | Where-Object { $_[0] -notmatch '(?i)reclaim' }).Count | Should -Be 0 -Because "seat ${Name}: no item but a Reclaim item calls a Copilot holder a non-user or an enablement candidate"
+        $stateItems = @($items | Where-Object { $_[0] -ceq 'Audit log' })
+        if ($State -eq 'Measured') {
+            $stateItems.Count | Should -Be 1
+            $stateItems[0][1] | Should -BeExactly 'measured in the last 90 days'
+        }
+        else { $stateItems.Count | Should -Be 0 -Because 'the Unread state writes no audit item' }
+    }
+
+    It 'the watchlist is named the same on every surface whatever the usage report and the audit state say: seats A, B and C give one signature (rows, lines and items), so the label never follows the evidence' {
+        $signature = Get-WlSignature -Run $script:wlRuns['A']
+        $signature | Should -Not -BeNullOrEmpty
+        @($signature -split "`n").Count | Should -Be 9 -Because 'non-vacuity: two exec rows, five .txt lines (the four labelled ones and the category count line) and two Word items were collected'
+        (Get-WlSignature -Run $script:wlRuns['B']) | Should -BeExactly $signature -Because 'a usage report that never downloaded changes the card, not the name of the population'
+        (Get-WlSignature -Run $script:wlRuns['C']) | Should -BeExactly $signature -Because 'an Unread audit state and no audit key at all change the card, not the name of the population'
+    }
+
+    It 'CONTROL (seat D, an idle holder nothing confirmed): the Reclaim population keeps its zero-usage labels on every surface -- the decision reworded the watchlist and nothing else' {
+        $run = $script:wlRuns['D']
+        $run.Recs[0].Tag | Should -BeExactly 'COPILOT_RECLAIM'
+        $run.Recs[0].Savings | Should -BeGreaterThan 0
+        @($run.Summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -ceq 'Copilot Reclaim (zero usage & zero readiness)' }).Count | Should -Be 1
+        @($run.Summary | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -ceq 'Reclaim (zero Copilot, zero M365)' }).Count | Should -Be 1
+        @($run.Lines | Where-Object { $_ -match '^\s+Copilot reclaim \(zero usage/readiness\) ' }).Count | Should -Be 2
+        @($run.Lines | Where-Object { $_ -match 'RECLAIM \(no readiness\)\s+: 1 <- zero Copilot AND zero workload activity' }).Count | Should -Be 1
+        $reclaimItem = @($run.Parsed.copilot.items | Where-Object { $_[0] -ceq 'RECLAIM (no readiness)' })
+        $reclaimItem.Count | Should -Be 1
+        $reclaimItem[0][1] | Should -Match $script:wlBanned -Because 'non-vacuity of every scan above: this is a surface that DOES carry the words'
+        # ... and the watchlist rows of a run with no watchlist holder are the neutral ones with a count of 0, not the old labels
+        @($run.Summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -ceq 'Copilot At Risk (Copilot adoption to review, active in M365)' }).Count | Should -Be 1
+        @($run.Summary | Where-Object { $_.Category -like '*zero usage, active in M365*' -or $_.Category -like 'Watchlist (zero Copilot*' }).Count | Should -Be 0
     }
 }
