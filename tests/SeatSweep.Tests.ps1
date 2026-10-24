@@ -492,6 +492,15 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         $script:gridPath = Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'
         $script:grid = Import-PowerShellDataFile -Path $script:gridPath
         $script:ctxProps = @([UserContext].GetProperties() | ForEach-Object { $_.Name })
+        function script:ConvertTo-GridCanonical {
+            # A grid value as one string, the keys of every table sorted and every scalar tagged with its type: two values read alike only when they
+            # carry the same keys, types and values (a hashtable's enumeration order is not part of its meaning).
+            param($Value)
+            if ($null -eq $Value) { return 'null' }
+            if ($Value -is [System.Collections.IDictionary]) { return '{' + ((@($Value.Keys | Sort-Object) | ForEach-Object { "$_" + ':' + (ConvertTo-GridCanonical -Value $Value[$_]) }) -join ',') + '}' }
+            if ($Value -is [System.Collections.IList]) { return '[' + ((@($Value) | ForEach-Object { ConvertTo-GridCanonical -Value $_ }) -join ',') + ']' }
+            return $Value.GetType().Name + '=' + [string]$Value
+        }
     }
     It 'loads as restricted-language data with every section the worker reads' {
         foreach ($k in @('Families', 'PstnData', 'Base', 'Tenant', 'TenantWithPstn', 'Traits', 'Shapes', 'Stacks', 'ServicePlans', 'RemovalTags')) {
@@ -539,10 +548,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 298
+        $script:grid.Shapes.Count | Should -Be 311
         $script:grid.Stacks.Count | Should -Be 228
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 271776
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 283632
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -684,10 +693,11 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         [int]$sizeLine.Groups[5].Value | Should -Be @($script:grid.PstnData).Count
         [int]($sizeLine.Groups[1].Value -replace ',', '') | Should -Be ($script:grid.Shapes.Count * $script:grid.Stacks.Count * @($script:grid.Families).Count * @($script:grid.PstnData).Count)
     }
-    It 'carries the eighteen audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22)' {
+    It 'carries the twenty-six audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22; the eight Copilot-intensity traits 2026-10-24)' {
         # The worker hands each trait's _Tenant block to the swept tree's Set-AuditLogContextFields. A block that lost a key, a real boolean or the
         # profile's lookup key would still parse and still sweep while the stamping quietly stamped nothing, so every fact the discrimination rests on
-        # is pinned: six UNCONFIRMED positives (the real state today), seven CONFIRMED ones, five zeros.
+        # is pinned: six UNCONFIRMED positives (the real state today), seven CONFIRMED ones, five zeros -- and, since 2026-10-24, the eight Copilot-intensity
+        # traits (three unconfirmed, five confirmed; the exact entries of those are pinned in the It after the shape pins below).
         $upn = $script:grid.Base.UPN
         $everyFamily = @('powerapps', 'flow', 'copilot')
         $facts = @(
@@ -709,8 +719,16 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             @{ T = 'alZeroMeasured';     Cover = $true;  Conf = $everyFamily;   Pos = @();                                 Partial = @() }
             @{ T = 'alZeroPartial';      Cover = $true;  Conf = $everyFamily;   Pos = @();                                 Partial = $everyFamily }
             @{ T = 'alZeroDeadPipeline'; Cover = $true;  Conf = $everyFamily;   Pos = @();                                 Partial = @(); Dead = $true }
+            @{ T = 'alCopilotPrompt';         Cover = $false; Conf = $null;        Pos = @('CopilotInteractions', 'CopilotPrompts'); Partial = @() }
+            @{ T = 'alCopilotPromptC';        Cover = $false; Conf = $everyFamily; Pos = @('CopilotInteractions', 'CopilotPrompts'); Partial = @() }
+            @{ T = 'alCopilotTeams';          Cover = $false; Conf = $null;        Pos = @('CopilotInteractions');                   Partial = @() }
+            @{ T = 'alCopilotTeamsC';         Cover = $false; Conf = $everyFamily; Pos = @('CopilotInteractions');                   Partial = @() }
+            @{ T = 'alCopilotWord';           Cover = $false; Conf = $null;        Pos = @('CopilotInteractions');                   Partial = @() }
+            @{ T = 'alCopilotWordC';          Cover = $false; Conf = $everyFamily; Pos = @('CopilotInteractions');                   Partial = @() }
+            @{ T = 'alCopilotPromptPartialC'; Cover = $false; Conf = $everyFamily; Pos = @('CopilotInteractions', 'CopilotPrompts'); Partial = @('copilot') }
+            @{ T = 'alCopilotUndatedC';       Cover = $false; Conf = $everyFamily; Pos = @('CopilotInteractions');                   Partial = @() }
         )
-        $facts.Count | Should -Be 18 -Because 'six unconfirmed positives, seven confirmed positives and five zeros'
+        $facts.Count | Should -Be 26 -Because 'six unconfirmed positives, seven confirmed positives, five zeros and the eight Copilot-intensity traits'
         @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object) | Should -Be @($facts | ForEach-Object { $_.T } | Sort-Object) -Because 'exactly the audit-log traits the plan names, no more and no fewer'
         foreach ($f in $facts) {
             $trait = $script:grid.Traits[$f.T]
@@ -742,6 +760,48 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             [bool]$tenant.AuditLogComplete | Should -Be ($f.Partial.Count -eq 0) -Because "${why}: the collection is complete only when every family is"
         }
     }
+    It 'pins the exact key set of every audit-log trait, its tenant block, its family table and its profile entry, and each confirmed trait is its unconfirmed twin plus the confirmation list (2026-10-24)' {
+        # Review note R-2 of the Task 2 review: a key added to BOTH Teams twins -- InactiveSignInDays = 60 in their tenant blocks -- survived this whole file, because every
+        # assertion above reads the keys it expects and none says there are no others, and a twin comparison cannot see a key both twins gained. A trait is its _Tenant and
+        # its _TenantData and nothing set on the seat; its tenant block holds these keys, and a confirmed trait the confirmation list besides; the family table holds the
+        # three families, each with the four state keys; and a profile entry holds the keys of its group (the five zero traits' empty entries are pinned in the It above,
+        # the ten Copilot ones in the It below).
+        $unconfirmed = @('alLaunch', 'alFlow', 'alAgentAuthor', 'alAgentChat', 'alCopilot', 'alLaunchPartial', 'alZeroUnconfirmed', 'alCopilotPrompt', 'alCopilotTeams', 'alCopilotWord')
+        $confirmed = @('alLaunchC', 'alFlowC', 'alAgentAuthorC', 'alAgentChatC', 'alCopilotC', 'alLaunchPartialC', 'alMixedC', 'alZeroObserved', 'alZeroMeasured', 'alZeroPartial',
+                       'alZeroDeadPipeline', 'alCopilotPromptC', 'alCopilotTeamsC', 'alCopilotWordC', 'alCopilotPromptPartialC', 'alCopilotUndatedC')
+        $twins = @(@('alLaunch', 'alLaunchC'), @('alFlow', 'alFlowC'), @('alAgentAuthor', 'alAgentAuthorC'), @('alAgentChat', 'alAgentChatC'), @('alCopilot', 'alCopilotC'),
+                   @('alLaunchPartial', 'alLaunchPartialC'), @('alCopilotPrompt', 'alCopilotPromptC'), @('alCopilotTeams', 'alCopilotTeamsC'), @('alCopilotWord', 'alCopilotWordC'))
+        $alTraits = @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object)
+        @($unconfirmed + $confirmed | Sort-Object) | Should -Be $alTraits -Because 'the two literal lists name every audit-log trait once: 10 unconfirmed and 16 confirmed'
+        $tenantKeys = @('AuditLogComplete', 'AuditLogCoverageConfirmed', 'AuditLogDaysRead', 'AuditLogFamilies', 'AuditLogIngestionEnabled', 'AuditLogLoaded', 'AuditLogProfile', 'AuditLogWindowDays')
+        $stateKeys = @('Complete', 'DaysRead', 'Loaded', 'PipelineObserved')
+        foreach ($name in $alTraits) {
+            $trait = $script:grid.Traits[$name]
+            @($trait.Keys | Sort-Object) | Should -Be @('_Tenant', '_TenantData') -Because "$name sets tenant data and nothing on the seat"
+            $wantKeys = @($tenantKeys)
+            if ($confirmed -contains $name) { $wantKeys = @($tenantKeys + 'AuditLogConfirmedFamilies') }
+            @($trait._Tenant.Keys | Sort-Object) | Should -Be @($wantKeys | Sort-Object) -Because "$name's tenant block holds exactly these keys"
+            @($trait._Tenant.AuditLogFamilies.Keys | Sort-Object) | Should -Be @('copilot', 'flow', 'powerapps') -Because "$name's family table"
+            foreach ($family in @('copilot', 'flow', 'powerapps')) {
+                @($trait._Tenant.AuditLogFamilies[$family].Keys | Sort-Object) | Should -Be $stateKeys -Because "$name $family state"
+            }
+        }
+        foreach ($pair in $twins) {
+            $plainKeys = @($script:grid.Traits[$pair[0]]._Tenant.Keys)
+            $confirmedKeys = @($script:grid.Traits[$pair[1]]._Tenant.Keys)
+            @($confirmedKeys | Sort-Object) | Should -Be @($plainKeys + 'AuditLogConfirmedFamilies' | Sort-Object) -Because "$($pair[1]) is $($pair[0]) plus the confirmation list, so the pair moves a card on that fact alone"
+        }
+        $launch = @('AppLaunches', 'AppLastLaunchUtc', 'AppsDistinct')
+        $entryKeys = [ordered]@{
+            alLaunch = $launch; alLaunchC = $launch; alLaunchPartial = $launch; alLaunchPartialC = $launch; alMixedC = @($launch + 'FlowAuthoringEvents')
+            alFlow = @('FlowAuthoringEvents'); alFlowC = @('FlowAuthoringEvents')
+            alAgentAuthor = @('AgentAuthoringEvents'); alAgentAuthorC = @('AgentAuthoringEvents')
+            alAgentChat = @('AgentInteractions'); alAgentChatC = @('AgentInteractions')
+        }
+        foreach ($name in $entryKeys.Keys) {
+            @($script:grid.Traits[$name]._Tenant.AuditLogProfile[$script:grid.Base.UPN].Keys | Sort-Object) | Should -Be @($entryKeys[$name] | Sort-Object) -Because "$name's profile entry holds the keys of its group"
+        }
+    }
     It 'carries f1Fit and odSyncOnly, and builds every audit-log shape from a base seat plus the one trait its name ends in (2026-10-22)' {
         $f1 = $script:grid.Traits['f1Fit']
         foreach ($k in @('EmailTotal', 'EmailRead', 'ODTotal', 'SPTotal')) { [int]$f1[$k] | Should -Be 0 -Because "f1Fit: $k is the zero the F1 gate of 080, 081 and 265 reads" }
@@ -763,7 +823,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             nonGuestDormantHold = @('dormant', 'hold')
         }
         $alTraits = @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object)
-        $alTraits.Count | Should -Be 18
+        $alTraits.Count | Should -Be 26
         $alShapes = [System.Collections.Generic.List[string]]::new()
         foreach ($traitName in $alTraits) {
             $suffix = 'A' + $traitName.Substring(1)
@@ -774,12 +834,86 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
                 $alShapes.Add($shape)
             }
         }
-        $alShapes.Count | Should -Be 46 -Because 'the audit-log shapes: 18 on nonGuestNoAct, 2 big-mailbox, 3 sync, 2 stale-sign-in sync, 5 F1-fit, 8 guest, 3 POP3, 3 forward, 2 hold-blocked dormant'
-        @($alShapes | Sort-Object -Unique).Count | Should -Be 46 -Because 'no shape is built twice'
+        $alShapes.Count | Should -Be 58 -Because 'the audit-log shapes: 26 on nonGuestNoAct (18, and the eight Copilot-intensity ones), 2 big-mailbox, 3 sync, 2 stale-sign-in sync, 7 F1-fit (5, and the two agent-authoring ones), 10 guest (8, and the two beside the prompt trait), 3 POP3, 3 forward, 2 hold-blocked dormant'
+        @($alShapes | Sort-Object -Unique).Count | Should -Be 58 -Because 'no shape is built twice'
         foreach ($plain in @('nonGuestNoActBigMbx', 'nonGuestOdSync', 'nonGuestOdSyncBigMbx', 'nonGuestOdSyncStale', 'nonGuestF1Fit')) {
             @($script:grid.Shapes[$plain]) | Should -Be @($bases[$plain]) -Because "$plain is the no-trait control of its family"
         }
-        @($script:grid.Shapes['nonGuestNoAct']).Count | Should -Be 0 -Because 'nonGuestNoAct is the empty base the 18 audit-log shapes build on'
+        @($script:grid.Shapes['nonGuestNoAct']).Count | Should -Be 0 -Because 'nonGuestNoAct is the empty base the 26 audit-log shapes build on'
+    }
+    It 'carries the eight Copilot-intensity traits with exactly the entries the PR 3 plan lists -- real ints, real booleans, exact text, no other key -- and the older alCopilot pair gained the day flag (2026-10-24)' {
+        # The census of the PR 3 plan (Task 2) and every later consumer rests on these values: the veto reads the prompt count, the intensity sentence the
+        # interactions, days, grounded count and hosts, 090 / 091 the host list by label, and the day rule (R4) the CopilotDaysVerified flag. An entry that lost a
+        # key, or kept a count as text, would still parse and still sweep while a consumer read nothing (a missing key reads $null, and a blank is a state of its own).
+        $upn = $script:grid.Base.UPN
+        $date = '2099-01-01T00:00:00.0000000Z'
+        $prompt = [ordered]@{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4; CopilotLastInteractionUtc = $date }
+        $teams = [ordered]@{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = 'Teams 3; Word 2' }
+        $word = [ordered]@{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = 'Word 5' }
+        $undated = [ordered]@{ CopilotInteractions = 3; CopilotDaysActive = 1; CopilotDaysVerified = $false }
+        $older = [ordered]@{ CopilotInteractions = 5; CopilotDaysActive = 2; CopilotDaysVerified = $true }
+        $cases = @(
+            @{ T = 'alCopilotPrompt'; Want = $prompt }, @{ T = 'alCopilotPromptC'; Want = $prompt }, @{ T = 'alCopilotPromptPartialC'; Want = $prompt }
+            @{ T = 'alCopilotTeams'; Want = $teams }, @{ T = 'alCopilotTeamsC'; Want = $teams }
+            @{ T = 'alCopilotWord'; Want = $word }, @{ T = 'alCopilotWordC'; Want = $word }
+            @{ T = 'alCopilotUndatedC'; Want = $undated }
+            @{ T = 'alCopilot'; Want = $older }, @{ T = 'alCopilotC'; Want = $older }
+        )
+        foreach ($case in $cases) {
+            $entry = $script:grid.Traits[$case.T]._Tenant.AuditLogProfile[$upn]
+            @($entry.Keys | Sort-Object) | Should -Be @($case.Want.Keys | Sort-Object) -Because "$($case.T) carries exactly the keys the plan lists"
+            foreach ($key in $case.Want.Keys) {
+                $want = $case.Want[$key]
+                $entry[$key].GetType().FullName | Should -Be $want.GetType().FullName -Because "$($case.T).$key keeps its type: a real int, a real boolean or text"
+                ([string]$entry[$key] -ceq [string]$want) | Should -BeTrue -Because "$($case.T).$key reads '$want'"
+            }
+        }
+        # A confirmed trait is its unconfirmed twin with the confirmation list added and nothing else, so a pair that moves a card moves it on that fact alone.
+        foreach ($pair in @(@('alCopilotPrompt', 'alCopilotPromptC'), @('alCopilotTeams', 'alCopilotTeamsC'), @('alCopilotWord', 'alCopilotWordC'), @('alCopilot', 'alCopilotC'))) {
+            $plain = $script:grid.Traits[$pair[0]]._Tenant.Clone()
+            $confirmed = $script:grid.Traits[$pair[1]]._Tenant.Clone()
+            $plain.ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because "$($pair[0]) is the unconfirmed state, the real one today"
+            @($confirmed['AuditLogConfirmedFamilies']) | Should -Be @('powerapps', 'flow', 'copilot') -Because "$($pair[1]) confirms every family"
+            $confirmed.Remove('AuditLogConfirmedFamilies')
+            (ConvertTo-GridCanonical -Value $confirmed) | Should -BeExactly (ConvertTo-GridCanonical -Value $plain) -Because "$($pair[1]) differs from $($pair[0]) by the confirmation list alone"
+            ConvertTo-GridCanonical -Value $script:grid.Traits[$pair[0]]._TenantData | Should -BeExactly (ConvertTo-GridCanonical -Value $script:grid.Traits[$pair[1]]._TenantData)
+        }
+        # The partial form: the prompt trait from a copilot read of 63 of the 90 days -- the copilot family and the tenant's own complete flag move, nothing else does.
+        $partial = $script:grid.Traits['alCopilotPromptPartialC']._Tenant
+        $whole = $script:grid.Traits['alCopilotPromptC']._Tenant
+        $partial.AuditLogComplete | Should -BeOfType ([bool])
+        $partial.AuditLogComplete | Should -BeFalse
+        [int]$partial.AuditLogDaysRead | Should -Be 63
+        $partial.AuditLogFamilies.copilot.Complete | Should -BeOfType ([bool])
+        $partial.AuditLogFamilies.copilot.Complete | Should -BeFalse
+        [int]$partial.AuditLogFamilies.copilot.DaysRead | Should -Be 63
+        foreach ($family in @('powerapps', 'flow')) {
+            (ConvertTo-GridCanonical -Value $partial.AuditLogFamilies[$family]) | Should -BeExactly (ConvertTo-GridCanonical -Value $whole.AuditLogFamilies[$family]) -Because "the $family family of the partial trait is read in full"
+        }
+        $partial.AuditLogFamilies.copilot.PipelineObserved | Should -BeTrue
+        $partial.AuditLogCoverageConfirmed | Should -Be $whole.AuditLogCoverageConfirmed -Because 'the coverage switch is off on both'
+    }
+    It 'builds the Copilot-intensity and agent-authoring shapes from the base seats whose arms the census reaches, each confirmed form beside an unconfirmed twin where the plan names one (2026-10-24)' {
+        $want = [ordered]@{
+            nonGuestNoActAlCopilotPrompt = @('alCopilotPrompt'); nonGuestNoActAlCopilotPromptC = @('alCopilotPromptC')
+            nonGuestNoActAlCopilotTeams = @('alCopilotTeams'); nonGuestNoActAlCopilotTeamsC = @('alCopilotTeamsC')
+            nonGuestNoActAlCopilotWord = @('alCopilotWord'); nonGuestNoActAlCopilotWordC = @('alCopilotWordC')
+            nonGuestNoActAlCopilotPromptPartialC = @('alCopilotPromptPartialC'); nonGuestNoActAlCopilotUndatedC = @('alCopilotUndatedC')
+            gNoMbxAlCopilotPrompt = @('guest', 'noMbx', 'alCopilotPrompt'); gNoMbxAlCopilotPromptC = @('guest', 'noMbx', 'alCopilotPromptC')
+            nonGuestF1FitAlAgentAuthor = @('f1Fit', 'alAgentAuthor'); nonGuestF1FitAlAgentAuthorC = @('f1Fit', 'alAgentAuthorC')
+            nonGuestF1FitAlAgentAuthorPvaOffC = @('f1Fit', 'alAgentAuthorC', 'disPvaO365')
+        }
+        $want.Count | Should -Be 13 -Because 'ten Copilot shapes and the three F1-fit authoring ones'
+        foreach ($name in $want.Keys) {
+            $script:grid.Shapes.ContainsKey($name) | Should -BeTrue -Because "the grid carries shape $name"
+            @($script:grid.Shapes[$name]) | Should -Be @($want[$name]) -Because "$name is its base seat plus the trait its name ends in"
+        }
+        # The guest is the seat where 100's reclaim of an idle Copilot holder meets the log with nothing in front of it; the F1-fit seat is the one 080, 081 and 265 move to F1.
+        @($script:grid.Shapes['gNoMbx']) | Should -Be @('guest', 'noMbx')
+        @($script:grid.Shapes['nonGuestF1Fit']) | Should -Be @('f1Fit')
+        $script:grid.Traits['guest'].IsGuest | Should -BeTrue
+        # The plan-off control is the confirmed authoring shape plus the plan-off trait and nothing else, so the generic twin rule (one trait apart) holds for it.
+        (@($script:grid.Shapes['nonGuestF1FitAlAgentAuthorPvaOffC']) | Where-Object { $_ -ne 'disPvaO365' }) | Should -Be @($script:grid.Shapes['nonGuestF1FitAlAgentAuthorC'])
     }
     It 'holds Microsoft 365 E3 beside a Power Apps and a Power Automate licence, the stacks 050''s Power Platform note needs (2026-10-22)' {
         $keys = @($script:grid.Stacks | ForEach-Object { @($_) -join '+' })
@@ -996,8 +1130,33 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry and the two Power BI Pro ones, and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPowerBiBoth', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
+    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones and the Power Virtual Agents one, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
+    }
+    It 'switches the Power Virtual Agents for Office 365 plan off on each of the eleven licences the F1 cards move a seat from, and the ServicePlans table lists it on each, so the worker''s validator accepts it (2026-10-24)' {
+        # Copilot Studio for Teams is the service plan Power Virtual Agents for Office 365: the F3 editions carry the F1 plan, Office 365 E1 and Business Basic
+        # the P1 plan, Office 365 E3 (and its no-Teams edition) and Microsoft 365 E3 the P2 plan, Microsoft 365 E5 and Business Premium (and its two no-Teams
+        # editions) the P3 plan (Learn's service-plan reference, read 2026-10-23/24 for the PR 3 plan and again 2026-10-24: ten of the eleven rows list it; the
+        # published row of Business Basic's O365_BUSINESS_ESSENTIALS spelling does not, and the plan's word stands for that one); Microsoft 365 F1 carries none.
+        # The worker throws for a plan switched off on a licence whose table entry does not list it, and before this trait DESKLESSPACK, O365_BUSINESS_ESSENTIALS
+        # and Office_365_E3_(no_Teams) had no entry at all and the other eight listed other plans only -- so the table gained the plan on all eleven. The eleven
+        # are every licence the F1 cards of 080, 081 and 265 move a seat from on this grid (the census of 2026-10-24 measured 125 stacks on 11 sources; the
+        # last Describe of this file re-derives the coverage from a sweep, so a stack added later with a twelfth source fails it).
+        $off = $script:dpGrid.Traits['disPvaO365']._DisabledPlans
+        $want = [ordered]@{
+            SPE_F1 = 'POWER_VIRTUAL_AGENTS_O365_F1'; DESKLESSPACK = 'POWER_VIRTUAL_AGENTS_O365_F1'
+            STANDARDPACK = 'POWER_VIRTUAL_AGENTS_O365_P1'; O365_BUSINESS_ESSENTIALS = 'POWER_VIRTUAL_AGENTS_O365_P1'
+            SPE_E3 = 'POWER_VIRTUAL_AGENTS_O365_P2'; ENTERPRISEPACK = 'POWER_VIRTUAL_AGENTS_O365_P2'; 'Office_365_E3_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_P2'
+            SPE_E5 = 'POWER_VIRTUAL_AGENTS_O365_P3'; SPB = 'POWER_VIRTUAL_AGENTS_O365_P3'
+            'Microsoft_365_Business_Premium_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_P3'; 'Office_365_w/o_Teams_Bundle_Business_Premium' = 'POWER_VIRTUAL_AGENTS_O365_P3'
+        }
+        @($off.Keys | Sort-Object) | Should -Be @($want.Keys | Sort-Object) -Because 'the eleven licences the F1 cards of 080, 081 and 265 move a seat from on this grid, and no other'
+        foreach ($lic in $want.Keys) {
+            @($off[$lic]) | Should -Be @($want[$lic]) -Because "$lic switches its own Power Virtual Agents plan off, one plan"
+            @($script:dpGrid.ServicePlans[$lic]) | Should -Contain $want[$lic] -Because "$lic lists the plan the trait switches off (the worker refuses an unlisted one)"
+            $script:dpHeld.Contains($lic) | Should -BeTrue -Because "a stack holds $lic"
+        }
+        @($script:dpGrid.Traits['disPvaO365'].Keys) | Should -Be @('_DisabledPlans') -Because 'the trait switches a plan off and sets nothing else, so the control differs from its twin by that alone'
     }
     It 'names every switched-off plan on a licence some stack holds and the ServicePlans table lists it on' {
         foreach ($t in $script:dpTraits) {
@@ -1017,18 +1176,24 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # Premium and in the Exchange Online add-on, EXCHANGE_S_ARCHIVE in the Exchange Server one;
         # read again 2026-10-03, also in the three frontline compliance add-ons; 2026-10-14, the Purview
         # Suite FLW is F5 Compliance renamed and carries the same plan (its part number is on no Learn page).
-        foreach ($lic in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium', 'EXCHANGEARCHIVE_ADDON',
-                           'SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW')) {
+        foreach ($lic in @('EXCHANGEARCHIVE_ADDON', 'SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW')) {
             @($script:dpGrid.ServicePlans[$lic]) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON') -Because $lic
         }
-        @($script:dpGrid.ServicePlans['SPB']) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE') -Because 'Business Premium also carries Exchange Online (Plan 1), which disBpExchange switches off, and the Entra ID P1 and Defender plans disBpEntraP1 and disBpDefender do'
+        # Business Premium's two no-Teams editions carry the archive too and, since 2026-10-24, the Power Virtual Agents plan disPvaO365 switches off (Learn's
+        # row of each lists POWER_VIRTUAL_AGENTS_O365_P3; pinned beside the trait in the It above).
+        foreach ($lic in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium')) {
+            @($script:dpGrid.ServicePlans[$lic]) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON', 'POWER_VIRTUAL_AGENTS_O365_P3') -Because $lic
+        }
+        @($script:dpGrid.ServicePlans['SPB']) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P3') -Because 'Business Premium also carries Exchange Online (Plan 1), which disBpExchange switches off, the Entra ID P1 and Defender plans disBpEntraP1 and disBpDefender do, and (since 2026-10-24) the Power Virtual Agents plan disPvaO365 does'
         @($script:dpGrid.ServicePlans['EXCHANGEARCHIVE']) | Should -Be @('EXCHANGE_S_ARCHIVE')
         @($script:dpGrid.ServicePlans['EXCHANGESTANDARD']) | Should -Be @('EXCHANGE_S_STANDARD') -Because 'Exchange Online (Plan 1) is EXCHANGE_S_STANDARD'
         # 2026-10-03, the archive add-on's bases (Learn, read 2026-10-03): Office 365 E1 carries
-        # EXCHANGE_S_STANDARD, Exchange Online Kiosk and Microsoft 365 F3 EXCHANGE_S_DESKLESS.
-        @($script:dpGrid.ServicePlans['STANDARDPACK']) | Should -Be @('EXCHANGE_S_STANDARD')
+        # EXCHANGE_S_STANDARD, Exchange Online Kiosk and Microsoft 365 F3 EXCHANGE_S_DESKLESS. Since 2026-10-24
+        # Office 365 E1 and Microsoft 365 F3 also list the Power Virtual Agents plan disPvaO365 switches off
+        # (pinned in the It above).
+        @($script:dpGrid.ServicePlans['STANDARDPACK']) | Should -Be @('EXCHANGE_S_STANDARD', 'POWER_VIRTUAL_AGENTS_O365_P1')
         @($script:dpGrid.ServicePlans['EXCHANGEDESKLESS']) | Should -Be @('EXCHANGE_S_DESKLESS')
-        @($script:dpGrid.ServicePlans['SPE_F1']) | Should -Be @('EXCHANGE_S_DESKLESS')
+        @($script:dpGrid.ServicePlans['SPE_F1']) | Should -Be @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
     }
     It 'disF5Archive switches the archive plan off on each frontline compliance add-on and, since 2026-10-14, on the Purview Suite FLW (F5 Compliance renamed)' {
         $off = $script:dpGrid.Traits['disF5Archive']._DisabledPlans
@@ -1039,9 +1204,10 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # Microsoft Learn, "Product names and service plan identifiers for licensing": Exchange Online
         # (Plan 2) is EXCHANGE_S_ENTERPRISE in Office 365 E3, Microsoft 365 E3/E5 and the standalone,
         # and SharePoint (Plan 2) is SHAREPOINTENTERPRISE in Office 365 E3.
-        @($script:dpGrid.ServicePlans['ENTERPRISEPACK']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE')
-        @($script:dpGrid.ServicePlans['SPE_E3']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
-        @($script:dpGrid.ServicePlans['SPE_E5']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2')
+        @($script:dpGrid.ServicePlans['ENTERPRISEPACK']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2') -Because 'the last plan is the one disPvaO365 switches off on Office 365 E3 (2026-10-24)'
+        @($script:dpGrid.ServicePlans['SPE_E3']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2') -Because 'the last plan is the one disPvaO365 switches off on Microsoft 365 E3 (2026-10-24)'
+        @($script:dpGrid.ServicePlans['SPE_E5']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3') -Because 'the last plan is the one disPvaO365 switches off on Microsoft 365 E5 (2026-10-24)'
+        @($script:dpGrid.ServicePlans['Office_365_E3_(no_Teams)']) | Should -Be @('POWER_VIRTUAL_AGENTS_O365_P2') -Because 'the no-Teams edition of Office 365 E3 lists the one plan disPvaO365 switches off on it (2026-10-24); the other plans its row carries are no trait''s'
         @($script:dpGrid.ServicePlans['EXCHANGEENTERPRISE']) | Should -Be @('EXCHANGE_S_ENTERPRISE')
     }
     It 'lists Microsoft''s Power BI Pro plan name on Microsoft 365 E5 and on the two Power BI licences beside it, and holds the stacks (2026-10-06)' {
@@ -1107,8 +1273,10 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # roomAutoExpDisabledDisAddonArchive, the switched-off twin of the room with an auto-expanding
         # archive and sign-in blocked, and the two rooms with the archive add-on's base plan switched
         # off. 70 since 2026-10-06: the four Power BI Pro shapes (an active member, the same with
-        # the plan off on both licences, and the two Power BI activity-log seats).
-        $withPlanOff.Count | Should -Be 70
+        # the plan off on both licences, and the two Power BI activity-log seats). 71 since 2026-10-24:
+        # nonGuestF1FitAlAgentAuthorPvaOffC, the F1-fit seat beside a confirmed agent authoring event with
+        # the source licence's Power Virtual Agents plan switched off (twin: nonGuestF1FitAlAgentAuthorC).
+        $withPlanOff.Count | Should -Be 71
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
@@ -1127,13 +1295,15 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
         $script:tdUpn = $script:tdGrid.Base.UPN
     }
-    It 'declares the five Cloud PC and Power BI tenant-data traits, the eighteen audit-log ones and the stale-sign-in sync one (2026-10-22), and no other' {
+    It 'declares the five Cloud PC and Power BI tenant-data traits, the twenty-six audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits 2026-10-24), and no other' {
         # The audit-log traits (al*) put the AuditLog* keys on the seat's tenant for the worker's Set-AuditLogContextFields; their own structure is
         # pinned in the default-grid Describe above, so this list only says which traits carry tenant data at all. syncStaleSignIn carries the seat's
-        # own -InactiveSignInDays (its pin is in the same Describe).
+        # own -InactiveSignInDays (its pin is in the same Describe). disPvaO365 carries no tenant data (a plan switched off is the seat's own).
         $auditLogTraits = @('alLaunch', 'alFlow', 'alAgentAuthor', 'alAgentChat', 'alCopilot', 'alLaunchPartial',
                             'alLaunchC', 'alFlowC', 'alAgentAuthorC', 'alAgentChatC', 'alCopilotC', 'alLaunchPartialC', 'alMixedC',
-                            'alZeroUnconfirmed', 'alZeroObserved', 'alZeroMeasured', 'alZeroPartial', 'alZeroDeadPipeline')
+                            'alZeroUnconfirmed', 'alZeroObserved', 'alZeroMeasured', 'alZeroPartial', 'alZeroDeadPipeline',
+                            'alCopilotPrompt', 'alCopilotPromptC', 'alCopilotTeams', 'alCopilotTeamsC', 'alCopilotWord', 'alCopilotWordC',
+                            'alCopilotPromptPartialC', 'alCopilotUndatedC')
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
             Should -Be @(@('cpcIdle', 'cpcLowUse', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
     }
@@ -3341,7 +3511,8 @@ Describe 'SeatSweep.Worker.ps1 -- the audit-log stamping is one guarded call, pl
 Describe 'Invoke-SeatSweep.ps1 -- the worker stamps the audit-log fields through the swept tree''s own Set-AuditLogContextFields, one seat per trait (2026-10-22)' {
     # The worker's JSON carries no context field, so the stamping is observed the way the 'tenant data' Describe above observes tenant data: a probe
     # scenario in a scratch tree writes the six values it finds on the context into the category the run records. The grid is the REAL grid (the
-    # eighteen al* traits on nonGuestNoAct, Microsoft 365 E3), plus one test-only trait whose collection is NOT loaded and holds a positive in every
+    # eighteen al* traits of the PR 2 block on nonGuestNoAct, Microsoft 365 E3; the eight Copilot-intensity traits of 2026-10-24 go through the same
+    # stamping call and have their entries pinned in the grid's own Describe), plus one test-only trait whose collection is NOT loaded and holds a positive in every
     # metric. The stamping of a POSITIVE ignores confirmation (an observation is preserved whatever the confirmation list says), so an unconfirmed trait and its
     # confirmed twin read alike; a ZERO needs its family confirmed (condition 5 of the absence predicate), so alZeroUnconfirmed reads blank where alZeroMeasured reads 0.
     BeforeAll {
@@ -3388,7 +3559,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker stamps the audit-log fields through
         [System.IO.File]::WriteAllText((Join-Path $script:apTree 'scenarios\999-ZzAuditProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
 
         # The real grid plus ONE test-only trait and shape: the collection is not loaded (AuditLogLoaded false) while its profile holds a positive in
-        # every metric, the case "a count on the profile is not proof of a loaded collection". The real grid keeps exactly its eighteen audit traits.
+        # every metric, the case "a count on the profile is not proof of a loaded collection". The eighteen PR 2 audit traits of the real grid are the ones swept here.
         $gridText = [System.IO.File]::ReadAllText((Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'))
         $eol = "`n"
         if ($gridText.Contains("`r`n")) { $eol = "`r`n" }
@@ -3550,5 +3721,216 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches 050''s Tier-1 BACKGRO
             ($twin.recs | ConvertTo-Json -Depth 4 -Compress) | Should -BeExactly ($plain.recs | ConvertTo-Json -Depth 4 -Compress) -Because $stack
             $twin.rowSav | Should -Be $plain.rowSav -Because $stack
         }
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtual Agents plan off through the swept tree''s own resolver, per licence, on each of the eleven source licences, and covers every stack the F1 cards move a seat on (2026-10-24)' {
+    # Decision D1 of the Copilot intensity (PR 3): a confirmed agent authoring event keeps a seat off Microsoft 365 F1 while the SOURCE licence's Power Virtual Agents
+    # plan is live, and an explicit off entry for that licence releases it. The grid's control shape, nonGuestF1FitAlAgentAuthorPvaOffC, switches the plan off on whichever
+    # of the eleven source licences a stack holds. The worker refuses a plan its ServicePlans table does not list on a licence (Q3), so this sweep is the proof that the
+    # table and the trait agree on every source -- and that the entry the F1 rule reads is the one the swept tree's OWN SkuInventory helpers built (a map is never injected
+    # here). A probe scenario in a scratch tree reads the entry back through Helpers' Get-LoaUserLicenseOffEntry, the reader the F1 rule is specified to use, and writes it
+    # into the category the run records (the worker's JSON carries no tenant field). The sweep is the current tree against itself: it asserts what the worker BUILT for
+    # the seat and never what a card does with it, so it holds before and after the F1 rule lands. It runs over EVERY stack of the grid, three shapes each (the plain F1-fit
+    # seat, which books its F1 card on every source whatever the F1 rule says about authoring, the confirmed authoring seat and the control), so a stack added later that holds
+    # a twelfth source licence fails the coverage It at the end.
+    BeforeAll {
+        $script:pvSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:pvTree = Join-Path $TestDrive 'pva-probe-tree'
+        New-Item -ItemType Directory -Path $script:pvTree -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:pvTree 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:pvTree 'scenarios') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuData.json') -Destination $script:pvTree
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuPricing.csv') -Destination $script:pvTree
+        $probe = @'
+@{
+    Tag        = 'ZZ_PVA_PROBE'
+    Category   = 'Sweep Probe'
+    Tier       = 3
+    Confidence = 'Review'
+    Priority   = 999
+    Evaluate   = {
+        param($ctx, $priorResults, $tenant)
+        # Per held licence the sorted members of its entry in the seat's UserLicenseOffTokensMap (read through Helpers' own reader), and whether a member names
+        # the Power Virtual Agents for Office 365 plan; then the seat's flat set, both entitlement flags and EffectiveSkuSet.
+        $entry = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+        $parts = [System.Collections.Generic.List[string]]::new()
+        foreach ($sku in @($ctx.SkuList)) {
+            if ($null -ne $entry -and $entry.Contains($sku)) {
+                $members = @($entry[$sku] | Sort-Object)
+                $pvaOff = @($members | Where-Object { $_ -match '^POWER_VIRTUAL_AGENTS_O365' }).Count -gt 0
+                $parts.Add("entry[$sku]=" + ($members -join '|') + ";pvaOff[$sku]=" + [string]$pvaOff)
+            }
+        }
+        if ($parts.Count -eq 0) { $parts.Add('entry=none') }
+        $flat = ''
+        if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) {
+            $flat = (@($tenant.UserDisabledPlansMap[$ctx.UPN]) | Sort-Object) -join '|'
+        }
+        $seen = @(
+            ($parts -join ';')
+            'flat=' + $flat
+            'hasEx=' + [string]$ctx.HasExchangeEntitlement
+            'hasTeams=' + [string]$ctx.HasTeamsEntitlement
+            'eff=' + ((@($ctx.EffectiveSkuSet) | Sort-Object) -join ',')
+        )
+        $rec = [Recommendation]::new()
+        $rec.Category = 'probe:' + ($seen -join ' ## ')
+        $rec.Text = 'Sweep probe: what the worker built for this seat.'
+        return $rec
+    }
+}
+'@
+        [System.IO.File]::WriteAllText((Join-Path $script:pvTree 'scenarios\999-ZzPvaProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
+        # EVERY stack of the grid, three shapes each: the plain F1-fit seat, the confirmed authoring seat (its twin) and the control, which takes the plan off.
+        $script:pvGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:pvOff = $script:pvGrid.Traits['disPvaO365']._DisabledPlans
+        $script:pvStacks = @($script:pvGrid.Stacks | ForEach-Object { @{ Key = (@($_) -join '+'); Skus = [string[]]@($_) } })
+        $script:pvShapes = @('nonGuestF1Fit', 'nonGuestF1FitAlAgentAuthorC', 'nonGuestF1FitAlAgentAuthorPvaOffC')
+        $script:pvOut = Join-Path $TestDrive 'pva-probe-out'
+        $script:pvDiff = & $script:pvSweep -BaselinePath $script:pvTree -CandidatePath $script:pvTree -Families 'Enterprise' -PstnData $false `
+            -Shapes $script:pvShapes -OutputDirectory $script:pvOut -PassThru
+        $script:pvRun = Get-Content (Join-Path $script:pvOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        $script:pvSeats = @{}
+        foreach ($seat in $script:pvRun.seats) { $script:pvSeats["$($seat.shape)|$($seat.stack)"] = $seat }
+        function script:Get-PvSeat {
+            param([string]$Shape, [string]$Stack)
+            $script:pvSeats.ContainsKey("$Shape|$Stack") | Should -BeTrue -Because "seat $Shape on $Stack"
+            return $script:pvSeats["$Shape|$Stack"]
+        }
+        function script:Get-PvExpected {
+            # What the worker must build for the control seat of a stack, read off the trait: per held licence the trait lists, in stack order, the entry the probe
+            # prints; the plan names the seat ends with, sorted (its flat set and its per-seat list); and whether the stack holds a listed licence at all.
+            param([string[]]$Skus)
+            $entry = [System.Collections.Generic.List[string]]::new()
+            $plans = [System.Collections.Generic.List[string]]::new()
+            foreach ($sku in $Skus) {
+                if (-not $script:pvOff.ContainsKey($sku)) { continue }
+                $members = @($script:pvOff[$sku] | Sort-Object)
+                $entry.Add("entry[$sku]=" + ($members -join '|') + ";pvaOff[$sku]=True")
+                foreach ($pn in $members) { $plans.Add($pn) }
+            }
+            $sorted = @($plans | Sort-Object -Unique)
+            $entryText = 'entry=none'
+            if ($entry.Count -gt 0) { $entryText = $entry -join ';' }
+            return @{ Entry = $entryText; Flat = 'flat=' + ($sorted -join '|'); Plans = ($sorted -join ';'); Holds = ($entry.Count -gt 0) }
+        }
+        function script:Get-PvProbe {
+            param($Seat)
+            $rec = @($Seat.recs | Where-Object { $_.tag -eq 'ZZ_PVA_PROBE' })
+            $rec.Count | Should -Be 1 -Because "the probe ran on $($Seat.seat)"
+            $parts = ([string]$rec[0].category).Substring('probe:'.Length) -split ' ## '
+            $parts.Count | Should -Be 5 -Because 'the probe writes five fields'
+            return @{ Entry = $parts[0]; Flat = $parts[1]; HasEx = $parts[2]; HasTeams = $parts[3]; Eff = $parts[4] }
+        }
+    }
+    It 'sweeps clean with no scenario error over every stack and builds the plan-off maps for exactly the control seats on a stack that holds a source licence' {
+        $holding = @($script:pvStacks | Where-Object { (Get-PvExpected $_.Skus).Holds })
+        $holding.Count | Should -BeGreaterThan 100 -Because 'non-vacuity: the control takes a plan off on most stacks of the grid (126 on 2026-10-24)'
+        $script:pvDiff.invariants.verdict | Should -Be 'PASS'
+        $script:pvDiff.seatsCompared | Should -Be ($script:pvShapes.Count * $script:pvStacks.Count) -Because 'three shapes on every stack of the grid'
+        $script:pvDiff.seatsDiffering | Should -Be 0
+        $script:pvRun.scenarioErrors | Should -Be 0
+        $script:pvRun.grid.disabledPlanResolver | Should -Be 'tree' -Because 'the plan is resolved by the swept tree''s own SkuInventory helpers'
+        $script:pvRun.grid.licenseOffMapResolver | Should -Be 'tree'
+        $script:pvRun.grid.disabledPlanSeats | Should -Be $holding.Count -Because 'only the control on a stack that holds a source licence takes a plan off; its two twins and every stack holding none take nothing off'
+        $script:pvRun.grid.licenseOffMapSeats | Should -Be $holding.Count
+    }
+    It 'puts <Plan> in the entry of <Licence> on <Stack> and in the seat''s flat set, and gives the twin no entry' -ForEach @(
+        @{ Licence = 'SPE_F1'; Stack = 'SPE_F1'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
+        @{ Licence = 'DESKLESSPACK'; Stack = 'DESKLESSPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
+        @{ Licence = 'STANDARDPACK'; Stack = 'STANDARDPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
+        @{ Licence = 'O365_BUSINESS_ESSENTIALS'; Stack = 'O365_BUSINESS_ESSENTIALS'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
+        @{ Licence = 'SPE_E3'; Stack = 'SPE_E3'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P2' }
+        @{ Licence = 'ENTERPRISEPACK'; Stack = 'ENTERPRISEPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P2' }
+        @{ Licence = 'Office_365_E3_(no_Teams)'; Stack = 'Office_365_E3_(no_Teams)+EMS'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P2' }
+        @{ Licence = 'SPE_E5'; Stack = 'SPE_E5'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P3' }
+        @{ Licence = 'SPB'; Stack = 'SPB'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P3' }
+        @{ Licence = 'Microsoft_365_Business_Premium_(no_Teams)'; Stack = 'Microsoft_365_Business_Premium_(no_Teams)'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P3' }
+        @{ Licence = 'Office_365_w/o_Teams_Bundle_Business_Premium'; Stack = 'Office_365_w/o_Teams_Bundle_Business_Premium'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P3' }
+        @{ Licence = 'SPE_F1'; Stack = 'SPE_F1+SPE_F5_COMP'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
+    ) {
+        # The catalogue has no token for the plan, so the tree's per-licence map carries the plan's own name and nothing else; only the licence it was switched off
+        # on has an entry (SPE_F5_COMP, held beside SPE_F1, has none).
+        $control = Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' $Stack
+        $probeOff = Get-PvProbe $control
+        $probeOff.Entry | Should -BeExactly "entry[$Licence]=$Plan;pvaOff[$Licence]=True"
+        $probeOff.Flat | Should -BeExactly "flat=$Plan"
+        $control.disabledPlans | Should -BeExactly $Plan
+        (Get-PvProbe (Get-PvSeat 'nonGuestF1FitAlAgentAuthorC' $Stack)).Entry | Should -BeExactly 'entry=none'
+    }
+    It 'takes the plan off on each source licence a stack holds, in stack order, when it holds two of them' {
+        # Business Premium beside Office 365 E3 and Microsoft 365 E5 beside Office 365 E3: two sources, two different plans (P3 and P2), both in the flat set and the per-seat list.
+        $control = Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' 'SPB+ENTERPRISEPACK'
+        $probe = Get-PvProbe $control
+        $probe.Entry | Should -BeExactly 'entry[SPB]=POWER_VIRTUAL_AGENTS_O365_P3;pvaOff[SPB]=True;entry[ENTERPRISEPACK]=POWER_VIRTUAL_AGENTS_O365_P2;pvaOff[ENTERPRISEPACK]=True'
+        $probe.Flat | Should -BeExactly 'flat=POWER_VIRTUAL_AGENTS_O365_P2|POWER_VIRTUAL_AGENTS_O365_P3'
+        $control.disabledPlans | Should -BeExactly 'POWER_VIRTUAL_AGENTS_O365_P2;POWER_VIRTUAL_AGENTS_O365_P3'
+        $probe = Get-PvProbe (Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' 'SPE_E5+ENTERPRISEPACK')
+        $probe.Entry | Should -BeExactly 'entry[SPE_E5]=POWER_VIRTUAL_AGENTS_O365_P3;pvaOff[SPE_E5]=True;entry[ENTERPRISEPACK]=POWER_VIRTUAL_AGENTS_O365_P2;pvaOff[ENTERPRISEPACK]=True'
+    }
+    It 'builds on every stack exactly the entry the trait lists for the licences the stack holds and nothing on a stack that holds none, and neither twin ever takes a plan off' {
+        foreach ($st in $script:pvStacks) {
+            $want = Get-PvExpected $st.Skus
+            $control = Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' $st.Key
+            $probe = Get-PvProbe $control
+            $probe.Entry | Should -BeExactly $want.Entry -Because $st.Key
+            $probe.Flat | Should -BeExactly $want.Flat -Because $st.Key
+            if ($want.Holds) { $control.disabledPlans | Should -BeExactly $want.Plans -Because $st.Key }
+            else { ([string]$control.disabledPlans).Length | Should -Be 0 -Because "the control sweeps as its twin on $($st.Key), which holds none of the eleven licences" }
+            foreach ($twinShape in @('nonGuestF1Fit', 'nonGuestF1FitAlAgentAuthorC')) {
+                $twin = Get-PvSeat $twinShape $st.Key
+                (Get-PvProbe $twin).Entry | Should -BeExactly 'entry=none' -Because "$twinShape on $($st.Key) takes no plan off"
+                ([string]$twin.disabledPlans).Length | Should -Be 0 -Because "$twinShape on $($st.Key)"
+            }
+        }
+    }
+    It 'leaves EffectiveSkuSet and HasExchangeEntitlement exactly as the twin has them on every stack, and HasTeamsEntitlement as the worker''s own rule makes it on a seat with a plan off' {
+        # The Base states both entitlement flags true for every seat; on a seat with a plan switched off the worker makes them follow EffectiveSkuSet (SeatSweep.Worker.ps1, "entitlement
+        # flags"), so HasTeamsEntitlement needs TEAMS1 in the set. A licence that carries no Teams plan -- the no-Teams spellings -- therefore leaves the control's flag false where its
+        # twin keeps the Base's true: the one difference besides the plan itself. No card reads it on these seats (the census of 2026-10-24 found every card, text and row of the control
+        # equal to its twin's on all 228 stacks), and the rule is pinned here so that difference is the worker's rule and nothing else.
+        $noTeamsHolding = 0
+        foreach ($st in $script:pvStacks) {
+            $off = Get-PvProbe (Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' $st.Key)
+            $twin = Get-PvProbe (Get-PvSeat 'nonGuestF1FitAlAgentAuthorC' $st.Key)
+            $twin.Eff.Length | Should -BeGreaterThan 'eff='.Length -Because "non-vacuity: the set of $($st.Key) is read"
+            $off.Eff | Should -BeExactly $twin.Eff -Because "no catalogue token rides on the plan, so $($st.Key)'s set does not move"
+            $off.HasEx | Should -BeExactly $twin.HasEx -Because "the mailbox flag follows the set on a plan-off seat, and the set did not move ($($st.Key))"
+            $wantTeams = $twin.HasTeams
+            if ((Get-PvExpected $st.Skus).Holds) {
+                $twinTeams = [System.Convert]::ToBoolean(($twin.HasTeams -replace '^hasTeams=', ''))
+                $teamsInSet = (',' + $twin.Eff.Substring('eff='.Length) + ',').Contains(',TEAMS1,')
+                $wantTeams = 'hasTeams=' + [string]($twinTeams -and $teamsInSet)
+                if (-not $teamsInSet) { $noTeamsHolding++ }
+            }
+            $off.HasTeams | Should -BeExactly $wantTeams -Because "the worker ANDs the Base's flag with TEAMS1 in the set on a plan-off seat, and leaves the Base's value elsewhere ($($st.Key))"
+        }
+        $noTeamsHolding | Should -BeGreaterThan 0 -Because 'non-vacuity: the grid holds licences that carry no Teams plan, the stacks on which the control''s flag differs from its twin''s'
+    }
+    It 'covers every stack on which the plain F1-fit seat books an F1 card: the licence the card moves the seat from has the plan off in the control' {
+        # The plain F1-fit seat books the F1 card of whichever source a stack holds -- 265 on an F3 edition, 081 on Office 365 E1 and Business Basic, 080 on the rest -- and does so
+        # whatever the F1 rule says about agent authoring, which it never has (the confirmed authoring twin is the one that rule can move). So the stacks it books on are the stacks the
+        # control must release. 080 and 081 stamp the licence they move the seat from in FlaggedSkus; 265 stamps nothing, so its source is the F3 edition the stack holds (265's own list).
+        $f1Tags = @('F3_TO_F1', 'FRONTLINE_DOWNGRADE', 'FRONTLINE')
+        $f3Sources = @('DESKLESSPACK', 'SPE_F1')
+        $withCard = 0
+        $uncovered = [System.Collections.Generic.List[string]]::new()
+        foreach ($st in $script:pvStacks) {
+            $cards = @((Get-PvSeat 'nonGuestF1Fit' $st.Key).recs | Where-Object { $_.tag -in $f1Tags -and [decimal]$_.savings -gt 0 })
+            if ($cards.Count -eq 0) { continue }
+            $withCard++
+            $control = Get-PvProbe (Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' $st.Key)
+            foreach ($card in $cards) {
+                $sources = @(([string]$card.flaggedSkus) -split ',' | Where-Object { $_ -ne '' })
+                if ($sources.Count -eq 0) { $sources = @($st.Skus | Where-Object { $_ -in $f3Sources }) }
+                if ($sources.Count -eq 0) { $uncovered.Add("$($st.Key): $($card.tag) names no source licence") }
+                foreach ($source in $sources) {
+                    if (-not $control.Entry.Contains("pvaOff[$source]=True")) { $uncovered.Add("$($st.Key): $($card.tag) moves the seat from $source, whose plan the control leaves on") }
+                }
+            }
+        }
+        $withCard | Should -BeGreaterThan 100 -Because 'non-vacuity: the plain F1-fit seat books an F1 card on most stacks of the grid (125 on 2026-10-24); a count near zero would mean the F1 cards moved and this check is reading nothing'
+        @($uncovered).Count | Should -Be 0 -Because ("the control must release every source the F1 cards move a seat from: " + ($uncovered -join '; '))
     }
 }

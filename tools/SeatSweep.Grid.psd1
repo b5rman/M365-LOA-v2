@@ -23,8 +23,16 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 271,776 seats
-# (298 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-23 (the early adversarial pass of the audit-log lane's PR 2, carried
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 283,632 seats
+# (311 shapes x 228 stacks x 2 families x 2 PstnData states) -- 2026-10-24 (the Copilot intensity, PR 3 of the audit-log lane: how much the log
+# saw of an idle Microsoft 365 Copilot holder, and agent authoring beside the F1 cards) added nine traits, thirteen shapes and no stack: eight
+# audit-log traits on the PR 2 block (alCopilotPrompt and alCopilotTeams, each with a confirmed twin; alCopilotWord / alCopilotWordC, the Word-hosted
+# control; alCopilotPromptPartialC, a 63-of-90-day read; alCopilotUndatedC, interactions whose days the records could not fully date), the plan-off
+# trait disPvaO365 (Power Virtual Agents for Office 365 switched off on each of the eleven licences the F1 cards of 080, 081 and 265 move a seat from on
+# this grid; ServicePlans lists the plan on all eleven) and CopilotDaysVerified on the older alCopilot / alCopilotC; the shapes are the member no-activity seat
+# beside each Copilot trait (eight), the licensed guest beside the prompt trait (two: 100's reclaim of an idle Copilot holder, withdrawn by the
+# confirmed twin) and the F1-fit seat beside a confirmed and an unconfirmed agent authoring event and beside the confirmed one with the source's
+# plan switched off (three); 2026-10-23 (the early adversarial pass of the audit-log lane's PR 2, carried
 # into its gates task) added five shapes, no trait and no stack, each an existing al* trait on an existing base: the licensed guest beside a
 # confirmed Copilot interaction (gNoMbxAlCopilotC), beside the same count unconfirmed (gNoMbxAlCopilot, the control that no card moves) and
 # beside a confirmed agent interaction (gNoMbxAlAgentChatC) -- the seats on which scenario 100's Copilot reclaim of an idle Copilot holder meets
@@ -472,6 +480,24 @@
         # "already holds a Power BI Pro license" wording read.
         disE5PowerBi     = @{ _DisabledPlans = @{ 'SPE_E5' = @('BI_AZURE_P2') } }
         disPowerBiBoth   = @{ _DisabledPlans = @{ 'SPE_E5' = @('BI_AZURE_P2'); 'POWER_BI_PRO' = @('BI_AZURE_P2') } }
+        # 2026-10-24, the Copilot intensity (PR 3 of the audit-log lane), decision D1: Copilot Studio for Teams is the service plan Power Virtual
+        # Agents for Office 365, which every licence 080, 081 and 265 move a seat from carries and Microsoft 365 F1, which they move to, does not
+        # (Learn lists it on ten of the eleven below; see ServicePlans for Business Basic). Here it is switched off on the licence each card moves
+        # from on this grid -- the F3 editions (F1 plan), Office 365 E1 and Business Basic (P1 plan), Office 365 E3, its no-Teams edition and
+        # Microsoft 365 E3 (P2 plan), Microsoft 365 E5, Business Premium and its two no-Teams editions (P3 plan) -- the control beside a confirmed
+        # agent authoring event: with the SOURCE's plan off the F1 move removes no Copilot Studio for Teams right the seat has today. The catalogue
+        # has no token for the plan, so the tree puts the plan's own name in the licence's entry of the per-licence map (the entry the F1 rule reads)
+        # and EffectiveSkuSet does not move. A stack that holds none of the eleven licences takes no plan off and sweeps as its twin; a stack that
+        # holds several (Business Premium beside Office 365 E3, say) has the plan off on each of them. One flag does move, on the stacks whose
+        # licences carry no Teams plan (the no-Teams spellings): the worker makes both entitlement flags of a seat with a plan off follow
+        # EffectiveSkuSet, so the control's HasTeamsEntitlement reads false there where its twin keeps the Base's true. 080, 081 and 265 do not
+        # read it, and on master every card, text and row of the control equals its twin's on every stack (measured 2026-10-24).
+        disPvaO365 = @{ _DisabledPlans = @{
+            'SPE_F1' = @('POWER_VIRTUAL_AGENTS_O365_F1'); 'DESKLESSPACK' = @('POWER_VIRTUAL_AGENTS_O365_F1')
+            'STANDARDPACK' = @('POWER_VIRTUAL_AGENTS_O365_P1'); 'O365_BUSINESS_ESSENTIALS' = @('POWER_VIRTUAL_AGENTS_O365_P1')
+            'SPE_E3' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'ENTERPRISEPACK' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'Office_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
+            'SPE_E5' = @('POWER_VIRTUAL_AGENTS_O365_P3'); 'SPB' = @('POWER_VIRTUAL_AGENTS_O365_P3')
+            'Microsoft_365_Business_Premium_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P3'); 'Office_365_w/o_Teams_Bundle_Business_Premium' = @('POWER_VIRTUAL_AGENTS_O365_P3') } }
         # Conditional Access that applies to the whole tenant, not a policy scoped to this user: the
         # state 260 nets Entra ID P1 on (the ca trait's scoped policy makes it stand down first).
         caTenantWide     = @{ CaPolicies = 'Require MFA for all users'; MatchedScopedCaPolicy = $false }
@@ -615,7 +641,7 @@
         alCopilot = @{ _TenantData = @('AuditLogData')
                        _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
                                     AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
-                                    AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotDaysActive = 2 } }
+                                    AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotDaysActive = 2; CopilotDaysVerified = $true } }
                                     AuditLogFamilies = @{
                                         powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
                                         flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
@@ -712,7 +738,7 @@
                         _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
                                      AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
                                      AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
-                                     AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotDaysActive = 2 } }
+                                     AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotDaysActive = 2; CopilotDaysVerified = $true } }
                                      AuditLogFamilies = @{
                                          powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
                                          flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
@@ -735,6 +761,85 @@
                                        powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
                                        flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
                                        copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        # 2026-10-24, the Copilot intensity (PR 3 of the audit-log lane): the entries a Copilot holder's audit-log profile carries beyond a bare interaction
+        # count -- the prompts (CopilotPromptsVerified: every interaction was identity-confirmed and carried message metadata), the days (CopilotDaysVerified:
+        # every interaction was dated), the host list, the interactions that read a resource and the last interaction -- each on the PR 2 block with
+        # a confirmed form and, for the prompt, Teams and Word traits, an unconfirmed twin (the control that no card moves). The stamping copies a positive
+        # whatever is confirmed, so a twin pair differs only in what a consumer may read. Eight traits:
+        #   alCopilotPrompt / alCopilotPromptC -- 12 interactions, 9 of them prompts, on 5 dated days, hosts Teams 7, Word 3 and Chat 2, 4 reading a resource;
+        #   alCopilotTeams / alCopilotTeamsC   -- 5 interactions on 2 dated days, no prompt count (blank), hosts Teams 3 and Word 2;
+        #   alCopilotWord / alCopilotWordC     -- the same hosted in Word alone: a Copilot interaction that is not Teams activity (the control);
+        #   alCopilotPromptPartialC            -- the prompt trait from a copilot read of 63 of the 90 days (confirmed only);
+        #   alCopilotUndatedC                  -- 3 interactions and a day count the records could not fully date (CopilotDaysVerified false; confirmed only).
+        alCopilotPrompt = @{ _TenantData = @('AuditLogData')
+                             _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                          AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                          AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4; CopilotLastInteractionUtc = '2099-01-01T00:00:00.0000000Z' } }
+                                          AuditLogFamilies = @{
+                                              powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                              flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                              copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilotPromptC = @{ _TenantData = @('AuditLogData')
+                              _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                           AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                           AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                           AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4; CopilotLastInteractionUtc = '2099-01-01T00:00:00.0000000Z' } }
+                                           AuditLogFamilies = @{
+                                               powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                               flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                               copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilotTeams = @{ _TenantData = @('AuditLogData')
+                            _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                         AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                         AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = 'Teams 3; Word 2' } }
+                                         AuditLogFamilies = @{
+                                             powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilotTeamsC = @{ _TenantData = @('AuditLogData')
+                             _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                          AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                          AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                          AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = 'Teams 3; Word 2' } }
+                                          AuditLogFamilies = @{
+                                              powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                              flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                              copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilotWord = @{ _TenantData = @('AuditLogData')
+                           _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                        AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                        AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = 'Word 5' } }
+                                        AuditLogFamilies = @{
+                                            powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                            flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                            copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilotWordC = @{ _TenantData = @('AuditLogData')
+                            _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                         AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                         AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                         AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 5; CopilotPrompts = ''; CopilotDaysActive = 2; CopilotDaysVerified = $true; CopilotHosts = 'Word 5' } }
+                                         AuditLogFamilies = @{
+                                             powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                             copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
+        alCopilotPromptPartialC = @{ _TenantData = @('AuditLogData')
+                                     _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $false; AuditLogWindowDays = 90; AuditLogDaysRead = 63
+                                                  AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                                  AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                                  AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4; CopilotLastInteractionUtc = '2099-01-01T00:00:00.0000000Z' } }
+                                                  AuditLogFamilies = @{
+                                                      powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                      flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                      copilot   = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 63 } } } }
+        alCopilotUndatedC = @{ _TenantData = @('AuditLogData')
+                               _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
+                                            AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $false
+                                            AuditLogConfirmedFamilies = @('powerapps', 'flow', 'copilot')
+                                            AuditLogProfile = @{ 'testuser@contoso.com' = @{ CopilotInteractions = 3; CopilotDaysActive = 1; CopilotDaysVerified = $false } }
+                                            AuditLogFamilies = @{
+                                                powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                flow      = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+                                                copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
         # 2026-10-22, the seat 080, 081 and 265 offer Microsoft 365 F1 to: an account that uses the web apps alone and shows no mail, no
         # OneDrive and no SharePoint activity (the F1 gate of 080 and 081, which also wants the Exchange and OneDrive report rows to exist
         # and a mailbox under 5 MB; 265 reads the same counters on an F3 holder). HasAnyActivity keeps 050 from claiming the seat.
@@ -1206,6 +1311,35 @@
         # read it as no claim) beside a confirmed launch, and beside the unconfirmed one (the control that no card moves).
         nonGuestDormantHoldAlLaunchC     = @('dormant', 'hold', 'alLaunchC')
         nonGuestDormantHoldAlLaunch      = @('dormant', 'hold', 'alLaunch')
+        # 2026-10-24, the Copilot intensity (PR 3 of the audit-log lane): the audit log shows an idle Microsoft 365 Copilot holder at work. Each Copilot
+        # trait on nonGuestNoAct (a licensed member with no activity at all), confirmed and, for the three that matter to the cards, beside its
+        # unconfirmed twin (the control that no card moves): the prompt trait (9 prompts, hosts Teams 7, Word 3 and Chat 2), the Teams trait (5
+        # interactions, hosts Teams 3 and Word 2, no prompt count) and the Word trait (5 interactions hosted in Word alone: the control for a Copilot
+        # interaction that is not Teams activity); then the prompt trait from a 63-of-90-day read and the interactions whose day count the records
+        # could not fully date. The licensed guest beside the prompt trait is the seat where 100's reclaim of an idle Copilot holder meets the log
+        # with nothing in front of it, confirmed and not.
+        nonGuestNoActAlCopilotPrompt            = @('alCopilotPrompt')
+        nonGuestNoActAlCopilotPromptC           = @('alCopilotPromptC')
+        nonGuestNoActAlCopilotTeams             = @('alCopilotTeams')
+        nonGuestNoActAlCopilotTeamsC            = @('alCopilotTeamsC')
+        nonGuestNoActAlCopilotWord              = @('alCopilotWord')
+        nonGuestNoActAlCopilotWordC             = @('alCopilotWordC')
+        nonGuestNoActAlCopilotPromptPartialC    = @('alCopilotPromptPartialC')
+        nonGuestNoActAlCopilotUndatedC          = @('alCopilotUndatedC')
+        gNoMbxAlCopilotPrompt                   = @('guest', 'noMbx', 'alCopilotPrompt')
+        gNoMbxAlCopilotPromptC                  = @('guest', 'noMbx', 'alCopilotPromptC')
+        # 2026-10-24, decision D1 of the Copilot intensity (PR 3 of the audit-log lane): the F1-fit seat -- web apps alone, no mail, no OneDrive, no SharePoint,
+        # a mailbox under 5 MB, which 080, 081 and 265 offer Microsoft 365 F1 to -- beside one agent authoring event, confirmed and not (the control that no
+        # card moves), and beside the confirmed one with the SOURCE licence's Power Virtual Agents plan switched off (disPvaO365). On master agent use stays out
+        # of the F1 rule, so the seat books an F1 card on every stack whose licence one of the three cards moves from (measured 2026-10-24: 265 on the two F3
+        # editions, 081 on Office 365 E1 and Business Basic, 080 on Microsoft 365 E3 and E5, Office 365 E3, Business Premium and the no-Teams spellings of
+        # Office 365 E3 and Business Premium -- the eleven licences disPvaO365 lists); the shapes are where a change that keeps a seat off F1 on authoring
+        # moves a row. nonGuestNoActAlAgentAuthor and nonGuestNoActAlAgentAuthorC, the no-activity seat beside the same event, are the other side of it: on
+        # master only the CONFIRMED one reaches 265's F1 arm (at Review, on 25 stacks); the unconfirmed one gets 050's NO_ACTIVITY and no F1 card (measured
+        # 2026-10-24).
+        nonGuestF1FitAlAgentAuthor        = @('f1Fit', 'alAgentAuthor')
+        nonGuestF1FitAlAgentAuthorC       = @('f1Fit', 'alAgentAuthorC')
+        nonGuestF1FitAlAgentAuthorPvaOffC = @('f1Fit', 'alAgentAuthorC', 'disPvaO365')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -1746,24 +1880,35 @@
     # licence and in Power BI Premium Per User (beside its own BI_AZURE_P3, which no trait switches
     # off). Neither standalone has a catalogue row, so their plan lists are how a sweep knows they
     # still provide Power BI Pro live beside a suite with its plan switched off.
+    # 2026-10-24 (Learn's service-plan reference, read 2026-10-23/24 for the PR 3 plan and again 2026-10-24; the page's table was last updated 2026-08-19;
+    # the catalogue carries no token for the plan): Power Virtual Agents for Office 365 -- Copilot Studio for Teams -- is POWER_VIRTUAL_AGENTS_O365_F1 in
+    # Microsoft 365 F3 and Office 365 F3, POWER_VIRTUAL_AGENTS_O365_P1 in Office 365 E1, POWER_VIRTUAL_AGENTS_O365_P2 in Office 365 E3 (and its no-Teams
+    # edition) and Microsoft 365 E3, and POWER_VIRTUAL_AGENTS_O365_P3 in Microsoft 365 E5 and in Business Premium (and its two no-Teams editions). Business
+    # Basic is listed with the P1 plan on the plan's word: the published row of its O365_BUSINESS_ESSENTIALS spelling names no Power Virtual Agents plan
+    # (the row of its EEA no-Teams spelling names P1). These are the eleven licences the F1 cards of 080, 081 and 265 move a seat from on this grid
+    # (Microsoft 365 F1 carries none). disPvaO365 switches the plan off on each, and the worker refuses a plan this table does not list on the licence,
+    # so all eleven list it (Office 365 F3, Business Basic and the Office 365 E3 no-Teams edition had no entry).
     ServicePlans = @{
-        'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
+        'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EMS'                                          = @('AAD_PREMIUM')
-        'Microsoft_365_Business_Premium_(no_Teams)'    = @('EXCHANGE_S_ARCHIVE_ADDON')
-        'Office_365_w/o_Teams_Bundle_Business_Premium' = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'Microsoft_365_Business_Premium_(no_Teams)'    = @('EXCHANGE_S_ARCHIVE_ADDON', 'POWER_VIRTUAL_AGENTS_O365_P3')
+        'Office_365_w/o_Teams_Bundle_Business_Premium' = @('EXCHANGE_S_ARCHIVE_ADDON', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EXCHANGEARCHIVE_ADDON'                        = @('EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGEARCHIVE'                              = @('EXCHANGE_S_ARCHIVE')
         'EXCHANGESTANDARD'                             = @('EXCHANGE_S_STANDARD')
-        'STANDARDPACK'                                 = @('EXCHANGE_S_STANDARD')
+        'STANDARDPACK'                                 = @('EXCHANGE_S_STANDARD', 'POWER_VIRTUAL_AGENTS_O365_P1')
+        'O365_BUSINESS_ESSENTIALS'                     = @('POWER_VIRTUAL_AGENTS_O365_P1')
         'EXCHANGEDESKLESS'                             = @('EXCHANGE_S_DESKLESS')
-        'SPE_F1'                                       = @('EXCHANGE_S_DESKLESS')
+        'SPE_F1'                                       = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
+        'DESKLESSPACK'                                 = @('POWER_VIRTUAL_AGENTS_O365_F1')
         'SPE_F5_COMP'                                  = @('EXCHANGE_S_ARCHIVE_ADDON')
         'SPE_F5_SECCOMP'                               = @('EXCHANGE_S_ARCHIVE_ADDON')
         'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
         'PURVIEW_SUITE_FLW'                            = @('EXCHANGE_S_ARCHIVE_ADDON')
-        'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE')
-        'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
-        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2')
+        'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2')
+        'Office_365_E3_(no_Teams)'                     = @('POWER_VIRTUAL_AGENTS_O365_P2')
+        'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2')
+        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
         'POWER_BI_PRO'                                 = @('BI_AZURE_P2')
         'PBI_PREMIUM_PER_USER'                         = @('BI_AZURE_P2')
