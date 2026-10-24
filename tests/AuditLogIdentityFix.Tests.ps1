@@ -1573,11 +1573,40 @@ Describe 'The consumer census -- an agent-only CONFIRMED seat against its UNCONF
         }
     }
 
+    It '283 (the Power Apps review card, PR 4 of the lane): a confirmed first-party agent count moves NOTHING -- silent on every twin while only copilot is confirmed, and with every family confirmed and the coverage stated the card beside the agent count is the quiet control''s card byte for byte (decision D4: a person at work, not Power Apps use)' {
+        # 283 declares DependsOn AuditLogData, which the orchestrator adds on a loaded collection: the census tenants carry the token whenever they carry audit data, so the engine reaches the
+        # card and its silence is its own, never the token gate's.
+        $files283 = @('283-PowerAppsActivityReview.ps1')
+        $run283 = {
+            param([string]$Kind, [string[]]$Families, [bool]$Coverage)
+            $tenant = New-IdfCensusTenant $Kind -Families $Families -Coverage $Coverage
+            if ($Kind -ne 'none') { $tenant['AvailableData'] = [string[]](@($tenant['AvailableData']) + 'AuditLogData') }
+            Get-IdfRun (New-IdfScenarioSeat -Skus @('SPE_E3', 'POWERAPPS_PER_USER') -SignInDays 10) $tenant $files283
+        }
+        $master = & $run283 'none' $script:idfAll $false
+        $master.Recs.Count | Should -Be 0 -Because 'master (no audit data) writes no review card'
+        foreach ($kind in 'confirmed', 'unconfirmed', 'quiet') {
+            $narrow = & $run283 $kind @('copilot') $false
+            (Get-PowerPlatformUseClause -Ctx $narrow.Seat -Tenant $narrow.Tenant -Families $script:idfAll).State | Should -Not -BeExactly 'MeasuredZero' -Because "non-vacuity: with only copilot confirmed the clause is no measured zero ($kind)"
+            Assert-IdfSameRun $narrow $master "283 with only copilot confirmed, $kind"
+        }
+        $wideConfirmed = & $run283 'confirmed' $script:idfAll $true
+        $wideQuiet = & $run283 'quiet' $script:idfAll $true
+        $wideUnconfirmed = & $run283 'unconfirmed' $script:idfAll $true
+        Assert-IdfInt $wideConfirmed.Seat.MicrosoftAgentInteractions 6 'the stamped count'
+        Assert-IdfDecision (Test-AuditLogHumanUse -Ctx $wideConfirmed.Seat -Tenant $wideConfirmed.Tenant) $true 'non-vacuity: the shared check says the seat is at work'
+        (Get-PowerPlatformUseClause -Ctx $wideConfirmed.Seat -Tenant $wideConfirmed.Tenant -Families $script:idfAll).State | Should -BeExactly 'MeasuredZero' -Because 'the agent count is not one of the four Power Platform counts'
+        ($wideQuiet.Tags -join ',') | Should -BeExactly 'POWER_APPS_REVIEW' -Because 'non-vacuity: the quiet control (every family confirmed, coverage stated, measured zeros) writes the card'
+        (Get-IdfCard $wideQuiet 'POWER_APPS_REVIEW').Savings | Should -Be 0
+        Assert-IdfSameRun $wideConfirmed $wideQuiet '283 with every family confirmed and the coverage stated: the agent count against the same tenant without it'
+        $wideUnconfirmed.Recs.Count | Should -Be 0 -Because 'with nothing confirmed the clause is Unread and the card is silent'
+    }
+
     It 'the census covers every scenario that reads the shared human-use check or the Teams host, the F1 block or the Power Platform clause: a new consumer fails this pin until it is added' {
         $moving = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($name in '050-NoActivity.ps1', '095-Shelfware.ps1', '100-CopilotAdoption.ps1', '125-GuestReview.ps1', '130-LegacyServiceAccount.ps1', '135-ForwardingMailbox.ps1', '170-StorageWarnings.ps1', '265-F3ToF1Downgrade.ps1') { [void]$moving.Add($name) }
         $unmoving = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($name in '050-NoActivity.ps1', '080-FrontlinePipeline.ps1', '081-BusinessToFrontline.ps1', '090-TeamsUnbundling.ps1', '091-TeamsStandaloneShelfware.ps1', '125-GuestReview.ps1', '256-ExoOnlyDowngrade.ps1', '265-F3ToF1Downgrade.ps1') { [void]$unmoving.Add($name) }
+        foreach ($name in '050-NoActivity.ps1', '080-FrontlinePipeline.ps1', '081-BusinessToFrontline.ps1', '090-TeamsUnbundling.ps1', '091-TeamsStandaloneShelfware.ps1', '125-GuestReview.ps1', '256-ExoOnlyDowngrade.ps1', '265-F3ToF1Downgrade.ps1', '283-PowerAppsActivityReview.ps1') { [void]$unmoving.Add($name) }
         $humanUseReaders = @('Test-AuditLogHumanUse', 'Get-AuditLogUseItem', 'Get-HumanAppUseEvidence', 'Test-AuditLogFirstPartyAgentUse')
         $otherReaders = @('Get-AuditLogCopilotHostCount', 'Test-AuditLogAgentAuthoringBlocksF1', 'Get-AuditLogF1RightsItem', 'Get-PowerPlatformUseClause')
         $files = @(Get-ChildItem -Path (Join-Path $script:idfRoot 'scenarios') -Filter '*.ps1' -File)
