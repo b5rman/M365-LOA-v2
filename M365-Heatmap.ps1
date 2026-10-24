@@ -1028,6 +1028,13 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
     $u = $_
     if ($rowsByUpn.ContainsKey($u.UPN)) {
         $r = $rowsByUpn[$u.UPN]
+        # Copilot is USED in the Provisioned vs Used matrix when the usage report lists an app for the account OR the row carries
+        # COPILOT_ACTIVE: the card reports the person at work and the column reports the usage report, and the two can differ (a prompt
+        # the audit log verified is a person at work with this column blank). The tag is an exact token after the '; ' split, like every
+        # tag read on this page. Scenario 100 writes COPILOT_ACTIVE only when the usage report lists an app and OutputWriter writes the
+        # column from the same list, so on a row written that way the tag leg adds nothing and the flag is what the column alone gave.
+        $coUsed = [bool]($r.'Copilot Active Apps' -and $r.'Copilot Active Apps' -ne '')
+        if (-not $coUsed) { $coUsed = @("$($r.'All Tags')" -split ';\s*' | ForEach-Object { $_.Trim() }) -contains 'COPILOT_ACTIVE' }
         [PSCustomObject]@{
             n   = $u.Name
             upn = $u.UPN
@@ -1050,7 +1057,7 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
             spU = ($r.'SharePoint Intensity'   -and $r.'SharePoint Intensity' -notmatch '^(Low|None|)$')
             spI = if ($r.'SharePoint Intensity') { $r.'SharePoint Intensity' } else { '' }
             co  = [bool]($r.'License Friendly Names' -match 'Copilot')
-            coU = [bool]($r.'Copilot Active Apps'    -and $r.'Copilot Active Apps' -ne '')
+            coU = $coUsed
             adm = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
         }
     }

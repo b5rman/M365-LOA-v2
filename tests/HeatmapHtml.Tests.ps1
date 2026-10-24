@@ -5485,6 +5485,44 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
             })
             return [pscustomobject]@{ Heading = [System.Net.WebUtility]::HtmlDecode($heading); Subtitle = [System.Net.WebUtility]::HtmlDecode($subtitle); Headers = $headers; Rows = $bodyRows }
         }
+        # The page's own Provisioned vs Used matrix: renderCapMatrix and everything it calls that decides a cell (capCellUser, CAP_KEYS, the rank and the
+        # savings colours) lifted out of the rendered page and run over the page's own CAP_USERS. The only stubs are the DOM (two boxes) and the two
+        # category renderers, which draw the last column and read no flag. Returns the table body's markup.
+        function script:Invoke-CaMatrix {
+            param([string]$Html)
+            $lifted = Get-CaLifted -Html $Html -Patterns @(
+                '(?m)^const CAP_USERS = .*;[ \t]*\r?$',
+                'const CAP_KEYS = \[[\s\S]*?\r?\n\];',
+                'const CAP_RANK = \{[^\r\n]*\};',
+                'let capFilteredData = \[\];',
+                "let capSortCol = 'sav', capSortAsc = false;",
+                'function savingsColor\(val, max\) \{[\s\S]*?\r?\n\}',
+                'function savingsTextColor\(val, max\) \{[\s\S]*?\r?\n\}',
+                'function capCellUser\(prov, used, intensity\) \{[\s\S]*?\r?\n\}',
+                'function capCellRank\(u, key\) \{[\s\S]*?\r?\n\}',
+                'function fmtEur\(v\) \{[^\r\n]*\}',
+                'function escHtml\(s\) \{[\s\S]*?\r?\n\}',
+                'function admBadge\(level\) \{[\s\S]*?\r?\n\}',
+                'function renderCapMatrix\(\) \{[\s\S]*?\r?\n\}')
+            $prelude = @(
+                $lifted,
+                'function renderCatBadge(category) { return ""; }',
+                'function renderTags(tags, maxTags) { return ""; }',
+                'const capBody = { innerHTML: "" };',
+                'const document = { getElementById: function (id) { return id === "cap-tbody" ? capBody : { value: "" }; } };',
+                'renderCapMatrix();') -join "`n"
+            return (Invoke-CaNode -Prelude $prelude -Expression '{ html: capBody.innerHTML }').html
+        }
+        # The matrix rows as the viewer reads them: user principal name -> the six workload labels (Exchange, Teams, Desktop, OneDrive, SharePoint, Copilot).
+        function script:Get-CaMatrixLabels {
+            param([string]$Markup)
+            $labels = @{}
+            foreach ($chunk in @($Markup -split '<tr class="clickable-row"' | Select-Object -Skip 1)) {
+                $upn = [System.Net.WebUtility]::HtmlDecode([regex]::Match($chunk, '<div style="font-size:10px;[^"]*">([^<]*)</div>').Groups[1].Value)
+                $labels[$upn] = @([regex]::Matches($chunk, '<span class="cap-cell" style="[^"]*">([^<]*)</span>') | ForEach-Object { $_.Groups[1].Value })
+            }
+            return $labels
+        }
 
         # ---- the holders ----
         # Alice (measured zeros, RECLAIM card), Bob (4 interactions on 2 days, WATCHLIST), Cara (12 on 5 days, ACTIVE): the median of the two with a day is 8.
@@ -5951,6 +5989,74 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
             $extra = @($Rows | ForEach-Object { [PSCustomObject]@{ Tier = 'Copilot'; Category = $_.C; Users = $_.U; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' } })
             $html = Invoke-CaPage -Rows (New-CaMedianHolders) -Extra $extra
             (Get-CaRoi -Html $html).watchlist | Should -Be $Expected
+        }
+    }
+
+    Context 'the Provisioned vs Used matrix reads Copilot as used when the row carries COPILOT_ACTIVE, whatever the usage report column says (the verified-prompt shape of audit-log PR 3, Task 3)' {
+        BeforeAll {
+            # HAND-BUILT rows. This tree is Task 6's own commit and does not carry Task 3's scenario 100, so the real Evaluate cannot write the
+            # verified-prompt shape here (COPILOT_ACTIVE beside a BLANK 'Copilot Active Apps'): the rows are the cells such a seat's CSV row carries.
+            # Every row holds a Copilot licence (the cell is then Active or Unused, never N/A) and is in the assessable set the matrix is built from:
+            # a PURE Copilot Active row with no money is not in the matrix at all, so the Copilot Active rows here carry savings or a compliance cost.
+            # Group 'master' = a row master writes (the tag only ever beside an app the usage report lists, the scenario and the column reading the
+            # same list); 'new' = the verified-prompt shape; 'lookalike' = a tag that only CONTAINS the token.
+            $script:caMxCases = @(
+                @{ Group = 'master'; Upn = 'usage1@contoso.com'; Name = 'Usage One'; Category = 'Copilot Active'; Tags = 'COPILOT_ACTIVE; DEFENDER_OVERLAP'; Savings = '234'; Comp = '0'; Apps = 'Teams; Word'; Used = $true }
+                @{ Group = 'master'; Upn = 'usage2@contoso.com'; Name = 'Usage Two'; Category = 'Dormant'; Tags = 'DORMANT; COPILOT_ACTIVE'; Savings = '0'; Comp = '0'; Apps = 'Chat'; Used = $true }
+                @{ Group = 'master'; Upn = 'usage3@contoso.com'; Name = 'Usage Three'; Category = 'Copilot At Risk'; Tags = 'COPILOT_WATCHLIST'; Savings = '0'; Comp = '0'; Apps = 'Outlook'; Used = $true }
+                @{ Group = 'master'; Upn = 'idle1@contoso.com'; Name = 'Idle One'; Category = 'Copilot At Risk'; Tags = 'COPILOT_WATCHLIST'; Savings = '0'; Comp = '0'; Apps = ''; Used = $false }
+                @{ Group = 'master'; Upn = 'idle2@contoso.com'; Name = 'Idle Two'; Category = 'Copilot Reclaim'; Tags = 'COPILOT_RECLAIM'; Savings = '300'; Comp = '0'; Apps = ''; Used = $false }
+                @{ Group = 'master'; Upn = 'idle3@contoso.com'; Name = 'Idle Three'; Category = 'Copilot Adoption'; Tags = 'COPILOT_PREREQUISITE'; Savings = '0'; Comp = '0'; Apps = ''; Used = $false }
+                @{ Group = 'master'; Upn = 'idle4@contoso.com'; Name = 'Idle Four'; Category = 'Dormant'; Tags = 'DORMANT'; Savings = '0'; Comp = '0'; Apps = ''; Used = $false }
+                @{ Group = 'new'; Upn = 'veto1@contoso.com'; Name = 'Veto One'; Category = 'Copilot Active'; Tags = 'COPILOT_ACTIVE; DEFENDER_OVERLAP'; Savings = '234'; Comp = '0'; Apps = ''; Used = $true }
+                @{ Group = 'new'; Upn = 'veto2@contoso.com'; Name = 'Veto Two'; Category = 'Dormant'; Tags = 'DORMANT; COPILOT_ACTIVE'; Savings = '0'; Comp = '0'; Apps = ''; Used = $true }
+                @{ Group = 'new'; Upn = 'veto3@contoso.com'; Name = 'Veto Three'; Category = 'Copilot Active'; Tags = 'COPILOT_ACTIVE;CA_COMPLIANCE'; Savings = '0'; Comp = '88'; Apps = ''; Used = $true }
+                @{ Group = 'lookalike'; Upn = 'look1@contoso.com'; Name = 'Look One'; Category = 'Dormant'; Tags = 'DORMANT; COPILOT_ACTIVE_REVIEW'; Savings = '0'; Comp = '0'; Apps = ''; Used = $false }
+                @{ Group = 'lookalike'; Upn = 'look2@contoso.com'; Name = 'Look Two'; Category = 'Dormant'; Tags = 'NOT_COPILOT_ACTIVE; DORMANT'; Savings = '0'; Comp = '0'; Apps = ''; Used = $false }
+            )
+            $script:caMxRows = @($script:caMxCases | ForEach-Object {
+                    New-HeatmapUserRow -Upn $_.Upn -Name $_.Name -Category $_.Category -AllTags $_.Tags -Savings $_.Savings -CompCost $_.Comp `
+                        -Licenses 'Microsoft 365 E3; Microsoft 365 Copilot' -CopilotApps $_.Apps
+                })
+            $script:caPageMatrix = Invoke-CaPage -Rows $script:caMxRows -NoSummary
+        }
+
+        It 'embeds coU as true when the usage report lists an app OR the row carries the exact token COPILOT_ACTIVE, and as false otherwise' {
+            $users = @(Get-CaConst -Html $script:caPageMatrix -Name 'CAP_USERS' | ConvertFrom-Json)
+            $users.Count | Should -Be $script:caMxCases.Count -Because 'non-vacuity: every fixture row is in the matrix, so the loop below really runs for each'
+            foreach ($case in $script:caMxCases) {
+                $user = @($users | Where-Object { $_.upn -eq $case.Upn })
+                $user.Count | Should -Be 1 -Because "$($case.Upn) is in CAP_USERS"
+                $user[0].co | Should -BeTrue -Because 'the fixture row holds a Copilot licence, so the cell is Active or Unused and never N/A'
+                ($user[0].coU -is [bool]) | Should -BeTrue
+                $user[0].coU | Should -Be $case.Used -Because "$($case.Upn) ($($case.Group)): tags '$($case.Tags)', apps '$($case.Apps)'"
+            }
+        }
+
+        It 'is what the apps column alone gives on every row master writes (the tag only beside a listed app): the new term changes nothing there' {
+            $users = @(Get-CaConst -Html $script:caPageMatrix -Name 'CAP_USERS' | ConvertFrom-Json)
+            $masterCases = @($script:caMxCases | Where-Object { $_.Group -eq 'master' })
+            $masterCases.Count | Should -Be 7 -Because 'non-vacuity: the control set is the seven master-shaped rows'
+            @($masterCases | Where-Object { $_.Used }).Count | Should -Be 3 -Because 'the set holds used rows ...'
+            @($masterCases | Where-Object { -not $_.Used }).Count | Should -Be 4 -Because '... and unused rows, so the control tells the two apart'
+            @($masterCases | Where-Object { @($_.Tags -split ';\s*') -contains 'COPILOT_ACTIVE' }).Count | Should -Be 2 -Because 'two of them carry the tag, each beside a listed app'
+            foreach ($case in $masterCases) {
+                if (@($case.Tags -split ';\s*') -contains 'COPILOT_ACTIVE') { $case.Apps | Should -Not -BeNullOrEmpty -Because 'a row master writes carries the tag only beside a listed app' }
+                $user = @($users | Where-Object { $_.upn -eq $case.Upn })[0]
+                $user.coU | Should -Be ([bool]$case.Apps) -Because "$($case.Upn): the flag master gave this row is the apps column alone"
+            }
+        }
+
+        It 'the page''s own matrix shows Copilot Active, never Unused, for a row that carries COPILOT_ACTIVE or lists an app, and Unused for a row that does neither (node)' -Skip:(-not $script:hasNode) {
+            $labels = Get-CaMatrixLabels -Markup (Invoke-CaMatrix -Html $script:caPageMatrix)
+            $labels.Count | Should -Be $script:caMxCases.Count -Because 'non-vacuity: the matrix drew a row for every fixture row'
+            foreach ($case in $script:caMxCases) {
+                $cells = @($labels[$case.Upn])
+                $cells.Count | Should -Be 6 -Because "$($case.Upn) has the six workload cells, Copilot the last of them"
+                @($cells[0..4]) | Should -Be @('N/A', 'N/A', 'N/A', 'N/A', 'N/A') -Because 'the fixture holds no other workload, and the Copilot flag must not move another cell'
+                $expected = if ($case.Used) { 'Active' } else { 'Unused' }
+                $cells[5] | Should -BeExactly $expected -Because "$($case.Upn) ($($case.Group)): tags '$($case.Tags)', apps '$($case.Apps)'"
+            }
         }
     }
 
