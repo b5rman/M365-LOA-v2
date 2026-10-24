@@ -3490,9 +3490,32 @@ Describe 'Task 7 -- 125''s source asks the state helper once, for the two famili
 }
 
 Describe 'No scenario reads the audit-log gate, a family block or a raw count itself' {
+    BeforeAll {
+        # PR 3 (the Copilot readers): the pin's two lists live HERE, once. The scan of the scenario files and the self-check below read the SAME two lists, so a name taken out of
+        # one is seen by the self-check (which spells the seven Copilot fields and every reader out literally). Commands: the PR 2 gate, then the stamper's raw readers and every
+        # PRIVATE Copilot helper of Helpers.psm1 (the exported readers are the only way a scenario reaches the Copilot fields). Names: the tenant keys and the context counts, then the
+        # seven Copilot fields PR 3 adds (CopilotInteractions was already here).
+        $script:ksPinCommands = @(
+            'Test-AuditLogAbsenceMeasurable', 'Test-AuditLogFamilyConfirmed', 'Get-AuditLogEligiblePositives', 'Get-AuditLogPositiveCount', 'Get-AuditLogConfirmedFamilies', 'Get-AuditLogFamilyFlag', 'Set-AuditLogContextFields',
+            'Read-AuditLogEntryCount', 'Get-AuditLogCopilotStamp', 'Get-AuditLogPromptValue',
+            'Test-AuditLogCopilotEligible', 'Get-AuditLogCopilotCountMember', 'ConvertFrom-AuditLogCopilotHostList', 'Get-AuditLogCopilotHostSentence'
+        )
+        $script:ksPinNames = @(
+            'AuditLogConfirmedFamilies', 'AuditLogFamilies', 'AuditLogProfile', 'AuditLogCoverageConfirmed', 'AuditLogIngestionEnabled', 'PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions',
+            'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions'
+        )
+        # What one parsed source breaks: "calls <command>" for each forbidden command it invokes by name and "reads <name>" for each forbidden name it spells as a string constant
+        # (a member name after a dot is one). Emits the findings one by one, nothing when the source is clean: callers wrap the call in @(...).
+        function script:Get-KsPinFinding {
+            param($Ast)
+            $commandNames = @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+            foreach ($forbidden in $script:ksPinCommands) { if ($commandNames -contains $forbidden) { "calls $forbidden" } }
+            $constants = @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+            foreach ($forbidden in $script:ksPinNames) { if ($constants -contains $forbidden) { "reads $forbidden" } }
+        }
+    }
+
     It 'finds none of the gate''s functions, tenant keys or context counts in any scenario file -- they reach the audit log through the three shared helpers only' {
-        $forbiddenCommands = @('Test-AuditLogAbsenceMeasurable', 'Test-AuditLogFamilyConfirmed', 'Get-AuditLogEligiblePositives', 'Get-AuditLogPositiveCount', 'Get-AuditLogConfirmedFamilies', 'Get-AuditLogFamilyFlag', 'Set-AuditLogContextFields')
-        $forbiddenNames = @('AuditLogConfirmedFamilies', 'AuditLogFamilies', 'AuditLogProfile', 'AuditLogCoverageConfirmed', 'AuditLogIngestionEnabled', 'PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions')
         $files = @(Get-ChildItem -Path (Join-Path $script:ksRoot 'scenarios') -Filter '*.ps1' -File)
         $files.Count | Should -BeGreaterThan 50 -Because 'non-vacuity: the scenario files must be found'
         foreach ($file in $files) {
@@ -3500,10 +3523,58 @@ Describe 'No scenario reads the audit-log gate, a family block or a raw count it
             $errors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
             @($errors).Count | Should -Be 0 -Because "$($file.Name) must parse for its calls to be read"
-            $commandNames = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
-            foreach ($forbidden in $forbiddenCommands) { $commandNames | Should -Not -Contain $forbidden -Because "$($file.Name) must not call $forbidden" }
-            $constants = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
-            foreach ($forbidden in $forbiddenNames) { $constants | Should -Not -Contain $forbidden -Because "$($file.Name) must not read $forbidden" }
+            @(Get-KsPinFinding $ast) | Should -BeNullOrEmpty -Because "$($file.Name) must not call a forbidden audit-log function or read a forbidden name"
         }
+    }
+
+    It 'the pin can FAIL (PR 3, the seven Copilot fields and every private reader): a planted <What> in a scenario is reported as "<Expected>"' -ForEach @(
+        @{ What = 'read of $ctx.CopilotPrompts'; Source = '$null = $ctx.CopilotPrompts'; Expected = 'reads CopilotPrompts' }
+        @{ What = 'read of $ctx.CopilotDaysActive'; Source = '$null = $ctx.CopilotDaysActive'; Expected = 'reads CopilotDaysActive' }
+        @{ What = 'read of $ctx.CopilotLastInteractionUtc'; Source = '$null = $ctx.CopilotLastInteractionUtc'; Expected = 'reads CopilotLastInteractionUtc' }
+        @{ What = 'read of $ctx.CopilotHosts'; Source = '$null = $ctx.CopilotHosts'; Expected = 'reads CopilotHosts' }
+        @{ What = 'read of $ctx.CopilotGroundedInteractions'; Source = '$null = $ctx.CopilotGroundedInteractions'; Expected = 'reads CopilotGroundedInteractions' }
+        @{ What = 'read of $ctx.CopilotPluginsEnabled'; Source = '$null = $ctx.CopilotPluginsEnabled'; Expected = 'reads CopilotPluginsEnabled' }
+        @{ What = 'read of $ctx.CopilotOtherInteractions'; Source = '$null = $ctx.CopilotOtherInteractions'; Expected = 'reads CopilotOtherInteractions' }
+        @{ What = 'read of $ctx.CopilotInteractions (PR 2)'; Source = '$null = $ctx.CopilotInteractions'; Expected = 'reads CopilotInteractions' }
+        @{ What = 'read of a context count by an indexer string'; Source = '$null = $ctx[''CopilotPrompts'']'; Expected = 'reads CopilotPrompts' }
+        @{ What = 'metric name handed to Get-AuditLogUseItem -Metrics (the authoring metric is the F1 reader''s alone)'; Source = '$null = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Metrics @(''PpAgentAuthoringEvents'')'; Expected = 'reads PpAgentAuthoringEvents' }
+        @{ What = 'call of Read-AuditLogEntryCount'; Source = '$null = Read-AuditLogEntryCount -Entry $entry -Key ''CopilotPrompts'''; Expected = 'calls Read-AuditLogEntryCount' }
+        @{ What = 'call of Get-AuditLogCopilotStamp'; Source = '$null = Get-AuditLogCopilotStamp -Entry $entry -Tenant $tenant'; Expected = 'calls Get-AuditLogCopilotStamp' }
+        @{ What = 'call of Get-AuditLogPromptValue'; Source = '$null = Get-AuditLogPromptValue -Entry $entry -AbsenceMeasurable $true'; Expected = 'calls Get-AuditLogPromptValue' }
+        @{ What = 'call of Test-AuditLogCopilotEligible'; Source = '$null = Test-AuditLogCopilotEligible -Tenant $tenant'; Expected = 'calls Test-AuditLogCopilotEligible' }
+        @{ What = 'call of Get-AuditLogCopilotCountMember'; Source = '$null = Get-AuditLogCopilotCountMember -Ctx $ctx -Name ''x'''; Expected = 'calls Get-AuditLogCopilotCountMember' }
+        @{ What = 'call of ConvertFrom-AuditLogCopilotHostList'; Source = '$null = ConvertFrom-AuditLogCopilotHostList -HostList ''Teams 1'''; Expected = 'calls ConvertFrom-AuditLogCopilotHostList' }
+        @{ What = 'call of Get-AuditLogCopilotHostSentence'; Source = '$null = Get-AuditLogCopilotHostSentence -HostList ''Teams 1'''; Expected = 'calls Get-AuditLogCopilotHostSentence' }
+    ) {
+        # The planted source sits INSIDE an Evaluate block, the way every scenario file is written (review finding RV-1): a pin that stopped searching nested script blocks would see nothing
+        # of a real scenario and would still find a statement planted at the top level of a source.
+        $tokens = $null
+        $errors = $null
+        $scenario = '@{ Tag = ''PLANTED''; Evaluate = { param($ctx, $priorResults, $tenant) ' + $Source + ' } }'
+        $planted = [System.Management.Automation.Language.Parser]::ParseInput($scenario, [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0 -Because 'the planted source must parse for the pin to read it'
+        $shallow = @($planted.FindAll({ param($node) $true }, $false)).Count
+        $deep = @($planted.FindAll({ param($node) $true }, $true)).Count
+        $deep | Should -BeGreaterThan $shallow -Because 'non-vacuity: the planted source sits in a nested script block, as it does in a real scenario file'
+        @(Get-KsPinFinding $planted) | Should -Contain $Expected
+    }
+
+    It 'CONTROL: a scenario that reaches the Copilot evidence through the exported readers only is clean, so the pin does not ban the way in' {
+        $source = @'
+$use = Get-AuditLogCopilotUse -Ctx $ctx -Tenant $tenant
+if ($use.State -eq 'Positive' -and $use.Interactions -gt 0 -and (Test-AuditLogCopilotPromptVerified -Ctx $ctx -Tenant $tenant)) { $use.Sentence; $use.HostSentence; $use.Hosts; $use.Prompts; $use.DaysActive; $use.Grounded }
+$teams = Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams'
+$summary = Get-AuditLogCopilotSummaryState -Tenant $tenant
+$blocked = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -SourceSku 'DESKLESSPACK'
+$item = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
+$human = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+$clause = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps')
+'@
+        $tokens = $null
+        $errors = $null
+        $scenario = '@{ Tag = ''CLEAN''; Evaluate = { param($ctx, $priorResults, $tenant)' + "`r`n" + $source + "`r`n" + '} }'
+        $clean = [System.Management.Automation.Language.Parser]::ParseInput($scenario, [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        @(Get-KsPinFinding $clean) | Should -BeNullOrEmpty
     }
 }

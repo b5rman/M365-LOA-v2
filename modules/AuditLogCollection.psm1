@@ -563,7 +563,9 @@ function New-AuditLogProfileStore {
 
 # A user's accumulator: counters, plus sets that exist only to count distinct apps, days and plugins. MetadataRecords counts the
 # IDENTITY-CONFIRMED Microsoft 365 Copilot interactions (class 2) that carried message metadata, and PromptCount sums their prompts;
-# a host-only class-2 record adds to CopilotInteractions and to neither of them.
+# a host-only class-2 record adds to CopilotInteractions and to neither of them. UndatedInteractions counts the class-2 records whose
+# timestamp could not be read: each is an interaction and adds no day to the set, so beside even one of them the day count is a lower
+# bound, which the finalized entry says through CopilotDaysVerified.
 function Initialize-AuditLogUserAccumulator {
     return @{
         AppLaunches          = 0
@@ -571,6 +573,7 @@ function Initialize-AuditLogUserAccumulator {
         AppLast              = $null
         FlowAuthoringEvents  = 0
         CopilotInteractions  = 0
+        UndatedInteractions  = 0
         MetadataRecords      = 0
         PromptCount          = 0
         Days                 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -665,6 +668,8 @@ function Add-AuditLogAccumulatorPrompt {
 # prompt metadata is read ONLY when the record is identity-confirmed: a prompt on a host-only record is never counted, and such a
 # record is a class-2 record without counted metadata, which keeps the user from a verified zero (owner decision 2026-10-18: a
 # host-only match can never supply the COPILOT_RECLAIM veto). A record without CopilotEventData still counts, under the host label Other.
+# A record whose timestamp cannot be read ($TimeUtc is $null) counts as an interaction too, adds no day and no last time, and is tallied in
+# UndatedInteractions: the user's day count is then a lower bound and the finalized entry's CopilotDaysVerified says so (PR 3, finding R4).
 function Add-AuditLogAccumulatorCopilot {
     param([hashtable]$Accumulator, $EventData, $TimeUtc, [bool]$IdentityConfirmed)
 
@@ -674,6 +679,7 @@ function Add-AuditLogAccumulatorCopilot {
         [void]$Accumulator.Days.Add($TimeUtc.ToString($script:AuditLogDateFormat, [System.Globalization.CultureInfo]::InvariantCulture))
         if ($null -eq $Accumulator.CopilotLast -or $TimeUtc -gt $Accumulator.CopilotLast) { $Accumulator.CopilotLast = $TimeUtc }
     }
+    else { $Accumulator.UndatedInteractions++ }
 
     $hostLabel = Get-AuditLogCopilotHostLabel -AppHost ([string]$EventData['AppHost'])
     $hostCount = 0
@@ -703,6 +709,10 @@ function Add-AuditLogRecord {
           copilotByHost   CopilotGroundedInteractions and CopilotPluginsEnabled. PROMPTS are counted on the copilot class
                           (IDENTITY-CONFIRMED) only: a copilotByHost record (HOST-ONLY) never supplies a prompt, and as a
                           class-2 record with no counted metadata it keeps the user's prompt figure from being a verified zero.
+                          DAYS are the distinct UTC days of the class-2 records whose timestamp could be read: a record whose
+                          timestamp cannot be read still counts as an interaction and adds no day, so the user's
+                          CopilotDaysVerified is $false and the stamper leaves the day count unread (a lower bound is no exact
+                          count), the way a zero prompt figure needs CopilotPromptsVerified.
           other           CopilotOtherInteractions, which is for reporting only: another product's identity, an unknown or
                           malformed identity, a host outside the fallback table.
         Returns $true when a user metric changed.
@@ -780,6 +790,10 @@ function ConvertTo-AuditLogProfileEntry {
     $prompts = ''
     if ($acc.PromptCount -gt 0) { $prompts = [int]$acc.PromptCount }
     elseif ($promptsVerified) { $prompts = 0 }
+    # The day count holds only the interactions that carried a readable timestamp. With one undated interaction it is a lower bound, so the
+    # day count is VERIFIED only when the user has interactions and every one of them was dated (PR 3, R4; the stamper copies a positive day
+    # count only on a real $true, the way a zero prompt figure needs CopilotPromptsVerified).
+    $daysVerified = ($interactions -gt 0) -and ([int]$acc.UndatedInteractions -eq 0)
 
     return @{
         AppLaunches                 = [int]$acc.AppLaunches
@@ -789,6 +803,7 @@ function ConvertTo-AuditLogProfileEntry {
         CopilotInteractions         = $interactions
         CopilotPrompts              = $prompts
         CopilotPromptsVerified      = [bool]$promptsVerified
+        CopilotDaysVerified         = [bool]$daysVerified
         CopilotDaysActive           = [int]$acc.Days.Count
         CopilotLastInteractionUtc   = Format-AuditLogUtcDateTime -Value $acc.CopilotLast
         CopilotHosts                = Format-AuditLogHostSummary -Tally $acc.HostCounts
@@ -806,10 +821,10 @@ function Complete-AuditLogProfile {
         Turns the profile store into the finalized per-user profile: user principal name -> one flat entry.
     .DESCRIPTION
         Returns a new hashtable keyed by user principal name (case-insensitive). The store is not changed, so the call
-        may be repeated. Every entry carries the same fifteen keys: AppLaunches, AppsDistinct, AppLastLaunchUtc,
-        FlowAuthoringEvents, CopilotInteractions, CopilotPrompts, CopilotPromptsVerified, CopilotDaysActive,
-        CopilotLastInteractionUtc, CopilotHosts, CopilotGroundedInteractions, CopilotPluginsEnabled, AgentInteractions,
-        AgentAuthoringEvents and CopilotOtherInteractions. Counts are [int]; dates are UTC 'yyyy-MM-ddTHH:mm:ssZ' text or
+        may be repeated. Every entry carries the same sixteen keys: AppLaunches, AppsDistinct, AppLastLaunchUtc,
+        FlowAuthoringEvents, CopilotInteractions, CopilotPrompts, CopilotPromptsVerified, CopilotDaysVerified,
+        CopilotDaysActive, CopilotLastInteractionUtc, CopilotHosts, CopilotGroundedInteractions, CopilotPluginsEnabled,
+        AgentInteractions, AgentAuthoringEvents and CopilotOtherInteractions. Counts are [int]; dates are UTC 'yyyy-MM-ddTHH:mm:ssZ' text or
         ''; CopilotHosts is '' or "Chat 1; Teams 2" (BizChat, Bing, Edge, M365App and Office count as Chat). No name, URL, id or app name of the
         payload, and no user principal name, is in an entry: the user principal name is only the key.
 
@@ -822,6 +837,11 @@ function Complete-AuditLogProfile {
         among them, or a mix of interactions without metadata and zero prompts. CopilotPromptsVerified is $true exactly when
         the user has a Copilot interaction and every one of them is identity-confirmed and carried metadata, so a 0 can be
         told from a blank; a 0 is still a measured zero only after the shared absence predicate says so.
+
+        CopilotDaysActive counts the distinct UTC days of the Microsoft 365 Copilot interactions whose timestamp could be
+        read. CopilotDaysVerified is $true exactly when the user has a Copilot interaction and EVERY one of them carried a
+        readable timestamp, so a day count beside an undated interaction (a lower bound) can be told from an exact one; the
+        interactions themselves are kept either way, and the stamper copies a positive day count only on a real $true.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]

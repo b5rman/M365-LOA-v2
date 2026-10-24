@@ -874,15 +874,16 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $e.CopilotPrompts | Should -BeOfType [string]; $e.CopilotHosts | Should -BeOfType [string]; $e.CopilotHosts | Should -Be ''; $e.CopilotPluginsEnabled | Should -Be 0
         $e.CopilotLastInteractionUtc | Should -Be ''; $e.CopilotDaysActive | Should -Be 0; $e.CopilotPromptsVerified | Should -BeFalse
     }
-    It 'finalizes every user to the same fifteen keys, counts as integers and unread text as empty strings' {
+    It 'finalizes every user to the same sixteen keys, counts as integers and unread text as empty strings' {
         Add-AuditLogRecord -Store $script:store -Family flow -Record (New-AuditRecord 'f1' 'CreateFlow' 'f@x' $script:now) -SeenIds $script:seen | Should -BeTrue
         $e = (Complete-AuditLogProfile -Store $script:store)['f@x']
-        $expectedKeys = 'AgentAuthoringEvents','AgentInteractions','AppLastLaunchUtc','AppLaunches','AppsDistinct','CopilotDaysActive','CopilotGroundedInteractions','CopilotHosts','CopilotInteractions','CopilotLastInteractionUtc','CopilotOtherInteractions','CopilotPluginsEnabled','CopilotPrompts','CopilotPromptsVerified','FlowAuthoringEvents'
+        $expectedKeys = 'AgentAuthoringEvents','AgentInteractions','AppLastLaunchUtc','AppLaunches','AppsDistinct','CopilotDaysActive','CopilotDaysVerified','CopilotGroundedInteractions','CopilotHosts','CopilotInteractions','CopilotLastInteractionUtc','CopilotOtherInteractions','CopilotPluginsEnabled','CopilotPrompts','CopilotPromptsVerified','FlowAuthoringEvents'
         @($e.Keys | Sort-Object) | Should -Be @($expectedKeys | Sort-Object)
         $e.FlowAuthoringEvents | Should -Be 1
         foreach ($k in 'AgentAuthoringEvents','AgentInteractions','AppLaunches','AppsDistinct','CopilotDaysActive','CopilotGroundedInteractions','CopilotInteractions','CopilotOtherInteractions','CopilotPluginsEnabled','FlowAuthoringEvents') { $e[$k] | Should -BeOfType [int] -Because $k }
         foreach ($k in 'AppLastLaunchUtc','CopilotHosts','CopilotLastInteractionUtc','CopilotPrompts') { $e[$k] | Should -BeOfType [string] -Because $k; $e[$k] | Should -BeExactly '' -Because $k }
         $e.CopilotPromptsVerified | Should -BeOfType [bool]; $e.CopilotPromptsVerified | Should -BeFalse
+        $e.CopilotDaysVerified | Should -BeOfType [bool]; $e.CopilotDaysVerified | Should -BeFalse -Because 'a user with no Copilot interaction has no day count to verify'
     }
     It 'finalizing leaves the store unchanged and hands out no live reference to it' {
         Add-AuditLogRecord -Store $script:store -Family powerapps -Record (New-AuditRecord 'l1' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A' }) -SeenIds $script:seen | Should -BeTrue
@@ -4268,7 +4269,7 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         $script:auditFieldNames = @('PpAppLaunches', 'PpAppsDistinct', 'PpAppLastLaunchUtc', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions')
         $script:auditTextFields = @('PpAppLastLaunchUtc', 'CopilotLastInteractionUtc', 'CopilotHosts')
         # Every count and text of an entry at a distinct positive value, so a field read from the wrong key shows.
-        function script:New-FullEntry { @{ AppLaunches = 4; AppsDistinct = 2; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; FlowAuthoringEvents = 3; CopilotInteractions = 12; CopilotPrompts = 5; CopilotPromptsVerified = $false; CopilotDaysActive = 6; CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; CopilotHosts = 'Chat 4; Teams 8'; CopilotGroundedInteractions = 7; CopilotPluginsEnabled = 2; AgentInteractions = 9; AgentAuthoringEvents = 1; CopilotOtherInteractions = 11 } }
+        function script:New-FullEntry { @{ AppLaunches = 4; AppsDistinct = 2; AppLastLaunchUtc = '2026-10-10T08:30:15Z'; FlowAuthoringEvents = 3; CopilotInteractions = 12; CopilotPrompts = 5; CopilotPromptsVerified = $false; CopilotDaysActive = 6; CopilotDaysVerified = $true; CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; CopilotHosts = 'Chat 4; Teams 8'; CopilotGroundedInteractions = 7; CopilotPluginsEnabled = 2; AgentInteractions = 9; AgentAuthoringEvents = 1; CopilotOtherInteractions = 11 } }
         # The three family states the tests mix: read to the end and observed (absence measurable), observed but cut short, never observed.
         function script:Get-FamilyState([string]$Name) { switch ($Name) { 'measurable' { New-Fam $true $true } 'partial' { New-Fam $false $true 14 } 'dead' { New-Fam $false $false 0 } default { throw "unknown family state $Name" } } }
         function script:Get-StampedValues($Ctx) { $values = [ordered]@{}; foreach ($name in $script:auditFieldNames) { $values[$name] = $Ctx.$name }; $values }
@@ -4434,13 +4435,13 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
     }
     It 'reads each metric on its own when a neighbour is unreadable: a zero beside it is still a measured zero, a positive beside it is still copied, and a partial family stays blank' {
         $family = Get-FamilyState 'measurable'
-        $e = New-Entry; $e.AppLaunches = 'abc'; $e.AppsDistinct = 3; $e.FlowAuthoringEvents = 0; $e.CopilotInteractions = 2.5; $e.CopilotDaysActive = 4; $e.AgentInteractions = '1,000'
+        $e = New-Entry; $e.AppLaunches = 'abc'; $e.AppsDistinct = 3; $e.FlowAuthoringEvents = 0; $e.CopilotInteractions = 2.5; $e.CopilotDaysActive = 4; $e.CopilotDaysVerified = $true; $e.AgentInteractions = '1,000'
         $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
         Assert-StampedBlank $ctx.PpAppLaunches 'PpAppLaunches (unreadable)'
         $ctx.PpAppsDistinct | Should -BeOfType ([int]); $ctx.PpAppsDistinct | Should -Be 3 -Because 'a positive beside an unreadable launch count is still copied'
         Assert-StampedZero $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (a real zero in a measurable family)'
         Assert-StampedBlank $ctx.CopilotInteractions 'CopilotInteractions (unreadable)'
-        $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 4 -Because 'a positive day count is a count, whatever the interaction count says'
+        $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 4 -Because 'a verified positive day count is a count, whatever the interaction count says'
         Assert-StampedBlank $ctx.PpAgentInteractions 'PpAgentInteractions (unreadable)'
         Assert-StampedZero $ctx.PpAgentAuthoringEvents 'PpAgentAuthoringEvents (a real zero beside unreadable neighbours)'
         $partial = Get-FamilyState 'partial'
@@ -4451,14 +4452,14 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
     It 'a negative count is an unknown, because counts are never negative: unread in a family whose absence IS measurable, with its neighbours read on their own' {
         $family = Get-FamilyState 'measurable'
         $e = New-Entry; $e.AppLaunches = -3; $e.AppsDistinct = 2; $e.AppLastLaunchUtc = '2026-10-10T08:30:15Z'; $e.FlowAuthoringEvents = '-1'
-        $e.CopilotInteractions = -7; $e.CopilotDaysActive = 4; $e.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; $e.CopilotHosts = 'Teams 3'; $e.AgentInteractions = -2
+        $e.CopilotInteractions = -7; $e.CopilotDaysActive = 4; $e.CopilotDaysVerified = $true; $e.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; $e.CopilotHosts = 'Teams 3'; $e.AgentInteractions = -2
         $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
         Assert-StampedBlank $ctx.PpAppLaunches 'PpAppLaunches (-3)'
         Assert-StampedBlank $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (the text -1)'
         Assert-StampedBlank $ctx.CopilotInteractions 'CopilotInteractions (-7)'
         Assert-StampedBlank $ctx.PpAgentInteractions 'PpAgentInteractions (-2)'
         $ctx.PpAppsDistinct | Should -BeOfType ([int]); $ctx.PpAppsDistinct | Should -Be 2 -Because 'a positive beside an unknown count is still copied'
-        $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 4 -Because 'a positive day count is a count, whatever the interaction count says'
+        $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 4 -Because 'a verified positive day count is a count, whatever the interaction count says'
         # A date and the host list are copied only beside a positive count, and an unknown count is none.
         Assert-StampedBlank $ctx.PpAppLastLaunchUtc 'PpAppLastLaunchUtc (beside a negative launch count)'
         Assert-StampedBlank $ctx.CopilotLastInteractionUtc 'CopilotLastInteractionUtc (beside a negative interaction count)'
@@ -4541,7 +4542,7 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         Assert-StampedBlank $ctx.CopilotDaysActive 'CopilotDaysActive 0 beside 3 interactions'
         Assert-StampedBlank $ctx.PpAppsDistinct 'PpAppsDistinct 0 beside 2 launches'
         $ctx.CopilotInteractions | Should -Be 3; $ctx.PpAppLaunches | Should -Be 2
-        $e = New-Entry; $e.CopilotInteractions = 3; $e.CopilotDaysActive = 2; $e.AppLaunches = 2; $e.AppsDistinct = 1
+        $e = New-Entry; $e.CopilotInteractions = 3; $e.CopilotDaysActive = 2; $e.CopilotDaysVerified = $true; $e.AppLaunches = 2; $e.AppsDistinct = 1
         $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
         $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 2
         $ctx.PpAppsDistinct | Should -BeOfType ([int]); $ctx.PpAppsDistinct | Should -Be 1
@@ -4723,7 +4724,7 @@ Describe 'Set-AuditLogContextFields -- against the profile Complete-AuditLogProf
     }
     It 'finds every key the stamping table reads in a real entry' {
         $entry = $script:rpProfile[$script:rpUpn]
-        foreach ($key in 'AppLaunches', 'AppsDistinct', 'AppLastLaunchUtc', 'FlowAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotPromptsVerified', 'CopilotDaysActive', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'AgentInteractions', 'AgentAuthoringEvents', 'CopilotOtherInteractions') {
+        foreach ($key in 'AppLaunches', 'AppsDistinct', 'AppLastLaunchUtc', 'FlowAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotPromptsVerified', 'CopilotDaysActive', 'CopilotDaysVerified', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'AgentInteractions', 'AgentAuthoringEvents', 'CopilotOtherInteractions') {
             $entry.ContainsKey($key) | Should -BeTrue -Because "Complete-AuditLogProfile writes $key"
         }
     }
