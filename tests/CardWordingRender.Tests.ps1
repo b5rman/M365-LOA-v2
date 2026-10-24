@@ -931,6 +931,95 @@ BeforeAll {
 
     # ---- Task 3 (scenario 100) cases go below this line ----
 
+    # -- audit-log PR 3, Task 3: scenario 100's COPILOT_ACTIVE and COPILOT_WATCHLIST forms with the audit log: the veto (a verified prompt makes the holder active), the intensity sentence and the
+    #    host sentence (two sentences of their own), and the watchlist routing of an idle holder the log shows at work (the evidence is a sentence of its own after the lead, and a second sentence says no
+    #    Copilot interaction is a verified prompt). Every case is the REAL Evaluate output through Build-UserRow, the context stamped by the real Set-AuditLogContextFields; the twins are the SAME seat
+    #    on a tenant with no audit key (master's card). c100-act-* are COPILOT_ACTIVE cases, c100-wl-* COPILOT_WATCHLIST ones: -apps is a holder whose usage report shows two apps, -veto the holder
+    #    the usage report shows idle and the log shows prompting, -unavail the same on a run whose Copilot usage report never downloaded, -note a holder with no Exchange Online mailbox (the NOTE:
+    #    sentence), -longest the longest forms (four-digit counts, a 180-day window read in part, the three longest host labels and 33 other hosts), -inter an idle or active holder with Copilot
+    #    interactions and no verified prompt, -launch one with Power Apps launches, -mixed one with all five signals on a partial read, -wide the widest list of workload counts beside the
+    #    Business lead. The seat is Microsoft 365 E3 with the Microsoft 365 Copilot add-on ("M365 Copilot") unless the case says Business ("M365 Copilot (Business)").
+    function script:New-CwCopilotSeat {
+        param([string[]]$Skus = @('SPE_E3', 'Microsoft_365_Copilot'), [hashtable]$Set = @{})
+        $c = New-CwCtx $Skus
+        foreach ($k in $Set.Keys) { $c.$k = $Set[$k] }
+        return $c
+    }
+    function script:New-CwCopilotAuditTenant {
+        param($AuditProfile, [switch]$Partial, [string[]]$Confirmed = @('powerapps', 'flow', 'copilot'), [int]$WindowDays = 90, [int]$DaysRead = 0, [switch]$Unavailable)
+        $t = New-CwAuditTenant -AuditProfile $AuditProfile -Partial:$Partial -Confirmed $Confirmed -DaysRead $DaysRead
+        $t['AuditLogWindowDays'] = $WindowDays
+        if ($Unavailable) { $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'CopilotData' }) }
+        return $t
+    }
+    function script:New-CwCopilotPlainTenant {
+        param([switch]$Unavailable)
+        $t = New-CwTenant
+        if ($Unavailable) { $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'CopilotData' }) }
+        return $t
+    }
+    $cpBusiness = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
+    $cpApps = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2026-10-15'; 'Word Copilot Last Activity Date' = '2026-10-10' }
+    $cpNoMailbox = @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
+    $cpWork = @{ HasAnyActivity = $true; EmailTotal = 45; EmailSend = 20; EmailReceive = 25; TeamsChatMsg = 12 }
+    $cpWide = @{ HasAnyActivity = $true; EmailTotal = 1234; EmailSend = 600; EmailReceive = 634; EmailRead = 99; TeamsChatMsg = 40; TeamsMeetings = 12; TeamsMeetingsOrganized = 3; SPTotal = 20; ODTotal = 30 }
+    $cpHosts36 = 'Security Copilot Standalone 400; Copilot in Azure 300; Copilot in Defender 200; ' + ((1..33 | ForEach-Object { 'Host{0:D2} 1' -f $_ }) -join '; ')
+    $cpPrompt = @{ $script:cwUpn = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 2'; CopilotGroundedInteractions = 4 } }
+    $cpPrompt4 = @{ $script:cwUpn = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Teams 7; Word 3; Chat 1; Loop 1'; CopilotGroundedInteractions = 4 } }
+    $cpPrompt1 = @{ $script:cwUpn = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = 'Word 12'; CopilotGroundedInteractions = 4 } }
+    $cpPrompt36 = @{ $script:cwUpn = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = $cpHosts36; CopilotGroundedInteractions = 4 } }
+    $cpLongest = @{ $script:cwUpn = @{ CopilotInteractions = 1234; CopilotPrompts = 2000; CopilotPromptsVerified = $true; CopilotDaysActive = 90; CopilotDaysVerified = $true; CopilotHosts = $cpHosts36; CopilotGroundedInteractions = 1000 } }
+    $cpInter = @{ $script:cwUpn = @{ CopilotInteractions = 12 } }
+    $cpMixed = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 } }
+    # COPILOT_ACTIVE, the usage report shows two apps: master's card (the twin), then with a verified prompt in the log (two sentences after the closing one), then the longest form.
+    New-CwAuditCase 'c100-act-apps-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set @{ CopilotUsage = $cpApps }) (New-CwCopilotPlainTenant)
+    New-CwAuditCase 'c100-act-apps' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set @{ CopilotUsage = $cpApps }) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt)
+    New-CwAuditCase 'c100-act-apps-longest' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set @{ CopilotUsage = $cpApps }) (New-CwCopilotAuditTenant -AuditProfile $cpLongest -Partial -WindowDays 180 -DaysRead 120)
+    # COPILOT_ACTIVE, the veto alone: the usage report was read and is silent (-veto), the usage report never downloaded (-unavail), the longest form on each, the host list at four, one and 36 hosts.
+    New-CwAuditCase 'c100-act-veto' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt)
+    New-CwAuditCase 'c100-act-veto-unavail' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt -Unavailable)
+    New-CwAuditCase 'c100-act-veto-business' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt)
+    New-CwAuditCase 'c100-act-veto-longest' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpLongest -Partial -WindowDays 180 -DaysRead 120)
+    New-CwAuditCase 'c100-act-veto-longest-unavail' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness) (New-CwCopilotAuditTenant -AuditProfile $cpLongest -Partial -WindowDays 180 -DaysRead 120 -Unavailable)
+    New-CwAuditCase 'c100-act-veto-hosts4' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt4)
+    New-CwAuditCase 'c100-act-veto-hosts1' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt1)
+    New-CwAuditCase 'c100-act-veto-hosts36' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt36)
+    # ... and the order beside the mailbox note: the audit sentences come BEFORE the NOTE: sentence, which the page sets after the bullets as the one callout.
+    New-CwAuditCase 'c100-act-apps-note-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set (@{ CopilotUsage = $cpApps } + $cpNoMailbox)) (New-CwCopilotPlainTenant)
+    New-CwAuditCase 'c100-act-apps-note' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set (@{ CopilotUsage = $cpApps } + $cpNoMailbox)) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt)
+    New-CwAuditCase 'c100-act-veto-note' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpNoMailbox) (New-CwCopilotAuditTenant -AuditProfile $cpPrompt)
+    # COPILOT_WATCHLIST: master's card for a holder who works in M365 (the twin), then the idle holder the log shows at work (-idle: no workload counts, so the lead has no list) with Copilot
+    # interactions (-inter) on a read report and on an unavailable one, a holder who works in M365 beside Copilot interactions, a launch and all five signals on a partial read, the
+    # mailbox note, and the widest list of workload counts beside the Business lead.
+    New-CwAuditCase 'c100-wl-active-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotPlainTenant)
+    New-CwAuditCase 'c100-wl-inter-idle' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpInter)
+    New-CwAuditCase 'c100-wl-inter-idle-unavail' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpInter -Unavailable)
+    New-CwAuditCase 'c100-wl-inter-active' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpInter)
+    New-CwAuditCase 'c100-wl-inter-active-unavail-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotPlainTenant -Unavailable)
+    New-CwAuditCase 'c100-wl-inter-active-unavail' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpInter -Unavailable)
+    New-CwAuditCase 'c100-wl-launch-active' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $alOne)
+    New-CwAuditCase 'c100-wl-mixed-p' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpMixed -Partial)
+    New-CwAuditCase 'c100-wl-mixed-p-unavail' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpMixed -Partial -Unavailable)
+    New-CwAuditCase 'c100-wl-note-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set ($cpWork + $cpNoMailbox)) (New-CwCopilotPlainTenant)
+    New-CwAuditCase 'c100-wl-note' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set ($cpWork + $cpNoMailbox)) (New-CwCopilotAuditTenant -AuditProfile $cpInter)
+    New-CwAuditCase 'c100-wl-wide-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotPlainTenant)
+    New-CwAuditCase 'c100-wl-wide' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $cpInter)
+    New-CwAuditCase 'c100-wl-wide-enterprise' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $cpInter)
+    # The split lead (the first fix round): beside ANY copilot-family evidence -- agent interactions or agent authoring, not only Copilot interactions -- the measured lead names the licence and the
+    # workloads without the Copilot clause and "The usage report showed no Copilot activity." follows as a sentence of its own. -agent is agent interactions alone and -author agent authoring alone
+    # (no Copilot interaction, so no prompt sentence); -wide-mixed-p is the widest seat of all (every one of the seven workload counts, all five signals on a partial read, Business and
+    # Enterprise); -wide-launch the widest seat with a launch alone (no copilot-family evidence: master's own lead, whole); -wide-mixed-p-unavail the widest seat on the unmeasured arm.
+    $cpAgent = @{ $script:cwUpn = @{ AgentInteractions = 4 } }
+    $cpAuthor = @{ $script:cwUpn = @{ AgentAuthoringEvents = 1 } }
+    New-CwAuditCase 'c100-wl-agent-idle' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpAgent)
+    New-CwAuditCase 'c100-wl-agent-active' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpAgent)
+    New-CwAuditCase 'c100-wl-author-active' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpAuthor)
+    New-CwAuditCase 'c100-wl-wide-mixed-p' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $cpMixed -Partial)
+    New-CwAuditCase 'c100-wl-wide-enterprise-mixed-p' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $cpMixed -Partial)
+    New-CwAuditCase 'c100-wl-wide-launch' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $alOne)
+    New-CwAuditCase 'c100-wl-wide-mixed-p-unavail' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $cpMixed -Partial -Unavailable)
+    New-CwAuditCase 'c100-wl-wide-enterprise-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWide) (New-CwCopilotPlainTenant)
+
 
 
     # ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) cases go below this line ----
@@ -2056,6 +2145,222 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
     }
 
     # ---- Task 3 (scenario 100) Contexts go below this line ----
+
+    Context '100 with the audit log (audit-log PR 3, Task 3) -- COPILOT_ACTIVE and COPILOT_WATCHLIST through the real chain: the sentences are whole bullets of their own, in the right place, and the budget against master''s twin' {
+        BeforeAll {
+            # The words of one rendered bullet, the way Assert-CwWholeBullets counts them.
+            function script:Measure-CwBulletWords { param([string]$Text) return @($Text -split '\s+' | Where-Object { $_ }).Count }
+            $script:cwIntensity = 'The audit log shows 12 Copilot interactions on 5 days observed in the last 90 days, 4 with accessed resources, 9 prompts.'
+            $script:cwHostLine = 'Most used in Teams (7), Word (3) and Chat (2).'
+            $script:cwNoneLine = 'None of the Copilot interactions is a verified prompt.'
+            $script:cwWatchInter = 'The audit log shows 12 Copilot interactions observed in the last 90 days.'
+            $script:cwReportLine = 'The usage report showed no Copilot activity.'
+        }
+
+        It 'every case rendered a card, and every bullet of every COPILOT_ACTIVE and COPILOT_WATCHLIST card is whole: <Case>' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-act-apps-unread' }, @{ Case = 'c100-act-apps' }, @{ Case = 'c100-act-apps-longest' }
+            @{ Case = 'c100-act-veto' }, @{ Case = 'c100-act-veto-unavail' }, @{ Case = 'c100-act-veto-business' }, @{ Case = 'c100-act-veto-longest' }, @{ Case = 'c100-act-veto-longest-unavail' }
+            @{ Case = 'c100-act-veto-hosts4' }, @{ Case = 'c100-act-veto-hosts1' }, @{ Case = 'c100-act-veto-hosts36' }
+            @{ Case = 'c100-act-apps-note-unread' }, @{ Case = 'c100-act-apps-note' }, @{ Case = 'c100-act-veto-note' }
+            @{ Case = 'c100-wl-active-unread' }, @{ Case = 'c100-wl-inter-idle' }, @{ Case = 'c100-wl-inter-idle-unavail' }, @{ Case = 'c100-wl-inter-active' }
+            @{ Case = 'c100-wl-inter-active-unavail-unread' }, @{ Case = 'c100-wl-inter-active-unavail' }, @{ Case = 'c100-wl-launch-active' }, @{ Case = 'c100-wl-mixed-p' }
+            @{ Case = 'c100-wl-mixed-p-unavail' }, @{ Case = 'c100-wl-note-unread' }, @{ Case = 'c100-wl-note' }, @{ Case = 'c100-wl-wide-unread' }, @{ Case = 'c100-wl-wide-enterprise' }, @{ Case = 'c100-wl-wide' }
+            @{ Case = 'c100-wl-agent-idle' }, @{ Case = 'c100-wl-agent-active' }, @{ Case = 'c100-wl-author-active' }, @{ Case = 'c100-wl-wide-mixed-p' }, @{ Case = 'c100-wl-wide-enterprise-mixed-p' }
+            @{ Case = 'c100-wl-wide-launch' }, @{ Case = 'c100-wl-wide-mixed-p-unavail' }, @{ Case = 'c100-wl-wide-enterprise-unread' }
+        ) {
+            $script:cwCards[$Case] | Should -Not -BeNullOrEmpty -Because "$Case rendered"
+            Assert-CwWholeBullets $Case
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : neither card form chips a figure (the at-risk spend is not a booked label, the active card names no money)"
+        }
+
+        It 'COPILOT_ACTIVE with the usage report''s apps: master''s card (the twin) plus exactly two bullets, the intensity sentence and the host sentence, right after the closing sentence' -Skip:(-not $script:cwHasNode) {
+            $twin = @(Get-CwBullets $script:cwCards['c100-act-apps-unread'])
+            $card = @(Get-CwBullets $script:cwCards['c100-act-apps'])
+            $twin.Count | Should -Be 2
+            $card.Count | Should -Be ($twin.Count + 2)
+            $card[0] | Should -BeExactly $twin[0]
+            $card[1] | Should -BeExactly 'Monitor adoption depth for ROI.'
+            $card[2] | Should -BeExactly $script:cwIntensity
+            $card[3] | Should -BeExactly $script:cwHostLine
+            @(Get-CwCallouts $script:cwCards['c100-act-apps']).Count | Should -Be 0
+        }
+
+        It 'COPILOT_ACTIVE, the veto alone: <Case> -- five bullets: the lead, what the usage report said, the intensity sentence, the host sentence, the closing sentence' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-act-veto'; Lead = 'M365 Copilot license assigned.'; Report = 'The usage report showed no Copilot activity.' }
+            @{ Case = 'c100-act-veto-unavail'; Lead = 'M365 Copilot license assigned.'; Report = 'The Copilot usage report was unavailable this run.' }
+            @{ Case = 'c100-act-veto-business'; Lead = 'M365 Copilot (Business) license assigned.'; Report = 'The usage report showed no Copilot activity.' }
+        ) {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $card.Count | Should -Be 5
+            $card[0] | Should -BeExactly $Lead
+            $card[1] | Should -BeExactly $Report
+            $card[2] | Should -BeExactly $script:cwIntensity
+            $card[3] | Should -BeExactly $script:cwHostLine
+            $card[4] | Should -BeExactly 'Monitor adoption depth for ROI.'
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
+            $script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a holder the log shows prompting books nothing"
+        }
+
+        It 'the longest forms: the intensity sentence is ONE whole bullet of 26 words and the host sentence ONE of 20 (plan evidence E2c), on the usage-report-active card and on the veto card with the unavailable lead' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-act-apps-longest'; Bullets = 4 }
+            @{ Case = 'c100-act-veto-longest'; Bullets = 5 }
+            @{ Case = 'c100-act-veto-longest-unavail'; Bullets = 5 }
+        ) {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $card.Count | Should -Be $Bullets
+            $intensity = @($card | Where-Object { $_ -clike 'The audit log shows 1234 Copilot interactions on 90 days observed in the collected portions of the last 180 days, 1000 with accessed resources, 2000 prompts.' })
+            $intensity.Count | Should -Be 1 -Because "$Case : the intensity sentence is a bullet of its own"
+            (Measure-CwBulletWords $intensity[0]) | Should -Be 26
+            $hostLine = @($card | Where-Object { $_ -clike 'Most used in Security Copilot Standalone (400), Copilot in Azure (300) and Copilot in Defender (200), with 33 other hosts.' })
+            $hostLine.Count | Should -Be 1 -Because "$Case : the host sentence is a bullet of its own"
+            (Measure-CwBulletWords $hostLine[0]) | Should -Be 20
+            $script:cwTexts[$Case] | Should -Not -BeLike '*Host01*' -Because "$Case : the other 33 hosts stay in the CSV and the dashboard's detail"
+        }
+
+        It 'the host list: <Case> reads as one bullet "<Expect>"' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-act-veto-hosts4'; Expect = 'Most used in Teams (7), Word (3) and Chat (1), with 1 other host.' }
+            @{ Case = 'c100-act-veto-hosts1'; Expect = 'Most used in Word (12).' }
+            @{ Case = 'c100-act-veto-hosts36'; Expect = 'Most used in Security Copilot Standalone (400), Copilot in Azure (300) and Copilot in Defender (200), with 33 other hosts.' }
+        ) {
+            @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Expect }).Count | Should -Be 1
+            @(Get-CwBullets $script:cwCards[$Case]).Count | Should -Be 5
+        }
+
+        It 'the order beside the mailbox note (CI-11): <Case> -- the audit sentences are bullets and come BEFORE the NOTE: sentence, which is the last sentence of the card and the one callout the page sets after the bullets' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-act-apps-note'; Twin = 'c100-act-apps-note-unread'; Extra = 2 }
+            @{ Case = 'c100-act-veto-note'; Twin = ''; Extra = 0 }
+        ) {
+            $text = $script:cwTexts[$Case]
+            $text.IndexOf('The audit log shows', [StringComparison]::Ordinal) | Should -BeGreaterThan 0 -Because 'non-vacuity: the card names the log'
+            $text.IndexOf('The audit log shows', [StringComparison]::Ordinal) | Should -BeLessThan $text.IndexOf('NOTE:', [StringComparison]::Ordinal) -Because "$Case : the audit sentences sit before the NOTE: sentence in the card's text"
+            $text | Should -Match 'Exchange Online\.$' -Because "$Case : nothing follows the NOTE: sentence"
+            $card = $script:cwCards[$Case]
+            $callouts = @(Get-CwCallouts $card)
+            $callouts.Count | Should -Be 1
+            $callouts[0] | Should -BeLike 'Note: this account has no Exchange Online mailbox*'
+            $callouts[0] | Should -Not -BeLike '*audit log*' -Because "$Case : the audit sentences are not swallowed into the callout"
+            $card.IndexOf('<strong>Note:</strong>', [StringComparison]::Ordinal) | Should -BeGreaterThan $card.IndexOf('</ul>', [StringComparison]::Ordinal) -Because "$Case : the page sets the callout after the bullets"
+            $bullets = @(Get-CwBullets $card)
+            @($bullets | Where-Object { $_ -ceq $script:cwIntensity }).Count | Should -Be 1
+            @($bullets | Where-Object { $_ -ceq $script:cwHostLine }).Count | Should -Be 1
+            if ($Twin) { $bullets.Count | Should -Be (@(Get-CwBullets $script:cwCards[$Twin]).Count + $Extra) -Because "$Case : the two audit sentences are the only bullets the twin lacks" }
+        }
+
+        # The measured arm splits the lead (the first fix round): the licence and the workloads, then the usage-report sentence of its own, then the log's sentences -- six bullets. The
+        # unmeasured arm keeps its lead and its closing notice, which already says the report was unavailable: five bullets.
+        It 'COPILOT_WATCHLIST, an idle holder with Copilot interactions and no verified prompt: <Case> -- <Bullets> bullets, in the order the card is written' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-wl-inter-idle'; Bullets = 6; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads.'; Report = 'The usage report showed no Copilot activity.'; Tail = 'Candidate for enablement/training before reclaiming.' }
+            @{ Case = 'c100-wl-inter-idle-unavail'; Bullets = 5; Lead = 'M365 Copilot (*) assigned, user is active in M365 workloads.'; Report = ''; Tail = 'Copilot usage could not be measured this run (the Copilot usage report was unavailable), verify actual usage before treating this as a training candidate.' }
+        ) {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $expected = @($Lead)
+            if ($Report) { $expected += $Report }
+            $expected += @($script:cwWatchInter, $script:cwNoneLine, $Tail, 'At-risk spend: *')
+            $expected.Count | Should -Be $Bullets -Because 'non-vacuity: the expectation lists the bullets the row names'
+            $card.Count | Should -Be $Bullets
+            for ($i = 0; $i -lt $expected.Count; $i++) { $card[$i] | Should -BeLikeExactly $expected[$i] -Because "$Case : bullet $($i + 1) of $Bullets" }
+            $script:cwTexts[$Case] | Should -Not -BeLike '*zero Copilot activity*' -Because "$Case : the log has shown Copilot interactions, so the card never claims zero"
+            $script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty -Because "$Case : non-vacuity, the row carries a figure (a blank cell would cast to 0)"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+        }
+
+        It 'COPILOT_WATCHLIST beside copilot-family evidence that is no Copilot interaction (agent interactions, agent authoring): <Case> -- the lead is split as it is beside Copilot interactions and the card never claims zero, but no sentence says a prompt is unverified (no Copilot interaction is named)' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-wl-agent-idle'; Evidence = 'The audit log shows 4 agent interactions observed in the last 90 days.'; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads.' }
+            @{ Case = 'c100-wl-agent-active'; Evidence = 'The audit log shows 4 agent interactions observed in the last 90 days.'; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).' }
+            @{ Case = 'c100-wl-author-active'; Evidence = 'The audit log shows 1 agent authoring event observed in the last 90 days.'; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).' }
+        ) {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $card.Count | Should -Be 5 -Because "$Case : lead, usage-report sentence, evidence sentence, closing advice, at-risk spend"
+            $card[0] | Should -BeLikeExactly $Lead
+            $card[1] | Should -BeExactly 'The usage report showed no Copilot activity.'
+            $card[2] | Should -BeExactly $Evidence
+            $card[3] | Should -BeExactly 'Candidate for enablement/training before reclaiming.'
+            $card[4] | Should -BeLike 'At-risk spend: *'
+            $script:cwTexts[$Case] | Should -Not -BeLike '*zero Copilot activity*' -Because "$Case : the log HAS shown Copilot-related use, so the card never claims zero"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*verified prompt*' -Because "$Case : no Copilot interaction is named, so no sentence about a verified prompt"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+        }
+
+        # Measured rows beside copilot-family evidence add the usage-report sentence (the split lead) to the log's own sentences; a launch alone leaves master's lead whole (one added bullet); the
+        # unmeasured rows keep their lead and add the log's sentences only.
+        It 'COPILOT_WATCHLIST of a holder who works in M365: <Case> is master''s card (the twin) plus exactly <Extra> bullet(s) right after the lead -- <What>' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-wl-inter-active'; Twin = 'c100-wl-active-unread'; Extra = 3; Report = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the usage-report sentence, the evidence sentence and the prompt sentence (the lead split)' }
+            @{ Case = 'c100-wl-launch-active'; Twin = 'c100-wl-active-unread'; Extra = 1; Report = $false; Lead = 'M365 Copilot (*) assigned with zero Copilot activity, but user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the evidence sentence alone (no copilot-family evidence: master''s lead, whole)' }
+            @{ Case = 'c100-wl-mixed-p'; Twin = 'c100-wl-active-unread'; Extra = 3; Report = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the usage-report sentence, ONE evidence sentence over all five signals on a partial read, and the prompt sentence' }
+            @{ Case = 'c100-wl-agent-active'; Twin = 'c100-wl-active-unread'; Extra = 2; Report = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the usage-report sentence and the evidence sentence (agent interactions alone: no prompt sentence)' }
+            @{ Case = 'c100-wl-author-active'; Twin = 'c100-wl-active-unread'; Extra = 2; Report = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the usage-report sentence and the evidence sentence (agent authoring alone: no prompt sentence)' }
+            @{ Case = 'c100-wl-inter-active-unavail'; Twin = 'c100-wl-inter-active-unavail-unread'; Extra = 2; Report = $false; Lead = 'M365 Copilot (*) assigned, user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the unmeasured arm: both sentences before the unmeasured notice, the lead unchanged' }
+            @{ Case = 'c100-wl-mixed-p-unavail'; Twin = 'c100-wl-inter-active-unavail-unread'; Extra = 2; Report = $false; Lead = 'M365 Copilot (*) assigned, user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the unmeasured arm on a partial read, the lead unchanged' }
+            @{ Case = 'c100-wl-note'; Twin = 'c100-wl-note-unread'; Extra = 3; Report = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the usage-report sentence, the evidence sentence and the prompt sentence, beside the mailbox note, which stays the one callout' }
+        ) {
+            # (PowerShell variables are case-insensitive: the row's $Twin is the case's name, so the twin's bullets get another name)
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets.Count | Should -BeGreaterThan 2 -Because "$Twin : non-vacuity, the twin rendered its bullets"
+            $card.Count | Should -Be ($twinBullets.Count + $Extra)
+            $card.Count | Should -BeLessOrEqual 7 -Because "$Case : inside the 7-bullet budget"
+            $card[0] | Should -BeLikeExactly $Lead -Because "$Case : the lead's form"
+            if ($Report) {
+                $card[1] | Should -BeExactly $script:cwReportLine -Because "$Case : the usage-report sentence follows the split lead"
+                $card[2] | Should -BeLike 'The audit log shows *' -Because "$Case : the evidence sentence follows it"
+            }
+            else { $card[1] | Should -BeLike 'The audit log shows *' -Because "$Case : the evidence sentence follows the lead" }
+            $card[$card.Count - 1] | Should -BeExactly $twinBullets[$twinBullets.Count - 1] -Because "$Case : the card still ends as the twin does (the at-risk spend, last)"
+            # the bullets the twin has are still there, in order, around the added ones: only the lead's wording may differ (the lead is split beside copilot-family evidence)
+            $added = @($card | Where-Object { $_ -clike 'The audit log shows *' -or $_ -ceq $script:cwNoneLine -or ($Report -and $_ -ceq $script:cwReportLine) })
+            $added.Count | Should -Be $Extra
+            $kept = @($card | Where-Object { $_ -notin $added })
+            $kept.Count | Should -Be $twinBullets.Count
+            (@($kept | Select-Object -Skip 1) -join "`n") | Should -BeExactly (@($twinBullets | Select-Object -Skip 1) -join "`n") -Because "$Case : every bullet but the lead is the twin's, in order"
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count
+        }
+
+        It 'the mixed-evidence evidence sentence is ONE whole bullet of 33 words or fewer (plan evidence E2b: 33), naming all five signals' -Skip:(-not $script:cwHasNode) {
+            $card = @(Get-CwBullets $script:cwCards['c100-wl-mixed-p'])
+            $evidence = @($card | Where-Object { $_ -clike 'The audit log shows 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.' })
+            $evidence.Count | Should -Be 1
+            (Measure-CwBulletWords $evidence[0]) | Should -BeLessOrEqual 33
+        }
+
+        # THE 40-WORD RULE ON THE WIDEST SEATS. Master's lead with every one of the seven workload counts present is 36 words on the Enterprise seat and 37 on the Business seat. A one-sentence lead
+        # that kept the usage-report clause ("no Copilot activity in the usage report" for "zero Copilot activity") would be four words longer: 40 on the Enterprise seat and 41 on the Business seat,
+        # one over the rule. The lead is split instead -- the licence and the workloads, then the usage-report sentence of its own -- so the widest lead is 34 words on the Business seat and 33 on
+        # the Enterprise seat, three SHORTER than master's, and EVERY bullet of every widest card is within 40 words, in every form the lead can take: beside Copilot interactions, beside all five
+        # signals on a partial read, beside a launch alone (master's lead, whole) and on the unmeasured arm.
+        It 'the widest seats (every one of the seven workload counts present): <Case> -- every bullet is within 40 words and the lead is <LeadWords> words' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-wl-wide'; LeadWords = 34; Lead = 'M365 Copilot (Business) (*) assigned, and the user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
+            @{ Case = 'c100-wl-wide-mixed-p'; LeadWords = 34; Lead = 'M365 Copilot (Business) (*) assigned, and the user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
+            @{ Case = 'c100-wl-wide-enterprise'; LeadWords = 33; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
+            @{ Case = 'c100-wl-wide-enterprise-mixed-p'; LeadWords = 33; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
+            @{ Case = 'c100-wl-wide-launch'; LeadWords = 37; Lead = 'M365 Copilot (Business) (*) assigned with zero Copilot activity, but user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
+            @{ Case = 'c100-wl-wide-mixed-p-unavail'; LeadWords = 32; Lead = 'M365 Copilot (Business) (*) assigned, user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
+        ) {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $card.Count | Should -BeGreaterThan 3 -Because "$Case : non-vacuity, the card rendered its bullets"
+            $card.Count | Should -BeLessOrEqual 7 -Because "$Case : inside the 7-bullet budget"
+            $card[0] | Should -BeLikeExactly $Lead -Because "$Case : the lead's form"
+            (Measure-CwBulletWords $card[0]) | Should -Be $LeadWords
+            foreach ($bullet in $card) { (Measure-CwBulletWords $bullet) | Should -BeLessOrEqual 40 -Because "$Case : a bullet of the widest card: $bullet" }
+        }
+
+        It 'the 40-word checks above CAN fail on these seats (non-vacuity): master''s lead is 37 words on the widest Business seat and 36 on the Enterprise seat, the one-sentence wording would be 41 and 40, and the split lead is three words shorter than master''s on both' -Skip:(-not $script:cwHasNode) {
+            $businessTwin = @(Get-CwBullets $script:cwCards['c100-wl-wide-unread'])
+            $enterpriseTwin = @(Get-CwBullets $script:cwCards['c100-wl-wide-enterprise-unread'])
+            $businessTwin.Count | Should -Be 3
+            $enterpriseTwin.Count | Should -Be 3
+            (Measure-CwBulletWords $businessTwin[0]) | Should -Be 37 -Because 'master''s lead on the Business seat with every workload count present'
+            (Measure-CwBulletWords $enterpriseTwin[0]) | Should -Be 36 -Because 'master''s lead on the Enterprise seat with every workload count present'
+            $oneSentenceBusiness = $businessTwin[0].Replace('assigned with zero Copilot activity', 'assigned with no Copilot activity in the usage report')
+            $oneSentenceEnterprise = $enterpriseTwin[0].Replace('assigned with zero Copilot activity', 'assigned with no Copilot activity in the usage report')
+            $oneSentenceBusiness | Should -Not -BeExactly $businessTwin[0] -Because 'non-vacuity: the replacement applies'
+            $oneSentenceEnterprise | Should -Not -BeExactly $enterpriseTwin[0] -Because 'non-vacuity: the replacement applies'
+            (Measure-CwBulletWords $oneSentenceBusiness) | Should -Be 41 -Because 'the one-sentence wording would be one word over the rule on the widest Business seat'
+            (Measure-CwBulletWords $oneSentenceEnterprise) | Should -Be 40
+            (Measure-CwBulletWords @(Get-CwBullets $script:cwCards['c100-wl-wide'])[0]) | Should -Be ((Measure-CwBulletWords $businessTwin[0]) - 3)
+            (Measure-CwBulletWords @(Get-CwBullets $script:cwCards['c100-wl-wide-enterprise'])[0]) | Should -Be ((Measure-CwBulletWords $enterpriseTwin[0]) - 3)
+        }
+    }
 
 
 

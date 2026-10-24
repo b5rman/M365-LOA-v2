@@ -1583,6 +1583,702 @@ Describe 'The two sentences through the dashboard''s renderer (plan evidence E2c
 
 # ---- Task 3 (scenario 100) Describes go below this line ----
 
+# Scenario 100 (Task 3). ONE Describe with Contexts, because the helpers live in its BeforeAll (Pester keeps one BeforeAll per block, and a helper parked in another Describe is invisible when a
+# Describe filter runs one Describe alone, which is how the mutation runner calls it). Every card is the REAL Evaluate of scenarios\100-CopilotAdoption.ps1 on a seat the REAL stamper
+# (Set-AuditLogContextFields) stamped from a profile entry; the master twin is the SAME scenario as it stood at the immutable base commit of PR 3 (origin/master after PR #366), read with
+# `git show` and run on the same seat, so "byte for byte master" is a comparison with master's own code and not with a copy typed here. The prices in the expected texts are computed from the
+# catalogue and formatted the way the scenario formats them (the host's own number format), never typed.
+Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and the watchlist routing, through the real Evaluate on stamped seats, against master''s own code' {
+    BeforeAll {
+        $script:ci100Sku = Initialize-SkuData -ScriptRoot $script:ciRoot -WarningAction SilentlyContinue
+        $script:ci100Eur = [string][char]0x20AC
+        # The two Copilot stacks: Copilot Business on Business Premium (the stack the seat sweep's grid holds) and the Enterprise add-on on Microsoft 365 E3.
+        $script:ci100Business = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
+        $script:ci100Enterprise = @('SPE_E3', 'Microsoft_365_Copilot')
+        # The account around the holder: one that works in its mailbox, one with no Exchange Online mailbox (the NOTE: sentence of the card), a guest, and a usage-report row with two apps.
+        $script:ci100Active = @{ HasAnyActivity = $true; EmailSend = 60; EmailReceive = 40; EmailTotal = 100; TeamsChatMsg = 12 }
+        $script:ci100NoMailbox = @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
+        $script:ci100Guest = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true }
+        $script:ci100UsageApps = [pscustomobject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2026-10-15'; 'Word Copilot Last Activity Date' = '2026-10-10' }
+
+        # Master's scenario 100: the immutable base commit of PR 3, written to a scratch file the fixtures can load.
+        $script:ci100BaseCommit = '4254313'
+        $masterLines = @(& git -C $script:ciRoot show "$($script:ci100BaseCommit):scenarios/100-CopilotAdoption.ps1" 2>$null)
+        $script:ci100GitExit = $LASTEXITCODE
+        $script:ci100MasterText = $masterLines -join "`n"
+        $script:ci100MasterPath = Join-Path $TestDrive 'master-100-CopilotAdoption.ps1'
+        [System.IO.File]::WriteAllText($script:ci100MasterPath, $script:ci100MasterText, [System.Text.UTF8Encoding]::new($false))
+
+        # The money parts of a Copilot card, formatted the way the scenario formats them.
+        function script:Get-Ci100Money {
+            param([string]$Sku)
+            $monthly = [decimal](Get-SkuMonthlyPrice $Sku)
+            $annual = [math]::Round($monthly * 12, 2)
+            return @{
+                Monthly = $monthly
+                Annual  = $annual
+                Tag     = "($($script:ci100Eur)$($monthly.ToString('N2'))/mo)"
+                AtRisk  = " At-risk spend: $($script:ci100Eur)$($monthly.ToString('N2'))/mo ($($script:ci100Eur)$($annual.ToString('N2'))/yr)."
+            }
+        }
+
+        # A seat: a licensed, enabled member holding the Copilot stack, with no activity at all, whose audit fields the REAL stamper wrote from -Entry (the profile entry under the CI user) on a
+        # tenant built by New-CiTenant (-TenantArgs are its parameters: Confirmed, Coverage, Complete, DaysRead, WindowDays ...). -NoAudit gives a tenant as it was before the collector (no audit
+        # key at all, every Copilot field blank). -Set puts values on the context AFTER the stamping (activity, mailbox, guest, a hand-set count). -Unmeasured withholds the CopilotData token (the
+        # Copilot usage report never downloaded).
+        function script:New-Ci100Seat {
+            param(
+                $Entry = $null,
+                [hashtable]$TenantArgs = @{},
+                [switch]$NoAudit,
+                [string[]]$Skus = $script:ci100Business,
+                [hashtable]$Set = @{},
+                [switch]$Unmeasured
+            )
+            $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            if ($Unmeasured) { $available = @($available | Where-Object { $_ -ne 'CopilotData' }) }
+            $tenant = @{}
+            if (-not $NoAudit) {
+                $tenantParameters = @{}
+                foreach ($key in $TenantArgs.Keys) { $tenantParameters[$key] = $TenantArgs[$key] }
+                if ($null -ne $Entry) { $tenantParameters['Entry'] = $Entry }
+                $tenant = New-CiTenant @tenantParameters
+            }
+            $tenant['SkuData'] = $script:ci100Sku
+            $tenant['AvailableData'] = $available
+            $tenant['ReportPeriod'] = 'D90'
+            $tenant['InactiveSignInDays'] = 30
+            $tenant['MdoCoverageChecked'] = $true
+            $tenant['BusinessFamilyProvisioned'] = 0
+            $tenant['UserDisabledPlansMap'] = @{ $script:ciUpn = @() }
+            $tenant['Lookups'] = @{ Activations = @{} }
+            $tenant['ExoConnected'] = $true
+            $tenant['ExoDataPopulated'] = $true
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $script:ciUpn
+            Set-AuditLogContextFields -Ctx $ctx -Upn $script:ciUpn -Tenant $tenant
+            $ctx.IsLicensed = $true
+            $ctx.IsAccountEnabled = $true
+            [decimal]$monthly = 0
+            $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($held in $Skus) {
+                foreach ($token in (@($held) + @(@($script:ci100Sku.SuiteIncludes[$held]) | Where-Object { $_ }))) { [void]$ctx.EffectiveSkuSet.Add($token) }
+                $monthly += [decimal](Get-SkuMonthlyPrice $held)
+            }
+            $ctx.SkuList = [string[]]$Skus
+            $ctx.MonthlyCost = [math]::Round($monthly, 2)
+            $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx.SignInDataLoaded = $true
+            $ctx.LastSignIn = '2025-03-01'
+            $ctx.DaysSinceSignIn = 15
+            $ctx.CaPolicies = ''
+            $ctx.RiskPolicies = ''
+            $ctx.MdoPolicyCoverage = ''
+            $ctx.ForwardingTarget = ''
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.MailboxSizeMB = 1500
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
+            $ctx.MissingDataSources = [string[]]@()
+            foreach ($name in $Set.Keys) { $ctx.$name = $Set[$name] }
+            return [pscustomobject]@{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        # The cards scenario 100 writes for a seat: this tree's, or master's (-Master). The scenario returns $null for nothing and the engine drops it, so a $null is never a card.
+        function script:Invoke-Ci100 {
+            param([Parameter(Mandatory)] $Seat, [switch]$Master, [hashtable]$Prior = @{})
+            $file = $(if ($Master) { $script:ci100MasterPath } else { '100-CopilotAdoption.ps1' })
+            return @(Invoke-CiScenario -ScenarioFile $file -Ctx $Seat.Ctx -Tenant $Seat.Tenant -PriorResults $Prior | Where-Object { $null -ne $_ })
+        }
+        function script:Get-Ci100Card {
+            param($Cards, [string]$Tag)
+            $matched = @($Cards | Where-Object { $_.Tag -eq $Tag })
+            if ($matched.Count -eq 0) { return $null }
+            return $matched[0]
+        }
+        # What a card says and books, as one text: every field a reader of the report could see change.
+        function script:Get-Ci100CardKey {
+            param($Card)
+            $stamp = ''
+            if ($Card.Metadata.ContainsKey('FlaggedSkus')) { $stamp = @($Card.Metadata['FlaggedSkus']) -join ',' }
+            return "$($Card.Tag)|$($Card.Category)|$($Card.Tier)|$($Card.Confidence)|$($Card.Savings)|$stamp|$($Card.Text)"
+        }
+        # The cards of two runs are the same cards: the same tags and, on each, the same category, tier, confidence, figure, stamp and text, byte for byte.
+        function script:Assert-Ci100SameCards {
+            param($Actual, $Expected, [string]$What)
+            $actualTags = @($Actual | ForEach-Object { $_.Tag } | Sort-Object)
+            $expectedTags = @($Expected | ForEach-Object { $_.Tag } | Sort-Object)
+            ($actualTags -join ',') | Should -BeExactly ($expectedTags -join ',') -Because "$What : the same cards fire"
+            foreach ($tag in $expectedTags) {
+                $actualCard = Get-Ci100Card -Cards $Actual -Tag $tag
+                $expectedCard = Get-Ci100Card -Cards $Expected -Tag $tag
+                $actualCard.Text | Should -BeExactly $expectedCard.Text -Because "$What : $tag text"
+                (Get-Ci100CardKey -Card $actualCard) | Should -BeExactly (Get-Ci100CardKey -Card $expectedCard) -Because "$What : $tag category, tier, confidence, figure and stamp"
+            }
+        }
+        # The profile entry the REAL store writes for some records (the first user's), for the shapes a hand-written entry could get wrong.
+        function script:Get-Ci100StoreEntry {
+            param([Parameter(Mandatory)] [object[]]$Records)
+            $built = New-CiProfile -Records $Records
+            return $built[$script:ciUpn]
+        }
+    }
+
+    Context 'the master twin is master: the base commit was fetched and holds PR 2''s code' {
+        It 'git show of the base commit returned scenario 100 as PR 2 left it (the separate guard term, no veto, no Copilot reader), and this tree''s scenario is the PR 3 code' {
+            $script:ci100GitExit | Should -Be 0 -Because "git show $($script:ci100BaseCommit):scenarios/100-CopilotAdoption.ps1 failed: every master twin below would compare a tree with nothing"
+            $script:ci100MasterText.Length | Should -BeGreaterThan 20000 -Because 'non-vacuity: the snapshot holds the whole scenario'
+            $script:ci100MasterText | Should -BeLike '*if (-not $deferMoneyToRemoval -and -not $auditHumanUse100) {*'
+            $script:ci100MasterText | Should -Not -BeLike '*Test-AuditLogCopilotPromptVerified*'
+            $script:ci100MasterText | Should -Not -BeLike '*Get-AuditLogCopilotUse*'
+            $candidate = Get-Content -Raw -LiteralPath (Join-Path (Join-Path $script:ciRoot 'scenarios') '100-CopilotAdoption.ps1')
+            $candidate | Should -BeLike '*Test-AuditLogCopilotPromptVerified*'
+            $candidate | Should -BeLike '*Get-AuditLogCopilotUse*'
+            $candidate | Should -Not -BeLike '*if (-not $deferMoneyToRemoval -and -not $auditHumanUse100) {*' -Because 'the separate guard term is gone: the stand-down lives in the workload gate'
+            (Get-CiScenarioDefinition -ScenarioFile $script:ci100MasterPath).Tag | Should -BeExactly 'COPILOT'
+        }
+    }
+
+    Context 'THE veto: a verified prompt makes the holder COPILOT_ACTIVE whatever the usage report shows (Review Focus 1)' {
+        It 'Review Focus 1: an idle <Variant> holder whose log shows a verified prompt (the copilot family confirmed) is COPILOT_ACTIVE at Savings 0: the lead says the usage report showed no Copilot activity, then the intensity sentence and the host sentence, and no reclaim is written' -ForEach @(
+            @{ Variant = 'M365 Copilot (Business)'; Enterprise = $false }
+            @{ Variant = 'M365 Copilot'; Enterprise = $true }
+        ) {
+            $seat = New-Ci100Seat -Entry (New-CiEntry) -Skus $(if ($Enterprise) { $script:ci100Enterprise } else { $script:ci100Business })
+            Assert-CiInt $seat.Ctx.CopilotPrompts 9 'the stamped prompt count (the control: the veto reads it)'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1 -Because 'the one card 100 writes for this holder: no reclaim, no watchlist card'
+            $card = $cards[0]
+            $card.Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $card.Category | Should -BeExactly 'Copilot Active'
+            $card.Savings | Should -Be 0 -Because 'a holder the log shows prompting books nothing'
+            $card.Confidence | Should -BeExactly 'High'
+            $card.Tier | Should -Be 2
+            $card.Text | Should -BeExactly "$Variant license assigned. The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions on 5 days observed in the last 90 days, 4 with accessed resources, 9 prompts. Most used in Teams (7), Word (3) and Chat (2). Monitor adoption depth for ROI."
+            $card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'the card claims no licence'
+            Assert-CiBlank $seat.Ctx.CopilotActiveApps 'CopilotActiveApps (the CSV column reports the usage report, not the log)'
+        }
+
+        It 'Review Focus 1, the same seat on a run whose Copilot usage report never downloaded: COPILOT_ACTIVE, the lead says the report was unavailable and never that it showed no activity' -ForEach @(
+            @{ Variant = 'M365 Copilot (Business)'; Enterprise = $false }
+            @{ Variant = 'M365 Copilot'; Enterprise = $true }
+        ) {
+            $seat = New-Ci100Seat -Entry (New-CiEntry) -Unmeasured -Skus $(if ($Enterprise) { $script:ci100Enterprise } else { $script:ci100Business })
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Text | Should -BeExactly "$Variant license assigned. The Copilot usage report was unavailable this run. The audit log shows 12 Copilot interactions on 5 days observed in the last 90 days, 4 with accessed resources, 9 prompts. Most used in Teams (7), Word (3) and Chat (2). Monitor adoption depth for ROI."
+            $cards[0].Text | Should -Not -BeLike '*showed no Copilot activity*'
+            Assert-CiBlank $seat.Ctx.CopilotActiveApps 'CopilotActiveApps'
+        }
+
+        It 'the unavailable-report lead is the phrase the dashboard''s availability flag reads (M365-Heatmap.ps1), and the measured lead is not: the two leads are told apart by that very pattern' {
+            $heatmap = Get-Content -Raw -LiteralPath (Join-Path $script:ciRoot 'M365-Heatmap.ps1')
+            $match = [regex]::Match($heatmap, '\$copilotUsageMeasured = -not \(.*?-match ''(?<phrase>[^'']+)''')
+            $match.Success | Should -BeTrue -Because 'the page''s flag must be found in the heatmap source for this pin to mean anything'
+            $pattern = $match.Groups['phrase'].Value
+            $unavailable = (Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry) -Unmeasured))[0].Text
+            $measured = (Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry)))[0].Text
+            $unavailable | Should -Match $pattern -Because 'the dashboard must read a run whose usage report never downloaded as unmeasured'
+            $measured | Should -Not -Match $pattern -Because 'and a run whose report was read and silent as measured'
+        }
+
+        It 'the unconfirmed twin is master''s card byte for byte (the reclaim of an idle holder), the figure and the stamp included' {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $twin = New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = @() }
+            Assert-CiInt $twin.Ctx.CopilotPrompts 9 'the prompt count stays on the context of the unconfirmed twin (the control)'
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = @() }) -Master)
+            $masterCards.Count | Should -Be 1
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: master books the reclaim on this idle holder'
+            $masterCards[0].Savings | Should -Be $money.Annual
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat $twin) -Expected $masterCards -What 'the unconfirmed twin'
+        }
+
+        It 'a family other than copilot confirmed does not make the holder active: <Case> -- master''s card' -ForEach @(
+            @{ Case = 'only powerapps and flow confirmed'; Confirmed = @('powerapps', 'flow') }
+            @{ Case = 'no family confirmed'; Confirmed = @() }
+            @{ Case = 'the confirmation list missing from the tenant'; Confirmed = $null }
+        ) {
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = $Confirmed }) -Master)
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = $Confirmed })) -Expected $masterCards -What $Case
+        }
+
+        It 'a count put on the context by hand while the collection is not loaded is no veto: master''s card' {
+            $byHand = @{ CopilotInteractions = 12; CopilotPrompts = 9 }
+            $seatOf = { New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Loaded = $false } -Set $byHand }
+            $probe = & $seatOf
+            Assert-CiInt $probe.Ctx.CopilotPrompts 9 'the hand-set prompt count (the control)'
+            $masterCards = @(Invoke-Ci100 -Seat (& $seatOf) -Master)
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat (& $seatOf)) -Expected $masterCards -What 'an unloaded collection'
+        }
+
+        It 'a partial read still vetoes (a positive is evidence whatever else was read), and its sentence says so: "observed in the collected portions of the last 90 days"' {
+            $seat = New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Complete = $false; DaysRead = 63 }
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Text | Should -BeLike '*The audit log shows 12 Copilot interactions on 5 days observed in the collected portions of the last 90 days, 4 with accessed resources, 9 prompts. Most used in*'
+        }
+
+        It 'the usage report''s apps and the veto together: today''s text, then the audit sentences BEFORE the mailbox note (<Case>)' -ForEach @(
+            @{ Case = 'a cloud mailbox: the card ends on the closing sentence'; Mailbox = $true }
+            @{ Case = 'no Exchange Online mailbox: the NOTE: sentence stays the last of the card'; Mailbox = $false }
+        ) {
+            $set = @{ CopilotUsage = $script:ci100UsageApps }
+            if (-not $Mailbox) { foreach ($name in $script:ci100NoMailbox.Keys) { $set[$name] = $script:ci100NoMailbox[$name] } }
+            $masterCard = (Invoke-Ci100 -Seat (New-Ci100Seat -NoAudit -Set $set) -Master)[0]
+            $masterCard.Tag | Should -BeExactly 'COPILOT_ACTIVE' -Because 'non-vacuity: the usage report already makes this holder active on master'
+            $masterCard.Text | Should -BeLike '*active in: Teams (*d ago), Word (*d ago). Monitor adoption depth for ROI.*'
+            $audit = 'The audit log shows 12 Copilot interactions on 5 days observed in the last 90 days, 4 with accessed resources, 9 prompts. Most used in Teams (7), Word (3) and Chat (2).'
+            $expected = $masterCard.Text.Replace(' Monitor adoption depth for ROI.', " Monitor adoption depth for ROI. $audit")
+            $expected | Should -Not -BeExactly $masterCard.Text -Because 'non-vacuity: the expected text differs from master''s'
+            $seat = New-Ci100Seat -Entry (New-CiEntry) -Set $set
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Text | Should -BeExactly $expected -Because 'the sentences sit after the closing sentence and before the NOTE: sentence'
+            if (-not $Mailbox) {
+                $cards[0].Text | Should -BeLike '*Monitor adoption depth for ROI. The audit log shows 12 Copilot interactions*Chat (2). NOTE: this account has no Exchange Online mailbox*'
+                $cards[0].Text | Should -Not -BeLike '*Exchange Online. The audit log*' -Because 'nothing follows the NOTE: sentence'
+            }
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Confidence | Should -BeExactly 'High'
+            $seat.Ctx.CopilotActiveApps | Should -BeExactly 'Teams, Word' -Because 'the CSV column keeps the usage report''s apps'
+        }
+
+        It 'the veto alone beside a mailbox note: the audit sentences come BEFORE the NOTE: sentence, which stays the card''s last' {
+            $seat = New-Ci100Seat -Entry (New-CiEntry) -Set $script:ci100NoMailbox
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Text | Should -BeLike '*license assigned. The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions*Chat (2). Monitor adoption depth for ROI. NOTE: this account has no Exchange Online mailbox*'
+            $cards[0].Text | Should -Match 'Exchange Online\.$' -Because 'the NOTE: sentence is the last sentence of the card'
+        }
+
+        It 'R4: interactions the collector could not fully date leave the day count unread, and the sentence has no " on M days" (the real store: one dated interaction and two whose timestamp cannot be read)' {
+            $prompt = @(@{ Id = 'p'; isPrompt = $true })
+            $entry = Get-Ci100StoreEntry -Records @(
+                (New-CiRecord -Id 'r4-1' -At $script:ciNow -Messages $prompt)
+                (New-CiRecord -Id 'r4-2' -At 'not a date' -Messages $prompt)
+                (New-CiRecord -Id 'r4-3' -At $null -Messages $prompt))
+            Assert-CiInt $entry.CopilotInteractions 3 'the store counted three interactions'
+            Assert-CiInt $entry.CopilotDaysActive 1 'one of them could be dated'
+            $entry.CopilotDaysVerified | Should -BeFalse -Because 'non-vacuity: the collector says the day count is a lower bound'
+            $seat = New-Ci100Seat -Entry $entry
+            Assert-CiBlank $seat.Ctx.CopilotDaysActive 'CopilotDaysActive (the stamper leaves the unverified day count unread)'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Text | Should -BeLike '*The audit log shows 3 Copilot interactions observed in the last 90 days, 3 prompts.*'
+            $cards[0].Text | Should -Not -Match ' on \d+ days?\b' -Because 'a day count the records could not fully date is never quoted'
+            # CONTROL: the same three interactions, all dated, name the days.
+            $verified = Get-Ci100StoreEntry -Records @(
+                (New-CiRecord -Id 'r4-1' -At $script:ciNow -Messages $prompt)
+                (New-CiRecord -Id 'r4-2' -At $script:ciNow.AddDays(-1) -Messages $prompt)
+                (New-CiRecord -Id 'r4-3' -At $script:ciNow.AddDays(-2) -Messages $prompt))
+            $verified.CopilotDaysVerified | Should -BeTrue
+            $controlCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry $verified))
+            $controlCards[0].Text | Should -BeLike '*The audit log shows 3 Copilot interactions on 3 days observed in the last 90 days, 3 prompts.*'
+        }
+
+        It 'Review Focus 8: a holder with 36 hosts in the log -- the host sentence names the three busiest and counts the rest ("with 33 other hosts"), and the card never prints the other 33' {
+            $hosts = 'Security Copilot Standalone 400; Copilot in Azure 300; Copilot in Defender 200; ' + ((1..33 | ForEach-Object { 'Host{0:D2} 1' -f $_ }) -join '; ')
+            $seat = New-Ci100Seat -Entry (New-CiEntry -Set @{ CopilotHosts = $hosts })
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Text | Should -BeLike '* Most used in Security Copilot Standalone (400), Copilot in Azure (300) and Copilot in Defender (200), with 33 other hosts. Monitor adoption depth for ROI.'
+            $cards[0].Text | Should -Not -BeLike '*Host01*'
+        }
+
+        It 'a guest is a holder like any other: the confirmed prompt makes an idle Copilot guest COPILOT_ACTIVE (with the mailbox note on a guest with no mailbox), and the unconfirmed twin is master''s reclaim' -ForEach @(
+            @{ Kind = 'with a mailbox'; NoMailbox = $false }
+            @{ Kind = 'with no mailbox'; NoMailbox = $true }
+        ) {
+            $set = @{}
+            foreach ($name in $script:ci100Guest.Keys) { $set[$name] = $script:ci100Guest[$name] }
+            if ($NoMailbox) { foreach ($name in $script:ci100NoMailbox.Keys) { $set[$name] = $script:ci100NoMailbox[$name] } }
+            $seat = New-Ci100Seat -Entry (New-CiEntry) -Set $set
+            $seat.Ctx.IsGuest | Should -BeTrue -Because 'non-vacuity: the seat is a guest'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Savings | Should -Be 0
+            ($cards[0].Text -like '*NOTE: this account has no Exchange Online mailbox*') | Should -Be $NoMailbox
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = @() } -Set $set) -Master)
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: master books the reclaim on an idle Copilot guest'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = @() } -Set $set)) -Expected $masterCards -What "the unconfirmed guest twin $Kind"
+        }
+
+        # The veto is NOT a reclaim and is not gated by the money flag: master writes the informational COPILOT_ACTIVE trail for a holder the usage report shows active beside a booked removal, an
+        # onboarding watch card or 050's card too (the flag gates the money-bearing branches only), so a verified prompt keeps that trail. A veto that asked the flag (or the onboarding watch) would
+        # turn the card into the watchlist one (the log's use is still workload activity): mutants CI-T3-20 and CI-T3-21.
+        It 'a verified prompt beside a term of the money flag stays COPILOT_ACTIVE at Savings 0 and High, the trail a usage-report-active seat gets on master -- never the watchlist card and never a reclaim: <Case>' -ForEach @(
+            @{ Case = '040''s DORMANT removal booked at the whole licence cost'; Kind = 'dormant' }
+            @{ Case = 'a booked shared-mailbox removal'; Kind = 'sharedMailbox' }
+            @{ Case = 'the presence of 050''s NO_ACTIVITY card'; Kind = 'noActivity' }
+        ) {
+            $seat = New-Ci100Seat -Entry (New-CiEntry)
+            $claim = [Recommendation]::new()
+            $claim.Tier = 1; $claim.Confidence = 'High'; $claim.Savings = $seat.Ctx.AnnualCost
+            switch ($Kind) {
+                'dormant' { $claim.Tag = 'DORMANT'; $claim.Category = 'Dormant Account' }
+                'sharedMailbox' { $claim.Tag = 'SHARED_MAILBOX'; $claim.Category = 'Shared Mailbox' }
+                'noActivity' { $claim.Tag = 'NO_ACTIVITY'; $claim.Category = 'No Activity' }
+            }
+            $claim.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the stub books the whole licence cost'
+            $prior = @{ $claim.Tag = @($claim) }
+            # NON-VACUITY: master's idle seat beside the same card gets NO card (its reclaim, the only card an idle seat gets, is deferred), so the claim makes the money flag true;
+            # and master's usage-report-active seat beside it still gets its COPILOT_ACTIVE trail
+            @(Invoke-Ci100 -Master -Seat (New-Ci100Seat -NoAudit) -Prior $prior).Count | Should -Be 0 -Because "$Case defers master's reclaim"
+            $masterActive = @(Invoke-Ci100 -Master -Seat (New-Ci100Seat -NoAudit -Set @{ CopilotUsage = $script:ci100UsageApps }) -Prior $prior)
+            $masterActive.Count | Should -Be 1
+            $masterActive[0].Tag | Should -BeExactly 'COPILOT_ACTIVE' -Because "$Case : on master the money flag leaves the informational card alone"
+            # the verified-prompt seat keeps the same trail
+            $cards = @(Invoke-Ci100 -Seat $seat -Prior $prior)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE' -Because "$Case : the veto is not asked for permission by the money flag"
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Confidence | Should -BeExactly 'High'
+            $cards[0].Tier | Should -Be 2
+            $cards[0].Text | Should -BeLike '*The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions*'
+            # the unconfirmed twin is master's (no card at all)
+            $twin = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = @() }) -Prior $prior)
+            Assert-Ci100SameCards -Actual $twin -Expected @(Invoke-Ci100 -Master -Seat (New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = @() }) -Prior $prior) -What "the unconfirmed twin beside $Case"
+        }
+
+        It 'a verified prompt inside the onboarding window stays COPILOT_ACTIVE at Savings 0 and High -- never the watchlist card: the account is held back from reclaim by its age, and a verified prompt asks for no reclaim' {
+            $watch = [Recommendation]::new()
+            $watch.Tag = 'ONBOARDING_WATCH'; $watch.Category = 'Onboarding'; $watch.Savings = 0; $watch.Confidence = 'Review'; $watch.Tier = 2
+            $prior = @{ ONBOARDING_WATCH = @($watch) }
+            # NON-VACUITY: master's idle seat beside the watch card writes the onboarding form of the reclaim (Review, Savings 0), so the watch is read
+            $masterCards = @(Invoke-Ci100 -Master -Seat (New-Ci100Seat -NoAudit) -Prior $prior)
+            $masterCards.Count | Should -Be 1
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM'
+            $masterCards[0].Text | Should -BeLike '*still inside its onboarding window*'
+            $cards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry)) -Prior $prior)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE' -Because 'the onboarding watch is not a term of the veto'
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Confidence | Should -BeExactly 'High'
+            $cards[0].Tier | Should -Be 2
+            $cards[0].Text | Should -BeLike '*The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions*'
+            # the unconfirmed twin is master's onboarding card byte for byte
+            $twinSeat = { New-Ci100Seat -Entry (New-CiEntry) -TenantArgs @{ Confirmed = @() } }
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat (& $twinSeat) -Prior $prior) -Expected @(Invoke-Ci100 -Master -Seat (& $twinSeat) -Prior $prior) -What 'the unconfirmed twin inside the onboarding window'
+        }
+
+        It 'a verified prompt on a context whose interaction count is blank (a shape the collector never writes: it counts a prompt only beside its interaction) is still the veto, and the card then has no audit sentence to quote' {
+            $entry = New-CiEntry -Set @{ CopilotInteractions = 0; CopilotDaysActive = 0; CopilotGroundedInteractions = 0; CopilotHosts = '' }
+            $seat = New-Ci100Seat -Entry $entry
+            Assert-CiBlank $seat.Ctx.CopilotInteractions 'the stamped interaction count (blank: not measurable without the coverage statement)'
+            Assert-CiInt $seat.Ctx.CopilotPrompts 9 'the stamped prompt count'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+            $cards[0].Text | Should -BeExactly 'M365 Copilot (Business) license assigned. The usage report showed no Copilot activity. Monitor adoption depth for ROI.'
+        }
+    }
+
+    Context 'the idle holder the log shows at work takes COPILOT_WATCHLIST (Review Focus 2, T4f): the evidence is a sentence of its own after the lead, and the lead never says zero beside Copilot interactions' {
+        It 'Review Focus 2: an idle holder with 12 Copilot interactions and no verified prompt is COPILOT_WATCHLIST at Savings 0: the lead names the licence and the workloads, then "The usage report showed no Copilot activity.", the evidence sentence and the prompt sentence, each of its own' {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $entry = New-CiEntry -Set @{ CopilotPrompts = ''; CopilotPromptsVerified = $false }
+            $seat = New-Ci100Seat -Entry $entry
+            Assert-CiInt $seat.Ctx.CopilotInteractions 12 'the stamped interaction count'
+            Assert-CiBlank $seat.Ctx.CopilotPrompts 'the stamped prompt count (blank: no message metadata)'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1 -Because 'no reclaim: the log shows the holder at work'
+            $card = $cards[0]
+            $card.Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $card.Category | Should -BeExactly 'Copilot At Risk'
+            $card.Savings | Should -Be 0
+            $card.Confidence | Should -BeExactly 'Medium'
+            $card.Tier | Should -Be 2
+            $card.Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads. The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions observed in the last 90 days. None of the Copilot interactions is a verified prompt. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+            $card.Text | Should -Not -BeLike '*zero Copilot activity*'
+        }
+
+        It 'Review Focus 2, the same seat on a run whose Copilot usage report never downloaded: the Review card of today (its lead never said zero) with the two audit sentences before the unmeasured notice' {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $seat = New-Ci100Seat -Entry (New-CiEntry -Set @{ CopilotPrompts = ''; CopilotPromptsVerified = $false }) -Unmeasured
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Confidence | Should -BeExactly 'Review'
+            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned; user is active in M365 workloads. The audit log shows 12 Copilot interactions observed in the last 90 days. None of the Copilot interactions is a verified prompt. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate.$($money.AtRisk)"
+        }
+
+        It 'a launch alone (the powerapps family confirmed): COPILOT_WATCHLIST keeps today''s lead ("zero Copilot activity": no Copilot interaction is named) and names the launch in a sentence of its own; the unconfirmed twin is master''s reclaim' {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $entry = New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysActive = 0; CopilotHosts = ''; CopilotGroundedInteractions = 0 }
+            $seat = New-Ci100Seat -Entry $entry -TenantArgs @{ Confirmed = @('powerapps') }
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned with zero Copilot activity, but user is active in M365 workloads. The audit log shows 3 Power Apps launches observed in the last 90 days. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+            $cards[0].Text | Should -Not -BeLike '*None of the Copilot interactions*'
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry $entry -TenantArgs @{ Confirmed = @() }) -Master)
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry $entry -TenantArgs @{ Confirmed = @() })) -Expected $masterCards -What 'the unconfirmed launch twin'
+        }
+
+        It 'a launch beside a MEASURED zero of Copilot interactions (every family confirmed, the coverage stated): the lead keeps "zero Copilot activity" and no sentence about a verified prompt is written -- no Copilot interaction was seen' {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $entry = New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysActive = 0; CopilotHosts = ''; CopilotGroundedInteractions = 0 }
+            $seat = New-Ci100Seat -Entry $entry -TenantArgs @{ Confirmed = $script:ciAll; Coverage = $true }
+            Assert-CiInt $seat.Ctx.CopilotInteractions 0 'the stamped interaction count is a measured zero (the control)'
+            (Get-AuditLogCopilotUse -Ctx $seat.Ctx -Tenant $seat.Tenant).State | Should -BeExactly 'MeasuredZero'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned with zero Copilot activity, but user is active in M365 workloads. The audit log shows 3 Power Apps launches observed in the last 90 days. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+        }
+
+        It 'the mixed-evidence form (every one of the five signals on a partial read): the lead, the usage-report sentence, ONE evidence sentence of its own, the prompt sentence, then the closing advice' {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $entry = New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotPrompts = ''; CopilotPromptsVerified = $false }
+            $seat = New-Ci100Seat -Entry $entry -TenantArgs @{ Complete = $false; DaysRead = 63; Confirmed = $script:ciAll } -Set @{ EmailTotal = 45; HasAnyActivity = $true; TeamsChatMsg = 12 }
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats). The usage report showed no Copilot activity. The audit log shows 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days. None of the Copilot interactions is a verified prompt. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+        }
+
+        It 'copilot-family evidence WITHOUT a Copilot interaction (agent interactions or an agent authoring event, alone or beside a launch) splits the lead the same way, and writes no sentence about a verified prompt: <Case>' -ForEach @(
+            @{ Case = 'agent interactions alone'; Set = @{ AgentInteractions = 4 }; Confirmed = @('copilot'); Item = '4 agent interactions' }
+            @{ Case = 'an agent authoring event alone'; Set = @{ AgentAuthoringEvents = 1 }; Confirmed = @('copilot'); Item = '1 agent authoring event' }
+            @{ Case = 'a launch beside agent interactions'; Set = @{ AppLaunches = 3; AppsDistinct = 1; AgentInteractions = 4 }; Confirmed = @('powerapps', 'copilot'); Item = '3 Power Apps launches and 4 agent interactions' }
+        ) {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $entrySet = @{ CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysActive = 0; CopilotHosts = ''; CopilotGroundedInteractions = 0 }
+            foreach ($key in $Set.Keys) { $entrySet[$key] = $Set[$key] }
+            $seat = New-Ci100Seat -Entry (New-CiEntry -Set $entrySet) -TenantArgs @{ Confirmed = $Confirmed } -Set $script:ci100Active
+            (Get-AuditLogCopilotUse -Ctx $seat.Ctx -Tenant $seat.Tenant).State | Should -Not -BeExactly 'Positive' -Because 'non-vacuity: no Copilot interaction was seen, so this is not the Copilot-interaction form'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads (100 emails, 12 Teams chats). The usage report showed no Copilot activity. The audit log shows $Item observed in the last 90 days. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+        }
+
+        It 'a seat that works in its mailbox gets master''s watchlist card with the lead split and the audit sentences added after it (the card is otherwise master''s)' {
+            $entry = New-CiEntry -Set @{ CopilotPrompts = ''; CopilotPromptsVerified = $false }
+            $masterCard = (Invoke-Ci100 -Seat (New-Ci100Seat -NoAudit -Set $script:ci100Active) -Master)[0]
+            $masterCard.Tag | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'non-vacuity: an active seat with no Copilot usage is 100''s training candidate'
+            $masterCard.Text | Should -BeLike '*assigned with zero Copilot activity, but user is active in M365 workloads (100 emails, 12 Teams chats). Candidate for enablement/training before reclaiming.*'
+            $audit = ' The audit log shows 12 Copilot interactions observed in the last 90 days. None of the Copilot interactions is a verified prompt.'
+            $expected = $masterCard.Text.Replace('assigned with zero Copilot activity, but user is active', 'assigned, and the user is active').Replace(' Candidate for enablement/training', " The usage report showed no Copilot activity.$audit Candidate for enablement/training")
+            $expected | Should -Not -BeExactly $masterCard.Text -Because 'non-vacuity: the expected card differs from master''s'
+            $cards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry $entry -Set $script:ci100Active))
+            $cards.Count | Should -Be 1
+            $cards[0].Text | Should -BeExactly $expected
+            $cards[0].Savings | Should -Be $masterCard.Savings
+            $cards[0].Confidence | Should -BeExactly $masterCard.Confidence
+            $cards[0].Tier | Should -Be $masterCard.Tier
+            $cards[0].Category | Should -BeExactly $masterCard.Category
+        }
+
+        It 'a holder with no Exchange Online mailbox: the audit sentences follow the lead and the NOTE: sentence stays the last of the card (the money tail before it, as on master)' {
+            $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            $entry = New-CiEntry -Set @{ CopilotPrompts = ''; CopilotPromptsVerified = $false }
+            $cards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry $entry -Set $script:ci100NoMailbox))
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Text | Should -BeLike ("M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads. The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions observed in the last 90 days. None of the Copilot interactions is a verified prompt. Candidate for enablement/training before reclaiming.$($money.AtRisk) NOTE: this account has no Exchange Online mailbox*")
+            $cards[0].Text | Should -Match 'Exchange Online\.$'
+        }
+
+        It 'the watchlist card of an idle holder the log shows at work books nothing and writes no stamp, whatever the evidence is: <Case> (the lead is the split one exactly when the evidence is copilot-family use)' -ForEach @(
+            @{ Case = 'a launch'; Set = @{ AppLaunches = 3 }; Confirmed = @('powerapps'); CopilotFamily = $false }
+            @{ Case = 'a flow authoring event'; Set = @{ FlowAuthoringEvents = 2 }; Confirmed = @('flow'); CopilotFamily = $false }
+            @{ Case = 'an agent interaction'; Set = @{ AgentInteractions = 4 }; Confirmed = @('copilot'); CopilotFamily = $true }
+            @{ Case = 'an agent authoring event'; Set = @{ AgentAuthoringEvents = 1 }; Confirmed = @('copilot'); CopilotFamily = $true }
+            @{ Case = 'a Copilot interaction'; Set = @{ CopilotInteractions = 12 }; Confirmed = @('copilot'); CopilotFamily = $true }
+        ) {
+            # An entry with no Copilot evidence at all beside the one count of the row (the default entry holds a verified prompt, which would make the holder active).
+            $entrySet = @{ CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysActive = 0; CopilotHosts = ''; CopilotGroundedInteractions = 0 }
+            foreach ($key in $Set.Keys) { $entrySet[$key] = $Set[$key] }
+            $seat = New-Ci100Seat -Entry (New-CiEntry -Set $entrySet) -TenantArgs @{ Confirmed = $Confirmed }
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card that books nothing claims no licence'
+            $cards[0].Text | Should -BeLike '*The audit log shows *'
+            # the lead: master's "zero Copilot activity" for a launch or a flow event (no Copilot-related use was seen), the split lead and its own usage-report sentence for any copilot-family use
+            ($cards[0].Text -like '*assigned, and the user is active in M365 workloads. The usage report showed no Copilot activity. The audit log shows *') | Should -Be $CopilotFamily
+            ($cards[0].Text -like '*assigned with zero Copilot activity, but user is active in M365 workloads. The audit log shows *') | Should -Be (-not $CopilotFamily)
+        }
+    }
+
+    Context 'the exclusion table (N3): what is no proof of Copilot use never makes the holder active (records through the real store, then the real Evaluate)' {
+        It '<Case>: no verified prompt, so not COPILOT_ACTIVE; the confirmed count is workload activity, so the holder takes COPILOT_WATCHLIST (Savings 0) and never the reclaim' -ForEach @(
+            @{ Case = 'a Copilot Studio agent conversation only'; Kind = 'studio'; Item = '2 agent interactions'; CopilotUse = $false }
+            @{ Case = 'an agent authoring event only'; Kind = 'authoring'; Item = '1 agent authoring event'; CopilotUse = $false }
+            @{ Case = 'host-only Copilot interactions (no identity: no message metadata is read)'; Kind = 'hostOnly'; Item = '2 Copilot interactions'; CopilotUse = $true }
+            @{ Case = 'identity-confirmed interactions that carried no message metadata'; Kind = 'noMetadata'; Item = '2 Copilot interactions'; CopilotUse = $true }
+            @{ Case = 'identity-confirmed interactions whose messages hold no prompt'; Kind = 'noPrompt'; Item = '2 Copilot interactions'; CopilotUse = $true }
+        ) {
+            $noPrompt = @(@{ Id = 'm'; isPrompt = $false })
+            $records = switch ($Kind) {
+                'studio' { @((New-CiRecord -Id 'x1' -Identity $script:ciStudio), (New-CiRecord -Id 'x2' -Identity $script:ciStudio)) }
+                'authoring' { @(New-CiRecord -Id 'x1' -Operation 'BotCreate') }
+                'hostOnly' { @((New-CiRecord -Id 'x1' -Identity '' -AppHost 'Word'), (New-CiRecord -Id 'x2' -Identity '' -AppHost 'Word')) }
+                'noMetadata' { @((New-CiRecord -Id 'x1'), (New-CiRecord -Id 'x2')) }
+                'noPrompt' { @((New-CiRecord -Id 'x1' -Messages $noPrompt), (New-CiRecord -Id 'x2' -Messages $noPrompt)) }
+            }
+            $seat = New-Ci100Seat -Entry (Get-Ci100StoreEntry -Records $records)
+            (Test-AuditLogCopilotPromptVerified -Ctx $seat.Ctx -Tenant $seat.Tenant) | Should -BeFalse -Because "non-vacuity: $Case supplies no verified prompt"
+            (Test-AuditLogHumanUse -Ctx $seat.Ctx -Tenant $seat.Tenant) | Should -BeTrue -Because "non-vacuity: $Case is a confirmed count, which is workload activity"
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Text | Should -BeLike "*The audit log shows $Item observed in the last 90 days.*"
+            ($cards[0].Text -like '*None of the Copilot interactions is a verified prompt.*') | Should -Be $CopilotUse -Because 'the prompt sentence belongs to Copilot interactions alone, not to agent use'
+            # every row of the table is copilot-family use (an agent conversation, an authoring event or Copilot interactions): the lead is the split one and never says zero
+            $cards[0].Text | Should -BeLike "*assigned, and the user is active in M365 workloads. The usage report showed no Copilot activity. The audit log shows $Item observed in the last 90 days.*" -Because "$Case : the lead names the licence and the workloads, and the usage report's silence is a sentence of its own"
+            $cards[0].Text | Should -Not -BeLike '*zero Copilot activity*' -Because "$Case : the log HAS shown Copilot-related use"
+        }
+
+        It 'the same records with ONE verified prompt among them make the holder COPILOT_ACTIVE (the control for the table above)' {
+            $prompt = @(@{ Id = 'm'; isPrompt = $true })
+            $entry = Get-Ci100StoreEntry -Records @((New-CiRecord -Id 'x1'), (New-CiRecord -Id 'x2' -Messages $prompt))
+            $seat = New-Ci100Seat -Entry $entry
+            (Test-AuditLogCopilotPromptVerified -Ctx $seat.Ctx -Tenant $seat.Tenant) | Should -BeTrue
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_ACTIVE'
+        }
+
+        It 'an interaction of ANOTHER product or an unknown identity (CopilotOtherInteractions) is no signal of the workload gate and no proof of Copilot use: <Kind> -- master''s card, the reclaim of an idle holder' -ForEach @(
+            @{ Kind = 'a member'; Guest = $false }
+            @{ Kind = 'a guest'; Guest = $true }
+        ) {
+            $entry = Get-Ci100StoreEntry -Records @((New-CiRecord -Id 'o1' -Identity 'Copilot.OtherProduct.Thing'), (New-CiRecord -Id 'o2' -Identity 'Contoso.Custom.Bot'))
+            Assert-CiInt $entry.CopilotOtherInteractions 2 'the store counted two other-identity interactions'
+            Assert-CiInt $entry.CopilotInteractions 0 'and no Microsoft 365 Copilot interaction'
+            $set = @{}
+            if ($Guest) { foreach ($name in $script:ci100Guest.Keys) { $set[$name] = $script:ci100Guest[$name] } }
+            $seat = New-Ci100Seat -Entry $entry -Set $set
+            Assert-CiInt $seat.Ctx.CopilotOtherInteractions 2 'the stamped count (the control: it is on the context and read by nothing)'
+            (Test-AuditLogHumanUse -Ctx $seat.Ctx -Tenant $seat.Tenant) | Should -BeFalse
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry $entry -Set $set -TenantArgs @{ Confirmed = @() }) -Master)
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: master books the reclaim on this idle holder'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat $seat) -Expected $masterCards -What "another product's interactions on $Kind"
+        }
+
+        It 'Copilot or agent use in a family that is NOT confirmed is no signal either: <Case> -- master''s card' -ForEach @(
+            @{ Case = 'a verified prompt, the copilot family unconfirmed'; Set = @{}; Confirmed = @('powerapps', 'flow') }
+            @{ Case = 'agent authoring, the copilot family unconfirmed'; Set = @{ AgentAuthoringEvents = 1; CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysActive = 0; CopilotHosts = ''; CopilotGroundedInteractions = 0 }; Confirmed = @('powerapps', 'flow') }
+        ) {
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry -Set $Set) -TenantArgs @{ Confirmed = $Confirmed }) -Master)
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Seat (New-Ci100Seat -Entry (New-CiEntry -Set $Set) -TenantArgs @{ Confirmed = $Confirmed })) -Expected $masterCards -What $Case
+        }
+    }
+
+    Context 'unread is master byte for byte: every card form on a seat whose Copilot fields are blank, and on a seat whose positives nothing confirmed' {
+        It '<Form>: <Tag> is master''s card byte for byte (figure, tier, confidence, stamp and text) on a tenant with no audit key and on a tenant whose confirmation list is empty' -ForEach @(
+            @{ Form = 'active-apps'; Tag = 'COPILOT_ACTIVE' }
+            @{ Form = 'active-apps-note'; Tag = 'COPILOT_ACTIVE' }
+            @{ Form = 'active-apps-enterprise'; Tag = 'COPILOT_ACTIVE' }
+            @{ Form = 'watch-measured'; Tag = 'COPILOT_WATCHLIST' }
+            @{ Form = 'watch-unmeasured'; Tag = 'COPILOT_WATCHLIST' }
+            @{ Form = 'watch-note'; Tag = 'COPILOT_WATCHLIST' }
+            @{ Form = 'watch-enterprise'; Tag = 'COPILOT_WATCHLIST' }
+            @{ Form = 'reclaim-measured'; Tag = 'COPILOT_RECLAIM' }
+            @{ Form = 'reclaim-enterprise'; Tag = 'COPILOT_RECLAIM' }
+            @{ Form = 'reclaim-unmeasured'; Tag = 'COPILOT_RECLAIM' }
+            @{ Form = 'reclaim-onboarding'; Tag = 'COPILOT_RECLAIM' }
+            @{ Form = 'reclaim-guest'; Tag = 'COPILOT_RECLAIM' }
+            @{ Form = 'prerequisite'; Tag = 'COPILOT_PREREQUISITE' }
+        ) {
+            $set = @{}
+            $skus = $script:ci100Business
+            $unmeasured = $false
+            $prior = @{}
+            switch ($Form) {
+                'active-apps' { $set = @{ CopilotUsage = $script:ci100UsageApps } }
+                'active-apps-note' { $set = @{ CopilotUsage = $script:ci100UsageApps }; foreach ($name in $script:ci100NoMailbox.Keys) { $set[$name] = $script:ci100NoMailbox[$name] } }
+                'active-apps-enterprise' { $set = @{ CopilotUsage = $script:ci100UsageApps }; $skus = $script:ci100Enterprise }
+                'watch-measured' { $set = $script:ci100Active }
+                'watch-unmeasured' { $set = $script:ci100Active; $unmeasured = $true }
+                'watch-note' { $set = @{}; foreach ($name in $script:ci100Active.Keys) { $set[$name] = $script:ci100Active[$name] }; foreach ($name in $script:ci100NoMailbox.Keys) { $set[$name] = $script:ci100NoMailbox[$name] } }
+                'watch-enterprise' { $set = $script:ci100Active; $skus = $script:ci100Enterprise }
+                'reclaim-measured' { }
+                'reclaim-enterprise' { $skus = $script:ci100Enterprise }
+                'reclaim-unmeasured' { $unmeasured = $true }
+                'reclaim-onboarding' {
+                    $watch = [Recommendation]::new()
+                    $watch.Tag = 'ONBOARDING_WATCH'; $watch.Category = 'Onboarding'; $watch.Savings = 0; $watch.Confidence = 'Review'; $watch.Tier = 2
+                    $prior = @{ ONBOARDING_WATCH = @($watch) }
+                }
+                'reclaim-guest' { $set = $script:ci100Guest }
+                'prerequisite' { $skus = @('MICROSOFT_365_COPILOT_FOR_BUSINESS') }
+            }
+            $masterCards = @(Invoke-Ci100 -Master -Prior $prior -Seat (New-Ci100Seat -NoAudit -Skus $skus -Set $set -Unmeasured:$unmeasured))
+            (Get-Ci100Card -Cards $masterCards -Tag $Tag) | Should -Not -BeNullOrEmpty -Because "non-vacuity: master writes $Tag on the $Form seat"
+            # a tenant as it was before the collector: every Copilot field blank
+            $blankSeat = New-Ci100Seat -NoAudit -Skus $skus -Set $set -Unmeasured:$unmeasured
+            Assert-CiBlank $blankSeat.Ctx.CopilotInteractions 'the blank seat''s Copilot interaction count'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Prior $prior -Seat $blankSeat) -Expected $masterCards -What "$Form, no audit key"
+            # the same seat on a tenant whose collection loaded and whose context holds every positive, with nothing confirmed (the real state today)
+            $unconfirmed = New-Ci100Seat -Entry (New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1 }) -TenantArgs @{ Confirmed = @(); Coverage = $true } -Skus $skus -Set $set -Unmeasured:$unmeasured
+            Assert-CiInt $unconfirmed.Ctx.CopilotPrompts 9 'the unconfirmed seat holds the prompt count (the control)'
+            Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Prior $prior -Seat $unconfirmed) -Expected $masterCards -What "$Form, the family unconfirmed"
+        }
+    }
+
+    Context 'the scenario source: the veto joins the active test, the audit reading joins the workload gate only, and each reader is asked once' {
+        BeforeAll {
+            $tokens = $null
+            $errors = $null
+            $script:ci100Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $script:ciRoot 'scenarios') '100-CopilotAdoption.ps1'), [ref]$tokens, [ref]$errors)
+            $script:ci100AstErrors = @($errors).Count
+            # The right-hand side of the one assignment to a variable, as one line of text.
+            function script:Get-Ci100AssignmentText {
+                param([string]$Variable)
+                $assignments = @($script:ci100Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq $Variable }, $true))
+                if ($assignments.Count -ne 1) { throw "expected one assignment to `$$Variable, found $($assignments.Count)" }
+                return ($assignments[0].Right.Extent.Text -replace '\s+', ' ')
+            }
+        }
+
+        It 'the scenario parses, and calls <Command> exactly once (each reader is asked once, as -Ctx $ctx -Tenant $tenant)' -ForEach @(
+            @{ Command = 'Test-AuditLogCopilotPromptVerified' }
+            @{ Command = 'Test-AuditLogHumanUse' }
+            @{ Command = 'Get-AuditLogCopilotUse' }
+        ) {
+            $script:ci100AstErrors | Should -Be 0
+            $calls = @($script:ci100Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $Command }, $true))
+            $calls.Count | Should -Be 1
+            ($calls[0].Extent.Text -replace '\s+', ' ') | Should -Match '-Ctx \$ctx -Tenant \$tenant$'
+        }
+
+        It 'Get-AuditLogUseItem is asked exactly twice, both on the watchlist arm: once for the whole evidence and once scoped to the copilot family (the key of the split lead)' {
+            $calls = @($script:ci100Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogUseItem' }, $true))
+            $calls.Count | Should -Be 2
+            $texts = @($calls | ForEach-Object { $_.Extent.Text -replace '\s+', ' ' })
+            $texts | Should -Contain 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant'
+            $texts | Should -Contain 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @(''copilot'')'
+            (Get-Ci100AssignmentText -Variable 'wlLead100').StartsWith('if (-not [string]::IsNullOrWhiteSpace($wlCopilotItem100)) {', [StringComparison]::Ordinal) | Should -BeTrue -Because 'the split lead is keyed on the copilot-family item and on nothing else'
+        }
+
+        It '$copilotActive is the usage report''s apps OR the veto, and $workloadReady is the audit reading beside the other activity (nothing else reads the audit reading)' {
+            Get-Ci100AssignmentText -Variable 'copilotActive' | Should -BeExactly '$copilotActiveApps.Count -gt 0 -or $copilotPromptVerified100'
+            Get-Ci100AssignmentText -Variable 'workloadReady' | Should -BeLike '*-or $auditHumanUse100'
+            $reads = @($script:ci100Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq 'auditHumanUse100' }, $true))
+            $reads.Count | Should -Be 2 -Because 'the assignment and the one read in the workload gate: a third mention would be a guard term that cannot fail beside the gate (PR 2''s term at the reclaim, which moved here)'
+        }
+    }
+}
+
 
 
 # ---- Task 4 (090 / 091 / 125 / 095 / 080 / 081 / 265) Describes go below this line ----
