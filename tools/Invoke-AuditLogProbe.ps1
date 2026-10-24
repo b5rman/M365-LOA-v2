@@ -217,7 +217,7 @@ try {
 
     $step = 'drain'
     $observations = [System.Collections.Generic.List[object]]::new()
-    $observe = { param($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource) $observations.Add(@($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource)) }
+    $observe = { param($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource, $IdentityForm, $LicenceCategory, $ActorCategory) $observations.Add(@($Family, $Operation, $AppHost, $HasMessages, $IdentityFamily, $IdentitySource, $IdentityForm, $LicenceCategory, $ActorCategory)) }
     $result = & $Drain $handle $WaitMinutes $warn $observe
     $timer.Stop()
 

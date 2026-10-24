@@ -406,6 +406,47 @@ BeforeAll {
         ($lines -join "`n")
     }
 
+    # A list of observation tuples, the type the drain's observer fills (shared by the probe-summary Describes).
+    function script:New-Observations {
+        param([object[]]$Tuples)
+        $list = [System.Collections.Generic.List[object]]::new()
+        foreach ($tuple in $Tuples) { $list.Add($tuple) }
+        , $list
+    }
+
+    # ---- Identity-fix fixtures (Task 1 of plan 2026-10-24-audit-log-identity-fix.md; synthetic records, contoso labels only) ---------------------
+    # A copilot-family record shaped like the ones the first probe on a recording tenant showed: the identity at the top of auditData, and the host, the
+    # messages (a prompt flag on the first, none on the second) and, when $Licence is given, the undocumented LicenseType in CopilotEventData. $Identity
+    # $null leaves the identity out. $Extra is merged into CopilotEventData (AccessedResources, AISystemPlugin ...). $DaysAgo moves the timestamp.
+    function script:New-IdRecord {
+        param([string]$Id, $Identity, [string]$AppHost = 'Word', [bool]$Prompt = $true, $Licence = $null, [string]$Op = 'CopilotInteraction', [string]$Upn = 'testuser@contoso.com',
+            [string]$UserType = 'regular', [hashtable]$Extra = @{}, [int]$DaysAgo = 0)
+        $eventData = @{ AppHost = $AppHost; Messages = @(@{ Id = '1'; isPrompt = $Prompt }, @{ Id = '2'; isPrompt = $false }) }
+        if ($null -ne $Licence) { $eventData['LicenseType'] = $Licence }
+        foreach ($extraKey in $Extra.Keys) { $eventData[$extraKey] = $Extra[$extraKey] }
+        $data = @{ CopilotEventData = $eventData }
+        if ($null -ne $Identity) { $data['AppIdentity'] = $Identity }
+        New-AuditRecord $Id $Op $Upn $script:now.AddDays(-$DaysAgo) $data $UserType
+    }
+    # The profile entry the store holds for one user after the given records of one family.
+    function script:Get-EntryOfRecords([string]$Family, $Records, [string]$Upn = 'testuser@contoso.com') {
+        $store = New-AuditLogProfileStore
+        $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($record in @($Records)) { [void](Add-AuditLogRecord -Store $store -Family $Family -Record $record -SeenIds $seenIds) }
+        (Complete-AuditLogProfile -Store $store)[$Upn]
+    }
+    # The nine-value observation of one record through the module's private builder: family, operation, host, hasMessages, identityFamily,
+    # identitySource, identityForm, licenceCategory, actorCategory (InModuleScope hands the tuple back as the one array it is).
+    function script:Get-ObservationOf([string]$Family, $Record) {
+        InModuleScope AuditLogCollection -Parameters @{ family = $Family; record = $Record } { param($family, $record) Get-AuditLogObservation -Family $family -Record $record }
+    }
+    # The probe summary's lines for @{ Family; Record } rows run through the REAL builder, tally and summary.
+    function script:Get-ProbeLinesOfRecords($Rows) {
+        $observations = [System.Collections.Generic.List[object]]::new()
+        foreach ($row in @($Rows)) { $observations.Add((Get-ObservationOf $row.Family $row.Record)) }
+        (Get-ProbeText -Observations $observations) -split "`n"
+    }
+
     # ---- Revision 8d fixtures: the module's own pin and the static pin over the production PowerShell ------------------------------
     # The CommandAst nodes of $Ast whose command is one of $Names. A name is compared without its module qualification
     # (Microsoft.Graph.Authentication\Set-MgRequestContext reads as Set-MgRequestContext) and without regard to case. A command
@@ -874,13 +915,15 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $e.CopilotPrompts | Should -BeOfType [string]; $e.CopilotHosts | Should -BeOfType [string]; $e.CopilotHosts | Should -Be ''; $e.CopilotPluginsEnabled | Should -Be 0
         $e.CopilotLastInteractionUtc | Should -Be ''; $e.CopilotDaysActive | Should -Be 0; $e.CopilotPromptsVerified | Should -BeFalse
     }
-    It 'finalizes every user to the same sixteen keys, counts as integers and unread text as empty strings' {
+    It 'finalizes every user to the same seventeen keys, counts as integers and unread text as empty strings' {
         Add-AuditLogRecord -Store $script:store -Family flow -Record (New-AuditRecord 'f1' 'CreateFlow' 'f@x' $script:now) -SeenIds $script:seen | Should -BeTrue
         $e = (Complete-AuditLogProfile -Store $script:store)['f@x']
-        $expectedKeys = 'AgentAuthoringEvents','AgentInteractions','AppLastLaunchUtc','AppLaunches','AppsDistinct','CopilotDaysActive','CopilotDaysVerified','CopilotGroundedInteractions','CopilotHosts','CopilotInteractions','CopilotLastInteractionUtc','CopilotOtherInteractions','CopilotPluginsEnabled','CopilotPrompts','CopilotPromptsVerified','FlowAuthoringEvents'
+        $expectedKeys = 'AgentAuthoringEvents','AgentInteractions','AppLastLaunchUtc','AppLaunches','AppsDistinct','CopilotDaysActive','CopilotDaysVerified','CopilotGroundedInteractions','CopilotHosts','CopilotInteractions','CopilotLastInteractionUtc','CopilotOtherInteractions','CopilotPluginsEnabled','CopilotPrompts','CopilotPromptsVerified','FlowAuthoringEvents','MicrosoftAgentInteractions'
+        $expectedKeys.Count | Should -Be 17 -Because 'the entry gained MicrosoftAgentInteractions (identity fix, ID-8)'
         @($e.Keys | Sort-Object) | Should -Be @($expectedKeys | Sort-Object)
         $e.FlowAuthoringEvents | Should -Be 1
-        foreach ($k in 'AgentAuthoringEvents','AgentInteractions','AppLaunches','AppsDistinct','CopilotDaysActive','CopilotGroundedInteractions','CopilotInteractions','CopilotOtherInteractions','CopilotPluginsEnabled','FlowAuthoringEvents') { $e[$k] | Should -BeOfType [int] -Because $k }
+        foreach ($k in 'AgentAuthoringEvents','AgentInteractions','AppLaunches','AppsDistinct','CopilotDaysActive','CopilotGroundedInteractions','CopilotInteractions','CopilotOtherInteractions','CopilotPluginsEnabled','FlowAuthoringEvents','MicrosoftAgentInteractions') { $e[$k] | Should -BeOfType [int] -Because $k }
+        $e.MicrosoftAgentInteractions | Should -Be 0 -Because 'a user with no first-party agent interaction has a measured count of zero in the entry; the stamper and the absence predicate decide what the context shows'
         foreach ($k in 'AppLastLaunchUtc','CopilotHosts','CopilotLastInteractionUtc','CopilotPrompts') { $e[$k] | Should -BeOfType [string] -Because $k; $e[$k] | Should -BeExactly '' -Because $k }
         $e.CopilotPromptsVerified | Should -BeOfType [bool]; $e.CopilotPromptsVerified | Should -BeFalse
         $e.CopilotDaysVerified | Should -BeOfType [bool]; $e.CopilotDaysVerified | Should -BeFalse -Because 'a user with no Copilot interaction has no day count to verify'
@@ -946,6 +989,28 @@ Describe 'Copilot classification by AppIdentity' {
             @{ Name = 'no identity on BizChat as other';                               Id = $null;                              AppHost = 'BizChat'; Op = 'CopilotInteraction'; Class = 'other' }
             @{ Name = 'no identity on a host outside the table as other';              Id = $null;                              AppHost = 'NewHost'; Op = 'CopilotInteraction'; Class = 'other' }
             @{ Name = 'an authoring operation with a Microsoft Copilot identity as agentAuthoring'; Id = 'Copilot.MicrosoftCopilot.BizChat'; AppHost = 'Word'; Op = 'BotCreate'; Class = 'agentAuthoring' }
+            # The identity fix (owner decisions ID-1 to ID-3 and ID-8, 2026-10-24): the observed alias is Microsoft 365 Copilot, a MicrosoftAgent identity
+            # is a first-party agent on the interaction operation alone, and a Bot* operation keeps its authoring precedence whatever the identity says.
+            @{ Name = 'the observed alias Copilot.M365Copilot.Apps on a fallback host as copilot (identity-confirmed), never copilotByHost'; Id = 'Copilot.M365Copilot.Apps'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'the observed alias Copilot.M365Copilot.Bizchat on Office as copilot';                                                  Id = 'Copilot.M365Copilot.Bizchat'; AppHost = 'Office'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'the observed alias Copilot.M365Copilot.WebChat on Office as copilot';                                                  Id = 'Copilot.M365Copilot.WebChat'; AppHost = 'Office'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'the observed alias Copilot.M365Copilot.CoworkChat on the cowork host as copilot';                                      Id = 'Copilot.M365Copilot.CoworkChat'; AppHost = 'cowork'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'the observed alias on Teams as copilot (the identity decides, the shared host is never consulted)';                    Id = 'Copilot.M365Copilot.Apps'; AppHost = 'Teams'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'an upper-case observed alias as copilot';                                                                              Id = 'COPILOT.M365COPILOT.APPS'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'a mixed-case observed alias as copilot';                                                                               Id = 'COPILOT.m365copilot.apps'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'an observed alias with a surface Learn does not know as copilot (the prefix decides, the surface is only a remainder)'; Id = 'Copilot.M365Copilot.SomethingNew'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'the observed alias prefix with nothing after it as other';                                                             Id = 'Copilot.M365Copilot.'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'the observed alias prefix with a blank remainder as other';                                                            Id = 'Copilot.M365Copilot.   '; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'a first-party agent on a CopilotInteraction as firstPartyAgent (the drafting agent of the first probe)';                Id = 'MicrosoftAgent.OutlookDraftsChatSteering.BuiltIn_OutlookDraftsChatSteeringAgent'; AppHost = 'OutlookSidepane'; Op = 'CopilotInteraction'; Class = 'firstPartyAgent' }
+            @{ Name = 'a first-party agent on a fallback host as firstPartyAgent, never copilotByHost';                                        Id = 'MicrosoftAgent.Word.BuiltIn_WordAgent'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'firstPartyAgent' }
+            @{ Name = 'a first-party agent of any app, listed or not, as firstPartyAgent (the prefix decides)';                                Id = 'MicrosoftAgent.SomeNewApp.SomeNewAgent'; AppHost = 'NewHost'; Op = 'CopilotInteraction'; Class = 'firstPartyAgent' }
+            @{ Name = 'a lower-case first-party agent as firstPartyAgent';                                                                    Id = 'microsoftagent.word.x'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'firstPartyAgent' }
+            @{ Name = 'a first-party agent on a lower-case copilotinteraction operation as firstPartyAgent (operations compare case-insensitively)'; Id = 'MicrosoftAgent.Word.x'; AppHost = 'Word'; Op = 'copilotinteraction'; Class = 'firstPartyAgent' }
+            @{ Name = 'a first-party agent on an unrecognised operation as other (never the interaction the metric counts)';                  Id = 'MicrosoftAgent.Word.BuiltIn_WordAgent'; AppHost = 'Word'; Op = 'UnrecognisedOperation'; Class = 'other' }
+            @{ Name = 'a first-party agent on BotCreate as agentAuthoring (the Bot* precedence holds, review finding IF-R3)';                  Id = 'MicrosoftAgent.Word.BuiltIn_WordAgent'; AppHost = 'Word'; Op = 'BotCreate'; Class = 'agentAuthoring' }
+            @{ Name = 'a first-party agent on BotUpdateOperation-BotPublish as agentAuthoring';                                               Id = 'MicrosoftAgent.Word.BuiltIn_WordAgent'; AppHost = 'Word'; Op = 'BotUpdateOperation-BotPublish'; Class = 'agentAuthoring' }
+            @{ Name = 'the first-party agent prefix with nothing after it as other';                                                          Id = 'MicrosoftAgent.'; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'the first-party agent prefix with a blank remainder as other';                                                         Id = 'MicrosoftAgent.   '; AppHost = 'Word'; Op = 'CopilotInteraction'; Class = 'other' }
         ) {
             # The plan's rows name the host key `Host`, which is PowerShell's read-only $Host: a -ForEach row cannot bind it
             # ("Cannot overwrite variable Host because it is read-only or constant", measured 2026-10-18), so the key is AppHost.
@@ -964,6 +1029,23 @@ Describe 'Copilot classification by AppIdentity' {
             $fromEvent.Family | Should -BeExactly 'microsoftCopilot'; $fromEvent.Source | Should -BeExactly 'eventData'
             $fromBoth.Family | Should -BeExactly 'studio'; $fromBoth.Source | Should -BeExactly 'auditData'
             $fromNeither.Family | Should -BeExactly 'absent'; $fromNeither.Source | Should -BeExactly ''
+        }
+        It 'reads the observed alias as the Microsoft 365 Copilot family and a MicrosoftAgent identity as the first-party agent family: <Value>' -ForEach @(
+            @{ Value = 'Copilot.M365Copilot.Apps'; Family = 'microsoftCopilot' }
+            @{ Value = 'Copilot.M365Copilot.Bizchat'; Family = 'microsoftCopilot' }
+            @{ Value = 'COPILOT.M365COPILOT.WEBCHAT'; Family = 'microsoftCopilot' }
+            @{ Value = '  Copilot.M365Copilot.CoworkChat  '; Family = 'microsoftCopilot' }
+            @{ Value = 'MicrosoftAgent.OutlookDraftsChatSteering.BuiltIn_OutlookDraftsChatSteeringAgent'; Family = 'microsoftAgent' }
+            @{ Value = 'MICROSOFTAGENT.word.x'; Family = 'microsoftAgent' }
+            @{ Value = 'Copilot.M365Copilot.'; Family = 'other' }
+            @{ Value = 'MicrosoftAgent.'; Family = 'other' }
+            @{ Value = 'Copilot.MicrosoftCopilot.MicrosoftAgent.abc'; Family = 'microsoftCopilot' }
+            @{ Value = 'MicrosoftAgent.Copilot.M365Copilot.abc'; Family = 'microsoftAgent' }
+        ) {
+            $found = Get-IdentityOf (New-AuditRecord 'idf1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $Value; CopilotEventData = @{ AppHost = 'Word' } })
+            $found.Family | Should -BeExactly $Family -Because 'the whole dotted prefix at the start decides, and a later word never does'
+            $found.Source | Should -BeExactly 'auditData'
+            @($found.Keys | Sort-Object) | Should -Be @('Family', 'Source') -Because 'the identity text is never part of what the reader returns'
         }
         It 'takes the first identity that is not blank after trimming, auditData before CopilotEventData: <Case>' -ForEach @(
             @{ Case = 'a blank auditData value falls through to CopilotEventData'; AuditValue = '   '; EventValue = 'Copilot.Studio.a'; Family = 'studio'; Source = 'eventData' }
@@ -1015,7 +1097,8 @@ Describe 'Copilot classification by AppIdentity' {
             (Complete-AuditLogProfile -Store $store).Count | Should -Be 0
         }
         It 'keeps an authoring operation as agentAuthoring whatever the identity says: <Identity>' -ForEach @(
-            @{ Identity = 'Copilot.Studio.a' }, @{ Identity = 'Copilot.MicrosoftCopilot.BizChat' }, @{ Identity = 'Foo.Bar.Baz' }, @{ Identity = '' }
+            @{ Identity = 'Copilot.Studio.a' }, @{ Identity = 'Copilot.MicrosoftCopilot.BizChat' }, @{ Identity = 'Foo.Bar.Baz' }, @{ Identity = '' },
+            @{ Identity = 'Copilot.M365Copilot.Apps' }, @{ Identity = 'MicrosoftAgent.Word.BuiltIn_WordAgent' }, @{ Identity = 'MicrosoftAgent.' }
         ) {
             foreach ($operation in 'BotCreate', 'BotUpdateOperation-BotPublish', 'BotUpdateOperation-BotShare', 'BotComponentCreate', 'BotComponentUpdate') {
                 Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'ba1' $operation 'u@x' $script:now @{ AppIdentity = $Identity; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = $true }) } }) | Should -BeExactly 'agentAuthoring' -Because $operation
@@ -1049,6 +1132,18 @@ Describe 'Copilot classification by AppIdentity' {
             @{ Case = 'the bare word Studio'; Value = 'Studio' }
             @{ Case = 'Studio as a later segment'; Value = 'Copilot.Other.Studio.abc' }
             @{ Case = 'a leading dot'; Value = '.Copilot.Studio.abc' }
+            @{ Case = 'M365Copilot inside a longer string'; Value = 'X.Copilot.M365Copilot.abc' }
+            @{ Case = 'an M365Copilot prefix without its dot'; Value = 'Copilot.M365CopilotX.Apps' }
+            @{ Case = 'the two words split by a dot'; Value = 'Copilot.M365.Copilot.Apps' }
+            @{ Case = 'the bare word M365Copilot'; Value = 'M365Copilot' }
+            @{ Case = 'the alias spelled without its first word'; Value = 'M365Copilot.Apps' }
+            @{ Case = 'M365Copilot as a later segment'; Value = 'Copilot.Other.M365Copilot.abc' }
+            @{ Case = 'MicrosoftAgent inside a longer string'; Value = 'X.MicrosoftAgent.Word.abc' }
+            @{ Case = 'a MicrosoftAgent prefix without its dot'; Value = 'MicrosoftAgentX.Word.abc' }
+            @{ Case = 'a plural MicrosoftAgents prefix'; Value = 'MicrosoftAgents.Word.abc' }
+            @{ Case = 'the two words split by a dot (Microsoft.Agent)'; Value = 'Microsoft.Agent.Word.abc' }
+            @{ Case = 'the bare word MicrosoftAgent'; Value = 'MicrosoftAgent' }
+            @{ Case = 'MicrosoftAgent as a later segment'; Value = 'Copilot.Other.MicrosoftAgent.abc' }
         ) {
             $record = New-AuditRecord 'nw1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $Value; CopilotEventData = @{ AppHost = 'Word' } }
             Get-AuditLogRecordClass -Family copilot -Record $record | Should -BeExactly 'other' -Because 'Word is a fallback host, but a present identity that is not a recognised prefix decides alone'
@@ -1147,6 +1242,136 @@ Describe 'Copilot classification by AppIdentity' {
             $entry.CopilotOtherInteractions | Should -Be 1; $entry.CopilotInteractions | Should -Be 0; $entry.AgentInteractions | Should -Be 0
             $entry.CopilotHosts | Should -BeExactly ''; $entry.CopilotPrompts | Should -BeExactly ''; $entry.CopilotDaysActive | Should -Be 0
         }
+
+        # ---- The identity fix (owner decisions ID-1 to ID-8, 2026-10-24; plan 2026-10-24-audit-log-identity-fix.md, Task 1) ----------------------
+        It 'counts a Microsoft first-party agent interaction in MicrosoftAgentInteractions and in nothing else, whatever the record carries (ID-8, mutants ID-M4 and ID-M5)' {
+            $carried = @{ AccessedResources = @(@{ Name = 'a' }); AISystemPlugin = @(@{ Id = 'p1'; Name = 'Plugin' }) }
+            $record = New-IdRecord 'fp1' 'MicrosoftAgent.OutlookDraftsChatSteering.BuiltIn_OutlookDraftsChatSteeringAgent' -AppHost 'OutlookSidepane' -Prompt $true -Licence 'Premium' -Extra $carried -DaysAgo 1
+            $entry = Get-EntryOfRecords copilot @($record)
+            $expected = [ordered]@{
+                AppLaunches = 0; AppsDistinct = 0; AppLastLaunchUtc = ''; FlowAuthoringEvents = 0
+                CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysVerified = $false; CopilotDaysActive = 0
+                CopilotLastInteractionUtc = ''; CopilotHosts = ''; CopilotGroundedInteractions = 0; CopilotPluginsEnabled = 0
+                AgentInteractions = 0; AgentAuthoringEvents = 0; CopilotOtherInteractions = 0; MicrosoftAgentInteractions = 1
+            }
+            @($entry.Keys | Sort-Object) | Should -Be @($expected.Keys | Sort-Object)
+            foreach ($key in $expected.Keys) {
+                $entry[$key] | Should -BeOfType $expected[$key].GetType() -Because "$key keeps the type that tells a blank from a zero"
+                $entry[$key] | Should -BeExactly $expected[$key] -Because "${key}: a first-party agent record, with prompt metadata, a resource, a plugin and a timestamp, changes MicrosoftAgentInteractions and nothing else"
+            }
+        }
+        It 'counts every first-party agent interaction of a user, of any app, once each, and leaves the Copilot figures of the same user alone' {
+            $records = @(
+                (New-IdRecord 'fp-a' 'MicrosoftAgent.Word.BuiltIn_WordAgent' -AppHost 'Word' -Licence 'Premium')
+                (New-IdRecord 'fp-b' 'MicrosoftAgent.PowerPoint.BuiltIn_PowerPointAgent' -AppHost 'PowerPoint')
+                (New-IdRecord 'fp-c' 'MicrosoftAgent.OutlookDraftsChatSteering.BuiltIn_OutlookDraftsChatSteeringAgent' -AppHost 'OutlookSidepane')
+                (New-IdRecord 'cp-a' 'Copilot.M365Copilot.Apps' -AppHost 'Word' -Prompt $false)
+            )
+            $entry = Get-EntryOfRecords copilot $records
+            $entry.MicrosoftAgentInteractions | Should -Be 3
+            $entry.CopilotInteractions | Should -Be 1 -Because 'the one alias record; the agent records add nothing to it'
+            $entry.CopilotHosts | Should -BeExactly 'Word 1' -Because 'no host of a first-party agent record reaches the host list'
+            $entry.CopilotPrompts | Should -BeOfType [int] -Because 'a measured zero, not a blank: the one Copilot interaction carries metadata'
+            $entry.CopilotPrompts | Should -Be 0 -Because 'the one Copilot interaction carries no prompt; the three agent prompts are not counted'
+        }
+        It 'counts a first-party agent identity on a Bot* operation as agent authoring and never as a first-party agent interaction (the collision, review finding IF-R3, mutant ID-M2b)' {
+            $entry = Get-EntryOfRecords copilot @((New-IdRecord 'col1' 'MicrosoftAgent.Word.BuiltIn_WordAgent' -Op 'BotCreate'))
+            $entry.AgentAuthoringEvents | Should -Be 1 -Because 'the Bot* precedence of the classifier is unchanged whatever the identity'
+            $entry.MicrosoftAgentInteractions | Should -Be 0
+            $entry.CopilotInteractions | Should -Be 0; $entry.AgentInteractions | Should -Be 0; $entry.CopilotOtherInteractions | Should -Be 0
+        }
+        It 'counts a first-party agent identity on an operation that is neither the interaction nor an authoring one in CopilotOtherInteractions only (mutant ID-M2)' {
+            $entry = Get-EntryOfRecords copilot @((New-IdRecord 'oth1' 'MicrosoftAgent.Word.BuiltIn_WordAgent' -Op 'UnrecognisedOperation'))
+            $entry.CopilotOtherInteractions | Should -Be 1
+            $entry.MicrosoftAgentInteractions | Should -Be 0
+            $entry.CopilotInteractions | Should -Be 0; $entry.AgentAuthoringEvents | Should -Be 0; $entry.AgentInteractions | Should -Be 0
+        }
+        It 'counts nothing for a first-party agent record whose actor is not an eligible person: <Case> (the actor check comes before every class, ID-8)' -ForEach @(
+            @{ Case = 'a system actor'; UserType = 'system'; Upn = 'testuser@contoso.com' }
+            @{ Case = 'a service principal'; UserType = 'servicePrincipal'; Upn = 'testuser@contoso.com' }
+            @{ Case = 'an agent actor'; UserType = 'agent'; Upn = 'testuser@contoso.com' }
+            @{ Case = 'an unresolved user type'; UserType = 'unknownFutureValue'; Upn = 'testuser@contoso.com' }
+            @{ Case = 'a person type with a blank principal name'; UserType = 'regular'; Upn = '' }
+        ) {
+            $store = New-AuditLogProfileStore
+            $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $record = New-IdRecord 'na1' 'MicrosoftAgent.Word.BuiltIn_WordAgent' -Upn $Upn -UserType $UserType
+            Get-AuditLogRecordClass -Family copilot -Record $record | Should -BeExactly 'skip' -Because $Case
+            Add-AuditLogRecord -Store $store -Family copilot -Record $record -SeenIds $seenIds | Should -BeFalse -Because $Case
+            (Complete-AuditLogProfile -Store $store).Count | Should -Be 0 -Because 'a first-party agent record from a non-person actor counts nothing and is a diagnostic row only'
+        }
+        It 'counts an observed-alias interaction as an identity-confirmed Microsoft 365 Copilot interaction with its prompt, exactly as Learn''s form does: <Surface> (ID-1, mutant ID-M1)' -ForEach @(
+            @{ Surface = 'Apps'; AppHost = 'Word' }, @{ Surface = 'Bizchat'; AppHost = 'Office' }, @{ Surface = 'WebChat'; AppHost = 'Office' }, @{ Surface = 'CoworkChat'; AppHost = 'cowork' }
+        ) {
+            $entry = Get-EntryOfRecords copilot @((New-IdRecord 'al1' "Copilot.M365Copilot.$Surface" -AppHost $AppHost -Prompt $true))
+            $entry.CopilotInteractions | Should -Be 1
+            $entry.CopilotPrompts | Should -BeOfType [int]; $entry.CopilotPrompts | Should -Be 1 -Because 'the alias is identity-confirmed, so its prompt counts'
+            $entry.CopilotPromptsVerified | Should -BeOfType [bool]; $entry.CopilotPromptsVerified | Should -BeTrue
+            $entry.CopilotOtherInteractions | Should -Be 0; $entry.MicrosoftAgentInteractions | Should -Be 0; $entry.AgentInteractions | Should -Be 0
+        }
+        It 'counts an observed-alias interaction the same whatever its licence type says: <Case> (ID-4: no licence type erases an interaction or a prompt)' -ForEach @(
+            @{ Case = 'Premium'; Licence = 'Premium' }, @{ Case = 'Starter'; Licence = 'Starter' }, @{ Case = 'an unrecognised value'; Licence = 'Gold' }
+            @{ Case = 'an empty value'; Licence = '' }, @{ Case = 'a blank value'; Licence = '   ' }, @{ Case = 'a number'; Licence = 42 }, @{ Case = 'no value'; Licence = $null }
+        ) {
+            $without = Get-EntryOfRecords copilot @((New-IdRecord 'lt1' 'Copilot.M365Copilot.WebChat' -AppHost 'Office' -Prompt $true))
+            $with = Get-EntryOfRecords copilot @((New-IdRecord 'lt1' 'Copilot.M365Copilot.WebChat' -AppHost 'Office' -Prompt $true -Licence $Licence))
+            $with.CopilotInteractions | Should -Be 1 -Because 'a Starter interaction is still an identity-confirmed Microsoft 365 Copilot interaction'
+            $with.CopilotPrompts | Should -Be 1
+            $with.CopilotPromptsVerified | Should -BeTrue
+            @($with.Keys | Sort-Object) | Should -Be @($without.Keys | Sort-Object)
+            foreach ($key in $without.Keys) { $with[$key] | Should -BeExactly $without[$key] -Because "$key must not depend on the licence type" }
+        }
+        It 'reads the five records of the first probe end to end: four Microsoft 365 Copilot interactions with three prompts and one first-party agent interaction (evidence E3, on the new code)' {
+            $records = @(
+                (New-IdRecord 'e3-1' 'Copilot.M365Copilot.Bizchat' -AppHost 'Office' -Prompt $true -Licence 'Premium')
+                (New-IdRecord 'e3-2' 'Copilot.M365Copilot.Apps' -AppHost 'Word' -Prompt $true)
+                (New-IdRecord 'e3-3' 'Copilot.M365Copilot.Apps' -AppHost 'Outlook' -Prompt $false)
+                (New-IdRecord 'e3-4' 'Copilot.M365Copilot.WebChat' -AppHost 'Office' -Prompt $true -Licence 'Starter')
+                (New-IdRecord 'e3-5' 'MicrosoftAgent.OutlookDraftsChatSteering.BuiltIn_OutlookDraftsChatSteeringAgent' -AppHost 'OutlookSidepane' -Prompt $true -Licence 'Premium')
+            )
+            $entry = Get-EntryOfRecords copilot $records
+            $entry.CopilotInteractions | Should -Be 4 -Because 'master read all five as other: CopilotInteractions 0 beside real use'
+            $entry.CopilotPrompts | Should -BeOfType [int]; $entry.CopilotPrompts | Should -Be 3
+            $entry.CopilotPromptsVerified | Should -BeOfType [bool]; $entry.CopilotPromptsVerified | Should -BeTrue
+            $entry.CopilotOtherInteractions | Should -Be 0
+            $entry.MicrosoftAgentInteractions | Should -Be 1
+            $entry.AgentInteractions | Should -Be 0; $entry.AgentAuthoringEvents | Should -Be 0
+            $entry.CopilotHosts | Should -BeExactly 'Chat 2; Outlook 1; Word 1' -Because 'the first-party agent record is in no host figure'
+            $entry.CopilotDaysActive | Should -Be 1; $entry.CopilotDaysVerified | Should -BeTrue
+        }
+        It 'reads the observed alias exactly as Learn''s form, key by key: the same raw records with every alias identity rewritten give an identical entry (the twin comparison, hosts and a Teams host included)' {
+            $rows = @(
+                @{ Identity = 'Copilot.M365Copilot.Bizchat'; AppHost = 'Office'; Prompt = $true; Licence = 'Premium'; Days = 2; Extra = @{} }
+                @{ Identity = 'Copilot.M365Copilot.Apps'; AppHost = 'Word'; Prompt = $true; Licence = $null; Days = 1; Extra = @{ AccessedResources = @(@{ Name = 'a' }); AISystemPlugin = @(@{ Id = 'p1'; Name = 'Plugin' }) } }
+                @{ Identity = 'Copilot.M365Copilot.Apps'; AppHost = 'Outlook'; Prompt = $false; Licence = $null; Days = 1; Extra = @{} }
+                @{ Identity = 'Copilot.M365Copilot.Apps'; AppHost = 'Teams'; Prompt = $true; Licence = $null; Days = 3; Extra = @{ AISystemPlugin = @(@{ Id = 'p2'; Name = 'Other plugin' }) } }
+                @{ Identity = 'Copilot.M365Copilot.WebChat'; AppHost = 'Office'; Prompt = $true; Licence = 'Starter'; Days = 4; Extra = @{} }
+                @{ Identity = 'Copilot.M365Copilot.CoworkChat'; AppHost = 'cowork'; Prompt = $false; Licence = $null; Days = 4; Extra = @{} }
+            )
+            $build = {
+                param([bool]$Rewrite)
+                $n = 0
+                foreach ($row in $rows) {
+                    $n++
+                    $identity = $row.Identity
+                    if ($Rewrite) { $identity = $identity -replace '^Copilot\.M365Copilot\.', 'Copilot.MicrosoftCopilot.' }
+                    New-IdRecord "tw-$n" $identity -AppHost $row.AppHost -Prompt $row.Prompt -Licence $row.Licence -DaysAgo $row.Days -Extra $row.Extra
+                }
+            }
+            $aliasRecords = @(& $build $false); $learnRecords = @(& $build $true)
+            foreach ($record in $aliasRecords) { $record.auditData.AppIdentity | Should -BeLike 'Copilot.M365Copilot.*' }
+            foreach ($record in $learnRecords) { $record.auditData.AppIdentity | Should -BeLike 'Copilot.MicrosoftCopilot.*' -Because 'every alias identity is rewritten to Learn''s form, or the comparison compares a set with itself' }
+            $alias = Get-EntryOfRecords copilot $aliasRecords
+            $learn = Get-EntryOfRecords copilot $learnRecords
+            $alias.CopilotInteractions | Should -Be 6 -Because 'non-vacuity: the alias records are read, or the comparison below proves nothing'
+            $alias.CopilotPrompts | Should -Be 4; $alias.CopilotGroundedInteractions | Should -Be 1; $alias.CopilotPluginsEnabled | Should -Be 2; $alias.CopilotDaysActive | Should -Be 4
+            $alias.CopilotHosts | Should -Match 'Teams 1' -Because 'the Teams-hosted alias record is a Copilot interaction of the Teams host, as Learn''s form is'
+            @($alias.Keys | Sort-Object) | Should -Be @($learn.Keys | Sort-Object)
+            foreach ($key in $learn.Keys) {
+                $alias[$key] | Should -BeOfType $learn[$key].GetType() -Because "$key"
+                $alias[$key] | Should -BeExactly $learn[$key] -Because "$key must be identical for the alias and for Learn's form"
+            }
+        }
     }
 
     Context 'through the drain and the probe''s observation' {
@@ -1182,12 +1407,17 @@ Describe 'Copilot classification by AppIdentity' {
             $everyLine.Count | Should -BeGreaterThan 3 -Because 'a scan over a few lines proves little'
             foreach ($line in $everyLine) { $line | Should -Not -Match 'ZZ|Copilot\.Studio|Copilot\.MicrosoftCopilot|Copilot\.Security|token' }
             $observed.Count | Should -Be 5
-            foreach ($tuple in $observed) { $tuple.Count | Should -Be 6; (($tuple | ForEach-Object { [string]$_ }) -join '|') | Should -Not -Match 'ZZ|Copilot\.' }
+            # Nine values since the identity fix: the identity FORM (a constant built from finite lists, <masked> in place of any other component) is among
+            # them, so the tuple legitimately holds the words Copilot.Studio and Copilot.MicrosoftCopilot; the canary still never appears.
+            foreach ($tuple in $observed) { $tuple.Count | Should -Be 9; (($tuple | ForEach-Object { [string]$_ }) -join '|') | Should -Not -Match 'ZZ|leak|example' }
             @($observed | ForEach-Object { $_[4] }) | Should -Be @('studio', 'microsoftCopilot', 'other', 'other', 'studio')
             @($observed | ForEach-Object { $_[5] }) | Should -Be @('auditData', 'eventData', 'auditData', 'auditData', 'auditData')
+            @($observed | ForEach-Object { $_[6] }) | Should -Be @('Copilot.Studio.<masked>', 'Copilot.MicrosoftCopilot.<masked>', '<masked>', '<masked>', 'Copilot.Studio.<masked>') -Because 'the canary components are masked, whatever their spelling'
+            @($observed | ForEach-Object { $_[7] }) | Should -Be @('missing', 'missing', 'missing', 'missing', 'missing')
+            @($observed | ForEach-Object { $_[8] }) | Should -Be @('eligible human actor', 'eligible human actor', 'eligible human actor', 'eligible human actor', 'eligible human actor') -Because 'the category names no user'
             $script:warn.Count | Should -BeGreaterThan 0
         }
-        It 'tells the observer the identity family and where it was found, six arguments in all: family, operation, host, hasMessages, identityFamily, identitySource' {
+        It 'tells the observer the identity family, where it was found, the identity form, the licence-type category and the actor category, nine arguments in all: family, operation, host, hasMessages, identityFamily, identitySource, identityForm, licenceCategory, actorCategory' {
             foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
             $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'o-pa' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A'; AppIdentity = 'Copilot.Studio.a'; CopilotEventData = @{ AppHost = 'Teams'; AppIdentity = 'Copilot.Studio.a' } })) })
             $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'o-fl' 'CreateFlow' 'u@x' $script:now @{ AppIdentity = 'Copilot.MicrosoftCopilot.a' })) })
@@ -1205,18 +1435,18 @@ Describe 'Copilot classification by AppIdentity' {
             Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow', 'copilot') 1) -SkippedWarnings $script:warn -Observe { $observed.Add(@($args)) } | Out-Null
             $lines = @($observed | ForEach-Object { ($_ | ForEach-Object { [string]$_ }) -join '|' })
             $lines | Should -Be @(
-                'powerapps|LaunchPowerApp||False||'
-                'flow|CreateFlow||False||'
-                'copilot|CopilotInteraction|Teams|True|studio|auditData'
-                'copilot|CopilotInteraction|BizChat|False|microsoftCopilot|eventData'
-                'copilot|CopilotInteraction|Defender|False|other|auditData'
-                'copilot|CopilotInteraction|Word|False|absent|'
-                'copilot|CopilotInteraction|Teams|False|absent|'
-                'copilot|BotCreate||False|studio|auditData'
-                'copilot|CopilotInteraction|Word|False|other|auditData'
-                'copilot|CopilotInteraction||False|studio|auditData'
+                'powerapps|LaunchPowerApp||False|||||eligible human actor'
+                'flow|CreateFlow||False|||||eligible human actor'
+                'copilot|CopilotInteraction|Teams|True|studio|auditData|Copilot.Studio.<masked>|missing|eligible human actor'
+                'copilot|CopilotInteraction|BizChat|False|microsoftCopilot|eventData|Copilot.MicrosoftCopilot.BizChat|missing|eligible human actor'
+                'copilot|CopilotInteraction|Defender|False|other|auditData|<masked>|missing|eligible human actor'
+                'copilot|CopilotInteraction|Word|False|absent|||missing|eligible human actor'
+                'copilot|CopilotInteraction|Teams|False|absent|||missing|eligible human actor'
+                'copilot|BotCreate||False|studio|auditData|Copilot.Studio.<masked>|missing|eligible human actor'
+                'copilot|CopilotInteraction|Word|False|other|auditData|<masked>|missing|eligible human actor'
+                'copilot|CopilotInteraction||False|studio|auditData|Copilot.Studio.<masked>|missing|explicit non-human actor'
             )
-            foreach ($tuple in $observed) { $tuple.Count | Should -Be 6 }
+            foreach ($tuple in $observed) { $tuple.Count | Should -Be 9 }
         }
     }
 }
@@ -2716,14 +2946,14 @@ Describe 'Complete-AuditLogQueries' {
         $h = New-Handle @('powerapps','flow','copilot') 1; $h.IngestionEnabled = $true
         (Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn).AuditLogLoaded | Should -BeTrue
     }
-    It 'calls -Observe for every unique returned record before classification, with family, operation, host, hasMessages, identityFamily and identitySource only' {
+    It 'calls -Observe for every unique returned record before classification, with family, operation, host, hasMessages, identityFamily, identitySource, identityForm, licenceCategory and actorCategory only' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'z' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams'; Messages=@(@{ Id='1'; isPrompt=$true }) } }), (New-AuditRecord 'z' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams' } }), (New-AuditRecord 'y' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams' } } 'system')) })
         $seen = [System.Collections.Generic.List[object]]::new()
         Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -Observe { $seen.Add(@($args)) } | Out-Null
         $seen.Count | Should -Be 2 -Because 'the duplicate id is observed once and the system-actor record is observed although it counts nothing'
-        $seen[0].Count | Should -Be 6
-        $seen[0] | Should -Be @('copilot','CopilotInteraction','Teams',$true,'absent','')
+        $seen[0].Count | Should -Be 9
+        $seen[0] | Should -Be @('copilot','CopilotInteraction','Teams',$true,'absent','','','missing','eligible human actor')
     }
     It 'an unfamiliar Power Apps operation is observed and counted as returned, and adds no launch' {
         $script:fake.Queries['powerapps-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
@@ -3488,18 +3718,20 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) }
         $seen.Count | Should -Be 1; $seen[0][2] | Should -Be 'Word'
         $seen[0][3] | Should -BeOfType [bool]; $seen[0][3] | Should -Be $Expected
-        $seen[0].Count | Should -Be 6; $seen[0][4] | Should -BeExactly 'microsoftCopilot'; $seen[0][5] | Should -BeExactly 'auditData'
+        $seen[0].Count | Should -Be 9; $seen[0][4] | Should -BeExactly 'microsoftCopilot'; $seen[0][5] | Should -BeExactly 'auditData'
+        $seen[0][6] | Should -BeExactly 'Copilot.MicrosoftCopilot.Microsoft365Copilot'; $seen[0][7] | Should -BeExactly 'missing'; $seen[0][8] | Should -BeExactly 'eligible human actor'
         $r.AuditLogProfile['m@x'].CopilotPromptsVerified | Should -Be $Expected -Because 'the observer''s flag and the prompt figure must follow one rule'
     }
-    It 'hands the observer exactly six arguments, family, operation, host, hasMessages, identityFamily and identitySource, and nothing else: no id, user, time, resource, payload or identity text' {
+    It 'hands the observer exactly nine arguments, family, operation, host, hasMessages, identityFamily, identitySource, identityForm, licenceCategory and actorCategory, and nothing else: no id, user, time, resource, payload or identity text' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $payload = @{ AppIdentity = 'Copilot.MicrosoftCopilot.identity-ZZ'; CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
         $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'rec-ZZ' 'CopilotInteraction' 'leak-ZZ@example.test' $script:now $payload)) })
         $received = [System.Collections.Generic.List[object]]::new()
         Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $received.Add(@($args)) } | Out-Null
         $received.Count | Should -Be 1
-        $received[0].Count | Should -Be 6 -Because 'an observer that names six parameters would never see a seventh argument, so this one reads $args'
-        (@($received[0] | ForEach-Object { [string]$_ }) -join '|') | Should -BeExactly 'copilot|CopilotInteraction|Teams|True|microsoftCopilot|auditData'
+        $received[0].Count | Should -Be 9 -Because 'an observer that names nine parameters would never see a tenth argument, so this one reads $args'
+        (@($received[0] | ForEach-Object { [string]$_ }) -join '|') | Should -BeExactly 'copilot|CopilotInteraction|Teams|True|microsoftCopilot|auditData|Copilot.MicrosoftCopilot.<masked>|missing|eligible human actor' -Because 'the form carries the listed words and <masked> in place of the app component of the canary identity'
+        (@($received[0] | ForEach-Object { [string]$_ }) -join '|') | Should -Not -Match 'ZZ|leak|thread|msg|secret|zz\.example'
     }
     It 'tells the observer an empty host, no messages and no identity for a copilot record that carries no CopilotEventData' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
@@ -3507,7 +3739,7 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         $seen = [System.Collections.Generic.List[object]]::new()
         Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) } | Out-Null
         $seen.Count | Should -Be 1
-        $seen[0] | Should -Be @('copilot', 'BotCreate', '', $false, 'absent', '')
+        $seen[0] | Should -Be @('copilot', 'BotCreate', '', $false, 'absent', '', '', 'missing', 'eligible human actor')
     }
     It 'tells the observer no host, no messages and no identity for a record of the powerapps and flow families, whatever its payload carries' {
         foreach ($q in 'powerapps-0', 'flow-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
@@ -3516,7 +3748,7 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         $seen = [System.Collections.Generic.List[object]]::new()
         Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) } | Out-Null
         $seen.Count | Should -Be 2
-        $seen[0] | Should -Be @('powerapps', 'LaunchPowerApp', '', $false, '', ''); $seen[1] | Should -Be @('flow', 'CreateFlow', '', $false, '', '')
+        $seen[0] | Should -Be @('powerapps', 'LaunchPowerApp', '', $false, '', '', '', '', 'eligible human actor'); $seen[1] | Should -Be @('flow', 'CreateFlow', '', $false, '', '', '', '', 'eligible human actor')
     }
     It 'a handle that was never submitted returns the default shape with its own skip reason and makes no request: <Case>' -ForEach @(
         @{ Case = 'scope'; Reason = 'scope'; Expected = 'scope' }, @{ Case = 'auditing-off'; Reason = 'auditing-off'; Expected = 'auditing-off' }, @{ Case = 'no reason given'; Reason = ''; Expected = 'not-submitted' }
@@ -3736,7 +3968,8 @@ Describe 'Complete-AuditLogQueries -- parameters and the module surface' {
         'Read-AuditLogSlice', 'Read-AuditLogSliceRecord', 'Add-AuditLogDrainedRecord', 'Wait-AuditLogDrain', 'Write-AuditLogDrainProgress', 'Get-AuditLogDrainResult',
         'Get-AuditLogFamilyTally', 'Write-AuditLogDrainWarning', 'Write-AuditLogDrainSummary', 'Get-AuditLogObservation', 'Test-AuditLogPromptFlag', 'Get-AuditLogQueryUri',
         'Get-AuditLogMember', 'Get-AuditLogQueryProgress', 'Get-AuditLogNextLink', 'Close-AuditLogDrainSlice', 'Get-AuditLogDrainNow',
-        'Get-AuditLogCopilotIdentity', 'Get-AuditLogCopilotEventData', 'Get-AuditLogCopilotHostLabel', 'Measure-AuditLogWait'
+        'Get-AuditLogCopilotIdentity', 'Get-AuditLogCopilotEventData', 'Get-AuditLogCopilotHostLabel', 'Measure-AuditLogWait',
+        'Get-AuditLogAllowedLabel', 'Get-AuditLogIdentityForm', 'Get-AuditLogLicenceTypeCategory', 'Get-AuditLogActorCategory'
     ) | ForEach-Object { @{ Helper = $_ } }) {
         (Get-Module AuditLogCollection).ExportedCommands.ContainsKey($Helper) | Should -BeFalse -Because "$Helper is a private helper"
         InModuleScope AuditLogCollection -Parameters @{ name = $Helper } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $Helper, which the module is expected to define"
@@ -4724,9 +4957,12 @@ Describe 'Set-AuditLogContextFields -- against the profile Complete-AuditLogProf
     }
     It 'finds every key the stamping table reads in a real entry' {
         $entry = $script:rpProfile[$script:rpUpn]
-        foreach ($key in 'AppLaunches', 'AppsDistinct', 'AppLastLaunchUtc', 'FlowAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotPromptsVerified', 'CopilotDaysActive', 'CopilotDaysVerified', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'AgentInteractions', 'AgentAuthoringEvents', 'CopilotOtherInteractions') {
+        $keys = 'AppLaunches', 'AppsDistinct', 'AppLastLaunchUtc', 'FlowAuthoringEvents', 'CopilotInteractions', 'CopilotPrompts', 'CopilotPromptsVerified', 'CopilotDaysActive', 'CopilotDaysVerified', 'CopilotLastInteractionUtc', 'CopilotHosts', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'AgentInteractions', 'AgentAuthoringEvents', 'CopilotOtherInteractions', 'MicrosoftAgentInteractions'
+        $keys.Count | Should -Be 17 -Because 'the entry has seventeen keys since the identity fix (ID-8)'
+        foreach ($key in $keys) {
             $entry.ContainsKey($key) | Should -BeTrue -Because "Complete-AuditLogProfile writes $key"
         }
+        $entry.Count | Should -Be 17 -Because 'and no key the table does not read'
     }
     It 'stamps all fourteen fields from a real entry, keyed by a UPN that differs in case' {
         $family = $script:rpMeasurable
@@ -4864,20 +5100,13 @@ Describe 'Set-AuditLogContextFields -- what it must not do' {
 # payloads (a tenant name, a user, a search id, an identity); the printed output must never carry one.
 
 Describe 'Get-AuditLogProbeSummary' {
-    BeforeAll {
-        # Get-ProbeText (the summary's text for the given inputs) is defined in the file's top-level BeforeAll, because the next Describe uses it too.
-        # A list of observation tuples, the type the drain's observer fills.
-        function script:New-Observations {
-            param([object[]]$Tuples)
-            $list = [System.Collections.Generic.List[object]]::new()
-            foreach ($tuple in $Tuples) { $list.Add($tuple) }
-            , $list
-        }
-    }
+    # Get-ProbeText (the summary's text for the given inputs) and New-Observations (a list of observation tuples, the type the drain's observer
+    # fills) are defined in the file's top-level BeforeAll, because the Describes of the identity fix use them too and a Describe run alone
+    # (the mutation runner's targeted stage) must find them.
 
     It 'summarises operations, hosts and metadata counts without any payload value, even when a value travels through locals' {
         $leakUpn = 'leak-ZZ@x'; $leakHost = 'Teams'; $obs = [System.Collections.Generic.List[object]]::new()
-        $obs.Add(@('copilot','CopilotInteraction',$leakHost,$true,'microsoftCopilot','auditData')); $obs.Add(@('copilot','CopilotInteraction','StudioChan',$false,'absent','')); $obs.Add(@('powerapps','LaunchPowerApp','',$false,'',''))
+        $obs.Add(@('copilot','CopilotInteraction',$leakHost,$true,'microsoftCopilot','auditData','Copilot.MicrosoftCopilot.BizChat','Premium','eligible human actor')); $obs.Add(@('copilot','CopilotInteraction','StudioChan',$false,'absent','','','missing','eligible human actor')); $obs.Add(@('powerapps','LaunchPowerApp','',$false,'','','','','eligible human actor'))
         $h = New-Handle @('powerapps','flow','copilot') 1; $h.IngestionEnabled = $true
         $r = Get-AuditLogDefaultResult; $r.Families.copilot.RecordCount = 2; $r.Families.powerapps.RecordCount = 1
         $r.AuditLogProfile = @{ $leakUpn = @{ CopilotInteractions = 2 } }
@@ -4898,7 +5127,7 @@ Describe 'Get-AuditLogProbeSummary' {
         $command.Parameters['Handle'].ParameterType | Should -Be ([hashtable]); $command.Parameters['Result'].ParameterType | Should -Be ([hashtable])
         $command.Parameters['Observations'].ParameterType | Should -Be ([System.Collections.Generic.List[object]])
         $command.Parameters['Elapsed'].ParameterType | Should -Be ([timespan]); $command.Parameters['Warnings'].ParameterType | Should -Be ([string[]])
-        $private = 'Format-AuditLogProbeText', 'Format-AuditLogProbeNumber', 'Format-AuditLogProbeFlag', 'Get-AuditLogProbeMember', 'Add-AuditLogProbeCount', 'Get-AuditLogProbeSortedKey', 'Get-AuditLogProbeOperationNote', 'Add-AuditLogProbeCopilotObservation', 'Get-AuditLogProbeTally', 'Get-AuditLogProbeSliceCount', 'Get-AuditLogProbeSubmissionLine', 'Get-AuditLogProbeCollectionLine', 'Get-AuditLogProbeWarningLine', 'Get-AuditLogProbeFamilyLine', 'Get-AuditLogProbeCopilotLine'
+        $private = 'Format-AuditLogProbeText', 'Format-AuditLogProbeNumber', 'Format-AuditLogProbeFlag', 'Get-AuditLogProbeMember', 'Add-AuditLogProbeCount', 'Get-AuditLogProbeSortedKey', 'Get-AuditLogProbeOperationNote', 'Add-AuditLogProbeNestedCount', 'Add-AuditLogProbeCopilotObservation', 'Get-AuditLogProbeTally', 'Get-AuditLogProbeSliceCount', 'Get-AuditLogProbeSubmissionLine', 'Get-AuditLogProbeCollectionLine', 'Get-AuditLogProbeWarningLine', 'Get-AuditLogProbeFamilyLine', 'Get-AuditLogProbeCopilotLine'
         foreach ($name in $private) {
             (Get-Module AuditLogCollection).ExportedCommands.ContainsKey($name) | Should -BeFalse -Because "$name is a private helper"
             InModuleScope AuditLogCollection -Parameters @{ name = $name } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $name, which the module is expected to define"
@@ -4963,9 +5192,9 @@ Describe 'Get-AuditLogProbeSummary' {
 
     It 'prints the distinct operation strings with counts, most frequent first, and what the module does with each' {
         $obs = New-Observations @(
-            @('powerapps', 'AppLaunched', '', $false, '', ''), @('powerapps', 'LaunchPowerApp', '', $false, '', ''), @('powerapps', 'LaunchPowerApp', '', $false, '', ''),
-            @('flow', 'CreateFlow', '', $false, '', ''), @('flow', 'DeleteFlow', '', $false, '', ''), @('flow', 'DeleteFlow', '', $false, '', ''),
-            @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''), @('copilot', 'BotUpdateOperation-BotPublish', '', $false, 'studio', 'auditData'), @('copilot', 'FooBar', '', $false, 'other', 'auditData')
+            @('powerapps', 'AppLaunched', '', $false, '', '', '', '', 'eligible human actor'), @('powerapps', 'LaunchPowerApp', '', $false, '', '', '', '', 'eligible human actor'), @('powerapps', 'LaunchPowerApp', '', $false, '', '', '', '', 'eligible human actor'),
+            @('flow', 'CreateFlow', '', $false, '', '', '', '', 'eligible human actor'), @('flow', 'DeleteFlow', '', $false, '', '', '', '', 'eligible human actor'), @('flow', 'DeleteFlow', '', $false, '', '', '', '', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '', '', 'missing', 'eligible human actor'), @('copilot', 'BotUpdateOperation-BotPublish', '', $false, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'), @('copilot', 'FooBar', '', $false, 'other', 'auditData', '<masked>', 'missing', 'eligible human actor')
         )
         $text = Get-ProbeText -Observations $obs
         $lines = $text -split "`n"
@@ -4985,10 +5214,10 @@ Describe 'Get-AuditLogProbeSummary' {
 
     It 'counts the identity families, where the identity was found, and each AppHost per identity family against the fallback table' {
         $obs = New-Observations @(
-            @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''), @('copilot', 'CopilotInteraction', 'word', $false, 'absent', ''), @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''),
-            @('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'eventData'), @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData'), @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData'),
-            @('copilot', 'CopilotInteraction', '', $false, 'other', 'auditData'),
-            @('copilot', 'CopilotInteraction', 'BizChat', $true, 'microsoftCopilot', 'eventData'), @('copilot', 'CopilotInteraction', 'Excel', $true, 'microsoftCopilot', 'auditData')
+            @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '', '', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'word', $false, 'absent', '', '', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'eventData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', '', $false, 'other', 'auditData', '<masked>', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'BizChat', $true, 'microsoftCopilot', 'eventData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Excel', $true, 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor')
         )
         $lines = (Get-ProbeText -Observations $obs) -split "`n"
         $lines | Should -Contain 'copilot identity family absent: 3 record(s)'
@@ -5011,9 +5240,9 @@ Describe 'Get-AuditLogProbeSummary' {
 
     It 'counts the records with and without message metadata, in all, among CopilotInteraction records and per identity family' {
         $obs = New-Observations @(
-            @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', $false, 'microsoftCopilot', 'auditData'),
-            @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData'), @('copilot', 'BotCreate', '', $false, 'studio', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''),
-            @('powerapps', 'LaunchPowerApp', '', $true, '', '')
+            @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Word', $false, 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'), @('copilot', 'BotCreate', '', $false, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('powerapps', 'LaunchPowerApp', '', $true, '', '', '', '', 'eligible human actor')
         )
         $lines = (Get-ProbeText -Observations $obs) -split "`n"
         $lines | Should -Contain 'copilot records with message metadata: 2'
@@ -5022,16 +5251,16 @@ Describe 'Get-AuditLogProbeSummary' {
         $lines | Should -Contain 'copilot message metadata, identity microsoftCopilot: 2 with, 1 without'
         $lines | Should -Contain 'copilot message metadata, identity studio: 0 with, 2 without'
         $lines | Should -Contain 'copilot message metadata, identity absent: 0 with, 1 without'
-        $metadata = Get-ProbeText -Observations (New-Observations @(@('copilot', 'CopilotInteraction', 'Word', 'false', 'microsoftCopilot', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', 1, 'microsoftCopilot', 'auditData')))
+        $metadata = Get-ProbeText -Observations (New-Observations @(@('copilot', 'CopilotInteraction', 'Word', 'false', 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor'), @('copilot', 'CopilotInteraction', 'Word', 1, 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor')))
         $metadata | Should -Match '(?m)^copilot records with message metadata: 0$' -Because 'a flag that is not a boolean is no metadata (the text false and the number 1 included)'
     }
 
     It 'cuts a value down to printable ASCII and 64 characters, so that it can neither start a line of its own nor run on' {
         $long = 'A' * 200
         $obs = New-Observations @(
-            @('copilot', 'CopilotInteraction', "Teams`nUnified audit log ingestion (preflight): off", $false, 'absent', ''),
-            @('copilot', 'CopilotInteraction', $long, $false, 'absent', ''),
-            @('copilot', ('Op' + [char]0x00E9 + 'ration'), ('Host' + [char]0x2603), $false, 'absent', '')
+            @('copilot', 'CopilotInteraction', "Teams`nUnified audit log ingestion (preflight): off", $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', $long, $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('copilot', ('Op' + [char]0x00E9 + 'ration'), ('Host' + [char]0x2603), $false, 'absent', '', '', 'missing', 'eligible human actor')
         )
         $text = Get-ProbeText -Observations $obs
         $lines = $text -split "`n"
@@ -5045,15 +5274,15 @@ Describe 'Get-AuditLogProbeSummary' {
 
     It 'withholds an operation or an AppHost that is not a label (an @, a / or a \ in it), prints a fixed placeholder, and counts it like any other value' {
         $obs = New-Observations @(
-            @('copilot', 'CopilotInteraction', 'alice@contoso.example', $false, 'absent', ''),
-            @('copilot', 'CopilotInteraction', 'https://x.example/a', $true, 'studio', 'auditData'),
-            @('copilot', 'CopilotInteraction', 'C:\Users\alice\notes.docx', $false, 'absent', ''),
-            @('copilot', 'CopilotInteraction', 'Teams/Chat', $false, 'other', 'eventData'),
-            @('copilot', 'CopilotInteraction', 'Office.com', $false, 'absent', ''),
-            @('copilot', 'CopilotInteraction', 'Microsoft Teams (preview)', $false, 'absent', ''),
-            @('powerapps', 'bob@contoso.example', '', $false, '', ''),
-            @('flow', 'https://x.example/flow/1', '', $false, '', ''),
-            @('flow', 'CreateFlow', '', $false, '', '')
+            @('copilot', 'CopilotInteraction', 'alice@contoso.example', $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'https://x.example/a', $true, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'C:\Users\alice\notes.docx', $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'Teams/Chat', $false, 'other', 'eventData', '<masked>', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'Office.com', $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('copilot', 'CopilotInteraction', 'Microsoft Teams (preview)', $false, 'absent', '', '', 'missing', 'eligible human actor'),
+            @('powerapps', 'bob@contoso.example', '', $false, '', '', '', '', 'eligible human actor'),
+            @('flow', 'https://x.example/flow/1', '', $false, '', '', '', '', 'eligible human actor'),
+            @('flow', 'CreateFlow', '', $false, '', '', '', '', 'eligible human actor')
         )
         $text = Get-ProbeText -Observations $obs
         $text | Should -Not -Match 'alice|bob|contoso|x\.example|https|Users|notes|Teams/Chat|/flow' -Because 'a value that is not a label never prints, whole or in part'
@@ -5071,7 +5300,7 @@ Describe 'Get-AuditLogProbeSummary' {
         $lines | Should -Contain "copilot AppHost 'Office.com', identity absent: 1 record(s), outside the fallback table" -Because 'control: a dot is no reason to withhold a label'
         $lines | Should -Contain "copilot AppHost 'Microsoft Teams (preview)', identity absent: 1 record(s), outside the fallback table" -Because 'control: nor are a blank and parentheses'
         # The check looks at the whole value, before any cut: a long value with the offending character far to the right is withheld, not shortened.
-        $far = Get-ProbeText -Observations (New-Observations @(@('copilot', 'CopilotInteraction', (('B' * 80) + '/path'), $false, 'absent', ''), @('flow', (('C' * 100) + '@x'), '', $false, '', '')))
+        $far = Get-ProbeText -Observations (New-Observations @(@('copilot', 'CopilotInteraction', (('B' * 80) + '/path'), $false, 'absent', '', '', 'missing', 'eligible human actor'), @('flow', (('C' * 100) + '@x'), '', $false, '', '', '', '', 'eligible human actor')))
         $far | Should -Not -Match 'BBBB|CCCC|path'
         ($far -split "`n") | Should -Contain 'copilot AppHost (not a label), identity absent: 1 record(s), outside the fallback table'
         ($far -split "`n") | Should -Contain "flow operation (not a label): 1 record(s) (unclassified: not in the module's operation tables)"
@@ -5081,18 +5310,19 @@ Describe 'Get-AuditLogProbeSummary' {
         $text = Get-ProbeText -Warnings @('Audit log - a fixed text with a / and an @ and a \ in it.')
         $text.Contains('  Audit log - a fixed text with a / and an @ and a \ in it.') | Should -BeTrue
         $text | Should -Not -Match 'not a label'
-        (Get-ProbeText -Observations (New-Observations @(, @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '')))) | Should -Not -Match 'not a label' -Because 'a plain label is never withheld'
+        (Get-ProbeText -Observations (New-Observations @(, @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '', '', 'missing', 'eligible human actor')))) | Should -Not -Match 'not a label' -Because 'a plain label is never withheld'
     }
 
-    It 'reads an observation that is not six values of a known family as ignored, and counts it in one line' {
+    It 'reads an observation that is not nine values of a known family as ignored, and counts it in one line (the six values of the first version included)' {
         $obs = New-Observations @(
-            @('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'auditData'), 'text', @('only', 'two'), @('flow', 'CreateFlow', '', $false, ''), @('nonsense', 'CreateFlow', '', $false, '', ''),
-            @('flow', 'CreateFlow', '', $false, '', '')
+            @('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'), 'text', @('only', 'two'), @('flow', 'CreateFlow', '', $false, ''), @('nonsense', 'CreateFlow', '', $false, '', '', '', '', 'eligible human actor'),
+            @('flow', 'CreateFlow', '', $false, '', '', '', '', 'eligible human actor'), @('flow', 'CreateFlow', '', $false, '', ''),
+            @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '', '', 'missing', 'eligible human actor', 'a tenth value')
         )
         $text = Get-ProbeText -Observations $obs
-        $text | Should -Match '(?m)^Observations ignored \(not six values of a known family\): 4$'
-        $text | Should -Match "(?m)^flow operation 'CreateFlow': 1 record\(s\)"
-        (Get-ProbeText -Observations (New-Observations @(, @('flow', 'CreateFlow', '', $false, '', '')))) | Should -Not -Match 'Observations ignored'
+        $text | Should -Match '(?m)^Observations ignored \(not nine values of a known family\): 6$' -Because 'text, two values, five values, an unknown family, the six values of the first version and ten values are all ignored'
+        $text | Should -Match "(?m)^flow operation 'CreateFlow': 1 record\(s\)" -Because 'and the one well-formed flow observation is read'
+        (Get-ProbeText -Observations (New-Observations @(, @('flow', 'CreateFlow', '', $false, '', '', '', '', 'eligible human actor')))) | Should -Not -Match 'Observations ignored'
         (Get-ProbeText -Observations (New-Observations @())) | Should -Match '(?m)^powerapps operations: none returned$'
     }
 
@@ -5121,7 +5351,7 @@ Describe 'Get-AuditLogProbeSummary' {
         $handle = New-Handle @('powerapps', 'flow', 'copilot') 1
         $result = Get-AuditLogDefaultResult -SkipReason ''
         $result.AuditLogProfile = @{ 'leak-ZZ@example.test' = @{ CopilotInteractions = 1 } }
-        $observations = New-Observations @(@('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData'), @('flow', 'CreateFlow', '', $false, '', ''))
+        $observations = New-Observations @(@('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'missing', 'eligible human actor'), @('flow', 'CreateFlow', '', $false, '', '', '', '', 'eligible human actor'))
         $warnings = [string[]]@('Audit log - fixed text')
         $handleBefore = $handle | ConvertTo-Json -Depth 6 -Compress
         $resultBefore = $result | ConvertTo-Json -Depth 6 -Compress
@@ -5136,7 +5366,7 @@ Describe 'Get-AuditLogProbeSummary' {
     }
 
     It 'never throws on a handle or a result of the wrong shape, and reads each figure it cannot read as unknown' {
-        $odd = New-Observations @(@('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'auditData'), 'text', @('only', 'two'))
+        $odd = New-Observations @(@('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'auditData', 'Copilot.Studio.<masked>', 'missing', 'eligible human actor'), 'text', @('only', 'two'))
         { Get-AuditLogProbeSummary -IngestionEnabled $null -Handle @{} -Result @{} -Observations $odd -Elapsed ([timespan]::Zero) -Warnings $null } | Should -Not -Throw
         $text = Get-ProbeText -Ingestion $null -Handle @{ Slices = @('text', $null, @{ Family = 'nonsense'; Status = 'submitted' }); Submitted = 'maybe' } -Result @{ Families = 'text'; AuditLogLoaded = 'maybe'; AuditLogDaysRead = 'many' } -Observations $odd
         $text | Should -Match '(?m)^Submission: submitted unknown, throttled unknown, skip reason none$'
@@ -5205,7 +5435,398 @@ Describe 'Get-AuditLogProbeSummary -- against what a real drain returns' {
         $lines | Should -Contain 'copilot records without message metadata: 3'
         $lines | Should -Contain 'copilot CopilotInteraction records with message metadata: 1 of 3'
         $lines | Should -Contain 'Elapsed (submitting and reading): 0:01:30'
-        $text | Should -Not -Match 'ZZ|Copilot\.Studio|Copilot\.MicrosoftCopilot|example\.test|svc@|search-|powerapps-0|flow-0|copilot-0' -Because 'no raw identity, no user, no search id'
+        # Since the identity fix the summary prints the identity FORM, a constant of the module: the listed words and <masked> in place of every other
+        # component, so the words Copilot.Studio and Copilot.MicrosoftCopilot are printed by design. What must never appear is what the canaries carry.
+        $lines | Should -Contain "copilot identity form 'Copilot.Studio.<masked>', identity studio: 2 record(s)"
+        $lines | Should -Contain "copilot identity form 'Copilot.MicrosoftCopilot.<masked>', identity microsoftCopilot: 1 record(s)" -Because 'Microsoft365Copilot-ZZ is not a listed surface, so it is masked whole'
+        $lines | Should -Contain 'copilot identity form (blank), identity absent: 1 record(s)'
+        $lines | Should -Contain "copilot licence type missing, identity form 'Copilot.Studio.<masked>': 2 record(s)"
+        $lines | Should -Contain "copilot operation 'CopilotInteraction', actor eligible human actor: 3 record(s)"
+        $lines | Should -Contain "copilot operation 'BotCreate', actor eligible human actor: 1 record(s)"
+        $lines | Should -Contain "powerapps operation 'LaunchPowerApp', actor eligible human actor: 2 record(s)"
+        $lines | Should -Contain "powerapps operation 'LaunchPowerApp', actor explicit non-human actor: 1 record(s)" -Because 'the system actor is counted, named by its category and by nothing else'
+        $text | Should -Not -Match 'ZZ|00000000|example\.test|svc@|search-|powerapps-0|flow-0|copilot-0' -Because 'no raw identity, no user, no search id'
+    }
+
+    It 'never prints an agent component, whatever it looks like, through the real drain, builder, tally and summary: the alphabetic BuiltIn name the first draft''s pattern would have printed is masked, beside a control whose listed labels print (review finding IF-R1, mutant ID-M6b)' {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $marker = 'BuiltIn_ConfidentialCustomerAgent'
+        $script:fake.Records['copilot-0'] = @(@{ value = @(
+            (New-IdRecord 'if-1' "MicrosoftAgent.Word.$marker" -AppHost 'Word'),
+            (New-IdRecord 'if-2' 'Copilot.M365Copilot.Apps' -AppHost 'Word')
+        ) })
+        $handle = New-Handle @('copilot') 1
+        $observed = [System.Collections.Generic.List[object]]::new()
+        $result = Complete-AuditLogQueries -Handle $handle -SkippedWarnings $script:warn -Observe { $observed.Add(@($args)) }
+        $result.Families.copilot.ReturnedCount | Should -Be 2 -Because 'the fixture must really be read, or the scans below prove nothing'
+        $observed.Count | Should -Be 2
+        $tupleText = @($observed | ForEach-Object { ($_ | ForEach-Object { [string]$_ }) -join '|' }) -join "`n"
+        $tupleText | Should -Not -Match 'ConfidentialCustomer|BuiltIn_' -Because 'the tuple the observer receives holds the masked form and nothing of the agent component'
+        $text = Get-ProbeText -Handle $handle -Result $result -Observations $observed -Warnings @($script:warn)
+        $text | Should -Not -Match 'ConfidentialCustomer|BuiltIn_' -Because 'a pattern is not an allowlist: no agent component is ever printed'
+        $lines = $text -split "`n"
+        $lines | Should -Contain "copilot identity form 'MicrosoftAgent.Word.<masked>', identity microsoftAgent: 1 record(s)" -Because 'control: the listed app label prints'
+        $lines | Should -Contain "copilot identity form 'Copilot.M365Copilot.Apps', identity microsoftCopilot: 1 record(s)" -Because 'control: the listed family and surface labels print'
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The identity fix, Task 1: the probe's identity forms, licence-type categories and actor categories (owner decisions ID-4 and ID-5, review finding IF-R1)
+# ---------------------------------------------------------------------------------------------------------------------
+# The probe prints the FORM of each copilot record's identity (finite lists of Microsoft's own labels compared exactly without regard to case, each
+# match printed as the list's own spelling, <masked> in place of every other component; the agent component of a MicrosoftAgent identity and a Studio
+# remainder always masked), the licence-type CATEGORY (Premium, Starter, missing or unrecognised) and the ACTOR category (eligible human actor,
+# explicit non-human actor, missing or unresolved actor). Every test below runs RAW records through the module's own observation builder, tally and
+# summary, so a spelling that leaks is caught wherever in the chain it leaks.
+
+Describe 'The probe''s identity forms, licence-type categories and actor categories (identity fix, ID-4, ID-5, IF-R1)' {
+    Context 'the identity form' {
+        It 'prints the identity <Identity> as the form <Form> of the identity family <Family>, and nothing of the components it masks' -ForEach @(
+            # Learn's form and the observed alias: the listed surface prints in the list's own spelling, any other component is masked.
+            @{ Identity = 'Copilot.MicrosoftCopilot.Microsoft365Copilot'; Form = 'Copilot.MicrosoftCopilot.Microsoft365Copilot'; Family = 'microsoftCopilot'; Hidden = $null }
+            @{ Identity = 'Copilot.MicrosoftCopilot.BizChat'; Form = 'Copilot.MicrosoftCopilot.BizChat'; Family = 'microsoftCopilot'; Hidden = $null }
+            @{ Identity = 'Copilot.M365Copilot.Apps'; Form = 'Copilot.M365Copilot.Apps'; Family = 'microsoftCopilot'; Hidden = $null }
+            @{ Identity = 'Copilot.M365Copilot.Bizchat'; Form = 'Copilot.M365Copilot.BizChat'; Family = 'microsoftCopilot'; Hidden = 'Bizchat' }
+            @{ Identity = 'Copilot.M365Copilot.WebChat'; Form = 'Copilot.M365Copilot.WebChat'; Family = 'microsoftCopilot'; Hidden = $null }
+            @{ Identity = 'Copilot.M365Copilot.CoworkChat'; Form = 'Copilot.M365Copilot.CoworkChat'; Family = 'microsoftCopilot'; Hidden = $null }
+            @{ Identity = 'Copilot.M365Copilot.Microsoft365Copilot'; Form = 'Copilot.M365Copilot.Microsoft365Copilot'; Family = 'microsoftCopilot'; Hidden = $null }
+            @{ Identity = 'COPILOT.M365COPILOT.COWORKCHAT'; Form = 'Copilot.M365Copilot.CoworkChat'; Family = 'microsoftCopilot'; Hidden = 'COWORKCHAT|COPILOT\.M365COPILOT' }
+            @{ Identity = 'copilot.microsoftcopilot.bizchat'; Form = 'Copilot.MicrosoftCopilot.BizChat'; Family = 'microsoftCopilot'; Hidden = 'bizchat|copilot\.microsoftcopilot' }
+            @{ Identity = '  Copilot.M365Copilot.Apps  '; Form = 'Copilot.M365Copilot.Apps'; Family = 'microsoftCopilot'; Hidden = $null }
+            @{ Identity = 'Copilot.M365Copilot.NewSurfaceZZ'; Form = 'Copilot.M365Copilot.<masked>'; Family = 'microsoftCopilot'; Hidden = 'NewSurfaceZZ' }
+            @{ Identity = 'Copilot.MicrosoftCopilot.SurfaceZZ'; Form = 'Copilot.MicrosoftCopilot.<masked>'; Family = 'microsoftCopilot'; Hidden = 'SurfaceZZ' }
+            @{ Identity = 'Copilot.M365Copilot.Apps.ExtraZZ'; Form = 'Copilot.M365Copilot.Apps.<masked>'; Family = 'microsoftCopilot'; Hidden = 'ExtraZZ' }
+            @{ Identity = 'Copilot.M365Copilot.Apps.ExtraZZ.MoreZZ'; Form = 'Copilot.M365Copilot.Apps.<masked>.<masked>'; Family = 'microsoftCopilot'; Hidden = 'ExtraZZ|MoreZZ' }
+            @{ Identity = 'Copilot.MicrosoftCopilot.NewZZ.ExtraZZ'; Form = 'Copilot.MicrosoftCopilot.<masked>.<masked>'; Family = 'microsoftCopilot'; Hidden = 'NewZZ|ExtraZZ' }
+            @{ Identity = 'Copilot.M365Copilot.Apps.'; Form = 'Copilot.M365Copilot.Apps.<masked>'; Family = 'microsoftCopilot'; Hidden = $null }
+            # A Studio identity carries an application id: always masked whole, however many components follow the prefix.
+            @{ Identity = 'Copilot.Studio.f4d97b45-1deb-40ce-9004-b473b79eab85'; Form = 'Copilot.Studio.<masked>'; Family = 'studio'; Hidden = 'f4d97b45|b473b79eab85' }
+            @{ Identity = 'copilot.studio.appZZ.moreZZ'; Form = 'Copilot.Studio.<masked>'; Family = 'studio'; Hidden = 'appZZ|moreZZ' }
+            # A first-party agent: the listed app prints, the AGENT component never does, an unlisted app is masked.
+            @{ Identity = 'MicrosoftAgent.OutlookDraftsChatSteering.BuiltIn_OutlookDraftsChatSteeringAgent'; Form = 'MicrosoftAgent.OutlookDraftsChatSteering.<masked>'; Family = 'microsoftAgent'; Hidden = 'BuiltIn_|ChatSteeringAgent' }
+            @{ Identity = 'MicrosoftAgent.Word.BuiltIn_WordAgent'; Form = 'MicrosoftAgent.Word.<masked>'; Family = 'microsoftAgent'; Hidden = 'BuiltIn_|WordAgent' }
+            @{ Identity = 'MicrosoftAgent.Excel.AgentZZ'; Form = 'MicrosoftAgent.Excel.<masked>'; Family = 'microsoftAgent'; Hidden = 'AgentZZ' }
+            @{ Identity = 'MicrosoftAgent.PowerPoint.AgentZZ'; Form = 'MicrosoftAgent.PowerPoint.<masked>'; Family = 'microsoftAgent'; Hidden = 'AgentZZ' }
+            @{ Identity = 'MicrosoftAgent.Outlook.AgentZZ'; Form = 'MicrosoftAgent.Outlook.<masked>'; Family = 'microsoftAgent'; Hidden = 'AgentZZ' }
+            @{ Identity = 'microsoftagent.WORD.AgentZZ'; Form = 'MicrosoftAgent.Word.<masked>'; Family = 'microsoftAgent'; Hidden = 'AgentZZ|WORD|microsoftagent' }
+            @{ Identity = 'MicrosoftAgent.Word.BuiltIn_WordAgent.ExtraZZ'; Form = 'MicrosoftAgent.Word.<masked>.<masked>'; Family = 'microsoftAgent'; Hidden = 'BuiltIn_|ExtraZZ' }
+            @{ Identity = 'MicrosoftAgent.Word'; Form = 'MicrosoftAgent.Word'; Family = 'microsoftAgent'; Hidden = $null }
+            @{ Identity = 'MicrosoftAgent.0123abcd-0000-0000-0000-00000000ZZ00.SomeAgentZZ'; Form = 'MicrosoftAgent.<masked>.<masked>'; Family = 'microsoftAgent'; Hidden = '0123abcd|00000000ZZ00|SomeAgentZZ' }
+            @{ Identity = 'MicrosoftAgent.NewAppZZ.SomeAgentZZ'; Form = 'MicrosoftAgent.<masked>.<masked>'; Family = 'microsoftAgent'; Hidden = 'NewAppZZ|SomeAgentZZ' }
+            @{ Identity = 'MicrosoftAgent.Word.'; Form = 'MicrosoftAgent.Word.<masked>'; Family = 'microsoftAgent'; Hidden = $null }
+            # Any other value, present: masked as a whole, and counted under the family other.
+            @{ Identity = 'MicrosoftAgent.Word.Excel'; Form = 'MicrosoftAgent.Word.<masked>'; Family = 'microsoftAgent'; Hidden = 'Excel' }
+            @{ Identity = 'Copilot.NewGroupZZ.Apps'; Form = '<masked>'; Family = 'other'; Hidden = 'NewGroupZZ' }
+            @{ Identity = 'Copilot.Security.SecurityCopilotZZ'; Form = '<masked>'; Family = 'other'; Hidden = 'SecurityCopilotZZ|Copilot\.Security' }
+            @{ Identity = 'Foo.Bar.BazZZ'; Form = '<masked>'; Family = 'other'; Hidden = 'BazZZ|Foo\.Bar' }
+            @{ Identity = 'X.Copilot.M365Copilot.AppsZZ'; Form = '<masked>'; Family = 'other'; Hidden = 'AppsZZ' }
+            @{ Identity = 'Copilot.M365Copilot.'; Form = '<masked>'; Family = 'other'; Hidden = $null }
+            @{ Identity = 'Copilot.Studio.'; Form = '<masked>'; Family = 'other'; Hidden = $null }
+            @{ Identity = 'MicrosoftAgent.   '; Form = '<masked>'; Family = 'other'; Hidden = $null }
+            @{ Identity = 'Copilot.M365CopilotX.AppsZZ'; Form = '<masked>'; Family = 'other'; Hidden = 'M365CopilotX|AppsZZ' }
+            @{ Identity = 12345; Form = '<masked>'; Family = 'other'; Hidden = '12345' }
+        ) {
+            $lines = Get-ProbeLinesOfRecords @(@{ Family = 'copilot'; Record = (New-IdRecord 'fm1' $Identity) })
+            $shown = "'" + $Form + "'"
+            $lines | Should -Contain ('copilot identity form ' + $shown + ', identity ' + $Family + ': 1 record(s)')
+            $lines | Should -Contain ('copilot identity family ' + $Family + ': 1 record(s)')
+            if ($null -ne $Hidden) { ($lines -join "`n") | Should -Not -MatchExactly $Hidden -Because 'the form is built from the lists of the module: no other component, spelling or case of the record reaches the output' }
+        }
+        It 'prints an identity found only in CopilotEventData by the same form, and lets the auditData identity decide when both are present' {
+            $eventOnly = New-AuditRecord 'ev1' 'CopilotInteraction' 'testuser@contoso.com' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; AppIdentity = 'Copilot.M365Copilot.WebChat' } }
+            $both = New-AuditRecord 'ev2' 'CopilotInteraction' 'testuser@contoso.com' $script:now @{ AppIdentity = 'MicrosoftAgent.Word.AgentZZ'; CopilotEventData = @{ AppHost = 'Word'; AppIdentity = 'Copilot.M365Copilot.Apps' } }
+            $lines = Get-ProbeLinesOfRecords @(@{ Family = 'copilot'; Record = $eventOnly }, @{ Family = 'copilot'; Record = $both })
+            $lines | Should -Contain "copilot identity form 'Copilot.M365Copilot.WebChat', identity microsoftCopilot: 1 record(s)"
+            $lines | Should -Contain "copilot identity form 'MicrosoftAgent.Word.<masked>', identity microsoftAgent: 1 record(s)" -Because 'the identity that decided the family is the one the form is made of'
+            ($lines -join "`n") | Should -Not -Match 'AgentZZ'
+            @($lines | Where-Object { $_ -like 'copilot identity form *' }).Count | Should -Be 2
+        }
+        It 'prints a record with no identity, or a blank one, as a blank form of the identity family absent' {
+            $none = New-IdRecord 'nf1' $null -AppHost 'Word'
+            $blank = New-IdRecord 'nf2' '   ' -AppHost 'Word'
+            $lines = Get-ProbeLinesOfRecords @(@{ Family = 'copilot'; Record = $none }, @{ Family = 'copilot'; Record = $blank })
+            $lines | Should -Contain 'copilot identity form (blank), identity absent: 2 record(s)'
+        }
+        It 'orders the forms of one identity family most frequent first, and the licence-type lines of a form the same way (the shape of the first probe''s table at a tenth of its size)' {
+            $rows = [System.Collections.Generic.List[object]]::new()
+            $add = {
+                param([string]$Identity, [int]$Count, $Licence)
+                for ($i = 0; $i -lt $Count; $i++) { $rows.Add(@{ Family = 'copilot'; Record = (New-IdRecord "tb-$($rows.Count)" $Identity -Licence $Licence) }) }
+            }
+            & $add 'Copilot.M365Copilot.Apps' 72 $null
+            & $add 'Copilot.M365Copilot.Apps' 1 'Premium'
+            & $add 'Copilot.M365Copilot.Bizchat' 35 'Premium'
+            & $add 'Copilot.M365Copilot.Bizchat' 1 $null
+            & $add 'Copilot.M365Copilot.WebChat' 13 'Starter'
+            & $add 'Copilot.M365Copilot.WebChat' 5 'Premium'
+            & $add 'Copilot.M365Copilot.CoworkChat' 5 $null
+            & $add 'MicrosoftAgent.OutlookDraftsChatSteering.BuiltIn_OutlookDraftsChatSteeringAgent' 6 'Premium'
+            $lines = Get-ProbeLinesOfRecords $rows
+            $expected = @(
+                "copilot identity form 'Copilot.M365Copilot.Apps', identity microsoftCopilot: 73 record(s)"
+                "copilot licence type missing, identity form 'Copilot.M365Copilot.Apps': 72 record(s)"
+                "copilot licence type Premium, identity form 'Copilot.M365Copilot.Apps': 1 record(s)"
+                "copilot identity form 'Copilot.M365Copilot.BizChat', identity microsoftCopilot: 36 record(s)"
+                "copilot licence type Premium, identity form 'Copilot.M365Copilot.BizChat': 35 record(s)"
+                "copilot licence type missing, identity form 'Copilot.M365Copilot.BizChat': 1 record(s)"
+                "copilot identity form 'Copilot.M365Copilot.WebChat', identity microsoftCopilot: 18 record(s)"
+                "copilot licence type Starter, identity form 'Copilot.M365Copilot.WebChat': 13 record(s)"
+                "copilot licence type Premium, identity form 'Copilot.M365Copilot.WebChat': 5 record(s)"
+                "copilot identity form 'Copilot.M365Copilot.CoworkChat', identity microsoftCopilot: 5 record(s)"
+                "copilot licence type missing, identity form 'Copilot.M365Copilot.CoworkChat': 5 record(s)"
+                "copilot identity form 'MicrosoftAgent.OutlookDraftsChatSteering.<masked>', identity microsoftAgent: 6 record(s)"
+                "copilot licence type Premium, identity form 'MicrosoftAgent.OutlookDraftsChatSteering.<masked>': 6 record(s)"
+            )
+            $found = @($lines | Where-Object { $_ -like 'copilot identity form *' -or $_ -like 'copilot licence type *' })
+            $found | Should -Be $expected -Because 'the lines, their counts and their order: forms by identity family (the larger family first), each followed by its licence-type categories, most frequent first'
+        }
+    }
+
+    Context 'the licence-type category' {
+        It 'reads the licence type <Value> as <Category>, in the module and in the printed line (ID-4)' -ForEach @(
+            @{ Value = 'Premium'; Category = 'Premium' }, @{ Value = 'premium'; Category = 'Premium' }, @{ Value = 'PREMIUM'; Category = 'Premium' }, @{ Value = '  Premium  '; Category = 'Premium' }
+            @{ Value = 'Starter'; Category = 'Starter' }, @{ Value = 'starter'; Category = 'Starter' }, @{ Value = ' Starter '; Category = 'Starter' }
+            @{ Value = $null; Category = 'missing' }, @{ Value = ''; Category = 'missing' }, @{ Value = '   '; Category = 'missing' }, @{ Value = "`t"; Category = 'missing' }
+            @{ Value = 'Gold'; Category = 'unrecognised' }, @{ Value = 'Premium2'; Category = 'unrecognised' }, @{ Value = 'Premium Starter'; Category = 'unrecognised' }, @{ Value = 'PremiumZZ'; Category = 'unrecognised' }
+            @{ Value = 42; Category = 'unrecognised' }, @{ Value = $true; Category = 'unrecognised' }, @{ Value = @{ Name = 'Premium' }; Category = 'unrecognised' }
+        ) {
+            # NOT $category for the answer: variable names are case-insensitive, so it would overwrite the expected $Category of the row (the first draft of
+            # this test did, and the two mutants that break the normaliser survived it).
+            $record = New-IdRecord 'lc1' 'Copilot.M365Copilot.Apps' -Licence $Value
+            $answer = InModuleScope AuditLogCollection -Parameters @{ record = $record } { param($record) Get-AuditLogLicenceTypeCategory -Record $record }
+            $answer | Should -BeExactly $Category
+            (Get-ObservationOf 'copilot' $record)[7] | Should -BeExactly $Category -Because 'the observation carries the category, never the raw value'
+            $lines = Get-ProbeLinesOfRecords @(@{ Family = 'copilot'; Record = $record })
+            $lines | Should -Contain ('copilot licence type ' + $Category + ", identity form 'Copilot.M365Copilot.Apps': 1 record(s)")
+            ($lines -join "`n") | Should -Not -Match 'PremiumZZ|Premium2|Gold|Premium Starter' -Because 'the raw value of a licence type is never printed'
+        }
+        It 'reads the licence type from CopilotEventData first and from auditData second, and the first value that is not blank decides' -ForEach @(
+            @{ Case = 'only in CopilotEventData'; EventValue = 'Starter'; AuditValue = $null; Category = 'Starter' }
+            @{ Case = 'only in auditData'; EventValue = $null; AuditValue = 'Premium'; Category = 'Premium' }
+            @{ Case = 'in both, CopilotEventData first'; EventValue = 'Starter'; AuditValue = 'Premium'; Category = 'Starter' }
+            @{ Case = 'blank in CopilotEventData, auditData decides'; EventValue = '  '; AuditValue = 'Premium'; Category = 'Premium' }
+            @{ Case = 'unrecognised in CopilotEventData, which decides, not auditData'; EventValue = 'Gold'; AuditValue = 'Premium'; Category = 'unrecognised' }
+            @{ Case = 'blank in both'; EventValue = ''; AuditValue = ' '; Category = 'missing' }
+            @{ Case = 'in neither'; EventValue = $null; AuditValue = $null; Category = 'missing' }
+        ) {
+            $eventData = @{ AppHost = 'Word' }
+            if ($null -ne $EventValue) { $eventData['LicenseType'] = $EventValue }
+            $data = @{ AppIdentity = 'Copilot.M365Copilot.Apps'; CopilotEventData = $eventData }
+            if ($null -ne $AuditValue) { $data['LicenseType'] = $AuditValue }
+            $record = New-AuditRecord 'lc2' 'CopilotInteraction' 'testuser@contoso.com' $script:now $data
+            (Get-ObservationOf 'copilot' $record)[7] | Should -BeExactly $Category -Because $Case
+        }
+        It 'reads a record with no CopilotEventData, a payload that is not an object and a non-copilot family without throwing, as missing or blank' {
+            (Get-ObservationOf 'copilot' (New-AuditRecord 'lc3' 'BotCreate' 'testuser@contoso.com' $script:now @{}))[7] | Should -BeExactly 'missing'
+            (Get-ObservationOf 'copilot' @{ id = 'lc4'; operation = 'CopilotInteraction'; userPrincipalName = 'testuser@contoso.com'; userType = 'regular'; auditData = 'text' })[7] | Should -BeExactly 'missing'
+            (Get-ObservationOf 'copilot' @{ id = 'lc5'; operation = 'CopilotInteraction'; userPrincipalName = 'testuser@contoso.com'; userType = 'regular' })[7] | Should -BeExactly 'missing'
+            (Get-ObservationOf 'powerapps' (New-AuditRecord 'lc6' 'LaunchPowerApp' 'testuser@contoso.com' $script:now @{ LicenseType = 'Premium'; CopilotEventData = @{ LicenseType = 'Premium' } }))[7] | Should -BeExactly '' -Because 'the licence type is a copilot-family fact: the other families carry a blank'
+        }
+    }
+
+    Context 'the actor category' {
+        It 'puts a record whose user type is <UserType> and whose principal name is <Upn> in the category <Category>' -ForEach @(
+            @{ UserType = 'regular'; Upn = 'testuser@contoso.com'; Category = 'eligible human actor' }
+            @{ UserType = 'Regular'; Upn = 'testuser@contoso.com'; Category = 'eligible human actor' }
+            @{ UserType = 'admin'; Upn = 'testuser@contoso.com'; Category = 'eligible human actor' }
+            @{ UserType = 'guest'; Upn = 'guest_contoso.com#EXT#@fabrikam.example'; Category = 'eligible human actor' }
+            @{ UserType = 'system'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'System'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'application'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'servicePrincipal'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'SERVICEPRINCIPAL'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'customPolicy'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'systemPolicy'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'agent'; Upn = 'testuser@contoso.com'; Category = 'explicit non-human actor' }
+            @{ UserType = 'system'; Upn = ''; Category = 'explicit non-human actor' }
+            @{ UserType = 'regular'; Upn = ''; Category = 'missing or unresolved actor' }
+            @{ UserType = 'regular'; Upn = '   '; Category = 'missing or unresolved actor' }
+            @{ UserType = 'admin'; Upn = ''; Category = 'missing or unresolved actor' }
+            @{ UserType = 'guest'; Upn = ''; Category = 'missing or unresolved actor' }
+            @{ UserType = 'reserved'; Upn = 'testuser@contoso.com'; Category = 'missing or unresolved actor' }
+            @{ UserType = 'dcAdmin'; Upn = 'testuser@contoso.com'; Category = 'missing or unresolved actor' }
+            @{ UserType = 'partnerTechnician'; Upn = 'testuser@contoso.com'; Category = 'missing or unresolved actor' }
+            @{ UserType = 'unknownFutureValue'; Upn = 'testuser@contoso.com'; Category = 'missing or unresolved actor' }
+            @{ UserType = 'somethingNew'; Upn = 'testuser@contoso.com'; Category = 'missing or unresolved actor' }
+            @{ UserType = ''; Upn = 'testuser@contoso.com'; Category = 'missing or unresolved actor' }
+        ) {
+            $record = New-IdRecord 'ac1' 'Copilot.M365Copilot.Apps' -Upn $Upn -UserType $UserType
+            (Get-ObservationOf 'copilot' $record)[8] | Should -BeExactly $Category
+            $lines = Get-ProbeLinesOfRecords @(@{ Family = 'copilot'; Record = $record })
+            $lines | Should -Contain ("copilot operation 'CopilotInteraction', actor " + $Category + ': 1 record(s)')
+            ($lines -join "`n") | Should -Not -Match 'testuser|contoso|fabrikam|EXT#' -Because 'the category names no user'
+        }
+        It 'puts a record with a missing or non-text user type, or no principal name key at all, in missing or unresolved actor' {
+            $noType = New-IdRecord 'ac2' 'Copilot.M365Copilot.Apps'; $noType.Remove('userType')
+            $numeric = New-IdRecord 'ac3' 'Copilot.M365Copilot.Apps'; $numeric['userType'] = 0
+            $nullType = New-IdRecord 'ac4' 'Copilot.M365Copilot.Apps'; $nullType['userType'] = $null
+            $noUpn = New-IdRecord 'ac5' 'Copilot.M365Copilot.Apps'; $noUpn.Remove('userPrincipalName')
+            $numericUpn = New-IdRecord 'ac6' 'Copilot.M365Copilot.Apps'; $numericUpn['userPrincipalName'] = 42
+            foreach ($record in $noType, $numeric, $nullType, $noUpn, $numericUpn) { (Get-ObservationOf 'copilot' $record)[8] | Should -BeExactly 'missing or unresolved actor' }
+            $systemNoUpn = New-IdRecord 'ac7' 'Copilot.M365Copilot.Apps' -UserType 'system'; $systemNoUpn.Remove('userPrincipalName')
+            (Get-ObservationOf 'copilot' $systemNoUpn)[8] | Should -BeExactly 'explicit non-human actor' -Because 'a user type that names a non-person is explicit whether or not a principal name is there'
+        }
+        It 'reads the actor of a powerapps and a flow record too, and prints the categories per operation, most frequent first' {
+            $rows = @(
+                @{ Family = 'powerapps'; Record = (New-AuditRecord 'ap1' 'LaunchPowerApp' 'testuser@contoso.com' $script:now @{ AppName = 'A' }) }
+                @{ Family = 'powerapps'; Record = (New-AuditRecord 'ap2' 'LaunchPowerApp' 'testuser@contoso.com' $script:now @{ AppName = 'A' }) }
+                @{ Family = 'powerapps'; Record = (New-AuditRecord 'ap3' 'LaunchPowerApp' 'svc@contoso.com' $script:now @{} 'servicePrincipal') }
+                @{ Family = 'powerapps'; Record = (New-AuditRecord 'ap4' 'LaunchPowerApp' '' $script:now @{} 'regular') }
+                @{ Family = 'flow'; Record = (New-AuditRecord 'fl1' 'CreateFlow' 'testuser@contoso.com' $script:now) }
+                @{ Family = 'copilot'; Record = (New-IdRecord 'cp1' 'Copilot.M365Copilot.Apps') }
+                @{ Family = 'copilot'; Record = (New-IdRecord 'cp2' 'MicrosoftAgent.Word.x' -Upn '' -Op 'BotCreate') }
+                @{ Family = 'copilot'; Record = (New-IdRecord 'cp3' 'MicrosoftAgent.Word.x' -Upn '' -Op 'BotCreate') }
+            )
+            $lines = Get-ProbeLinesOfRecords $rows
+            $actorLines = @($lines | Where-Object { $_ -match ', actor ' })
+            $actorLines | Should -Be @(
+                "powerapps operation 'LaunchPowerApp', actor eligible human actor: 2 record(s)"
+                "powerapps operation 'LaunchPowerApp', actor explicit non-human actor: 1 record(s)"
+                "powerapps operation 'LaunchPowerApp', actor missing or unresolved actor: 1 record(s)"
+                "flow operation 'CreateFlow', actor eligible human actor: 1 record(s)"
+                "copilot operation 'BotCreate', actor missing or unresolved actor: 2 record(s)"
+                "copilot operation 'CopilotInteraction', actor eligible human actor: 1 record(s)"
+            ) -Because 'per family and per operation (the more frequent operation first), the categories most frequent first and equal counts in ordinal order'
+            ($lines -join "`n") | Should -Not -Match 'testuser|contoso|svc@'
+        }
+    }
+
+    Context 'the nine values and what they hold'  {
+        It 'hands the observer nine values of the right types for a copilot record, and the blank diagnostics for a powerapps record' {
+            $copilot = Get-ObservationOf 'copilot' (New-IdRecord 'nv1' 'Copilot.M365Copilot.WebChat' -AppHost 'Office' -Prompt $true -Licence 'Starter')
+            $copilot.Count | Should -Be 9
+            $copilot[0] | Should -BeExactly 'copilot'; $copilot[1] | Should -BeExactly 'CopilotInteraction'; $copilot[2] | Should -BeExactly 'Office'
+            $copilot[3] | Should -BeOfType [bool]; $copilot[3] | Should -BeTrue
+            $copilot[4] | Should -BeExactly 'microsoftCopilot'; $copilot[5] | Should -BeExactly 'auditData'
+            $copilot[6] | Should -BeExactly 'Copilot.M365Copilot.WebChat'; $copilot[7] | Should -BeExactly 'Starter'; $copilot[8] | Should -BeExactly 'eligible human actor'
+            foreach ($index in 0, 1, 2, 4, 5, 6, 7, 8) { $copilot[$index] | Should -BeOfType [string] -Because "value $index is text" }
+            $agent = Get-ObservationOf 'copilot' (New-IdRecord 'nv2' 'MicrosoftAgent.Word.BuiltIn_WordAgent' -AppHost 'Word' -Prompt $false -Licence 'Premium')
+            $agent[4] | Should -BeExactly 'microsoftAgent'; $agent[6] | Should -BeExactly 'MicrosoftAgent.Word.<masked>'; $agent[7] | Should -BeExactly 'Premium'
+            $apps = Get-ObservationOf 'powerapps' (New-AuditRecord 'nv3' 'LaunchPowerApp' 'testuser@contoso.com' $script:now @{ AppIdentity = 'Copilot.M365Copilot.Apps'; CopilotEventData = @{ AppHost = 'Word'; LicenseType = 'Premium' } })
+            $apps.Count | Should -Be 9
+            @($apps[2], $apps[4], $apps[5], $apps[6], $apps[7]) | Should -Be @('', '', '', '', '')
+            $apps[3] | Should -BeFalse; $apps[8] | Should -BeExactly 'eligible human actor'
+        }
+        It 'reads a summary observation that holds a null member as a blank member, never throwing (a mandatory array parameter refuses a null member)' {
+            $obs = New-Observations @(
+                , @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData', $null, $null, $null)
+                , @('powerapps', 'AppLaunched', '', $false, '', '', $null, $null, $null)
+            )
+            $obs.Count | Should -Be 2 -Because 'two tuples, each holding three null members'
+            { Get-ProbeText -Observations $obs } | Should -Not -Throw
+            $lines = (Get-ProbeText -Observations $obs) -split "`n"
+            $lines | Should -Contain 'copilot identity form (blank), identity microsoftCopilot: 1 record(s)'
+            $lines | Should -Contain 'copilot licence type (blank), identity form (blank): 1 record(s)'
+            $lines | Should -Contain "copilot operation 'CopilotInteraction', actor (blank): 1 record(s)"
+            $lines | Should -Contain "powerapps operation 'AppLaunched', actor (blank): 1 record(s)"
+        }
+        It 'prints nothing a record carries beyond the module''s own words: a marker in every identity component, principal name, message, resource, thread, licence type and user type never appears' {
+            $marker = 'ZZ-canary'
+            $messages = @(@{ Id = "msg-$marker"; isPrompt = $true })
+            $extra = @{ Messages = $messages; ThreadId = "thread-$marker"; AccessedResources = @(@{ Name = "secret-$marker.docx"; SiteUrl = "https://zz.example/$marker" }) }
+            $rows = @(
+                @{ Family = 'copilot'; Record = (New-IdRecord 'pv1' "Copilot.M365Copilot.Surface$marker" -Upn "leak-$marker@contoso.com" -Licence "Premium-$marker" -Extra $extra) }
+                @{ Family = 'copilot'; Record = (New-IdRecord 'pv2' "MicrosoftAgent.App$marker.Agent$marker" -Upn "leak-$marker@contoso.com" -Licence "Gold-$marker" -Extra $extra) }
+                @{ Family = 'copilot'; Record = (New-IdRecord 'pv3' "Copilot.Studio.$marker-0000" -Upn "leak-$marker@contoso.com" -UserType "type-$marker" -Extra $extra) }
+                @{ Family = 'copilot'; Record = (New-IdRecord 'pv4' "Foo.$marker.Bar" -Upn "leak-$marker@contoso.com" -Extra $extra) }
+                @{ Family = 'copilot'; Record = (New-IdRecord 'pv5' "Copilot.M365Copilot.Apps.$marker" -Upn "leak-$marker@contoso.com" -Licence "Starter" -Extra $extra) }
+                @{ Family = 'powerapps'; Record = (New-AuditRecord 'pv6' 'LaunchPowerApp' "leak-$marker@contoso.com" $script:now @{ AppName = "app-$marker" }) }
+            )
+            $tupleText = @($rows | ForEach-Object { ((Get-ObservationOf $_.Family $_.Record) | ForEach-Object { [string]$_ }) -join '|' }) -join "`n"
+            $lines = Get-ProbeLinesOfRecords $rows
+            $text = $lines -join "`n"
+            $text | Should -Not -Match 'ZZ|canary|leak|secret|thread|msg-|zz\.example|contoso|docx' -Because 'only the module''s own words print'
+            $tupleText | Should -Not -Match 'ZZ|canary|leak|secret|thread|msg-|zz\.example|contoso|docx' -Because 'and the observation the drain hands over holds the same words and no more'
+            $lines | Should -Contain "copilot identity form 'Copilot.M365Copilot.<masked>', identity microsoftCopilot: 1 record(s)" -Because 'control: the masked forms and the categories are printed'
+            $lines | Should -Contain "copilot identity form 'MicrosoftAgent.<masked>.<masked>', identity microsoftAgent: 1 record(s)"
+            $lines | Should -Contain "copilot identity form 'Copilot.M365Copilot.Apps.<masked>', identity microsoftCopilot: 1 record(s)"
+            $lines | Should -Contain "copilot licence type unrecognised, identity form 'Copilot.M365Copilot.<masked>': 1 record(s)"
+            $lines | Should -Contain "copilot operation 'CopilotInteraction', actor missing or unresolved actor: 1 record(s)" -Because 'the unrecognised user type reads as unresolved'
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The identity fix, Task 1: the raw LicenseType is read in ONE place (owner decision ID-4, review clarification C6 and note IF2-N2)
+# ---------------------------------------------------------------------------------------------------------------------
+# The licence type is undocumented and its entitlement meaning unverified, so it must change no class, count, stamp or reader. The module reads the raw
+# field in one private normaliser, Get-AuditLogLicenceTypeCategory, whose only caller is the probe's observation builder; the tuple, the tally and the
+# summary see the category alone. The pins read the module through the parser, so a comment that mentions the field never counts and a read does.
+
+Describe 'The raw LicenseType is read only by the diagnostic normaliser, which only the observation builder calls (identity fix, ID-4, C6)' {
+    BeforeAll {
+        $script:ltTokens = $null
+        $script:ltParseErrors = $null
+        $script:ltAst = [System.Management.Automation.Language.Parser]::ParseFile($script:auditLogModulePath, [ref]$script:ltTokens, [ref]$script:ltParseErrors)
+        # The name of the innermost function of $Ast that holds $Offset, '' when none does.
+        $script:ltOwner = {
+            param($Ast, [int]$Offset)
+            $holders = @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Extent.StartOffset -le $Offset -and $Offset -lt $node.Extent.EndOffset }, $true))
+            if ($holders.Count -eq 0) { return '' }
+            @($holders | Sort-Object { $_.Extent.StartOffset } -Descending)[0].Name
+        }
+        # The functions holding a token of $Tokens that is not a comment and whose text matches $Pattern.
+        $script:ltOwnersOf = {
+            param($Ast, $Tokens, [string]$Pattern)
+            @($Tokens | Where-Object { $_.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment -and $_.Text -match $Pattern } | ForEach-Object { & $script:ltOwner $Ast $_.Extent.StartOffset } | Sort-Object -Unique)
+        }
+    }
+
+    It 'parses the module and finds the field name in its code, so the pins below read something' {
+        @($script:ltParseErrors).Count | Should -Be 0
+        @(& ($script:ltOwnersOf) $script:ltAst $script:ltTokens 'LicenseType').Count | Should -BeGreaterThan 0 -Because 'a pin over no occurrence proves nothing'
+    }
+    It 'names the raw LicenseType field in code only inside Get-AuditLogLicenceTypeCategory (comments are not code)' {
+        $owners = @(& $script:ltOwnersOf $script:ltAst $script:ltTokens 'LicenseType')
+        $owners | Should -Be @('Get-AuditLogLicenceTypeCategory') -Because "the raw field is read in one place; it appears in code in: $($owners -join ', ')"
+    }
+    It 'calls the normaliser once, from Get-AuditLogObservation, and names it in no other function but its own' {
+        $calls = @($script:ltAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogLicenceTypeCategory' }, $true))
+        $calls.Count | Should -Be 1 -Because 'one call site'
+        (& $script:ltOwner $script:ltAst $calls[0].Extent.StartOffset) | Should -BeExactly 'Get-AuditLogObservation'
+        $namers = @(& $script:ltOwnersOf $script:ltAst $script:ltTokens 'Get-AuditLogLicenceTypeCategory')
+        $namers | Should -Be @('Get-AuditLogLicenceTypeCategory', 'Get-AuditLogObservation') -Because "no other function names it, however it is called; found in: $($namers -join ', ')"
+        (Get-Module AuditLogCollection).ExportedCommands.ContainsKey('Get-AuditLogLicenceTypeCategory') | Should -BeFalse -Because 'the normaliser is private'
+    }
+    It 'hands the observation builder''s result to nothing but the tuple: the licence category is assigned once and read once, in the returned array' {
+        $builder = $script:ltAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AuditLogObservation' }, $true)
+        ($null -ne $builder) | Should -BeTrue
+        $uses = @($builder.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq 'licenceCategory' }, $true))
+        $uses.Count | Should -Be 3 -Because 'declared blank, assigned the normaliser''s answer for a copilot record, and put into the returned tuple; a fourth use would be a decision'
+        $returns = @($builder.FindAll({ param($node) $node -is [System.Management.Automation.Language.ReturnStatementAst] }, $true))
+        $returns.Count | Should -Be 1
+        @($returns[0].FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq 'licenceCategory' }, $true)).Count | Should -Be 1
+    }
+    It 'finds neither the raw field nor the normaliser in any other production PowerShell file: classification, aggregation, the stamper and every scenario are blind to it' {
+        $root = $script:auditLogRepoRoot
+        $files = @(Get-ProductionPowerShellFile -Root $root | Where-Object { $_ -ne 'modules/AuditLogCollection.psm1' })
+        $files.Count | Should -BeGreaterThan 50 -Because 'a scan over a few files proves little'
+        $found = [System.Collections.Generic.List[string]]::new()
+        foreach ($relative in $files) {
+            $fileTokens = $null; $fileErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $relative), [ref]$fileTokens, [ref]$fileErrors)
+            foreach ($token in @($fileTokens)) {
+                if ($token.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment -and $token.Text -match 'LicenseType|Get-AuditLogLicenceTypeCategory') { $found.Add("${relative}:$($token.Extent.StartLineNumber)") }
+            }
+        }
+        @($found) | Should -BeNullOrEmpty -Because "no other production file reads the licence type; found at: $($found -join ', ')"
+    }
+    It 'control: the scan can fail: a read of the field in another function, in a string, in a member name and in a here-string is found with its function, and a comment is not' {
+        $planted = @'
+function Elsewhere { $x = $record['LicenseType'] }
+function Member { $record.LicenseType }
+function Quoted { 'the LicenseType field' }
+function Heredoc { @"
+LicenseType
+"@ }
+# LicenseType in a comment
+function Get-AuditLogLicenceTypeCategory { $record['LicenseType'] }
+'@
+        $plantedTokens = $null; $plantedErrors = $null
+        $plantedAst = [System.Management.Automation.Language.Parser]::ParseInput($planted, [ref]$plantedTokens, [ref]$plantedErrors)
+        @($plantedErrors).Count | Should -Be 0 -Because 'a control source that does not parse proves nothing'
+        $owners = @(& $script:ltOwnersOf $plantedAst $plantedTokens 'LicenseType')
+        $owners | Should -Be @('Elsewhere', 'Get-AuditLogLicenceTypeCategory', 'Heredoc', 'Member', 'Quoted') -Because 'every code occurrence is attributed to its function and the comment line is not one'
     }
 }
 
@@ -5378,8 +5999,8 @@ $global:ProbeCalls | ForEach-Object { $_ }
             $result.AuditLogProfile = @{ 'leak-ZZ@x' = @{ CopilotInteractions = 1 } }; $result.Families.copilot.RecordCount = 1; $result.Families.copilot.ReturnedCount = 1; $result.Families.powerapps.ReturnedCount = 1
             $global:LoaAuditProbeResult = $result
             $global:LoaAuditProbeObservations = @(
-                , @('copilot', 'CopilotInteraction', 'Teams', $true, 'microsoftCopilot', 'auditData')
-                , @('powerapps', 'AppLaunched', '', $false, '', '')
+                , @('copilot', 'CopilotInteraction', 'Teams', $true, 'microsoftCopilot', 'auditData', 'Copilot.MicrosoftCopilot.BizChat', 'Premium', 'eligible human actor')
+                , @('powerapps', 'AppLaunched', '', $false, '', '', '', '', 'eligible human actor')
             )
         }
         # Runs the tool in this process with the five doubles and the given arguments. Returns the streams (every record, in order), the text
@@ -5596,12 +6217,35 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $ran.Text | Should -Match '(?m)^\s*Warnings from the run: 1\s*$'
         $ran.Text.Contains('  Audit log - a fixed warning text from the submission.') | Should -BeTrue
     }
-    It 'gives the drain an observer that collects the six-value tuples, and the submission a UTC now' {
+    It 'gives the drain an observer that collects the nine-value tuples, and the submission a UTC now' {
         Invoke-ProbeTool @{} | Out-Null
         $global:LoaAuditProbeObserveBlock | Should -BeOfType ([scriptblock])
         $global:LoaAuditProbeSubmitNow | Should -BeOfType ([datetime])
         ([datetime]$global:LoaAuditProbeSubmitNow).Kind | Should -Be ([DateTimeKind]::Utc)
         [math]::Abs(([datetime]::UtcNow - [datetime]$global:LoaAuditProbeSubmitNow).TotalSeconds) | Should -BeLessThan 120
+    }
+    It 'names the nine observation values in its observer, in the order the collector hands them over, and stores them as one nine-value tuple in that order (ID-5)' {
+        $assignments = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$observe' }, $true))
+        $assignments.Count | Should -Be 1 -Because 'the observer is made once'
+        $block = $assignments[0].Right.Expression.ScriptBlock
+        $names = @('Family', 'Operation', 'AppHost', 'HasMessages', 'IdentityFamily', 'IdentitySource', 'IdentityForm', 'LicenceCategory', 'ActorCategory')
+        @($block.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) | Should -Be $names -Because 'an observer that names fewer parameters drops the values the diagnostic lines are made of'
+        $arrays = @($block.FindAll({ param($node) $node -is [System.Management.Automation.Language.ArrayExpressionAst] }, $true))
+        $arrays.Count | Should -Be 1
+        @($arrays[0].SubExpression.Statements[0].PipelineElements[0].Expression.Elements | ForEach-Object { $_.VariablePath.UserPath }) | Should -Be $names -Because 'and stores them in the order the summary reads them'
+    }
+    It 'carries the identity form, the licence-type category and the actor category from the collector to the printed summary' {
+        $global:LoaAuditProbeObservations = @(
+            , @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData', 'Copilot.M365Copilot.Apps', 'Starter', 'eligible human actor')
+            , @('copilot', 'BotCreate', '', $false, 'absent', '', '', 'missing', 'missing or unresolved actor')
+        )
+        $ran = Invoke-ProbeTool @{}
+        $lines = @($ran.Streams | ForEach-Object { "$_" })
+        $lines | Should -Contain "copilot identity form 'Copilot.M365Copilot.Apps', identity microsoftCopilot: 1 record(s)"
+        $lines | Should -Contain "copilot licence type Starter, identity form 'Copilot.M365Copilot.Apps': 1 record(s)"
+        $lines | Should -Contain "copilot operation 'CopilotInteraction', actor eligible human actor: 1 record(s)"
+        $lines | Should -Contain "copilot operation 'BotCreate', actor missing or unresolved actor: 1 record(s)"
+        $ran.ExitCode | Should -BeNullOrEmpty
     }
     It 'passes the preflight''s answer to the submission as it is: <Answer> reads as <Seen>' -ForEach @(
         @{ Answer = $true; Seen = $true }, @{ Answer = $false; Seen = $false }, @{ Answer = $null; Seen = $null }, @{ Answer = 'True'; Seen = $null }

@@ -30,11 +30,15 @@
 #
 # A Copilot record is classified by its documented AppIdentity FIRST (owner decision 2026-10-18, "AppIdentity before AppHost"): the prefix
 # Copilot.Studio. is a Copilot Studio agent, Copilot.MicrosoftCopilot. is Microsoft 365 Copilot and any other identity is something else,
-# whatever the host. Only a record with no identity at all falls back to its AppHost, through a short explicit table of hosts that are
+# whatever the host. Since the identity fix (owner decisions ID-1 to ID-8, 2026-10-24) Copilot.M365Copilot. is Microsoft 365 Copilot too (an
+# OBSERVED alias, first seen on the probe of a tenant whose log records, not a documented schema guarantee) and MicrosoftAgent. on a
+# CopilotInteraction is a Microsoft first-party agent, a class and a counter of its own that is never a Copilot interaction. Only a record with
+# no identity at all falls back to its AppHost, through a short explicit table of hosts that are
 # documented Microsoft 365 Copilot surfaces no agent is published to; a shared host such as Teams is not in it. Only a prompt on an
 # identity-confirmed Microsoft 365 Copilot interaction is counted, so a host-only match can never supply the veto that COPILOT_RECLAIM
 # takes from CopilotPrompts. The raw AppIdentity (a Studio identity carries an application id) is read, classified and dropped: it never
-# reaches the profile, a log line, a stream or the probe, which sees only its normalised family and where it was found.
+# reaches the profile, a log line, a stream or the probe, which sees only its normalised family, where it was found and its FORM, built from
+# finite lists of Microsoft's own labels (Get-AuditLogIdentityForm) so that no other component of an identity can be printed.
 #
 # Every Graph call of the lane goes through the private Invoke-AuditLogRequest, which owns attempts, waits and the
 # deadline: it calls Invoke-GraphWithRetry with -MaxRetries 0 (the helper makes one attempt and never sleeps on its own)
@@ -107,9 +111,10 @@ $script:AuditLogFamilyDefinitions = @(
 #   powerapps  records of record type powerAppsApp were returned, and LaunchPowerApp is among their operations as Graph spells it;
 #   flow       microsoftFlow records were returned with at least one of the four authoring operations (CreateFlow, EditFlow, EditPermissions,
 #              PutPermissions) as Graph spells it;
-#   copilot    CopilotInteraction records were returned with the identity found where this module reads it (auditData.AppIdentity, then
-#              auditData.CopilotEventData.AppIdentity), AND at least one Bot* authoring operation was seen as Graph spells it (else the family's
-#              agent-authoring zero stays unread).
+#   copilot    CopilotInteraction records were returned carrying an identity in Learn's form (Copilot.MicrosoftCopilot.<app>) or in the observed
+#              alias (Copilot.M365Copilot.<surface>, first seen on the probe of 2026-10-24), the identity found where this module reads it
+#              (auditData.AppIdentity, then auditData.CopilotEventData.AppIdentity), AND at least one Bot* authoring operation was seen as Graph
+#              spells it (else the family's agent-authoring zero stays unread).
 # The orchestrator threads a COPY of this list into the TenantContext as AuditLogConfirmedFamilies (Get-AuditLogConfirmedFamilies).
 $script:AuditLogConfirmedFamilies = [string[]]@()
 
@@ -126,10 +131,16 @@ $script:AuditLogFlowAuthoringOperations = [string[]]@('CreateFlow', 'EditFlow', 
 # Copilot apps use Copilot.MicrosoftCopilot.<app> (Copilot.MicrosoftCopilot.Microsoft365Copilot, Copilot.MicrosoftCopilot.BizChat), a
 # custom Copilot Studio app uses Copilot.Studio.<appId>, and every other product has a family of its own (Copilot.Security.*,
 # Copilot.Fabric.*, Copilot.TeamCopilot.*, ConnectedAIApp.*, AIApp.*). A prefix is matched whole, dots included, at the start of the
-# value, and needs a remainder that is not blank. This list is the one place the two recognised families are written.
+# value, and needs a remainder that is not blank. This list is the one place the recognised families are written.
+# Copilot.M365Copilot.<surface> is an OBSERVED ALIAS of the Microsoft 365 Copilot family (the first probe on a tenant whose audit log records,
+# 2026-10-24: Apps, Bizchat, WebChat and CoworkChat, never the documented Copilot.MicrosoftCopilot.* form there); it is not in Learn's schema.
+# MicrosoftAgent.<app>.<agent> is a Microsoft first-party agent (61 drafting-agent records on that probe): its own family, so it can never
+# be read as Microsoft 365 Copilot or as a Copilot Studio agent. Get-AuditLogRecordClass says what each family becomes.
 $script:AuditLogIdentityFamilies = @(
     @{ Prefix = 'Copilot.MicrosoftCopilot.'; Family = 'microsoftCopilot' }
+    @{ Prefix = 'Copilot.M365Copilot.'; Family = 'microsoftCopilot' }
     @{ Prefix = 'Copilot.Studio.'; Family = 'studio' }
+    @{ Prefix = 'MicrosoftAgent.'; Family = 'microsoftAgent' }
 )
 # The HOST FALLBACK table (owner decision 2026-10-18, "AppIdentity before AppHost"): the AppHost values that classify a Copilot interaction
 # which carries NO AppIdentity as a Microsoft 365 Copilot interaction, HOST-ONLY (a class of its own, never a source of counted
@@ -187,6 +198,31 @@ $script:AuditLogWebSearchPluginId = 'BingWebSearch'
 # The user types of a person. system, application, servicePrincipal, blank and anything else are not people.
 $script:AuditLogUserTypes = [string[]]@('regular', 'admin', 'guest')
 
+# The lists behind the probe's DIAGNOSTIC lines (identity fix, owner decisions ID-4 and ID-5, 2026-10-24). They decide nothing about a record: the
+# probe prints what they name and masks everything else, because a short string in a record is not necessarily safe to print. Every list is
+# finite and compared exactly, without regard to case, and a match prints the list's own spelling, so no pattern of any kind is an allowlist.
+# What the probe prints for any identity component, Studio remainder or agent name that is not on a list.
+$script:AuditLogMaskedLabel = '<masked>'
+# The surface of a Microsoft 365 Copilot identity, the component after Copilot.MicrosoftCopilot. and after Copilot.M365Copilot.: the four surfaces
+# the first probe on a recording tenant showed (Bizchat there and BizChat in Learn are one entry, printed as BizChat) and Learn's Microsoft365Copilot.
+$script:AuditLogIdentitySurfaceNames = [string[]]@('Apps', 'BizChat', 'WebChat', 'CoworkChat', 'Microsoft365Copilot')
+# The app of a MicrosoftAgent identity, the component after MicrosoftAgent.: the drafting agent's app and the Microsoft 365 apps. The AGENT component
+# that follows it is never on a list: it always prints masked.
+$script:AuditLogIdentityAgentAppNames = [string[]]@('OutlookDraftsChatSteering', 'Word', 'Excel', 'PowerPoint', 'Outlook')
+# The licence types the probe names (the field is undocumented; the first probe showed Premium, Starter or nothing). Any other value is only counted as
+# unrecognised, and no licence type changes a class, a count or a reader (ID-4).
+$script:AuditLogLicenceTypeNames = [string[]]@('Premium', 'Starter')
+$script:AuditLogLicenceMissing = 'missing'
+$script:AuditLogLicenceUnrecognised = 'unrecognised'
+# The user types that NAME a non-person actor (Graph's auditLogUserType, plus agent for Purview's type 11, an AI agent, should Graph return it as
+# text). Every other value that is not a person (reserved, dcAdmin, partnerTechnician, unknownFutureValue, a missing or non-text type) is unresolved:
+# it may be a person who is not the assessed user, or an agent Graph reports as unknownFutureValue, so it is called neither human nor non-human.
+$script:AuditLogNonHumanUserTypes = [string[]]@('system', 'application', 'servicePrincipal', 'customPolicy', 'systemPolicy', 'agent')
+# The three actor categories of the probe's lines (ID-5), written once.
+$script:AuditLogActorHuman = 'eligible human actor'
+$script:AuditLogActorNonHuman = 'explicit non-human actor'
+$script:AuditLogActorUnresolved = 'missing or unresolved actor'
+
 # Lookups built once from the tables above and from the family definitions, all case-insensitive and ordinal.
 $script:AuditLogFamilyNames = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:AuditLogFamilyDefinitions.Name), [StringComparer]::OrdinalIgnoreCase)
 $script:AuditLogLaunchOperationSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogLaunchOperations, [StringComparer]::OrdinalIgnoreCase)
@@ -201,6 +237,16 @@ foreach ($hostTableName in $script:AuditLogCopilotHostLabelNames) {
     $script:AuditLogCopilotHostLabels.Add($hostTableName, $hostTableLabel)
 }
 Remove-Variable -Name hostTableName, hostTableLabel -ErrorAction SilentlyContinue
+# The probe's lists as lookups from any spelling to the list's own: a match returns the stored spelling, so the probe prints a constant of the list
+# and never the text it was given.
+$script:AuditLogIdentitySurfaces = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogIdentityAgentApps = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogLicenceTypes = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($probeListName in $script:AuditLogIdentitySurfaceNames) { $script:AuditLogIdentitySurfaces.Add($probeListName, $probeListName) }
+foreach ($probeListName in $script:AuditLogIdentityAgentAppNames) { $script:AuditLogIdentityAgentApps.Add($probeListName, $probeListName) }
+foreach ($probeListName in $script:AuditLogLicenceTypeNames) { $script:AuditLogLicenceTypes.Add($probeListName, $probeListName) }
+Remove-Variable -Name probeListName -ErrorAction SilentlyContinue
+$script:AuditLogNonHumanUserTypeSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogNonHumanUserTypes, [StringComparer]::OrdinalIgnoreCase)
 # createdDateTime is read as UTC: an offset is converted and a value without a zone is taken as UTC.
 $script:AuditLogParseStyles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal
 
@@ -418,14 +464,16 @@ function Get-AuditLogCopilotHostLabel {
 # The AppIdentity of a copilot-family record, as a normalised family and the place it was found: never the raw value. Learn does not say
 # where the property sits in the Graph record, so auditData is read first and auditData.CopilotEventData second, and the FIRST value that is
 # not blank after trimming decides. Returns @{ Family; Source }.
-#   Family  microsoftCopilot  the value starts with Copilot.MicrosoftCopilot. and something that is not blank follows it
+#   Family  microsoftCopilot  the value starts with Copilot.MicrosoftCopilot. (Learn's form) or Copilot.M365Copilot. (the observed alias) and
+#                             something that is not blank follows it
 #           studio            the value starts with Copilot.Studio. and something that is not blank follows it
-#           other             a value is present and is neither: another product's identity, an unknown family, a recognised prefix with
+#           microsoftAgent    the value starts with MicrosoftAgent. and something that is not blank follows it (a Microsoft first-party agent)
+#           other             a value is present and is none of these: another product's identity, an unknown family, a recognised prefix with
 #                             nothing after it, or a value that is not text at all (present but malformed, so the host is not consulted)
 #           absent            no value, or only blank ones
 #   Source  auditData or eventData, where the deciding value was found; '' for absent.
-# The match is on the whole dotted prefix at the start of the trimmed value, compared case-insensitively. The words Studio and
-# MicrosoftCopilot are never looked for inside a string. The value is read, classified and dropped: a Studio identity carries an
+# The match is on the whole dotted prefix at the start of the trimmed value, compared case-insensitively. The words Studio, M365Copilot,
+# MicrosoftCopilot and MicrosoftAgent are never looked for inside a string. The value is read, classified and dropped: a Studio identity carries an
 # application id, so nothing of it is returned, logged or stored.
 function Get-AuditLogCopilotIdentity {
     [CmdletBinding()]
@@ -490,7 +538,7 @@ function Get-AuditLogCopilotEventData {
 function Get-AuditLogRecordClass {
     <#
     .SYNOPSIS
-        Classifies one audit record of a family: launch, flowAuthoring, agentAuthoring, copilot, copilotByHost, agent, other or skip.
+        Classifies one audit record of a family: launch, flowAuthoring, agentAuthoring, copilot, copilotByHost, agent, firstPartyAgent, other or skip.
     .DESCRIPTION
         A record is the Graph auditLogRecord: id, createdDateTime, operation, userPrincipalName, userType, service and
         auditData. 'skip' comes before any family rule: the actor must be a user (Test-AuditLogUserActor) or the record
@@ -502,7 +550,11 @@ function Get-AuditLogRecordClass {
                        1. agentAuthoring when the operation is a Bot* authoring operation, whatever the identity or the host.
                        2. A record that carries an AppIdentity (Get-AuditLogCopilotIdentity) is decided by the identity alone and
                           its host is never consulted: agent for Copilot.Studio.<something>, copilot for
-                          Copilot.MicrosoftCopilot.<something> (IDENTITY-CONFIRMED, whatever its host), other for any other value.
+                          Copilot.MicrosoftCopilot.<something> and for the observed alias Copilot.M365Copilot.<something>
+                          (IDENTITY-CONFIRMED, whatever its host), firstPartyAgent for MicrosoftAgent.<something> on a
+                          CopilotInteraction operation (a Microsoft first-party agent: human workload activity and nothing more, never a
+                          Copilot interaction, a prompt or a Studio agent; the same identity on any other operation that is not Bot*
+                          is other), other for any other value.
                        3. A record with no identity, or a blank one, is decided by its AppHost: copilotByHost when the host is in the
                           fallback table (Get-AuditLogCopilotHosts; HOST-ONLY), else other. A shared or ambiguous host such as Teams
                           is not in the table.
@@ -530,11 +582,15 @@ function Get-AuditLogRecordClass {
             return 'other'
         }
         'copilot' {
+            # A Bot* operation is agent authoring whatever the identity says, a MicrosoftAgent identity included (identity fix, review finding IF-R3):
+            # this check stays FIRST. A change to that precedence is an authoring-policy decision, not part of the identity fix.
             if ($operation.StartsWith('Bot', [System.StringComparison]::OrdinalIgnoreCase)) { return 'agentAuthoring' }
             $identity = Get-AuditLogCopilotIdentity -Record $Record
             switch ($identity.Family) {
                 'studio' { return 'agent' }
                 'microsoftCopilot' { return 'copilot' }
+                # A Microsoft first-party agent counts on the interaction operation alone: another operation is not the interaction the metric names.
+                'microsoftAgent' { if ($operation -ieq 'CopilotInteraction') { return 'firstPartyAgent' } return 'other' }
                 'other' { return 'other' }
             }
             $eventData = Get-AuditLogCopilotEventData -Record $Record
@@ -565,25 +621,28 @@ function New-AuditLogProfileStore {
 # IDENTITY-CONFIRMED Microsoft 365 Copilot interactions (class 2) that carried message metadata, and PromptCount sums their prompts;
 # a host-only class-2 record adds to CopilotInteractions and to neither of them. UndatedInteractions counts the class-2 records whose
 # timestamp could not be read: each is an interaction and adds no day to the set, so beside even one of them the day count is a lower
-# bound, which the finalized entry says through CopilotDaysVerified.
+# bound, which the finalized entry says through CopilotDaysVerified. MicrosoftAgentInteractions counts the Microsoft first-party agent
+# interactions (class firstPartyAgent) and nothing else is counted for such a record: no Copilot interaction, prompt, day, host, grounded
+# or plugin figure, no Studio agent interaction and no authoring event.
 function Initialize-AuditLogUserAccumulator {
     return @{
-        AppLaunches          = 0
-        AppIds               = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        AppLast              = $null
-        FlowAuthoringEvents  = 0
-        CopilotInteractions  = 0
-        UndatedInteractions  = 0
-        MetadataRecords      = 0
-        PromptCount          = 0
-        Days                 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        CopilotLast          = $null
-        HostCounts           = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
-        Grounded             = 0
-        Plugins              = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        AgentInteractions    = 0
-        AgentAuthoringEvents = 0
-        OtherInteractions    = 0
+        AppLaunches                = 0
+        AppIds                     = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        AppLast                    = $null
+        FlowAuthoringEvents        = 0
+        CopilotInteractions        = 0
+        UndatedInteractions        = 0
+        MetadataRecords            = 0
+        PromptCount                = 0
+        Days                       = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        CopilotLast                = $null
+        HostCounts                 = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
+        Grounded                   = 0
+        Plugins                    = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        AgentInteractions          = 0
+        AgentAuthoringEvents       = 0
+        OtherInteractions          = 0
+        MicrosoftAgentInteractions = 0
     }
 }
 
@@ -705,6 +764,8 @@ function Add-AuditLogRecord {
         to the actor's entry, which is created by the first record that counts. In the copilot family:
           agentAuthoring  AgentAuthoringEvents.
           agent           AgentInteractions (a Copilot Studio identity); nothing else is counted for it.
+          firstPartyAgent MicrosoftAgentInteractions (a MicrosoftAgent.* identity on a CopilotInteraction); ALONE: no Copilot interaction,
+                          prompt, day, host, grounded or plugin figure, no agent or authoring event and no other-interaction count.
           copilot and     "class 2": CopilotInteractions, CopilotDaysActive, CopilotLastInteractionUtc, CopilotHosts,
           copilotByHost   CopilotGroundedInteractions and CopilotPluginsEnabled. PROMPTS are counted on the copilot class
                           (IDENTITY-CONFIRMED) only: a copilotByHost record (HOST-ONLY) never supplies a prompt, and as a
@@ -754,6 +815,7 @@ function Add-AuditLogRecord {
         'copilot' { Add-AuditLogAccumulatorCopilot -Accumulator $accumulator -EventData (Get-AuditLogCopilotEventData -Record $Record) -TimeUtc $timeUtc -IdentityConfirmed $true }
         'copilotByHost' { Add-AuditLogAccumulatorCopilot -Accumulator $accumulator -EventData (Get-AuditLogCopilotEventData -Record $Record) -TimeUtc $timeUtc -IdentityConfirmed $false }
         'agent' { $accumulator.AgentInteractions++ }
+        'firstPartyAgent' { $accumulator.MicrosoftAgentInteractions++ }
         'other' { $accumulator.OtherInteractions++ }
     }
     return $true
@@ -812,6 +874,7 @@ function ConvertTo-AuditLogProfileEntry {
         AgentInteractions           = [int]$acc.AgentInteractions
         AgentAuthoringEvents        = [int]$acc.AgentAuthoringEvents
         CopilotOtherInteractions    = [int]$acc.OtherInteractions
+        MicrosoftAgentInteractions  = [int]$acc.MicrosoftAgentInteractions
     }
 }
 
@@ -821,15 +884,16 @@ function Complete-AuditLogProfile {
         Turns the profile store into the finalized per-user profile: user principal name -> one flat entry.
     .DESCRIPTION
         Returns a new hashtable keyed by user principal name (case-insensitive). The store is not changed, so the call
-        may be repeated. Every entry carries the same sixteen keys: AppLaunches, AppsDistinct, AppLastLaunchUtc,
+        may be repeated. Every entry carries the same seventeen keys: AppLaunches, AppsDistinct, AppLastLaunchUtc,
         FlowAuthoringEvents, CopilotInteractions, CopilotPrompts, CopilotPromptsVerified, CopilotDaysVerified,
         CopilotDaysActive, CopilotLastInteractionUtc, CopilotHosts, CopilotGroundedInteractions, CopilotPluginsEnabled,
-        AgentInteractions, AgentAuthoringEvents and CopilotOtherInteractions. Counts are [int]; dates are UTC 'yyyy-MM-ddTHH:mm:ssZ' text or
+        AgentInteractions, AgentAuthoringEvents, CopilotOtherInteractions and MicrosoftAgentInteractions (the Microsoft first-party agent
+        interactions, counted nowhere else). Counts are [int]; dates are UTC 'yyyy-MM-ddTHH:mm:ssZ' text or
         ''; CopilotHosts is '' or "Chat 1; Teams 2" (BizChat, Bing, Edge, M365App and Office count as Chat). No name, URL, id or app name of the
         payload, and no user principal name, is in an entry: the user principal name is only the key.
 
         CopilotPrompts counts the messages with isPrompt = true on the user's IDENTITY-CONFIRMED Microsoft 365 Copilot
-        interactions (identity Copilot.MicrosoftCopilot.*); a prompt on a host-only record, a Copilot Studio agent
+        interactions (identity Copilot.MicrosoftCopilot.* or the observed alias Copilot.M365Copilot.*); a prompt on a host-only record, a Copilot Studio agent
         conversation or any other record is never counted. A positive count is kept whatever the user's other
         interactions carried. It is 0 only when EVERY Microsoft 365 Copilot interaction of the user (identity-confirmed or
         host-only) is identity-confirmed and carried message metadata (a Messages array holding at least one message object
@@ -1686,11 +1750,111 @@ function Test-AuditLogPromptFlag {
     return $false
 }
 
-# What the observer is told about one returned record, and nothing else, as six values: the family, the operation, the Copilot AppHost
+# One identity component or licence type as the probe prints it: the spelling of the finite list ($Allowed) when the text is on it (compared exactly,
+# without regard to case), else $Otherwise. The text that was given is never returned.
+function Get-AuditLogAllowedLabel {
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Collections.Generic.Dictionary[string, string]]$Allowed,
+        [AllowNull()][AllowEmptyString()][string]$Value,
+        [Parameter(Mandatory)][string]$Otherwise
+    )
+
+    $listed = ''
+    if (-not [string]::IsNullOrEmpty($Value) -and $Allowed.TryGetValue($Value, [ref]$listed)) { return $listed }
+    return $Otherwise
+}
+
+# The FORM of a copilot-family record's AppIdentity, for the probe only (identity fix, owner decision ID-5, review finding IF-R1): the identity's shape
+# with every component that is not on a finite list replaced by <masked>, so that nothing of the record reaches the probe except a constant of this module.
+#   Learn's form, the alias    Copilot.MicrosoftCopilot.<surface> and Copilot.M365Copilot.<surface>: the surface when it is on the list, else <masked>;
+#                              each further component <masked> (one mask apiece: the shape shows, the text does not)
+#   a Studio identity          Copilot.Studio.<masked>, whatever follows the prefix
+#   a first-party agent        MicrosoftAgent.<app>.<masked>: the app when it is on the list, else <masked>; the AGENT component and every further
+#                              one always <masked>: no name pattern is an allowlist
+#   any other value            <masked> as a whole: another product's identity, an unknown family, a recognised prefix with nothing after it, a value
+#                              that is not text
+#   no identity                ''
+# The label of a recognised identity is the table's own spelling of its prefix without the closing dot. The identity is the one
+# Get-AuditLogCopilotIdentity returned for the record, so the form and the family cannot disagree about which value decided.
+function Get-AuditLogIdentityForm {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$Record, [Parameter(Mandatory)][hashtable]$Identity)
+
+    $masked = $script:AuditLogMaskedLabel
+    $family = [string]$Identity.Family
+    if ($family -eq 'absent') { return '' }
+    $value = $null
+    if ($Identity.Source -eq 'auditData' -and $Record['auditData'] -is [System.Collections.IDictionary]) { $value = $Record['auditData']['AppIdentity'] }
+    elseif ($Identity.Source -eq 'eventData') {
+        $eventData = Get-AuditLogCopilotEventData -Record $Record
+        if ($null -ne $eventData) { $value = $eventData['AppIdentity'] }
+    }
+    if ($family -eq 'other' -or $value -isnot [string]) { return $masked }
+    $text = $value.Trim()
+    foreach ($known in $script:AuditLogIdentityFamilies) {
+        $prefix = [string]$known.Prefix
+        if (-not $text.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $label = $prefix.Substring(0, $prefix.Length - 1)
+        $parts = $text.Substring($prefix.Length).Split('.')
+        switch ([string]$known.Family) {
+            'studio' { return $label + '.' + $masked }
+            'microsoftCopilot' { $first = Get-AuditLogAllowedLabel -Allowed $script:AuditLogIdentitySurfaces -Value $parts[0] -Otherwise $masked }
+            'microsoftAgent' { $first = Get-AuditLogAllowedLabel -Allowed $script:AuditLogIdentityAgentApps -Value $parts[0] -Otherwise $masked }
+            default { return $masked }
+        }
+        $form = $label + '.' + $first
+        for ($index = 1; $index -lt $parts.Count; $index++) { $form += '.' + $masked }
+        return $form
+    }
+    return $masked
+}
+
+# The licence-type CATEGORY of a copilot-family record, for the probe only (identity fix, owner decisions ID-4 and ID-5, review clarification C6):
+# Premium, Starter, missing (the field is absent or blank) or unrecognised (anything else, a value that is not text included). THE ONE place in this
+# module that reads the record's raw LicenseType, and Get-AuditLogObservation is its only caller: no class, count, stamp or reader uses the field or
+# the category (a Starter interaction counts like any other, and what a licence type means for an entitlement is unverified). The field is undocumented.
+# It is read from CopilotEventData first and from auditData second, like the identity, and the first value that is not blank decides.
+function Get-AuditLogLicenceTypeCategory {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$Record)
+
+    $candidates = [System.Collections.Generic.List[object]]::new()
+    $eventData = Get-AuditLogCopilotEventData -Record $Record
+    if ($null -ne $eventData) { $candidates.Add($eventData['LicenseType']) }
+    $auditData = $Record['auditData']
+    if ($auditData -is [System.Collections.IDictionary]) { $candidates.Add($auditData['LicenseType']) }
+    foreach ($candidate in $candidates) {
+        if ($null -eq $candidate) { continue }
+        if ($candidate -isnot [string]) { return $script:AuditLogLicenceUnrecognised }
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        return Get-AuditLogAllowedLabel -Allowed $script:AuditLogLicenceTypes -Value $candidate.Trim() -Otherwise $script:AuditLogLicenceUnrecognised
+    }
+    return $script:AuditLogLicenceMissing
+}
+
+# The ACTOR category of a record, for the probe only (owner decision ID-5): a person the assessment can credit, a non-person the record names outright,
+# or an actor the record leaves open. Test-AuditLogUserActor decides the first, so the probe line and the aggregation cannot disagree about who is a
+# person; the second is a user type on the explicit non-human list (compared exactly, without regard to case); everything else is unresolved: a blank
+# or missing principal name beside a person type, a missing or non-text user type, reserved, dcAdmin, partnerTechnician (a person, but not the assessed
+# user), unknownFutureValue (which may hide an agent, as Purview's user type 11 is not in Graph's enum) and any value outside the lists.
+function Get-AuditLogActorCategory {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$Record)
+
+    if (Test-AuditLogUserActor -Record $Record) { return $script:AuditLogActorHuman }
+    $userType = $Record['userType']
+    if ($userType -is [string] -and $script:AuditLogNonHumanUserTypeSet.Contains($userType)) { return $script:AuditLogActorNonHuman }
+    return $script:AuditLogActorUnresolved
+}
+
+# What the observer is told about one returned record, and nothing else, as nine values: the family, the operation, the Copilot AppHost
 # ('' for any other family or when the payload has none), whether the record carries message metadata, and for a copilot-family record
-# the NORMALISED identity family (microsoftCopilot, studio, other or absent) and where the identity was found (auditData, eventData or
-# ''); both are '' for the powerapps and flow families. The raw AppIdentity never enters the tuple: a Studio identity carries an
-# application id.
+# the NORMALISED identity family (microsoftCopilot, studio, microsoftAgent, other or absent), where the identity was found (auditData, eventData or
+# ''), the identity's FORM (Get-AuditLogIdentityForm: a constant built from finite lists, <masked> in place of any other component) and the
+# licence-type CATEGORY (Get-AuditLogLicenceTypeCategory); those four are '' for the powerapps and flow families. The ninth value is the ACTOR category
+# of every family's record (Get-AuditLogActorCategory). The raw AppIdentity, the principal name, the licence type and the message content never enter
+# the tuple: a Studio identity carries an application id.
 function Get-AuditLogObservation {
     [OutputType([object[]])]
     param([Parameter(Mandatory)][string]$Family, [Parameter(Mandatory)][hashtable]$Record)
@@ -1699,6 +1863,8 @@ function Get-AuditLogObservation {
     $hasMessages = $false
     $identityFamily = ''
     $identitySource = ''
+    $identityForm = ''
+    $licenceCategory = ''
     if ($Family -eq 'copilot') {
         $eventData = Get-AuditLogCopilotEventData -Record $Record
         if ($null -ne $eventData) {
@@ -1708,8 +1874,11 @@ function Get-AuditLogObservation {
         $identity = Get-AuditLogCopilotIdentity -Record $Record
         $identityFamily = [string]$identity.Family
         $identitySource = [string]$identity.Source
+        $identityForm = Get-AuditLogIdentityForm -Record $Record -Identity $identity
+        $licenceCategory = Get-AuditLogLicenceTypeCategory -Record $Record
     }
-    return , @($Family, [string]$Record['operation'], $appHost, $hasMessages, $identityFamily, $identitySource)
+    $actorCategory = Get-AuditLogActorCategory -Record $Record
+    return , @($Family, [string]$Record['operation'], $appHost, $hasMessages, $identityFamily, $identitySource, $identityForm, $licenceCategory, $actorCategory)
 }
 
 # One record of a page into the profile. Returns $false when the record could not be handled. Nothing of a failure is kept, not
@@ -2113,10 +2282,13 @@ function Complete-AuditLogQueries {
 
         Observe, when given, is called for every unique record the service returned (right after Add-AuditLogRecord, when the
         family's set of ids grew across that call, so a record the tables skip or do not classify is seen and a repeat or a
-        record without an id never is) with exactly six arguments: the family, the operation, the Copilot AppHost ('' outside
+        record without an id never is) with exactly nine arguments: the family, the operation, the Copilot AppHost ('' outside
         the copilot family), whether the record carries message metadata, and the identity family and where it was found (the
-        normalised family microsoftCopilot, studio, other or absent and auditData, eventData or '' for a copilot-family record;
-        '' and '' for the others). The raw AppIdentity is never passed. A test seam and the probe's window.
+        normalised family microsoftCopilot, studio, microsoftAgent, other or absent and auditData, eventData or '' for a copilot-family
+        record; '' and '' for the others), then the identity FORM (a constant built from finite lists of Microsoft's own labels, <masked>
+        in place of any other component) and the licence-type category (Premium, Starter, missing or unrecognised) of a copilot-family
+        record ('' for the others) and the actor category of every record (eligible human actor, explicit non-human actor or missing
+        or unresolved actor). The raw AppIdentity, the principal name and the licence type are never passed. A test seam and the probe's window.
 
         One WARN log line and one SkippedWarnings line (the same text) per family that was not read completely, naming the
         counts and the causes only; one console line and one INFO line, "Audit log: R record(s), S of T slice(s) drained, F
@@ -2192,10 +2364,11 @@ function Complete-AuditLogQueries {
 # tools/Invoke-AuditLogProbe.ps1 runs one small collection against a real tenant and prints this summary of what the drain found, after the
 # tool's own progress lines and the collector's own console lines (which carry counts only). The summary is built here, inside the module, so
 # that it can only hold what the module hands it: the handle, the drain's result and the observations the drain's -Observe seam delivered
-# (family, operation, AppHost, whether the record carries message metadata, the normalised identity family and where the identity was found).
-# The result's per-user profile, which is keyed by user principal name, is never looked at; no search id, date or time of the handle is read;
-# and the raw AppIdentity never reaches the observations in the first place. What is printed of a record is its operation and its AppHost,
-# which are Microsoft's own labels (a value that holds an '@', a '/' or a '\' is not one and is withheld), and counts.
+# (family, operation, AppHost, whether the record carries message metadata, the normalised identity family and where the identity was found,
+# the identity FORM, the licence-type category and the actor category). The result's per-user profile, which is keyed by user principal name, is
+# never looked at; no search id, date or time of the handle is read; and the raw AppIdentity, the licence type and the principal name never reach
+# the observations in the first place. What is printed of a record is its operation and its AppHost, which are Microsoft's own labels (a value that
+# holds an '@', a '/' or a '\' is not one and is withheld), the identity form and the two categories, which are constants of this module, and counts.
 
 # The longest value (an operation, an AppHost, an identity family) printed before it is cut. Microsoft's labels are far shorter; the cut only
 # guards against a value that is something else.
@@ -2290,10 +2463,24 @@ function Get-AuditLogProbeOperationNote {
     return 'unclassified: not in the module''s operation tables'
 }
 
-# One copilot-family observation into the tallies that only that family has: the identity family, where the identity was found, the AppHost
-# per identity family and the message-metadata count per identity family.
+# One count in a table of tables: the inner table of $Outer (made on its first use), and $Inner counted in it.
+function Add-AuditLogProbeNestedCount {
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Table,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Outer,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Inner
+    )
+
+    if (-not $Table.ContainsKey($Outer)) { $Table[$Outer] = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal) }
+    Add-AuditLogProbeCount -Table $Table[$Outer] -Key $Inner
+}
+
+# One copilot-family observation into the tallies that only that family has: the identity family, where the identity was found, the identity form per
+# identity family, the licence-type category per form, the AppHost per identity family and the message-metadata count per identity family.
 function Add-AuditLogProbeCopilotObservation {
-    param([Parameter(Mandatory)][hashtable]$Tally, [Parameter(Mandatory)][object[]]$Values)
+    # AllowNull: a mandatory array parameter refuses an array with a $null member, and a tuple with one (an observer that was handed fewer arguments
+    # than it names) must be read as blank members, not end the summary.
+    param([Parameter(Mandatory)][hashtable]$Tally, [Parameter(Mandatory)][AllowNull()][object[]]$Values)
 
     $appHost = [string]$Values[2]
     $hasMessages = ($Values[3] -is [bool]) -and $Values[3]
@@ -2301,6 +2488,8 @@ function Add-AuditLogProbeCopilotObservation {
     $identitySource = [string]$Values[5]
     Add-AuditLogProbeCount -Table $Tally.IdentityFamilies -Key $identityFamily
     if ($identitySource.Length -gt 0) { Add-AuditLogProbeCount -Table $Tally.IdentitySources -Key $identitySource }
+    Add-AuditLogProbeNestedCount -Table $Tally.FormsByIdentity -Outer $identityFamily -Inner ([string]$Values[6])
+    Add-AuditLogProbeNestedCount -Table $Tally.LicenceByForm -Outer ([string]$Values[6]) -Inner ([string]$Values[7])
     if (-not $Tally.HostsByIdentity.ContainsKey($identityFamily)) { $Tally.HostsByIdentity[$identityFamily] = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal) }
     Add-AuditLogProbeCount -Table $Tally.HostsByIdentity[$identityFamily] -Key $appHost
     if (-not $Tally.MetadataByIdentity.ContainsKey($identityFamily)) { $Tally.MetadataByIdentity[$identityFamily] = @{ With = 0; Without = 0 } }
@@ -2312,16 +2501,19 @@ function Add-AuditLogProbeCopilotObservation {
     }
 }
 
-# The tallies of the observations, in one pass. An observation that is not six values of a known family is counted in Ignored and read no
-# further.
+# The tallies of the observations, in one pass. An observation that is not nine values of a known family is counted in Ignored and read no
+# further. Actors holds, per family and operation, the records per actor category (every family's records carry one).
 function Get-AuditLogProbeTally {
     [OutputType([hashtable])]
     param([AllowNull()][System.Collections.IEnumerable]$Observations)
 
     $tally = @{
         Operations              = @{}
+        Actors                  = @{}
         IdentityFamilies        = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
         IdentitySources         = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
+        FormsByIdentity         = @{}
+        LicenceByForm           = @{}
         HostsByIdentity         = @{}
         MetadataByIdentity      = @{}
         MetadataWith            = 0
@@ -2330,13 +2522,17 @@ function Get-AuditLogProbeTally {
         InteractionWithMetadata = 0
         Ignored                 = 0
     }
-    foreach ($family in @(Get-AuditLogFamilies)) { $tally.Operations[$family] = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal) }
+    foreach ($family in @(Get-AuditLogFamilies)) {
+        $tally.Operations[$family] = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
+        $tally.Actors[$family] = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.Dictionary[string, int]]]::new([StringComparer]::Ordinal)
+    }
     foreach ($observation in $Observations) {
         $values = @($observation)
         $family = ''
         if ($values.Count -gt 0) { $family = ([string]$values[0]).ToLowerInvariant() }
-        if ($values.Count -ne 6 -or -not $script:AuditLogFamilyNames.Contains($family)) { $tally.Ignored++; continue }
+        if ($values.Count -ne 9 -or -not $script:AuditLogFamilyNames.Contains($family)) { $tally.Ignored++; continue }
         Add-AuditLogProbeCount -Table $tally.Operations[$family] -Key ([string]$values[1])
+        Add-AuditLogProbeNestedCount -Table $tally.Actors[$family] -Outer ([string]$values[1]) -Inner ([string]$values[8])
         if ($family -eq 'copilot') { Add-AuditLogProbeCopilotObservation -Tally $tally -Values $values }
     }
     return $tally
@@ -2436,11 +2632,18 @@ function Get-AuditLogProbeFamilyLine {
     if ($operations.Count -eq 0) { "$Family operations: none returned"; return }
     foreach ($operation in @(Get-AuditLogProbeSortedKey -Tally $operations)) {
         '{0} operation {1}: {2} record(s) ({3})' -f $Family, (Format-AuditLogProbeText -Text $operation -MaxLength $script:AuditLogProbeMaxLabelLength), $operations[$operation], (Get-AuditLogProbeOperationNote -Family $Family -Operation $operation)
+        # The actor categories of that operation's records (owner decision ID-5): who the records say acted, in the module's three words.
+        $actorTally = $null
+        if ($Tally.Actors[$Family].TryGetValue($operation, [ref]$actorTally)) {
+            foreach ($category in @(Get-AuditLogProbeSortedKey -Tally $actorTally)) {
+                '{0} operation {1}, actor {2}: {3} record(s)' -f $Family, (Format-AuditLogProbeText -Text $operation -MaxLength $script:AuditLogProbeMaxLabelLength), (Format-AuditLogProbeText -Text $category -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $actorTally[$category]
+            }
+        }
     }
 }
 
-# The copilot-only lines: the identity families, where the identity was found, the AppHost values per identity family against the fallback table,
-# and the message-metadata counts.
+# The copilot-only lines: the identity families, where the identity was found, the identity forms per identity family with the licence-type
+# category of each form's records, the AppHost values per identity family against the fallback table, and the message-metadata counts.
 function Get-AuditLogProbeCopilotLine {
     [OutputType([string])]
     param([Parameter(Mandatory)][hashtable]$Tally)
@@ -2452,6 +2655,18 @@ function Get-AuditLogProbeCopilotLine {
     }
     foreach ($source in @(Get-AuditLogProbeSortedKey -Tally $Tally.IdentitySources)) {
         'copilot identity found in {0}: {1} record(s)' -f (Format-AuditLogProbeText -Text $source -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $Tally.IdentitySources[$source]
+    }
+    # The forms are constants of this module (Get-AuditLogIdentityForm): printed as labels all the same, through the one scrub.
+    foreach ($identity in $identities) {
+        $formTally = $Tally.FormsByIdentity[$identity]
+        foreach ($form in @(Get-AuditLogProbeSortedKey -Tally $formTally)) {
+            $formText = Format-AuditLogProbeText -Text $form -MaxLength $script:AuditLogProbeMaxLabelLength
+            'copilot identity form {0}, identity {1}: {2} record(s)' -f $formText, (Format-AuditLogProbeText -Text $identity -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $formTally[$form]
+            $licenceTally = $Tally.LicenceByForm[$form]
+            foreach ($category in @(Get-AuditLogProbeSortedKey -Tally $licenceTally)) {
+                'copilot licence type {0}, identity form {1}: {2} record(s)' -f (Format-AuditLogProbeText -Text $category -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $formText, $licenceTally[$category]
+            }
+        }
     }
     foreach ($identity in $identities) {
         $hostTally = $Tally.HostsByIdentity[$identity]
@@ -2487,9 +2702,13 @@ function Get-AuditLogProbeSummary {
           - per family (powerapps, flow, copilot): its searches, its slices read to the end, days read, Loaded, Complete and PipelineObserved,
             the records the service returned and the records counted, and the DISTINCT operation strings of the records returned, each with its
             count and with what the module does with it ('counted as ...' or 'unclassified' when the module's tables do not know it); for
-            powerapps also the number of launch records returned;
-          - for the copilot family: the identity families seen (microsoftCopilot, studio, other, absent) with counts, where the identity was
-            found (auditData, eventData) with counts, the DISTINCT AppHost values per identity family with counts, each marked 'in the fallback
+            powerapps also the number of launch records returned; and, under each operation, the records per ACTOR category (eligible human
+            actor, explicit non-human actor, missing or unresolved actor: the module's own three words);
+          - for the copilot family: the identity families seen (microsoftCopilot, studio, microsoftAgent, other, absent) with counts, where the
+            identity was found (auditData, eventData) with counts, the identity FORMS per identity family with counts (a constant of the module:
+            Learn's form and the observed alias with their listed surface, Copilot.Studio.<masked>, MicrosoftAgent.<app>.<masked>, <masked> for
+            any other value) each with its records per licence-type category (Premium, Starter, missing, unrecognised), the DISTINCT AppHost
+            values per identity family with counts, each marked 'in the fallback
             table' or 'outside the fallback table' (Get-AuditLogCopilotHosts; the mark is about the host alone, whether or not the record carries
             an identity), and the records with and without message metadata (a message object with a boolean isPrompt): in all, among the
             CopilotInteraction records and per identity family;
@@ -2497,13 +2716,14 @@ function Get-AuditLogProbeSummary {
           - the elapsed time.
 
         What it never prints: the per-user profile or anything keyed by user principal name, a search id, a date or time (the handle's window
-        bounds and not-before time are never read), a URI, the tenant, a message, a file or app name, or the raw AppIdentity (it is not in the
-        observations). Operation and AppHost strings are Microsoft's own labels and are printed as they come, in single quotes, cut down to printable
+        bounds and not-before time are never read), a URI, the tenant, a message, a file or app name, a package id or an agent name, the raw
+        AppIdentity or the raw licence type (neither is in the observations: only the identity FORM, whose every component is on a finite list of the
+        module or masked, and the licence-type CATEGORY are). Operation and AppHost strings are Microsoft's own labels and are printed as they come, in single quotes, cut down to printable
         ASCII and to 64 characters, so a value that is something else can neither start a line of its own nor run on. A value that holds an '@', a
         '/' or a '\' (a user name, a link or a path; '://' holds a '/') is not a label: it is printed as (not a label) instead, one line for each
         distinct value and counted like any other.
 
-        An observation that is not six values of a known family is not read and is counted in one line. A handle or result of the wrong shape
+        An observation that is not nine values of a known family is not read and is counted in one line. A handle or result of the wrong shape
         never throws: the figure it lacks reads 'unknown'.
     .PARAMETER IngestionEnabled
         The preflight's answer: $true (on), $false (off); anything else, $null included, reads as unread.
@@ -2512,8 +2732,8 @@ function Get-AuditLogProbeSummary {
     .PARAMETER Result
         What Complete-AuditLogQueries returned.
     .PARAMETER Observations
-        The (family, operation, appHost, hasMessages, identityFamily, identitySource) tuples the drain's -Observe seam delivered, one per unique
-        record the service returned.
+        The (family, operation, appHost, hasMessages, identityFamily, identitySource, identityForm, licenceCategory, actorCategory) tuples the
+        drain's -Observe seam delivered, one per unique record the service returned.
     .PARAMETER Elapsed
         The time the probe spent submitting and reading.
     .PARAMETER Warnings
@@ -2543,7 +2763,7 @@ function Get-AuditLogProbeSummary {
         $lines.AddRange([string[]]@(Get-AuditLogProbeFamilyLine -Family $family -Handle $Handle -Result $Result -Tally $tally))
         if ($family -eq 'copilot') { $lines.AddRange([string[]]@(Get-AuditLogProbeCopilotLine -Tally $tally)) }
     }
-    if ($tally.Ignored -gt 0) { $lines.Add("Observations ignored (not six values of a known family): $($tally.Ignored)") }
+    if ($tally.Ignored -gt 0) { $lines.Add("Observations ignored (not nine values of a known family): $($tally.Ignored)") }
     $lines.Add('Note: the drain counts searches, slices and records; it does not count pages.')
     $seconds = [long][math]::Max(0, [math]::Floor($Elapsed.TotalSeconds))
     $lines.Add(('Elapsed (submitting and reading): {0}:{1:00}:{2:00}' -f [long][math]::Floor($seconds / 3600), [long][math]::Floor(($seconds % 3600) / 60), ($seconds % 60)))
