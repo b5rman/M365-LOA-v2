@@ -3957,6 +3957,27 @@ Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -S
             $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
         }
     }
+
+    It 'Stays syntactically valid JavaScript with the Copilot audit-log fields emitted in the Measured and both Observed states, a hostile host label included (node --check)' {
+        $holder = New-HeatmapUserRow -Upn 'cp@contoso.com' -Name 'Cara' -Category 'Copilot At Risk' -AllTags 'COPILOT_WATCHLIST' -Licenses 'SPE_E3; Microsoft_365_Copilot'
+        foreach ($pair in @(@('Copilot Interactions', '12'), @('Copilot Prompts', '3'), @('Copilot Days Active', '5'), @('Copilot Hosts', '</script><img src=x onerror=alert(1)>'), @('Copilot Grounded Interactions', '5'))) {
+            $holder | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1]
+        }
+        $pageNo = 0
+        foreach ($state in @('Copilot audit log: measured in the last 90 days', 'Copilot audit log: observed (period incomplete)', 'Copilot audit log: observed (coverage not confirmed)')) {
+            $pageNo++
+            $summary = @([PSCustomObject]@{ Tier = 'Copilot'; Category = $state; Users = ''; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' })
+            $html = Invoke-Heatmap -Rows @($holder) -Folder (Join-Path $TestDrive "jsguard-audit-$pageNo") -SummaryRows $summary
+            $html | Should -Match '"auditState":"(Measured|Observed)"' -Because 'non-vacuity: the page being checked carries the audit-log state'
+            $html | Should -Match '"CpInteractions":12' -Because 'non-vacuity: and the holder field'
+            $blocks = @(Get-InlineScriptBlocks -Html $html)
+            $blocks.Count | Should -Be 2 -Because 'a host label cannot end a script block: the JSON embed escapes the angle brackets'
+            foreach ($js in $blocks) {
+                $result = Test-NodeScriptSyntax -JsSource $js
+                $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
+            }
+        }
+    }
 }
 
 Describe 'Light theme: browser-painted colours and control contrast' {
@@ -5262,5 +5283,955 @@ console.log(JSON.stringify({ calls: calls, active: activeTileIdx }));
         $tile[0].users | Should -Be 3 -Because 'and the room count on the descriptive row the summary writes'
         $tile[0].savings | Should -Be 1249
         Get-RmKpi $html | Should -Be ([int][math]::Round(400 + $poolAmount + $roomsAmount, 0))
+    }
+}
+
+# ================================================================
+# The Copilot audit-log fields on the dashboard (audit-log PR 3, Task 6)
+# ================================================================
+# The dashboard follows ONE tenant-wide state, read from the executive summary's state row (Tier 'Copilot', Category 'Copilot audit log:
+# measured <window>' / 'observed (period incomplete)' / 'observed (coverage not confirmed)'). SummaryEngine writes that row only OUTSIDE the
+# Unread state, so an ABSENT row is the Unread case (an older run included) and so is a row the reader cannot parse (it fails closed). The rows
+# here are built BY HAND with those exact strings; the pair through the real Build-ExecutiveSummary comes with the summary task.
+#   * Unread (review finding R1): the user CSV keeps an unconfirmed family's positives (audit-log PR 1's contract), yet NOTHING of it reaches the
+#     page: no field in CP_HOLDERS, no key in COPILOT_ROI, no column in a gap modal, no block in the holder detail, nothing in the hero.
+#   * Observed: the five fields are embedded and shown under "Audit log", NO median is computed and the hero says why.
+#   * Measured: the same, plus the median of interactions per active holder, over the executive summary's population (N1) and the verified
+#     day counts (R4), computed in PowerShell.
+#   * The gap modals scope their claim to the usage report and say "not reported" when that report never downloaded (R3, Q1), and the page's
+#     availability flag recognises the unmeasured WATCHLIST card as well as the RECLAIM one (T1): those rows are built through the REAL scenario
+#     100 and Build-UserRow in a child session, because a planted literal in a fabricated assessment proves nothing about the card a run writes.
+# Every modal and the hero are RUN in node, lifted out of the rendered page by signature. A static literal passes when a value is computed and
+# never spliced in (the PR #116 class), so the splice pins sit beside the executed proofs.
+Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fields, the median, the gap modals and the availability flag (audit-log PR 3, Task 6)' {
+
+    BeforeAll {
+        $script:caHolderKeys = @('CpInteractions', 'CpDays', 'CpHosts', 'CpGrounded', 'CpPrompts')
+        $script:caRoiKeys = @('auditState', 'auditReason', 'auditWindow', 'medianInteractions', 'medianExcluded')
+        $script:caPageNo = 0
+
+        # A Copilot holder: the standard fixture row plus (unless -NoColumns) the five audit columns audit-log PR 1 writes, as the text a CSV carries.
+        function script:New-CaHolder {
+            param(
+                [string]$Upn, [string]$Name, [string]$AllTags = 'COPILOT_WATCHLIST', [string]$Category = 'Copilot At Risk',
+                [string]$Interactions = '', [string]$Days = '', [string]$Hosts = '', [string]$Grounded = '', [string]$Prompts = '',
+                [string]$Licenses = 'SPE_E3; Microsoft_365_Copilot', [string]$CopilotApps = '', [switch]$NoColumns
+            )
+            $row = New-HeatmapUserRow -Upn $Upn -Name $Name -Category $Category -AllTags $AllTags -Licenses $Licenses -CopilotApps $CopilotApps
+            if (-not $NoColumns) {
+                foreach ($pair in @(@('Copilot Interactions', $Interactions), @('Copilot Prompts', $Prompts), @('Copilot Days Active', $Days), @('Copilot Hosts', $Hosts), @('Copilot Grounded Interactions', $Grounded))) {
+                    $row | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1]
+                }
+            }
+            return $row
+        }
+        function script:New-CaStateRow {
+            param([string]$Category, [string]$Tier = 'Copilot')
+            [PSCustomObject]@{ Tier = $Tier; Category = $Category; Users = ''; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+        }
+        # The executive summary: a holders row, the state row when one is asked for, and any extra rows.
+        function script:New-CaSummary {
+            param([string]$StateCategory = '', [object[]]$Extra = @(), [string]$StateTier = 'Copilot')
+            $summary = [System.Collections.Generic.List[object]]::new()
+            $summary.Add([PSCustomObject]@{ Tier = 'Copilot'; Category = 'Total Copilot Holders'; Users = '3'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' })
+            if ($StateCategory) { $summary.Add((New-CaStateRow -Category $StateCategory -Tier $StateTier)) }
+            foreach ($extraRow in $Extra) { $summary.Add($extraRow) }
+            return , @($summary)
+        }
+        function script:Invoke-CaPage {
+            param([array]$Rows, [string]$State = '', [object[]]$Extra = @(), [switch]$NoSummary, [string]$StateTier = 'Copilot')
+            $script:caPageNo++
+            $folder = Join-Path $TestDrive ("ca-page-$($script:caPageNo)")
+            if ($NoSummary) { return (Invoke-Heatmap -Rows $Rows -Folder $folder) }
+            return (Invoke-Heatmap -Rows $Rows -Folder $folder -SummaryRows (New-CaSummary -StateCategory $State -Extra $Extra -StateTier $StateTier))
+        }
+        # One const line of the page, as text and as the objects the browser would read.
+        function script:Get-CaConst {
+            param([string]$Html, [string]$Name)
+            foreach ($line in ($Html -split "`r?`n")) {
+                if ($line -match ('^const ' + $Name + '\s*=\s*(.*);\s*$')) { return $Matches[1] }
+            }
+            throw "no const $Name line in the page"
+        }
+        function script:Get-CaRoi { param([string]$Html) return (Get-CaConst -Html $Html -Name 'COPILOT_ROI') | ConvertFrom-Json }
+        function script:Get-CaHolders { param([string]$Html) return @((Get-CaConst -Html $Html -Name 'CP_HOLDERS') | ConvertFrom-Json) }
+        # The const as ONE comparable text: every property in its order, the nested per-app table with its keys SORTED (a hashtable's order is the
+        # process's, so two runs of the same page differ there on master too).
+        function script:Get-CaRoiKey {
+            param($Roi)
+            $parts = foreach ($property in $Roi.PSObject.Properties) {
+                if ($property.Name -eq 'apps') { 'apps=' + (($property.Value.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name):$($_.Value)" }) -join ',') }
+                else { "$($property.Name)=$($property.Value)" }
+            }
+            return ($parts -join '|')
+        }
+
+        # ---- node ----
+        function script:Get-CaLifted {
+            param([string]$Html, [string[]]$Patterns)
+            $lifted = foreach ($pattern in $Patterns) {
+                $found = [regex]::Match($Html, $pattern)
+                if (-not $found.Success) { throw "could not lift '$pattern' out of the rendered page" }
+                $found.Value
+            }
+            return ($lifted -join "`n")
+        }
+        # Runs ONE child process under a HARD timeout (the file's older harnesses have none): stdout and stderr go to files, the whole process tree is
+        # killed when the time is up, and the test then fails with a message that names what hung. Returns the exit code and the output text.
+        function script:Invoke-CaProcess {
+            param([string]$FilePath, [string[]]$Arguments, [int]$TimeoutSec, [string]$What)
+            $stdout = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-ca-proc-$([guid]::NewGuid().ToString('N')).out")
+            $stderr = "$stdout.err"
+            try {
+                $quoted = @($Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+                $proc = Start-Process -FilePath $FilePath -ArgumentList $quoted -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+                if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+                    & taskkill /PID $proc.Id /T /F 2>&1 | Out-Null
+                    throw "$What timed out after $TimeoutSec seconds and was killed"
+                }
+                $text = ''
+                foreach ($stream in @($stdout, $stderr)) { if (Test-Path -LiteralPath $stream) { $text += [System.IO.File]::ReadAllText($stream) } }
+                return @{ ExitCode = $proc.ExitCode; Output = $text }
+            } finally {
+                Remove-Item -LiteralPath $stdout, $stderr -Force -ErrorAction SilentlyContinue
+            }
+        }
+        function script:Invoke-CaNode {
+            param([string]$Prelude, [string]$Expression)
+            $result = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-ca-render-$([guid]::NewGuid().ToString('N')).json")
+            $jsFile = [System.IO.Path]::ChangeExtension($result, '.js')
+            $js = $Prelude + "`n" + "require('fs').writeFileSync(" + ($result | ConvertTo-Json) + ', JSON.stringify(' + $Expression + "), 'utf8');"
+            try {
+                [System.IO.File]::WriteAllText($jsFile, $js, (New-Object System.Text.UTF8Encoding $false))
+                $run = Invoke-CaProcess -FilePath 'node' -Arguments @($jsFile) -TimeoutSec 60 -What 'the node harness'
+                if ($run.ExitCode -ne 0) { throw "node harness failed (exit $($run.ExitCode)):`n$($run.Output)" }
+                if (-not (Test-Path $result)) { throw "node harness wrote no result:`n$($run.Output)" }
+                return ([System.IO.File]::ReadAllText($result, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -LiteralPath $jsFile, $result -Force -ErrorAction SilentlyContinue
+            }
+        }
+        # The page's own holder gap modal and holder detail: every function and const lifted out of the rendered page; the only stubs are the DOM
+        # (three boxes) and showUserDetail (the page's own is a long chain of renderers this file does not need: the stub draws the name only).
+        # -Consts replaces the page's own COPILOT_ROI / CP_HOLDERS / USERS lines with hand-written ones (a holder whose values the page's embed could never carry).
+        function script:Get-CaModalPrelude {
+            param([string]$Html, [string]$Consts = '')
+            $constPatterns = if ($Consts) { @() } else { @(
+                    '(?m)^const COPILOT_ROI = .*;[ \t]*\r?$',
+                    '(?m)^const CP_HOLDERS\s*=.*;[ \t]*\r?$',
+                    '(?m)^const USERS\s*=.*;[ \t]*\r?$') }
+            $lifted = Get-CaLifted -Html $Html -Patterns ($constPatterns + @(
+                '(?m)^const COPILOT_PERIOD_LABEL = .*;[ \t]*\r?$',
+                'function escHtml\(s\) \{[\s\S]*?\r?\n\}',
+                'function admBadge\(level\) \{[\s\S]*?\r?\n\}',
+                'function clearBackState\(\) \{[\s\S]*?\r?\n\}',
+                'function copilotAuditShown\(\) \{[\s\S]*?\r?\n\}',
+                'function copilotAuditCell\(v\) \{[\s\S]*?\r?\n\}',
+                'function copilotAuditHostsView\(h\) \{[\s\S]*?\r?\n\}',
+                'function copilotAuditHostsCell\(h\) \{[\s\S]*?\r?\n\}',
+                'function copilotAuditDetailHtml\(h\) \{[\s\S]*?\r?\n\}',
+                'function showCopilotAppGap\(appName\) \{[\s\S]*?\r?\n\}',
+                'function showCopilotUserDetail\(upn\) \{[\s\S]*?\r?\n\}'))
+            # insertAdjacentHTML is the one DOM method besides innerHTML the page's detail uses: the stub appends at 'beforeend' and refuses any other position.
+            return @(
+                $lifted,
+                $Consts,
+                'const modalBox = { style: {}, dataset: {} };',
+                'const modalContent = { innerHTML: "", insertAdjacentHTML: function (position, markup) { if (position !== "beforeend") { throw new Error("unexpected position " + position); } this.innerHTML += markup; } };',
+                'const modalOverlay = { classList: { add: function () {} } };',
+                'const document = { getElementById: function (id) { return id === "modal-box" ? modalBox : (id === "modal-content" ? modalContent : modalOverlay); } };',
+                'function showUserDetail(u) { modalContent.innerHTML = "<h2>" + escHtml(u.Name || u.UPN) + "</h2>"; }') -join "`n"
+        }
+        function script:Invoke-CaModal {
+            param([string]$Html, [string]$App = 'Word', [string]$Consts = '')
+            return (Invoke-CaNode -Prelude ((Get-CaModalPrelude -Html $Html -Consts $Consts) + "`n" + "showCopilotAppGap('$App');") -Expression '{ html: modalContent.innerHTML }').html
+        }
+        function script:Invoke-CaDetail {
+            param([string]$Html, [string]$Upn, [string]$Consts = '')
+            return (Invoke-CaNode -Prelude ((Get-CaModalPrelude -Html $Html -Consts $Consts) + "`n" + "showCopilotUserDetail('$Upn');") -Expression '{ html: modalContent.innerHTML }').html
+        }
+        # The page's own hero renderer over the page's own COPILOT_ROI; the trend is the page's too (empty without a trend CSV, so the trend KPIs are not drawn).
+        function script:Invoke-CaHero {
+            param([string]$Html)
+            $lifted = Get-CaLifted -Html $Html -Patterns @(
+                '(?m)^const COPILOT_ROI = .*;[ \t]*\r?$',
+                '(?m)^const COPILOT_TREND = .*;[ \t]*\r?$',
+                '(?m)^const COPILOT_PERIOD_LABEL = .*;[ \t]*\r?$',
+                'function fmtEur\(v\) \{[^\r\n]*\}',
+                'function escHtml\(s\) \{[\s\S]*?\r?\n\}',
+                'function trendAvg\(vals\) \{[\s\S]*?\r?\n\}',
+                'function trendRolling7\(vals\) \{[\s\S]*?\r?\n\}',
+                'function trendFmt1\(v\) \{[\s\S]*?\r?\n\}',
+                'function copilotTrendStats\(\) \{[\s\S]*?\r?\n\}',
+                'function renderCopilotHero\(\) \{[\s\S]*?\r?\n\}')
+            $prelude = @(
+                $lifted,
+                'const heroBox = { innerHTML: "" };',
+                'const document = { getElementById: function (id) { return id === "copilot-hero-section" ? heroBox : null; } };',
+                'renderCopilotHero();') -join "`n"
+            return (Invoke-CaNode -Prelude $prelude -Expression '{ html: heroBox.innerHTML }').html
+        }
+        # The modal's pieces: heading, subtitle, header cells (text) and body rows (cells with their attributes, markup and text).
+        function script:Get-CaModalParts {
+            param([string]$Markup)
+            $heading = [regex]::Match($Markup, '<h2[^>]*>(.*?)</h2>', 'Singleline').Groups[1].Value
+            $subtitle = [regex]::Match($Markup, '<div style="color:var\(--text-secondary\);font-size:13px;margin-bottom:16px">(.*?)</div>', 'Singleline').Groups[1].Value
+            $headers = @([regex]::Matches($Markup, '<th(?:\s[^>]*)?>(.*?)</th>', 'Singleline') | ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups[1].Value) })
+            $bodyRows = @([regex]::Matches($Markup, '<tr style="border-bottom:1px solid var\(--overlay-row\);[^"]*"[^>]*>(.*?)</tr>', 'Singleline') | ForEach-Object {
+                $cells = @([regex]::Matches($_.Groups[1].Value, '<td([^>]*)>(.*?)</td>', 'Singleline') | ForEach-Object {
+                    [pscustomobject]@{ Attrs = $_.Groups[1].Value; Html = $_.Groups[2].Value; Text = ([System.Net.WebUtility]::HtmlDecode(($_.Groups[2].Value -replace '<[^>]+>', '').Trim())) }
+                })
+                , $cells
+            })
+            return [pscustomobject]@{ Heading = [System.Net.WebUtility]::HtmlDecode($heading); Subtitle = [System.Net.WebUtility]::HtmlDecode($subtitle); Headers = $headers; Rows = $bodyRows }
+        }
+
+        # ---- the holders ----
+        # Alice (measured zeros, RECLAIM card), Bob (4 interactions on 2 days, WATCHLIST), Cara (12 on 5 days, ACTIVE): the median of the two with a day is 8.
+        # -Observed is the shape an Observed read can write: a positive is always written, a zero only where the absence is measurable, so Alice's
+        # cells are blank (not read) rather than 0.
+        function script:New-CaMedianHolders {
+            param([switch]$Observed)
+            $aliceZero = if ($Observed) { '' } else { '0' }
+            @(
+                (New-CaHolder -Upn 'alice@contoso.com' -Name 'Alice' -AllTags 'COPILOT_RECLAIM' -Category 'Copilot Reclaim' -Interactions $aliceZero -Days $aliceZero -Hosts '' -Grounded $aliceZero -Prompts $aliceZero),
+                (New-CaHolder -Upn 'bob@contoso.com' -Name 'Bob' -AllTags 'COPILOT_WATCHLIST' -Interactions '4' -Days '2' -Hosts 'Teams 3; Word 1' -Grounded '1' -Prompts ''),
+                (New-CaHolder -Upn 'cara@contoso.com' -Name 'Cara' -AllTags 'COPILOT_ACTIVE' -Category 'Copilot Active' -Interactions '12' -Days '5' -Hosts 'Teams 9; Word 3' -Grounded '5' -Prompts '3')
+            )
+        }
+        # Two holders and no median: one has interactions on records the log could not date (days blank: counted as left out), the other a measured zero (day 0).
+        function script:New-CaNoMedianHolders {
+            @(
+                (New-CaHolder -Upn 'n1@contoso.com' -Name 'N1' -Interactions '3' -Days ''),
+                (New-CaHolder -Upn 'n2@contoso.com' -Name 'N2' -Interactions '0' -Days '0')
+            )
+        }
+        # The same two holders with values that occur nowhere else in a page: a search for them in the whole page is a real test.
+        $script:caMarker = @{ Interactions = '4817'; Days = '29'; Hosts = 'Teams 4817; Word 33'; Grounded = '3141'; Prompts = '2718' }
+        function script:New-CaMarkedHolders {
+            param([switch]$NoColumns)
+            $m = $script:caMarker
+            @(
+                (New-CaHolder -Upn 'mark1@contoso.com' -Name 'Marked One' -Interactions $m.Interactions -Days $m.Days -Hosts $m.Hosts -Grounded $m.Grounded -Prompts $m.Prompts -NoColumns:$NoColumns),
+                (New-CaHolder -Upn 'mark2@contoso.com' -Name 'Marked Two' -Interactions $m.Interactions -Days $m.Days -Hosts $m.Hosts -Grounded $m.Grounded -Prompts $m.Prompts -NoColumns:$NoColumns)
+            )
+        }
+        $script:caMeasured = 'Copilot audit log: measured in the last 90 days'
+        $script:caObservedPeriod = 'Copilot audit log: observed (period incomplete)'
+        $script:caObservedCoverage = 'Copilot audit log: observed (coverage not confirmed)'
+
+        # ---- pages built once ----
+        $script:caPageMeasured = Invoke-CaPage -Rows (New-CaMedianHolders) -State $script:caMeasured
+        $script:caPageObsPeriod = Invoke-CaPage -Rows (New-CaMedianHolders -Observed) -State $script:caObservedPeriod
+        $script:caPageObsCoverage = Invoke-CaPage -Rows (New-CaMedianHolders -Observed) -State $script:caObservedCoverage
+        $script:caPageUnreadNoSummary = Invoke-CaPage -Rows (New-CaMarkedHolders) -NoSummary
+        $script:caPageUnreadNoRow = Invoke-CaPage -Rows (New-CaMarkedHolders)
+        $script:caPageControl = Invoke-CaPage -Rows (New-CaMarkedHolders -NoColumns)
+        $script:caPageMarkedMeasured = Invoke-CaPage -Rows (New-CaMarkedHolders) -State $script:caMeasured
+    }
+
+    Context 'the state row: read from the executive summary, fail closed to Unread' {
+        It 'reads the Measured row: the state, the window (the text after "measured "), no reason, and embeds the five fields as typed values' {
+            $roi = Get-CaRoi -Html $script:caPageMeasured
+            $roi.auditState | Should -BeExactly 'Measured'
+            $roi.auditWindow | Should -BeExactly 'in the last 90 days'
+            $roi.auditReason | Should -BeExactly ''
+            $holders = @(Get-CaHolders -Html $script:caPageMeasured)
+            $holders.Count | Should -Be 3
+            $alice = $holders | Where-Object { $_.UPN -eq 'alice@contoso.com' }
+            $bob = $holders | Where-Object { $_.UPN -eq 'bob@contoso.com' }
+            $cara = $holders | Where-Object { $_.UPN -eq 'cara@contoso.com' }
+            # A measured zero is the NUMBER 0 and a blank is the empty text: the browser can tell "0" from "not read" only if they stay apart on the way.
+            ($alice.CpInteractions -is [long]) | Should -BeTrue
+            $alice.CpInteractions | Should -Be 0
+            ($alice.CpPrompts -is [long]) | Should -BeTrue
+            ($bob.CpPrompts -is [string]) | Should -BeTrue
+            $bob.CpPrompts | Should -BeExactly ''
+            ($bob.CpInteractions -is [long]) | Should -BeTrue
+            $bob.CpInteractions | Should -Be 4
+            $bob.CpDays | Should -Be 2
+            $bob.CpHosts | Should -BeExactly 'Teams 3; Word 1'
+            $bob.CpGrounded | Should -Be 1
+            $cara.CpInteractions | Should -Be 12
+            $cara.CpDays | Should -Be 5
+            $cara.CpPrompts | Should -Be 3
+            $cara.CpHosts | Should -BeExactly 'Teams 9; Word 3'
+        }
+
+        It 'reads the Observed row with its reason and no window: <Reason>' -ForEach @(
+            @{ Reason = 'period incomplete'; Text = 'Copilot audit log: observed (period incomplete)' }
+            @{ Reason = 'coverage not confirmed'; Text = 'Copilot audit log: observed (coverage not confirmed)' }
+        ) {
+            $html = if ($Reason -eq 'period incomplete') { $script:caPageObsPeriod } else { $script:caPageObsCoverage }
+            $roi = Get-CaRoi -Html $html
+            $roi.auditState | Should -BeExactly 'Observed'
+            $roi.auditReason | Should -BeExactly $Reason
+            $roi.auditWindow | Should -BeExactly ''
+            @(Get-CaHolders -Html $html)[0].PSObject.Properties.Name | Should -Contain 'CpInteractions' -Because 'the fields are embedded in the Observed state'
+        }
+
+        It 'fails closed to Unread on a row it cannot parse -- <Why> -- although the CSV carries positive values' -ForEach @(
+            @{ Why = 'a measured row with no window'; Tier = 'Copilot'; Category = 'Copilot audit log: measured' }
+            @{ Why = 'an observed row with a reason the writer does not use'; Tier = 'Copilot'; Category = 'Copilot audit log: observed (some other reason)' }
+            @{ Why = 'an observed row with no parentheses'; Tier = 'Copilot'; Category = 'Copilot audit log: observed period incomplete' }
+            @{ Why = 'a lower-case first word'; Tier = 'Copilot'; Category = 'copilot audit log: measured in the last 90 days' }
+            @{ Why = 'a capital M'; Tier = 'Copilot'; Category = 'Copilot audit log: Measured in the last 90 days' }
+            @{ Why = 'a state word the writer never uses'; Tier = 'Copilot'; Category = 'Copilot audit log: unread' }
+            @{ Why = 'the right text in the wrong Tier'; Tier = 'Product'; Category = 'Copilot audit log: measured in the last 90 days' }
+        ) {
+            $html = Invoke-CaPage -Rows (New-CaMarkedHolders) -State $Category -StateTier $Tier
+            $roi = Get-CaRoi -Html $html
+            foreach ($key in $script:caRoiKeys) { @($roi.PSObject.Properties.Name) | Should -Not -Contain $key }
+            @(Get-CaHolders -Html $html).Count | Should -Be 2 -Because 'non-vacuity: both holders are embedded, so the loop below really runs'
+            foreach ($holder in @(Get-CaHolders -Html $html)) {
+                foreach ($key in $script:caHolderKeys) { @($holder.PSObject.Properties.Name) | Should -Not -Contain $key }
+            }
+            foreach ($needle in @('4817', '3141', '2718')) { $html.Contains($needle) | Should -BeFalse -Because "$needle is a value of the CSV and the Unread state shows none" }
+        }
+
+        It 'a CSV written before the audit-log columns, in the Measured state, embeds blanks (property-guarded reads) and asserts no median' {
+            $html = Invoke-CaPage -Rows (New-CaMarkedHolders -NoColumns) -State $script:caMeasured
+            $roi = Get-CaRoi -Html $html
+            $roi.auditState | Should -BeExactly 'Measured'
+            $null -eq $roi.medianInteractions | Should -BeTrue
+            $roi.medianExcluded | Should -Be 0
+            @(Get-CaHolders -Html $html).Count | Should -Be 2 -Because 'non-vacuity: both holders are embedded, so the loop below really runs'
+            foreach ($holder in @(Get-CaHolders -Html $html)) {
+                foreach ($key in $script:caHolderKeys) {
+                    ($holder.$key -is [string]) | Should -BeTrue -Because "$key reads blank, never 0, from a CSV without the column"
+                    $holder.$key | Should -BeExactly ''
+                }
+            }
+        }
+    }
+
+    Context 'R1: the Unread state embeds and renders nothing, whatever the CSV carries' {
+        It 'a CSV with positive audit values and NO state row (no summary at all, and a summary without the row) puts none of them anywhere in the page' {
+            foreach ($html in @($script:caPageUnreadNoSummary, $script:caPageUnreadNoRow)) {
+                foreach ($needle in @('4817', '3141', '2718', 'Word 33', 'Teams 4817')) { $html.Contains($needle) | Should -BeFalse -Because "$needle is a value of the CSV and the Unread state shows none" }
+                $roi = Get-CaRoi -Html $html
+                foreach ($key in $script:caRoiKeys) { @($roi.PSObject.Properties.Name) | Should -Not -Contain $key }
+                $holders = @(Get-CaHolders -Html $html)
+                $holders.Count | Should -Be 2
+                foreach ($holder in $holders) { foreach ($key in $script:caHolderKeys) { @($holder.PSObject.Properties.Name) | Should -Not -Contain $key } }
+            }
+            # NON-VACUITY: the same rows beside a state row DO carry every value, so the search above can find them.
+            foreach ($needle in @('4817', '3141', '2718', 'Teams 4817; Word 33')) { $script:caPageMarkedMeasured.Contains($needle) | Should -BeTrue -Because "$needle is in the CSV and the Measured page embeds it" }
+        }
+
+        It 'CP_HOLDERS is byte for byte what a CSV without the columns gives, and COPILOT_ROI has the same keys, values and order (the nested per-app table sorted: its order is the process''s)' {
+            @(Get-CaHolders -Html $script:caPageControl).Count | Should -Be 2 -Because 'non-vacuity: the control page embeds both holders, so the comparison below is between two real consts'
+            foreach ($html in @($script:caPageUnreadNoSummary, $script:caPageUnreadNoRow)) {
+                (Get-CaConst -Html $html -Name 'CP_HOLDERS') | Should -BeExactly (Get-CaConst -Html $script:caPageControl -Name 'CP_HOLDERS')
+                (Get-CaRoiKey -Roi (Get-CaRoi -Html $html)) | Should -BeExactly (Get-CaRoiKey -Roi (Get-CaRoi -Html $script:caPageControl))
+            }
+            (Get-CaRoiKey -Roi (Get-CaRoi -Html $script:caPageControl)) | Should -BeLike 'total=2|active=0|watchlist=0|reclaim=0|annualInvestment=*|apps=*|measured=True' -Because 'the Unread const is the const master emits: seven keys, in this order'
+        }
+
+        It 'the hero and every gap modal are the ones a page without the columns gives, and carry no audit column, cell or block (node)' -Skip:(-not $script:hasNode) {
+            foreach ($html in @($script:caPageUnreadNoSummary, $script:caPageUnreadNoRow)) {
+                $hero = Invoke-CaHero -Html $html
+                $hero | Should -BeLike '*Ever used (90d)*' -Because 'non-vacuity: the hero really rendered'
+                $hero | Should -BeExactly (Invoke-CaHero -Html $script:caPageControl)
+                # The comparison above is RELATIVE: a gate that is wrong in the same way on both pages (the control is an Unread page too) would pass it.
+                # These are the absolute facts: the Unread hero has no median KPI and no audit note of any kind.
+                $hero | Should -Not -BeLike '*cp-nodata*' -Because 'the audit note is drawn outside the Unread state only'
+                $hero | Should -Not -BeLike '*activity observed*'
+                $hero | Should -Not -BeLike '*no median asserted*'
+                $hero | Should -Not -BeLike '*Median interactions*'
+                foreach ($app in @('Word', 'Chat', 'Teams')) {
+                    $modal = Invoke-CaModal -Html $html -App $app
+                    $modal | Should -BeExactly (Invoke-CaModal -Html $script:caPageControl -App $app)
+                    $modal | Should -Not -BeLike '*Audit log*'
+                    $modal | Should -Not -BeLike '*not read*'
+                    $parts = Get-CaModalParts -Markup $modal
+                    $parts.Headers.Count | Should -Be 3
+                    $parts.Rows.Count | Should -Be 2 -Because 'non-vacuity: both holders are in the list, so the row loop below really runs'
+                    foreach ($row in $parts.Rows) { $row.Count | Should -Be 3 }
+                }
+                (Invoke-CaDetail -Html $html -Upn 'mark1@contoso.com') | Should -BeExactly '<h2>Marked One</h2>' -Because 'the detail is the page''s own modal and nothing is appended in the Unread state'
+            }
+        }
+    }
+
+    Context 'Observed: the fields are embedded and shown, no median is computed, and the hero says why' {
+        It 'computes no median (the key is there, null), whatever the holders carry' {
+            foreach ($html in @($script:caPageObsPeriod, $script:caPageObsCoverage)) {
+                $roi = Get-CaRoi -Html $html
+                @($roi.PSObject.Properties.Name) | Should -Contain 'medianInteractions'
+                $null -eq $roi.medianInteractions | Should -BeTrue -Because 'holders at 4 and 12 interactions on 2 and 5 days are there, and the Observed state still asserts no median'
+                $roi.medianExcluded | Should -Be 0
+            }
+        }
+
+        It 'the hero draws no median KPI and a note with the reason beside the blank: <Reason> (node)' -Skip:(-not $script:hasNode) -ForEach @(
+            @{ Reason = 'period incomplete' }
+            @{ Reason = 'coverage not confirmed' }
+        ) {
+            $html = if ($Reason -eq 'period incomplete') { $script:caPageObsPeriod } else { $script:caPageObsCoverage }
+            $hero = Invoke-CaHero -Html $html
+            $hero | Should -Not -BeLike '*Median interactions per active holder*'
+            $hero | Should -BeLike "*<div class=`"cp-nodata`" style=`"margin-top:12px`">audit log: activity observed, $Reason -- no median asserted</div>*"
+        }
+
+        It 'a gap modal gains three columns under "Audit log" with the holders'' values, and a blank reads "not read" with an empty sort key (node)' -Skip:(-not $script:hasNode) {
+            $parts = Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageObsPeriod -App 'Word')
+            @($parts.Headers) | Should -Be @('Name', 'Department', 'Active in (usage report)', 'Audit log: Interactions', 'Audit log: Active days', 'Audit log: Hosts')
+            $parts.Rows.Count | Should -Be 3
+            foreach ($row in $parts.Rows) { $row.Count | Should -Be 6 -Because 'every body row has a cell under each of the six headers' }
+            # Bob (4 interactions on 2 days, two hosts) and Cara (12 on 5): the values, escaped text.
+            $bobRow = @($parts.Rows | Where-Object { $_[0].Text -like 'Bob*' })[0]
+            @($bobRow[3].Text, $bobRow[4].Text, $bobRow[5].Text) | Should -Be @('4', '2', 'Teams 3; Word 1')
+            $bobRow[3].Attrs | Should -Not -BeLike '*data-sort*' -Because 'a real value sorts as the number it is'
+            $caraRow = @($parts.Rows | Where-Object { $_[0].Text -like 'Cara*' })[0]
+            @($caraRow[3].Text, $caraRow[4].Text, $caraRow[5].Text) | Should -Be @('12', '5', 'Teams 9; Word 3')
+            # Alice's cells are blank in the CSV (an Observed read writes no zero): all three read "not read", dim, with an empty sort key so a
+            # numeric column keeps its numbers together and puts the unread cells last.
+            $aliceRow = @($parts.Rows | Where-Object { $_[0].Text -like 'Alice*' })[0]
+            foreach ($index in 3, 4, 5) {
+                $aliceRow[$index].Text | Should -BeExactly 'not read'
+                $aliceRow[$index].Attrs | Should -BeLike '*data-sort=""*'
+                $aliceRow[$index].Html | Should -BeLike '*color:var(--text-dim)*'
+            }
+        }
+
+        It 'the Interactions column sorts as numbers beside an unread cell, which sorts last in both directions (the page''s own sort helpers over the modal''s own cells, node)' -Skip:(-not $script:hasNode) {
+            $rows = @(
+                (New-CaHolder -Upn 's1@contoso.com' -Name 'S1' -Interactions '9' -Days '2'),
+                (New-CaHolder -Upn 's2@contoso.com' -Name 'S2' -Interactions '12' -Days '3'),
+                (New-CaHolder -Upn 's3@contoso.com' -Name 'S3' -Interactions '' -Days ''),
+                (New-CaHolder -Upn 's4@contoso.com' -Name 'S4' -Interactions '100' -Days '4'),
+                (New-CaHolder -Upn 's5@contoso.com' -Name 'S5' -Interactions '4' -Days '1')
+            )
+            $html = Invoke-CaPage -Rows $rows -State $script:caObservedPeriod
+            $parts = Get-CaModalParts -Markup (Invoke-CaModal -Html $html -App 'Word')
+            $cells = @($parts.Rows | ForEach-Object { @{ attrs = $_[3].Attrs; text = $_[3].Text } })
+            $cells.Count | Should -Be 5
+            $lifted = Get-CaLifted -Html $html -Patterns @(
+                'var LSORT_NOVALUE = [^\r\n]*',
+                'var LSORT_ISO  = [^\r\n]*',
+                'var LSORT_DMY  = [^\r\n]*',
+                'function lsortCellText\(td\) \{[\s\S]*?\r?\n\}',
+                'function lsortNum\(s\) \{[\s\S]*?\r?\n\}',
+                'function lsortDate\(s\) \{[\s\S]*?\r?\n\}',
+                'function lsortOrder\(vals, dir\) \{[\s\S]*?\r?\n\}')
+            # A cell object built from the rendered cell: its attributes and its text, which is all lsortCellText reads off it.
+            $prelude = @(
+                $lifted,
+                "const cells = $(ConvertTo-Json -InputObject $cells -Compress);",
+                'function cellObject(c) {',
+                '  return { textContent: c.text, querySelector: function () { return null; },',
+                '           getAttribute: function (n) { const m = new RegExp("(?:^|\\s)" + n + "=\"([^\"]*)\"").exec(c.attrs); return m ? m[1] : null; } };',
+                '}',
+                'const values = cells.map(function (c) { return lsortCellText(cellObject(c)); });',
+                'function labels(dir) { return lsortOrder(values, dir).map(function (i) { return cells[i].text; }); }') -join "`n"
+            $order = Invoke-CaNode -Prelude $prelude -Expression '{ asc: labels(1), desc: labels(-1) }'
+            @($order.asc) | Should -Be @('4', '9', '12', '100', 'not read') -Because 'a text sort would put 100 and 12 before 4 and 9'
+            @($order.desc) | Should -Be @('100', '12', '9', '4', 'not read')
+        }
+
+        It 'the holder detail shows the five values under "Audit log" and the host list in FULL; a blank reads "not read" (node)' -Skip:(-not $script:hasNode) {
+            $detail = Invoke-CaDetail -Html $script:caPageObsPeriod -Upn 'bob@contoso.com'
+            $detail | Should -BeLike '<h2>Bob</h2><hr class="modal-divider">*<div class="mf-label">Audit log</div>*'
+            $items = @([regex]::Matches($detail, '<li>(.*?)</li>') | ForEach-Object { [System.Net.WebUtility]::HtmlDecode(($_.Groups[1].Value -replace '<[^>]+>', '')) })
+            $items | Should -Be @('Interactions: 4', 'Active days: 2', 'Interactions with accessed resources: 1', 'Prompts: not read', 'Hosts: Teams 3; Word 1')
+            $detail | Should -BeLike '*Prompts: <span style="color:var(--text-dim)">not read</span>*'
+        }
+
+        It 'a hostile host label is escaped in the gap modal and in the detail, and the page keeps its two script blocks (node)' -Skip:(-not $script:hasNode) {
+            $hostile = '</script><img src=x onerror=alert(1)>'
+            $rows = @(
+                (New-CaHolder -Upn 'evil@contoso.com' -Name 'Eve' -Interactions '3' -Days '1' -Hosts $hostile -Grounded '0' -Prompts '1')
+            )
+            $html = Invoke-CaPage -Rows $rows -State $script:caMeasured
+            @([regex]::Matches($html, '(?s)<script[^>]*>(.*?)</script>') | Where-Object { $_.Groups[1].Value.Trim().Length -gt 0 }).Count | Should -Be 2 -Because 'the JSON embed escapes the angle brackets, so a host label cannot end the script block'
+            $modal = Invoke-CaModal -Html $html -App 'Word'
+            $modal | Should -Not -BeLike '*<img*'
+            $modal | Should -BeLike '*&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;*'
+            $detail = Invoke-CaDetail -Html $html -Upn 'evil@contoso.com'
+            $detail | Should -Not -BeLike '*<img*'
+            $detail | Should -BeLike '*Hosts: &lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;*'
+        }
+
+        It 'every audit value is escaped even where it is TEXT, which the page''s own embed never produces for a count: the count cells, the detail items and the hosts, in the modal and the detail (defence in depth, node)' -Skip:(-not $script:hasNode) {
+            $evil = '<img src=x onerror=alert(1)>'
+            $holder = [ordered]@{ Name = 'Eve'; UPN = 'eve@contoso.com'; Dept = 'IT'; CpApps = ''; AdminPriv = ''; MbxLoc = ''; CpInteractions = $evil; CpDays = $evil; CpHosts = $evil; CpGrounded = $evil; CpPrompts = $evil }
+            $consts = @(
+                'const COPILOT_ROI = { total: 1, measured: true, auditState: "Measured" };',
+                ('const CP_HOLDERS = ' + (ConvertTo-Json -InputObject @($holder) -Compress -Depth 4) + ';'),
+                'const USERS = [{ UPN: "eve@contoso.com", Name: "Eve" }];') -join "`n"
+            $modal = Invoke-CaModal -Html $script:caPageMeasured -App 'Word' -Consts $consts
+            $modal | Should -Not -BeLike '*<img*'
+            @([regex]::Matches($modal, '&lt;img src=x onerror=alert\(1\)&gt;')).Count | Should -Be 3 -Because 'one per audit cell in the modal: interactions, days and hosts'
+            $detail = Invoke-CaDetail -Html $script:caPageMeasured -Upn 'eve@contoso.com' -Consts $consts
+            $detail | Should -Not -BeLike '*<img*'
+            @([regex]::Matches($detail, '&lt;img src=x onerror=alert\(1\)&gt;')).Count | Should -Be 5 -Because 'one per audit line in the detail: four counts and the hosts'
+        }
+    }
+
+    Context 'Measured: the median of interactions per active holder, over the summary''s population and the verified days' {
+        It 'is 8 over the two holders with an active day (4 and 12); Alice, a measured zero on day 0, is not in it, and none is excluded (R4)' {
+            $roi = Get-CaRoi -Html $script:caPageMeasured
+            $roi.medianInteractions | Should -Be 8
+            $roi.medianExcluded | Should -Be 0
+        }
+
+        It 'a holder with only a PREREQUISITE card and a holder with no Copilot card at all are not in the median (N1), whatever audit values their rows carry' {
+            $rows = @(New-CaMedianHolders) + @(
+                (New-CaHolder -Upn 'dan@contoso.com' -Name 'Dan' -AllTags 'COPILOT_PREREQUISITE' -Category 'Copilot Adoption' -Interactions '1000' -Days '9' -Hosts 'Teams 1000' -Grounded '1' -Prompts '1'),
+                (New-CaHolder -Upn 'eve@contoso.com' -Name 'Eve' -AllTags 'COPILOT_STUDIO' -Category 'Copilot Studio' -Licenses 'SPE_E3; COPILOT_STUDIO' -Interactions '1000' -Days '9' -Hosts 'Teams 1000' -Grounded '1' -Prompts '1')
+            )
+            $html = Invoke-CaPage -Rows $rows -State $script:caMeasured
+            @(Get-CaHolders -Html $html).Count | Should -Be 5 -Because 'non-vacuity: both extra holders are in CP_HOLDERS (the substring filter), so only the tag test keeps them out of the median'
+            $roi = Get-CaRoi -Html $html
+            $roi.medianInteractions | Should -Be 8
+            $roi.medianExcluded | Should -Be 0
+        }
+
+        It 'a holder with interactions and a blank day count is left out of the median and COUNTED (R4); one with nothing read is not counted' {
+            $rows = @(New-CaMedianHolders) + @(
+                (New-CaHolder -Upn 'fay@contoso.com' -Name 'Fay' -AllTags 'COPILOT_WATCHLIST' -Interactions '3' -Days '' -Hosts 'Teams 1' -Grounded '' -Prompts ''),
+                (New-CaHolder -Upn 'gus@contoso.com' -Name 'Gus' -AllTags 'COPILOT_WATCHLIST' -Interactions '' -Days '' -Hosts '' -Grounded '' -Prompts '')
+            )
+            $html = Invoke-CaPage -Rows $rows -State $script:caMeasured
+            $roi = Get-CaRoi -Html $html
+            $roi.medianInteractions | Should -Be 8 -Because 'Fay''s 3 interactions are on records the log could not date, so they are not in the median'
+            $roi.medianExcluded | Should -Be 1 -Because 'Fay only: Gus has no interactions to count'
+        }
+
+        It 'is the middle value of an odd number of holders, and the mean of the middle two of an even number (a half)' {
+            $odd = @(
+                (New-CaHolder -Upn 'o1@contoso.com' -Name 'O1' -Interactions '4' -Days '2'),
+                (New-CaHolder -Upn 'o2@contoso.com' -Name 'O2' -Interactions '12' -Days '5'),
+                (New-CaHolder -Upn 'o3@contoso.com' -Name 'O3' -Interactions '7' -Days '3')
+            )
+            (Get-CaRoi -Html (Invoke-CaPage -Rows $odd -State $script:caMeasured)).medianInteractions | Should -Be 7
+            $even = @(
+                (New-CaHolder -Upn 'e1@contoso.com' -Name 'E1' -Interactions '4' -Days '2'),
+                (New-CaHolder -Upn 'e2@contoso.com' -Name 'E2' -Interactions '5' -Days '3')
+            )
+            (Get-CaRoi -Html (Invoke-CaPage -Rows $even -State $script:caMeasured)).medianInteractions | Should -Be 4.5
+        }
+
+        It 'is null, never 0, when no holder qualifies: the key is there and the undated holder is counted' {
+            $html = Invoke-CaPage -Rows (New-CaNoMedianHolders) -State $script:caMeasured
+            $roi = Get-CaRoi -Html $html
+            @($roi.PSObject.Properties.Name) | Should -Contain 'medianInteractions'
+            $null -eq $roi.medianInteractions | Should -BeTrue
+            $roi.medianExcluded | Should -Be 1
+        }
+
+        # A node assertion belongs in its own It with -Skip: $script:hasNode is set at DISCOVERY and is empty inside an It body at run time, so an
+        # `if ($script:hasNode) { ... }` written in an It never runs (the first version of this check did exactly that, and a mutant survived it).
+        It 'draws NOTHING in the hero when no holder qualifies: no KPI, and not the Observed note either (node)' -Skip:(-not $script:hasNode) {
+            $hero = Invoke-CaHero -Html (Invoke-CaPage -Rows (New-CaNoMedianHolders) -State $script:caMeasured)
+            $hero | Should -BeLike '*Ever used (90d)*' -Because 'non-vacuity: the hero really rendered'
+            $hero | Should -Not -BeLike '*Median interactions per active holder*'
+            # A Measured page with no qualifying holder draws NOTHING: the "activity observed ... no median asserted" note belongs to the Observed state alone.
+            $hero | Should -Not -BeLike '*cp-nodata*'
+            $hero | Should -Not -BeLike '*activity observed*'
+            $hero | Should -Not -BeLike '*no median asserted*'
+        }
+
+        It 'the hero draws the KPI with the median, the population and the audit window in its note (node)' -Skip:(-not $script:hasNode) {
+            $hero = Invoke-CaHero -Html $script:caPageMeasured
+            $hero | Should -BeLike '*<div class="label">Median interactions per active holder</div><div class="value">8</div>*'
+            $hero | Should -BeLike '*<div class="sub">Holders with a Copilot card whose interactions the log could date, in the last 90 days</div>*'
+            $hero | Should -Not -BeLike '*not in the median*' -Because 'nobody is excluded on this page, so the note says nothing about it'
+            $hero | Should -Not -BeLike '*no median asserted*'
+        }
+
+        It 'the KPI note ends in the window phrase as one clean clause, whichever form Get-AuditLogWindowPhrase wrote: <Form> (node)' -Skip:(-not $script:hasNode) -ForEach @(
+            @{ Form = 'in the last 90 days' }
+            @{ Form = 'in the 63 of the last 90 days the audit log covered' }
+            @{ Form = 'in the 1 day of the last 90 days the audit log covered' }
+            @{ Form = 'in the collected audit log window' }
+        ) {
+            $html = Invoke-CaPage -Rows (New-CaMedianHolders) -State "Copilot audit log: measured $Form"
+            (Get-CaRoi -Html $html).auditWindow | Should -BeExactly $Form
+            $sub = [regex]::Match((Invoke-CaHero -Html $html), '<div class="sub">(Holders with a Copilot card[^<]*)</div>').Groups[1].Value
+            $sub | Should -BeExactly "Holders with a Copilot card whose interactions the log could date, $Form"
+            ([regex]::Matches($sub, 'audit log')).Count | Should -BeLessOrEqual 1 -Because 'the note names the audit log once at most, never "Audit log in the collected audit log window"'
+        }
+
+        It 'the window text is data: a hostile one is escaped in the KPI note (node)' -Skip:(-not $script:hasNode) {
+            $html = Invoke-CaPage -Rows (New-CaMedianHolders) -State 'Copilot audit log: measured <img src=x onerror=alert(1)>'
+            (Get-CaRoi -Html $html).auditWindow | Should -BeExactly '<img src=x onerror=alert(1)>'
+            $hero = Invoke-CaHero -Html $html
+            $hero | Should -Not -BeLike '*<img*'
+            $hero | Should -BeLike '*Holders with a Copilot card whose interactions the log could date, &lt;img src=x onerror=alert(1)&gt;*'
+        }
+
+        It 'the KPI note counts the holders left out of the median, and a half prints through the page''s one-decimal format (node)' -Skip:(-not $script:hasNode) {
+            $rows = @(
+                (New-CaHolder -Upn 'e1@contoso.com' -Name 'E1' -Interactions '4' -Days '2'),
+                (New-CaHolder -Upn 'e2@contoso.com' -Name 'E2' -Interactions '5' -Days '3'),
+                (New-CaHolder -Upn 'e3@contoso.com' -Name 'E3' -Interactions '3' -Days '')
+            )
+            $hero = Invoke-CaHero -Html (Invoke-CaPage -Rows $rows -State $script:caMeasured)
+            $hero | Should -BeLike '*<div class="value">4,5</div>*'
+            $hero | Should -BeLike '*1 holder(s) with activity on undated records are not in the median*'
+        }
+
+        It 'the holder detail shows a measured zero as 0 and its host list as "none": the log was read and recorded no interaction, so no host (node)' -Skip:(-not $script:hasNode) {
+            $detail = Invoke-CaDetail -Html $script:caPageMeasured -Upn 'alice@contoso.com'
+            $items = @([regex]::Matches($detail, '<li>(.*?)</li>') | ForEach-Object { [System.Net.WebUtility]::HtmlDecode(($_.Groups[1].Value -replace '<[^>]+>', '')) })
+            $items | Should -Be @('Interactions: 0', 'Active days: 0', 'Interactions with accessed resources: 0', 'Prompts: 0', 'Hosts: none')
+        }
+
+        It 'the Hosts value follows the interactions count: a list is shown in full, a measured 0 reads "none", a positive count with no label reads "none recorded", a blank count reads "not read" (gap modal and detail, node)' -Skip:(-not $script:hasNode) {
+            $rows = @(
+                (New-CaHolder -Upn 'alice@contoso.com' -Name 'Alice' -Interactions '0' -Days '0' -Hosts '' -Grounded '0' -Prompts '0'),
+                (New-CaHolder -Upn 'bob@contoso.com' -Name 'Bob' -Interactions '4' -Days '2' -Hosts 'Teams 3; Word 1' -Grounded '1' -Prompts ''),
+                (New-CaHolder -Upn 'pia@contoso.com' -Name 'Pia' -Interactions '3' -Days '1' -Hosts '' -Grounded '0' -Prompts '1'),
+                (New-CaHolder -Upn 'quin@contoso.com' -Name 'Quin' -Interactions '' -Days '' -Hosts '' -Grounded '' -Prompts '')
+            )
+            $html = Invoke-CaPage -Rows $rows -State $script:caMeasured
+            $hostsCell = @{}
+            foreach ($row in (Get-CaModalParts -Markup (Invoke-CaModal -Html $html -App 'Word')).Rows) { $hostsCell[$row[0].Text] = $row[5] }
+            $hostsCell['Bob'].Text | Should -BeExactly 'Teams 3; Word 1'
+            $hostsCell['Alice'].Text | Should -BeExactly 'none' -Because 'a measured 0 has no host, and the log WAS read for this holder'
+            $hostsCell['Pia'].Text | Should -BeExactly 'none recorded' -Because 'the log recorded interactions that carry no host label'
+            $hostsCell['Quin'].Text | Should -BeExactly 'not read' -Because 'a blank count is the log not read, and is never turned into a 0'
+            # Only the unread value carries the empty sort key; the other three are values and sort as text.
+            foreach ($name in 'Bob', 'Alice', 'Pia') { $hostsCell[$name].Attrs | Should -Not -BeLike '*data-sort*' }
+            $hostsCell['Quin'].Attrs | Should -BeLike '*data-sort=""*'
+            # The holder detail says the same, line for line.
+            foreach ($case in @(@('alice', 'none'), @('bob', 'Teams 3; Word 1'), @('pia', 'none recorded'), @('quin', 'not read'))) {
+                $detail = Invoke-CaDetail -Html $html -Upn "$($case[0])@contoso.com"
+                $items = @([regex]::Matches($detail, '<li>(.*?)</li>') | ForEach-Object { [System.Net.WebUtility]::HtmlDecode(($_.Groups[1].Value -replace '<[^>]+>', '')) })
+                $items[4] | Should -BeExactly "Hosts: $($case[1])"
+            }
+        }
+
+        It 'the holder detail and the Hosts cell carry the host list in FULL, all 36 labels, where a card names three (Review Focus 8, node)' -Skip:(-not $script:hasNode) {
+            $hosts = (1..36 | ForEach-Object { 'Host{0:00} {1}' -f $_, $_ }) -join '; '
+            $rows = @((New-CaHolder -Upn 'wide@contoso.com' -Name 'Wide' -Interactions '666' -Days '12' -Hosts $hosts -Grounded '7' -Prompts '5'))
+            $html = Invoke-CaPage -Rows $rows -State $script:caMeasured
+            $detail = Invoke-CaDetail -Html $html -Upn 'wide@contoso.com'
+            $detail | Should -BeLike "*<li>Hosts: $hosts</li>*"
+            $detail | Should -BeLike '*Host36 36*'
+            $row = @((Get-CaModalParts -Markup (Invoke-CaModal -Html $html -App 'Word')).Rows)[0]
+            $row[5].Text | Should -BeExactly $hosts
+        }
+
+        It 'the Active in cell still lists the apps a holder IS active in, a holder active in the app is not in its list, and a holder active in none reads None (the existing behaviour, node)' -Skip:(-not $script:hasNode) {
+            $rows = @(
+                (New-CaHolder -Upn 'tess@contoso.com' -Name 'Tess' -CopilotApps 'Teams' -Interactions '2' -Days '1'),
+                (New-CaHolder -Upn 'walt@contoso.com' -Name 'Walt' -CopilotApps 'Word; Teams' -Interactions '3' -Days '2'),
+                (New-CaHolder -Upn 'nia@contoso.com' -Name 'Nia' -Interactions '1' -Days '1')
+            )
+            $html = Invoke-CaPage -Rows $rows -State $script:caMeasured
+            $word = Get-CaModalParts -Markup (Invoke-CaModal -Html $html -App 'Word')
+            $word.Subtitle | Should -BeExactly '2 of 3 Copilot holder(s) have no Copilot Word activity in the usage report in 90d'
+            @($word.Rows | ForEach-Object { "$($_[0].Text)=$($_[2].Text)" }) | Should -Be @('Nia=None', 'Tess=Teams')
+            $teams = Get-CaModalParts -Markup (Invoke-CaModal -Html $html -App 'Teams')
+            @($teams.Rows | ForEach-Object { $_[0].Text }) | Should -Be @('Nia')
+        }
+
+        It 'a gap modal shows the three audit columns in the Measured state too: a measured zero reads 0 and its Hosts cell "none", a holder with hosts shows the list (node)' -Skip:(-not $script:hasNode) {
+            $parts = Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageMeasured -App 'Excel')
+            @($parts.Headers)[3..5] | Should -Be @('Audit log: Interactions', 'Audit log: Active days', 'Audit log: Hosts')
+            $aliceRow = @($parts.Rows | Where-Object { $_[0].Text -like 'Alice*' })[0]
+            @($aliceRow[3].Text, $aliceRow[4].Text, $aliceRow[5].Text) | Should -Be @('0', '0', 'none') -Because 'the log was read for Alice and recorded nothing: "not read" would be false'
+            $aliceRow[3].Attrs | Should -Not -BeLike '*data-sort*' -Because 'a measured 0 is a value, and sorts as one'
+            $aliceRow[5].Attrs | Should -Not -BeLike '*data-sort*' -Because '"none" is a value too'
+            $bobRow = @($parts.Rows | Where-Object { $_[0].Text -like 'Bob*' })[0]
+            @($bobRow[3].Text, $bobRow[4].Text, $bobRow[5].Text) | Should -Be @('4', '2', 'Teams 3; Word 1')
+        }
+    }
+
+    Context 'the Watchlist category: the page reads the new key, else the old one an older executive summary carries' {
+        It 'reads <Name>' -ForEach @(
+            @{ Name = 'the new key'; Rows = @(@{ C = 'Watchlist (Copilot adoption to review, active M365)'; U = '3' }); Expected = 3 }
+            @{ Name = 'the old key (an older executive-summary CSV)'; Rows = @(@{ C = 'Watchlist (zero Copilot, active M365)'; U = '2' }); Expected = 2 }
+            @{ Name = 'the new key when both are present'; Rows = @(@{ C = 'Watchlist (zero Copilot, active M365)'; U = '2' }, @{ C = 'Watchlist (Copilot adoption to review, active M365)'; U = '5' }); Expected = 5 }
+            @{ Name = 'neither key as 0'; Rows = @(); Expected = 0 }
+        ) {
+            $extra = @($Rows | ForEach-Object { [PSCustomObject]@{ Tier = 'Copilot'; Category = $_.C; Users = $_.U; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' } })
+            $html = Invoke-CaPage -Rows (New-CaMedianHolders) -Extra $extra
+            (Get-CaRoi -Html $html).watchlist | Should -Be $Expected
+        }
+    }
+
+    Context 'the availability flag and the gap modal wording, on rows built by the REAL scenario 100 and Build-UserRow (T1, R3, Q1)' {
+        BeforeAll {
+            # One child session (the real modules and scenario 100, a Copilot holder on Microsoft 365 E3 + Microsoft 365 Copilot per seat). The
+            # tenant WITHOUT the CopilotData token is a run whose Copilot usage report never downloaded: its holders active in workloads take the
+            # unmeasured WATCHLIST arm, its idle holders the unmeasured RECLAIM arm; the tenant WITH the token is the control. The fourth group
+            # carries positive audit-log values stamped by the real Set-AuditLogContextFields on a tenant whose copilot family is NOT confirmed
+            # (today's real state), so the CSV holds them and the Unread page must not show them. The result goes through a FILE read back as
+            # UTF-8, never a pipe: a euro sign in a card must reach this file unchanged.
+            function script:Get-CaRealRows {
+                $repo = (Resolve-Path "$PSScriptRoot\..").Path
+                $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-ca-real-$([guid]::NewGuid().ToString('N')).ps1")
+                $childOut = "$child.json"
+                $body = @'
+using module '__REPO__\modules\Classes.psm1'
+$ErrorActionPreference = 'Stop'
+Import-Module '__REPO__\modules\Helpers.psm1' -Force -DisableNameChecking
+Import-Module '__REPO__\modules\ScenarioEngine.psm1' -Force -DisableNameChecking
+Import-Module '__REPO__\modules\OutputWriter.psm1' -Force -DisableNameChecking
+$skuData = Initialize-SkuData -ScriptRoot '__REPO__' -WarningAction SilentlyContinue
+$s100 = @(Import-Scenarios -Path '__REPO__\scenarios' | Where-Object { $_._SourceFile -like '*100-CopilotAdoption.ps1' })
+if ($s100.Count -ne 1) { throw "expected one scenario 100, found $($s100.Count)" }
+$skus = @('SPE_E3', 'Microsoft_365_Copilot')
+function New-CaCtx {
+    param([string]$Upn, [bool]$Active)
+    $ctx = [UserContext]::new()
+    $ctx.UPN = $Upn; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+    [decimal]$monthly = 0
+    $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($sku in $skus) {
+        [void]$ctx.EffectiveSkuSet.Add($sku)
+        foreach ($token in @(@($skuData.SuiteIncludes[$sku]) | Where-Object { $_ })) { [void]$ctx.EffectiveSkuSet.Add($token) }
+        $monthly += [decimal](Get-SkuMonthlyPrice $sku)
+    }
+    $ctx.SkuList = [string[]]$skus
+    $ctx.AssignedSkus = ($skus -join '; ')
+    $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+    $ctx.LicenseFriendly = ($skus -join '+')
+    $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $skus -SkuData $skuData)
+    $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+    $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
+    $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
+    $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 10
+    $ctx.HasExchangeEntitlement = $true
+    $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $Upn }
+    $ctx.MissingDataSources = [string[]]@()
+    $ctx.CopilotUsage = $null
+    if ($Active) {
+        $ctx.HasAnyActivity = $true; $ctx.EmailSend = 5; $ctx.EmailReceive = 7; $ctx.EmailRead = 4; $ctx.EmailTotal = 12; $ctx.TeamsChatMsg = 3
+    } else {
+        $ctx.HasAnyActivity = $false; $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+    }
+    return $ctx
+}
+function New-CaTenant {
+    param([bool]$WithCopilotData)
+    $available = @('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+    if ($WithCopilotData) { $available += 'CopilotData' }
+    return @{ SkuData = $skuData; AvailableData = [string[]]$available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true
+              BusinessFamilyProvisioned = 0; UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} } }
+}
+function New-CaRealRow {
+    param([string]$Upn, [bool]$Active, [bool]$WithCopilotData, $AuditEntry = $null)
+    $ctx = New-CaCtx -Upn $Upn -Active $Active
+    $tenant = New-CaTenant -WithCopilotData $WithCopilotData
+    if ($null -ne $AuditEntry) {
+        $family = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
+        $tenant.AuditLogLoaded = $true
+        $tenant.AuditLogProfile = @{ $Upn = $AuditEntry }
+        $tenant.AuditLogFamilies = @{ powerapps = $family; flow = $family; copilot = $family }
+        $tenant.AuditLogWindowDays = 90
+        $tenant.AuditLogIngestionEnabled = $true
+        $tenant.AuditLogCoverageConfirmed = $false
+        $tenant.AuditLogConfirmedFamilies = [string[]]@()
+        Set-AuditLogContextFields -Ctx $ctx -Upn $Upn -Tenant $tenant
+    }
+    $recs = @(Invoke-Scenarios -Scenarios $s100 -Context $ctx -TenantContext $tenant)
+    if ($recs.Count -lt 1) { throw "scenario 100 wrote nothing for $Upn" }
+    return (Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{})
+}
+$entry = @{ CopilotInteractions = 4817; CopilotDaysActive = 29; CopilotDaysVerified = $true; CopilotHosts = 'Teams 4817; Word 33'
+            CopilotGroundedInteractions = 3141; CopilotPrompts = 2718; CopilotPromptsVerified = $true }
+$out = [ordered]@{}
+$out.wlUnmeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "wlu$_@contoso.com" -Active $true -WithCopilotData $false })
+$out.reclaimUnmeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "rcu$_@contoso.com" -Active $false -WithCopilotData $false })
+$out.wlMeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "wlm$_@contoso.com" -Active $true -WithCopilotData $true })
+$out.real = @(1..2 | ForEach-Object { New-CaRealRow -Upn "real$_@contoso.com" -Active $true -WithCopilotData $true -AuditEntry $entry })
+[System.IO.File]::WriteAllText('__OUT__', ($out | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
+'@
+                $body = $body.Replace('__REPO__', $repo).Replace('__OUT__', $childOut)
+                try {
+                    [System.IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+                    $run = Invoke-CaProcess -FilePath 'pwsh' -Arguments @('-NoProfile', '-NonInteractive', '-File', $child) -TimeoutSec 300 -What 'the real-row child session'
+                    if ($run.ExitCode -ne 0) { throw "real-row child failed (exit $($run.ExitCode)):`n$($run.Output)" }
+                    if (-not (Test-Path $childOut)) { throw "real-row child wrote no JSON:`n$($run.Output)" }
+                    return ([System.IO.File]::ReadAllText($childOut, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+                } finally {
+                    Remove-Item -Path $child -Force -ErrorAction SilentlyContinue
+                    Remove-Item -Path $childOut -Force -ErrorAction SilentlyContinue
+                }
+            }
+
+            $script:caReal = Get-CaRealRows
+            $script:caPageWlUnmeasured = Invoke-CaPage -Rows @($script:caReal.wlUnmeasured) -NoSummary
+            $script:caPageReclaimUnmeasured = Invoke-CaPage -Rows @($script:caReal.reclaimUnmeasured) -NoSummary
+            $script:caPageWlMeasured = Invoke-CaPage -Rows @($script:caReal.wlMeasured) -NoSummary
+            $script:caPageRealUnread = Invoke-CaPage -Rows @($script:caReal.real) -NoSummary
+            $script:caRealNoColumns = @($script:caReal.real | Select-Object -Property * -ExcludeProperty 'Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts', 'Copilot Grounded Interactions')
+            $script:caPageRealControl = Invoke-CaPage -Rows $script:caRealNoColumns -NoSummary
+            $script:caPageRealMeasured = Invoke-CaPage -Rows @($script:caReal.real) -State $script:caMeasured
+        }
+
+        It 'the rows are what the scenario writes: the unmeasured WATCHLIST card carries "(the Copilot usage report was unavailable)" and NOT "this run"; the RECLAIM card carries "this run"; the control carries neither' {
+            foreach ($group in 'wlUnmeasured', 'reclaimUnmeasured', 'wlMeasured') {
+                @($script:caReal.$group).Count | Should -Be 2 -Because "non-vacuity: the child session wrote two rows for $group, so the loops below really run"
+            }
+            foreach ($row in @($script:caReal.wlUnmeasured)) {
+                $row.'All Tags' | Should -BeExactly 'COPILOT_WATCHLIST'
+                $row.Assessment | Should -Match 'Copilot usage report was unavailable'
+                $row.Assessment | Should -Not -Match 'Copilot usage report was unavailable this run' -Because 'this is the card the old literal never matched'
+            }
+            foreach ($row in @($script:caReal.reclaimUnmeasured)) {
+                $row.'All Tags' | Should -BeExactly 'COPILOT_RECLAIM'
+                $row.Assessment | Should -Match 'Copilot usage report was unavailable this run'
+            }
+            foreach ($row in @($script:caReal.wlMeasured)) {
+                $row.'All Tags' | Should -BeExactly 'COPILOT_WATCHLIST'
+                $row.Assessment | Should -Not -Match 'usage report was unavailable'
+                $row.Assessment | Should -Match '(zero|no) Copilot activity' -Because 'non-vacuity: this is the WATCHLIST card of a run whose report was read (it says the holder shows no Copilot activity)'
+            }
+        }
+
+        It 'T1: a run whose ONLY unmeasured cards are WATCHLIST cards reads as unmeasured (COPILOT_ROI.measured false)' {
+            $roi = Get-CaRoi -Html $script:caPageWlUnmeasured
+            $roi.total | Should -Be 2
+            ($roi.measured -is [bool]) | Should -BeTrue
+            $roi.measured | Should -BeFalse
+        }
+
+        It 'T1: the unmeasured RECLAIM form reads as unmeasured too, and the available-report WATCHLIST control reads as measured' {
+            $reclaimFlag = (Get-CaRoi -Html $script:caPageReclaimUnmeasured).measured
+            ($reclaimFlag -is [bool]) | Should -BeTrue -Because 'a missing key reads falsy: the flag must be there as a real [bool] before BeFalse means anything'
+            $reclaimFlag | Should -BeFalse
+            $control = (Get-CaRoi -Html $script:caPageWlMeasured).measured
+            ($control -is [bool]) | Should -BeTrue
+            $control | Should -BeTrue
+        }
+
+        It 'the availability flag is independent of the audit collection''s state: the unmeasured usage report reads unmeasured beside every audit state and the measured one measured' {
+            foreach ($state in @($script:caMeasured, $script:caObservedPeriod, $script:caObservedCoverage)) {
+                $unavailable = (Get-CaRoi -Html (Invoke-CaPage -Rows @($script:caReal.wlUnmeasured) -State $state)).measured
+                ($unavailable -is [bool]) | Should -BeTrue -Because "a missing key reads falsy: the flag must be a real [bool] ($state)"
+                $unavailable | Should -BeFalse -Because "an unavailable usage report is unavailable whatever the audit log says ($state)"
+                (Get-CaRoi -Html (Invoke-CaPage -Rows @($script:caReal.wlMeasured) -State $state)).measured | Should -BeTrue -Because "a usage report that was read stays read ($state)"
+            }
+        }
+
+        It 'an unmeasured usage report beside an Observed audit state: the modal says "not reported" AND shows the audit columns, each blank "not read" (node)' -Skip:(-not $script:hasNode) {
+            $parts = Get-CaModalParts -Markup (Invoke-CaModal -Html (Invoke-CaPage -Rows @($script:caReal.wlUnmeasured) -State $script:caObservedPeriod) -App 'Word')
+            $parts.Heading | Should -BeExactly 'Copilot Word activity not reported'
+            @($parts.Headers)[3..5] | Should -Be @('Audit log: Interactions', 'Audit log: Active days', 'Audit log: Hosts')
+            $parts.Rows.Count | Should -Be 2
+            foreach ($row in $parts.Rows) { @($row[3].Text, $row[4].Text, $row[5].Text) | Should -Be @('not read', 'not read', 'not read') -Because 'these holders carry no audit-log values: a blank count is not read, and so are the hosts beside it' }
+        }
+
+        It 'R3 / Q1: on the unmeasured page the gap modal says "not reported" and why, and claims no activity in the usage report (node)' -Skip:(-not $script:hasNode) {
+            $parts = Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageWlUnmeasured -App 'Word')
+            $parts.Heading | Should -BeExactly 'Copilot Word activity not reported'
+            $parts.Subtitle | Should -BeExactly 'The Copilot usage report was unavailable this run, so no Word activity is reported for 2 of 2 holder(s)'
+            @($parts.Headers) | Should -Be @('Name', 'Department', 'Active in (usage report)')
+            $parts.Rows.Count | Should -Be 2
+            foreach ($row in $parts.Rows) { $row[2].Text | Should -BeExactly 'not reported' }
+            $modal = Invoke-CaModal -Html $script:caPageWlUnmeasured -App 'Word'
+            $modal | Should -Not -BeLike '*in the usage report in*'
+            $modal | Should -Not -BeLike '*No Copilot Word activity*'
+            $modal | Should -Not -BeLike '*None*'
+            # The Chat key already carries the product word: no "Copilot Copilot Chat".
+            (Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageWlUnmeasured -App 'Chat')).Heading | Should -BeExactly 'Copilot Chat activity not reported'
+            # The unmeasured RECLAIM page reads the same.
+            (Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageReclaimUnmeasured -App 'Excel')).Heading | Should -BeExactly 'Copilot Excel activity not reported'
+        }
+
+        It 'R3: on the measured page the gap modal scopes its claim to the usage report, headed "Active in (usage report)", with "None" for a holder active in no app (node)' -Skip:(-not $script:hasNode) {
+            $parts = Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageWlMeasured -App 'Word')
+            $parts.Heading | Should -BeExactly 'No Copilot Word activity in the usage report'
+            $parts.Subtitle | Should -BeExactly '2 of 2 Copilot holder(s) have no Copilot Word activity in the usage report in 90d'
+            @($parts.Headers) | Should -Be @('Name', 'Department', 'Active in (usage report)')
+            $parts.Rows.Count | Should -Be 2
+            foreach ($row in $parts.Rows) { $row[2].Text | Should -BeExactly 'None' }
+            (Get-CaModalParts -Markup (Invoke-CaModal -Html $script:caPageWlMeasured -App 'Chat')).Heading | Should -BeExactly 'No Copilot Chat activity in the usage report'
+        }
+
+        It 'R1 on REAL rows: positive audit values stamped by the real stamper on an unconfirmed tenant are in the CSV and nowhere in the Unread page' {
+            @($script:caReal.real).Count | Should -Be 2 -Because 'non-vacuity: the child session wrote two stamped rows, so the loop below really runs'
+            foreach ($row in @($script:caReal.real)) {
+                $row.'Copilot Interactions' | Should -Be 4817 -Because 'non-vacuity: the real row carries the positive value in its CSV column (an unconfirmed family keeps its positives)'
+                $row.'Copilot Days Active' | Should -Be 29
+                $row.'Copilot Hosts' | Should -BeExactly 'Teams 4817; Word 33'
+                $row.'Copilot Grounded Interactions' | Should -Be 3141
+                $row.'Copilot Prompts' | Should -Be 2718
+            }
+            foreach ($needle in @('4817', '3141', '2718', 'Word 33')) { $script:caPageRealUnread.Contains($needle) | Should -BeFalse -Because "$needle is in the CSV and the Unread page shows none" }
+            $roi = Get-CaRoi -Html $script:caPageRealUnread
+            foreach ($key in $script:caRoiKeys) { @($roi.PSObject.Properties.Name) | Should -Not -Contain $key }
+            @(Get-CaHolders -Html $script:caPageRealUnread).Count | Should -Be 2 -Because 'non-vacuity: both real holders are embedded, so the loop below really runs'
+            foreach ($holder in @(Get-CaHolders -Html $script:caPageRealUnread)) { foreach ($key in $script:caHolderKeys) { @($holder.PSObject.Properties.Name) | Should -Not -Contain $key } }
+            (Get-CaConst -Html $script:caPageRealUnread -Name 'CP_HOLDERS') | Should -BeExactly (Get-CaConst -Html $script:caPageRealControl -Name 'CP_HOLDERS')
+            (Get-CaRoiKey -Roi $roi) | Should -BeExactly (Get-CaRoiKey -Roi (Get-CaRoi -Html $script:caPageRealControl))
+            # NON-VACUITY: the same real rows beside a state row carry the values.
+            foreach ($needle in @('4817', '3141', '2718')) { $script:caPageRealMeasured.Contains($needle) | Should -BeTrue }
+        }
+
+        It 'R1 on REAL rows: the hero, the modal and the detail of the Unread page are those of the page without the columns, with no audit note, column or block (node)' -Skip:(-not $script:hasNode) {
+            $hero = Invoke-CaHero -Html $script:caPageRealUnread
+            $hero | Should -BeLike '*Ever used (90d)*' -Because 'non-vacuity: the hero really rendered'
+            $hero | Should -BeExactly (Invoke-CaHero -Html $script:caPageRealControl)
+            $hero | Should -Not -BeLike '*cp-nodata*'
+            $hero | Should -Not -BeLike '*Median interactions*'
+            $modal = Invoke-CaModal -Html $script:caPageRealUnread -App 'Word'
+            $modal | Should -BeLike '*<table class="lsort"*' -Because 'non-vacuity: the modal really rendered'
+            $modal | Should -BeExactly (Invoke-CaModal -Html $script:caPageRealControl -App 'Word')
+            $detail = Invoke-CaDetail -Html $script:caPageRealUnread -Upn 'real1@contoso.com'
+            $detail | Should -Match '^<h2>.+</h2>$' -Because 'non-vacuity: the holder is in USERS, so the detail drew its modal, and nothing is appended in the Unread state'
+        }
+    }
+
+    Context 'the node harness has a hard timeout: a hung child process is killed and the test says what hung' {
+        It 'kills a child process that outlives its time and fails with a message that names it (a timeout that cannot fire is no timeout) (node)' -Skip:(-not $script:hasNode) {
+            $started = Get-Date
+            { Invoke-CaProcess -FilePath 'node' -Arguments @('-e', 'setTimeout(function () {}, 120000)') -TimeoutSec 2 -What 'the hung probe' } |
+                Should -Throw -ExpectedMessage '*the hung probe timed out after 2 seconds and was killed*'
+            ((Get-Date) - $started).TotalSeconds | Should -BeLessThan 60
+            if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+                $left = 1
+                foreach ($attempt in 1..20) {
+                    $left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*setTimeout(function () {}, 120000)*' }).Count
+                    if ($left -eq 0) { break }
+                    Start-Sleep -Milliseconds 250
+                }
+                $left | Should -Be 0 -Because 'the process tree is killed, not left sleeping for two minutes'
+            }
+        }
+
+        It 'a child that finishes in time returns its exit code and its output (the harness is not just a timeout)' -Skip:(-not $script:hasNode) {
+            $run = Invoke-CaProcess -FilePath 'node' -Arguments @('-e', 'console.log("out-" + (6 * 7)); console.error("err-line"); process.exit(3)') -TimeoutSec 30 -What 'the quick probe'
+            $run.ExitCode | Should -Be 3
+            $run.Output | Should -BeLike '*out-42*'
+            $run.Output | Should -BeLike '*err-line*'
+        }
+    }
+
+    Context 'splice pins: a value that is computed and never concatenated renders nothing (the PR #116 class)' {
+        It 'the holder fields, the ROI keys, the KPI, its note and the audit columns and cells each reach the output' {
+            $src = Get-Content -LiteralPath $script:scriptPath -Raw
+            # PowerShell side: the five fields are assigned to the holder object that IS serialised, the median keys to the object that IS the const.
+            $src | Should -Match '\$cpHolder\[''CpInteractions''\] = Get-CpAuditCount'
+            $src | Should -Match '\[PSCustomObject\]\$cpHolder\r?\n\}\)\r?\n\$jsCpHolders = To-JsonString \$cpHolderJs'
+            $src | Should -Match '\$copilotRoiFields\[''medianInteractions''\] = \$cpMedianInteractions'
+            $src | Should -Match '\$copilotRoiFields\[''medianExcluded''\]\s+= \$cpMedianExcluded'
+            $src | Should -Match '\$copilotRoiData = \[PSCustomObject\]\$copilotRoiFields'
+            $src | Should -Match '\$jsCopilotRoi = To-JsonString \$copilotRoiData'
+            # JavaScript side: each piece is read from its source AND spliced into the markup the browser gets.
+            $src | Should -Match 'd\.medianInteractions'
+            $src | Should -Match 'd\.medianExcluded'
+            $src | Should -Match 'u\.CpInteractions'
+            $src | Should -Match "kpiHtml \+ medianKpi \+ '</div>'"
+            $src | Should -Match "\+ auditNote\r?\n\s+\+ '<div class=""cp-pipefoot"">'"
+            $src | Should -Match "</th>' \+ auditHead \+ '</tr></thead><tbody>'"
+            $src | Should -Match "\+ activeIn \+ '</td>'\r?\n\s+\+ auditCells\r?\n"
+            $src | Should -Match "copilotAuditCell\(u\.CpDays\) \+ copilotAuditHostsCell\(u\)"
+            $src | Should -Match "'<li>Hosts: ' \+ copilotAuditHostsView\(h\)\.html \+ '</li>'"
+            $src | Should -Match "document\.getElementById\('modal-content'\)\.insertAdjacentHTML\('beforeend', auditHtml\)"
+            $src | Should -Not -Match "modal-content'\)\.innerHTML \+=" -Because 'the detail appends its block without re-parsing the modal the page just drew'
+        }
+
+        It 'the availability flag matches the phrase every unavailable-report card shares, not the "this run" form' {
+            $src = Get-Content -LiteralPath $script:scriptPath -Raw
+            $src | Should -Match '\$copilotUsageMeasured = -not \(@\(\$copilotHolders\) \| Where-Object \{ \$_\.''Assessment'' -match ''Copilot usage report was unavailable'' \}'
+            $src | Should -Not -Match 'Copilot usage report was unavailable this run'' \}'
+        }
     }
 }
