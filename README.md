@@ -75,14 +75,14 @@ by UPN and generates per-user assessments.
 
 ### Optimization Checks
 
-167 checks across 70 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+168 checks across 71 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
 | Tier 0 — Unlicensed & Non-Human Accounts | 10 |
 | Tier 1 — Quick Wins | 22 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
-| Activity & Behavioral Analysis | 34 |
+| Activity & Behavioral Analysis | 35 |
 | Security & Compliance Coverage | 13 |
 | Administrative & Compliance | 13 |
 | Dormancy & Automation Detection | 9 |
@@ -90,7 +90,7 @@ by UPN and generates per-user assessments.
 | Operational Review | 11 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **167** |
+| **Total** | **168** |
 
 ## Requirements
 
@@ -435,7 +435,7 @@ modules/
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
   DocxFinalize.psm1                      # Word refresh of the two docx deliverables (Table of Contents, document properties), watchdog-guarded
-scenarios/                               # 70 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 71 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
