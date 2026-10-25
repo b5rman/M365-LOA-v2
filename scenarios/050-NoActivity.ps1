@@ -403,9 +403,10 @@
 
         # Power Platform caveat. 2026-10-25: Microsoft's part numbers ("Product names and service plan identifiers for licensing"):
         # Power Apps Premium, the Power Automate per user plan and its departmental spelling, Power Automate Premium, the Power Apps
-        # per app plan. The two spellings that stood here, POWER_AUTOMATE_PER_USER and POWER_AUTOMATE_PREMIUM, are on no Microsoft
-        # list, so a real Power Automate holder never got this note.
-        $powerPlatSkus = @("POWERAPPS_PER_USER","FLOW_PER_USER","FLOW_PER_USER_DEPT","POWERAUTOMATE_ATTENDED_RPA","POWERAPPS_PER_APP")
+        # per app plan, and the government edition of each (the departmental plan has none). The two spellings that stood here,
+        # POWER_AUTOMATE_PER_USER and POWER_AUTOMATE_PREMIUM, are on no Microsoft list, so a real Power Automate holder never got this note.
+        $powerPlatSkus = @("POWERAPPS_PER_USER","POWERAPPS_PER_USER_GCC","FLOW_PER_USER","FLOW_PER_USER_GCC","FLOW_PER_USER_DEPT",
+                           "POWERAUTOMATE_ATTENDED_RPA","POWERAUTOMATE_ATTENDED_RPA_GCC","POWERAPPS_PER_APP","POWERAPPS_PER_APP_GCC")
         $userPowerPlatSkus = @($ctx.SkuList | Where-Object { $_ -in $powerPlatSkus })
         $powerPlatNote = ""
         if ($userPowerPlatSkus.Count -gt 0) {

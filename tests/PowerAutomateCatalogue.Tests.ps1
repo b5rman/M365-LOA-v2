@@ -150,7 +150,8 @@ Describe 'Power Automate catalogue 2026-10-25 -- Power Apps Premium does not inc
 Describe 'Power Automate catalogue 2026-10-25 -- 050''s Power Platform note names the licences Microsoft sells' {
     It 'the list holds exactly Microsoft''s part numbers, each named in the catalogue, and neither spelling that is on no Microsoft list' {
         $list = Get-PcAssignedStrings -File '050-NoActivity.ps1' -Name 'powerPlatSkus'
-        @($list | Sort-Object) | Should -Be @(@('POWERAPPS_PER_USER', 'FLOW_PER_USER', 'FLOW_PER_USER_DEPT', 'POWERAUTOMATE_ATTENDED_RPA', 'POWERAPPS_PER_APP') | Sort-Object)
+        @($list | Sort-Object) | Should -Be @(@('POWERAPPS_PER_USER', 'POWERAPPS_PER_USER_GCC', 'FLOW_PER_USER', 'FLOW_PER_USER_GCC', 'FLOW_PER_USER_DEPT',
+                                                  'POWERAUTOMATE_ATTENDED_RPA', 'POWERAUTOMATE_ATTENDED_RPA_GCC', 'POWERAPPS_PER_APP', 'POWERAPPS_PER_APP_GCC') | Sort-Object) -Because 'each commercial spelling and its government edition, as Microsoft lists them'
         foreach ($sku in $list) { $script:pcSku.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is a catalogue part number" }
         $list | Should -Not -Contain 'POWER_AUTOMATE_PER_USER'
         $list | Should -Not -Contain 'POWER_AUTOMATE_PREMIUM'
