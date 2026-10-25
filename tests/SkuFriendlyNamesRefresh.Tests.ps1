@@ -1967,6 +1967,8 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone f
         $backups.Count | Should -Be 1
         $message.Contains($backups[0].FullName) | Should -BeTrue
         ConvertTo-Base64 ([IO.File]::ReadAllBytes($backups[0].FullName)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
+        @(Get-ChildItem -LiteralPath $script:targetDirectory -Filter '*.tmp').Count | Should -Be 1 -Because 'only the backup is left, the temporary file is gone'
+        Read-Fixture $script:target | Should -BeExactly $script:candidate -Because 'the failed restore leaves the candidate where it is, which is why the backup is kept'
     }
 
     It 'when the replace itself fails, the catalogue is untouched and neither the temporary file nor the backup is left behind (MX1)' {

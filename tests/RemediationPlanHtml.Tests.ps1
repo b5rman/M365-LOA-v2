@@ -353,7 +353,7 @@ BeforeAll {
 }
 
 Describe 'M365-RemediationPlan.ps1 -- scaffold' {
-    It 'Generates M365_RemediationPlan_<ts>.html with the run timestamp from the user CSV' {
+    It 'Generates M365_RemediationPlan_`<ts>.html with the run timestamp from the user CSV' {
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'run1')
         & $script:scriptPath -OutputFolder $folder -TenantName 'Contoso' *> $null
         Test-Path (Join-Path $folder 'M365_RemediationPlan_20990101_000000.html') | Should -BeTrue
@@ -1093,7 +1093,7 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         Test-Path (Join-Path $folder 'M365_RemediationPlan_20990101_000000.html') | Should -BeTrue
     }
 
-    It '-DemoOutput writes a second M365_RemediationPlan_<ts>_DEMO.html file alongside the real one' {
+    It '-DemoOutput writes a second M365_RemediationPlan_`<ts>_DEMO.html file alongside the real one' {
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-writes')
         $r = Invoke-RendererDemo -Folder $folder
         Test-Path $r.RealPath | Should -BeTrue
@@ -1688,7 +1688,7 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
         $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
     }
 
-    It 'Ships today''s CDN fallback -- Google Fonts <link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
+    It 'Ships today''s CDN fallback -- Google Fonts `<link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
         Test-Path $script:repoFontDir | Should -BeFalse -Because 'assets/fonts must not exist on this branch (PR B ships the mechanism, not font binaries); if this fails, the fallback premise no longer holds'
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'font-fallback')
         $html = Invoke-Renderer -Folder $folder
@@ -3302,14 +3302,14 @@ Describe 'M365-RemediationPlan.ps1 -- emitted JavaScript syntax guard (node --ch
         }
     }
 
-    It 'Emits exactly the two expected inline <script> blocks (pre-paint theme boot + main dashboard script)' {
+    It 'Emits exactly the two expected inline `<script> blocks (pre-paint theme boot + main dashboard script)' {
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'jsguard-count')
         $html = Invoke-Renderer -Folder $folder
         $blocks = @(Get-InlineScriptBlocks -Html $html)
         $blocks.Count | Should -Be 2 -Because 'the pre-paint theme boot script and the main dashboard script are the only two inline <script> blocks this file emits'
     }
 
-    It 'Every inline <script> block is syntactically valid JavaScript (node --check)' {
+    It 'Every inline `<script> block is syntactically valid JavaScript (node --check)' {
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'jsguard-syntax')
         $html = Invoke-Renderer -Folder $folder
         $blocks = @(Get-InlineScriptBlocks -Html $html)
