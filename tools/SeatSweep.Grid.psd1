@@ -23,8 +23,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 316,020 seats
-# (345 shapes x 229 stacks x 2 families x 2 PstnData states) -- 2026-10-24, the last change that day (the Power Apps review card, PR 4 of the audit-log lane: scenario 283 points
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 317,400 seats
+# (345 shapes x 230 stacks x 2 families x 2 PstnData states) -- 2026-10-25 (the Power Automate part numbers: the stack SPE_E3 + POWER_AUTOMATE_PER_USER,
+# a part number Microsoft does not list, became SPE_E3 + POWERAUTOMATE_ATTENDED_RPA, and SPE_E3 + POWERAPPS_PER_USER + FLOW_PER_USER joined, the seat
+# of 070's withdrawn Power Automate duplicate; no trait and no shape); 2026-10-24, the last change that day (the Power Apps review card, PR 4 of the audit-log lane: scenario 283 points
 # the consultant at a Power Apps Premium licence on an enabled member whose canvas-app launches, flow authoring and Copilot Studio agent interactions and authoring the confirmed
 # audit log MEASURES at zero, and books nothing) added two traits, sixteen shapes and one stack: alZeroMeasuredCopilot and alZeroMeasuredMsAgent (alZeroMeasured's tenant --
 # coverage stated, every family confirmed and read whole -- carrying alCopilotC's, resp. alMsAgentC's, profile entry key for key: a Microsoft 365 Copilot interaction, resp. an
@@ -2029,7 +2031,15 @@
         # when an app is shared with a user, not a licence a per-user card can measure or reclaim (Learn, "About Power Apps per app plans"), so the card reads POWERAPPS_PER_USER only: a seat that
         # holds the per app plan and not Power Apps Premium must never reach it.
         @('SPE_E3', 'POWERAPPS_PER_APP'),
-        @('SPE_E3', 'POWER_AUTOMATE_PER_USER')
+        # 2026-10-25 (the Power Automate part numbers). POWER_AUTOMATE_PER_USER is not a Microsoft part number: Microsoft's "Product names and service
+        # plan identifiers for licensing" lists the per-user Power Automate licences as FLOW_PER_USER ("Power Automate per user plan") and
+        # POWERAUTOMATE_ATTENDED_RPA ("Power Automate Premium"), so no tenant held the stack that stood here; it is now the current Power Automate
+        # Premium beside the suite. And Power Apps Premium beside the per user plan: the catalogue read Power Apps Premium as INCLUDING FLOW_PER_USER,
+        # so 070 booked the Power Automate licence as a duplicate, while Power Apps Premium carries only Flow_PowerApps_PerUser ("Power Automate for
+        # Power Apps per User Plan": flows in an app's context; Microsoft's Power Automate licensing FAQ). The stack came in before the catalogue fix,
+        # so the sweep shows the withdrawn duplicate.
+        @('SPE_E3', 'POWERAUTOMATE_ATTENDED_RPA'),
+        @('SPE_E3', 'POWERAPPS_PER_USER', 'FLOW_PER_USER')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
