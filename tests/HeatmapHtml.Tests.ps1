@@ -3837,7 +3837,7 @@ Describe 'M365-Heatmap.ps1 -- self-hosted font embedding (task B5: mechanism + C
         $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
     }
 
-    It 'Ships today''s CDN fallback -- Google Fonts <link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
+    It 'Ships today''s CDN fallback -- Google Fonts `<link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
         Test-Path $script:repoFontDir | Should -BeFalse -Because 'assets/fonts must not exist on this branch (PR B ships the mechanism, not font binaries); if this fails, the fallback premise no longer holds'
         $rows = @(New-HeatmapUserRow -Upn 'a@contoso.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'font-fallback')
@@ -3949,7 +3949,7 @@ Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -S
         }
     }
 
-    It 'Emits exactly the two expected inline <script> blocks (pre-paint theme boot + main dashboard script)' {
+    It 'Emits exactly the two expected inline `<script> blocks (pre-paint theme boot + main dashboard script)' {
         # If a third inline <script> is ever added, this guard must be extended to
         # cover it too -- this assertion makes that omission loud instead of silent.
         $rows = @((New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500'))
@@ -3958,7 +3958,7 @@ Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -S
         $blocks.Count | Should -Be 2 -Because 'the pre-paint theme boot script and the main dashboard script are the only two inline <script> blocks this file emits'
     }
 
-    It 'Every inline <script> block is syntactically valid JavaScript (node --check)' {
+    It 'Every inline `<script> block is syntactically valid JavaScript (node --check)' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
             (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
