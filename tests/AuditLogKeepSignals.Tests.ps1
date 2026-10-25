@@ -459,12 +459,12 @@ Describe 'Get-AuditLogConfirmedFamilies -- the collector''s confirmation list' {
         $script:ksModuleLines = [System.IO.File]::ReadAllLines($script:ksModulePath)
     }
     AfterAll {
-        # The copy test sets the module's own list; whatever happened, the list is empty again.
-        InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@() }
+        # The copy test sets the module's own list; whatever happened, the list is the shipped one again (the literal the last-but-one It pins).
+        InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@('flow', 'copilot') }
     }
 
-    It 'lists no family today: the first probe run returned no record, so no family has met its criteria' {
-        @(Get-AuditLogConfirmedFamilies).Count | Should -Be 0
+    It 'lists flow and copilot since 2026-10-25: the owner''s probe runs met their criteria; powerapps returned no record and stays off' {
+        @(Get-AuditLogConfirmedFamilies) | Should -Be @('flow', 'copilot')
     }
     It 'is exported by the module and is a function of that module' {
         $command = Get-Command Get-AuditLogConfirmedFamilies
@@ -488,7 +488,7 @@ Describe 'Get-AuditLogConfirmedFamilies -- the collector''s confirmation list' {
             (InModuleScope AuditLogCollection { , $script:AuditLogConfirmedFamilies }) | Should -Be @('powerapps', 'flow')
         }
         finally {
-            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@() }
+            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@('flow', 'copilot') }
         }
     }
     It 'is a literal in the module that nothing else assigns, so a family can join only by a commit that edits it' {
@@ -496,7 +496,7 @@ Describe 'Get-AuditLogConfirmedFamilies -- the collector''s confirmation list' {
         $assignments = @($script:ksModuleAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$script:AuditLogConfirmedFamilies' }, $true))
         $assignments.Count | Should -Be 1 -Because 'one assignment, no += and no second write anywhere in the module'
         $assignments[0].Operator | Should -Be ([System.Management.Automation.Language.TokenKind]::Equals)
-        $assignments[0].Right.Extent.Text | Should -BeExactly '[string[]]@()' -Because 'the shipped list is the empty literal; a confirming commit edits exactly this line'
+        $assignments[0].Right.Extent.Text | Should -BeExactly "[string[]]@('flow', 'copilot')" -Because 'the shipped list is this literal (2026-10-25); a confirming commit edits exactly this line'
     }
     It 'carries a comment that names the acceptance criteria of each family and the confirmation-by-commit rule' {
         $at = -1

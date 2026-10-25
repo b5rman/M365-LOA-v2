@@ -1627,8 +1627,9 @@ function Test-AuditLogAbsenceMeasurable {
              every relevant production environment logs to Purview for the window. The collector cannot establish this itself: a record from
              environment A proves nothing about environment B;
           5. the family is CONFIRMED (2026-10-22, PR 2): it is on the collector's confirmation list (Get-AuditLogConfirmedFamilies, threaded as the
-             TenantContext key AuditLogConfirmedFamilies), which stays empty until a commit cites a probe run that met design spec section 9's
-             acceptance criteria for that family. Until then the family's zeros stay blank in the CSV and no consumer states an absence for it.
+             TenantContext key AuditLogConfirmedFamilies), which a family joins only by a commit that cites a probe run that met design spec
+             section 9's acceptance criteria for it (flow and copilot since 2026-10-25). Until then the family's zeros stay blank in the CSV and no
+             consumer states an absence for it. (A guest's zero is kept blank by the stamper itself, not here.)
         Condition 3 is NOT coverage; it only rules out a dead pipeline. Every reader that speaks of an absence rests on this predicate: the
         stamping function and the summary buckets call it, and the clause helper reads only the zeros the stamper wrote through it (scenario
         283 reads a measured absence through the clause). No card raises its confidence above Review on an absence,
@@ -1827,12 +1828,27 @@ function Get-AuditLogMetricValue {
     return ''
 }
 
+# Is this account a guest (private)? THE GUEST RULE (owner decision 2026-10-25, ledger T7 / RP-1): no probe has shown which key a guest's
+# audit-log records carry -- the guest's directory UPN (the #EXT# form) or the home UPN -- so a guest the profile has no entry for may simply be
+# looked up under the wrong key. A guest's ZERO therefore stays unread in every family, whatever the predicate says: the stamper writes no
+# measured 0 for a guest, and the two state helpers (Get-PowerPlatformUseClause, Get-AuditLogCopilotUse) answer Unread for a guest once no
+# positive answered. A guest's POSITIVE still counts: a record found under the guest's key is the guest's. TRUE only for a real $true IsGuest;
+# an object without the property, a $null context or anything else is no guest.
+function Test-AuditLogGuestAccount {
+    param($Ctx)
+    if ($null -eq $Ctx) { return $false }
+    $property = $Ctx.PSObject.Properties['IsGuest']
+    if ($null -eq $property) { return $false }
+    return (($property.Value -is [bool]) -and $property.Value)
+}
+
 # The Power Apps and Power Automate fields (private): ctx property name -> stamped value. The date is copied only beside a positive
 # launch count; a distinct-app count of 0 beside launches is a count the records could not name, so it is unread rather than a zero.
+# -AbsenceAllowed $false (a guest, Test-AuditLogGuestAccount) stamps no measured 0 in either family; a positive is copied as always.
 function Get-AuditLogPowerPlatformStamp {
-    param($Entry, [hashtable]$Tenant)
-    $appsMeasurable = Test-AuditLogAbsenceMeasurable -Family 'powerapps' -Tenant $Tenant
-    $flowMeasurable = Test-AuditLogAbsenceMeasurable -Family 'flow' -Tenant $Tenant
+    param($Entry, [hashtable]$Tenant, [bool]$AbsenceAllowed = $true)
+    $appsMeasurable = $AbsenceAllowed -and (Test-AuditLogAbsenceMeasurable -Family 'powerapps' -Tenant $Tenant)
+    $flowMeasurable = $AbsenceAllowed -and (Test-AuditLogAbsenceMeasurable -Family 'flow' -Tenant $Tenant)
     $launches = Read-AuditLogEntryCount -Entry $Entry -Key 'AppLaunches'
     $distinct = Read-AuditLogEntryCount -Entry $Entry -Key 'AppsDistinct'
     $flowEvents = Read-AuditLogEntryCount -Entry $Entry -Key 'FlowAuthoringEvents'
@@ -1872,8 +1888,9 @@ function Get-AuditLogPromptValue {
 # a zero prompt count needs CopilotPromptsVerified); a day count the records could not fully date is a lower bound and is UNREAD (''), while the
 # interactions, the hosts and every other count beside it are kept. A measured zero day count is no positive count and is not the rule's business.
 function Get-AuditLogCopilotStamp {
-    param($Entry, [hashtable]$Tenant)
-    $measurable = Test-AuditLogAbsenceMeasurable -Family 'copilot' -Tenant $Tenant
+    param($Entry, [hashtable]$Tenant, [bool]$AbsenceAllowed = $true)
+    # -AbsenceAllowed $false (a guest) stamps no measured 0 for any field here; a positive is copied as always.
+    $measurable = $AbsenceAllowed -and (Test-AuditLogAbsenceMeasurable -Family 'copilot' -Tenant $Tenant)
     # ctx property -> the entry key it is read from. All of these are plain counts: a positive is copied, anything else goes through the predicate.
     # MicrosoftAgentInteractions (the Copilot identity fix, 2026-10-24) is one of them, and RETENTION is not ELIGIBILITY: a readable positive is copied whatever the family's
     # confirmation says, a 0 is stamped only through the predicate above, and an unreadable or negative count is blank. This function adds no confirmation gate for it or
@@ -1937,7 +1954,9 @@ function Set-AuditLogContextFields {
             CopilotDaysVerified is a real $true (every interaction carried a readable timestamp), whatever the interaction count says, else
             it is unread: a day count the records could not fully date is a lower bound, and the interactions beside it are kept;
           - CopilotPrompts: blank stays blank, a positive is kept, and a 0 is stamped only when the entry's CopilotPromptsVerified is a real
-            $true (every interaction was identity-confirmed and carried message metadata) AND the copilot family passes the predicate.
+            $true (every interaction was identity-confirmed and carried message metadata) AND the copilot family passes the predicate;
+          - THE GUEST RULE (2026-10-25, Test-AuditLogGuestAccount): for a guest no field gets a measured 0, in any family, whatever the
+            predicate says -- no probe has shown which key a guest's records carry. A guest's positive is copied as always.
         A collection that is not loaded (AuditLogLoaded is not a real $true: -SkipAuditLog, a failed or empty-and-unverified drain) stamps
         nothing: every field keeps its '' default. So does a collection whose AuditLogProfile is not a dictionary ($null, text, an array, an
         object that is no table, or a tenant with no such key) beside AuditLogLoaded $true: a profile nobody can read is a collection nobody
@@ -1960,7 +1979,9 @@ function Set-AuditLogContextFields {
     if ($auditProfile -isnot [System.Collections.IDictionary]) { return }
     $entry = $null
     if (-not [string]::IsNullOrWhiteSpace($Upn)) { $entry = Get-AuditLogDictionaryValue -Dictionary $auditProfile -Key $Upn }
-    foreach ($stamp in @((Get-AuditLogPowerPlatformStamp -Entry $entry -Tenant $Tenant), (Get-AuditLogCopilotStamp -Entry $entry -Tenant $Tenant))) {
+    # THE GUEST RULE (Test-AuditLogGuestAccount): a guest's zero stays unread in every family.
+    $absenceAllowed = -not (Test-AuditLogGuestAccount -Ctx $Ctx)
+    foreach ($stamp in @((Get-AuditLogPowerPlatformStamp -Entry $entry -Tenant $Tenant -AbsenceAllowed $absenceAllowed), (Get-AuditLogCopilotStamp -Entry $entry -Tenant $Tenant -AbsenceAllowed $absenceAllowed))) {
         foreach ($fieldName in $stamp.Keys) { $Ctx.$fieldName = $stamp[$fieldName] }
     }
 }
@@ -1979,13 +2000,19 @@ function Set-AuditLogContextFields {
 # its own apps are workload activity, a person at work, so every reader of this table (human use, the evidence phrase, the human-use builder) follows it
 # through this one row. It is NOT a Power Platform metric (Clause is $false) and NOT Copilot use: the readers that must not see it -- the veto, the Copilot
 # statistics, the F1 block and the F1 rights phrase -- read named metrics or named fields, never this table as a whole, so none of them changes.
+# Held (owner decision 2026-10-25, ledger OQ2 / RP-2): a metric whose POSITIVE stays unread although its family is confirmed. PpAgentInteractions (Copilot
+# Studio agent interactions) is held because no probe has shown whose identity an AUTONOMOUS Copilot Studio agent's run carries: if it is the maker's, a
+# positive would read a person at work who did nothing. So its positive is never eligible (Get-AuditLogEligiblePositives), and the Power Platform clause
+# answers Unread beside it (its R1 rule: a raw positive with no eligible positive is never an absence). Its ZERO is not in doubt -- no Copilot Studio
+# interaction record names the account, whichever identity an autonomous run carries -- so it is stamped and read as any zero. Agent AUTHORING is not
+# held: its records name the person who built or published the agent. A commit that lifts a hold cites the probe run that settled its question.
 $script:AuditLogUseMetrics = @(
-    @{ Name = 'PpAppLaunches'; Family = 'powerapps'; EntryKey = 'AppLaunches'; Singular = 'Power Apps launch'; Plural = 'Power Apps launches'; Clause = $true }
-    @{ Name = 'PpFlowAuthoringEvents'; Family = 'flow'; EntryKey = 'FlowAuthoringEvents'; Singular = 'flow authoring event'; Plural = 'flow authoring events'; Clause = $true }
-    @{ Name = 'PpAgentInteractions'; Family = 'copilot'; EntryKey = 'AgentInteractions'; Singular = 'agent interaction'; Plural = 'agent interactions'; Clause = $true }
-    @{ Name = 'PpAgentAuthoringEvents'; Family = 'copilot'; EntryKey = 'AgentAuthoringEvents'; Singular = 'agent authoring event'; Plural = 'agent authoring events'; Clause = $true }
-    @{ Name = 'CopilotInteractions'; Family = 'copilot'; EntryKey = 'CopilotInteractions'; Singular = 'Copilot interaction'; Plural = 'Copilot interactions'; Clause = $false }
-    @{ Name = 'MicrosoftAgentInteractions'; Family = 'copilot'; EntryKey = 'MicrosoftAgentInteractions'; Singular = 'interaction with Microsoft first-party agents'; Plural = 'interactions with Microsoft first-party agents'; Clause = $false }
+    @{ Name = 'PpAppLaunches'; Family = 'powerapps'; EntryKey = 'AppLaunches'; Singular = 'Power Apps launch'; Plural = 'Power Apps launches'; Clause = $true; Held = $false }
+    @{ Name = 'PpFlowAuthoringEvents'; Family = 'flow'; EntryKey = 'FlowAuthoringEvents'; Singular = 'flow authoring event'; Plural = 'flow authoring events'; Clause = $true; Held = $false }
+    @{ Name = 'PpAgentInteractions'; Family = 'copilot'; EntryKey = 'AgentInteractions'; Singular = 'agent interaction'; Plural = 'agent interactions'; Clause = $true; Held = $true }
+    @{ Name = 'PpAgentAuthoringEvents'; Family = 'copilot'; EntryKey = 'AgentAuthoringEvents'; Singular = 'agent authoring event'; Plural = 'agent authoring events'; Clause = $true; Held = $false }
+    @{ Name = 'CopilotInteractions'; Family = 'copilot'; EntryKey = 'CopilotInteractions'; Singular = 'Copilot interaction'; Plural = 'Copilot interactions'; Clause = $false; Held = $false }
+    @{ Name = 'MicrosoftAgentInteractions'; Family = 'copilot'; EntryKey = 'MicrosoftAgentInteractions'; Singular = 'interaction with Microsoft first-party agents'; Plural = 'interactions with Microsoft first-party agents'; Clause = $false; Held = $false }
 )
 # What the absence sentence calls an event of each family, in the families' own order (also the order of the families everywhere below).
 $script:AuditLogAbsenceKinds = [ordered]@{ powerapps = 'Power Apps launch'; flow = 'flow authoring'; copilot = 'agent event' }
@@ -1996,8 +2023,8 @@ function Test-AuditLogFamilyConfirmed {
         Is this audit-log family on the collector's confirmation list, the families whose live acceptance criteria (design spec section 9) were met?
     .DESCRIPTION
         The list is AuditLogCollection's Get-AuditLogConfirmedFamilies, threaded by the orchestrator as the TenantContext key
-        AuditLogConfirmedFamilies. It is EMPTY until a commit cites a probe run in which a family's criteria were met, so today no family is confirmed and
-        every consumer reads every family as unread. TRUE only when the key holds an array or a list (IList) that has an entry which, trimmed, equals
+        AuditLogConfirmedFamilies. A family joins it only by a commit that cites a probe run in which its criteria were met: flow and copilot since
+        2026-10-25, powerapps not yet, so every consumer reads powerapps as unread. TRUE only when the key holds an array or a list (IList) that has an entry which, trimmed, equals
         the family without regard to case. Anything else is FALSE -- a tenant that is not a [hashtable] ($null, a text, an [ordered] dictionary), a missing
         key, $null, a text, a table, a set, an entry that is not text, a blank family -- because unknown never lets a family count. The answer is always a
         real [bool].
@@ -2066,7 +2093,9 @@ function Get-AuditLogEligiblePositives {
              either (fail closed). An EMPTY dictionary is a profile, a quiet tenant, and does not stop a count;
           2. the context value is a positive count (Get-AuditLogPositiveCount: a 0, a blank or anything unreadable is never positive); and
           3. its family is confirmed (Test-AuditLogFamilyConfirmed): a positive of an unconfirmed family stays on the context and in the CSV and
-             changes no assessment. It is never returned, and it never becomes a zero either.
+             changes no assessment. It is never returned, and it never becomes a zero either; and
+          4. the metric is not HELD (the table's Held, 2026-10-25: Copilot Studio agent interactions): a held metric's positive is treated exactly
+             like an unconfirmed family's.
         A confirmed family's positive counts from a partial read and without the coverage switch -- a positive is evidence whatever else was read.
         Phrase is the count phrase ("3 Power Apps launches", "1 flow authoring event", "4 agent interactions", "1 agent authoring event", "1 Copilot
         interaction", "6 interactions with Microsoft first-party agents"), through Get-LoaCountPhrase. A null context or tenant, a context without the
@@ -2086,6 +2115,7 @@ function Get-AuditLogEligiblePositives {
         $count = Get-AuditLogPositiveCount -Value $property.Value
         if ($null -eq $count) { continue }
         if (-not (Test-AuditLogFamilyConfirmed -Family $metric.Family -Tenant $Tenant)) { continue }
+        if (($metric.Held -is [bool]) -and $metric.Held) { continue }
         [pscustomobject]@{
             Family = $metric.Family
             Metric = $metric.Name
@@ -2202,6 +2232,9 @@ function Get-PowerPlatformUseClause {
                        requested metric's RAW profile value is unreadable ('abc', 3.5, a negative number, a list) or positive while the context holds no
                        positive. The clause re-reads the account's profile entry through the stamper's own Read-AuditLogEntryCount, because the context
                        alone cannot tell the stamper's '' for "unreadable" from its '' for "observed zero"; the validation stays in that one reader.
+                       Since 2026-10-25 also: the account is a GUEST (Test-AuditLogGuestAccount: no probe has shown which key a guest's records carry,
+                       so no absence is stated about a guest). This comes after Positive, so a guest's positive still answers. A HELD metric's positive
+                       (the metric table's Held: Copilot Studio agent interactions) is never a Positive and lands here through R1 above.
                        Window, Absence and Use are empty.
           MeasuredZero every requested metric's stamped context value IS an [int] equal to 0 (never a bare `-eq 0`: PowerShell's `0 -eq ''` is $true, so
                        a coerced compare would read a blank as a measured zero). The stamper writes a 0 only for a family that passes the five-condition
@@ -2253,7 +2286,8 @@ function Get-PowerPlatformUseClause {
         return $answer
     }
 
-    # 2. Unread.
+    # 2. Unread. THE GUEST RULE first (2026-10-25): no absence is stated about a guest.
+    if (Test-AuditLogGuestAccount -Ctx $Ctx) { return $answer }
     $loaded = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogLoaded'
     $profileMap = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogProfile'
     if ($loaded -isnot [bool] -or -not $loaded -or $profileMap -isnot [System.Collections.IDictionary]) { return $answer }
@@ -2403,7 +2437,8 @@ function Get-AuditLogCopilotUse {
                        collection, a partial read and a missing coverage statement included).
           Unread       the copilot family was not Loaded or its pipeline not observed, or (R1) the account's RAW profile entry for the count is unreadable or positive
                        while the context shows no positive. The entry is re-read through the stamper's own Read-AuditLogEntryCount, because the context alone cannot
-                       tell the stamper's '' for "unreadable" from its '' for "observed zero".
+                       tell the stamper's '' for "unreadable" from its '' for "observed zero". Since 2026-10-25 also a GUEST (Test-AuditLogGuestAccount): no
+                       probe has shown which key a guest's records carry, so a guest's zero is never read; a guest's positive still answers Positive.
           MeasuredZero CopilotInteractions IS an [int] equal to 0, which the stamper writes only through the absence predicate (Test-AuditLogAbsenceMeasurable). The
                        test is `-is [int] -and -eq 0` on the stamped value and nothing else: PowerShell's `0 -eq ''` is $true, so a bare or reversed compare would read a
                        blank as a measured zero.
@@ -2455,7 +2490,9 @@ function Get-AuditLogCopilotUse {
         return $answer
     }
 
-    # 2. Unread: the family did not read, or the raw entry says something the context does not show.
+    # 2. Unread: THE GUEST RULE (2026-10-25, Test-AuditLogGuestAccount: no zero is read for a guest), the family did not read, or the raw entry says
+    # something the context does not show.
+    if (Test-AuditLogGuestAccount -Ctx $Ctx) { return $answer }
     if (-not ((Get-AuditLogFamilyFlag -Tenant $Tenant -Family 'copilot' -Flag 'Loaded') -and (Get-AuditLogFamilyFlag -Tenant $Tenant -Family 'copilot' -Flag 'PipelineObserved'))) { return $answer }
     $profileEntry = $null
     $upnProperty = $Ctx.PSObject.Properties['UPN']
