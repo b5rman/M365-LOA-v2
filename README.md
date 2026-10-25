@@ -1114,7 +1114,8 @@ Current: **v0.9.231** -- latest change below; the full history (236 entries) is 
 - **Verified at release scale.** The full suite passed 14,079 tests with zero failures and two
   skips. The sweep over 318,320 synthetic seats against v0.9.230 passed with no row above its
   licence cost: 23,580 accounts book more (3,525,108.48 EUR), 28,442 book less (3,828,850.80
-  EUR). The three known limits of v0.9.230 are closed (see [CHANGELOG.md](CHANGELOG.md)).
+  EUR). The three known limits of v0.9.230 are closed, and the limits still open are named in
+  their entries (see [CHANGELOG.md](CHANGELOG.md)).
 
 ### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 

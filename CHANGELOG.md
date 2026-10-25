@@ -702,8 +702,11 @@ Pester test count the change was gated on. The current release is summarised in
   compliance cost rises by 546.24 EUR. The three known limits of v0.9.230 are closed: the Kiosk
   downgrade beside the forwarding finding (the forward-only Mail Contact entry above), the Purview
   Suite (FLW) read as included in F5 Compliance (the frontline compliance add-on entry), and the
-  guest review's saving counted twice beside the legacy-protocol replacement (the licensed-guest
-  entry).
+  guest review's saving counted twice beside the legacy-protocol replacement (the legacy-protocol
+  guest entry). The three known limits of the entry on licences with no price were closed later in
+  this release (the cards that name unpriced licences, the trial readers and the new 0.00 price
+  rows). Limits still open are named in their own entries, such as Microsoft 365 E7, priced but not
+  modelled.
 
 ### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 
