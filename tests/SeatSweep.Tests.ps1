@@ -553,10 +553,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 329
-        $script:grid.Stacks.Count | Should -Be 228
+        $script:grid.Shapes.Count | Should -Be 345
+        $script:grid.Stacks.Count | Should -Be 229
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 300048
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 316020
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -698,12 +698,14 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         [int]$sizeLine.Groups[5].Value | Should -Be @($script:grid.PstnData).Count
         [int]($sizeLine.Groups[1].Value -replace ',', '') | Should -Be ($script:grid.Shapes.Count * $script:grid.Stacks.Count * @($script:grid.Families).Count * @($script:grid.PstnData).Count)
     }
-    It 'carries the twenty-eight audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22; the eight Copilot-intensity traits and the two first-party-agent traits 2026-10-24)' {
+    It 'carries the thirty audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22; the eight Copilot-intensity traits and the two first-party-agent traits 2026-10-24; the two Power Apps review controls 2026-10-24)' {
         # The worker hands each trait's _Tenant block to the swept tree's Set-AuditLogContextFields. A block that lost a key, a real boolean or the
         # profile's lookup key would still parse and still sweep while the stamping quietly stamped nothing, so every fact the discrimination rests on
         # is pinned: six UNCONFIRMED positives (the real state today), seven CONFIRMED ones, five zeros -- and, since 2026-10-24, the eight Copilot-intensity
         # traits (three unconfirmed, five confirmed; the exact entries of those are pinned in the It after the shape pins below) and the two first-party-agent
-        # traits of the Copilot identity fix (one unconfirmed, one confirmed; their entry is pinned in a Describe of its own further down).
+        # traits of the Copilot identity fix (one unconfirmed, one confirmed; their entry is pinned in a Describe of its own further down), and the two
+        # Power Apps review controls of PR 4 (measured-zero tenants, coverage stated and every family confirmed, carrying a Copilot, resp. first-party-agent,
+        # interaction; their entries are pinned against the traits they are copied from in the Describe of their own after the first-party-agent one).
         $upn = $script:grid.Base.UPN
         $everyFamily = @('powerapps', 'flow', 'copilot')
         $facts = @(
@@ -735,8 +737,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             @{ T = 'alCopilotUndatedC';       Cover = $false; Conf = $everyFamily; Pos = @('CopilotInteractions');                   Partial = @() }
             @{ T = 'alMsAgent';               Cover = $false; Conf = $null;        Pos = @('MicrosoftAgentInteractions');            Partial = @() }
             @{ T = 'alMsAgentC';              Cover = $false; Conf = $everyFamily; Pos = @('MicrosoftAgentInteractions');            Partial = @() }
+            @{ T = 'alZeroMeasuredCopilot';   Cover = $true;  Conf = $everyFamily; Pos = @('CopilotInteractions');                   Partial = @() }
+            @{ T = 'alZeroMeasuredMsAgent';   Cover = $true;  Conf = $everyFamily; Pos = @('MicrosoftAgentInteractions');            Partial = @() }
         )
-        $facts.Count | Should -Be 28 -Because 'six unconfirmed positives, seven confirmed positives, five zeros, the eight Copilot-intensity traits and the two first-party-agent ones'
+        $facts.Count | Should -Be 30 -Because 'six unconfirmed positives, seven confirmed positives, five zeros, the eight Copilot-intensity traits, the two first-party-agent ones and the two Power Apps review controls (coverage stated, so the Power Platform counts are measured zeros beside the interaction)'
         @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object) | Should -Be @($facts | ForEach-Object { $_.T } | Sort-Object) -Because 'exactly the audit-log traits the plan names, no more and no fewer'
         foreach ($f in $facts) {
             $trait = $script:grid.Traits[$f.T]
@@ -773,14 +777,15 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         # assertion above reads the keys it expects and none says there are no others, and a twin comparison cannot see a key both twins gained. A trait is its _Tenant and
         # its _TenantData and nothing set on the seat; its tenant block holds these keys, and a confirmed trait the confirmation list besides; the family table holds the
         # three families, each with the four state keys; and a profile entry holds the keys of its group (the five zero traits' empty entries are pinned in the It above,
-        # the ten Copilot ones in the It below, the two first-party-agent ones in the Describe of their own further down).
+        # the ten Copilot ones in the It below, the two first-party-agent ones and the two Power Apps review controls in the Describes of their own further down).
         $unconfirmed = @('alLaunch', 'alFlow', 'alAgentAuthor', 'alAgentChat', 'alCopilot', 'alLaunchPartial', 'alZeroUnconfirmed', 'alCopilotPrompt', 'alCopilotTeams', 'alCopilotWord', 'alMsAgent')
         $confirmed = @('alLaunchC', 'alFlowC', 'alAgentAuthorC', 'alAgentChatC', 'alCopilotC', 'alLaunchPartialC', 'alMixedC', 'alZeroObserved', 'alZeroMeasured', 'alZeroPartial',
-                       'alZeroDeadPipeline', 'alCopilotPromptC', 'alCopilotTeamsC', 'alCopilotWordC', 'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgentC')
+                       'alZeroDeadPipeline', 'alCopilotPromptC', 'alCopilotTeamsC', 'alCopilotWordC', 'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgentC',
+                       'alZeroMeasuredCopilot', 'alZeroMeasuredMsAgent')
         $twins = @(@('alLaunch', 'alLaunchC'), @('alFlow', 'alFlowC'), @('alAgentAuthor', 'alAgentAuthorC'), @('alAgentChat', 'alAgentChatC'), @('alCopilot', 'alCopilotC'),
                    @('alLaunchPartial', 'alLaunchPartialC'), @('alCopilotPrompt', 'alCopilotPromptC'), @('alCopilotTeams', 'alCopilotTeamsC'), @('alCopilotWord', 'alCopilotWordC'), @('alMsAgent', 'alMsAgentC'))
         $alTraits = @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object)
-        @($unconfirmed + $confirmed | Sort-Object) | Should -Be $alTraits -Because 'the two literal lists name every audit-log trait once: 11 unconfirmed and 17 confirmed'
+        @($unconfirmed + $confirmed | Sort-Object) | Should -Be $alTraits -Because 'the two literal lists name every audit-log trait once: 11 unconfirmed and 19 confirmed'
         $tenantKeys = @('AuditLogComplete', 'AuditLogCoverageConfirmed', 'AuditLogDaysRead', 'AuditLogFamilies', 'AuditLogIngestionEnabled', 'AuditLogLoaded', 'AuditLogProfile', 'AuditLogWindowDays')
         $stateKeys = @('Complete', 'DaysRead', 'Loaded', 'PipelineObserved')
         foreach ($name in $alTraits) {
@@ -830,9 +835,11 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             exForwardEmailOnly = @('exchangeRows', 'emailOnly', 'b2bFwd'); exForwardDormant = @('exchangeRows', 'b2bFwd', 'dormant')
             nonGuestDormantHold = @('dormant', 'hold')
             nonGuestEmailEntitled = @('exchangeRows', 'emailOnlyEntitled')
+            # the Power Apps review card (PR 4): the active member, and the controls beside the measured zero -- a shared mailbox, a disabled account and an active admin
+            nonGuestActive = @('active'); nonGuestSharedMbx = @('sharedMbx'); disabledPlain = @('disabled'); nonGuestActiveAdmin = @('active', 'admin')
         }
         $alTraits = @($script:grid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' } | Sort-Object)
-        $alTraits.Count | Should -Be 28
+        $alTraits.Count | Should -Be 30
         $alShapes = [System.Collections.Generic.List[string]]::new()
         foreach ($traitName in $alTraits) {
             $suffix = 'A' + $traitName.Substring(1)
@@ -843,9 +850,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
                 $alShapes.Add($shape)
             }
         }
-        $alShapes.Count | Should -Be 74 -Because 'the audit-log shapes: 28 on nonGuestNoAct (18, the eight Copilot-intensity ones and the two first-party-agent ones), 4 big-mailbox (2, and the two first-party-agent ones), 3 sync, 2 stale-sign-in sync, 9 F1-fit (5, the two agent-authoring ones and the two first-party-agent ones), 12 guest (8, the two beside the prompt trait and the two first-party-agent ones), 5 POP3 (3, and the two first-party-agent ones), 5 forward (3, and the two first-party-agent ones), 2 hold-blocked dormant, 4 entitled email-only (a confirmed and an unconfirmed Teams-hosted Copilot interaction beside 256''s zero-Teams gate, and the two first-party-agent ones)'
-        @($alShapes | Sort-Object -Unique).Count | Should -Be 74 -Because 'no shape is built twice'
-        foreach ($plain in @('nonGuestNoActBigMbx', 'nonGuestOdSync', 'nonGuestOdSyncBigMbx', 'nonGuestOdSyncStale', 'nonGuestF1Fit', 'nonGuestEmailEntitled')) {
+        $alShapes.Count | Should -Be 90 -Because 'the audit-log shapes: 28 on nonGuestNoAct (18, the eight Copilot-intensity ones and the two first-party-agent ones), 4 big-mailbox (2, and the two first-party-agent ones), 3 sync, 2 stale-sign-in sync, 9 F1-fit (5, the two agent-authoring ones and the two first-party-agent ones), 12 guest (8, the two beside the prompt trait and the two first-party-agent ones), 5 POP3 (3, and the two first-party-agent ones), 5 forward (3, and the two first-party-agent ones), 2 hold-blocked dormant, 4 entitled email-only (a confirmed and an unconfirmed Teams-hosted Copilot interaction beside 256''s zero-Teams gate, and the two first-party-agent ones), 16 for the Power Apps review card (12 on the active member -- the five zero states, the unconfirmed launch, the four confirmed positives and the two D4 controls -- and four controls beside the measured zero: a shared mailbox, a disabled account, a dormant member on a litigation hold and an active admin)'
+        @($alShapes | Sort-Object -Unique).Count | Should -Be 90 -Because 'no shape is built twice'
+        foreach ($plain in @('nonGuestNoActBigMbx', 'nonGuestOdSync', 'nonGuestOdSyncBigMbx', 'nonGuestOdSyncStale', 'nonGuestF1Fit', 'nonGuestEmailEntitled', 'nonGuestActive', 'disabledPlain')) {
             @($script:grid.Shapes[$plain]) | Should -Be @($bases[$plain]) -Because "$plain is the no-trait control of its family"
         }
         @($script:grid.Shapes['nonGuestNoAct']).Count | Should -Be 0 -Because 'nonGuestNoAct is the empty base the 28 audit-log shapes build on'
@@ -1032,10 +1039,11 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
 
 Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so the grid can grow past the data-file size cap (2026-10-24)' {
     # Import-PowerShellDataFile refuses to turn a data file above a size into a table unless the caller passes -SkipLimitCheck (Microsoft documents the default as 500 keys and a
-    # maximum of 5000 AST nodes; the switch exists from PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare). The grid sits at that cap:
-    # it still loads without the switch, and one more key or shape takes it past, where the error does not name the cause -- "Cannot generate a PowerShell object for a
-    # ScriptBlock evaluating dynamic expressions", followed by the whole file. A load of the grid without the switch is therefore no evidence the switch is in place: the scan
-    # and the copy grown past the cap are. Every call in tools/ and tests/ passes the switch, except the recorded readers of other, small data files. The switch lifts the
+    # maximum of 5000 AST nodes; the switch exists from PowerShell 7.2, which tools/Invoke-SeatSweep.ps1 and tools/SeatSweep.Worker.ps1 declare). The grid sat at that cap
+    # (it loaded without the switch, and one more key or shape took it past) until the Power Apps review card of PR 4 of the audit-log lane took it 180 units past: it now loads only
+    # with the switch, and a load without it fails with an error that does not name the cause -- "Cannot generate a PowerShell object for a ScriptBlock evaluating dynamic
+    # expressions", followed by the whole file. The scan and the copy grown far past the cap stay the evidence that every loader passes the switch, whatever size the grid is.
+    # Every call in tools/ and tests/ passes the switch, except the recorded readers of other, small data files. The switch lifts the
     # size cap only: the file is still read as data and never run (Microsoft Learn, Import-PowerShellDataFile; measured 2026-10-24 on pwsh 7.6.4: a data file holding a command or a
     # subexpression is refused with the switch too, and nothing in it ran).
     BeforeAll {
@@ -1110,7 +1118,7 @@ Describe 'Seat sweep grid size limit -- every loader passes -SkipLimitCheck, so 
         if ($text.Contains("`r`n")) { $eol = "`r`n" }
         $shapesAnchor = "    Shapes = @{$eol"
         ($text.Split(@($shapesAnchor), [System.StringSplitOptions]::None).Count - 1) | Should -Be 1 -Because 'the copy is grown at its Shapes list'
-        # 600 shapes of two traits each, about 2,400 units over a cap the real grid sits one unit under: far past it, so the loads below cannot pass by a margin.
+        # 600 shapes of two traits each add about 2,400 units to a grid that is itself past the largest size that loads (since PR 4 of the audit-log lane, by 180): far past it, so the loads below cannot pass by a margin.
         $filler = [System.Text.StringBuilder]::new()
         foreach ($i in 1..600) { [void]$filler.Append(('        zzCapFiller{0:000} = @(''bigMbx'', ''alMsAgentC''){1}' -f $i, $eol)) }
         $script:slOverCap = Join-Path $TestDrive 'grid-over-cap.psd1'
@@ -1175,8 +1183,9 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
         $confirmed.Remove('AuditLogConfirmedFamilies')
         (ConvertTo-FpCanonical -Value $confirmed) | Should -BeExactly (ConvertTo-FpCanonical -Value $plain) -Because 'alMsAgentC differs from alMsAgent by the confirmation list alone, so the pair moves a card on that fact alone'
         ConvertTo-FpCanonical -Value $script:fpGrid.Traits['alMsAgent']._TenantData | Should -BeExactly (ConvertTo-FpCanonical -Value $script:fpGrid.Traits['alMsAgentC']._TenantData)
-        # The key is new: no older trait carries it, so nothing but these two traits can move when the stamper starts reading it.
-        foreach ($name in @($script:fpGrid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' -and $_ -notin @('alMsAgent', 'alMsAgentC') } | Sort-Object)) {
+        # The key is new: no older trait carries it, so nothing but these two traits can move when the stamper starts reading it -- and, since the Power Apps review card of PR 4, the control
+        # built on alMsAgentC's entry (alZeroMeasuredMsAgent, a measured-zero tenant carrying that entry copied key for key; the Describe on the review controls pins the copy).
+        foreach ($name in @($script:fpGrid.Traits.Keys | Where-Object { $_ -cmatch '^al[A-Z]' -and $_ -notin @('alMsAgent', 'alMsAgentC', 'alZeroMeasuredMsAgent') } | Sort-Object)) {
             $script:fpGrid.Traits[$name]._Tenant.AuditLogProfile[$script:fpUpn].ContainsKey('MicrosoftAgentInteractions') | Should -BeFalse -Because "$name predates the fix and must not carry the new key"
         }
     }
@@ -1220,7 +1229,7 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
             $seen.ContainsKey($seatKey) | Should -BeFalse -Because "shape $shapeName carries the same traits as $($seen[$seatKey]): the same seat twice doubles its sweep cost and tells a census nothing"
             $seen[$seatKey] = $shapeName
         }
-        $seen.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the grid carries 75 shapes with an audit-log trait, and a loop over none would pass'
+        $seen.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the grid carries 91 shapes with an audit-log trait, and a loop over none would pass'
     }
     It 'stamps the sparse entry exactly as the complete entry the collector writes for an account whose only record is a first-party-agent interaction: <Regime>' -ForEach @(
         @{ Regime = 'the coverage statement off, the state of every positive trait'; Coverage = $false }
@@ -1267,6 +1276,121 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
                 $sparseCtx.MicrosoftAgentInteractions | Should -Be 6 -Because "${name}: the stamper copies the positive count"
             }
         }
+    }
+}
+
+Describe 'Seat sweep grid Power Apps review traits, shapes and stack (2026-10-24, PR 4 of the audit-log lane)' {
+    # Scenario 283 points the consultant at a Power Apps Premium licence on an enabled member (not a guest, a shared mailbox or a room; an admin is NOT excluded) whose four Power Platform
+    # counts -- canvas-app launches, flow authoring, Copilot Studio agent interactions and authoring -- the confirmed audit log MEASURES at zero, and it books nothing. The grid gives it the
+    # seats that tell its trigger from every other state of the clause (the active member beside each), the two controls of decision D4 (a Copilot, resp. first-party-agent, interaction on a
+    # seat whose Power Platform counts are measured zeros: a person at work and not Power Apps use, so the card still fires), four controls beside the measured zero (one gate each, the admin
+    # one must fire) and the per app plan stack (decision D2). What the worker builds from them is observed in the Describe on the sweep that follows the audit-log stamping one.
+    BeforeAll {
+        $script:prGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:prUpn = $script:prGrid.Base.UPN
+        function script:ConvertTo-PrCanonical {
+            # A grid value as one string, the keys of every table sorted and every scalar tagged with its type.
+            param($Value)
+            if ($null -eq $Value) { return 'null' }
+            if ($Value -is [System.Collections.IDictionary]) { return '{' + ((@($Value.Keys | Sort-Object) | ForEach-Object { "$_" + ':' + (ConvertTo-PrCanonical -Value $Value[$_]) }) -join ',') + '}' }
+            if ($Value -is [System.Collections.IList]) { return '[' + ((@($Value) | ForEach-Object { ConvertTo-PrCanonical -Value $_ }) -join ',') + ']' }
+            return $Value.GetType().Name + '=' + [string]$Value
+        }
+    }
+    It 'builds each D4 control as alZeroMeasured''s tenant with alCopilotC''s, resp. alMsAgentC''s, profile entry copied key for key, so the Power Platform counts are measured zeros beside the interaction' {
+        # E1 of the plan measured both as MeasuredZero with Test-AuditLogHumanUse True. The entry is the whole difference from the plain measured zero: an empty entry would make the control the
+        # seat it controls against, a Power Platform count in it would make the zero a positive, and a tenant block that drifted from alZeroMeasured's (the coverage statement, a confirmation,
+        # a family read in part) would make it a zero the clause does not call measured.
+        $zero = $script:prGrid.Traits['alZeroMeasured']
+        $powerPlatformKeys = @('AppLaunches', 'AppsDistinct', 'AppLastLaunchUtc', 'FlowAuthoringEvents', 'AgentInteractions', 'AgentAuthoringEvents')
+        $cases = @(
+            @{ T = 'alZeroMeasuredCopilot'; From = 'alCopilotC' }
+            @{ T = 'alZeroMeasuredMsAgent'; From = 'alMsAgentC' }
+        )
+        foreach ($case in $cases) {
+            $trait = $script:prGrid.Traits[$case.T]
+            @($trait.Keys | Sort-Object) | Should -Be @('_Tenant', '_TenantData') -Because "$($case.T) sets tenant data and nothing on the seat"
+            $entry = $trait._Tenant.AuditLogProfile[$script:prUpn]
+            $source = $script:prGrid.Traits[$case.From]._Tenant.AuditLogProfile[$script:prUpn]
+            @($entry.Keys).Count | Should -BeGreaterThan 0 -Because "$($case.T) carries the interaction: an empty entry is the plain measured zero, the seat this control is not"
+            (ConvertTo-PrCanonical -Value $entry) | Should -BeExactly (ConvertTo-PrCanonical -Value $source) -Because "$($case.T)'s entry is $($case.From)'s, key for key, type for type and value for value"
+            foreach ($key in $powerPlatformKeys) { $entry.ContainsKey($key) | Should -BeFalse -Because "$($case.T)'s entry holds no Power Platform count ($key), which is what makes those counts measured zeros" }
+            $rest = $trait._Tenant.Clone()
+            $rest.Remove('AuditLogProfile')
+            $zeroRest = $zero._Tenant.Clone()
+            $zeroRest.Remove('AuditLogProfile')
+            (ConvertTo-PrCanonical -Value $rest) | Should -BeExactly (ConvertTo-PrCanonical -Value $zeroRest) -Because "$($case.T) is alZeroMeasured's tenant but for the profile entry"
+            (ConvertTo-PrCanonical -Value $trait._TenantData) | Should -BeExactly (ConvertTo-PrCanonical -Value $zero._TenantData) -Because $case.T
+            $trait._Tenant.AuditLogCoverageConfirmed | Should -BeOfType ([bool]) -Because "$($case.T) states the coverage switch as a real boolean"
+            $trait._Tenant.AuditLogCoverageConfirmed | Should -BeTrue -Because "$($case.T): the operator's coverage statement is what lets a zero be measured"
+            @($trait._Tenant.AuditLogConfirmedFamilies) | Should -Be @('powerapps', 'flow', 'copilot') -Because "$($case.T) confirms every family"
+        }
+        # non-vacuity: the plain measured zero carries an empty entry, and the two sources carry the interactions the controls copy
+        @($zero._Tenant.AuditLogProfile[$script:prUpn].Keys).Count | Should -Be 0
+        $script:prGrid.Traits['alCopilotC']._Tenant.AuditLogProfile[$script:prUpn].CopilotInteractions | Should -Be 5
+        $script:prGrid.Traits['alMsAgentC']._Tenant.AuditLogProfile[$script:prUpn].MicrosoftAgentInteractions | Should -Be 6
+    }
+    It 'builds the sixteen review shapes, each its base seat plus the one trait its name ends in: the active member beside twelve audit-log traits, and four controls beside the measured zero' {
+        $want = [ordered]@{
+            nonGuestActiveAlZeroMeasured        = @('active', 'alZeroMeasured')
+            nonGuestActiveAlZeroObserved        = @('active', 'alZeroObserved')
+            nonGuestActiveAlZeroUnconfirmed     = @('active', 'alZeroUnconfirmed')
+            nonGuestActiveAlZeroPartial         = @('active', 'alZeroPartial')
+            nonGuestActiveAlZeroDeadPipeline    = @('active', 'alZeroDeadPipeline')
+            nonGuestActiveAlLaunch              = @('active', 'alLaunch')
+            nonGuestActiveAlLaunchC             = @('active', 'alLaunchC')
+            nonGuestActiveAlFlowC               = @('active', 'alFlowC')
+            nonGuestActiveAlAgentChatC          = @('active', 'alAgentChatC')
+            nonGuestActiveAlAgentAuthorC        = @('active', 'alAgentAuthorC')
+            nonGuestActiveAlZeroMeasuredCopilot = @('active', 'alZeroMeasuredCopilot')
+            nonGuestActiveAlZeroMeasuredMsAgent = @('active', 'alZeroMeasuredMsAgent')
+            nonGuestSharedMbxAlZeroMeasured     = @('sharedMbx', 'alZeroMeasured')
+            disabledPlainAlZeroMeasured         = @('disabled', 'alZeroMeasured')
+            nonGuestDormantHoldAlZeroMeasured   = @('dormant', 'hold', 'alZeroMeasured')
+            nonGuestActiveAdminAlZeroMeasured   = @('active', 'admin', 'alZeroMeasured')
+        }
+        $want.Count | Should -Be 16 -Because 'twelve on the active member (the five zero states, the unconfirmed launch, the four confirmed positives, the two D4 controls) and four controls'
+        foreach ($name in $want.Keys) {
+            $script:prGrid.Shapes.ContainsKey($name) | Should -BeTrue -Because "the grid carries shape $name"
+            @($script:prGrid.Shapes[$name]) | Should -Be @($want[$name]) -Because "$name is its base seat plus the trait its name ends in"
+        }
+        @($want.Keys | Where-Object { $_ -clike 'nonGuestActiveAl*' }).Count | Should -Be 12 -Because 'the twelve states the active member is crossed with'
+        @($script:prGrid.Shapes['nonGuestActive']) | Should -Be @('active') -Because 'the plain active member is the base of the twelve, and the no-trait control of the family'
+        # the older measured-zero shapes the review is read beside: the guest and the member with no activity (two more gates), and the F1-fit seat (080, 081 and 265 offer it F1: right-sizes, not routes)
+        @($script:prGrid.Shapes['gNoMbxAlZeroMeasured']) | Should -Be @('guest', 'noMbx', 'alZeroMeasured')
+        @($script:prGrid.Shapes['nonGuestNoActAlZeroMeasured']) | Should -Be @('alZeroMeasured')
+        @($script:prGrid.Shapes['nonGuestF1FitAlZeroMeasured']) | Should -Be @('f1Fit', 'alZeroMeasured')
+    }
+    It 'gives each control the one fact that exercises its gate, keeps the active member clear of every gate, and builds the admin control to FIRE (an admin is not excluded)' {
+        $t = $script:prGrid.Traits
+        $t['sharedMbx'].IsSharedMailbox | Should -BeTrue -Because 'the shared-mailbox gate'
+        $t['disabled'].IsAccountEnabled | Should -BeFalse -Because 'the enabled gate'
+        $t['dormant'].IsDormant | Should -BeTrue -Because '040''s DORMANT removal, the dormancy route'
+        $t['hold'].IsLitigationHold | Should -BeTrue -Because 'the litigation hold that makes that removal hold-blocked'
+        $t['guest'].IsGuest | Should -BeTrue -Because 'the guest gate (the older gNoMbxAlZeroMeasured)'
+        $t['admin'].IsAdmin | Should -BeTrue -Because 'the admin control is an admin'
+        # the active member sets none of the facts a gate reads, and the Base seat is enabled: every gate of the card is met on it
+        foreach ($k in @('IsGuest', 'IsSharedMailbox', 'IsRoomOrEquipment', 'IsAccountEnabled', 'IsDormant', 'IsLitigationHold', 'IsAdmin')) {
+            $t['active'].ContainsKey($k) | Should -BeFalse -Because "the active member sets no $k"
+        }
+        $script:prGrid.Base.IsAccountEnabled | Should -BeTrue -Because 'the Base seat is enabled, so the active member is'
+        # the admin control is the active member plus the admin trait and nothing that trips another gate, so it is the one control that must fire
+        $admin = @($script:prGrid.Shapes['nonGuestActiveAdminAlZeroMeasured'])
+        $admin | Should -Be @('active', 'admin', 'alZeroMeasured')
+        foreach ($gate in @('guest', 'noMbx', 'sharedMbx', 'idleMbx', 'room', 'disabled', 'dormant', 'never', 'hold')) { $admin | Should -Not -Contain $gate -Because "the admin control must fire, so it carries no $gate trait" }
+        # the other three controls carry exactly the gate trait(s) beside the audit trait, and nothing that would make a second gate stand down for them
+        @($script:prGrid.Shapes['nonGuestSharedMbxAlZeroMeasured']) | Should -Be @('sharedMbx', 'alZeroMeasured')
+        @($script:prGrid.Shapes['disabledPlainAlZeroMeasured']) | Should -Be @('disabled', 'alZeroMeasured')
+        @($script:prGrid.Shapes['nonGuestDormantHoldAlZeroMeasured']) | Should -Be @('dormant', 'hold', 'alZeroMeasured')
+    }
+    It 'holds Microsoft 365 E3 beside the Power Apps per app plan once -- the control of the card''s licence gate (decision D2) -- and keeps the stacks that hold Power Apps Premium' {
+        $keys = @($script:prGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        @($keys | Where-Object { $_ -ceq 'SPE_E3+POWERAPPS_PER_APP' }).Count | Should -Be 1 -Because 'the per app plan is held beside the suite once'
+        $keys | Should -Contain 'SPE_E3+POWERAPPS_PER_USER' -Because 'the stack the control stands beside, which carries the card'
+        $keys | Should -Contain 'POWERAPPS_PER_USER' -Because 'Power Apps Premium alone, the older stack that carries the card too'
+        $stack = @($script:prGrid.Stacks | Where-Object { (@($_) -join '+') -ceq 'SPE_E3+POWERAPPS_PER_APP' })[0]
+        @($stack) | Should -Be @('SPE_E3', 'POWERAPPS_PER_APP') -Because 'the control holds the suite and the per app plan'
+        @($stack) | Should -Not -Contain 'POWERAPPS_PER_USER' -Because 'the control holds the per app plan and NOT Power Apps Premium: a per app plan alone must never reach the card'
     }
 }
 
@@ -1392,6 +1516,22 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         $sd.MonthlyPrices.ContainsKey('EMS') | Should -BeTrue
         Test-SkuUnderstood -Sku 'TEAMS_COMMERCIAL_TRIAL' -SkuData $sd | Should -BeFalse -Because 'the trial must stay a licence the catalogue holds no data for'
         Test-SkuRecognisedFree -Sku 'TEAMS_COMMERCIAL_TRIAL' -SkuData $sd | Should -BeTrue -Because 'and recognised free, which is what keeps it off the unknown list'
+    }
+    It 'the 2026-10-24 Power Apps stacks are in the grid by name, and both Power Apps licences are named and priced in the catalogue, so the per app control sweeps a licence the audit understands' {
+        # Decision D2 of the Power Apps review card: the per app plan is the control of the Power Apps Premium stack. A control on a licence the catalogue does not know would sweep the
+        # unknown-licence path instead of the class it was added for (the typo rationale of this Describe), and an unpriced one could not tell a card that prices from one that does not.
+        $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $keys | Should -Contain 'SPE_E3+POWERAPPS_PER_APP'
+        $keys | Should -Contain 'SPE_E3+POWERAPPS_PER_USER'
+        $sd = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
+        foreach ($sku in @('POWERAPPS_PER_APP', 'POWERAPPS_PER_USER')) {
+            Test-SkuKnown $sku | Should -BeTrue -Because "$sku is a catalogue part number"
+            $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named"
+            $sd.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku is priced"
+            [decimal]$sd.MonthlyPrices[$sku] | Should -BeGreaterThan 0 -Because "$sku is a paid licence"
+            $script:skAllowedUnknown | Should -Not -Contain $sku
+        }
+        $sd.FriendlyNames['POWERAPPS_PER_APP'] | Should -Not -BeExactly $sd.FriendlyNames['POWERAPPS_PER_USER'] -Because 'two different plans, so the control is a different licence from the one the card reads'
     }
 }
 
@@ -1571,7 +1711,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:tdUpn = $script:tdGrid.Base.UPN
     }
-    It 'declares the five Cloud PC and Power BI tenant-data traits, the twenty-eight audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits and the two first-party-agent ones 2026-10-24), and no other' {
+    It 'declares the five Cloud PC and Power BI tenant-data traits, the thirty audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits, the two first-party-agent ones and the two Power Apps review controls 2026-10-24), and no other' {
         # The audit-log traits (al*) put the AuditLog* keys on the seat's tenant for the worker's Set-AuditLogContextFields; their own structure is
         # pinned in the default-grid Describe above, so this list only says which traits carry tenant data at all. syncStaleSignIn carries the seat's
         # own -InactiveSignInDays (its pin is in the same Describe). disPvaO365 carries no tenant data (a plan switched off is the seat's own).
@@ -1579,7 +1719,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
                             'alLaunchC', 'alFlowC', 'alAgentAuthorC', 'alAgentChatC', 'alCopilotC', 'alLaunchPartialC', 'alMixedC',
                             'alZeroUnconfirmed', 'alZeroObserved', 'alZeroMeasured', 'alZeroPartial', 'alZeroDeadPipeline',
                             'alCopilotPrompt', 'alCopilotPromptC', 'alCopilotTeams', 'alCopilotTeamsC', 'alCopilotWord', 'alCopilotWordC',
-                            'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgent', 'alMsAgentC')
+                            'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgent', 'alMsAgentC', 'alZeroMeasuredCopilot', 'alZeroMeasuredMsAgent')
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
             Should -Be @(@('cpcIdle', 'cpcLowUse', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
     }
@@ -3939,6 +4079,121 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker stamps the audit-log fields through
         $run = Get-Content (Join-Path $noFunctionOut 'run-candidate.json') -Raw | ConvertFrom-Json
         $run.scenarioErrors | Should -Be 0
         Get-ApProbe $run 'nonGuestNoActAlLaunchC' | Should -BeExactly 'probe:launch=;flow=;agentInt=;agentAuth=;copilotInt=;prompts=' -Because 'the tree has no function to stamp with, so the seat keeps the class default; the same shape on the current tree reads launch=3 above'
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the worker builds the Power Apps review shapes as named: the clause state, the Power Platform counts and the seat facts of each, on the card''s stack and on the per app control (2026-10-24, PR 4 of the audit-log lane)' {
+    # The review card reads the state of Get-PowerPlatformUseClause (which reads the four Power Platform counts the stamper writes from a seat's audit-log tenant data) and a few facts of the seat.
+    # A shape that lost a trait, or a trait whose tenant block lost a key, would still parse and still sweep while the card met a different seat -- so what the worker BUILT is observed the way the
+    # Describe on the stamping observes the PR 2 traits: a probe scenario in a scratch tree writes what it finds on the context into the category the run records. The REAL grid: the sixteen review
+    # shapes and the plain active member, on the stack that carries the card and on its control. The expectations are the plan's evidence E1 (the clause's states through the real stamper) read off
+    # swept seats: a measured 0 is the digit, a count the entry does not hold and an absence nobody can measure is nothing. MeasuredZero is the card's only trigger.
+    BeforeAll {
+        $blank = 'launch=;flow=;agentInt=;agentAuth=;copilotInt=;msAgent='
+        $zeros = 'launch=0;flow=0;agentInt=0;agentAuth=0;copilotInt=0;msAgent=0'
+        $member = 'guest=False;shared=False;enabled=True;dormant=False;hold=False;admin=False'
+        $script:prCases = @(
+            @{ Shape = 'nonGuestActive';                      State = 'Unread';       Human = 'False'; Stamp = $blank; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlZeroMeasured';        State = 'MeasuredZero'; Human = 'False'; Stamp = $zeros; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlZeroObserved';        State = 'ObservedZero'; Human = 'False'; Stamp = $blank; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlZeroUnconfirmed';     State = 'Unread';       Human = 'False'; Stamp = $blank; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlZeroPartial';         State = 'ObservedZero'; Human = 'False'; Stamp = $blank; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlZeroDeadPipeline';    State = 'Unread';       Human = 'False'; Stamp = $blank; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlLaunch';              State = 'Unread';       Human = 'False'; Stamp = 'launch=3;flow=;agentInt=;agentAuth=;copilotInt=;msAgent='; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlLaunchC';             State = 'Positive';     Human = 'True';  Stamp = 'launch=3;flow=;agentInt=;agentAuth=;copilotInt=;msAgent='; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlFlowC';               State = 'Positive';     Human = 'True';  Stamp = 'launch=;flow=2;agentInt=;agentAuth=;copilotInt=;msAgent='; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlAgentChatC';          State = 'Positive';     Human = 'True';  Stamp = 'launch=;flow=;agentInt=4;agentAuth=;copilotInt=;msAgent='; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlAgentAuthorC';        State = 'Positive';     Human = 'True';  Stamp = 'launch=;flow=;agentInt=;agentAuth=1;copilotInt=;msAgent='; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlZeroMeasuredCopilot'; State = 'MeasuredZero'; Human = 'True';  Stamp = 'launch=0;flow=0;agentInt=0;agentAuth=0;copilotInt=5;msAgent=0'; Facts = $member }
+            @{ Shape = 'nonGuestActiveAlZeroMeasuredMsAgent'; State = 'MeasuredZero'; Human = 'True';  Stamp = 'launch=0;flow=0;agentInt=0;agentAuth=0;copilotInt=0;msAgent=6'; Facts = $member }
+            @{ Shape = 'nonGuestSharedMbxAlZeroMeasured';     State = 'MeasuredZero'; Human = 'False'; Stamp = $zeros; Facts = 'guest=False;shared=True;enabled=True;dormant=False;hold=False;admin=False' }
+            @{ Shape = 'disabledPlainAlZeroMeasured';         State = 'MeasuredZero'; Human = 'False'; Stamp = $zeros; Facts = 'guest=False;shared=False;enabled=False;dormant=False;hold=False;admin=False' }
+            @{ Shape = 'nonGuestDormantHoldAlZeroMeasured';   State = 'MeasuredZero'; Human = 'False'; Stamp = $zeros; Facts = 'guest=False;shared=False;enabled=True;dormant=True;hold=True;admin=False' }
+            @{ Shape = 'nonGuestActiveAdminAlZeroMeasured';   State = 'MeasuredZero'; Human = 'False'; Stamp = $zeros; Facts = 'guest=False;shared=False;enabled=True;dormant=False;hold=False;admin=True' }
+        )
+        $script:prSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:prTree = Join-Path $TestDrive 'power-apps-probe-tree'
+        New-Item -ItemType Directory -Path $script:prTree -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:prTree 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:prTree 'scenarios') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuData.json') -Destination $script:prTree
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuPricing.csv') -Destination $script:prTree
+        $probe = @'
+@{
+    Tag        = 'ZZ_PA_PROBE'
+    Category   = 'Sweep Probe'
+    Tier       = 3
+    Confidence = 'Review'
+    Priority   = 999
+    Evaluate   = {
+        param($ctx, $priorResults, $tenant)
+        # One count as the probe records it: an [int] as its digits, the unread '' as nothing, anything else with its type, so a stamped 0, a blank and a
+        # stray string or $null can never read alike in the category the run records.
+        $cell = {
+            param($value)
+            if ($value -is [int]) { return [string]$value }
+            if ($value -is [string] -and $value -eq '') { return '' }
+            if ($null -eq $value) { return 'T:null:' }
+            return 'T:' + $value.GetType().Name + ':' + [string]$value
+        }
+        $clause = Get-PowerPlatformUseClause -Ctx $ctx -Tenant $tenant -Families @('powerapps', 'flow', 'copilot')
+        $seen = @(
+            'launch='     + (& $cell $ctx.PpAppLaunches)
+            'flow='       + (& $cell $ctx.PpFlowAuthoringEvents)
+            'agentInt='   + (& $cell $ctx.PpAgentInteractions)
+            'agentAuth='  + (& $cell $ctx.PpAgentAuthoringEvents)
+            'copilotInt=' + (& $cell $ctx.CopilotInteractions)
+            'msAgent='    + (& $cell $ctx.MicrosoftAgentInteractions)
+            'state='      + [string]$clause.State
+            'human='      + [string](Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant)
+            'guest='      + [string]$ctx.IsGuest
+            'shared='     + [string]$ctx.IsSharedMailbox
+            'enabled='    + [string]$ctx.IsAccountEnabled
+            'dormant='    + [string]$ctx.IsDormant
+            'hold='       + [string]$ctx.IsLitigationHold
+            'admin='      + [string]$ctx.IsAdmin
+            'skus='       + (@($ctx.SkuList) -join ',')
+        )
+        $rec = [Recommendation]::new()
+        $rec.Category = 'probe:' + ($seen -join ';')
+        $rec.Text = 'Sweep probe: what the worker built on this seat.'
+        return $rec
+    }
+}
+'@
+        [System.IO.File]::WriteAllText((Join-Path $script:prTree 'scenarios\999-ZzPowerAppsProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
+        $script:prOut = Join-Path $TestDrive 'power-apps-probe-out'
+        $script:prDiff = & $script:prSweep -BaselinePath $script:prTree -CandidatePath $script:prTree -Families 'Enterprise' -PstnData $false `
+            -Shapes @($script:prCases | ForEach-Object { $_.Shape }) -Stacks @('SPE_E3+POWERAPPS_PER_USER', 'SPE_E3+POWERAPPS_PER_APP') -OutputDirectory $script:prOut -PassThru
+        $script:prRun = Get-Content (Join-Path $script:prOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-PrProbe {
+            param($Run, [string]$Shape, [string]$Stack)
+            $seat = @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })
+            $seat.Count | Should -Be 1 -Because "seat $Shape on $Stack"
+            $rec = @($seat[0].recs | Where-Object { $_.tag -eq 'ZZ_PA_PROBE' })
+            $rec.Count | Should -Be 1 -Because "the probe ran on $Shape on $Stack"
+            return [string]$rec[0].category
+        }
+    }
+    It 'sweeps clean: seventeen shapes on two stacks, built on both trees with no scenario error, the audit-log tenant data applied to the sixteen review shapes and not to the plain active member' {
+        $script:prCases.Count | Should -Be 17 -Because 'the sixteen review shapes and the plain active member'
+        $script:prDiff.invariants.verdict | Should -Be 'PASS'
+        $script:prDiff.seatsCompared | Should -Be 34
+        $script:prDiff.seatsDiffering | Should -Be 0
+        foreach ($side in @('baseline', 'candidate')) {
+            $run = Get-Content (Join-Path $script:prOut "run-$side.json") -Raw | ConvertFrom-Json
+            $run.scenarioErrors | Should -Be 0 -Because $side
+            $run.grid.tenantDataSeats | Should -Be 32 -Because "${side}: the sixteen review shapes on two stacks carry audit-log tenant data, the plain active member carries none"
+        }
+    }
+    It 'builds every review shape as named on <Stack>: the clause state, the Power Platform counts and the seat facts' -ForEach @(
+        @{ Stack = 'SPE_E3+POWERAPPS_PER_USER'; Skus = 'SPE_E3,POWERAPPS_PER_USER' }
+        @{ Stack = 'SPE_E3+POWERAPPS_PER_APP';  Skus = 'SPE_E3,POWERAPPS_PER_APP' }
+    ) {
+        foreach ($case in $script:prCases) {
+            $want = "probe:$($case.Stamp);state=$($case.State);human=$($case.Human);$($case.Facts);skus=$Skus"
+            Get-PrProbe $script:prRun $case.Shape $Stack | Should -BeExactly $want -Because "shape $($case.Shape) on $Stack"
+        }
     }
 }
 

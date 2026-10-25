@@ -1386,7 +1386,7 @@ Describe 'Get-AvailableDataTokens -- PbiActivityData token (Task 3)' {
 
 Describe 'Get-AvailableDataTokens -- AuditLogData' {
     # PR 1 of the audit-log collector. AuditLogData says that the Purview audit-log collection (AuditLogCollection.psm1) returned data. Like
-    # PbiActivityData it comes from its own collector and not from Get-GraphReports, so it is a standalone flag; no scenario reads it yet.
+    # PbiActivityData it comes from its own collector and not from Get-GraphReports, so it is a standalone flag; one scenario gates on it (283-PowerAppsActivityReview, since PR 4 of the lane).
     # UNLIKE its siblings, a caller that does not pass -AuditLogLoaded has said nothing about the audit log: it gets neither the token nor
     # a WARN, so its output is exactly what it was before the parameter existed. The Describes above call this function 55 times and none
     # passes the flag; 'Does not log the WARN when activity data is present' asserts zero WARNs for such a call.

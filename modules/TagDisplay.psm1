@@ -104,6 +104,8 @@ function Get-LoaTagDisplay {
         'PBI_PPU_SHELFWARE'    = 'Power BI PPU Unused'
         'PBI_PPU_TO_PRO'       = 'Power BI PPU to Pro'
         'PBI_PPU_UNRESOLVED'   = 'Power BI PPU Unclassified'
+        # 283-PowerAppsActivityReview (audit-log lane PR 4): a Savings-0 review of Power Apps Premium, the price shown for comparison only.
+        'POWER_APPS_REVIEW'    = 'Power Apps Review'
         'E5_VOICE'             = 'Inactive Audio Conferencing'
         'BUNDLE'               = 'Bundle Consolidation'
         'ARBITRAGE'            = 'E1 to Business Basic'
@@ -229,6 +231,8 @@ function Get-LoaTagDisplay {
         # B1: the two money-bearing PPU verdicts share the Pro verdicts' right-sizing purple;
         # the evidence-gap one shares PBI_VIEWER_BLOCKED's review gold.
         'PBI_PPU_SHELFWARE'='purple'; 'PBI_PPU_TO_PRO'='purple'; 'PBI_PPU_UNRESOLVED'='gold'
+        # 283: a Savings-0 review card, the review colour 175's PBI_REVIEW takes.
+        'POWER_APPS_REVIEW'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
         'DUPLICATE_PERSON'='gold'
@@ -412,6 +416,8 @@ function Get-LoaTagDisplay {
         'PBI_VIEWER_BLOCKED'='info'
         # B1: always Savings 0 -- an evidence gap, so Hygiene:true in RemediationActions.json.
         'PBI_PPU_UNRESOLVED'='info'
+        # 283: always Savings 0 (comparison figure only), so no RemediationActions.json entry.
+        'POWER_APPS_REVIEW'='info'
         'PURVIEW_DLP_EXCLUDED'='info'
         'PURVIEW_DLP_OVERLAP'='info'
         'PURVIEW_DLP_SCOPE'='info'

@@ -75,14 +75,14 @@ by UPN and generates per-user assessments.
 
 ### Optimization Checks
 
-167 checks across 70 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+168 checks across 71 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
 | Tier 0 — Unlicensed & Non-Human Accounts | 10 |
 | Tier 1 — Quick Wins | 22 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
-| Activity & Behavioral Analysis | 34 |
+| Activity & Behavioral Analysis | 35 |
 | Security & Compliance Coverage | 13 |
 | Administrative & Compliance | 13 |
 | Dormancy & Automation Detection | 9 |
@@ -90,7 +90,7 @@ by UPN and generates per-user assessments.
 | Operational Review | 11 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **167** |
+| **Total** | **168** |
 
 ## Requirements
 
@@ -435,7 +435,7 @@ modules/
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
   DocxFinalize.psm1                      # Word refresh of the two docx deliverables (Table of Contents, document properties), watchdog-guarded
-scenarios/                               # 70 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 71 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
@@ -529,6 +529,21 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- **A new Power Apps Review card (check 105) questions a Power Apps Premium licence whose canvas-app
+  launches, flow authoring and Copilot Studio agent use the confirmed audit log measures at zero,
+  and books no saving.** It covers enabled member accounts (not guests, shared mailboxes, rooms or
+  equipment; administrators included) where the customer confirms that every relevant production
+  environment logs to Purview. This audit does not read model-driven app use or flow runs, so the
+  licence may still be in use; the card names both gaps and points to the Power Platform admin
+  center's Active users and All licensed users reports, and shows the list price for comparison
+  only, or says none is on file. Microsoft 365 Copilot and Microsoft first-party agent interactions
+  do not stop the card, and the Power Apps per app plan is not assessed. It stands down beside a
+  device-account, sign-in, dormancy or no-activity finding, a booked whole-account route or another
+  finding that already books the licence, and never leads over one that books money. No audit-log
+  kind is confirmed yet, so no real run shows the card or changes a figure. Verified: the full suite
+  passed 13,967 tests across 79 files (zero failures, two skips); the seat sweep over 316,020
+  synthetic seats added the card on 40 seats at no saving and moved no figure.
 
 - **The audit log collector reads the Copilot identities a real tenant writes, and counts
   Microsoft's own agents as activity, not as paid Copilot use.** The first probe on a tenant whose

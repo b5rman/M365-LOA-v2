@@ -1629,8 +1629,9 @@ function Test-AuditLogAbsenceMeasurable {
           5. the family is CONFIRMED (2026-10-22, PR 2): it is on the collector's confirmation list (Get-AuditLogConfirmedFamilies, threaded as the
              TenantContext key AuditLogConfirmedFamilies), which stays empty until a commit cites a probe run that met design spec section 9's
              acceptance criteria for that family. Until then the family's zeros stay blank in the CSV and no consumer states an absence for it.
-        Condition 3 is NOT coverage; it only rules out a dead pipeline. Every consumer that speaks of an absence calls this predicate: the
-        stamping function, the clause helper, the summary buckets, scenario 102. No card raises its confidence above Review on an absence,
+        Condition 3 is NOT coverage; it only rules out a dead pipeline. Every reader that speaks of an absence rests on this predicate: the
+        stamping function and the summary buckets call it, and the clause helper reads only the zeros the stamper wrote through it (scenario
+        283 reads a measured absence through the clause). No card raises its confidence above Review on an absence,
         even when this is true. This predicate does not read AuditLogLoaded (a family can only be confirmed, observed and complete on a loaded
         collection); Get-PowerPlatformUseClause does.
 
@@ -2187,7 +2188,8 @@ function Get-PowerPlatformUseClause {
     .SYNOPSIS
         What the audit log says about Power Platform use by this account, for the named families: use, an observed or measured absence, or nothing.
     .DESCRIPTION
-        THE one state helper behind 050's Power Platform note, 080's, 081's and 265's F1 hedges and 125's four notes. Returns a table with State, Window,
+        THE one state helper behind 050's Power Platform note, 080's, 081's and 265's F1 hedges, 125's four notes and 283's Power Apps review card (which
+        fires on MeasuredZero alone and writes its own lead, never Absence). Returns a table with State, Window,
         Absence and Use (all text). The states are checked IN THIS ORDER, and every doubt reads Unread:
           Positive     Get-AuditLogEligiblePositives returns at least one count of a requested family (powerapps: launches; flow: flow authoring;
                        copilot: agent interactions and agent authoring -- CopilotInteractions and MicrosoftAgentInteractions are not Power Platform metrics
@@ -5525,8 +5527,8 @@ function Get-AvailableDataTokens {
           -AuditLogLoaded $false withholds it with ONE WARN. Unlike its siblings, a caller
           that does not pass -AuditLogLoaded has said nothing about the audit log and gets
           neither the token nor a WARN, so its output is exactly what it was before the
-          parameter existed (the orchestrator passes it on every run). No scenario reads
-          the token yet; a scenario that does will declare it in DependsOn.
+          parameter existed (the orchestrator passes it on every run). One scenario
+          declares it in DependsOn: 283-PowerAppsActivityReview, skipped without it.
         Without -ReportLoadStatus (legacy callers/tests), falls back to the old
         rows-present heuristic on the lookups. A WARN is logged whenever a token
         is withheld, with ONE exception: AuditLogData when -AuditLogLoaded is not
@@ -5664,13 +5666,13 @@ function Get-AvailableDataTokens {
     # AuditLogData: the Purview unified audit log read through Graph Audit Search
     # (AuditLogCollection.psm1; the orchestrator passes Complete-AuditLogQueries' AuditLogLoaded).
     # Withheld on a skipped, failed or empty-and-unverified collection, never read as zero use.
-    # No scenario reads it yet. A caller that does not pass -AuditLogLoaded has said nothing
+    # 283-PowerAppsActivityReview gates on it. A caller that does not pass -AuditLogLoaded has said nothing
     # about the audit log: no token and no WARN, so its output is what it was before this
     # parameter existed. Only an explicit $false is a statement worth a WARN.
     if ($AuditLogLoaded) {
         [void]$tokens.Add('AuditLogData')
     } elseif ($PSBoundParameters.ContainsKey('AuditLogLoaded')) {
-        Write-Log "Audit log collection unavailable -- AuditLogData withheld from scenario gating (no scenario reads it yet)" -Level WARN
+        Write-Log "Audit log collection unavailable -- AuditLogData withheld from scenario gating (283-PowerAppsActivityReview is skipped)" -Level WARN
     }
     return ,[string[]]$tokens.ToArray()
 }
