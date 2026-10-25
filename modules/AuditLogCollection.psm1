@@ -110,7 +110,9 @@ $script:AuditLogFamilyDefinitions = @(
 # with the identity in auditData, and BotCreate / BotUpdateOperation-BotPublish / BotComponentUpdate returned. powerapps stays off: no Power Apps
 # record of any kind was returned. Two questions stay open and are kept UNREAD in Helpers' readers, not here: whose identity an autonomous Copilot
 # Studio agent's run carries (its interaction count is held, the metric table's Held), and which key a guest's records carry (a guest's zero is
-# never read, Test-AuditLogGuestAccount).
+# never read, Test-AuditLogGuestAccount). A commit that changes the list also edits the five pins that assert it: tests/AuditLogKeepSignals.Tests.ps1
+# (the list, its literal and the resets), tests/OrchestratorGuards.Tests.ps1 (the threaded copy, end to end), tests/AuditLogConfirmedFamilies.Tests.ps1
+# (the shipped list) and tests/SeatSweep.Tests.ps1 (its worker Describe empties this exact literal in a copy of the tree).
 # The CONFIRMATION LIST: the audit-log families whose live acceptance criteria (design spec section 9) have been met in a probe run.
 # A family that is not on it stays UNREAD in every consumer: its zeros stay blank in the CSV (condition 5 of Helpers' Test-AuditLogAbsenceMeasurable) and
 # its positives change no assessment (owner decision D1, strict, 2026-10-22); they are still collected, stamped on the context and written to the CSV.
