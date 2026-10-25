@@ -3948,6 +3948,8 @@ Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
     }
 
     Context 'Six-site lockstep (the same drift class the Enterprise predicate already guards)' {
+        # ONE BeforeAll: Pester 5.7.1 runs only the last of two in a block (measured 2026-10-25), which
+        # left the site list unset and the sweep below asserting nothing.
         BeforeAll {
             # FU-18 grew this from four to six: 080-FrontlinePipeline's GUARD 3 (which routes a
             # prerequisite-bearing Cloud PC to the E3 target instead of F3) and TargetLicense's
@@ -3960,9 +3962,7 @@ Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
                 "$PSScriptRoot\..\scenarios\265-F3ToF1Downgrade.ps1"
                 "$PSScriptRoot\..\modules\TargetLicense.psm1"
             )
-        }
 
-        BeforeAll {
             # ONE declaration consumed by BOTH the live sweep and the guard-the-guard It
             # below (PR C verify finding 4: a re-declared copy keeps passing against stale
             # patterns when the real assertions are edited).
@@ -3970,6 +3970,7 @@ Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
         }
 
         It 'Every consumer whose swap strips the prerequisites calls the shared predicate' {
+            @($script:cpcPrereqSites).Count | Should -Be 6 -Because 'non-vacuity: the sweep must cover all six sites'
             foreach ($site in $script:cpcPrereqSites) {
                 Test-Path -LiteralPath $site | Should -BeTrue -Because 'a renamed scenario file would make this guard scan nothing'
                 (Get-Content -LiteralPath $site -Raw) | Should -Match 'Test-CpcRequiresSuitePrereq' -Because "$(Split-Path $site -Leaf) must use the shared predicate, not an inline Frontline/Shared-Use pattern copy"

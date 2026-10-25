@@ -1888,6 +1888,9 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone f
 
     It 'a disk that holds something else than the candidate is caught by the check and undone: the check reads the FILE, not the candidate text (MX4)' {
         # The move that replaces the catalogue is replaced by one that leaves tampered bytes behind (a disk fault, a scanner rewriting the file).
+        # The backup's move back is the real one. Pester 6 no longer falls back to the real command when no filter matches.
+        $realMove = Get-Command Move-FileOverwriting -CommandType Function
+        Mock Move-FileOverwriting { & $realMove @PesterBoundParameters }
         Mock Move-FileOverwriting {
             [IO.File]::WriteAllBytes($Destination, $script:tamperedBytes)
             [IO.File]::Delete($Source)
@@ -1934,6 +1937,9 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone f
 
     It 'when the restore fails as well after a failed check, the backup is KEPT with the original bytes and the error names it (MX2)' {
         Mock Test-CatalogueEdit { return @('simulated problem') }
+        # The move that replaces the catalogue is the real one. Pester 6 no longer falls back to the real command when no filter matches.
+        $realMove = Get-Command Move-FileOverwriting -CommandType Function
+        Mock Move-FileOverwriting { & $realMove @PesterBoundParameters }
         Mock Move-FileOverwriting { throw 'simulated: disk full' } -ParameterFilter { $Source -like '*.bak.tmp' }
 
         $message = Get-ThrownMessage $script:write
@@ -1949,6 +1955,9 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone f
 
     It 'when the restore fails as well after a check that threw, the same: backup kept, error names it, FAILED TOO (MX2)' {
         Mock Test-CatalogueEdit { throw 'simulated check failure' }
+        # The move that replaces the catalogue is the real one. Pester 6 no longer falls back to the real command when no filter matches.
+        $realMove = Get-Command Move-FileOverwriting -CommandType Function
+        Mock Move-FileOverwriting { & $realMove @PesterBoundParameters }
         Mock Move-FileOverwriting { throw 'simulated: access denied' } -ParameterFilter { $Source -like '*.bak.tmp' }
 
         $message = Get-ThrownMessage $script:write

@@ -53,7 +53,7 @@ BeforeAll {
             @($calls | Where-Object { $_ -eq $Method }).Count | Should -Be $Expected
         } else {
             $expectedMethod = $Method
-            Assert-MockCalled -ModuleName Connection Invoke-MgGraphRequest -ParameterFilter { $Method -eq $expectedMethod } -Times $Expected -Exactly
+            Should -Invoke -ModuleName Connection -CommandName Invoke-MgGraphRequest -ParameterFilter { $Method -eq $expectedMethod } -Times $Expected -Exactly
         }
     }
 }

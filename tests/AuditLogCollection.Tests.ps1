@@ -3457,6 +3457,9 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
         $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1; $r.Families.flow.Complete | Should -BeTrue
     }
     It 'contains an exception thrown by the request wrapper itself: the poll reads as failed, no fault is raised and the message is never written' {
+        # The other slice's requests run the real wrapper. Pester 6 no longer falls back to the real command when no filter matches.
+        $realRequest = InModuleScope AuditLogCollection { Get-Command Invoke-AuditLogRequest -CommandType Function }
+        Mock Invoke-AuditLogRequest { & $realRequest @PesterBoundParameters } -ModuleName AuditLogCollection
         Mock Invoke-AuditLogRequest { throw [System.InvalidOperationException]::new('boom-ZZ https://zz.example/secret') } -ParameterFilter { $Uri -match 'search-ZZ' } -ModuleName AuditLogCollection
         $h = New-Handle @('flow') 2; $h.Slices[0].QueryId = 'search-ZZ-0'
         $script:fake.Queries['flow-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
@@ -3635,6 +3638,9 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         $script:warn[0] | Should -Match '1 record\(s\) could not be read'
     }
     It 'contains an exception thrown while a record is aggregated: that record is unread, the rest of the slice is counted, the message is never written' {
+        # The other records run the real classifier. Pester 6 no longer falls back to the real command when no filter matches.
+        $realClassify = InModuleScope AuditLogCollection { Get-Command Get-AuditLogRecordClass -CommandType Function }
+        Mock Get-AuditLogRecordClass { & $realClassify @PesterBoundParameters } -ModuleName AuditLogCollection
         Mock Get-AuditLogRecordClass { throw 'boom-ZZ leak-ZZ@x https://zz.example/x' } -ParameterFilter { $Record['id'] -eq 'bad' } -ModuleName AuditLogCollection
         $script:fake.Queries['powerapps-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now), (New-AuditRecord 'bad' 'LaunchPowerApp' 'leak-ZZ@x' $script:now), (New-AuditRecord 'c' 'LaunchPowerApp' 'u@x' $script:now)) })
@@ -3764,6 +3770,9 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         $h = New-Handle @('flow') 2
         $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f0' 'CreateFlow' 'u@x' $script:now)) })
+        # The other slice runs the real reader. Pester 6 no longer falls back to the real command when no filter matches.
+        $realRead = InModuleScope AuditLogCollection { Get-Command Read-AuditLogSlice -CommandType Function }
+        Mock Read-AuditLogSlice { & $realRead @PesterBoundParameters } -ModuleName AuditLogCollection
         Mock Read-AuditLogSlice { throw [System.InvalidOperationException]::new('boom-ZZ leak-ZZ@x https://zz.example') } -ParameterFilter { $Item.QueryId -eq 'flow-1' } -ModuleName AuditLogCollection
         $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
         $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.ReturnedCount | Should -Be 1

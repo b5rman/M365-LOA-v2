@@ -2234,7 +2234,10 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # SEEN INSIDE the module, filtered to the PACKAGE rung only ('E1') so the model's own F3 target
         # and its with-Teams intermediate still resolve and price normally.
         # FRONTLINE_RESCUE packages to E1 while the usage model targets F3 -- the A4 shape, with the
-        # package rung's price removed.
+        # package rung's price removed. Every other rung is forwarded to the real resolver: Pester 6
+        # no longer falls back to the real command when no filter matches.
+        $realResolve = InModuleScope TargetLicense { Get-Command Resolve-TargetBaseSku -CommandType Function }
+        Mock -ModuleName TargetLicense Resolve-TargetBaseSku { & $realResolve @PesterBoundParameters }
         Mock -ModuleName TargetLicense Resolve-TargetBaseSku {
             [pscustomobject]@{ TargetSku='STANDARDPACK'; ListMonthlyEUR=[decimal]0; Priced=$false }
         } -ParameterFilter { $Tier -eq 'E1' }
