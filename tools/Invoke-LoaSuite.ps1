@@ -6,9 +6,16 @@
     The test files under -Path are split into -Shards groups of about equal expected length: longest
     file first, each onto the shard with the least time so far, using the seconds in -TimingsPath and,
     for a file that is not listed there, an estimate from its size. Each shard runs in its own pwsh
-    process (tools/LoaSuite.Worker.ps1: Pester 5.7.1, the shard's files, one NUnit XML and one small
-    JSON result) and the runner waits for all of them. What is decided and written, as opposed to
-    started and waited for, lives in tools/LoaSuite.psm1.
+    process (tools/LoaSuite.Worker.ps1: the Pester version -PesterVersion names, the shard's files, one
+    NUnit XML and one small JSON result) and the runner waits for all of them. What is decided and
+    written, as opposed to started and waited for, lives in tools/LoaSuite.psm1.
+
+    Before any shard starts, the runner checks that this PowerShell can run the chosen Pester (Pester 6
+    needs PowerShell 7.4) and that the version is installed, and stops with a message when either is not
+    so. Each shard's result records the Pester that actually ran it; suite-result.json carries those and a
+    receipt of the run: the engine asked for and where it was found, the PowerShell version, the commit
+    the tests ran on, a hash of any tracked changes on top of it, the number of untracked files, and
+    the command line.
 
     The run passes only when every one of these checks holds; each failed check is printed as
     'FAIL [Check] ...' and recorded in suite-result.json:
@@ -16,6 +23,8 @@
                          that would not import)
       ShardTimeout       a shard was still running after -TimeoutSeconds and was stopped
       ShardResult        a shard wrote no result, or one that cannot be read or lacks a field
+      PesterEngine       a shard ran another Pester than -PesterVersion, had a second Pester loaded after
+                         its run, or did not say which Pester ran it
       PesterVerdict      Pester called a shard's run anything but Passed
       ContainerNotPassed a test file (container) did not pass: its result is not Passed or Skipped
                          (a parse failure, a file in which no test was found), OR it carries an error
@@ -32,8 +41,9 @@
 
     Everything lands in -OutputDirectory: suite-plan.json (the split), shard-N.xml (NUnit),
     shard-N.json (the shard's result), shard-N.log and shard-N.err.log (its console output),
-    shard-N.job.json, shard-N.pid, and suite-result.json (totals, per-shard figures, failures). Stale
-    files of those names are deleted first, so an earlier run's result is never read as this one's.
+    shard-N.job.json, shard-N.pid, and suite-result.json (totals, the receipt, per-shard figures with
+    the Pester each shard ran, failures). Stale files of those names are deleted first, so an earlier
+    run's result is never read as this one's.
 .PARAMETER Shards
     How many shards to run side by side (default 3, minimum 1). Never more than the number of test
     files. Use 1 while something else is using the machine heavily, e.g. the two-process seat sweep.
@@ -46,10 +56,15 @@
     missing or unreadable only costs balance: every file is then estimated from its size, with a warning.
 .PARAMETER TimeoutSeconds
     How long one shard may run before it is stopped and the run fails (default 1500).
+.PARAMETER PesterVersion
+    The Pester every shard runs, as a release version of three numbers (default 5.7.1). It must be
+    installed; nothing is installed for you. Each shard imports exactly that version in a fresh
+    process. -PlanOnly runs nothing, so it does not need the engine.
 .PARAMETER PinnedModule
     Modules every shard imports at an exact version, after Pester and in the order given, as
     Name=Version. The shards start with nothing loaded, so the pins the calling process loaded are
-    not inherited; list the ones the suite needs.
+    not inherited; list the ones the suite needs. Pester cannot be pinned here: -PesterVersion
+    chooses it.
 .PARAMETER WorkerPath
     The script that runs one shard. Defaults to tools/LoaSuite.Worker.ps1 next to this script; the
     parameter exists so the runner can be tested against a stand-in worker.
@@ -69,6 +84,9 @@
 .EXAMPLE
     ./tools/Invoke-LoaSuite.ps1 -PlanOnly -Shards 4
     Show how the files would be split four ways.
+.EXAMPLE
+    ./tools/Invoke-LoaSuite.ps1 -PesterVersion 6.2.0 -OutputDirectory output/test-shards-6.2.0
+    The whole suite under another installed Pester, into a directory of its own.
 #>
 [CmdletBinding()]
 param(
@@ -77,6 +95,7 @@ param(
     [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'output/test-shards'),
     [string]$TimingsPath = (Join-Path $PSScriptRoot 'LoaSuite.Timings.psd1'),
     [ValidateRange(1, [int]::MaxValue)][int]$TimeoutSeconds = 1500,
+    [string]$PesterVersion = '5.7.1',
     [string[]]$PinnedModule = @(),
     [string]$WorkerPath = (Join-Path $PSScriptRoot 'LoaSuite.Worker.ps1'),
     [switch]$UpdateTimings,
@@ -115,6 +134,7 @@ function Invoke-SuiteShard {
         [Parameter(Mandatory)]$Plan,
         [Parameter(Mandatory)][string]$Directory,
         [Parameter(Mandatory)][string]$Worker,
+        [Parameter(Mandatory)][string]$Engine,
         [AllowEmptyCollection()][object[]]$Pin = @()
     )
     $number = $Plan.Shard
@@ -131,6 +151,7 @@ function Invoke-SuiteShard {
         Files = @($Plan.Files | ForEach-Object { $_.FullPath })
         XmlPath = $paths.Xml
         ResultPath = $paths.Result
+        PesterVersion = $Engine
         PinnedModules = @($Pin | ForEach-Object { [ordered]@{ Name = $_.Name; Version = $_.Version } })
     }
     [System.IO.File]::WriteAllText($paths.Job, ($job | ConvertTo-Json -Depth 4), $utf8NoBom)
@@ -152,13 +173,14 @@ function Invoke-SuiteRun {
         [Parameter(Mandatory)][object[]]$Plan,
         [Parameter(Mandatory)][string]$Directory,
         [Parameter(Mandatory)][string]$Worker,
+        [Parameter(Mandatory)][string]$Engine,
         [AllowEmptyCollection()][object[]]$Pin,
         [Parameter(Mandatory)][int]$Limit
     )
     $started = [System.Collections.Generic.List[object]]::new()
     try {
         foreach ($shardPlan in $Plan) {
-            $started.Add((Invoke-SuiteShard -Plan $shardPlan -Directory $Directory -Worker $Worker -Pin $Pin))
+            $started.Add((Invoke-SuiteShard -Plan $shardPlan -Directory $Directory -Worker $Worker -Engine $Engine -Pin $Pin))
         }
         Wait-SuiteShard -Running $started.ToArray() -Limit $Limit
     } finally {
@@ -195,12 +217,20 @@ function Write-ShardReport {
 
 try {
     Assert-SuiteRequest -UpdateTimings:$UpdateTimings -PlanOnly:$PlanOnly
+    $engine = ConvertTo-PesterVersion $PesterVersion
     $testRoot = ConvertTo-FullPath $Path
     $outputRoot = ConvertTo-FullPath $OutputDirectory
     $timingsFull = ConvertTo-FullPath $TimingsPath
     $workerFull = ConvertTo-FullPath $WorkerPath
     $pins = @(ConvertTo-PinList -Spec $PinnedModule)
     if (-not $PlanOnly -and -not (Test-Path -LiteralPath $workerFull -PathType Leaf)) { throw "Worker script not found: $workerFull" }
+    # The host preflight, before anything is written: a host that cannot run the engine, or an engine that is not
+    # installed, would otherwise only show up as every shard failing at its import.
+    $enginePath = ''
+    if (-not $PlanOnly) {
+        $hostVersion = [version]::new($PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor, $PSVersionTable.PSVersion.Patch)
+        $enginePath = Assert-PesterEngine -PesterVersion $engine -HostVersion $hostVersion -Available @(Get-Module -ListAvailable -Name Pester)
+    }
 
     $files = @(Get-SuiteTestFile -Directory $testRoot)
     $timing = Get-SuiteTiming -TimingsFile $timingsFull
@@ -213,17 +243,30 @@ try {
     Write-SuitePlan -Plan $plan -TimingsFile $timingsFull -Directory $outputRoot
     if ($PlanOnly) { exit 0 }
 
+    $source = Get-SuiteSourceReceipt -Directory $testRoot
+    $receipt = [ordered]@{
+        PesterRequested = $engine
+        PesterPath = $enginePath
+        PowerShell = $PSVersionTable.PSVersion.ToString()
+        Commit = $source.Commit
+        TrackedChangesSha256 = $source.TrackedChangesSha256
+        UntrackedFiles = $source.UntrackedFiles
+        SourceNote = $source.Note
+        CommandLine = [System.Environment]::CommandLine
+    }
+    Write-Host (Format-SuiteReceipt -Receipt $receipt)
+
     $wall = [System.Diagnostics.Stopwatch]::StartNew()
-    $shardRuns = @(Invoke-SuiteRun -Plan $plan -Directory $outputRoot -Worker $workerFull -Pin $pins -Limit $TimeoutSeconds)
+    $shardRuns = @(Invoke-SuiteRun -Plan $plan -Directory $outputRoot -Worker $workerFull -Engine $engine -Pin $pins -Limit $TimeoutSeconds)
     $wall.Stop()
 
     $failures = [System.Collections.Generic.List[object]]::new()
     foreach ($shardRun in $shardRuns) {
-        foreach ($failure in @(Get-ShardFailure -Shard $shardRun -TestRoot $testRoot -TimeoutSeconds $TimeoutSeconds)) { $failures.Add($failure) }
+        foreach ($failure in @(Get-ShardFailure -Shard $shardRun -TestRoot $testRoot -TimeoutSeconds $TimeoutSeconds -PesterVersion $engine)) { $failures.Add($failure) }
     }
     foreach ($failure in @(Get-ContainerCountFailure -Shard $shardRuns -File $files -TestRoot $testRoot)) { $failures.Add($failure) }
     $total = Get-SuiteTotal -Shard $shardRuns
-    $document = Get-SuiteResultDocument -Total $total -Shard $shardRuns -Failure $failures.ToArray() -WallSeconds $wall.Elapsed.TotalSeconds -FileCount $files.Count
+    $document = Get-SuiteResultDocument -Total $total -Shard $shardRuns -Failure $failures.ToArray() -WallSeconds $wall.Elapsed.TotalSeconds -FileCount $files.Count -Receipt $receipt
     [System.IO.File]::WriteAllText((Join-Path $outputRoot 'suite-result.json'), ($document | ConvertTo-Json -Depth 6), $utf8NoBom)
 
     foreach ($shardRun in $shardRuns) { Write-ShardReport -Shard $shardRun }
