@@ -530,6 +530,21 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **Power Automate flow authoring and Microsoft 365 Copilot use in the audit log are now confirmed,
+  so they change assessments on every run that reads the log.** An account the log shows authoring a
+  flow or using Copilot is not treated as idle: the no-activity removal does not fire, and the
+  Copilot reclaim stands down. The F3-to-F1 and frontline F1 offers fall back or stop booking where
+  the log shows flow authoring or agent building. An idle Copilot holder the log shows prompting
+  reads as active, and Copilot use hosted in Teams counts as Teams activity. Power Apps canvas-app
+  launches stay unconfirmed and change nothing. Two open questions stay out of every assessment: a
+  guest's zero is never read in any activity type, though a guest's positive evidence still counts,
+  and a Copilot Studio agent interaction is never read as use, since no probe has shown whose
+  identity an autonomous agent carries; its zero still reads as zero, and building or publishing an
+  agent does count. Verified: the full suite passed 14,054 tests across 81 files (zero failures, two
+  skips); the seat sweep over 318,320 synthetic seats against the previous master passed, with
+  18,316 seats differing, every one explained; rows are higher on 3,532 seats and lower on 3,974,
+  and no row is above the account's cost.
+
 - **A Power Automate per user plan held beside Power Apps Premium is no longer put forward as a
   duplicate.** Microsoft lists Power Apps Premium's Power Automate rights as covering flows only
   within an app, a condition this audit cannot see. Where the duplicate was the only card booking
@@ -552,8 +567,8 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   only, or says none is on file. Microsoft 365 Copilot and Microsoft first-party agent interactions
   do not stop the card, and the Power Apps per app plan is not assessed. It stands down beside a
   device-account, sign-in, dormancy or no-activity finding, a booked whole-account route or another
-  finding that already books the licence, and never leads over one that books money. No audit-log
-  kind is confirmed yet, so no real run shows the card or changes a figure. Verified: the full suite
+  finding that already books the licence, and never leads over one that books money. Power Apps
+  launches are not confirmed yet, so no real run shows the card or changes a figure. Verified: the full suite
   passed 13,967 tests across 79 files (zero failures, two skips); the seat sweep over 316,020
   synthetic seats added the card on 40 seats at no saving and moved no figure.
 
@@ -566,17 +581,17 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   stands down inactivity findings and the Copilot reclaim, but never as use of the paid Microsoft
   365 Copilot licence. An idle Copilot holder seen only through them gets the Copilot watchlist card
   at no saving, with the sentence "The interactions with Microsoft first-party agents show activity,
-  but do not establish use of the paid Microsoft 365 Copilot license." No kind is confirmed yet, so
-  no assessment or figure changes on a real run. Every run changes the collected data: the user CSV
+  but do not establish use of the paid Microsoft 365 Copilot license." A later change in
+  this section confirms Copilot use, so this applies on real runs. Every run changes the collected data: the user CSV
   gains the column Microsoft First-Party Agent Interactions, and an alias interaction moves from
   Copilot Other Interactions into the Copilot counts it belongs to. The probe prints more: identity
   forms from fixed lists, everything else masked, and licence-type and actor categories. The licence
   type decides nothing.
 
 - **Copilot holders the confirmed audit log shows prompting are read as active, and the Watchlist
-  wording no longer claims zero use.** No kind is confirmed yet, so the log-based changes reach no
-  real run until a later change confirms a kind by naming it, after a first live run on a tenant
-  whose log records it. A Microsoft 365 Copilot holder whom the confirmed log shows sending verified
+  wording no longer claims zero use.** A later change in this section confirms Copilot use, after
+  two live runs on a tenant whose log records it, so the log-based changes below apply on real
+  runs. A Microsoft 365 Copilot holder whom the confirmed log shows sending verified
   prompts is read as active, with no reclaim, even if the usage report shows no Copilot activity or
   was not available. The card says whether that report was read and what the log saw: Copilot
   interactions, dated active days, work-resource use, prompts and the three hosts used most. An idle
@@ -612,8 +627,8 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 - **Per-user Power Apps, Power Automate and Copilot activity reaches the assessments only for a
   confirmed kind.** The kinds are Power Apps launches, Power Automate flow authoring and Copilot
   activity. A later change confirms a kind by naming it, after a first live run on a tenant whose
-  log records it shows its records arrive as expected. No kind is confirmed yet, so a real run
-  changes no card, figure or sentence. Once confirmed, a kind's positive counts are read as a person
+  log records it shows its records arrive as expected. A later change in this section
+  confirms flow authoring and Copilot use; Power Apps launches are not confirmed yet. Once confirmed, a kind's positive counts are read as a person
   at work. The no-activity check no longer reads such an account as idle, so it raises no "no
   activity", background-sync or cold-storage card, and the mailbox-storage card counts it as in use.
   The legacy-service and forwarding-mailbox checks count it as a person at work beyond email. The
