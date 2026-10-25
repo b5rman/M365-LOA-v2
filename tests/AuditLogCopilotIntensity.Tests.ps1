@@ -16,7 +16,7 @@ Set-StrictMode -Version Latest
 # THE FIXTURE LIBRARY (file-level BeforeAll, below) is shared by Tasks 3 and 4, who add their Describes at the end of this file (markers at the bottom). Every name starts New-Ci, Invoke-Ci,
 # Get-Ci, Measure-Ci or Assert-Ci; the parameters are documented above each function. The ones the later tasks need first:
 #   New-CiTenant     a TenantContext carrying the audit-log keys the way the orchestrator threads them. Parameters: -Entry (one profile entry, put under the CI user), -AuditProfile (the whole
-#                    profile; an explicit $null or a non-table value is passed as it is), -Confirmed (AuditLogConfirmedFamilies; $null leaves the key OUT, @() is the real empty list of today),
+#                    profile; an explicit $null or a non-table value is passed as it is), -Confirmed (AuditLogConfirmedFamilies; $null leaves the key OUT, @() is the empty list, the real one until 2026-10-25),
 #                    -Coverage, -Loaded, -Ingestion (a real bool, or $null = unread), -WindowDays, -Complete / -Observed / -DaysRead / -FamilyLoaded (the flags of EVERY family block),
 #                    -Families (the whole AuditLogFamilies table), -OffMap (licence -> plan names switched off on it) with -OffMapUpn, -Extra (more TenantContext keys, merged last).
 #   New-CiEntry      a profile entry as Complete-AuditLogProfile writes it, every key present, defaulting to a verified, confirmed-identity Copilot user; -Set overrides keys, -Without removes some.
@@ -33,6 +33,10 @@ Set-StrictMode -Version Latest
 # Every value that matters is pinned BY TYPE: `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is an [int], a blank an empty
 # [string] and a decision a [bool], each asserted with -BeOfType. Every fixture is synthetic (contoso.com); the profile key is testuser@contoso.com.
 # Mutants: ~/.claude/tools/mutants/AuditLogCopilotIntensity-T1.mutants.ps1 (CI-1 .. CI-29).
+# 2026-10-25, the confirming commit (flow and copilot confirmed): the metric PpAgentInteractions (Copilot Studio agent interactions) is HELD, so its positive is never eligible -- not human use, not in
+# the evidence phrase, not a Positive of the Power Platform clause. Every case below that used a Copilot Studio agent interaction therefore names the other counts only, and a seat with that count alone
+# is the seat with no audit data (an idle holder is master's reclaim, an active one master's watchlist card); the count is still kept on the context (retention is not eligibility), and the generic paths
+# are carried by non-held metrics of the same family (agent authoring, Copilot interactions, first-party agent interactions).
 
 # Top-level variables are discovery-phase only in Pester 5, so the run phase asks again (in the BeforeAll below).
 $script:ciHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
@@ -330,7 +334,7 @@ Describe 'The fixture library -- the pieces Tasks 3 and 4 build on, and the stri
         $tenant.AuditLogConfirmedFamilies | Should -BeOfType ([string])
         @($tenant.AuditLogConfirmedFamilies) | Should -Be @('copilot')
         (New-CiTenant -Confirmed $null).ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because '$null leaves the key out'
-        @((New-CiTenant -Confirmed @()).AuditLogConfirmedFamilies).Count | Should -Be 0 -Because '@() is the real, empty list of today'
+        @((New-CiTenant -Confirmed @()).AuditLogConfirmedFamilies).Count | Should -Be 0 -Because '@() is the empty list, the real one until 2026-10-25'
         (New-CiTenant -Confirmed @()).AuditLogConfirmedFamilies.GetType().Name | Should -Be 'String[]'
         (New-CiTenant -Coverage $true).AuditLogCoverageConfirmed | Should -BeTrue
         (New-CiTenant -Loaded $false).AuditLogLoaded | Should -BeFalse
@@ -628,7 +632,7 @@ Describe 'Test-AuditLogCopilotPromptVerified -- THE veto: a verified prompt on a
     It '<Case>: the veto is <Expect>' -ForEach @(
         @{ Case = 'prompts 3 on a confirmed family'; Set = @{ CopilotPrompts = 3 }; TenantArgs = @{}; Expect = $true }
         @{ Case = 'prompts 3 beside a partial read, no coverage statement and no ingestion confirmation (a positive needs none of them)'; Set = @{ CopilotPrompts = 3 }; TenantArgs = @{ Complete = $false; DaysRead = 14; Ingestion = $null }; Expect = $true }
-        @{ Case = 'prompts 3, the family UNCONFIRMED (the real state today)'; Set = @{ CopilotPrompts = 3 }; TenantArgs = @{ Confirmed = @() }; Expect = $false }
+        @{ Case = 'prompts 3, the family UNCONFIRMED (the real state until 2026-10-25)'; Set = @{ CopilotPrompts = 3 }; TenantArgs = @{ Confirmed = @() }; Expect = $false }
         @{ Case = 'prompts 3, the confirmation list missing from the tenant'; Set = @{ CopilotPrompts = 3 }; TenantArgs = @{ Confirmed = $null }; Expect = $false }
         @{ Case = 'prompts 3, only powerapps and flow confirmed'; Set = @{ CopilotPrompts = 3 }; TenantArgs = @{ Confirmed = @('powerapps', 'flow') }; Expect = $false }
         @{ Case = 'interactions 12 with a BLANK prompt count (no prompt metadata): the interactions are not prompts'; Set = @{ CopilotPrompts = ''; CopilotPromptsVerified = $false }; TenantArgs = @{}; Expect = $false }
@@ -843,7 +847,7 @@ Describe 'Get-AuditLogCopilotUse -- the states, in order: Positive, Unread, Meas
     }
 
     It 'Unread, strict D1: <Case> -- every member is the empty text although the context holds the positives' -ForEach @(
-        @{ Case = 'the family is UNCONFIRMED (the real state today)'; TenantArgs = @{ Confirmed = @() } }
+        @{ Case = 'the family is UNCONFIRMED (the real state until 2026-10-25)'; TenantArgs = @{ Confirmed = @() } }
         @{ Case = 'the confirmation list is missing from the tenant'; TenantArgs = @{ Confirmed = $null } }
         @{ Case = 'only powerapps and flow are confirmed'; TenantArgs = @{ Confirmed = @('powerapps', 'flow') } }
     ) {
@@ -854,7 +858,7 @@ Describe 'Get-AuditLogCopilotUse -- the states, in order: Positive, Unread, Meas
     }
 
     It 'Unread, strict D1: <Case>, with a QUIET entry and the coverage stated -- no zero is claimed for a family nobody confirmed, observed or measured' -ForEach @(
-        @{ Case = 'the family is UNCONFIRMED (the real state today)'; TenantArgs = @{ Confirmed = @(); Coverage = $true } }
+        @{ Case = 'the family is UNCONFIRMED (the real state until 2026-10-25)'; TenantArgs = @{ Confirmed = @(); Coverage = $true } }
         @{ Case = 'the confirmation list is missing from the tenant'; TenantArgs = @{ Confirmed = $null; Coverage = $true } }
         @{ Case = 'only powerapps and flow are confirmed'; TenantArgs = @{ Confirmed = @('powerapps', 'flow'); Coverage = $true } }
     ) {
@@ -1066,7 +1070,7 @@ Describe 'Get-AuditLogCopilotSummaryState -- the ONE tenant-wide state with its 
     }
 
     It 'Unread: <Case> -- the reason and the window are the empty text' -ForEach @(
-        @{ Case = 'the family is UNCONFIRMED (the real state today), however complete and observed it is'; Tenant = { New-CiTenant -Coverage $true -Confirmed @() } }
+        @{ Case = 'the family is UNCONFIRMED (the real state until 2026-10-25), however complete and observed it is'; Tenant = { New-CiTenant -Coverage $true -Confirmed @() } }
         @{ Case = 'the confirmation list is missing from the tenant'; Tenant = { New-CiTenant -Coverage $true -Confirmed $null } }
         @{ Case = 'only powerapps and flow are confirmed'; Tenant = { New-CiTenant -Coverage $true -Confirmed @('powerapps', 'flow') } }
         @{ Case = 'the collection is not loaded although every family flag reads true'; Tenant = { New-CiTenant -Coverage $true -Loaded $false } }
@@ -1190,10 +1194,13 @@ Describe 'The readers read the COPILOT block''s own flags -- a tenant whose thre
 
 Describe 'Get-AuditLogUseItem -Families and -Metrics -- the phrase scoped AFTER the eligibility rule has run' {
     BeforeAll {
-        # Every family confirmed; a launch, a flow authoring event, agent chat, an agent authoring event and Copilot interactions.
-        $script:ciWide = New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }
+        # Every family confirmed; a launch, a flow authoring event, agent chat, an agent authoring event, Copilot interactions and first-party agent interactions. 2026-10-25, the Studio hold: the agent
+        # chat count (Copilot Studio agent interactions, 4) is on the seat but HELD, so no phrase names it; the first-party agent count (6, not held) takes its place as the third eligible leg of the
+        # copilot family, so a family scope still joins three legs.
+        $script:ciWide = New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12; MicrosoftAgentInteractions = 6 }
         $script:ciWideSeat = New-CiSeat -Entry $script:ciWide -TenantArgs @{ Confirmed = $script:ciAll }
-        $script:ciFullPhrase = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
+        Assert-CiInt $script:ciWideSeat.Ctx.PpAgentInteractions 4 'non-vacuity: the held agent chat count is on the context (retention is not eligibility)'
+        $script:ciFullPhrase = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days'
     }
 
     It 'with <Case> the phrase is PR 2''s phrase, byte for byte' -ForEach @(
@@ -1205,18 +1212,20 @@ Describe 'Get-AuditLogUseItem -Families and -Metrics -- the phrase scoped AFTER 
     ) {
         $phrase = Get-AuditLogUseItem -Ctx $script:ciWideSeat.Ctx -Tenant $script:ciWideSeat.Tenant @Scope
         $phrase | Should -BeOfType ([string])
-        $phrase | Should -BeExactly $script:ciFullPhrase
+        $phrase | Should -BeExactly $script:ciFullPhrase -Because 'with no scope the phrase names every eligible count in table order; the Copilot Studio agent interactions (4) are HELD since 2026-10-25 and are not among them'
     }
 
     It 'the scope <Case> gives "<Expect>"' -ForEach @(
-        @{ Case = '-Families copilot (agent chat, the authoring event and Copilot interactions: the family holds three metrics)'; Scope = @{ Families = @('copilot') }; Expect = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
-        @{ Case = '-Families COPILOT (case does not matter)'; Scope = @{ Families = @('COPILOT') }; Expect = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+        @{ Case = '-Families copilot (the authoring event, Copilot interactions and first-party agent interactions: the family holds three eligible metrics here; the agent chat count is HELD since 2026-10-25 and is not named)'; Scope = @{ Families = @('copilot') }; Expect = '1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days' }
+        @{ Case = '-Families COPILOT (case does not matter)'; Scope = @{ Families = @('COPILOT') }; Expect = '1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days' }
         @{ Case = '-Families powerapps, flow'; Scope = @{ Families = @('powerapps', 'flow') }; Expect = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days' }
         @{ Case = '-Metrics PpAgentAuthoringEvents (the authoring event ALONE, beside a launch and Copilot interactions)'; Scope = @{ Metrics = @('PpAgentAuthoringEvents') }; Expect = '1 agent authoring event observed in the last 90 days' }
         @{ Case = '-Metrics ppagentauthoringevents (case does not matter)'; Scope = @{ Metrics = @('ppagentauthoringevents') }; Expect = '1 agent authoring event observed in the last 90 days' }
         @{ Case = '-Metrics PpAppLaunches, CopilotInteractions'; Scope = @{ Metrics = @('PpAppLaunches', 'CopilotInteractions') }; Expect = '3 Power Apps launches and 12 Copilot interactions observed in the last 90 days' }
         @{ Case = '-Metrics CopilotInteractions'; Scope = @{ Metrics = @('CopilotInteractions') }; Expect = '12 Copilot interactions observed in the last 90 days' }
-        @{ Case = '-Families copilot -Metrics PpAgentInteractions, CopilotInteractions (a positive must pass both)'; Scope = @{ Families = @('copilot'); Metrics = @('PpAgentInteractions', 'CopilotInteractions') }; Expect = '4 agent interactions and 12 Copilot interactions observed in the last 90 days' }
+        @{ Case = '-Families copilot -Metrics PpAgentInteractions, CopilotInteractions (a positive must pass both; PpAgentInteractions is HELD since 2026-10-25, so only the Copilot interactions are named)'; Scope = @{ Families = @('copilot'); Metrics = @('PpAgentInteractions', 'CopilotInteractions') }; Expect = '12 Copilot interactions observed in the last 90 days' }
+        @{ Case = '-Families copilot -Metrics PpAgentAuthoringEvents, CopilotInteractions (a positive must pass both; the generic path with two non-held metrics)'; Scope = @{ Families = @('copilot'); Metrics = @('PpAgentAuthoringEvents', 'CopilotInteractions') }; Expect = '1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+        @{ Case = '-Metrics PpAgentInteractions alone (a HELD metric: the seat holds the count, 4, but its positive is never eligible, so even an explicit metric names nothing)'; Scope = @{ Metrics = @('PpAgentInteractions') }; Expect = '' }
         @{ Case = '-Families copilot -Metrics PpAppLaunches (no positive passes both)'; Scope = @{ Families = @('copilot'); Metrics = @('PpAppLaunches') }; Expect = '' }
         @{ Case = '-Metrics Bogus (a name the use table does not hold)'; Scope = @{ Metrics = @('Bogus') }; Expect = '' }
         @{ Case = '-Families bogus'; Scope = @{ Families = @('bogus') }; Expect = '' }
@@ -1238,12 +1247,12 @@ Describe 'Get-AuditLogUseItem -Families and -Metrics -- the phrase scoped AFTER 
     It 'the window is worded over the families that REMAIN after the scope, not over the families that were eligible' {
         $families = @{ powerapps = (New-CiFamily); flow = (New-CiFamily); copilot = (New-CiFamily -Complete $false -DaysRead 63) }
         $seat = New-CiSeat -Entry $script:ciWide -TenantArgs @{ Confirmed = $script:ciAll; Families = $families }
-        Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days'
+        Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the collected portions of the last 90 days' -Because 'the Copilot Studio agent interactions (4) are HELD since 2026-10-25 and are not named'
         Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant -Families @('powerapps') | Should -BeExactly '3 Power Apps launches observed in the last 90 days'
         Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant -Families @('powerapps', 'flow') | Should -BeExactly '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'
         Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant -Metrics @('PpAppLaunches') | Should -BeExactly '3 Power Apps launches observed in the last 90 days'
         Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant -Metrics @('PpAgentAuthoringEvents') | Should -BeExactly '1 agent authoring event observed in the collected portions of the last 90 days'
-        Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant -Families @('copilot') | Should -BeExactly '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days'
+        Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $seat.Tenant -Families @('copilot') | Should -BeExactly '1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the collected portions of the last 90 days' -Because 'the copilot family alone, cut short, with the held agent chat count left out'
     }
 }
 
@@ -1453,7 +1462,8 @@ Describe 'Strict D1 across the readers -- on an UNCONFIRMED family every one fai
         Assert-CiInt (Get-AuditLogCopilotHostCount -Ctx $confirmed.Ctx -Tenant $confirmed.Tenant -Host 'Teams') 7 'the Teams count of the confirmed twin'
         (Get-AuditLogCopilotSummaryState -Tenant $confirmed.Tenant).State | Should -BeExactly 'Measured'
         (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $confirmed.Ctx -Tenant $confirmed.Tenant -SourceSku 'DESKLESSPACK') | Should -BeTrue
-        Get-AuditLogUseItem -Ctx $confirmed.Ctx -Tenant $confirmed.Tenant | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
+        Assert-CiInt $confirmed.Ctx.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the held count is on the confirmed twin too, retention is not eligibility)'
+        Get-AuditLogUseItem -Ctx $confirmed.Ctx -Tenant $confirmed.Tenant | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'the confirmed twin names every eligible count; the Copilot Studio agent interactions (4) are HELD since 2026-10-25 and are not among them'
     }
 
     It 'the unloaded seat: a collection that is not loaded speaks through no reader even when a count sits on the context' {
@@ -2056,30 +2066,38 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads. No Copilot activity recorded in the usage report. The audit log shows 3 Power Apps launches observed in the last 90 days. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
         }
 
-        It 'the mixed-evidence form (every one of the five signals on a partial read): the lead, the usage-report sentence, ONE evidence sentence of its own, the prompt sentence, then the closing advice' {
+        It 'the mixed-evidence form (every one of the five signals on a partial read; the Copilot Studio agent interactions are HELD since 2026-10-25, so the sentence names the other four): the lead, the usage-report sentence, ONE evidence sentence of its own, the prompt sentence, then the closing advice' {
             $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
             $entry = New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotPrompts = ''; CopilotPromptsVerified = $false }
             $seat = New-Ci100Seat -Entry $entry -TenantArgs @{ Complete = $false; DaysRead = 63; Confirmed = $script:ciAll } -Set @{ EmailTotal = 45; HasAnyActivity = $true; TeamsChatMsg = 12 }
+            Assert-CiInt $seat.Ctx.PpAgentInteractions 4 'non-vacuity: the held Copilot Studio agent interactions are on the context (retention is not eligibility)'
             $cards = @(Invoke-Ci100 -Seat $seat)
             $cards.Count | Should -Be 1
             $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
-            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats). No Copilot activity recorded in the usage report. The audit log shows 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days. None of the Copilot interactions is a verified prompt. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats). No Copilot activity recorded in the usage report. The audit log shows 3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days. None of the Copilot interactions is a verified prompt. Candidate for enablement/training before reclaiming.$($money.AtRisk)" -Because 'the evidence sentence names the four eligible counts; the Copilot Studio agent interactions (4) are HELD since 2026-10-25'
         }
 
-        It 'copilot-family evidence WITHOUT a Copilot interaction (agent interactions or an agent authoring event, alone or beside a launch) gets the same lead and usage-report sentence, and writes no sentence about a verified prompt: <Case>' -ForEach @(
-            @{ Case = 'agent interactions alone'; Set = @{ AgentInteractions = 4 }; Confirmed = @('copilot'); Item = '4 agent interactions' }
+        # 2026-10-25, the Studio hold: the Copilot Studio agent interactions are never named (an empty Item is a card with no audit sentence: the card the same seat gets with no audit data at all).
+        It 'copilot-family evidence WITHOUT a Copilot interaction (agent interactions -- HELD since 2026-10-25 -- or an agent authoring event, alone or beside a launch) gets the same lead and usage-report sentence, and writes no sentence about a verified prompt: <Case>' -ForEach @(
+            @{ Case = 'agent interactions alone (HELD: nothing to name, so no audit sentence and the card is the active seat''s card with no audit data)'; Set = @{ AgentInteractions = 4 }; Confirmed = @('copilot'); Item = '' }
             @{ Case = 'an agent authoring event alone'; Set = @{ AgentAuthoringEvents = 1 }; Confirmed = @('copilot'); Item = '1 agent authoring event' }
-            @{ Case = 'a launch beside agent interactions'; Set = @{ AppLaunches = 3; AppsDistinct = 1; AgentInteractions = 4 }; Confirmed = @('powerapps', 'copilot'); Item = '3 Power Apps launches and 4 agent interactions' }
+            @{ Case = 'a launch beside agent interactions (HELD: only the launch is named)'; Set = @{ AppLaunches = 3; AppsDistinct = 1; AgentInteractions = 4 }; Confirmed = @('powerapps', 'copilot'); Item = '3 Power Apps launches' }
+            @{ Case = 'a launch beside an agent authoring event'; Set = @{ AppLaunches = 3; AppsDistinct = 1; AgentAuthoringEvents = 1 }; Confirmed = @('powerapps', 'copilot'); Item = '3 Power Apps launches and 1 agent authoring event' }
         ) {
             $money = Get-Ci100Money -Sku 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
             $entrySet = @{ CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysActive = 0; CopilotHosts = ''; CopilotGroundedInteractions = 0 }
             foreach ($key in $Set.Keys) { $entrySet[$key] = $Set[$key] }
             $seat = New-Ci100Seat -Entry (New-CiEntry -Set $entrySet) -TenantArgs @{ Confirmed = $Confirmed } -Set $script:ci100Active
+            if ($Set.ContainsKey('AgentInteractions')) { Assert-CiInt $seat.Ctx.PpAgentInteractions 4 'non-vacuity: the held count is on the context (retention is not eligibility)' }
             (Get-AuditLogCopilotUse -Ctx $seat.Ctx -Tenant $seat.Tenant).State | Should -Not -BeExactly 'Positive' -Because 'non-vacuity: no Copilot interaction was seen, so this is not the Copilot-interaction form'
             $cards = @(Invoke-Ci100 -Seat $seat)
             $cards.Count | Should -Be 1
             $cards[0].Tag | Should -BeExactly 'COPILOT_WATCHLIST'
-            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads (100 emails, 12 Teams chats). No Copilot activity recorded in the usage report. The audit log shows $Item observed in the last 90 days. Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+            $auditSentence = $(if ($Item.Length -gt 0) { " The audit log shows $Item observed in the last 90 days." } else { '' })
+            $cards[0].Text | Should -BeExactly "M365 Copilot (Business) $($money.Tag) assigned, and the user is active in M365 workloads (100 emails, 12 Teams chats). No Copilot activity recorded in the usage report.$auditSentence Candidate for enablement/training before reclaiming.$($money.AtRisk)"
+            if ($Item.Length -eq 0) {
+                Assert-Ci100SameCards -Actual $cards -Expected @(Invoke-Ci100 -Seat (New-Ci100Seat -NoAudit -Set $script:ci100Active)) -What "$Case : the card of the same seat with no audit data"
+            }
         }
 
         It 'a seat that works in its mailbox gets master''s watchlist card with the owner''s lead and the audit sentences added after it (the card is otherwise master''s)' {
@@ -2114,7 +2132,6 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
         It 'the watchlist card of an idle holder the log shows at work books nothing and writes no stamp, whatever the evidence is: <Case> (and its lead is the owner''s wording whatever the evidence is)' -ForEach @(
             @{ Case = 'a launch'; Set = @{ AppLaunches = 3 }; Confirmed = @('powerapps') }
             @{ Case = 'a flow authoring event'; Set = @{ FlowAuthoringEvents = 2 }; Confirmed = @('flow') }
-            @{ Case = 'an agent interaction'; Set = @{ AgentInteractions = 4 }; Confirmed = @('copilot') }
             @{ Case = 'an agent authoring event'; Set = @{ AgentAuthoringEvents = 1 }; Confirmed = @('copilot') }
             @{ Case = 'a Copilot interaction'; Set = @{ CopilotInteractions = 12 }; Confirmed = @('copilot') }
         ) {
@@ -2133,12 +2150,29 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             $cards[0].Text | Should -Not -BeLike '*zero Copilot activity*'
         }
 
+        # The row 'an agent interaction' of the table above, with its expectation changed to the HELD outcome (2026-10-25, the Studio hold): a Copilot Studio agent interaction is never eligible, so the log
+        # shows the idle holder nothing the reader may use and the holder takes the reclaim -- the card the same seat gets on a tenant with no audit data, and merged master's.
+        It 'the idle holder whose only evidence is a Copilot Studio agent interaction is NOT on the watchlist (HELD since 2026-10-25: the count is never eligible, so the log shows the holder nothing): it is master''s reclaim, the card of the seat with no audit data' {
+            $entrySet = @{ CopilotInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false; CopilotDaysActive = 0; CopilotHosts = ''; CopilotGroundedInteractions = 0; AgentInteractions = 4 }
+            $seat = New-Ci100Seat -Entry (New-CiEntry -Set $entrySet) -TenantArgs @{ Confirmed = @('copilot') }
+            Assert-CiInt $seat.Ctx.PpAgentInteractions 4 'non-vacuity: the held count is on the context (retention is not eligibility)'
+            (Test-AuditLogHumanUse -Ctx $seat.Ctx -Tenant $seat.Tenant) | Should -BeFalse -Because 'a held count is no workload activity'
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -NoAudit) -Master)
+            $masterCards.Count | Should -Be 1
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: master books the reclaim on this idle holder'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'the held count shows the holder at work to no reader, so the holder is idle'
+            $cards[0].Savings | Should -BeGreaterThan 0 -Because 'the reclaim books the licence, as on the seat with no audit data'
+            Assert-Ci100SameCards -Actual $cards -Expected $masterCards -What 'a held Copilot Studio agent interaction against master''s reclaim of the seat with no audit data'
+        }
+
         # THE OWNER'S WORDING RULE (decision 2026-10-24, ledger I3-5): being on the watchlist never establishes zero Copilot use -- the usage report may be unavailable, or the confirmed log may show
         # Copilot activity -- so no form says "zero", whatever the audit state, and each arm carries the phrase the owner chose: the report that was read and recorded nothing says "No Copilot
         # activity recorded in the usage report.", the report that was not available says "Copilot usage could not be measured from the usage report" (the parenthesis kept: the dashboard reads it).
         It 'every WATCHLIST form follows the owner''s wording rule: <Form> -- Savings 0 at <Confidence>, no "zero", and the arm''s own phrase' -ForEach @(
             @{ Form = 'measured, no audit key (a tenant as before the collector)'; Kind = 'plain'; Measured = $true; Confidence = 'Medium' }
-            @{ Form = 'measured, the family unconfirmed (the real state today)'; Kind = 'unconfirmed'; Measured = $true; Confidence = 'Medium' }
+            @{ Form = 'measured, the family unconfirmed (the real state until 2026-10-25)'; Kind = 'unconfirmed'; Measured = $true; Confidence = 'Medium' }
             @{ Form = 'measured, the Enterprise licence'; Kind = 'enterprise'; Measured = $true; Confidence = 'Medium' }
             @{ Form = 'measured, an idle holder with Copilot interactions in the confirmed log'; Kind = 'interactions'; Measured = $true; Confidence = 'Medium' }
             @{ Form = 'measured, an idle holder with a launch in the confirmed log'; Kind = 'launch'; Measured = $true; Confidence = 'Medium' }
@@ -2203,8 +2237,8 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
     }
 
     Context 'the exclusion table (N3): what is no proof of Copilot use never makes the holder active (records through the real store, then the real Evaluate)' {
+        # (The row 'a Copilot Studio agent conversation only' of this table has its own case below since 2026-10-25: the metric is HELD, so it is no workload activity.)
         It '<Case>: no verified prompt, so not COPILOT_ACTIVE; the confirmed count is workload activity, so the holder takes COPILOT_WATCHLIST (Savings 0) and never the reclaim' -ForEach @(
-            @{ Case = 'a Copilot Studio agent conversation only'; Kind = 'studio'; Item = '2 agent interactions'; CopilotUse = $false }
             @{ Case = 'an agent authoring event only'; Kind = 'authoring'; Item = '1 agent authoring event'; CopilotUse = $false }
             @{ Case = 'host-only Copilot interactions (no identity: no message metadata is read)'; Kind = 'hostOnly'; Item = '2 Copilot interactions'; CopilotUse = $true }
             @{ Case = 'identity-confirmed interactions that carried no message metadata'; Kind = 'noMetadata'; Item = '2 Copilot interactions'; CopilotUse = $true }
@@ -2212,7 +2246,6 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
         ) {
             $noPrompt = @(@{ Id = 'm'; isPrompt = $false })
             $records = switch ($Kind) {
-                'studio' { @((New-CiRecord -Id 'x1' -Identity $script:ciStudio), (New-CiRecord -Id 'x2' -Identity $script:ciStudio)) }
                 'authoring' { @(New-CiRecord -Id 'x1' -Operation 'BotCreate') }
                 'hostOnly' { @((New-CiRecord -Id 'x1' -Identity '' -AppHost 'Word'), (New-CiRecord -Id 'x2' -Identity '' -AppHost 'Word')) }
                 'noMetadata' { @((New-CiRecord -Id 'x1'), (New-CiRecord -Id 'x2')) }
@@ -2230,6 +2263,23 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             # every row of the table is copilot-family use (an agent conversation, an authoring event or Copilot interactions): the lead names the licence and the workloads, and what the usage report recorded is a sentence of its own
             $cards[0].Text | Should -BeLike "*assigned, and the user is active in M365 workloads. No Copilot activity recorded in the usage report. The audit log shows $Item observed in the last 90 days.*" -Because "$Case : the lead names the licence and the workloads, and what the usage report recorded is a sentence of its own"
             $cards[0].Text | Should -Not -BeLike '*zero Copilot activity*' -Because "$Case : the log HAS shown Copilot-related use"
+        }
+
+        It 'a Copilot Studio agent conversation only is HELD (2026-10-25): no verified prompt and no eligible count, so the log shows the holder nothing -- not COPILOT_ACTIVE and not COPILOT_WATCHLIST, but master''s reclaim of an idle holder' {
+            $records = @((New-CiRecord -Id 'x1' -Identity $script:ciStudio), (New-CiRecord -Id 'x2' -Identity $script:ciStudio))
+            $entry = Get-Ci100StoreEntry -Records $records
+            Assert-CiInt $entry.AgentInteractions 2 'the real store counted the two Copilot Studio agent interactions'
+            $seat = New-Ci100Seat -Entry $entry
+            Assert-CiInt $seat.Ctx.PpAgentInteractions 2 'non-vacuity: the held count is on the context (retention is not eligibility)'
+            (Test-AuditLogCopilotPromptVerified -Ctx $seat.Ctx -Tenant $seat.Tenant) | Should -BeFalse -Because 'a Studio agent conversation supplies no verified prompt'
+            (Test-AuditLogHumanUse -Ctx $seat.Ctx -Tenant $seat.Tenant) | Should -BeFalse -Because 'the held count is no workload activity, so the holder is not shown at work'
+            $masterCards = @(Invoke-Ci100 -Seat (New-Ci100Seat -NoAudit) -Master)
+            $masterCards.Count | Should -Be 1
+            $masterCards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: master books the reclaim on this idle holder'
+            $cards = @(Invoke-Ci100 -Seat $seat)
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -BeExactly 'COPILOT_RECLAIM' -Because 'the Copilot Studio agent conversation is neither a verified prompt nor eligible workload activity'
+            Assert-Ci100SameCards -Actual $cards -Expected $masterCards -What 'a held Copilot Studio agent conversation against master''s reclaim of the seat with no audit data'
         }
 
         It 'the same records with ONE verified prompt among them make the holder COPILOT_ACTIVE (the control for the table above)' {
@@ -2321,7 +2371,7 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             $blankSeat = New-Ci100Seat -NoAudit -Skus $skus -Set $set -Unmeasured:$unmeasured
             Assert-CiBlank $blankSeat.Ctx.CopilotInteractions 'the blank seat''s Copilot interaction count'
             Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Prior $prior -Seat $blankSeat) -Expected $masterCards -What "$Form, no audit key"
-            # the same seat on a tenant whose collection loaded and whose context holds every positive, with nothing confirmed (the real state today)
+            # the same seat on a tenant whose collection loaded and whose context holds every positive, with nothing confirmed (the real state until 2026-10-25)
             $unconfirmed = New-Ci100Seat -Entry (New-CiEntry -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1 }) -TenantArgs @{ Confirmed = @(); Coverage = $true } -Skus $skus -Set $set -Unmeasured:$unmeasured
             Assert-CiInt $unconfirmed.Ctx.CopilotPrompts 9 'the unconfirmed seat holds the prompt count (the control)'
             Assert-Ci100SameCards -Actual @(Invoke-Ci100 -Prior $prior -Seat $unconfirmed) -Expected $masterCards -What "$Form, the family unconfirmed"
@@ -2483,9 +2533,9 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
         It '<Arm>, <Name>: the note names the launch (and the flow event) once, the sentence names the copilot family''s counts once right after the activity sentence, and the figure, tier, stamp and Review are the card''s' -ForEach @(
             foreach ($armName in @('nodep', 'nodepSuite')) {
                 @{ Arm = $armName; Name = 'a launch and a Copilot interaction'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; CopilotInteractions = 12 }; Use = '3 Power Apps launches observed in the last 90 days'; Item = '12 Copilot interactions observed in the last 90 days' }
-                @{ Arm = $armName; Name = 'a launch and an agent interaction'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; AgentInteractions = 4 }; Use = '3 Power Apps launches observed in the last 90 days'; Item = '4 agent interactions observed in the last 90 days' }
+                @{ Arm = $armName; Name = 'a launch and an agent authoring event'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; AgentAuthoringEvents = 1 }; Use = '3 Power Apps launches observed in the last 90 days'; Item = '1 agent authoring event observed in the last 90 days' }
                 @{ Arm = $armName; Name = 'a flow authoring event and an agent authoring event'; Entry = @{ FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Use = '2 flow authoring events observed in the last 90 days'; Item = '1 agent authoring event observed in the last 90 days' }
-                @{ Arm = $armName; Name = 'all five counts'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+                @{ Arm = $armName; Name = 'all five counts (the Studio agent interactions among them are HELD since 2026-10-25 and are not named)'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
             }
         ) {
             $master = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat $Arm) -Tenant (New-T4Tenant -NoAudit))
@@ -2498,6 +2548,7 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             $tenant = New-T4Tenant -Entry $Entry -Confirmed $script:t4All3
             $cards = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat $seat -Tenant $tenant)
             $cards.Count | Should -Be 1
+            if ($Entry.ContainsKey('AgentInteractions')) { Assert-CiInt $seat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the held count is on the context, retention is not eligibility)' }
             (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Families @('copilot')) | Should -BeExactly $Item -Because 'non-vacuity: the scoped phrase is the one the card is expected to carry'
             (Get-PowerPlatformUseClause -Ctx $seat -Tenant $tenant -Families @('powerapps', 'flow') -Subject guest).Use | Should -BeExactly $Use -Because 'non-vacuity: the note names exactly this use'
             $activity = "This guest holds $($seat.LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
@@ -2527,27 +2578,36 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             $twin[0].Text | Should -BeExactly $master[0].Text -Because 'nothing is confirmed: the card is master''s, with no audit log named'
             Assert-T4SameMoney $twin[0] $master[0] 'the unconfirmed twin' -WithConfidence
 
-            $alone = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat $Arm) -Tenant (New-T4Tenant -Entry $entry -Confirmed @('copilot')))
+            $aloneSeat = New-T4GuestSeat $Arm
+            $alone = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat $aloneSeat -Tenant (New-T4Tenant -Entry $entry -Confirmed @('copilot')))
             $alone.Count | Should -Be 1
             $activity = "This guest holds $((New-T4GuestSeat $Arm).LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
-            $sentence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest. '
-            $alone[0].Text | Should -BeExactly $master[0].Text.Replace($script:t4Anchor, $script:t4Anchor + $activity + $sentence) -Because 'the copilot family alone is confirmed: today''s note, and the copilot counts named once; the stamped launch and flow event are nobody''s evidence'
+            $sentence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest. '
+            Assert-CiInt $aloneSeat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the held count is on the context of the copilot-only twin, retention is not eligibility)'
+            $alone[0].Text | Should -BeExactly $master[0].Text.Replace($script:t4Anchor, $script:t4Anchor + $activity + $sentence) -Because 'the copilot family alone is confirmed: today''s note, and the eligible copilot counts named once; the stamped launch and flow event are nobody''s evidence, and the Copilot Studio agent interactions (4) are HELD since 2026-10-25'
             $alone[0].Text | Should -Not -BeLike '*Power Apps launch*'
             $alone[0].Text | Should -Not -BeLike '*flow authoring*'
         }
 
-        It '<Arm>: a launch alone, with no copilot-family count, writes the Positive note and NO audit sentence of its own (the scoped item is empty)' -ForEach @(@{ Arm = 'nodep' }, @{ Arm = 'nodepSuite' }) {
+        # 2026-10-25, the Studio hold: a launch beside Copilot Studio agent interactions is the launch alone for this card -- the held count names nothing, so the copilot family has nothing to say.
+        It '<Arm>, <Name>: with no eligible copilot-family count the card writes the Positive note and NO audit sentence of its own (the scoped item is empty)' -ForEach @(
+            foreach ($armName in @('nodep', 'nodepSuite')) {
+                @{ Arm = $armName; Name = 'a launch alone'; Entry = @{ AppLaunches = 3; AppsDistinct = 1 } }
+                @{ Arm = $armName; Name = 'a launch beside Copilot Studio agent interactions (HELD since 2026-10-25: nothing of the copilot family to name)'; Entry = @{ AppLaunches = 3; AppsDistinct = 1; AgentInteractions = 4 } }
+            }
+        ) {
             $master = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat (New-T4GuestSeat $Arm) -Tenant (New-T4Tenant -NoAudit))
             $seat = New-T4GuestSeat $Arm
-            $tenant = New-T4Tenant -Entry @{ AppLaunches = 3; AppsDistinct = 1 } -Confirmed $script:t4All3
+            $tenant = New-T4Tenant -Entry $Entry -Confirmed $script:t4All3
             $cards = @(Get-T4Cards -File '125-GuestReview.ps1' -Seat $seat -Tenant $tenant)
+            if ($Entry.ContainsKey('AgentInteractions')) { Assert-CiInt $seat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the held count is on the context, retention is not eligibility)' }
             (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Families @('copilot')) | Should -BeExactly '' -Because 'non-vacuity: the copilot family has nothing to name'
             $activity = "This guest holds $($seat.LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
             $note = "Note: the audit log shows 3 Power Apps launches observed in the last 90 days by this guest -- verify which license supports that use before changing the guest's assigned licenses."
             $cards.Count | Should -Be 1
             $cards[0].Text | Should -BeExactly $master[0].Text.Replace($script:t4Unread, $note).Replace($script:t4Anchor, $script:t4Anchor + $activity)
             (Get-T4Occurrences $cards[0].Text 'The audit log shows') | Should -Be 0 -Because 'only the note says "the audit log shows" (lower case), and no sentence of its own does'
-            Assert-T4SameMoney $cards[0] $master[0] "$Arm card, a launch alone"
+            Assert-T4SameMoney $cards[0] $master[0] "$Arm card, $Name"
         }
 
         It 'each phrase is worded over its OWN family''s read: the launch whole, the copilot counts from a partial read (a mixed tenant), and the other way round' {
@@ -2574,7 +2634,8 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
     Context '095 -- the INACTIVE_ADDON card names what the confirmed log shows as a sentence of its own right after the activity note, at every site that carries it, and moves no figure' {
         BeforeAll {
             $script:t4AllFive = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true }
-            $script:t4AllFiveItem = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
+            # The log holds five counts; the Copilot Studio agent interactions (4) are HELD since 2026-10-25, so the item names the other four, worded once.
+            $script:t4AllFiveItem = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
             # The add-on a seat's card is about: the card whose FlaggedSkus names it (095 writes one card per idle add-on).
             function script:Select-T4AddOnCard {
                 param($Cards, [string]$Sku)
@@ -2613,7 +2674,8 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             $tenant = New-T4Tenant -Entry $script:t4AllFive -Confirmed $script:t4All3 -With $With -Without $Without -Extra $Extra
             $cards = @(Get-T4Cards -File '095-Shelfware.ps1' -Seat $seat -Tenant $tenant)
             $card = Select-T4AddOnCard $cards $Sku
-            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant) | Should -BeExactly $script:t4AllFiveItem -Because 'non-vacuity: the log shows all five counts, worded once'
+            Assert-CiInt $seat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the held count is on the context, retention is not eligibility)'
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant) | Should -BeExactly $script:t4AllFiveItem -Because 'non-vacuity: the log holds five counts and the item names the four eligible ones (the Copilot Studio agent interactions are HELD since 2026-10-25), worded once'
             $sentence = " The audit log shows $($script:t4AllFiveItem)."
             $card.Text | Should -BeExactly $master.Text.Replace($activeNote.Value, $activeNote.Value + $sentence) -Because "$Arm : master's card with the audit sentence right after the activity note and nowhere else"
             (Get-T4Occurrences $card.Text $script:t4AllFiveItem) | Should -Be 1
@@ -2830,7 +2892,7 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             Assert-CiInt $alone.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
             Assert-CiInt $alone.Seat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the chat counts are on the seat)'
             Assert-CiInt $alone.Seat.CopilotInteractions 12 'CopilotInteractions (non-vacuity: the chat counts are on the seat)'
-            (Get-AuditLogUseItem -Ctx $alone.Seat -Tenant $alone.Tenant -Families @('copilot')) | Should -BeExactly '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'non-vacuity: the copilot family WOULD name the chat counts, which is the sentence this card must not write'
+            (Get-AuditLogUseItem -Ctx $alone.Seat -Tenant $alone.Tenant -Families @('copilot')) | Should -BeExactly '1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'non-vacuity: the copilot family WOULD name the Copilot chat count, which is the sentence this card must not write (the Studio agent chat count is HELD since 2026-10-25 and no phrase names it)'
             (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $alone.Seat -Tenant $alone.Tenant -SourceSku $Sku) | Should -BeTrue -Because 'non-vacuity: the authoring event blocks F1 on this seat'
             $alone.Cards.Count | Should -Be 1
             $alone.Card.Text | Should -BeExactly $master.Card.Text.Replace($booking, (Get-T4FAuthoringClosing '1 agent authoring event observed in the last 90 days' $money)) -Because 'the authoring-alone sentence names the authoring event and nothing else'
@@ -2845,7 +2907,7 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             $both = Get-T4FRun -File '265-F3ToF1Downgrade.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fBothChat -Confirmed $script:t4fAll3)
             Assert-CiInt $both.Seat.PpAgentInteractions 4 'PpAgentInteractions (non-vacuity: the chat counts are on the seat)'
             Assert-CiInt $both.Seat.CopilotInteractions 12 'CopilotInteractions (non-vacuity: the chat counts are on the seat)'
-            (Get-AuditLogUseItem -Ctx $both.Seat -Tenant $both.Tenant) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'non-vacuity: the unscoped item WOULD name the chat counts'
+            (Get-AuditLogUseItem -Ctx $both.Seat -Tenant $both.Tenant) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'non-vacuity: the unscoped item WOULD name the Copilot chat count (the Studio agent chat count is HELD since 2026-10-25 and is not named)'
             (Get-PowerPlatformUseClause -Ctx $both.Seat -Tenant $both.Tenant -Families @('powerapps', 'flow')).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the launch is a Power Platform positive, so the both-form is the one written'
             $both.Cards.Count | Should -Be 1
             $both.Card.Text | Should -BeExactly $master.Card.Text.Replace($booking, (Get-T4FBothClosing '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the last 90 days' $money)) -Because 'the both-form names the launches, the flow events and the authoring event, and nothing else'
@@ -3266,8 +3328,8 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             Assert-CiInt $seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
             Assert-CiInt $seat.PpAgentInteractions 4 'PpAgentInteractions'
             Assert-CiInt $seat.CopilotInteractions 12 'CopilotInteractions'
-            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Families @('copilot')) | Should -BeExactly '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
-            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant) | Should -BeExactly '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant -Families @('copilot')) | Should -BeExactly '1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'the Copilot chat count is named; the Studio agent chat count (4) is HELD since 2026-10-25 and is not'
+            (Get-AuditLogUseItem -Ctx $seat -Tenant $tenant) | Should -BeExactly '1 agent authoring event and 12 Copilot interactions observed in the last 90 days' -Because 'the same for the unscoped phrase'
             (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $tenant) | Should -BeExactly '1 agent authoring event observed in the last 90 days'
             (Get-AuditLogF1RightsItem -Ctx $seat -Tenant $tenant -AuthoringOnly) | Should -BeExactly '1 agent authoring event observed in the last 90 days'
         }

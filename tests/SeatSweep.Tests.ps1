@@ -701,7 +701,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     It 'carries the thirty audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22; the eight Copilot-intensity traits and the two first-party-agent traits 2026-10-24; the two Power Apps review controls 2026-10-24)' {
         # The worker hands each trait's _Tenant block to the swept tree's Set-AuditLogContextFields. A block that lost a key, a real boolean or the
         # profile's lookup key would still parse and still sweep while the stamping quietly stamped nothing, so every fact the discrimination rests on
-        # is pinned: six UNCONFIRMED positives (the real state today), seven CONFIRMED ones, five zeros -- and, since 2026-10-24, the eight Copilot-intensity
+        # is pinned: six positives that name no list (the seat carries the swept tree's own list, the real state, since 2026-10-25), seven CONFIRMED ones,
+        # five zeros -- and, since 2026-10-24, the eight Copilot-intensity
         # traits (three unconfirmed, five confirmed; the exact entries of those are pinned in the It after the shape pins below) and the two first-party-agent
         # traits of the Copilot identity fix (one unconfirmed, one confirmed; their entry is pinned in a Describe of its own further down), and the two
         # Power Apps review controls of PR 4 (measured-zero tenants, coverage stated and every family confirmed, carrying a Copilot, resp. first-party-agent,
@@ -4156,7 +4157,9 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker builds the Power Apps review shapes
             @{ Shape = 'nonGuestActiveAlLaunch';              State = 'Unread';       Human = 'False'; Stamp = 'launch=3;flow=;agentInt=;agentAuth=;copilotInt=;msAgent='; Facts = $member }
             @{ Shape = 'nonGuestActiveAlLaunchC';             State = 'Positive';     Human = 'True';  Stamp = 'launch=3;flow=;agentInt=;agentAuth=;copilotInt=;msAgent='; Facts = $member }
             @{ Shape = 'nonGuestActiveAlFlowC';               State = 'Positive';     Human = 'True';  Stamp = 'launch=;flow=2;agentInt=;agentAuth=;copilotInt=;msAgent='; Facts = $member }
-            @{ Shape = 'nonGuestActiveAlAgentChatC';          State = 'Positive';     Human = 'True';  Stamp = 'launch=;flow=;agentInt=4;agentAuth=;copilotInt=;msAgent='; Facts = $member }
+            # THE STUDIO HOLD (2026-10-25, Held in Helpers' metric table): copilot is confirmed, yet a Copilot Studio agent interaction is stamped (agentInt=4) and never read, so this seat
+            # reads as the member with no audit data does (Unread, not a person at work). The confirmed path of the same family is the agent-authoring row below (Positive, True).
+            @{ Shape = 'nonGuestActiveAlAgentChatC';          State = 'Unread';       Human = 'False'; Stamp = 'launch=;flow=;agentInt=4;agentAuth=;copilotInt=;msAgent='; Facts = $member; Held = $true }
             @{ Shape = 'nonGuestActiveAlAgentAuthorC';        State = 'Positive';     Human = 'True';  Stamp = 'launch=;flow=;agentInt=;agentAuth=1;copilotInt=;msAgent='; Facts = $member }
             @{ Shape = 'nonGuestActiveAlZeroMeasuredCopilot'; State = 'MeasuredZero'; Human = 'True';  Stamp = 'launch=0;flow=0;agentInt=0;agentAuth=0;copilotInt=5;msAgent=0'; Facts = $member }
             @{ Shape = 'nonGuestActiveAlZeroMeasuredMsAgent'; State = 'MeasuredZero'; Human = 'True';  Stamp = 'launch=0;flow=0;agentInt=0;agentAuth=0;copilotInt=0;msAgent=6'; Facts = $member }
@@ -4246,7 +4249,9 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker builds the Power Apps review shapes
     ) {
         foreach ($case in $script:prCases) {
             $want = "probe:$($case.Stamp);state=$($case.State);human=$($case.Human);$($case.Facts);skus=$Skus"
-            Get-PrProbe $script:prRun $case.Shape $Stack | Should -BeExactly $want -Because "shape $($case.Shape) on $Stack"
+            $why = "shape $($case.Shape) on $Stack"
+            if ($case.ContainsKey('Held')) { $why += ': the Studio hold (2026-10-25) stamps the held Copilot Studio agent interaction and never reads it, so the confirmed seat reads as the member with no audit data does' }
+            Get-PrProbe $script:prRun $case.Shape $Stack | Should -BeExactly $want -Because $why
         }
     }
 }

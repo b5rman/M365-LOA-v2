@@ -1448,7 +1448,7 @@ Describe 'Test-AuditLogAbsenceMeasurable' {
     It 'a family that is not confirmed is never measurable, with every other condition met and the coverage switch on -- and its confirmed twin is (condition 5)' {
         Test-AuditLogAbsenceMeasurable -Family flow -Tenant (New-AuditTenant $true $true $true $true $true) | Should -BeTrue -Because 'CONTROL: the same tenant with flow confirmed'
         $cases = @(
-            @{ Name = 'no list'; List = $null }, @{ Name = 'the real, empty list'; List = [string[]]@() }, @{ Name = 'another family only'; List = [string[]]@('powerapps', 'copilot') },
+            @{ Name = 'no list'; List = $null }, @{ Name = 'an empty list'; List = [string[]]@() }, @{ Name = 'another family only'; List = [string[]]@('powerapps', 'copilot') },
             @{ Name = 'a near miss'; List = [string[]]@('flo') }, @{ Name = 'the text flow'; List = 'flow' }, @{ Name = 'a table keyed by flow'; List = @{ flow = $true } },
             @{ Name = 'one entry that holds several names'; List = [string[]]@('flow, powerapps') })
         foreach ($case in $cases) {
@@ -1621,7 +1621,7 @@ Describe 'Set-AuditLogContextFields -- condition 5: a family that is not confirm
     }
     It 'stamps no zero for an unconfirmed family even with the switch on and every family read completely: <Name>' -ForEach @(
         @{ Name = 'no list at all'; Case = 'absent' }
-        @{ Name = 'the real, empty list'; Case = 'empty' }
+        @{ Name = 'an empty list'; Case = 'empty' }
         @{ Name = 'a list that names another product only'; Case = 'other' }
     ) {
         # Plain assignments: a switch or a function would unroll an empty array into nothing, and the empty list would read as no list at all.

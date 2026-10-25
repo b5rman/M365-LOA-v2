@@ -22,6 +22,9 @@ Set-StrictMode -Version Latest
 # Pester pins in this file are typed: `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is an [int], a blank an empty [string]
 # and a decision a [bool], each asserted with -BeOfType. Every fixture is synthetic (contoso.com); the profile key is testuser@contoso.com.
 # Mutants: ~/.claude/tools/mutants/AuditLogIdentityFix-T2.mutants.ps1 (ID-M8 .. ID-M12 and their variants).
+# 2026-10-25, the confirming commit (flow and copilot confirmed): the metric PpAgentInteractions (Copilot Studio agent interactions) is HELD, so its positive is never eligible -- not human use, not in the
+# evidence phrase, not a first-party agent count. The cases below that used a Copilot Studio agent interaction as one leg of a phrase therefore name the other legs only, a seat with that count alone is the
+# seat with no audit data, and the generic paths are carried by non-held metrics of the same family (agent authoring, Copilot interactions, first-party agent interactions).
 #
 # Task 3 (scenario 100 and the consumer census) adds, below the marker at the end of the file, six Describes, all through the REAL code (the real store, the real stamper, the real Evaluate blocks via
 # Invoke-Scenarios, the scenario error total asserted on every run):
@@ -90,7 +93,7 @@ BeforeAll {
     }
 
     # A TenantContext carrying the audit-log keys the way the orchestrator threads them. -Entry goes under the test user ($null = the user is not in the profile). -Confirmed is the
-    # confirmation list ($null leaves the key OUT, @() is the real empty list of today). -Loaded is passed as it is (a test hands it $false, $null or the text 'True'), -NoLoadedKey and -NoProfileKey
+    # confirmation list ($null leaves the key OUT, @() is the empty list, the real one until 2026-10-25). -Loaded is passed as it is (a test hands it $false, $null or the text 'True'), -NoLoadedKey and -NoProfileKey
     # leave the key out, -ProfileValue replaces the whole profile with any value. -Families replaces the three family blocks.
     function script:New-IdfTenant {
         param(
@@ -452,7 +455,7 @@ BeforeAll {
         }
     }
     # The four tenants of a census row: none (a tenant as it was before the collector: master), confirmed (an agent-only entry, the named families confirmed), unconfirmed (the same entry, nothing
-    # confirmed: the real state today) and quiet (an entry with NO agent count, the named families confirmed: the control that isolates the agent count as the only difference).
+    # confirmed: the real state until 2026-10-25) and quiet (an entry with NO agent count, the named families confirmed: the control that isolates the agent count as the only difference).
     function script:New-IdfCensusTenant {
         param([ValidateSet('none', 'confirmed', 'unconfirmed', 'quiet')] [string]$Kind, [string[]]$Families = @('copilot'), [bool]$Coverage = $false)
         switch ($Kind) {
@@ -516,7 +519,7 @@ Describe 'MicrosoftAgentInteractions -- retention is not eligibility: the five c
     # Case 1: a loaded, readable profile, a positive count of an UNCONFIRMED family.
     It 'case 1 -- <Name> (coverage <Coverage>): a positive 6 of an unconfirmed family stays on the context and in column 122 of a <Kind> seat and decides nothing' -ForEach @(
         foreach ($kind in 'holder', 'non-holder') {
-            @{ Kind = $kind; Name = 'the real, empty confirmation list of today'; Confirmed = @(); Coverage = $true }
+            @{ Kind = $kind; Name = 'an empty confirmation list (the real one until 2026-10-25)'; Confirmed = @(); Coverage = $true }
             @{ Kind = $kind; Name = 'no confirmation list at all'; Confirmed = $null; Coverage = $true }
             @{ Kind = $kind; Name = 'a list naming the other two families only'; Confirmed = @('powerapps', 'flow'); Coverage = $true }
             @{ Kind = $kind; Name = 'the empty list'; Confirmed = @(); Coverage = $false }
@@ -743,7 +746,10 @@ Describe 'MicrosoftAgentInteractions -- human workload activity through the one 
         $everything = New-IdfEntry -Agent 6 -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 5 }
         $tenant['AuditLogProfile'] = @{ $script:idfUpn = $everything }
         $seat = New-IdfSeat -Tenant $tenant -Kind 'holder'
-        (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event, 5 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days'
+        # 2026-10-25, the Studio hold: the 4 Copilot Studio agent interactions are on the seat (retention is not eligibility) but the metric is HELD, so the join keeps the five other legs and the
+        # first-party leg is still the LAST one.
+        Assert-IdfInt $seat.Ctx.PpAgentInteractions 4 'non-vacuity: the held count is on the context'
+        (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event, 5 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days' -Because 'the Copilot Studio agent interactions (4) are HELD since 2026-10-25 and are not named, and the first-party leg is still joined LAST'
         # two legs: after the Copilot interactions, "A and B"
         $two = New-IdfTenant -Entry (New-IdfEntry -Agent 6 -Set @{ CopilotInteractions = 5 }) -Confirmed @('copilot')
         $twoSeat = New-IdfSeat -Tenant $two -Kind 'non-holder'
@@ -755,12 +761,21 @@ Describe 'MicrosoftAgentInteractions -- human workload activity through the one 
         $entry = New-IdfEntry -Agent 6 -Set @{ AppLaunches = 3; AgentInteractions = 4; CopilotInteractions = 5 }
         $tenant['AuditLogProfile'] = @{ $script:idfUpn = $entry }
         $seat = New-IdfSeat -Tenant $tenant -Kind 'non-holder'
-        (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Families @('copilot')) | Should -BeExactly '4 agent interactions, 5 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days'
+        # 2026-10-25, the Studio hold: the 4 Copilot Studio agent interactions are on the seat but HELD, so the copilot family scope names the two eligible legs only.
+        Assert-IdfInt $seat.Ctx.PpAgentInteractions 4 'non-vacuity: the held count is on the context'
+        (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Families @('copilot')) | Should -BeExactly '5 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days' -Because 'the Copilot Studio agent interactions (4) are HELD since 2026-10-25: the family scope names the eligible counts only'
         (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Families @('powerapps')) | Should -BeExactly '3 Power Apps launches observed in the last 90 days'
         Assert-IdfBlank (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Families @('flow')) 'the flow family has no count on this seat'
         (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Metrics @('MicrosoftAgentInteractions')) | Should -BeExactly '6 interactions with Microsoft first-party agents observed in the last 90 days'
         (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Metrics @('CopilotInteractions')) | Should -BeExactly '5 Copilot interactions observed in the last 90 days'
         Assert-IdfBlank (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Metrics @('PpAgentAuthoringEvents')) 'a metric the seat has no count of'
+        Assert-IdfBlank (Get-AuditLogUseItem -Ctx $seat.Ctx -Tenant $tenant -Metrics @('PpAgentInteractions')) 'a HELD metric (2026-10-25): the seat has the count, 4, but its positive is never eligible, so even an explicit -Metrics names nothing'
+        # The generic path with a NON-held metric of the same family (agent authoring in the place of the held Studio chat count): the family scope names all three eligible legs, the first-party leg last.
+        $authoringTenant = New-IdfTenant -Confirmed $script:idfAll
+        $authoringTenant['AuditLogProfile'] = @{ $script:idfUpn = (New-IdfEntry -Agent 6 -Set @{ AppLaunches = 3; AgentAuthoringEvents = 1; CopilotInteractions = 5 }) }
+        $authoringSeat = New-IdfSeat -Tenant $authoringTenant -Kind 'non-holder'
+        (Get-AuditLogUseItem -Ctx $authoringSeat.Ctx -Tenant $authoringTenant -Families @('copilot')) | Should -BeExactly '1 agent authoring event, 5 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days'
+        (Get-AuditLogUseItem -Ctx $authoringSeat.Ctx -Tenant $authoringTenant -Metrics @('PpAgentAuthoringEvents')) | Should -BeExactly '1 agent authoring event observed in the last 90 days'
     }
 
     It 'the count follows the COPILOT family confirmation: confirmed alone it counts, with only the other two families confirmed it does not' {
@@ -942,7 +957,7 @@ Describe 'Test-AuditLogFirstPartyAgentUse -- the one reader that says the confir
     }
 
     It 'is FALSE, as a real [bool], when the log shows no eligible first-party agent count: <Case> (the shared check says "at work": <Human>)' -ForEach @(
-        @{ Case = 'the copilot family unconfirmed (the real state today)'; Entry = { New-IdfEntry -Agent 6 }; Confirmed = @(); Coverage = $false; Human = $false }
+        @{ Case = 'the copilot family unconfirmed (the real state until 2026-10-25)'; Entry = { New-IdfEntry -Agent 6 }; Confirmed = @(); Coverage = $false; Human = $false }
         @{ Case = 'no confirmation list at all'; Entry = { New-IdfEntry -Agent 6 }; Confirmed = $null; Coverage = $false; Human = $false }
         @{ Case = 'only powerapps and flow confirmed (the count''s own family is not)'; Entry = { New-IdfEntry -Agent 6 }; Confirmed = @('powerapps', 'flow'); Coverage = $true; Human = $false }
         @{ Case = 'a measured zero (every family confirmed, the coverage stated)'; Entry = { New-IdfEntry -Agent 0 }; Confirmed = @('powerapps', 'flow', 'copilot'); Coverage = $true; Human = $false }
@@ -952,7 +967,7 @@ Describe 'Test-AuditLogFirstPartyAgentUse -- the one reader that says the confir
         @{ Case = 'a negative count'; Entry = { New-IdfEntry -Agent -3 }; Confirmed = @('copilot'); Coverage = $true; Human = $false }
         @{ Case = 'Microsoft 365 Copilot interactions only (CopilotInteractions, not the first-party agent count)'; Entry = { New-IdfEntry -Agent 0 -Set @{ CopilotInteractions = 12 } }; Confirmed = @('copilot'); Coverage = $false; Human = $true }
         @{ Case = 'a verified Copilot prompt only'; Entry = { New-IdfEntry -Agent 0 -Set @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true } }; Confirmed = @('copilot'); Coverage = $false; Human = $true }
-        @{ Case = 'Copilot Studio agent interactions only (AgentInteractions, a different count)'; Entry = { New-IdfEntry -Agent 0 -Set @{ AgentInteractions = 4 } }; Confirmed = @('copilot'); Coverage = $false; Human = $true }
+        @{ Case = 'Copilot Studio agent interactions only (AgentInteractions, a different count; HELD since 2026-10-25, so the shared check no longer reads it either)'; Entry = { New-IdfEntry -Agent 0 -Set @{ AgentInteractions = 4 } }; Confirmed = @('copilot'); Coverage = $false; Human = $false }
         @{ Case = 'agent authoring events only'; Entry = { New-IdfEntry -Agent 0 -Set @{ AgentAuthoringEvents = 1 } }; Confirmed = @('copilot'); Coverage = $false; Human = $true }
         @{ Case = 'a Power Apps launch only'; Entry = { New-IdfEntry -Agent 0 -Set @{ AppLaunches = 3; AppsDistinct = 1 } }; Confirmed = @('powerapps'); Coverage = $false; Human = $true }
         @{ Case = 'a flow authoring event only'; Entry = { New-IdfEntry -Agent 0 -Set @{ FlowAuthoringEvents = 2 } }; Confirmed = @('flow'); Coverage = $false; Human = $true }
@@ -1154,22 +1169,25 @@ Describe 'Scenario 100 -- the first-party-agent caveat on the COPILOT_WATCHLIST 
         (Get-IdfCard $run 'COPILOT_WATCHLIST').Text | Should -BeExactly "$Variant $($money.Tag) assigned, and the user is active in M365 workloads. No Copilot activity recorded in the usage report. The audit log shows 12 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the last 90 days. $($script:idfNoneOf) $($script:idfCaveat) Candidate for enablement/training before reclaiming.$($money.AtRisk)"
     }
 
+    # 2026-10-25, the Studio hold: a Copilot Studio agent interaction is HELD, so it is no evidence at all -- the idle holder it leaves is the reclaim of the seat with no audit data (the master twin is
+    # merged master's scenario run on this tree's Helpers, which hold the metric, so it routes the seat there too), and the other rows still reach the watchlist card. Tag is the card each row is routed to.
     It 'evidence that is NOT a first-party agent count gets MERGED MASTER''S watchlist card, byte for byte, and no caveat: <Name>' -ForEach @(
-        @{ Name = 'a Power Apps launch (powerapps confirmed)'; Entry = { New-IdfEntry -Agent 0 -Set @{ AppLaunches = 3; AppsDistinct = 1 } }; Confirmed = @('powerapps') }
-        @{ Name = 'a flow authoring event (flow confirmed)'; Entry = { New-IdfEntry -Agent 0 -Set @{ FlowAuthoringEvents = 2 } }; Confirmed = @('flow') }
-        @{ Name = 'Copilot Studio agent interactions'; Entry = { New-IdfEntry -Agent 0 -Set @{ AgentInteractions = 4 } }; Confirmed = @('copilot') }
-        @{ Name = 'an agent authoring event'; Entry = { New-IdfEntry -Agent 0 -Set @{ AgentAuthoringEvents = 1 } }; Confirmed = @('copilot') }
-        @{ Name = 'Copilot interactions without a verified prompt'; Entry = { New-IdfEntry -Agent 0 -Set @{ CopilotInteractions = 12 } }; Confirmed = @('copilot') }
-        @{ Name = 'all five counts the identity fix did not touch'; Entry = { New-IdfEntry -Agent 0 -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 } }; Confirmed = @('powerapps', 'flow', 'copilot') }
+        @{ Name = 'a Power Apps launch (powerapps confirmed)'; Entry = { New-IdfEntry -Agent 0 -Set @{ AppLaunches = 3; AppsDistinct = 1 } }; Confirmed = @('powerapps'); Tag = 'COPILOT_WATCHLIST' }
+        @{ Name = 'a flow authoring event (flow confirmed)'; Entry = { New-IdfEntry -Agent 0 -Set @{ FlowAuthoringEvents = 2 } }; Confirmed = @('flow'); Tag = 'COPILOT_WATCHLIST' }
+        @{ Name = 'Copilot Studio agent interactions (HELD since 2026-10-25: no evidence at all, so master''s reclaim of the idle holder, not the watchlist card)'; Entry = { New-IdfEntry -Agent 0 -Set @{ AgentInteractions = 4 } }; Confirmed = @('copilot'); Tag = 'COPILOT_RECLAIM' }
+        @{ Name = 'an agent authoring event'; Entry = { New-IdfEntry -Agent 0 -Set @{ AgentAuthoringEvents = 1 } }; Confirmed = @('copilot'); Tag = 'COPILOT_WATCHLIST' }
+        @{ Name = 'Copilot interactions without a verified prompt'; Entry = { New-IdfEntry -Agent 0 -Set @{ CopilotInteractions = 12 } }; Confirmed = @('copilot'); Tag = 'COPILOT_WATCHLIST' }
+        @{ Name = 'all five counts the identity fix did not touch (the Studio agent interactions among them are held since 2026-10-25, the four others route the holder to the watchlist card)'; Entry = { New-IdfEntry -Agent 0 -Set @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 } }; Confirmed = @('powerapps', 'flow', 'copilot'); Tag = 'COPILOT_WATCHLIST' }
     ) {
         foreach ($unavailable in $false, $true) {
             $tenantOf = { New-IdfScenarioTenant -Entry (& $Entry) -Confirmed $Confirmed -CopilotUnavailable:$unavailable }
             $mine = Get-IdfRun (New-IdfCopilotSeat) (& $tenantOf) @('100-CopilotAdoption.ps1')
             $master = Get-IdfMasterRun (New-IdfCopilotSeat) (& $tenantOf)
-            ($master.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'non-vacuity: this evidence routes the idle holder to the watchlist card on master too'
+            ($master.Tags -join ',') | Should -BeExactly $Tag -Because "non-vacuity: this evidence routes the idle holder to $Tag on master too"
+            if ($Tag -eq 'COPILOT_RECLAIM') { Assert-IdfInt $mine.Seat.PpAgentInteractions 4 'non-vacuity: the held count is on the context (retention is not eligibility), so the reclaim is the hold''s doing' }
             Assert-IdfDecision (Test-AuditLogFirstPartyAgentUse -Ctx $mine.Seat -Tenant $mine.Tenant) $false 'non-vacuity: the log shows no first-party agent use'
             Assert-IdfSameRun $mine $master "$Name (unavailable: $unavailable)"
-            (Get-IdfCard $mine 'COPILOT_WATCHLIST').Text | Should -Not -BeLike '*first-party*'
+            (Get-IdfCard $mine $Tag).Text | Should -Not -BeLike '*first-party*'
         }
     }
 
@@ -1401,7 +1419,7 @@ Describe 'C3 -- the observed alias through aggregation, stamping and the consume
 Describe 'The consumer census -- an agent-only CONFIRMED seat against its UNCONFIRMED twin, consumer by consumer (identity fix, Task 3: ID-8)' {
     # Every consumer of the shared human-use check follows the metric through the one table, and every reader that must not see it does not move. Each row runs the REAL Evaluate of the consumer's
     # scenario on four tenants over a fresh seat each time: none (a tenant as it was before the collector: master), confirmed (6 first-party agent interactions, the copilot family confirmed),
-    # unconfirmed (the same entry, nothing confirmed: the real state today) and quiet (the same tenant flags with NO agent count: the control that isolates the agent count as the only difference).
+    # unconfirmed (the same entry, nothing confirmed: the real state until 2026-10-25) and quiet (the same tenant flags with NO agent count: the control that isolates the agent count as the only difference).
     # The card, tag and figure are asserted on both twins; the unconfirmed twin and the quiet control are master's run byte for byte in every row.
 
     It '050: a confirmed first-party agent count is a person at work -- the Tier-1 whole-licence card is WITHDRAWN (never zeroed in place); the unconfirmed twin and the quiet control are master''s card' {

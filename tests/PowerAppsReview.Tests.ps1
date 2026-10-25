@@ -12,8 +12,8 @@ Set-StrictMode -Version Latest
 # Evaluate block is run directly where one gate or one earlier card is the question (an error inside it fails the test, where Invoke-Scenarios would swallow it as a skipped
 # scenario) and through Invoke-Scenarios, with the scenario error total asserted, where the engine's ORDER or the real producers 030 / 040 / 050 / 130 / 135 matter.
 #   * The trigger (P4-R2, P4-R7): the five clause states of the grid's audit traits on an active member holding SPE_E3 and Power Apps Premium -- only MeasuredZero fires -- plus the
-#     measured-zero tenant carrying other profile entries (a Copilot Studio agent interaction or authoring leaves it Positive), each family confirmed alone, and the real
-#     confirmation list (Get-AuditLogConfirmedFamilies) threaded the way the orchestrator threads it.
+#     measured-zero tenant carrying other profile entries (Copilot Studio agent authoring leaves it Positive; a Copilot Studio agent interaction leaves it Unread since 2026-10-25,
+#     the Studio hold), each family confirmed alone, and the real confirmation list (Get-AuditLogConfirmedFamilies) threaded the way the orchestrator threads it.
 #   * D4 (P4-R3): a Microsoft 365 Copilot interaction or an interaction with a Microsoft first-party agent does not stop the card (a person at work, not Power Apps use), and its lead
 #     claims only the four counts it measured.
 #   * The gates (P4-R1): each exclusion beside its firing control, the per app plan out (D2), the spelling read exactly (D3), admins NOT excluded (N3).
@@ -34,6 +34,10 @@ BeforeDiscovery {
     $script:paHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
 
     # The clause state of each audit trait of the grid on an active member holding Power Apps Premium, and whether the card fires (plan evidence E1).
+    # 2026-10-25, the Studio hold (ledger OQ2): the metric PpAgentInteractions is HELD -- no probe has shown whose identity an autonomous Copilot Studio agent's run carries -- so a positive of
+    # it is never eligible and the clause answers Unread beside it (its R1 rule: a raw positive with no eligible positive among the requested metrics is never an absence). The row of
+    # alAgentChatC therefore reads Unread, like its unconfirmed twin, and the card emits nothing for the same reason as on the seat with no audit data; the row of alAgentAuthorC (agent
+    # AUTHORING is not held) stays Positive, so the generic Positive path is still carried by a non-held metric of the same family.
     $script:paStateRows = @(
         @{ Trait = 'alZeroMeasured';     State = 'MeasuredZero'; Fires = $true;  Verdict = 'fires';         Why = 'every family confirmed, read whole and seen recording, coverage stated' }
         @{ Trait = 'alZeroObserved';     State = 'ObservedZero'; Fires = $false; Verdict = 'emits nothing'; Why = 'the same zeros without the coverage statement' }
@@ -43,14 +47,15 @@ BeforeDiscovery {
         @{ Trait = 'alLaunch';           State = 'Unread';       Fires = $false; Verdict = 'emits nothing'; Why = 'an unconfirmed launch' }
         @{ Trait = 'alLaunchC';          State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'a confirmed canvas-app launch' }
         @{ Trait = 'alFlowC';            State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'confirmed flow authoring' }
-        @{ Trait = 'alAgentChatC';       State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'a confirmed Copilot Studio agent interaction' }
+        @{ Trait = 'alAgentChatC';       State = 'Unread';       Fires = $false; Verdict = 'emits nothing'; Why = 'a confirmed Copilot Studio agent interaction, held since 2026-10-25: its positive is never read' }
         @{ Trait = 'alAgentAuthorC';     State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'confirmed Copilot Studio agent authoring' }
     )
     # The measured-zero tenant (alZeroMeasured) carrying another trait's real profile entry. The grid's own agent traits have the coverage statement OFF, so on them the clause cannot read
-    # MeasuredZero with or without the copilot family; carried by the measured-zero tenant, an agent interaction or authoring entry is Positive with 'copilot' requested and reads MeasuredZero
-    # without it -- the row that tells a card asking for powerapps and flow alone from the card (mutant P4-M2).
+    # MeasuredZero with or without the copilot family; carried by the measured-zero tenant, an agent authoring entry is Positive with 'copilot' requested and reads MeasuredZero without it,
+    # and an agent interaction entry reads Unread with 'copilot' requested (the Studio hold, 2026-10-25: a held positive with no eligible positive beside it is never an absence) and
+    # MeasuredZero without it -- the rows that tell a card asking for powerapps and flow alone from the card (mutant P4-M2).
     $script:paProfileRows = @(
-        @{ From = 'alAgentChatC';   State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'a Copilot Studio agent interaction beside measured zeros' }
+        @{ From = 'alAgentChatC';   State = 'Unread';       Fires = $false; Verdict = 'emits nothing'; Why = 'a Copilot Studio agent interaction beside measured zeros, held since 2026-10-25: the clause reads Unread, never MeasuredZero' }
         @{ From = 'alAgentAuthorC'; State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'Copilot Studio agent authoring beside measured zeros' }
         @{ From = 'alLaunchC';      State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'a canvas-app launch beside measured zeros' }
         @{ From = 'alFlowC';        State = 'Positive';     Fires = $false; Verdict = 'emits nothing'; Why = 'flow authoring beside measured zeros' }
@@ -66,12 +71,14 @@ BeforeDiscovery {
         @{ Name = 'no family at all'; Confirmed = @() }
     )
 
-    # The gates: the seat's extra traits and field overrides that take one gate away from the base seat.
+    # The gates: the seat's extra traits and field overrides that take one gate away from the base seat, the clause state the seat then reads and why. THE GUEST RULE (2026-10-25, ledger T7):
+    # no audit-log zero is ever read for a guest, so the stamper writes no measured 0 for one and the clause answers Unread for a guest unless a positive answered; the guest row therefore reads
+    # Unread, and the card's own guest gate stands behind that (pinned in the source test of the Describe below). When the rule is lifted this row flips back to MeasuredZero.
     $script:paGateRows = @(
-        @{ Name = 'a disabled account';         Extra = @('disabled');  Override = @{} }
-        @{ Name = 'a guest';                    Extra = @('guest');     Override = @{} }
-        @{ Name = 'a shared mailbox';           Extra = @('sharedMbx'); Override = @{} }
-        @{ Name = 'a room or equipment account'; Extra = @();            Override = @{ IsRoomOrEquipment = $true } }
+        @{ Name = 'a disabled account';         Extra = @('disabled');  Override = @{}; State = 'MeasuredZero'; Why = 'the audit evidence is the same measured zero, so the exclusion alone decides' }
+        @{ Name = 'a guest -- guest rule 2026-10-25: unread'; Extra = @('guest'); Override = @{}; State = 'Unread'; Why = 'guest rule 2026-10-25: no zero is read for a guest, so the clause is Unread for this guest, whose log shows no positive (the same seat as a member reads MeasuredZero)' }
+        @{ Name = 'a shared mailbox';           Extra = @('sharedMbx'); Override = @{}; State = 'MeasuredZero'; Why = 'the audit evidence is the same measured zero, so the exclusion alone decides' }
+        @{ Name = 'a room or equipment account'; Extra = @();            Override = @{ IsRoomOrEquipment = $true }; State = 'MeasuredZero'; Why = 'the audit evidence is the same measured zero, so the exclusion alone decides' }
     )
     # The held licences: which spellings are Power Apps Premium (D3: exactly POWERAPPS_PER_USER, zero-width-stripped, trimmed, case-insensitive) and which are not (D2: the per app plan is out).
     $script:paSpellingRows = @(
@@ -454,7 +461,11 @@ Describe 'Power Apps review card (283) -- the definition, the fixtures and the f
 Describe 'Power Apps review card (283) -- the trigger: MeasuredZero of the four counts alone, through the real stamper (P4-R2, P4-R7)' {
     It '<Trait> (<Why>): the clause reads <State> and the card <Verdict>' -ForEach $script:paStateRows {
         $seat = New-PaSeat -Traits (@('active', 'mac') + $Trait)
-        (Get-PaClause $seat).State | Should -BeExactly $State -Because "the fixture has to be the state it is named for ($Trait)"
+        (Get-PaClause $seat).State | Should -BeExactly $State -Because "the fixture has to be the state it is named for ($Trait): $Why"
+        if ($Trait -eq 'alAgentChatC') {
+            $seat.Ctx.PpAgentInteractions | Should -BeOfType ([int]) -Because 'non-vacuity: the held count is on the context (retention is not eligibility), so the Unread above is the hold''s doing'
+            $seat.Ctx.PpAgentInteractions | Should -Be 4
+        }
         $cards = @(Invoke-PaCard $seat)
         if ($Fires) {
             $cards.Count | Should -Be 1
@@ -467,7 +478,12 @@ Describe 'Power Apps review card (283) -- the trigger: MeasuredZero of the four 
 
     It 'the measured-zero tenant carrying <From>''s real profile entry (<Why>): the clause reads <State> and the card <Verdict>' -ForEach $script:paProfileRows {
         $seat = New-PaSeat -ProfileFrom $From
-        (Get-PaClause $seat).State | Should -BeExactly $State
+        (Get-PaClause $seat).State | Should -BeExactly $State -Because "the measured-zero tenant carrying $From's entry: $Why"
+        if ($From -eq 'alAgentChatC') {
+            $seat.Ctx.PpAgentInteractions | Should -BeOfType ([int]) -Because 'non-vacuity: the held count is on the context beside the measured zeros (retention is not eligibility), so the Unread above is the hold''s doing'
+            $seat.Ctx.PpAgentInteractions | Should -Be 4
+            (Get-PowerPlatformUseClause -Ctx $seat.Ctx -Tenant $seat.Tenant -Families @('powerapps', 'flow')).State | Should -BeExactly 'MeasuredZero' -Because 'CONTROL: a card that asked for powerapps and flow alone would read the same seat as a measured zero, so the copilot family in the card''s request is what the hold answers'
+        }
         $cards = @(Invoke-PaCard $seat)
         if ($Fires) { $cards.Count | Should -Be 1 } else { $cards.Count | Should -Be 0 }
     }
@@ -550,8 +566,30 @@ Describe 'Power Apps review card (283) -- whose card it is: each exclusion besid
         $control = New-PaSeat
         @(Invoke-PaCard $control).Count | Should -Be 1 -Because 'the premise: the seat without the exclusion fires'
         $seat = New-PaSeat -Traits ($script:paBaseTraits + $Extra) -Override $Override
-        (Get-PaClause $seat).State | Should -BeExactly 'MeasuredZero' -Because 'the audit evidence is the same measured zero, so the exclusion alone decides'
+        (Get-PaClause $seat).State | Should -BeExactly $State -Because $Why
+        if ($State -eq 'Unread') {
+            foreach ($field in 'PpAppLaunches', 'PpFlowAuthoringEvents', 'PpAgentInteractions', 'PpAgentAuthoringEvents') {
+                $seat.Ctx.$field | Should -BeOfType ([string]) -Because "guest rule 2026-10-25: the guest's $field is unread (the empty text), never a measured 0"
+                ([string]$seat.Ctx.$field).Length | Should -Be 0
+            }
+        }
         @(Invoke-PaCard $seat).Count | Should -Be 0
+    }
+
+    It 'the card keeps its own guest gate, decided ahead of the evidence: since the guest rule (2026-10-25) the clause is never MeasuredZero for a guest, so only the source can show the gate (when the rule is lifted the guest row above flips back to MeasuredZero and the gate is decisive again)' {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:paRoot 'scenarios\283-PowerAppsActivityReview.ps1'), [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0 -Because 'the scenario must parse for its gate to be read'
+        $gates = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and ($node.Clauses[0].Item1.Extent.Text -replace '\s+', ' ') -ceq '$ctx.IsGuest' }, $true))
+        $gates.Count | Should -Be 1 -Because 'one guest gate'
+        $gates[0].Clauses.Count | Should -Be 1
+        $gates[0].ElseClause | Should -BeNullOrEmpty
+        $gates[0].Clauses[0].Item2.Statements.Count | Should -Be 1
+        ($gates[0].Clauses[0].Item2.Statements[0].Extent.Text -replace '\s+', ' ') | Should -BeExactly 'return $null'
+        $calls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-PowerPlatformUseClause' }, $true))
+        $calls.Count | Should -Be 1 -Because 'non-vacuity: the evidence is read once'
+        $gates[0].Extent.EndOffset | Should -BeLessThan $calls[0].Extent.StartOffset -Because 'the gate is decided before the evidence is read'
     }
 
     It '<Name> (held: <Held>): the card <Fires>' -ForEach @($script:paSpellingRows | ForEach-Object { @{ Name = $_.Name; Held = (($_.Held | ForEach-Object { $_.Replace([string][char]0x200B, '<ZWSP>').Replace([string][char]0xFEFF, '<BOM>') }) -join ' + '); HeldList = $_.Held; ShouldFire = $_.Fires; Fires = $(if ($_.Fires) { 'fires' } else { 'emits nothing' }) } }) {
