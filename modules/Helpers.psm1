@@ -5288,8 +5288,11 @@ function Initialize-SkuData {
     # Security E5 "fully covered" the 10.40 Purview Suite, and F5 Compliance (7.40) "included" it (2026-10-13). A
     # member of this set is covered ONLY where a parent's row names it or its coverage alias (070's pass 1: the
     # Microsoft 365 E5 family names the Purview Suite; F5 Security + Compliance names F5 Compliance); the
-    # component-subset test is never read for it. An older catalogue without the key leaves the set EMPTY, and
-    # 070 then reads every suite as before.
+    # component-subset test is never read for it. Power Apps Premium is a member too (2026-10-25): its row names
+    # only its in-app Power Automate plan, Flow_PowerApps_PerUser, which is also the plan's Graph name, so switching
+    # that one plan off would empty the row and the subset test's all-plans-disabled arm would read the licence as
+    # redundant beside any suite. An older catalogue without the key leaves the set EMPTY, and 070 then reads every
+    # suite as before.
     $partialSuiteRowSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($skuDataLoaded -and $jsonData -and $jsonData.PSObject.Properties['partialSuiteRows']) {
         foreach ($partialRowItem in @($jsonData.partialSuiteRows)) {
@@ -7151,10 +7154,10 @@ function Get-SkuMailboxGrant {
         replacement Exchange Online plan for the mailbox the licences it proposes to hand
         back were supplying. There the boolean is not enough, because the leg LOWERS a booked
         figure -- so a determined "no mailbox" must drop it while an UNDETERMINED answer must
-        keep it. Test-SkuGrantsMailbox's $false conflates the two: 568 of the 670 spellings the
+        keep it. Test-SkuGrantsMailbox's $false conflates the two: 566 of the 668 spellings the
         catalogue names or prices read 'Unknown' here -- no ExchangeTier, no suiteIncludes row of
-        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (567 of
-        the 669 it names; the one spelling in the wider basis is priced but unnamed. 586 lack a
+        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (565 of
+        the 667 it names; the one spelling in the wider basis is priced but unnamed. 584 lack a
         tier and a row; the 18 of those that still resolve are the 13 EXCHANGE-prefixed
         partnumbers, which read 'Yes', and the 5 Windows spellings, which read 'No') -- and real
         mailbox-bearing products sit among them (Office 365 E2/E4,
@@ -7953,18 +7956,20 @@ function Get-LoaLicenseEffectiveSet {
 function Resolve-LoaPlanTokenName {
     # The name a card gives a catalogue row token when it names a SERVICE PLAN (2026-10-02, 070's
     # "whose ... plan is switched off"): the catalogue's name where it has one, else Microsoft's
-    # service-plan name for the four row tokens the catalogue (a list of products) does not name --
-    # Learn, "Product names and service plan identifiers for licensing", read 2026-10-02 -- else the
-    # token itself. tests/DuplicatePerLicense.Tests.ps1 fails when a catalogue row gains a token
-    # that resolves to neither, so no card can print a bare token.
+    # service-plan name for the five row tokens the catalogue (a list of products) does not name --
+    # Learn, "Product names and service plan identifiers for licensing", read 2026-10-02 (the in-app
+    # Power Automate plan of Power Apps Premium, 2026-10-25) -- else the token itself.
+    # tests/DuplicatePerLicense.Tests.ps1 fails when a catalogue row gains a token that resolves to
+    # neither, so no card can print a bare token.
     param([string]$Token)
     $name = Resolve-SkuFriendlyName $Token
     if ($name -ne $Token) { return $name }
     $servicePlanNames = @{
-        'TEAMS1'               = 'Microsoft Teams'
-        'MDE_LITE'             = 'Microsoft Defender for Endpoint Plan 1'
-        'ADALLOM_S_STANDALONE' = 'Microsoft Defender for Cloud Apps'
-        'UNIVERSAL_PRINT_01'   = 'Universal Print'
+        'TEAMS1'                 = 'Microsoft Teams'
+        'MDE_LITE'               = 'Microsoft Defender for Endpoint Plan 1'
+        'ADALLOM_S_STANDALONE'   = 'Microsoft Defender for Cloud Apps'
+        'UNIVERSAL_PRINT_01'     = 'Universal Print'
+        'Flow_PowerApps_PerUser' = 'Power Automate for Power Apps per User Plan'
     }
     if ($servicePlanNames.ContainsKey($Token)) { return $servicePlanNames[$Token] }
     return $Token

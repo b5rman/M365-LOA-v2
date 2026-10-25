@@ -266,7 +266,7 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
     }
 
-    It 'drops the retired Dynamics Marketing placeholder, keeps MCOPSTNC as the one 0.00 placeholder (Customer Insights is priced at the tenant figure since 2026-10-12), and holds 270 rows' {
+    It 'drops the retired Dynamics Marketing placeholder, keeps MCOPSTNC as the one 0.00 placeholder (Customer Insights is priced at the tenant figure since 2026-10-12), and holds 268 rows' {
         $script:npSku.MonthlyPrices.ContainsKey('DYN365_BUSINESS_MARKETING') | Should -BeFalse -Because 'retired; owner-agreed 2026-10-08'
         # 2026-10-12: Dynamics_365_Customer_Insights was a 0.00 placeholder (unverified); the owner priced it at the Customer
         # Insights plan's per-tenant figure. A priced licence is no longer in the free set.
@@ -277,8 +277,9 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         # 232 rows before, +32 new, the Step-Up replaced in place, -1 dropped (263); 2026-10-12: +8 rows (three Dynamics user
         # licences, three Customer Insights offers, two Dataverse capacities; Customer Insights and the extra file storage
         # edited in place; D365_MARKETING_USER already carried its 0.00 row). 2026-10-14: -1, the PURVIEW_SUITE_FLW
-        # row (6.00, no source: the part number is on no Microsoft page; the product is F5 Compliance renamed).
-        $script:npSku.MonthlyPrices.Count | Should -Be 270
+        # row (6.00, no source: the part number is on no Microsoft page; the product is F5 Compliance renamed). 2026-10-25: -2,
+        # POWER_AUTOMATE_PER_USER (13.00) and POWER_AUTOMATE_PREMIUM (14.00), part numbers on no Microsoft list (owner decision).
+        $script:npSku.MonthlyPrices.Count | Should -Be 268
         ($script:npPriced.Count - 1 + $script:npFree.Count) | Should -Be 32 -Because 'non-vacuity: 22 priced + 10 free are the 32 new rows'
         # A licence that lost its row reads as paid at an unknown price, and a Dynamics app is not assessed.
         Test-SkuRecognisedFree -Sku 'DYN365_BUSINESS_MARKETING' -SkuData $script:npSku | Should -BeFalse
@@ -342,13 +343,13 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $bad = @($lines | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^[^,]+,\d+\.\d{2}$' })
         $bad | Should -BeNullOrEmpty -Because "rows outside the SkuPartNumber,0.00 shape: $($bad -join ' | ')"
         $keys = @($lines | Select-Object -Skip 1 | ForEach-Object { $_.Split(',')[0].ToLowerInvariant() })
-        $keys.Count | Should -Be 270
-        @($keys | Select-Object -Unique).Count | Should -Be 270 -Because 'a part number is priced once'
+        $keys.Count | Should -Be 268
+        @($keys | Select-Object -Unique).Count | Should -Be 268 -Because 'a part number is priced once'
     }
 }
 
 Describe 'Names and prices 2026-10-11 -- the catalogue names' {
-    It 'names the ten part numbers the refresh tool added, with Microsoft''s text, and the catalogue holds 669 names' {
+    It 'names the ten part numbers the refresh tool added, with Microsoft''s text, and the catalogue holds 667 names' {
         $script:npNewNames.Count | Should -Be 10
         $bad = [System.Collections.Generic.List[string]]::new()
         foreach ($sku in $script:npNewNames.Keys) {
@@ -356,7 +357,7 @@ Describe 'Names and prices 2026-10-11 -- the catalogue names' {
             if ($script:npSku.FriendlyNames[$sku] -cne $script:npNewNames[$sku]) { $bad.Add("$sku is named '$($script:npSku.FriendlyNames[$sku])'") }
         }
         @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
-        $script:npSku.FriendlyNames.Count | Should -Be 669 -Because '659 + the ten additions'
+        $script:npSku.FriendlyNames.Count | Should -Be 667 -Because '659 + the ten additions - the two Power Automate spellings on no Microsoft list (2026-10-25)'
     }
 
     It 'gives the introductory-pricing SKU Microsoft''s introductory name and the current part number the plain one (owner decision 2026-10-08)' {
