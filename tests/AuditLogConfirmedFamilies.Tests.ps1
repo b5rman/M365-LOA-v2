@@ -107,6 +107,7 @@ Describe 'The guest rule -- a guest''s zero is never read, in any family; a gues
             @{ Field = 'PpAppLaunches' }
             @{ Field = 'PpAppsDistinct' }
             @{ Field = 'PpFlowAuthoringEvents' }
+            @{ Field = 'PpAgentInteractions' }
             @{ Field = 'PpAgentAuthoringEvents' }
             @{ Field = 'CopilotInteractions' }
             @{ Field = 'MicrosoftAgentInteractions' }
@@ -118,7 +119,8 @@ Describe 'The guest rule -- a guest''s zero is never read, in any family; a gues
             Assert-AcBlank -Value (New-AcContext -Tenant $tenant -Guest $true).$Field -What "the guest's $Field"
         }
         It 'writes no measured 0 prompt count for a guest whose interactions were all verified' {
-            $tenant = New-AcTenant -Entry @{ CopilotPrompts = 0; CopilotPromptsVerified = $true }
+            # A profile the collector can produce: interactions, every one identity-confirmed with message metadata, none of them a prompt.
+            $tenant = New-AcTenant -Entry @{ CopilotInteractions = 2; CopilotPrompts = 0; CopilotPromptsVerified = $true }
             Assert-AcInt -Value (New-AcContext -Tenant $tenant).CopilotPrompts -Expected 0 -What 'CONTROL: the member''s prompt count'
             Assert-AcBlank -Value (New-AcContext -Tenant $tenant -Guest $true).CopilotPrompts -What 'the guest''s prompt count'
         }
