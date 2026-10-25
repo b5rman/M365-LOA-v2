@@ -52,7 +52,10 @@
         # 10.40 Purview Suite, and F5 Compliance (7.40) as including it (2026-10-13). For a member
         # of this set only Pass 1 decides: a parent's row that names the licence or its coverage
         # alias (the Microsoft 365 E5 family names the Purview Suite; F5 Security + Compliance
-        # names F5 Compliance). A catalogue without the key gives an EMPTY set, never $null.
+        # names F5 Compliance). Power Apps Premium is a member too (2026-10-25): its row names only its in-app Power
+        # Automate plan, Flow_PowerApps_PerUser -- also the plan's Graph name -- so with that plan switched off the
+        # all-plans-disabled arm below would call the licence redundant beside any suite. A catalogue without the key
+        # gives an EMPTY set, never $null.
         $partialRows070 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         if ($tenant.SkuData.Contains('PartialSuiteRows') -and $null -ne $tenant.SkuData.PartialSuiteRows) {
             foreach ($partialRow070 in @($tenant.SkuData.PartialSuiteRows)) { if ($partialRow070) { [void]$partialRows070.Add([string]$partialRow070) } }

@@ -5288,8 +5288,11 @@ function Initialize-SkuData {
     # Security E5 "fully covered" the 10.40 Purview Suite, and F5 Compliance (7.40) "included" it (2026-10-13). A
     # member of this set is covered ONLY where a parent's row names it or its coverage alias (070's pass 1: the
     # Microsoft 365 E5 family names the Purview Suite; F5 Security + Compliance names F5 Compliance); the
-    # component-subset test is never read for it. An older catalogue without the key leaves the set EMPTY, and
-    # 070 then reads every suite as before.
+    # component-subset test is never read for it. Power Apps Premium is a member too (2026-10-25): its row names
+    # only its in-app Power Automate plan, Flow_PowerApps_PerUser, which is also the plan's Graph name, so switching
+    # that one plan off would empty the row and the subset test's all-plans-disabled arm would read the licence as
+    # redundant beside any suite. An older catalogue without the key leaves the set EMPTY, and 070 then reads every
+    # suite as before.
     $partialSuiteRowSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($skuDataLoaded -and $jsonData -and $jsonData.PSObject.Properties['partialSuiteRows']) {
         foreach ($partialRowItem in @($jsonData.partialSuiteRows)) {

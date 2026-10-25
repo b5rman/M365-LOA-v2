@@ -553,10 +553,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 345
+        $script:grid.Shapes.Count | Should -Be 346
         $script:grid.Stacks.Count | Should -Be 230
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 317400
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 318320
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -1549,8 +1549,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones and the Power Virtual Agents one, and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
+    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones, the Power Virtual Agents one and the Power Apps Premium flow one, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPaFlow', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
     }
     It 'switches the Power Virtual Agents for Office 365 plan off on each of the eleven licences the F1 cards move a seat from, and the ServicePlans table lists it on each, so the worker''s validator accepts it (2026-10-24)' {
         # Copilot Studio for Teams is the service plan Power Virtual Agents for Office 365: the F3 editions carry the F1 plan, Office 365 E1 and Business Basic
@@ -1694,8 +1694,9 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # off. 70 since 2026-10-06: the four Power BI Pro shapes (an active member, the same with
         # the plan off on both licences, and the two Power BI activity-log seats). 71 since 2026-10-24:
         # nonGuestF1FitAlAgentAuthorPvaOffC, the F1-fit seat beside a confirmed agent authoring event with
-        # the source licence's Power Virtual Agents plan switched off (twin: nonGuestF1FitAlAgentAuthorC).
-        $withPlanOff.Count | Should -Be 71
+        # the source licence's Power Virtual Agents plan switched off (twin: nonGuestF1FitAlAgentAuthorC). 72 since 2026-10-25:
+        # nonGuestActiveDisPaFlow, Power Apps Premium's in-app Power Automate plan off (twin: nonGuestActive).
+        $withPlanOff.Count | Should -Be 72
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','

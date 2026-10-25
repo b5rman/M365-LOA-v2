@@ -9,7 +9,8 @@
 # holder never got the note.
 # Now: the row names the plan Microsoft gives Power Apps Premium, Flow_PowerApps_PerUser, and no per-user Power Automate licence. The row
 # stays, because two readers need it: Get-SkuMailboxGrant reads a row with no Exchange plan as a DETERMINED 'no mailbox' (125's
-# replacement leg), and SkuInventory's suite-mapping check warns about a seven-plan licence with no row; and it is not empty, because 070's
+# replacement leg), and SkuInventory's suite-mapping check warns about a licence of three or more plans with no row (Microsoft lists seven
+# for it); and it is not empty, because 070's
 # Pass 2 reads a row with no live plan as 'every plan switched off' and flags the licence as likely redundant beside any suite. 050 lists
 # Microsoft's part numbers, and the two spellings on no Microsoft list (POWER_AUTOMATE_PER_USER, POWER_AUTOMATE_PREMIUM) are gone from the
 # catalogue's names and prices (owner decision 2026-10-25): an account holding one reads it as a paid licence at an unknown price.
@@ -230,5 +231,81 @@ Describe 'Power Automate catalogue 2026-10-25 -- the two spellings Microsoft doe
             (Get-PcFlagged $rec) | Should -Not -Contain $Sku -Because "$($rec.Tag) books $($rec.Savings) and must not claim the unknown licence"
         }
         [decimal]$with.Row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual ([decimal]$twin.Row.'Estimated Annual Savings (EUR)') -Because 'an unsupported price never adds a booked saving'
+    }
+}
+
+Describe 'Power Automate catalogue 2026-10-25 -- Power Apps Premium''s in-app Power Automate plan switched off books no duplicate (PR #371 review)' {
+    # The row names Flow_PowerApps_PerUser alone, and that is also the plan's Graph name: SkuInventory reads a plan name that is a row token as
+    # the token, so an admin who switches that one plan off empties the licence's row, and 070's Pass 2 reads an empty row as "every service
+    # plan switched off" -- which would book Power Apps Premium as redundant beside any suite (224.40 at Review, a false sentence). Power Apps
+    # Premium is therefore a PARTIAL row: Pass 2 never runs for it.
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking
+        # The two plan maps a real run builds, through SkuInventory's own code, for an account holding Microsoft 365 E3 and Power Apps Premium with
+        # Flow_PowerApps_PerUser switched off on Power Apps Premium (the plan ids are synthetic).
+        function script:Get-PcPlanOffMaps {
+            param($SkuData)
+            $plansPa = @(
+                [pscustomobject]@{ ServicePlanName = 'DYN365_CDS_P2'; ServicePlanId = 'p1' }
+                [pscustomobject]@{ ServicePlanName = 'EXCHANGE_S_FOUNDATION'; ServicePlanId = 'p2' }
+                [pscustomobject]@{ ServicePlanName = 'POWERAPPS_PER_USER'; ServicePlanId = 'p3' }
+                [pscustomobject]@{ ServicePlanName = 'Flow_PowerApps_PerUser'; ServicePlanId = 'p4' })
+            $plansE3 = @([pscustomobject]@{ ServicePlanName = 'EXCHANGE_S_ENTERPRISE'; ServicePlanId = 'e1' }, [pscustomobject]@{ ServicePlanName = 'TEAMS1'; ServicePlanId = 'e2' })
+            $skuIdToPlans = @{ 'pa' = $plansPa; 'e3' = $plansE3 }
+            $skuIdToPart = @{ 'pa' = 'POWERAPPS_PER_USER'; 'e3' = 'SPE_E3' }
+            $assigned = @(@{ skuId = 'e3'; disabledPlans = @() }, @{ skuId = 'pa'; disabledPlans = @('p4') })
+            $names = @($plansPa + $plansE3 | ForEach-Object { $_.ServicePlanName })
+            $module = Get-Module SkuInventory
+            $planToId = & $module { param($n, $s) Get-LoaPlanNameToStringIdMap -ServicePlanNames $n -SuiteIncludes $s } $names $SkuData.SuiteIncludes
+            $offMap = & $module { param($a, $b, $c, $d, $e) Get-LoaUserLicenseOffTokenMap -AssignedLicenses $a -SkuIdToServicePlans $b -PlanNameToStringId $c -SkuIdToPartNumber $d -SuiteIncludes $e } $assigned $skuIdToPlans $planToId $skuIdToPart $SkuData.SuiteIncludes
+            $flat = & $module { param($a, $b, $c, $d, $e) Get-LoaUserDisabledPlanSet -AssignedLicenses $a -SkuIdToServicePlans $b -PlanNameToStringId $c -SkuIdToPartNumber $d -SuiteIncludes $e } $assigned $skuIdToPlans $planToId $skuIdToPart $SkuData.SuiteIncludes
+            return @{ OffMap = $offMap; Flat = @($flat) }
+        }
+        # 070 on that seat, with the per-licence map (as a run that read the assignments) or the flat set alone (as an older run).
+        function script:Invoke-PcPlanOff070 {
+            param($SkuData, [switch]$FlatOnly)
+            $maps = Get-PcPlanOffMaps -SkuData $SkuData
+            $skus = [string[]]@('SPE_E3', 'POWERAPPS_PER_USER')
+            $seat = New-PcSeat -Shape 'nonGuestActive' -Skus $skus -SkuData $SkuData
+            $offMap = if ($FlatOnly) { $null } else { $maps.OffMap }
+            $seat.Ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $skus -SuiteIncludes $SkuData.SuiteIncludes -DisabledPlans $maps.Flat -LicenseOffTokens $offMap
+            $seat.Tenant.UserLicenseOffTokensMap = if ($FlatOnly) { @{} } else { @{ $seat.Ctx.UPN = $maps.OffMap } }
+            $seat.Tenant.UserDisabledPlansMap = @{ $seat.Ctx.UPN = $maps.Flat }
+            $definition = Get-PcDefinition -Tag 'DUPLICATE'
+            $out = @(& $definition.Evaluate $seat.Ctx @{} $seat.Tenant | Where-Object { $null -ne $_ })
+            return @{ Recs = $out; Maps = $maps }
+        }
+        # The real catalogue with Power Apps Premium taken out of the partial rows: the state the review found.
+        function script:Get-PcCatalogueNotPartial {
+            $c = $script:pcSku.Clone()
+            $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($s in @($script:pcSku.PartialSuiteRows)) { if ($s -ine 'POWERAPPS_PER_USER') { [void]$set.Add($s) } }
+            $c['PartialSuiteRows'] = $set
+            return $c
+        }
+    }
+    It 'Power Apps Premium is a partial row in the catalogue' {
+        $script:pcSku.PartialSuiteRows.Contains('POWERAPPS_PER_USER') | Should -BeTrue
+    }
+    It 'non-vacuity: SkuInventory''s own maps record the plan as switched off on Power Apps Premium, and the switch empties its row' {
+        $maps = Get-PcPlanOffMaps -SkuData $script:pcSku
+        @($maps.OffMap['POWERAPPS_PER_USER']) | Should -Contain 'Flow_PowerApps_PerUser'
+        $maps.Flat | Should -Contain 'Flow_PowerApps_PerUser'
+    }
+    It 'REPRODUCED with Power Apps Premium not a partial row (<Path>): 070 books it as "all of its service plans are disabled" beside Microsoft 365 E3' -ForEach @(
+        @{ Path = 'the per-licence map'; Flat = $false }
+        @{ Path = 'the flat set alone'; Flat = $true }
+    ) {
+        $run = Invoke-PcPlanOff070 -SkuData (Get-PcCatalogueNotPartial) -FlatOnly:$Flat
+        $pa = @($run.Recs | Where-Object { (Get-PcFlagged $_) -contains 'POWERAPPS_PER_USER' })
+        $pa.Count | Should -Be 1 -Because 'the empty row reads as every plan switched off'
+        $pa[0].Savings | Should -BeGreaterThan 0
+    }
+    It 'on the real catalogue 070 writes nothing on that seat (<Path>)' -ForEach @(
+        @{ Path = 'the per-licence map'; Flat = $false }
+        @{ Path = 'the flat set alone'; Flat = $true }
+    ) {
+        $run = Invoke-PcPlanOff070 -SkuData $script:pcSku -FlatOnly:$Flat
+        $run.Recs.Count | Should -Be 0 -Because 'other Power Apps Premium plans stay live, and a partial row is never read through the subset test'
     }
 }

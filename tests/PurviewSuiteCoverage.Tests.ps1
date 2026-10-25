@@ -45,7 +45,8 @@ BeforeAll {
     $script:pscSkuData  = Initialize-SkuData -ScriptRoot $script:pscRoot
     $script:pscJson     = Get-Content -LiteralPath (Join-Path $script:pscRoot 'M365SkuData.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $script:psc070      = @(Import-Scenarios -Path (Join-Path $script:pscRoot 'scenarios') | Where-Object { $_.Tag -eq 'DUPLICATE' })[0]
-    $script:pscPartial  = @('INFORMATION_PROTECTION_COMPLIANCE', 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS', 'SPE_F5_COMP')
+    # 2026-10-25: Power Apps Premium joined the set (its row names only its in-app Power Automate plan; tests/PowerAutomateCatalogue.Tests.ps1).
+    $script:pscPartial  = @('INFORMATION_PROTECTION_COMPLIANCE', 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS', 'SPE_F5_COMP', 'POWERAPPS_PER_USER')
     $script:pscStripped = @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS')
 
     function script:New-PscTenant {
@@ -91,7 +92,7 @@ Describe 'Purview Suite coverage 2026-10-13 -- the catalogue rows and the partia
         @($script:pscJson.suiteIncludes.SPE_F5_SECCOMP) | Should -Contain 'SPE_F5_COMP'
         @($script:pscJson.suiteIncludes.M365_SECURITY_COMPLIANCE_FOR_FLW) | Should -Not -Contain 'SPE_F5_COMP' -Because 'Security and Compliance for Firstline Workers lacks four of F5 Compliance''s plans on Learn'
     }
-    It 'partialSuiteRows names exactly the four sellable suites whose row cannot describe them' {
+    It 'partialSuiteRows names exactly the four sellable suites whose row cannot describe them, and Power Apps Premium' {
         $script:pscJson.PSObject.Properties.Name | Should -Contain 'partialSuiteRows'
         @($script:pscJson.partialSuiteRows) | Sort-Object | Should -Be ($script:pscPartial | Sort-Object)
     }
@@ -105,11 +106,11 @@ Describe 'Purview Suite coverage 2026-10-13 -- the catalogue rows and the partia
             $script:pscJson.skuCoverageAliases.$child | Should -Be 'INFORMATION_PROTECTION_COMPLIANCE' -Because "$child is covered by a licence that includes the Purview Suite -- the E5 family"
         }
     }
-    It 'Initialize-SkuData reads the key into SkuData.PartialSuiteRows, a case-insensitive set of the four' {
+    It 'Initialize-SkuData reads the key into SkuData.PartialSuiteRows, a case-insensitive set of the five' {
         $set = $script:pscSkuData.PartialSuiteRows
         # Not piped: a HashSet on the pipeline enumerates into its members.
         $set.GetType().FullName | Should -Match '^System\.Collections\.Generic\.HashSet`1\[\[System\.String'
-        $set.Count | Should -Be 4
+        $set.Count | Should -Be 5
         foreach ($k in $script:pscPartial) { $set.Contains($k) | Should -BeTrue -Because $k }
         $set.Contains('spe_f5_comp') | Should -BeTrue -Because 'the comparer ignores case, like every other SKU set'
         $set.Contains('SPE_F5_SECCOMP') | Should -BeFalse -Because 'its security plans make its row discriminating; it is covered by the subset test as before'

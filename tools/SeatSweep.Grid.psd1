@@ -23,8 +23,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 317,400 seats
-# (345 shapes x 230 stacks x 2 families x 2 PstnData states) -- 2026-10-25 (the Power Automate part numbers: the stack SPE_E3 + POWER_AUTOMATE_PER_USER,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 318,320 seats
+# (346 shapes x 230 stacks x 2 families x 2 PstnData states) -- 2026-10-25, later (PR #371's review: the trait disPaFlow switches Power Apps
+# Premium's in-app Power Automate plan off, on the shape nonGuestActiveDisPaFlow, twin nonGuestActive); 2026-10-25 (the Power Automate part numbers: the stack SPE_E3 + POWER_AUTOMATE_PER_USER,
 # a part number Microsoft does not list, became SPE_E3 + POWERAUTOMATE_ATTENDED_RPA, and SPE_E3 + POWERAPPS_PER_USER + FLOW_PER_USER joined, the seat
 # of 070's withdrawn Power Automate duplicate; no trait and no shape); 2026-10-24, the last change that day (the Power Apps review card, PR 4 of the audit-log lane: scenario 283 points
 # the consultant at a Power Apps Premium licence on an enabled member whose canvas-app launches, flow authoring and Copilot Studio agent interactions and authoring the confirmed
@@ -525,6 +526,9 @@
         # "already holds a Power BI Pro license" wording read.
         disE5PowerBi     = @{ _DisabledPlans = @{ 'SPE_E5' = @('BI_AZURE_P2') } }
         disPowerBiBoth   = @{ _DisabledPlans = @{ 'SPE_E5' = @('BI_AZURE_P2'); 'POWER_BI_PRO' = @('BI_AZURE_P2') } }
+        # 2026-10-25 (PR #371): Power Apps Premium's in-app Power Automate plan switched off. The catalogue row names that plan alone, so the
+        # switch empties the row; 070 must not read the licence as "all of its service plans disabled" (it is a partial row).
+        disPaFlow        = @{ _DisabledPlans = @{ 'POWERAPPS_PER_USER' = @('Flow_PowerApps_PerUser') } }
         # 2026-10-24, the Copilot intensity (PR 3 of the audit-log lane), decision D1: Copilot Studio for Teams is the service plan Power Virtual
         # Agents for Office 365, which every licence 080, 081 and 265 move a seat from carries and Microsoft 365 F1, which they move to, does not
         # (Learn lists it on ten of the eleven below; see ServicePlans for Business Basic). Here it is switched off on the licence each card moves
@@ -1312,6 +1316,7 @@
         # Premium Per User to Pro arms, beside 175's swap).
         nonGuestActiveDisE5PowerBi            = @('active', 'disE5PowerBi')
         nonGuestActiveDisPowerBiBoth          = @('active', 'disPowerBiBoth')
+        nonGuestActiveDisPaFlow               = @('active', 'disPaFlow')
         nonGuestActivePbiNoEventsDisE5PowerBi = @('active', 'pbiNoEvents', 'disE5PowerBi')
         nonGuestActivePbiViewerDisE5PowerBi   = @('active', 'pbiLogViewer', 'disE5PowerBi')
         # 2026-10-09, the guest review beside the Power BI activity cards. No grid seat was a licensed
@@ -2098,6 +2103,9 @@
         'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
         'POWER_BI_PRO'                                 = @('BI_AZURE_P2')
+        # 2026-10-25: Power Apps Premium's plans on Learn's service-plan reference (four of its seven; the AI Builder and Power Pages plans
+        # no trait switches off).
+        'POWERAPPS_PER_USER'                           = @('POWERAPPS_PER_USER', 'Flow_PowerApps_PerUser', 'DYN365_CDS_P2', 'EXCHANGE_S_FOUNDATION')
         'PBI_PREMIUM_PER_USER'                         = @('BI_AZURE_P2')
     }
 
