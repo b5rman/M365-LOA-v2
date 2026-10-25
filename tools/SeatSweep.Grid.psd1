@@ -1495,7 +1495,8 @@
         #                                        no claim; the card has no such reading (its presence list and its route test both see the DORMANT card), so it stands down;
         #   nonGuestActiveAdminAlZeroMeasured -- an ACTIVE ADMIN, which must FIRE: admins are not excluded (unlike 280, whose admin gate this card does not copy -- admin status alone does not
         #                                        say whether the licence needs review); on SPE_E3 + POWERAPPS_PER_USER the seat books 060's ADMIN_REVIEW, a Savings-0 review and no route.
-        # PREDICTED, to be measured by the sweep once the scenario is in the tree: the card on the measured active member, the two D4 controls and the admin; on no other shape of this block.
+        # MEASURED by the full sweep of 2026-10-25 against master 1dcd3f1e (316,020 seats): the card on the measured active member, the two D4 controls, the admin and the older F1-fit seat, each on
+        # the two stacks holding Power Apps Premium (40 seats), at Savings 0 and with no row figure moved; on no other shape of this block and never on the per app stack.
         nonGuestActiveAlZeroMeasured        = @('active', 'alZeroMeasured')
         nonGuestActiveAlZeroObserved        = @('active', 'alZeroObserved')
         nonGuestActiveAlZeroUnconfirmed     = @('active', 'alZeroUnconfirmed')
