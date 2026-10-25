@@ -7953,18 +7953,20 @@ function Get-LoaLicenseEffectiveSet {
 function Resolve-LoaPlanTokenName {
     # The name a card gives a catalogue row token when it names a SERVICE PLAN (2026-10-02, 070's
     # "whose ... plan is switched off"): the catalogue's name where it has one, else Microsoft's
-    # service-plan name for the four row tokens the catalogue (a list of products) does not name --
-    # Learn, "Product names and service plan identifiers for licensing", read 2026-10-02 -- else the
-    # token itself. tests/DuplicatePerLicense.Tests.ps1 fails when a catalogue row gains a token
-    # that resolves to neither, so no card can print a bare token.
+    # service-plan name for the five row tokens the catalogue (a list of products) does not name --
+    # Learn, "Product names and service plan identifiers for licensing", read 2026-10-02 (the in-app
+    # Power Automate plan of Power Apps Premium, 2026-10-25) -- else the token itself.
+    # tests/DuplicatePerLicense.Tests.ps1 fails when a catalogue row gains a token that resolves to
+    # neither, so no card can print a bare token.
     param([string]$Token)
     $name = Resolve-SkuFriendlyName $Token
     if ($name -ne $Token) { return $name }
     $servicePlanNames = @{
-        'TEAMS1'               = 'Microsoft Teams'
-        'MDE_LITE'             = 'Microsoft Defender for Endpoint Plan 1'
-        'ADALLOM_S_STANDALONE' = 'Microsoft Defender for Cloud Apps'
-        'UNIVERSAL_PRINT_01'   = 'Universal Print'
+        'TEAMS1'                 = 'Microsoft Teams'
+        'MDE_LITE'               = 'Microsoft Defender for Endpoint Plan 1'
+        'ADALLOM_S_STANDALONE'   = 'Microsoft Defender for Cloud Apps'
+        'UNIVERSAL_PRINT_01'     = 'Universal Print'
+        'Flow_PowerApps_PerUser' = 'Power Automate for Power Apps per User Plan'
     }
     if ($servicePlanNames.ContainsKey($Token)) { return $servicePlanNames[$Token] }
     return $Token
