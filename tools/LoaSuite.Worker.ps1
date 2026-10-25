@@ -4,17 +4,18 @@
     One shard of tools/Invoke-LoaSuite.ps1: runs the test files of a job under Pester and writes a small JSON result.
 .DESCRIPTION
     The runner starts one of these per shard, each in its own pwsh process. The worker reads the job
-    file, imports Pester 5.7.1 and then the modules the job pins at an exact version, runs the job's
-    test files in this process, and writes two files: the NUnit XML that Pester produces, and a JSON
-    result holding the counts, one entry per test file (Pester calls it a container) and the first
-    failures with their messages. What goes into the result is decided by tools/LoaSuite.psm1.
+    file, imports the Pester version the job names (PesterVersion) and then the modules the job pins
+    at an exact version, runs the job's test files in this process, and writes two files: the NUnit XML
+    that Pester produces, and a JSON result holding the counts, one entry per test file (Pester calls it
+    a container), the first failures with their messages, and a receipt of the Pester that actually ran.
+    What goes into the result is decided by tools/LoaSuite.psm1.
 
     The exit code says whether THIS script did its job, not whether the tests passed: 0 means the
     result was written, whatever it contains, and the runner decides pass or fail from the JSON. A
     worker that could not import a module, or whose process was lost, writes no result and exits
     non-zero (or is killed), which the runner reports as a failed shard.
 .PARAMETER JobPath
-    The job file written by Invoke-LoaSuite.ps1: Shard, Files, XmlPath, ResultPath, PinnedModules.
+    The job file written by Invoke-LoaSuite.ps1: Shard, Files, XmlPath, ResultPath, PesterVersion, PinnedModules.
 #>
 [CmdletBinding()]
 param(

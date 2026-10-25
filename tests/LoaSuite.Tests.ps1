@@ -11,10 +11,18 @@
 #      planning, timings, the result files, judging each kind of failure (one anomaly per case, so a check
 #      that is removed or loosened leaves its own case red), waiting for processes (stand-in process
 #      objects, so no real limit has to pass), the shard side (what the worker writes) and the report;
-#   2. the runner as a process: seven runs are started TOGETHER in one BeforeAll and each It reads one of
+#   2. the runner as a process: ten runs are started TOGETHER in one BeforeAll and each It reads one of
 #      them. One run starts real Pester shards over throwaway test files (the only place that happens;
-#      the real suite is never run from here), four go around a stand-in worker that writes the result
-#      it is told to write, or none, and two never get as far as a shard.
+#      the real suite is never run from here), one runs the real worker under a stand-in ENGINE (a tiny
+#      module named Pester at a version nobody installs), four go around a stand-in worker that writes
+#      the result it is told to write, or none, and four never get as far as a shard.
+#
+# The engine: every run started here uses the Pester that runs this file (-PesterVersion), and the
+# in-process import asks for that same version, so this file never loads a second Pester. What the real
+# shards are REQUIRED to do (fail every file that did not pass, name the failed test, load the pinned
+# module and the chosen engine) is asserted on any engine. The exact shapes Pester gave those failures
+# are a characterisation, measured on 5.7.1 and kept in a table keyed by version: on an engine without
+# a row the characterisation test is Inconclusive, which fails the suite, until its shapes are measured.
 # Every fixture is synthetic; nothing identifies a customer.
 
 # Pester 5 runs a file's top-level code at discovery only; the code that runs the tests (BeforeAll,
@@ -32,6 +40,12 @@ BeforeAll {
     $script:pwshPath = [System.Environment]::ProcessPath
     $script:utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     Import-Module (Join-Path $script:toolsDir 'LoaSuite.psm1') -Force -DisableNameChecking
+    # The Pester running this file: the version the runs below select, and the only one this process may hold.
+    $running = @(Get-Module -Name Pester)
+    if ($running.Count -ne 1) { throw "Expected one Pester module in this process, found $($running.Count): $(@($running | ForEach-Object { [string]$_.Version }) -join ', ')." }
+    $script:engineVersion = $running[0].Version.ToString()
+    # The judging layer compares texts and loads nothing, so its receipts name an arbitrary version.
+    $script:judgedEngine = '4.5.6'
 
     # -- builders for the planning and judging layers --
     function script:New-PlanFile {
@@ -60,12 +74,15 @@ BeforeAll {
         # What Read-ShardResult returns. Everything defaults to a clean pass.
         param(
             [string]$Verdict = 'Passed', [int]$Passed = 2, [int]$Failed = 0, [int]$Skipped = 0, [int]$NotRun = 0, [int]$Inconclusive = 0,
-            [object[]]$Containers = $null, [string[]]$Failures = @()
+            [object[]]$Containers = $null, [string[]]$Failures = @(),
+            [string]$Pester = $script:judgedEngine, [AllowEmptyCollection()][string[]]$Loaded = @($script:judgedEngine)
         )
         if ($null -eq $Containers) { $Containers = @(New-ContainerEntry) }
         [pscustomobject]@{
             Result = $Verdict; Passed = $Passed; Failed = $Failed; Skipped = $Skipped; NotRun = $NotRun
             Total = $Passed + $Failed + $Skipped + $NotRun + $Inconclusive; Inconclusive = $Inconclusive
+            PesterRequested = $script:judgedEngine; Pester = $Pester; PowerShell = '7.6.4'
+            PesterModules = @($Loaded | ForEach-Object { [pscustomobject]@{ Version = $_; Path = "C:\modules\Pester\$_" } })
             Failures = $Failures; Containers = @($Containers)
         }
     }
@@ -86,7 +103,7 @@ BeforeAll {
     }
     function script:Get-ShardChecks {
         param($Shard, [int]$Limit = 60)
-        $found = @(Get-ShardFailure -Shard $Shard -TestRoot 'C:\suite\tests' -TimeoutSeconds $Limit)
+        $found = @(Get-ShardFailure -Shard $Shard -TestRoot 'C:\suite\tests' -TimeoutSeconds $Limit -PesterVersion $script:judgedEngine)
         , $found
     }
 
@@ -109,9 +126,13 @@ BeforeAll {
         param(
             [string]$Result = 'Passed', [int]$Passed = 0, [int]$Failed = 0, [int]$Skipped = 0, [int]$NotRun = 0, [int]$Inconclusive = 0, [int]$FailedBlocksCount = 0,
             [int]$FailedContainersCount = 0, [double]$DurationSeconds = 3.5, [object[]]$Container = @(),
-            [object[]]$FailedTest = @(), [object[]]$FailedBlock = @(), [object[]]$FailedContainer = @()
+            [object[]]$FailedTest = @(), [object[]]$FailedBlock = @(), [object[]]$FailedContainer = @(),
+            [string]$Version = $script:judgedEngine, [string]$PSVersion = '7.6.4'
         )
+        # Version and PSVersion are strings on Pester's run object (Pester.psm1 sets them from the module that runs
+        # Invoke-Pester and from $PSVersionTable).
         [pscustomobject]@{
+            Version = $Version; PSVersion = $PSVersion
             Result = $Result; PassedCount = $Passed; FailedCount = $Failed; SkippedCount = $Skipped; NotRunCount = $NotRun; InconclusiveCount = $Inconclusive
             TotalCount = $Passed + $Failed + $Skipped + $NotRun + $Inconclusive; FailedBlocksCount = $FailedBlocksCount; FailedContainersCount = $FailedContainersCount
             Duration = [System.TimeSpan]::FromSeconds($DurationSeconds); Containers = $Container
@@ -124,6 +145,11 @@ BeforeAll {
         $records = if ($Message) { @(New-FakeErrorRecord -Message $Message) } else { @() }
         if ($Container) { return [pscustomobject]@{ Name = $Path; ErrorRecord = $records } }
         [pscustomobject]@{ ExpandedPath = $Path; ErrorRecord = $records }
+    }
+    function script:New-FakePesterModule {
+        # What Get-Module -Name Pester hands the worker: the members it reads.
+        param([Parameter(Mandatory)][string]$Version, [string]$Path = "C:\modules\Pester\$Version")
+        [pscustomobject]@{ Version = [version]$Version; ModuleBase = $Path }
     }
     function script:New-FakePinModule {
         # A module at an exact version in a folder of its own, for a PSModulePath that finds it. -Decoy names commands
@@ -383,7 +409,9 @@ Describe 'LoaSuite result files' {
 
     It 'reads a complete result with its containers and failures' {
         $document = [ordered]@{
-            Shard = 1; Pester = '5.7.1'; Result = 'Failed'; Passed = 5; Failed = 1; Skipped = 2; NotRun = 0; Inconclusive = 0; Total = 8
+            Shard = 1; PesterRequested = '4.5.6'; Pester = '4.5.6'; PowerShell = '7.6.4'
+            PesterModules = @([ordered]@{ Version = '4.5.6'; Path = 'C:\modules\Pester\4.5.6' })
+            Result = 'Failed'; Passed = 5; Failed = 1; Skipped = 2; NotRun = 0; Inconclusive = 0; Total = 8
             FailedBlocks = 0; FailedContainers = 1; Seconds = 9.5
             Containers = @(
                 [ordered]@{ Path = 'C:\suite\tests\a.Tests.ps1'; Result = 'Failed'; Seconds = 4.25; Passed = 5; Failed = 1; Skipped = 0; ErrorCount = 0; Error = '' },
@@ -401,6 +429,9 @@ Describe 'LoaSuite result files' {
         $read.Result.Containers[1].ErrorCount | Should -Be 1
         $read.Result.Containers[1].Error | Should -Be 'late throw'
         $read.Result.Failures | Should -Be 'test: a.one -- Expected 2, but got 1.'
+        "$($read.Result.PesterRequested) $($read.Result.Pester) $($read.Result.PowerShell)" | Should -Be '4.5.6 4.5.6 7.6.4'
+        @($read.Result.PesterModules).Count | Should -Be 1
+        "$($read.Result.PesterModules[0].Version) $($read.Result.PesterModules[0].Path)" | Should -Be '4.5.6 C:\modules\Pester\4.5.6'
     }
 
     It 'defaults what a result may leave out, and nothing else' {
@@ -412,6 +443,9 @@ Describe 'LoaSuite result files' {
         @($read.Result.Failures).Count | Should -Be 0
         $read.Result.Containers[0].ErrorCount | Should -Be 0
         $read.Result.Containers[0].Seconds | Should -Be 0
+        # A result without the engine receipt is still read: the judge, not the reader, fails it (PesterEngine).
+        "[$($read.Result.PesterRequested)] [$($read.Result.Pester)] [$($read.Result.PowerShell)]" | Should -Be '[] [] []'
+        @($read.Result.PesterModules).Count | Should -Be 0
     }
 
     It 'returns no result, with the reason, for a file that is missing, empty, not JSON, not an object or incomplete' {
@@ -460,6 +494,35 @@ Describe 'LoaSuite judging -- a shard' {
         Get-CheckList $found | Should -Be 'ShardResult'
         $found[0].Message | Should -BeLike '*not valid JSON (boom)*'
         $found[0].Message | Should -BeLike '*shard-1.json*'
+    }
+
+    It 'PesterEngine: a shard that ran another Pester than the one requested fails, and names both versions' {
+        $found = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Pester '6.2.0' -Loaded '6.2.0'))
+        Get-CheckList $found | Should -Be 'PesterEngine'
+        $found[0].Message | Should -BeLike '*shard 1: ran Pester 6.2.0, not the requested 4.5.6*'
+        $found[0].Message | Should -BeLike '*had Pester 6.2.0 loaded after its run, not 4.5.6 alone*'
+    }
+
+    It 'PesterEngine: a second Pester loaded after the run fails even when the run itself names the requested one' {
+        $found = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Loaded '4.5.6', '6.2.0'))
+        Get-CheckList $found | Should -Be 'PesterEngine'
+        $found[0].Message | Should -BeLike '*had Pester 4.5.6, 6.2.0 loaded after its run, not 4.5.6 alone*'
+        $found[0].Message | Should -Not -BeLike '*ran Pester*' -Because 'the run object named the requested version'
+    }
+
+    It 'PesterEngine: a shard that does not say which Pester ran it fails (no version on the run, no module recorded)' {
+        $noVersion = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Pester ''))
+        $noModule = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Loaded @()))
+        Get-CheckList $noVersion | Should -Be 'PesterEngine'
+        Get-CheckList $noModule | Should -Be 'PesterEngine'
+        $noVersion[0].Message | Should -BeLike '*recorded no Pester version*'
+        $noModule[0].Message | Should -BeLike '*recorded no loaded Pester module*'
+    }
+
+    It 'PesterEngine: compares the whole version, so a prerelease of the requested release does not pass for it' {
+        $found = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Pester '4.5.6-rc1'))
+        Get-CheckList $found | Should -Be 'PesterEngine'
+        $found[0].Message | Should -BeLike '*ran Pester 4.5.6-rc1, not the requested 4.5.6*'
     }
 
     It 'PesterVerdict: Pester calling the run Failed fails it even when no count and no container shows it' {
@@ -531,9 +594,9 @@ Describe 'LoaSuite judging -- a shard' {
     }
 
     It 'reports every problem of a shard that has several, each under its own check' {
-        $result = New-ParsedResult -Verdict 'Failed' -Failed 1 -Containers @(New-ContainerEntry -Result 'Failed')
+        $result = New-ParsedResult -Verdict 'Failed' -Failed 1 -Containers @(New-ContainerEntry -Result 'Failed') -Pester '6.2.0'
         $found = Get-ShardChecks (New-ShardRun -Result $result -ExitCode 1)
-        Get-CheckList $found | Should -Be 'ShardExit,PesterVerdict,ContainerNotPassed,TestsFailed'
+        Get-CheckList $found | Should -Be 'ShardExit,PesterEngine,PesterVerdict,ContainerNotPassed,TestsFailed'
     }
 
     It 'carries the shard number on every failure, so a report can say which shard' {
@@ -813,20 +876,23 @@ Describe 'LoaSuite shard side' {
                 (New-FakeContainer -Path 'C:\suite\tests\parse.Tests.ps1' -Result 'Failed' -Passed 0 -ErrorRecord @(New-FakeErrorRecord -Message 'Missing closing brace')),
                 (New-FakeContainer -Path 'C:\suite\tests\late.Tests.ps1' -Result 'Passed' -Passed 2 -ErrorRecord @(New-FakeErrorRecord -Message 'late throw')))
             $run = New-FakeRun -Result 'Failed' -Passed 5 -Failed 1 -Skipped 2 -NotRun 3 -Inconclusive 4 -FailedBlocksCount 1 -FailedContainersCount 2 -DurationSeconds 12.5 -Container $containers `
-                -FailedTest @(New-FakeFailure -Path 'ok.one' -Message 'Expected 1')
-            Write-ShardResult -Job ([pscustomobject]@{ Shard = 2; ResultPath = $path }) -Run $run
+                -FailedTest @(New-FakeFailure -Path 'ok.one' -Message 'Expected 1') -Version '4.5.6' -PSVersion '7.4.1'
+            Write-ShardResult -Job ([pscustomobject]@{ Shard = 2; ResultPath = $path; PesterVersion = '4.5.6' }) -Run $run -PesterModule @(New-FakePesterModule -Version '4.5.6' -Path 'C:\modules\Pester\4.5.6')
 
             $bytes = [System.IO.File]::ReadAllBytes($path)
             ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) | Should -BeFalse -Because 'no byte order mark'
             $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-            "$($raw.Shard) $($raw.Pester) $($raw.FailedBlocks) $($raw.FailedContainers)" | Should -Be '2 5.7.1 1 2'
+            "$($raw.Shard) $($raw.FailedBlocks) $($raw.FailedContainers)" | Should -Be '2 1 2'
+            "$($raw.PesterRequested) $($raw.Pester) $($raw.PowerShell)" | Should -Be '4.5.6 4.5.6 7.4.1' -Because 'the version the job asked for, the one the run object names, and the PowerShell it ran on'
+            @($raw.PesterModules).Count | Should -Be 1
+            "$($raw.PesterModules[0].Version) $($raw.PesterModules[0].Path)" | Should -Be '4.5.6 C:\modules\Pester\4.5.6'
             $raw.Seconds | Should -Be 12.5
 
             $read = Read-ShardResult -ResultPath $path
             $read.Problem | Should -Be ''
             "$($read.Result.Result) $($read.Result.Passed) $($read.Result.Failed) $($read.Result.Skipped) $($read.Result.NotRun) $($read.Result.Inconclusive) $($read.Result.Total) $($read.Result.Containers.Count)" | Should -Be 'Failed 5 1 2 3 4 15 3'
             $read.Result.Failures | Should -Be 'test: ok.one -- Expected 1'
-            $judged = @(Get-ShardFailure -Shard ([pscustomobject]@{ Shard = 2; TimedOut = $false; ExitCode = 0; Result = $read.Result; Problem = ''; ResultPath = $path }) -TestRoot 'C:\suite\tests' -TimeoutSeconds 60)
+            $judged = @(Get-ShardFailure -Shard ([pscustomobject]@{ Shard = 2; TimedOut = $false; ExitCode = 0; Result = $read.Result; Problem = ''; ResultPath = $path }) -TestRoot 'C:\suite\tests' -TimeoutSeconds 60 -PesterVersion '4.5.6')
             Get-CheckList $judged | Should -Be 'PesterVerdict,ContainerNotPassed,ContainerNotPassed,TestsFailed,TestsNotRun'
             $judged[1].Message | Should -BeLike '*parse.Tests.ps1 did not pass (result Failed; 1 error record(s), the first: Missing closing brace)*'
             $judged[2].Message | Should -BeLike '*late.Tests.ps1 did not pass (result Passed; 1 error record(s), the first: late throw)*'
@@ -844,6 +910,23 @@ Describe 'LoaSuite shard side' {
             $read.Problem | Should -Be ''
             $read.Result.Containers.Count | Should -Be 0
             @($read.Result.Failures).Count | Should -Be 0
+        }
+
+        It 'records the Pester modules of this process when none are handed in, and a blank version for a run object without one' {
+            $path = Join-Path $TestDrive ('shard-4-' + [guid]::NewGuid().ToString('N') + '.json')
+            $run = [pscustomobject]@{
+                Result = 'Passed'; PassedCount = 0; FailedCount = 0; SkippedCount = 0; NotRunCount = 0; InconclusiveCount = 0; TotalCount = 0
+                FailedBlocksCount = 0; FailedContainersCount = 0; Containers = $null
+            }
+            Write-ShardResult -Job ([pscustomobject]@{ Shard = 4; ResultPath = $path; PesterVersion = $script:engineVersion }) -Run $run
+            $read = Read-ShardResult -ResultPath $path
+
+            @($read.Result.PesterModules).Count | Should -Be 1 -Because 'this process holds the one Pester that runs this file'
+            $read.Result.PesterModules[0].Version | Should -Be $script:engineVersion
+            Test-Path -LiteralPath (Join-Path $read.Result.PesterModules[0].Path 'Pester.psd1') | Should -BeTrue -Because 'the path is the module folder that loaded'
+            $read.Result.Pester | Should -Be '' -Because 'this run object carries no Version'
+            $judged = @(Get-ShardFailure -Shard ([pscustomobject]@{ Shard = 4; TimedOut = $false; ExitCode = 0; Result = $read.Result; Problem = ''; ResultPath = $path }) -TestRoot 'C:\suite\tests' -TimeoutSeconds 60 -PesterVersion $script:engineVersion)
+            Get-CheckList $judged | Should -Be 'PesterEngine'
         }
     }
 
@@ -869,39 +952,66 @@ Describe 'LoaSuite shard side' {
             New-FakePinModule -Root $script:pinRoot -Name 'LoaSuiteFakePinA' -Version '1.2.3'
             New-FakePinModule -Root $script:pinRoot -Name 'LoaSuiteFakePinA' -Version '1.9.0'
             New-FakePinModule -Root $script:pinRoot -Name 'LoaSuiteFakePinB' -Version '2.0.0'
+            # Listed in the jobs that must be refused: still unloaded afterwards shows the refusal came before any import.
+            New-FakePinModule -Root $script:pinRoot -Name 'LoaSuiteFakePinC' -Version '3.0.0'
             $env:PSModulePath = $script:pinRoot + [System.IO.Path]::PathSeparator + $env:PSModulePath
         }
         AfterAll {
             $env:PSModulePath = $script:pinSavedPath
-            Remove-Module -Name LoaSuiteFakePinA, LoaSuiteFakePinB -Force -ErrorAction SilentlyContinue
+            Remove-Module -Name LoaSuiteFakePinA, LoaSuiteFakePinB, LoaSuiteFakePinC -Force -ErrorAction SilentlyContinue
         }
 
-        It 'imports each pinned module at its exact version (not the newest), globally, and leaves Pester at 5.7.1' {
-            $job = [pscustomobject]@{ PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinA'; Version = '1.2.3' }, [pscustomobject]@{ Name = 'LoaSuiteFakePinB'; Version = '2.0.0' }) }
+        It 'imports the engine the job names and each pinned module at its exact version (not the newest), globally, and loads no second Pester' {
+            # The job names the engine running this file, the one version this process may import.
+            $job = [pscustomobject]@{ PesterVersion = $script:engineVersion; PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinA'; Version = '1.2.3' }, [pscustomobject]@{ Name = 'LoaSuiteFakePinB'; Version = '2.0.0' }) }
             Import-ShardModule -Job $job
 
             (Get-Module -Name LoaSuiteFakePinA).Version.ToString() | Should -Be '1.2.3'
             (Get-Module -Name LoaSuiteFakePinB).Version.ToString() | Should -Be '2.0.0'
-            (Get-Module -Name Pester).Version.ToString() | Should -Be '5.7.1'
+            @(Get-Module -Name Pester).Count | Should -Be 1
+            (Get-Module -Name Pester).Version.ToString() | Should -Be $script:engineVersion
             & { Get-LoaSuiteFakePinA } | Should -Be 'pinned-1.2.3' -Because 'the pinned commands are visible outside the module that imported them'
         }
 
         It 'throws for a pinned module that is missing or only available at another version' {
-            { Import-ShardModule -Job ([pscustomobject]@{ PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakeNoSuchModule'; Version = '1.0.0' }) }) } | Should -Throw
-            { Import-ShardModule -Job ([pscustomobject]@{ PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinA'; Version = '9.9.9' }) }) } | Should -Throw
+            { Import-ShardModule -Job ([pscustomobject]@{ PesterVersion = $script:engineVersion; PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakeNoSuchModule'; Version = '1.0.0' }) }) } | Should -Throw '*LoaSuiteFakeNoSuchModule*'
+            { Import-ShardModule -Job ([pscustomobject]@{ PesterVersion = $script:engineVersion; PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinA'; Version = '9.9.9' }) }) } | Should -Throw '*LoaSuiteFakePinA*9.9.9*'
         }
 
         It 'accepts a job that pins nothing' {
-            { Import-ShardModule -Job ([pscustomobject]@{ Shard = 1 }) } | Should -Not -Throw
-            { Import-ShardModule -Job ([pscustomobject]@{ PinnedModules = @() }) } | Should -Not -Throw
+            { Import-ShardModule -Job ([pscustomobject]@{ Shard = 1; PesterVersion = $script:engineVersion }) } | Should -Not -Throw
+            { Import-ShardModule -Job ([pscustomobject]@{ PesterVersion = $script:engineVersion; PinnedModules = @() }) } | Should -Not -Throw
+        }
+
+        It 'refuses a job that names no engine, before it imports anything' {
+            $pinC = [pscustomobject]@{ Name = 'LoaSuiteFakePinC'; Version = '3.0.0' }
+            { Import-ShardModule -Job ([pscustomobject]@{ Shard = 1; PinnedModules = @($pinC) }) } | Should -Throw '*names no Pester version*'
+            { Import-ShardModule -Job ([pscustomobject]@{ PesterVersion = ''; PinnedModules = @($pinC) }) } | Should -Throw '*names no Pester version*'
+            Get-Module -Name LoaSuiteFakePinC | Should -BeNullOrEmpty
+        }
+
+        It 'refuses a job that pins Pester among its modules, in any letter case, before it imports anything' {
+            foreach ($name in 'Pester', 'pester') {
+                $job = [pscustomobject]@{ PesterVersion = $script:engineVersion; PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinC'; Version = '3.0.0' }, [pscustomobject]@{ Name = $name; Version = $script:engineVersion }) }
+                { Import-ShardModule -Job $job } | Should -Throw "*pins Pester $($script:engineVersion) among its modules*" -Because $name
+            }
+            Get-Module -Name LoaSuiteFakePinC | Should -BeNullOrEmpty
+        }
+
+        It 'refuses another engine while one is loaded in this process, and leaves the running one alone' {
+            { Import-ShardModule -Job ([pscustomobject]@{ PesterVersion = '4.5.6'; PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinC'; Version = '3.0.0' }) }) } |
+                Should -Throw "*Pester $($script:engineVersion) is already loaded in this process, so Pester 4.5.6 cannot be imported here*"
+            @(Get-Module -Name Pester).Count | Should -Be 1
+            (Get-Module -Name Pester).Version.ToString() | Should -Be $script:engineVersion
+            Get-Module -Name LoaSuiteFakePinC | Should -BeNullOrEmpty
         }
     }
 }
 
 Describe 'LoaSuite run files and report' {
     It 'ConvertTo-PinList: reads Name=Version, splits a comma-joined list, and trims' {
-        $pins = @(ConvertTo-PinList -Spec 'ImportExcel=7.8.10', ' Microsoft.Graph.Authentication=2.36.1 , Pester=5.7.1')
-        (@($pins | ForEach-Object { "$($_.Name)@$($_.Version)" }) -join '|') | Should -Be 'ImportExcel@7.8.10|Microsoft.Graph.Authentication@2.36.1|Pester@5.7.1'
+        $pins = @(ConvertTo-PinList -Spec 'ImportExcel=7.8.10', ' Microsoft.Graph.Authentication=2.36.1 , PSScriptAnalyzer=1.25.0')
+        (@($pins | ForEach-Object { "$($_.Name)@$($_.Version)" }) -join '|') | Should -Be 'ImportExcel@7.8.10|Microsoft.Graph.Authentication@2.36.1|PSScriptAnalyzer@1.25.0'
         @(ConvertTo-PinList).Count | Should -Be 0
         @(ConvertTo-PinList -Spec @()).Count | Should -Be 0
         @(ConvertTo-PinList -Spec '', ' ').Count | Should -Be 0
@@ -911,6 +1021,97 @@ Describe 'LoaSuite run files and report' {
         foreach ($bad in 'ImportExcel', 'ImportExcel=', '=7.8.10', 'ImportExcel=7', 'ImportExcel=7.8.10.1.2', 'ImportExcel=latest', 'Import Excel=7.8.10', 'ImportExcel = 7.8.10') {
             { ConvertTo-PinList -Spec $bad } | Should -Throw "*Name=Version*'$bad'*" -Because $bad
         }
+    }
+
+    It 'ConvertTo-PinList: refuses a Pester pin in any letter case, alone or inside a comma-joined list, and points to -PesterVersion' {
+        foreach ($spec in 'Pester=5.7.1', 'pester=6.2.0', 'ImportExcel=7.8.10,PESTER=6.2.0') {
+            { ConvertTo-PinList -Spec $spec } | Should -Throw '*-PinnedModule cannot name Pester*chosen with -PesterVersion*' -Because $spec
+        }
+        @(ConvertTo-PinList -Spec 'PesterHelpers=1.0.0').Count | Should -Be 1 -Because 'only the module named Pester is refused'
+    }
+
+    It 'ConvertTo-PesterVersion: takes a release version of three numbers, trimmed, and refuses every other form' {
+        ConvertTo-PesterVersion '5.7.1' | Should -BeExactly '5.7.1'
+        ConvertTo-PesterVersion ' 6.2.0 ' | Should -BeExactly '6.2.0'
+        foreach ($bad in '', ' ', '6', '6.2', '6.2.0.1', '6.2.0-rc1', 'v6.2.0', 'latest', '6.x.0') {
+            { ConvertTo-PesterVersion $bad } | Should -Throw "*release version of three numbers*'$bad'*" -Because "'$bad'"
+        }
+        { ConvertTo-PesterVersion $null } | Should -Throw '*release version of three numbers*'
+    }
+
+    It 'Get-PesterHostRequirement: PowerShell 7.4 for Pester 6 and later, the runner''s own 7.2 below that' {
+        foreach ($case in @(@('5.7.1', '7.2.0'), @('5.9.1', '7.2.0'), @('6.0.0', '7.4.0'), @('6.2.0', '7.4.0'), @('7.0.0', '7.4.0'))) {
+            (Get-PesterHostRequirement -PesterVersion $case[0]).ToString() | Should -Be $case[1] -Because $case[0]
+        }
+    }
+
+    It 'Assert-PesterEngine: refuses a host below the engine''s PowerShell, naming both versions, and accepts the lowest one it runs on' {
+        $available = @(New-FakePesterModule -Version '6.2.0')
+        { Assert-PesterEngine -PesterVersion '6.2.0' -HostVersion '7.3.9' -Available $available } | Should -Throw '*Pester 6.2.0 needs PowerShell 7.4.0 or later, and this is PowerShell 7.3.9*'
+        Assert-PesterEngine -PesterVersion '6.2.0' -HostVersion '7.4.0' -Available $available | Should -Be 'C:\modules\Pester\6.2.0' -Because '7.4.0 itself is supported'
+        Assert-PesterEngine -PesterVersion '5.7.1' -HostVersion '7.2.0' -Available @(New-FakePesterModule -Version '5.7.1') | Should -Be 'C:\modules\Pester\5.7.1'
+    }
+
+    It 'Assert-PesterEngine: returns the folder of exactly the requested version, never a newer one beside it' {
+        $available = @((New-FakePesterModule -Version '6.2.0'), (New-FakePesterModule -Version '6.1.0'), (New-FakePesterModule -Version '5.7.1'))
+        Assert-PesterEngine -PesterVersion '6.1.0' -HostVersion '7.6.4' -Available $available | Should -Be 'C:\modules\Pester\6.1.0'
+        Assert-PesterEngine -PesterVersion '5.7.1' -HostVersion '7.6.4' -Available $available | Should -Be 'C:\modules\Pester\5.7.1'
+    }
+
+    It 'Assert-PesterEngine: refuses an engine that is not installed, and lists what is, highest first and once each' {
+        $available = @((New-FakePesterModule -Version '5.7.1' -Path 'C:\a\5.7.1'), (New-FakePesterModule -Version '5.7.1' -Path 'C:\b\5.7.1'), (New-FakePesterModule -Version '3.4.0'), (New-FakePesterModule -Version '10.0.0'))
+        { Assert-PesterEngine -PesterVersion '6.2.0' -HostVersion '7.6.4' -Available $available } | Should -Throw '*Pester 6.2.0 is not installed*Installed: 10.0.0, 5.7.1, 3.4.0.*'
+        { Assert-PesterEngine -PesterVersion '6.2.0' -HostVersion '7.6.4' -Available @() } | Should -Throw '*Installed: none.*'
+    }
+
+    It 'Get-SuiteSourceReceipt: outside a git work tree, no commit and a note that says so' {
+        $outside = Join-Path $TestDrive ('no-repo-' + [guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $outside -Force)
+        $receipt = Get-SuiteSourceReceipt -Directory $outside
+        "[$($receipt.Commit)] [$($receipt.TrackedChangesSha256)] $($receipt.UntrackedFiles)" | Should -Be '[] [] 0'
+        $receipt.Note | Should -Be 'git found no work tree it could read here'
+    }
+
+    It 'Get-SuiteSourceReceipt: in a git work tree, the commit, a hash of the tracked changes that follows them, and the untracked files, from any folder of the tree' {
+        $repo = Join-Path $TestDrive ('repo-' + [guid]::NewGuid().ToString('N'))
+        $sub = Join-Path $repo 'tests'
+        [void](New-Item -ItemType Directory -Path $sub -Force)
+        $git = (Get-Command -Name git -CommandType Application | Select-Object -First 1).Source
+        & $git -C $repo init -q
+        # A machine-wide core.autocrlf would make git warn about the LF files below; this fixture repository opts out.
+        & $git -C $repo config core.autocrlf false
+        [System.IO.File]::WriteAllText((Join-Path $sub 'a.Tests.ps1'), "one`n", $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "ignored.txt`n", $script:utf8NoBom)
+        & $git -C $repo add -A
+        & $git -C $repo -c user.name=LoaSuite -c user.email=loasuite@example.invalid -c commit.gpgsign=false commit -q -m 'fixture'
+        $head = ([string](& $git -C $repo rev-parse HEAD)).Trim()
+
+        $clean = Get-SuiteSourceReceipt -Directory $sub
+        "$($clean.Commit) [$($clean.TrackedChangesSha256)] $($clean.UntrackedFiles) [$($clean.Note)]" | Should -Be "$head [] 0 []"
+
+        [System.IO.File]::WriteAllText((Join-Path $sub 'a.Tests.ps1'), "two`n", $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $repo 'ignored.txt'), 'x', $script:utf8NoBom)
+        $changed = Get-SuiteSourceReceipt -Directory $sub
+        $changed.Commit | Should -Be $head
+        $changed.TrackedChangesSha256 | Should -Match '^[0-9A-F]{64}$'
+        $changed.UntrackedFiles | Should -Be 0 -Because 'an ignored file is not counted'
+        (Get-SuiteSourceReceipt -Directory $repo).TrackedChangesSha256 | Should -Be $changed.TrackedChangesSha256 -Because 'the same tree gives the same hash, whichever folder of it is asked'
+
+        [System.IO.File]::WriteAllText((Join-Path $sub 'a.Tests.ps1'), "three`n", $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $repo 'new.txt'), 'x', $script:utf8NoBom)
+        $again = Get-SuiteSourceReceipt -Directory $sub
+        $again.TrackedChangesSha256 | Should -Not -Be $changed.TrackedChangesSha256 -Because 'another change is another hash'
+        $again.UntrackedFiles | Should -Be 1 -Because 'an untracked file outside the folder asked is counted too: the whole tree ran'
+    }
+
+    It 'Format-SuiteReceipt: one line with the engine, where it was found, the PowerShell and the source' {
+        $base = [ordered]@{ PesterRequested = '6.2.0'; PesterPath = 'C:\modules\Pester\6.2.0'; PowerShell = '7.6.4'; Commit = ''; TrackedChangesSha256 = ''; UntrackedFiles = 0; SourceNote = 'git found no work tree it could read here' }
+        Format-SuiteReceipt -Receipt $base | Should -BeExactly 'Engine: Pester 6.2.0 (C:\modules\Pester\6.2.0) on PowerShell 7.6.4; source: no commit (git found no work tree it could read here)'
+        $base.Commit = 'abc123'
+        Format-SuiteReceipt -Receipt $base | Should -BeExactly 'Engine: Pester 6.2.0 (C:\modules\Pester\6.2.0) on PowerShell 7.6.4; source: commit abc123'
+        $base.TrackedChangesSha256 = 'F00D'
+        $base.UntrackedFiles = 2
+        Format-SuiteReceipt -Receipt $base | Should -BeExactly 'Engine: Pester 6.2.0 (C:\modules\Pester\6.2.0) on PowerShell 7.6.4; source: commit abc123 with tracked changes (sha256 F00D) and 2 untracked file(s)'
     }
 
     It 'Assert-SuiteRequest: refuses -UpdateTimings together with -PlanOnly, and nothing else' {
@@ -953,17 +1154,20 @@ Describe 'LoaSuite run files and report' {
             [pscustomobject]@{ Shard = 1; Plan = [pscustomobject]@{ Files = @(1, 2) }; Seconds = 3.04; ExitCode = 0; TimedOut = $false; Result = $result },
             [pscustomobject]@{ Shard = 2; Plan = [pscustomobject]@{ Files = @(3) }; Seconds = 1.5; ExitCode = 7; TimedOut = $false; Result = $null })
         $total = Get-SuiteTotal -Shard $shards
-        $pass = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 12.34 -FileCount 3
+        $receipt = [ordered]@{ PesterRequested = '4.5.6'; PesterPath = 'C:\modules\Pester\4.5.6'; PowerShell = '7.6.4'; Commit = 'abc123' }
+        $pass = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 12.34 -FileCount 3 -Receipt $receipt
         $failure = [pscustomobject]@{ Check = 'ShardExit'; Shard = 2; Message = 'shard 2 exited with code 7' }
-        $fail = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @($failure) -WallSeconds 12.34 -FileCount 3
+        $fail = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @($failure) -WallSeconds 12.34 -FileCount 3 -Receipt $receipt
 
         $pass.Verdict | Should -Be 'PASS'
         $fail.Verdict | Should -Be 'FAIL'
         "$($fail.Passed) $($fail.Failed) $($fail.Inconclusive) $($fail.Total) $($fail.Containers) $($fail.Files) $($fail.Shards)" | Should -Be '4 0 2 6 1 3 2'
         $fail.Seconds | Should -Be 12.3
+        "$($fail.Receipt.PesterRequested) $($fail.Receipt.PesterPath) $($fail.Receipt.Commit)" | Should -Be '4.5.6 C:\modules\Pester\4.5.6 abc123'
         "$($fail.ShardResults[0].Shard) $($fail.ShardResults[0].Files) $($fail.ShardResults[0].ExitCode) $($fail.ShardResults[0].HasResult)" | Should -Be '1 2 0 True'
+        "$($fail.ShardResults[0].Pester) $($fail.ShardResults[0].PowerShell) $(@($fail.ShardResults[0].PesterModules).Count) $($fail.ShardResults[0].PesterModules[0].Version)" | Should -Be '4.5.6 7.6.4 1 4.5.6' -Because 'each shard says which Pester ran it'
         $fail.ShardResults[0].Seconds | Should -Be 3
-        "$($fail.ShardResults[1].HasResult) $($fail.ShardResults[1].ExitCode)" | Should -Be 'False 7'
+        "$($fail.ShardResults[1].HasResult) $($fail.ShardResults[1].ExitCode) [$($fail.ShardResults[1].Pester)] $(@($fail.ShardResults[1].PesterModules).Count)" | Should -Be 'False 7 [] 0'
         "$($fail.Failures[0].Check) $($fail.Failures[0].Shard) $($fail.Failures[0].Message)" | Should -Be 'ShardExit 2 shard 2 exited with code 7'
         @($pass.Failures).Count | Should -Be 0
     }
@@ -974,7 +1178,7 @@ Describe 'LoaSuite run files and report' {
             [pscustomobject]@{ Shard = 1; Plan = [pscustomobject]@{ Files = @(1) }; Seconds = 1.0; ExitCode = 0; TimedOut = $false; Result = (New-ParsedResult -Passed 7 -Failed 1 -Skipped 2 -NotRun 3 -Inconclusive 4) },
             [pscustomobject]@{ Shard = 2; Plan = [pscustomobject]@{ Files = @(2) }; Seconds = 1.0; ExitCode = 0; TimedOut = $false; Result = (New-ParsedResult -Passed 70 -Failed 10 -Skipped 20 -NotRun 30 -Inconclusive 40) })
         $total = Get-SuiteTotal -Shard $shards
-        $document = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 1 -FileCount 2
+        $document = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 1 -FileCount 2 -Receipt ([ordered]@{})
         $line = Format-SuiteSummary -Total $total -ShardCount 2 -WallSeconds 1 -ShardSeconds @(1, 1)
         $fromLine = [regex]::Match($line, '^Passed=(\d+) Failed=(\d+) Skipped=(\d+) NotRun=(\d+) Inconclusive=(\d+) Total=(\d+) ')
 
@@ -1049,8 +1253,9 @@ Describe 'Invoke-LoaSuite -- the runner as a process' {
             [pscustomobject]@{ Root = $root; Tests = $tests; Output = (Join-Path $root 'out put'); Timings = $timingsFile; Worker = (Join-Path $root 'stand in.ps1') }
         }
         function script:Get-CaseArgument {
-            param([Parameter(Mandatory)]$Case, [string[]]$Extra = @(), [switch]$StandIn)
-            $arguments = @('-Path', $Case.Tests, '-OutputDirectory', $Case.Output, '-TimingsPath', $Case.Timings)
+            # Every run selects an engine explicitly: the one running this file unless a case asks for another.
+            param([Parameter(Mandatory)]$Case, [string[]]$Extra = @(), [switch]$StandIn, [string]$Engine = $script:engineVersion)
+            $arguments = @('-Path', $Case.Tests, '-OutputDirectory', $Case.Output, '-TimingsPath', $Case.Timings, '-PesterVersion', $Engine)
             if ($StandIn) { $arguments += @('-WorkerPath', $Case.Worker) }
             $arguments + $Extra
         }
@@ -1074,22 +1279,26 @@ Describe 'Invoke-LoaSuite -- the runner as a process' {
         }
 
         # A worker that writes the result its test file's entry in stand-in.json asks for -- or crashes, or writes nothing, or never
-        # ends -- and nothing else: no Pester starts. It echoes the pins it was given so a test can see them arrive.
+        # ends -- and nothing else: no Pester starts. It echoes the engine and the pins it was given so a test can see them arrive,
+        # and its receipt names the engine the job asked for unless its entry claims another (Pester).
         $script:standInSource = @'
 param([Parameter(Mandatory)][string]$JobPath)
 $job = Get-Content -Raw -LiteralPath $JobPath | ConvertFrom-Json
 $plan = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) 'stand-in.json') | ConvertFrom-Json
 $mine = $plan.PSObject.Properties[(Split-Path -Leaf @($job.Files)[0])].Value
 $pins = (@($job.PinnedModules) | ForEach-Object { "$($_.Name)=$($_.Version)" }) -join ','
-Write-Output "stand-in shard $($job.Shard): $(@($job.Files).Count) file(s), pins=$pins"
+Write-Output "stand-in shard $($job.Shard): $(@($job.Files).Count) file(s), pester=$($job.PesterVersion), pins=$pins"
 if ($mine.PSObject.Properties['Marker']) { Set-Content -LiteralPath $mine.Marker -Value 'started' }
 $role = if ($mine.PSObject.Properties['Role']) { $mine.Role } else { 'pass' }
 if ($role -eq 'crash') { Write-Output 'stand-in crash marker'; exit 7 }
 if ($role -eq 'sleep') { Start-Sleep -Seconds 120; exit 0 }
 $containers = @($job.Files | ForEach-Object { [ordered]@{ Path = $_; Result = 'Passed'; Seconds = [double]$mine.Seconds; ErrorCount = 0; Error = '' } })
 $inconclusive = if ($mine.PSObject.Properties['Inconclusive']) { [int]$mine.Inconclusive } else { 0 }
+$ran = if ($mine.PSObject.Properties['Pester']) { [string]$mine.Pester } else { [string]$job.PesterVersion }
 $result = [ordered]@{
-    Shard = [int]$job.Shard; Result = 'Passed'; Passed = [int]$mine.Passed; Failed = 0; Skipped = [int]$mine.Skipped; NotRun = 0; Inconclusive = $inconclusive
+    Shard = [int]$job.Shard; PesterRequested = [string]$job.PesterVersion; Pester = $ran; PesterModules = @([ordered]@{ Version = $ran; Path = 'stand-in' })
+    PowerShell = [string]$PSVersionTable.PSVersion
+    Result = 'Passed'; Passed = [int]$mine.Passed; Failed = 0; Skipped = [int]$mine.Skipped; NotRun = 0; Inconclusive = $inconclusive
     Total = [int]$mine.Passed + [int]$mine.Skipped + $inconclusive; Containers = $containers; Failures = @()
 }
 ($result | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $job.ResultPath
@@ -1110,7 +1319,7 @@ exit 0
         # skips and fails a test, the other throws after registering its own. The other three never run a test.
         # The run pins a module (two versions of it are on the path of the shards); the passing test calls a command only
         # that module has, at that version. A newer 'Pester' that throws is on the path too, as the Windows image's newer
-        # Pester is on the runner's: a shard that does not import Pester 5.7.1 by version would find that one.
+        # Pester is on the runner's: a shard that does not import the chosen engine by version would find that one.
         $script:realPins = Join-Path $TestDrive 'real-pins'
         New-FakePinModule -Root $script:realPins -Name 'LoaSuiteFakePinA' -Version '1.2.3'
         New-FakePinModule -Root $script:realPins -Name 'LoaSuiteFakePinA' -Version '1.9.0'
@@ -1144,6 +1353,24 @@ Describe 'throws after it registered its tests' {
         }
         $realTimings = "@{ Version = 1; Seconds = @{ 'a-fail.Tests.ps1' = 3; 'd-late.Tests.ps1' = 3; 'b-parse.Tests.ps1' = 0.5; 'c-before.Tests.ps1' = 0.5; 'e-empty.Tests.ps1' = 0.5 } }`r`n"
         $script:real = New-RunnerCase -File $realFiles -TimingText $realTimings
+        # How each engine reported those five files, measured: the summary totals (Passed Failed Skipped NotRun Inconclusive
+        # Total Containers Shards), the reason the runner gives for each file that did not pass, the result and passed count of
+        # the Describe that throws after registering its tests, and the NUnit test cases. A row is added only from a measured run;
+        # an engine without one leaves the characterisation test Inconclusive, which fails the suite (TestsNotRun).
+        $script:realShapes = @{
+            '5.7.1' = @{
+                Totals = '3 1 1 0 0 5 5 2'
+                NotPassed = [ordered]@{
+                    'a-fail.Tests.ps1' = 'did not pass (result Failed)'
+                    'b-parse.Tests.ps1' = 'did not pass (result Failed; 1 error record(s)*Missing closing'
+                    'c-before.Tests.ps1' = 'did not pass (result Failed; 1 error record(s), the first: discovery-marker-before)'
+                    'd-late.Tests.ps1' = 'did not pass (result Passed; 1 error record(s), the first: discovery-marker-after)'
+                    'e-empty.Tests.ps1' = 'did not pass (result NotRun)'
+                }
+                LateResult = 'Passed'; LatePassed = 2
+                TestCases = 5
+            }
+        }
 
         $script:fail = New-StandInCase -Behavior @{
             'a.Tests.ps1' = @{ Passed = 11; Skipped = 1; Seconds = 2.5 }
@@ -1177,15 +1404,61 @@ Describe 'throws after it registered its tests' {
         $script:empty = New-RunnerCase -File @{}
         $script:refuse = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Passed = 1; Skipped = 0; Seconds = 1 } }
         $script:sleeper = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Role = 'sleep' } }
+        # One shard says another Pester ran it; the other is clean.
+        $script:engine = New-StandInCase -Behavior @{
+            'a.Tests.ps1' = @{ Passed = 2; Skipped = 0; Seconds = 1 }
+            'b.Tests.ps1' = @{ Passed = 3; Skipped = 0; Seconds = 1; Pester = '0.0.1' }
+        }
+        # A stand-in ENGINE, for the one thing no installed Pester can show on a machine that has only one: that the version
+        # asked for is the module each shard imports, records and is judged by. A module named Pester at 0.0.2, alone on the
+        # shards' module path at that version, whose two commands do what the worker needs: a configuration it can fill in, and
+        # a run object that passes every file. The real worker runs it.
+        $script:fakeEngineVersion = '0.0.2'
+        $script:fakeEngineRoot = Join-Path $TestDrive 'fake-engine'
+        $fakeEngineFolder = Join-Path (Join-Path $script:fakeEngineRoot 'Pester') $script:fakeEngineVersion
+        [void](New-Item -ItemType Directory -Path $fakeEngineFolder -Force)
+        $fakeEngineBody = @'
+function New-PesterConfiguration {
+    [pscustomobject]@{
+        Run = [pscustomobject]@{ Path = $null; PassThru = $null; Exit = $null }
+        Output = [pscustomobject]@{ Verbosity = $null; RenderMode = $null }
+        TestResult = [pscustomobject]@{ Enabled = $null; OutputPath = $null; OutputFormat = $null }
+    }
+}
+function Invoke-Pester {
+    param($Configuration)
+    $files = @($Configuration.Run.Path)
+    $containers = @($files | ForEach-Object {
+        [pscustomobject]@{ Item = [System.IO.FileInfo]::new($_); Name = $_; Result = 'Passed'; ErrorRecord = @(); Duration = [timespan]::FromSeconds(0.5); PassedCount = 1; FailedCount = 0; SkippedCount = 0 }
+    })
+    [pscustomobject]@{
+        Version = $ExecutionContext.SessionState.Module.Version.ToString(); PSVersion = $PSVersionTable.PSVersion.ToString()
+        Result = 'Passed'; PassedCount = $files.Count; FailedCount = 0; SkippedCount = 0; NotRunCount = 0; InconclusiveCount = 0; TotalCount = $files.Count
+        FailedBlocksCount = 0; FailedContainersCount = 0; Duration = [timespan]::FromSeconds(1); Containers = $containers; Failed = @(); FailedBlocks = @(); FailedContainers = @()
+    }
+}
+'@
+        [System.IO.File]::WriteAllText((Join-Path $fakeEngineFolder 'Pester.psm1'), $fakeEngineBody, $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $fakeEngineFolder 'Pester.psd1'), "@{ RootModule = 'Pester.psm1'; ModuleVersion = '$($script:fakeEngineVersion)'; GUID = '$([guid]::NewGuid())'; FunctionsToExport = @('New-PesterConfiguration', 'Invoke-Pester') }`r`n", $script:utf8NoBom)
+        $script:fakeEngineCase = New-RunnerCase -File @{ 'a.Tests.ps1' = '# run by the stand-in engine, which reads no file'; 'b.Tests.ps1' = '# run by the stand-in engine, which reads no file' }
+
+        # An engine nobody installed: the runner must stop before a worker starts (the marker) or anything is written.
+        $script:absentEngine = '9.9.8'
+        $script:missingMarker = Join-Path $TestDrive ('marker-' + [guid]::NewGuid().ToString('N'))
+        $script:missing = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Marker = $script:missingMarker } }
 
         $started = [ordered]@{
             real = Start-RunnerProcess -ModulePath $script:realPins -Argument (Get-CaseArgument $script:real -Extra '-Shards', '2', '-PinnedModule', 'LoaSuiteFakePinA=1.2.3')
             fail = Start-RunnerProcess -Argument (Get-CaseArgument $script:fail -StandIn -Extra '-Shards', '3', '-UpdateTimings')
             pass = Start-RunnerProcess -Argument (Get-CaseArgument $script:pass -StandIn -Extra '-Shards', '5', '-PinnedModule', 'LoaSuiteFakeA=1.2.3,LoaSuiteFakeB=2.0', '-UpdateTimings')
-            plan = Start-RunnerProcess -Argument (Get-CaseArgument $script:plan -StandIn -Extra '-Shards', '2', '-PlanOnly')
+            # -PlanOnly runs nothing, so it is asked for an engine that is not installed: the plan must not need one.
+            plan = Start-RunnerProcess -Argument (Get-CaseArgument $script:plan -StandIn -Engine $script:absentEngine -Extra '-Shards', '2', '-PlanOnly')
             empty = Start-RunnerProcess -Argument (Get-CaseArgument $script:empty -Extra '-Shards', '2')
             refuse = Start-RunnerProcess -Argument (Get-CaseArgument $script:refuse -StandIn -Extra '-PlanOnly', '-UpdateTimings')
             sleeper = Start-RunnerProcess -Argument (Get-CaseArgument $script:sleeper -StandIn -Extra '-Shards', '1', '-TimeoutSeconds', '1')
+            engine = Start-RunnerProcess -Argument (Get-CaseArgument $script:engine -StandIn -Extra '-Shards', '2')
+            missing = Start-RunnerProcess -Argument (Get-CaseArgument $script:missing -StandIn -Engine $script:absentEngine -Extra '-Shards', '1')
+            fakeEngine = Start-RunnerProcess -ModulePath $script:fakeEngineRoot -Argument (Get-CaseArgument $script:fakeEngineCase -Engine $script:fakeEngineVersion -Extra '-Shards', '2')
         }
         $script:processRun = @{}
         try {
@@ -1206,25 +1479,60 @@ Describe 'throws after it registered its tests' {
         }
     }
 
-    It 'real Pester shards: sums the files, fails each file that did not pass although Pester counted no failed test for it, names the one test that failed, and loads Pester 5.7.1 and the pinned module before any file runs' {
+    It 'real Pester shards, on any engine: fail the run for every file that did not pass, name the failed test, and load the chosen engine and the pinned module before any file runs' {
+        # What the runner is REQUIRED to do whatever shape the engine gives these failures. The shapes are the next test.
         $run = $script:processRun.real
         $run.ExitCode | Should -Be 1 -Because $run.Output
-        Get-SummaryTotals $run.Output | Should -Be '3 1 1 0 0 5 5 2' -Because 'Passed Failed Skipped NotRun Inconclusive Total Containers Shards: the only failed test is the one in a-fail, so the test that calls the pinned module passed'
+        $run.Output | Should -BeLike '*Suite FAILED*'
 
         $plan = Read-Document $script:real 'suite-plan.json'
         (@($plan.Plan | ForEach-Object { @($_.Files | ForEach-Object { $_.File }) -join ',' }) -join '|') | Should -Be 'a-fail.Tests.ps1,b-parse.Tests.ps1,e-empty.Tests.ps1|c-before.Tests.ps1,d-late.Tests.ps1' -Because 'the seconds listed in the timings file balance the shards'
         @($plan.Plan | ForEach-Object { $_.Files } | ForEach-Object { $_.Source } | Sort-Object -Unique) | Should -Be @('timings')
 
+        $document = Read-Document $script:real
+        $failures = @($document.Failures)
+        $messages = (@($failures | ForEach-Object { $_.Message })) -join "`n"
+        foreach ($name in 'a-fail.Tests.ps1', 'b-parse.Tests.ps1', 'c-before.Tests.ps1', 'd-late.Tests.ps1', 'e-empty.Tests.ps1') {
+            $messages | Should -BeLike "*$name*" -Because "$name did not pass (a failed test, a parse error, a throw before or after its tests were registered, no test at all), however the engine reports it"
+        }
+        (Get-FailureChecks $script:real) | Should -Not -BeLike '*Shard*' -Because 'both shards ran to the end and wrote a result; no check about the processes or the result files fired'
+        (Get-FailureChecks $script:real) | Should -Not -BeLike '*PesterEngine*' -Because 'each shard ran the engine it was asked for'
+        @($failures | Where-Object { $_.Check -eq 'TestsFailed' }).Count | Should -BeGreaterOrEqual 1
+        $run.Output | Should -BeLike '*one failing test.fails with a marker*'
+        $run.Output | Should -BeLike '*expected-marker*'
+
+        # The test that calls the pinned module is the one that passed in a-fail.
+        $byName = @{}
+        foreach ($shard in 1..2) {
+            foreach ($container in @((Get-Content -LiteralPath (Join-Path $script:real.Output "shard-$shard.json") -Raw | ConvertFrom-Json).Containers)) { $byName[(Split-Path -Leaf $container.Path)] = $container }
+        }
+        "$($byName['a-fail.Tests.ps1'].Passed) $($byName['a-fail.Tests.ps1'].Failed) $($byName['a-fail.Tests.ps1'].Skipped)" | Should -Be '1 1 1' -Because 'Passed Failed Skipped of a-fail'
+
+        # The engine: each shard ran the version asked for, and only that one was loaded, with a newer 'Pester' on its path.
+        foreach ($shard in 1..2) {
+            $raw = Get-Content -LiteralPath (Join-Path $script:real.Output "shard-$shard.json") -Raw | ConvertFrom-Json
+            "$($raw.PesterRequested) $($raw.Pester) $(@($raw.PesterModules).Count) $($raw.PesterModules[0].Version)" | Should -Be "$($script:engineVersion) $($script:engineVersion) 1 $($script:engineVersion)" -Because "shard $shard"
+            $nunit = [xml](Get-Content -LiteralPath (Join-Path $script:real.Output "shard-$shard.xml") -Raw)
+            ($null -ne $nunit.DocumentElement) | Should -BeTrue -Because "shard $shard writes its NUnit file"
+        }
+        $document.Receipt.PesterRequested | Should -Be $script:engineVersion
+        $run.Output | Should -BeLike "*Engine: Pester $($script:engineVersion) (*"
+    }
+
+    It 'real Pester shards, the shapes measured per engine: the totals, the reason given for each file, what Pester counted for the files with no failed test, and the NUnit test cases' {
+        $shape = $script:realShapes[$script:engineVersion]
+        if ($null -eq $shape) {
+            Set-ItResult -Inconclusive -Because "the result shapes of Pester $($script:engineVersion) are not characterised. Run this file under it, read what the real shards wrote, and add a row to realShapes; the test above already checks, on any engine, that every file that did not pass fails the run"
+            return
+        }
+        $run = $script:processRun.real
+        Get-SummaryTotals $run.Output | Should -Be $shape.Totals -Because 'Passed Failed Skipped NotRun Inconclusive Total Containers Shards: the only failed test is the one in a-fail'
+
         $failures = @((Read-Document $script:real).Failures)
         $notPassed = (@($failures | Where-Object { $_.Check -eq 'ContainerNotPassed' } | ForEach-Object { $_.Message }) | Sort-Object) -join "`n"
-        @($failures | Where-Object { $_.Check -eq 'ContainerNotPassed' }).Count | Should -Be 5 -Because 'a-fail has a failed test, and the other four have none'
-        $notPassed | Should -BeLike '*a-fail.Tests.ps1 did not pass (result Failed)*'
-        $notPassed | Should -BeLike '*b-parse.Tests.ps1 did not pass (result Failed; 1 error record(s)*Missing closing*'
-        $notPassed | Should -BeLike '*c-before.Tests.ps1 did not pass (result Failed; 1 error record(s), the first: discovery-marker-before)*'
-        $notPassed | Should -BeLike '*d-late.Tests.ps1 did not pass (result Passed; 1 error record(s), the first: discovery-marker-after)*'
-        $notPassed | Should -BeLike '*e-empty.Tests.ps1 did not pass (result NotRun)*'
-        (Get-FailureChecks $script:real) | Should -Not -BeLike '*Shard*' -Because 'both shards ran to the end and wrote a result; no check about the processes or the result files fired'
-        (Get-FailureChecks $script:real) | Should -Not -BeLike '*ContainerCount*'
+        @($failures | Where-Object { $_.Check -eq 'ContainerNotPassed' }).Count | Should -Be $shape.NotPassed.Count -Because 'a-fail has a failed test, and the other four have none'
+        foreach ($name in $shape.NotPassed.Keys) { $notPassed | Should -BeLike "*$name $($shape.NotPassed[$name])*" -Because $name }
+        (Get-FailureChecks $script:real) | Should -Not -BeLike '*ContainerCount*' -Because 'every file came back as a container'
         @($failures | Where-Object { $_.Check -eq 'TestsFailed' }).Count | Should -Be 1
 
         # What Pester itself counted for the four files that have no failed test: none, whatever the file did.
@@ -1233,15 +1541,12 @@ Describe 'throws after it registered its tests' {
             foreach ($container in @((Get-Content -LiteralPath (Join-Path $script:real.Output "shard-$shard.json") -Raw | ConvertFrom-Json).Containers)) { $byName[(Split-Path -Leaf $container.Path)] = $container }
         }
         foreach ($name in 'b-parse.Tests.ps1', 'c-before.Tests.ps1', 'd-late.Tests.ps1', 'e-empty.Tests.ps1') { $byName[$name].Failed | Should -Be 0 -Because $name }
-        $byName['d-late.Tests.ps1'].Result | Should -Be 'Passed' -Because 'Pester 5.7.1 calls a Describe that throws after its tests were registered Passed'
-        $byName['d-late.Tests.ps1'].Passed | Should -Be 2
+        $byName['d-late.Tests.ps1'].Result | Should -Be $shape.LateResult -Because 'how this engine reports a Describe that throws after its tests were registered'
+        $byName['d-late.Tests.ps1'].Passed | Should -Be $shape.LatePassed
 
-        $run.Output | Should -BeLike '*one failing test.fails with a marker*'
-        $run.Output | Should -BeLike '*expected-marker*'
-        $run.Output | Should -BeLike '*Suite FAILED*'
         $testCases = 0
         foreach ($shard in 1..2) { $testCases += @(([xml](Get-Content -LiteralPath (Join-Path $script:real.Output "shard-$shard.xml") -Raw)).SelectNodes('//test-case')).Count }
-        $testCases | Should -Be 5 -Because 'the NUnit files together carry every test that ran, the skipped one included'
+        $testCases | Should -Be $shape.TestCases -Because 'the NUnit files together carry every test that ran, the skipped one included'
     }
 
     It 'stand-in worker, a failing run: sums the shards that reported, fails the one that crashed, and never reads a stale result' {
@@ -1271,7 +1576,7 @@ Describe 'throws after it registered its tests' {
         (Get-FileHash -LiteralPath $script:fail.Timings -Algorithm SHA256).Hash | Should -Be $script:failTimingsBefore
     }
 
-    It 'stand-in worker, a passing run: exits 0, runs no more shards than files, hands the pins to every shard, and rewrites the timings' {
+    It 'stand-in worker, a passing run: exits 0, runs no more shards than files, hands the engine and the pins to every shard, writes the receipt, and rewrites the timings' {
         $run = $script:processRun.pass
         $run.ExitCode | Should -Be 0 -Because $run.Output
         $run.Output | Should -BeLike '*Only 2 test file(s): running 2 shard(s), not 5.*'
@@ -1281,8 +1586,20 @@ Describe 'throws after it registered its tests' {
         $document.Verdict | Should -Be 'PASS'
         $document.Shards | Should -Be 2
         foreach ($shard in 1..2) {
-            (Get-Content -LiteralPath (Join-Path $script:pass.Output "shard-$shard.log") -Raw) | Should -BeLike '*pins=LoaSuiteFakeA=1.2.3,LoaSuiteFakeB=2.0*'
+            (Get-Content -LiteralPath (Join-Path $script:pass.Output "shard-$shard.log") -Raw) | Should -BeLike "*pester=$($script:engineVersion), pins=LoaSuiteFakeA=1.2.3,LoaSuiteFakeB=2.0*"
+            (Get-Content -LiteralPath (Join-Path $script:pass.Output "shard-$shard.job.json") -Raw | ConvertFrom-Json).PesterVersion | Should -Be $script:engineVersion
+            $document.ShardResults[$shard - 1].Pester | Should -Be $script:engineVersion
         }
+
+        # The receipt: the engine asked for and the folder it was found in, the PowerShell, and the source (a test directory
+        # outside any git work tree here, so no commit), and the command line that ran it.
+        $receipt = $document.Receipt
+        $receipt.PesterRequested | Should -Be $script:engineVersion
+        $receipt.PesterPath | Should -Be (@(Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -eq [version]$script:engineVersion })[0].ModuleBase)
+        $receipt.PowerShell | Should -Be $PSVersionTable.PSVersion.ToString()
+        "[$($receipt.Commit)] [$($receipt.SourceNote)]" | Should -Be '[] [git found no work tree it could read here]'
+        $receipt.CommandLine | Should -BeLike "*-PesterVersion*$($script:engineVersion)*"
+        $run.Output | Should -BeLike "*Engine: Pester $($script:engineVersion) ($($receipt.PesterPath)) on PowerShell*source: no commit (git found no work tree it could read here)*"
 
         $run.Output | Should -BeLike '*Timings written:*'
         $back = Import-PowerShellDataFile -LiteralPath $script:pass.Timings
@@ -1294,7 +1611,43 @@ Describe 'throws after it registered its tests' {
         Test-Path -LiteralPath "$($script:pass.Timings).tmp" | Should -BeFalse
     }
 
-    It '-PlanOnly writes and prints the split, starts nothing, and leaves no shard file behind' {
+    It 'stand-in worker, a shard that says another Pester ran it: fails the run for that shard alone, naming both versions' {
+        $run = $script:processRun.engine
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        (Get-FailureChecks $script:engine) | Should -Be 'PesterEngine'
+        $failure = @((Read-Document $script:engine).Failures)[0]
+        $failure.Message | Should -BeLike "*ran Pester 0.0.1, not the requested $($script:engineVersion)*"
+        $failure.Shard | Should -Be (@((Read-Document $script:engine).ShardResults | Where-Object { $_.Pester -eq '0.0.1' })[0].Shard)
+        Get-SummaryTotals $run.Output | Should -Be '5 0 0 0 0 5 2 2' -Because 'the counts of both shards still add up; only the engine is wrong'
+    }
+
+    It 'the real worker under a stand-in engine: every shard imports the version asked for, records it with its folder, and is judged by it' {
+        $run = $script:processRun.fakeEngine
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Output | Should -BeLike '*Suite passed.*'
+        Get-SummaryTotals $run.Output | Should -Be '2 0 0 0 0 2 2 2'
+        $folder = Join-Path (Join-Path $script:fakeEngineRoot 'Pester') $script:fakeEngineVersion
+        $document = Read-Document $script:fakeEngineCase
+        $document.Receipt.PesterRequested | Should -Be $script:fakeEngineVersion
+        $document.Receipt.PesterPath | Should -Be $folder -Because 'the preflight found the stand-in on the module path'
+        foreach ($shard in 1..2) {
+            $raw = Get-Content -LiteralPath (Join-Path $script:fakeEngineCase.Output "shard-$shard.json") -Raw | ConvertFrom-Json
+            "$($raw.PesterRequested) $($raw.Pester) $(@($raw.PesterModules).Count)" | Should -Be "$($script:fakeEngineVersion) $($script:fakeEngineVersion) 1" -Because "shard $shard"
+            $raw.PesterModules[0].Path | Should -Be $folder -Because "shard $shard loaded the stand-in, not the installed Pester"
+        }
+        $run.Output | Should -BeLike "*Engine: Pester $($script:fakeEngineVersion) ($folder)*"
+    }
+
+    It 'refuses an engine that is not installed with exit code 1, before any shard starts or anything is written' {
+        @(Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -eq [version]$script:absentEngine }).Count | Should -Be 0 -Because 'the case needs a version nobody installed'
+        $run = $script:processRun.missing
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        $run.Output | Should -BeLike "*Pester $($script:absentEngine) is not installed*Installed:*$($script:engineVersion)*"
+        Test-Path -LiteralPath $script:missingMarker | Should -BeFalse -Because 'no worker may start'
+        Test-Path -LiteralPath $script:missing.Output | Should -BeFalse -Because 'the preflight comes before the output directory is made'
+    }
+
+    It '-PlanOnly writes and prints the split, starts nothing, and leaves no shard file behind, even for an engine that is not installed' {
         $run = $script:processRun.plan
         $run.ExitCode | Should -Be 0 -Because $run.Output
         $run.Output | Should -BeLike '*Suite plan: 2 test files in 2 shard(s)*'

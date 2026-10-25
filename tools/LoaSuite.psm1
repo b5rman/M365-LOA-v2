@@ -11,6 +11,11 @@
 #
 # The shard object the judging functions read has: Shard (number), TimedOut, ExitCode, Result (the
 # parsed result from Read-ShardResult, or $null), Problem (why Result is $null) and ResultPath.
+#
+# The Pester engine is chosen once per run (Invoke-LoaSuite.ps1 -PesterVersion, 5.7.1 unless told otherwise)
+# and travels in each shard's job. A shard imports exactly that version, in a process of its own, and its
+# result records the version that actually ran and every Pester module loaded after the run, so the judge
+# fails a shard that ran anything else. Engines are never switched inside a running process.
 
 Set-StrictMode -Version Latest
 # A module function does not see the caller's $ErrorActionPreference, so a failing Import-PowerShellDataFile
@@ -178,6 +183,17 @@ function Read-ShardResult {
             Passed = [int]$json.Passed; Failed = [int]$json.Failed; Skipped = [int]$json.Skipped
             NotRun = [int]$json.NotRun; Total = [int]$json.Total
             Inconclusive = [int](Get-OptionalProperty -Object $json -Name 'Inconclusive' -Default 0)
+            # The engine receipt. A result without it reads as blank here, and the judge fails it (PesterEngine):
+            # a shard that cannot say which Pester ran it proves nothing about the engine that was asked for.
+            PesterRequested = [string](Get-OptionalProperty -Object $json -Name 'PesterRequested' -Default '')
+            Pester = [string](Get-OptionalProperty -Object $json -Name 'Pester' -Default '')
+            PesterModules = @(@(Get-OptionalProperty -Object $json -Name 'PesterModules' -Default @()) | Where-Object { $null -ne $_ } | ForEach-Object {
+                [pscustomobject]@{
+                    Version = [string](Get-OptionalProperty -Object $_ -Name 'Version' -Default '')
+                    Path = [string](Get-OptionalProperty -Object $_ -Name 'Path' -Default '')
+                }
+            })
+            PowerShell = [string](Get-OptionalProperty -Object $json -Name 'PowerShell' -Default '')
             Failures = @(Get-OptionalProperty -Object $json -Name 'Failures' -Default @() | ForEach-Object { [string]$_ })
             Containers = @(@($json.Containers) | ForEach-Object {
                 [pscustomobject]@{
@@ -203,11 +219,33 @@ function Get-RelativeKey {
     return $relative
 }
 
+function Get-ShardEngineProblem {
+    # What is wrong with a shard's engine receipt, or '' when it ran the requested Pester and only that one.
+    # Two readings, because they can disagree: the version Pester's own run object reports (the engine that
+    # ran Invoke-Pester), and the Pester modules loaded in the shard after the run (a test that imported a
+    # second Pester would leave the later tests running against it).
+    param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)][string]$PesterVersion)
+    $problems = [System.Collections.Generic.List[string]]::new()
+    if (-not $Result.Pester) {
+        $problems.Add('recorded no Pester version, so which engine ran is unknown')
+    } elseif ($Result.Pester -ne $PesterVersion) {
+        $problems.Add("ran Pester $($Result.Pester), not the requested $PesterVersion")
+    }
+    $loaded = @($Result.PesterModules | ForEach-Object { $_.Version })
+    if ($loaded.Count -eq 0) {
+        $problems.Add('recorded no loaded Pester module')
+    } elseif ($loaded.Count -gt 1 -or $loaded[0] -ne $PesterVersion) {
+        $problems.Add("had Pester $($loaded -join ', ') loaded after its run, not $PesterVersion alone")
+    }
+    return ($problems -join '; ')
+}
+
 function Get-ShardFailure {
     param(
         [Parameter(Mandatory)]$Shard,
         [Parameter(Mandatory)][string]$TestRoot,
-        [Parameter(Mandatory)][int]$TimeoutSeconds
+        [Parameter(Mandatory)][int]$TimeoutSeconds,
+        [Parameter(Mandatory)][string]$PesterVersion
     )
     $number = $Shard.Shard
     $found = [System.Collections.Generic.List[object]]::new()
@@ -222,6 +260,10 @@ function Get-ShardFailure {
         return $found
     }
     $result = $Shard.Result
+    $engineProblem = Get-ShardEngineProblem -Result $result -PesterVersion $PesterVersion
+    if ($engineProblem) {
+        Add-Failure -List $found -Check 'PesterEngine' -Shard $number -Message "shard ${number}: $engineProblem"
+    }
     if ($result.Result -ne 'Passed') {
         Add-Failure -List $found -Check 'PesterVerdict' -Shard $number -Message "shard ${number}: Pester reported the run as '$($result.Result)'"
     }
@@ -304,11 +346,100 @@ function ConvertTo-PinList {
     $entries = @($Spec | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     foreach ($entry in $entries) {
         if ($entry -match '^(?<name>[^=\s]+)=(?<version>\d+(\.\d+){1,3})$') {
+            # The pins are imported after the engine, so a Pester pin would load a second Pester over the chosen one.
+            if ($Matches['name'] -eq 'Pester') { throw "-PinnedModule cannot name Pester ('$entry'): the engine is chosen with -PesterVersion." }
             [pscustomobject]@{ Name = $Matches['name']; Version = $Matches['version'] }
         } else {
             throw "-PinnedModule entries are Name=Version (for example ImportExcel=7.8.10), got '$entry'."
         }
     }
+}
+
+# -- the engine and the receipt ------------------------------------------------------------------
+
+function ConvertTo-PesterVersion {
+    # A release version of three numbers. Import-Module -RequiredVersion cannot tell a prerelease apart, and
+    # [version] reads '6.2' as different from '6.2.0', so neither form is accepted.
+    param([AllowNull()][AllowEmptyString()][string]$Value)
+    $text = if ($null -eq $Value) { '' } else { $Value.Trim() }
+    if ($text -notmatch '^\d+\.\d+\.\d+$') { throw "-PesterVersion is a release version of three numbers (for example 5.7.1), got '$Value'." }
+    return $text
+}
+
+function Get-PesterHostRequirement {
+    # The lowest PowerShell a Pester engine runs on: Pester 6 needs 7.4 (pester.dev, installation; 6.0.0 release
+    # notes). Below 6, the runner's own floor, 7.2, which the #Requires lines of the three tool files declare.
+    # Three parts, like the host version it is compared with: [version]'7.4' sorts BELOW '7.4.0'.
+    param([Parameter(Mandatory)][string]$PesterVersion)
+    if (([version]$PesterVersion).Major -ge 6) { return [version]'7.4.0' }
+    return [version]'7.2.0'
+}
+
+function Assert-PesterEngine {
+    # The host preflight, before any shard starts: this PowerShell can run the chosen engine, and the engine is
+    # installed where the shards will look for it. Returns the folder of the matching module, for the receipt.
+    # -Available is what Get-Module -ListAvailable -Name Pester returns (anything with Version and ModuleBase).
+    param(
+        [Parameter(Mandatory)][string]$PesterVersion,
+        [Parameter(Mandatory)][version]$HostVersion,
+        [AllowEmptyCollection()][object[]]$Available = @()
+    )
+    $needed = Get-PesterHostRequirement -PesterVersion $PesterVersion
+    if ($HostVersion -lt $needed) {
+        throw "Pester $PesterVersion needs PowerShell $needed or later, and this is PowerShell $HostVersion. Run on a newer PowerShell, or choose an engine this host supports with -PesterVersion."
+    }
+    $wanted = [version]$PesterVersion
+    $match = @($Available | Where-Object { $null -ne $_ -and $_.Version -eq $wanted }) | Select-Object -First 1
+    if ($null -eq $match) {
+        $found = @($Available | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.Version } | Sort-Object -Unique { [version]$_ } -Descending)
+        $listed = if ($found.Count -gt 0) { $found -join ', ' } else { 'none' }
+        throw "Pester $PesterVersion is not installed on the module path the shards use (PSModulePath). Installed: $listed. Install it side by side, or choose one of those with -PesterVersion."
+    }
+    return [string]$match.ModuleBase
+}
+
+function Get-SuiteSourceReceipt {
+    # Which tree the suite ran on: the commit at the top of the git work tree holding -Directory, a hash of the
+    # tracked changes on top of it ('' when there are none) and the number of untracked files that git does
+    # not ignore. Best effort: outside a git work tree (or in one git refuses to read), or without git, the commit
+    # is '' and Note says why.
+    param([Parameter(Mandatory)][string]$Directory)
+    $receipt = [ordered]@{ Commit = ''; TrackedChangesSha256 = ''; UntrackedFiles = 0; Note = '' }
+    $git = Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $git) { $receipt.Note = 'git was not found'; return $receipt }
+    $top = @(& $git.Source -C $Directory rev-parse --show-toplevel 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $top.Count -eq 0) { $receipt.Note = 'git found no work tree it could read here'; return $receipt }
+    $root = ([string]$top[0]).Trim()
+    $commit = @(& $git.Source -C $root rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $commit.Count -eq 0) { $receipt.Note = 'the git work tree has no commit'; return $receipt }
+    $receipt.Commit = ([string]$commit[0]).Trim()
+    # Written by git to a file and hashed there: piping a binary diff through PowerShell would re-encode it.
+    $patch = Join-Path ([System.IO.Path]::GetTempPath()) ('loasuite-' + [guid]::NewGuid().ToString('N') + '.patch')
+    try {
+        & $git.Source -C $root diff --binary --no-ext-diff --no-textconv "--output=$patch" HEAD 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            $receipt.Note = 'git diff failed, so the tracked changes are unknown'
+        } elseif ((Test-Path -LiteralPath $patch -PathType Leaf) -and (Get-Item -LiteralPath $patch).Length -gt 0) {
+            $receipt.TrackedChangesSha256 = (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash
+        }
+    } finally {
+        Remove-Item -LiteralPath $patch -Force -ErrorAction SilentlyContinue
+    }
+    $untracked = @(& $git.Source -C $root ls-files --others --exclude-standard 2>$null)
+    if ($LASTEXITCODE -eq 0) { $receipt.UntrackedFiles = @($untracked | Where-Object { $_ }).Count }
+    elseif (-not $receipt.Note) { $receipt.Note = 'git ls-files failed, so the untracked files are unknown' }
+    return $receipt
+}
+
+function Format-SuiteReceipt {
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Receipt)
+    $source = if ($Receipt.Commit) {
+        $text = "commit $($Receipt.Commit)"
+        if ($Receipt.TrackedChangesSha256) { $text += " with tracked changes (sha256 $($Receipt.TrackedChangesSha256))" }
+        if ($Receipt.UntrackedFiles -gt 0) { $text += " and $($Receipt.UntrackedFiles) untracked file(s)" }
+        $text
+    } else { "no commit ($($Receipt.SourceNote))" }
+    return "Engine: Pester $($Receipt.PesterRequested) ($($Receipt.PesterPath)) on PowerShell $($Receipt.PowerShell); source: $source"
 }
 
 function Assert-SuiteRequest {
@@ -349,7 +480,8 @@ function Get-SuiteResultDocument {
         [Parameter(Mandatory)][object[]]$Shard,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Failure,
         [Parameter(Mandatory)][double]$WallSeconds,
-        [Parameter(Mandatory)][int]$FileCount
+        [Parameter(Mandatory)][int]$FileCount,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Receipt
     )
     return [ordered]@{
         Verdict = $(if ($Failure.Count -eq 0) { 'PASS' } else { 'FAIL' })
@@ -357,10 +489,16 @@ function Get-SuiteResultDocument {
         Total = $Total.Total; Containers = $Total.Containers; Files = $FileCount
         Shards = $Shard.Count
         Seconds = [math]::Round($WallSeconds, 1)
+        Receipt = $Receipt
         ShardResults = @($Shard | ForEach-Object {
+            $parsed = $_.Result
             [ordered]@{
                 Shard = $_.Shard; Files = $_.Plan.Files.Count; Seconds = [math]::Round($_.Seconds, 1)
-                ExitCode = $_.ExitCode; TimedOut = $_.TimedOut; HasResult = ($null -ne $_.Result)
+                ExitCode = $_.ExitCode; TimedOut = $_.TimedOut; HasResult = ($null -ne $parsed)
+                # What the shard itself says ran it; blank for a shard that left no result.
+                Pester = $(if ($null -ne $parsed) { $parsed.Pester } else { '' })
+                PesterModules = @(if ($null -ne $parsed) { $parsed.PesterModules | ForEach-Object { [ordered]@{ Version = $_.Version; Path = $_.Path } } })
+                PowerShell = $(if ($null -ne $parsed) { $parsed.PowerShell } else { '' })
             }
         })
         Failures = @($Failure | ForEach-Object { [ordered]@{ Check = $_.Check; Shard = $_.Shard; Message = $_.Message } })
@@ -563,12 +701,25 @@ function Get-ShardFailureLine {
 
 function Import-ShardModule {
     param([Parameter(Mandatory)]$Job)
+    # Everything is checked before anything is imported, so a refused job loads nothing.
+    $engine = [string](Get-OptionalProperty -Object $Job -Name 'PesterVersion' -Default '')
+    if (-not $engine) { throw 'The job names no Pester version (PesterVersion); the runner writes one into every job.' }
+    $pins = @(Get-OptionalProperty -Object $Job -Name 'PinnedModules' -Default @() | Where-Object { $null -ne $_ })
+    foreach ($pin in $pins) {
+        if ([string]$pin.Name -eq 'Pester') { throw "The job pins Pester $($pin.Version) among its modules; the engine is the job's PesterVersion, and a second import would load another Pester over it." }
+    }
+    # One engine per process, never switched inside one: a Pester of another version that is already loaded
+    # would keep its commands next to the new one's.
+    $other = @(Get-Module -Name Pester | Where-Object { $_.Version -ne [version]$engine })
+    if ($other.Count -gt 0) {
+        throw "Pester $(@($other | ForEach-Object { [string]$_.Version }) -join ', ') is already loaded in this process, so Pester $engine cannot be imported here; a shard starts its engine in a fresh process."
+    }
     # -Global: the worker script and the tests it runs find Invoke-Pester and the pinned modules in the
     # global session, not inside this module.
-    Import-Module -Name Pester -RequiredVersion 5.7.1 -Global -ErrorAction Stop
+    Import-Module -Name Pester -RequiredVersion $engine -Global -ErrorAction Stop
     # Same flags as the pin block in .github/workflows/pester.yml: the modules the suite mocks or imports
     # by name are loaded at their pins, in the order given, before any test file runs.
-    foreach ($pin in @(Get-OptionalProperty -Object $Job -Name 'PinnedModules' -Default @() | Where-Object { $null -ne $_ })) {
+    foreach ($pin in $pins) {
         Import-Module -Name $pin.Name -RequiredVersion $pin.Version -DisableNameChecking -Global -ErrorAction Stop
     }
 }
@@ -589,11 +740,19 @@ function Get-ShardConfiguration {
 }
 
 function Write-ShardResult {
-    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)]$Run)
+    # -PesterModule stands in for the Pester modules loaded in the session (Get-Module -Name Pester), which is what
+    # the worker records after its run; a test passes its own to make the receipt predictable.
+    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)]$Run, [AllowNull()][AllowEmptyCollection()][object[]]$PesterModule = $null)
+    if ($null -eq $PesterModule) { $PesterModule = @(Get-Module -Name Pester) }
     $duration = Get-OptionalProperty -Object $Run -Name 'Duration' -Default $null
     $result = [ordered]@{
         Shard = [int]$Job.Shard
-        Pester = '5.7.1'
+        # The receipt: the version the job asked for, the version Pester's run object says ran Invoke-Pester (the
+        # module that executed it), every Pester module loaded once the run was over, and the PowerShell it ran on.
+        PesterRequested = [string](Get-OptionalProperty -Object $Job -Name 'PesterVersion' -Default '')
+        Pester = [string](Get-OptionalProperty -Object $Run -Name 'Version' -Default '')
+        PesterModules = @($PesterModule | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ Version = [string]$_.Version; Path = [string]$_.ModuleBase } })
+        PowerShell = [string](Get-OptionalProperty -Object $Run -Name 'PSVersion' -Default '')
         Result = [string]$Run.Result
         Passed = [int]$Run.PassedCount
         Failed = [int]$Run.FailedCount
@@ -612,7 +771,8 @@ function Write-ShardResult {
 
 Export-ModuleMember -Function Format-Duration, Get-SuiteTestFile, Get-SuiteTiming, Get-SuitePlan,
     Read-ShardResult, Get-ShardFailure, Get-ContainerCountFailure, Get-SuiteTotal,
-    ConvertTo-PinList, Assert-SuiteRequest, Clear-SuiteOutput, Get-SuitePlanDocument, Get-SuiteResultDocument, Format-SuiteSummary,
+    ConvertTo-PinList, ConvertTo-PesterVersion, Get-PesterHostRequirement, Assert-PesterEngine, Get-SuiteSourceReceipt, Format-SuiteReceipt,
+    Assert-SuiteRequest, Clear-SuiteOutput, Get-SuitePlanDocument, Get-SuiteResultDocument, Format-SuiteSummary,
     Get-MeasuredDuration, Format-SuiteTiming, Save-SuiteTiming,
     Close-SuiteShard, Wait-SuiteShard,
     ConvertTo-ContainerEntry, Get-ShardFailureLine, Import-ShardModule, Get-ShardConfiguration, Write-ShardResult
