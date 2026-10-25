@@ -7,7 +7,12 @@
 # Automate licence is redundant only if every premium flow is in an app's context, which this audit cannot see. And 050's Power
 # Platform note listed POWER_AUTOMATE_PER_USER and POWER_AUTOMATE_PREMIUM, which are on no Microsoft list, so a real Power Automate
 # holder never got the note.
-# Now: the row is gone (Power Apps Premium joins the standalone products the mapping check skips), and 050 lists Microsoft's part numbers.
+# Now: the row names the plan Microsoft gives Power Apps Premium, Flow_PowerApps_PerUser, and no per-user Power Automate licence. The row
+# stays, because two readers need it: Get-SkuMailboxGrant reads a row with no Exchange plan as a DETERMINED 'no mailbox' (125's
+# replacement leg), and SkuInventory's suite-mapping check warns about a seven-plan licence with no row; and it is not empty, because 070's
+# Pass 2 reads a row with no live plan as 'every plan switched off' and flags the licence as likely redundant beside any suite. 050 lists
+# Microsoft's part numbers, and the two spellings on no Microsoft list (POWER_AUTOMATE_PER_USER, POWER_AUTOMATE_PREMIUM) are gone from the
+# catalogue's names and prices (owner decision 2026-10-25): an account holding one reads it as a paid licence at an unknown price.
 # Every fixture is synthetic (contoso.com); grid seats are built the way tools/SeatSweep.Worker.ps1 builds them. A scenario that stands
 # down returns $null, and @(... Evaluate ...) of a null is ONE element: results are counted NON-NULL.
 using module ..\modules\Classes.psm1
@@ -103,8 +108,8 @@ BeforeAll {
 }
 
 Describe 'Power Automate catalogue 2026-10-25 -- Power Apps Premium does not include the Power Automate per user plan' {
-    It 'the catalogue holds no suiteIncludes row for Power Apps Premium, and no row names a per-user Power Automate licence as included' {
-        $script:pcSku.SuiteIncludes.ContainsKey('POWERAPPS_PER_USER') | Should -BeFalse -Because 'Microsoft gives Power Apps Premium Flow_PowerApps_PerUser (in-app flows), not the FLOW_PER_USER plan'
+    It 'the Power Apps Premium row names Microsoft''s in-app plan alone, and no row names a per-user Power Automate licence as included' {
+        @($script:pcSku.SuiteIncludes['POWERAPPS_PER_USER']) | Should -Be @('Flow_PowerApps_PerUser') -Because 'Microsoft gives Power Apps Premium Flow_PowerApps_PerUser (in-app flows), not the FLOW_PER_USER plan'
         $script:pcSku.SuiteIncludes.Keys.Count | Should -BeGreaterThan 50 -Because 'non-vacuity: the catalogue loaded'
         foreach ($parent in @($script:pcSku.SuiteIncludes.Keys)) {
             foreach ($licence in @('FLOW_PER_USER', 'FLOW_PER_USER_DEPT', 'POWERAUTOMATE_ATTENDED_RPA')) {
@@ -131,12 +136,14 @@ Describe 'Power Automate catalogue 2026-10-25 -- Power Apps Premium does not inc
         (Get-PcFlagged $recs[0]) | Should -Be @('INTUNE_P2')
         $recs[0].Savings | Should -BeGreaterThan 0
     }
-    It 'Power Apps Premium is a standalone product to the mapping check, so a run that holds it prints no "paid suite not in suiteIncludes" line' {
-        $src = Get-Content -LiteralPath (Join-Path $script:pcRoot 'modules\SkuInventory.psm1') -Raw
-        $m = [regex]::Match($src, '\$suiteValidationSkipRx\s*=\s*\[regex\]''([^'']+)''')
-        $m.Success | Should -BeTrue -Because 'non-vacuity: the skip pattern was read'
-        ([regex]$m.Groups[1].Value).IsMatch('POWERAPPS_PER_USER') | Should -BeTrue
-        ([regex]$m.Groups[1].Value).IsMatch('SPE_E3') | Should -BeFalse -Because 'CONTROL: a suite is still checked'
+    It 'Power Apps Premium still reads as a DETERMINED "no mailbox": its row exists and carries no Exchange plan (125''s replacement leg drops on it, as on master)' {
+        (Get-SkuMailboxGrant -Sku 'POWERAPPS_PER_USER' -SkuData $script:pcSku) | Should -BeExactly 'No'
+        (Get-SkuMailboxGrant -Sku 'FLOW_PER_USER' -SkuData $script:pcSku) | Should -BeExactly 'Unknown' -Because 'CONTROL: a licence with no row and no profile stays undetermined'
+    }
+    It '070 writes nothing on Microsoft 365 E3 beside Power Apps Premium: the row is never read as "every service plan switched off"' {
+        # An EMPTY row would send Power Apps Premium to Pass 2's all-plans-disabled arm and flag it as likely redundant beside any suite.
+        $recs = Invoke-PcEval -Def 'DUPLICATE' -Shape 'nonGuestActive' -Skus @('SPE_E3', 'POWERAPPS_PER_USER')
+        $recs.Count | Should -Be 0
     }
 }
 
@@ -161,5 +168,66 @@ Describe 'Power Automate catalogue 2026-10-25 -- 050''s Power Platform note name
         $recs = Invoke-PcEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3')
         $recs.Count | Should -BeGreaterThan 0
         @($recs | Where-Object { $_.Text -like '* Note: user holds *' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Power Automate catalogue 2026-10-25 -- the two spellings Microsoft does not list are unknown, unpriced licences that book nothing' {
+    # POWER_AUTOMATE_PER_USER (13.00) and POWER_AUTOMATE_PREMIUM (14.00) came over from the v0.7.1 baseline; neither is on Microsoft's
+    # "Product names and service plan identifiers for licensing". Owner decision 2026-10-25: remove both names and prices, add no alias, and
+    # read either one, should it ever appear in imported or historical data, as a paid licence at an unknown price -- never free, never
+    # covered, and never the source of a booked saving.
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        function script:Invoke-PcRow {
+            param([string]$Shape, [string[]]$Skus)
+            $seat = New-PcSeat -Shape $Shape -Skus $Skus
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios $script:pcScenarios -Context $seat.Ctx -TenantContext $seat.Tenant)
+            if ((Get-ScenarioErrorTotal) -gt 0) { throw "a scenario threw on $Shape / $($Skus -join '+')" }
+            $row = Build-UserRow -Context $seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)
+            return @{ Seat = $seat; Recs = $recs; Row = $row }
+        }
+    }
+    It 'neither spelling is named, priced or aliased in the catalogue, and the two Microsoft licences stay named and priced' {
+        foreach ($fake in @('POWER_AUTOMATE_PER_USER', 'POWER_AUTOMATE_PREMIUM')) {
+            $script:pcSku.FriendlyNames.ContainsKey($fake) | Should -BeFalse -Because "$fake is on no Microsoft list"
+            $script:pcSku.MonthlyPrices.ContainsKey($fake) | Should -BeFalse -Because "$fake has no supported price"
+            foreach ($mapName in @('PlanCapabilityAliases', 'SkuCoverageAliases')) {
+                if (-not $script:pcSku.Contains($mapName)) { continue }
+                $map = $script:pcSku[$mapName]
+                @($map.Keys) | Should -Not -Contain $fake -Because "no alias is made of a name Microsoft does not use ($mapName)"
+                @($map.Values | ForEach-Object { $_ }) | Should -Not -Contain $fake -Because "no alias points at it ($mapName)"
+            }
+        }
+        foreach ($real in @('FLOW_PER_USER', 'POWERAUTOMATE_ATTENDED_RPA')) {
+            $script:pcSku.FriendlyNames.ContainsKey($real) | Should -BeTrue -Because "$real is Microsoft's part number"
+            [decimal]$script:pcSku.MonthlyPrices[$real] | Should -BeGreaterThan 0 -Because "$real keeps its verified price"
+        }
+    }
+    It '<Sku>, held by an account, reads as a paid licence at an unknown price: no price, not understood, not recognised free, on the unknown list' -ForEach @(
+        @{ Sku = 'POWER_AUTOMATE_PER_USER' }
+        @{ Sku = 'POWER_AUTOMATE_PREMIUM' }
+    ) {
+        [decimal](Get-SkuMonthlyPrice $Sku) | Should -Be ([decimal]0)
+        (Test-SkuUnderstood -Sku $Sku -SkuData $script:pcSku) | Should -BeFalse
+        (Test-SkuRecognisedFree -Sku $Sku -SkuData $script:pcSku) | Should -BeFalse -Because 'an unpriced licence is paid at an unknown price, never free'
+        @(Get-LoaUnknownSkus -SkuList @('SPE_E3', $Sku) -SkuData $script:pcSku) | Should -Contain $Sku
+    }
+    It 'no card books a saving on <Sku>, and the row books no more than the same seat without it (<Shape>, <Beside>)' -ForEach @(
+        @{ Sku = 'POWER_AUTOMATE_PER_USER'; Shape = 'nonGuestNoAct'; Beside = @('SPE_E3') }
+        @{ Sku = 'POWER_AUTOMATE_PER_USER'; Shape = 'nonGuestActive'; Beside = @('SPE_E3') }
+        @{ Sku = 'POWER_AUTOMATE_PER_USER'; Shape = 'nonGuestNoAct'; Beside = @() }
+        @{ Sku = 'POWER_AUTOMATE_PREMIUM'; Shape = 'nonGuestNoAct'; Beside = @('SPE_E3') }
+        @{ Sku = 'POWER_AUTOMATE_PREMIUM'; Shape = 'nonGuestActive'; Beside = @('SPE_E3') }
+        @{ Sku = 'POWER_AUTOMATE_PREMIUM'; Shape = 'nonGuestNoAct'; Beside = @() }
+    ) {
+        $with = Invoke-PcRow -Shape $Shape -Skus (@($Beside) + $Sku)
+        $twin = Invoke-PcRow -Shape $Shape -Skus @($Beside)
+        $with.Seat.Ctx.HasUnknownSku | Should -BeTrue -Because 'non-vacuity: the seat holds the unknown licence'
+        $with.Seat.Ctx.AnnualCost | Should -Be $twin.Seat.Ctx.AnnualCost -Because 'the unknown licence adds nothing to the cost'
+        foreach ($rec in @($with.Recs | Where-Object { [decimal]$_.Savings -gt 0 })) {
+            (Get-PcFlagged $rec) | Should -Not -Contain $Sku -Because "$($rec.Tag) books $($rec.Savings) and must not claim the unknown licence"
+        }
+        [decimal]$with.Row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual ([decimal]$twin.Row.'Estimated Annual Savings (EUR)') -Because 'an unsupported price never adds a booked saving'
     }
 }

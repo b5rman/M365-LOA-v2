@@ -79108,8 +79108,8 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
 Describe '125 round-5 review -- an undetermined licence keeps its replacement plan, and a claimed seat keeps its finding' {
     <#
     Round 4 gated the Exchange leg on Test-SkuKnown, so the escape only fired for spellings
-    the catalogue has never seen -- and 568 of the 670 spellings it names or prices (567 of
-    the 669 it names) read 'Unknown' from Get-SkuMailboxGrant, having no ExchangeTier, no
+    the catalogue has never seen -- and 566 of the 668 spellings it names or prices (565 of
+    the 667 it names, 2026-10-25) read 'Unknown' from Get-SkuMailboxGrant, having no ExchangeTier, no
     bundle row of their own, no EXCHANGE partnumber prefix and no standalone-Windows
     spelling, several of them real mailbox-bearing products. Those lost
     the leg and the figure rose on an ABSENCE of evidence. Round 4 also gated the Tier-1
@@ -80059,7 +80059,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the account HOLDS that capability, so 110 raises no gap for it and states no cost'
         }
 
-        It 'THE CENSUS this file reasons with, on both bases (669 named / 670 named-or-priced)' {
+        It 'THE CENSUS this file reasons with, on both bases (667 named / 668 named-or-priced)' {
             # R6-4. The two review passes counted different populations and both were right;
             # the basis travels with the number wherever it appears. 2026-10-01: +1 on both bases
             # and +1 Unknown -- MICROSOFT_365_COPILOT_FOR_BUSINESS, named and priced, reads Unknown
@@ -80069,16 +80069,18 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # Business Premium's row, Unknown -> Yes (Unknown 559 -> 558, Yes 67 -> 68).
             # 2026-10-11 (names and prices): ten names added by tools/Update-SkuFriendlyNames.ps1, none
             # with a suite row or a capability profile, so +10 on both bases and +10 Unknown
-            # (558 -> 568); the 35 price rows landed on spellings the catalogue already named.
+            # (558 -> 568); the 35 price rows landed on spellings the catalogue already named. 2026-10-25: the two Power
+            # Automate spellings on no Microsoft list are gone (-2 on both bases, -2 Unknown: 568 -> 566); Power Apps Premium
+            # keeps its bundle row, now naming the in-app plan, so it stays a determined No.
             $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
             $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
-            $named.Count | Should -Be 669
-            $union.Count | Should -Be 670
+            $named.Count | Should -Be 667
+            $union.Count | Should -Be 668
             $c = @{ Yes = 0; No = 0; Unknown = 0 }
             foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
             $c['Yes'] | Should -Be 68
             $c['No'] | Should -Be 34
-            $c['Unknown'] | Should -Be 568
+            $c['Unknown'] | Should -Be 566
         }
     }
 

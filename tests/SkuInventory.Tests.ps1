@@ -1437,7 +1437,7 @@ Describe 'Standalone products do not trip the suite mapping warning' {
         # 2026-10-01: both Copilot Business spellings -- the pattern is case-sensitive, so the
         # tenant's upper-case String ID needs its own alternative.
         foreach ($s in @('POWER_BI_PRO','PBI_PREMIUM_PER_USER','PROJECT_P1','THREAT_INTELLIGENCE',
-                         'FLOW_PER_USER','POWERAPPS_PER_USER','MDATP_XPLAT','Power_Virtual_Agents','VISIO_PLAN2_DEPT',
+                         'FLOW_PER_USER','MDATP_XPLAT','Power_Virtual_Agents','VISIO_PLAN2_DEPT',
                          'Microsoft_365_Copilot_Business','MICROSOFT_365_COPILOT_FOR_BUSINESS')) {
             $rx.IsMatch($s) | Should -BeTrue -Because "$s is a standalone product, not an unmapped suite"
         }

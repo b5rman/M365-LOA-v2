@@ -7151,10 +7151,10 @@ function Get-SkuMailboxGrant {
         replacement Exchange Online plan for the mailbox the licences it proposes to hand
         back were supplying. There the boolean is not enough, because the leg LOWERS a booked
         figure -- so a determined "no mailbox" must drop it while an UNDETERMINED answer must
-        keep it. Test-SkuGrantsMailbox's $false conflates the two: 568 of the 670 spellings the
+        keep it. Test-SkuGrantsMailbox's $false conflates the two: 566 of the 668 spellings the
         catalogue names or prices read 'Unknown' here -- no ExchangeTier, no suiteIncludes row of
-        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (567 of
-        the 669 it names; the one spelling in the wider basis is priced but unnamed. 586 lack a
+        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (565 of
+        the 667 it names; the one spelling in the wider basis is priced but unnamed. 584 lack a
         tier and a row; the 18 of those that still resolve are the 13 EXCHANGE-prefixed
         partnumbers, which read 'Yes', and the 5 Windows spellings, which read 'No') -- and real
         mailbox-bearing products sit among them (Office 365 E2/E4,
