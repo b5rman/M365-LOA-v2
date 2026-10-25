@@ -27,7 +27,8 @@
     BI activity log -- sees it on that seat and on no other. The audit-log fields are then stamped on
     the seat's context by the swept tree's own Set-AuditLogContextFields, from the AuditLog* keys a
     trait put on that tenant, as the orchestrator stamps every user (a tree from before the function
-    leaves the fields at their class default).
+    leaves the fields at their class default). Every seat's tenant carries the swept tree's own
+    audit-log confirmation list, as the orchestrator threads it, unless a trait names its own.
 
     Alongside the seats the run records what the comparator needs to attribute a change: the
     scenario catalogue with the tags each file can emit (top-level Tag plus every rec-level .Tag
@@ -85,6 +86,17 @@ Import-Module (Join-Path $Root 'modules\OutputWriter.psm1') -Force -DisableNameC
 # those scenarios either.
 $pbiCollectorPath = Join-Path $Root 'modules\PbiActivityCollection.psm1'
 if (Test-Path $pbiCollectorPath) { Import-Module $pbiCollectorPath -Force -DisableNameChecking }
+# The audit-log confirmation list (AuditLogCollection's Get-AuditLogConfirmedFamilies), which the orchestrator threads into every
+# TenantContext as AuditLogConfirmedFamilies. Only that one function is imported from the collector. A tree from before the list
+# (PR #366) has none: its seats carry no such key, which every reader takes as "no family confirmed", as that tree's audit did.
+$treeConfirmedFamilies = $null
+$auditLogCollectorPath = Join-Path $Root 'modules\AuditLogCollection.psm1'
+if (Test-Path $auditLogCollectorPath) {
+    Import-Module $auditLogCollectorPath -Function 'Get-AuditLogConfirmedFamilies' -Force -DisableNameChecking
+    if (Get-Command -Name 'Get-AuditLogConfirmedFamilies' -CommandType Function -ErrorAction SilentlyContinue) {
+        $treeConfirmedFamilies = [string[]]@(Get-AuditLogConfirmedFamilies)
+    }
+}
 Import-Module $ScannerPath -Force
 # The comparator's file hash: one definition for the worker that records a hash and the diff
 # that compares it (the worker always comes from the invoking repository's tools/).
@@ -279,6 +291,9 @@ function New-SweepTenant {
     # The audit of a tree with the per-licence helper always hands the scenarios the map (empty
     # for a user with nothing off); a tree without it never does.
     if ($treeHasLicenseOffHelper) { $t.UserLicenseOffTokensMap = @{} }
+    # The orchestrator's [string[]]@(Get-AuditLogConfirmedFamilies), a fresh copy per seat; a trait's _Tenant that names its own
+    # list replaces it on that seat.
+    if ($null -ne $treeConfirmedFamilies) { $t.AuditLogConfirmedFamilies = [string[]]@($treeConfirmedFamilies) }
     if ($WithPstn) {
         $t.AvailableData = @($t.AvailableData) + 'PstnData'
         foreach ($k in $grid.TenantWithPstn.Keys) { $t[$k] = Copy-SweepTenantValue -Value $grid.TenantWithPstn[$k] }

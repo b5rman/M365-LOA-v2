@@ -722,7 +722,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             @{ T = 'alCopilotC';         Cover = $false; Conf = $everyFamily;   Pos = @('CopilotInteractions');            Partial = @() }
             @{ T = 'alLaunchPartialC';   Cover = $false; Conf = $everyFamily;   Pos = @('AppLaunches');                    Partial = @('powerapps') }
             @{ T = 'alMixedC';           Cover = $false; Conf = @('powerapps'); Pos = @('AppLaunches', 'FlowAuthoringEvents'); Partial = @() }
-            @{ T = 'alZeroUnconfirmed';  Cover = $true;  Conf = $null;          Pos = @();                                 Partial = @() }
+            @{ T = 'alZeroUnconfirmed';  Cover = $true;  Conf = 'empty';        Pos = @();                                 Partial = @() }
             @{ T = 'alZeroObserved';     Cover = $false; Conf = $everyFamily;   Pos = @();                                 Partial = @() }
             @{ T = 'alZeroMeasured';     Cover = $true;  Conf = $everyFamily;   Pos = @();                                 Partial = @() }
             @{ T = 'alZeroPartial';      Cover = $true;  Conf = $everyFamily;   Pos = @();                                 Partial = $everyFamily }
@@ -754,7 +754,11 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             $tenant.AuditLogIngestionEnabled | Should -BeTrue -Because $why
             $tenant.AuditLogCoverageConfirmed | Should -Be $f.Cover -Because "$why states the operator's coverage statement exactly as its group needs"
             [int]$tenant.AuditLogWindowDays | Should -Be 90 -Because $why
-            if ($null -eq $f.Conf) { $tenant.ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because "$why is the unconfirmed state, the real one today" }
+            if ($null -eq $f.Conf) { $tenant.ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because "$why names no list of its own: the worker gives the seat the swept tree's list, the real state (2026-10-25)" }
+            elseif ($f.Conf -is [string] -and $f.Conf -eq 'empty') {
+                $tenant.ContainsKey('AuditLogConfirmedFamilies') | Should -BeTrue -Because "$why names an EMPTY list, so it keeps meaning 'no family confirmed' whatever the swept tree confirms (2026-10-25)"
+                @($tenant.AuditLogConfirmedFamilies).Count | Should -Be 0 -Because $why
+            }
             else { @($tenant.AuditLogConfirmedFamilies) | Should -Be @($f.Conf) -Because $why }
             $tenant.AuditLogProfile.ContainsKey($upn) | Should -BeTrue -Because "$why keys its profile entry by the Base UPN, which the worker passes as the lookup key"
             @($tenant.AuditLogProfile.Keys).Count | Should -Be 1 -Because $why
@@ -792,7 +796,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             $trait = $script:grid.Traits[$name]
             @($trait.Keys | Sort-Object) | Should -Be @('_Tenant', '_TenantData') -Because "$name sets tenant data and nothing on the seat"
             $wantKeys = @($tenantKeys)
-            if ($confirmed -contains $name) { $wantKeys = @($tenantKeys + 'AuditLogConfirmedFamilies') }
+            # alZeroUnconfirmed names an EMPTY list (2026-10-25), so it carries the key though it confirms nothing.
+            if ($confirmed -contains $name -or $name -eq 'alZeroUnconfirmed') { $wantKeys = @($tenantKeys + 'AuditLogConfirmedFamilies') }
             @($trait._Tenant.Keys | Sort-Object) | Should -Be @($wantKeys | Sort-Object) -Because "$name's tenant block holds exactly these keys"
             @($trait._Tenant.AuditLogFamilies.Keys | Sort-Object) | Should -Be @('copilot', 'flow', 'powerapps') -Because "$name's family table"
             foreach ($family in @('copilot', 'flow', 'powerapps')) {
@@ -888,7 +893,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($pair in @(@('alCopilotPrompt', 'alCopilotPromptC'), @('alCopilotTeams', 'alCopilotTeamsC'), @('alCopilotWord', 'alCopilotWordC'), @('alCopilot', 'alCopilotC'))) {
             $plain = $script:grid.Traits[$pair[0]]._Tenant.Clone()
             $confirmed = $script:grid.Traits[$pair[1]]._Tenant.Clone()
-            $plain.ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because "$($pair[0]) is the unconfirmed state, the real one today"
+            $plain.ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because "$($pair[0]) names no list of its own (the worker gives the seat the swept tree's list)"
             @($confirmed['AuditLogConfirmedFamilies']) | Should -Be @('powerapps', 'flow', 'copilot') -Because "$($pair[1]) confirms every family"
             $confirmed.Remove('AuditLogConfirmedFamilies')
             (ConvertTo-GridCanonical -Value $confirmed) | Should -BeExactly (ConvertTo-GridCanonical -Value $plain) -Because "$($pair[1]) differs from $($pair[0]) by the confirmation list alone"
@@ -1181,7 +1186,7 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
         }
         $plain = $script:fpGrid.Traits['alMsAgent']._Tenant.Clone()
         $confirmed = $script:fpGrid.Traits['alMsAgentC']._Tenant.Clone()
-        $plain.ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because 'alMsAgent is the unconfirmed state, the real one today'
+        $plain.ContainsKey('AuditLogConfirmedFamilies') | Should -BeFalse -Because 'alMsAgent names no list of its own (the worker gives the seat the swept tree''s list)'
         @($confirmed['AuditLogConfirmedFamilies']) | Should -Be @('powerapps', 'flow', 'copilot') -Because 'alMsAgentC confirms every family'
         $confirmed.Remove('AuditLogConfirmedFamilies')
         (ConvertTo-FpCanonical -Value $confirmed) | Should -BeExactly (ConvertTo-FpCanonical -Value $plain) -Because 'alMsAgentC differs from alMsAgent by the confirmation list alone, so the pair moves a card on that fact alone'
@@ -2787,6 +2792,51 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches legacy-service and bu
         @($bundleSeat.recs|Where-Object tag -eq 'LEGACY_SERVICE').Count|Should -Be 0
         $bundle=@($bundleSeat.recs|Where-Object tag -eq 'BUNDLE_OPPORTUNITY')
         $bundle.Count|Should -Be 1; $bundle[0].savings|Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- every seat carries the swept tree''s own audit-log confirmation list, unless a trait names its own (2026-10-25)' {
+    # The orchestrator threads the collector's confirmation list into every TenantContext ([string[]]@(Get-AuditLogConfirmedFamilies)). Until 2026-10-25 the
+    # worker did not, so a seat whose trait named no list read every family as unconfirmed on BOTH trees and no sweep could show what confirming a family
+    # changes. The worker now imports that one function from the swept tree's collector and gives every seat's tenant a copy; a trait's _Tenant that names
+    # its own list (alFlowC, alZeroUnconfirmed) keeps it. Two trees: a copy of the current tree whose list is emptied, and the current tree (flow and copilot).
+    BeforeAll {
+        $script:cfSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:cfEmpty = Join-Path $TestDrive 'confirm-empty'
+        New-Item -ItemType Directory -Path $script:cfEmpty -Force | Out-Null
+        foreach ($sub in @('modules', 'scenarios')) { Copy-Item -Path (Join-Path $script:repoRoot $sub) -Destination (Join-Path $script:cfEmpty $sub) -Recurse }
+        foreach ($file in @('M365SkuData.json', 'M365SkuPricing.csv')) { Copy-Item -Path (Join-Path $script:repoRoot $file) -Destination $script:cfEmpty }
+        $collectorPath = Join-Path $script:cfEmpty 'modules\AuditLogCollection.psm1'
+        $collectorText = [System.IO.File]::ReadAllText($collectorPath)
+        $shipped = "`$script:AuditLogConfirmedFamilies = [string[]]@('flow', 'copilot')"
+        ([regex]::Matches($collectorText, [regex]::Escape($shipped))).Count | Should -Be 1 -Because 'the copy empties the shipped list at its one literal'
+        [System.IO.File]::WriteAllText($collectorPath, $collectorText.Replace($shipped, "`$script:AuditLogConfirmedFamilies = [string[]]@()"), [System.Text.UTF8Encoding]::new($false))
+        $script:cfOut = Join-Path $TestDrive 'confirm-empty-vs-current'
+        $null = & $script:cfSweep -BaselinePath $script:cfEmpty -CandidatePath $script:repoRoot -GridPath (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -Families 'Enterprise' -PstnData $false `
+            -Shapes @('nonGuestNoActAlFlow', 'nonGuestNoActAlFlowC', 'nonGuestNoActAlZeroUnconfirmed') -Stacks @('SPE_E3') -OutputDirectory $script:cfOut -BaselineLabel 'empty' -CandidateLabel 'current' 6>&1
+        $script:cfBase = Get-Content (Join-Path $script:cfOut 'run-baseline.json') -Raw | ConvertFrom-Json
+        $script:cfCand = Get-Content (Join-Path $script:cfOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-CfSeat { param($Run, [string]$Shape) @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/SPE_E3" })[0] }
+        function script:Get-CfTags { param($Seat) @($Seat.recs | ForEach-Object { [string]$_.tag }) }
+    }
+    It 'runs both trees without a scenario error, on the three seats' {
+        foreach ($run in @($script:cfBase, $script:cfCand)) {
+            [int]$run.scenarioErrors | Should -Be 0
+            foreach ($shape in 'nonGuestNoActAlFlow', 'nonGuestNoActAlFlowC', 'nonGuestNoActAlZeroUnconfirmed') { Get-CfSeat $run $shape | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $shape seat was swept" }
+        }
+    }
+    It 'reads the real-state flow seat through each tree''s own list: NO_ACTIVITY where the list is empty, none where it confirms flow' {
+        Get-CfTags (Get-CfSeat $script:cfBase 'nonGuestNoActAlFlow') | Should -Contain 'NO_ACTIVITY' -Because 'with no family confirmed the flow authoring changes nothing'
+        Get-CfTags (Get-CfSeat $script:cfCand 'nonGuestNoActAlFlow') | Should -Not -Contain 'NO_ACTIVITY' -Because 'the current tree confirms flow, so the account the log shows authoring a flow is at work'
+    }
+    It 'keeps a trait''s own list on both trees: the confirmed twin and the unconfirmed zero are the same seat on each' {
+        foreach ($shape in 'nonGuestNoActAlFlowC', 'nonGuestNoActAlZeroUnconfirmed') {
+            $base = Get-CfSeat $script:cfBase $shape
+            $cand = Get-CfSeat $script:cfCand $shape
+            ($cand.recs | ConvertTo-Json -Depth 8 -Compress) | Should -BeExactly ($base.recs | ConvertTo-Json -Depth 8 -Compress) -Because "$shape names its own list"
+        }
+        Get-CfTags (Get-CfSeat $script:cfCand 'nonGuestNoActAlFlowC') | Should -Not -Contain 'NO_ACTIVITY' -Because 'CONTROL: the twin that names flow is read as at work'
+        Get-CfTags (Get-CfSeat $script:cfCand 'nonGuestNoActAlZeroUnconfirmed') | Should -Contain 'NO_ACTIVITY' -Because 'CONTROL: the zero that names no family is not'
     }
 }
 
