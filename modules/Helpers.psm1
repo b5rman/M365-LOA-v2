@@ -1630,7 +1630,7 @@ function Test-AuditLogAbsenceMeasurable {
              TenantContext key AuditLogConfirmedFamilies), which stays empty until a commit cites a probe run that met design spec section 9's
              acceptance criteria for that family. Until then the family's zeros stay blank in the CSV and no consumer states an absence for it.
         Condition 3 is NOT coverage; it only rules out a dead pipeline. Every consumer that speaks of an absence calls this predicate: the
-        stamping function, the clause helper, the summary buckets, scenario 102. No card raises its confidence above Review on an absence,
+        stamping function, the clause helper (scenario 283 reads a measured absence only through it), the summary buckets. No card raises its confidence above Review on an absence,
         even when this is true. This predicate does not read AuditLogLoaded (a family can only be confirmed, observed and complete on a loaded
         collection); Get-PowerPlatformUseClause does.
 
@@ -2187,7 +2187,8 @@ function Get-PowerPlatformUseClause {
     .SYNOPSIS
         What the audit log says about Power Platform use by this account, for the named families: use, an observed or measured absence, or nothing.
     .DESCRIPTION
-        THE one state helper behind 050's Power Platform note, 080's, 081's and 265's F1 hedges and 125's four notes. Returns a table with State, Window,
+        THE one state helper behind 050's Power Platform note, 080's, 081's and 265's F1 hedges, 125's four notes and 283's Power Apps review card (which
+        fires on MeasuredZero alone and writes its own lead, never Absence). Returns a table with State, Window,
         Absence and Use (all text). The states are checked IN THIS ORDER, and every doubt reads Unread:
           Positive     Get-AuditLogEligiblePositives returns at least one count of a requested family (powerapps: launches; flow: flow authoring;
                        copilot: agent interactions and agent authoring -- CopilotInteractions and MicrosoftAgentInteractions are not Power Platform metrics
