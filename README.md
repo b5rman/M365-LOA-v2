@@ -540,7 +540,7 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   guest's zero is never read in any activity type, though a guest's positive evidence still counts,
   and a Copilot Studio agent interaction is never read as use, since no probe has shown whose
   identity an autonomous agent carries; a member's zero still reads as zero, and building or
-  publishing an agent does count. Verified: the full suite passed 14,055 tests across 81 files (zero
+  publishing an agent does count. Verified: the full suite passed 14,079 tests across 81 files (zero
   failures, two skips); the seat sweep over 318,320 synthetic seats against the previous master
   passed, with 18,316 seats differing, every one explained; rows are higher on 3,532 seats and lower
   on 3,974, and no row is above the account's cost.
