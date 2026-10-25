@@ -230,7 +230,7 @@ Describe 'docx brand -- typography matches the EASI template styles' -Skip:(-not
         @($numIds | Select-Object -Unique).Count | Should -Be 1
     }
 
-    It 'no style definition carries a paragraph-style reference of its own (the stray <w:pStyle> the library emits for style-level numbering)' {
+    It 'no style definition carries a paragraph-style reference of its own (the stray `<w:pStyle> the library emits for style-level numbering)' {
         $blocks = [regex]::Matches($script:styles, '<w:style\b[^>]*>.*?</w:style>', 'Singleline')
         $blocks.Count | Should -BeGreaterThan 10
         foreach ($b in $blocks) { $b.Value | Should -Not -Match '<w:pStyle ' }
