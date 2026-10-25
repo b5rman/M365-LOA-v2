@@ -530,6 +530,18 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **A Power Automate per user plan held beside Power Apps Premium is no longer put forward as a
+  duplicate.** Microsoft lists Power Apps Premium's Power Automate rights as covering flows only
+  within an app, a condition this audit cannot see. Where the duplicate was the only card booking
+  that licence, the account's figure falls by up to its annual price; where a guest review,
+  forwarding-mailbox, legacy-protocol or room card books the account, that card now carries the
+  price. The no-activity card's Power Platform note names the Power Automate licences Microsoft
+  sells; such a card reads at Review. Two Power Automate part numbers on no Microsoft list leave the
+  catalogue's names and prices; an account holding one reads it as a paid licence at an unknown
+  price, with no saving booked. Verified: 13,992 tests passed across 80 files (zero failures, two
+  skips); the seat sweep over 318,320 synthetic seats moved no row higher, lowered 640 rows and
+  withdrew 1,108 duplicate cards.
+
 - **A new Power Apps Review card (check 105) questions a Power Apps Premium licence whose canvas-app
   launches, flow authoring and Copilot Studio agent use the confirmed audit log measures at zero,
   and books no saving.** It covers enabled member accounts (not guests, shared mailboxes, rooms or
