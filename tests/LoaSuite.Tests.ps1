@@ -147,9 +147,42 @@ BeforeAll {
         [pscustomobject]@{ ExpandedPath = $Path; ErrorRecord = $records }
     }
     function script:New-FakePesterModule {
-        # What Get-Module -Name Pester hands the worker: the members it reads.
-        param([Parameter(Mandatory)][string]$Version, [string]$Path = "C:\modules\Pester\$Version")
-        [pscustomobject]@{ Version = [version]$Version; ModuleBase = $Path }
+        # What Get-Module -Name Pester hands the worker and the preflight: the members they read. -Prerelease adds the
+        # manifest's PrivateData.PSData.Prerelease, as hashtables, the shape Get-Module -ListAvailable gives ('' on a release).
+        param([Parameter(Mandatory)][string]$Version, [string]$Path = "C:\modules\Pester\$Version", [AllowEmptyString()][string]$Prerelease)
+        $module = [pscustomobject]@{ Version = [version]$Version; ModuleBase = $Path }
+        if ($PSBoundParameters.ContainsKey('Prerelease')) { $module | Add-Member -NotePropertyName PrivateData -NotePropertyValue @{ PSData = @{ Prerelease = $Prerelease } } }
+        $module
+    }
+    function script:Invoke-FixtureGit {
+        # The fixture repositories' own git calls. GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE point git at another repository
+        # than -C names, and a run started from a git hook inherits them, so they are removed for the call and put back after
+        # it. Remove-Item, not SetEnvironmentVariable($name, $null), which PowerShell turns into an empty, still-set value.
+        param([Parameter(Mandatory)][string[]]$Argument)
+        $git = (Get-Command -Name git -CommandType Application | Select-Object -First 1).Source
+        $saved = @{}
+        foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE') {
+            $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            $saved[$name] = if ($null -ne $item) { $item.Value } else { $null }
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        }
+        try { & $git @Argument }
+        finally { foreach ($name in @($saved.Keys)) { if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] } } }
+    }
+    function script:New-FixtureRepository {
+        # A git repository with one commit: tests/a.Tests.ps1 holding -Content, and a .gitignore naming ignored.txt. Returns
+        # the commit. Two fixtures need different content: the same tree committed in the same second is the same commit.
+        param([Parameter(Mandatory)][string]$Root, [string]$Content = 'one')
+        $sub = Join-Path $Root 'tests'
+        [void](New-Item -ItemType Directory -Path $sub -Force)
+        $null = Invoke-FixtureGit -Argument '-C', $Root, 'init', '-q'
+        # A machine-wide core.autocrlf would make git warn about the LF files below; this fixture repository opts out.
+        $null = Invoke-FixtureGit -Argument '-C', $Root, 'config', 'core.autocrlf', 'false'
+        [System.IO.File]::WriteAllText((Join-Path $sub 'a.Tests.ps1'), "$Content`n", $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $Root '.gitignore'), "ignored.txt`n", $script:utf8NoBom)
+        $null = Invoke-FixtureGit -Argument '-C', $Root, 'add', '-A'
+        $null = Invoke-FixtureGit -Argument '-C', $Root, '-c', 'user.name=LoaSuite', '-c', 'user.email=loasuite@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fixture'
+        ([string](Invoke-FixtureGit -Argument '-C', $Root, 'rev-parse', 'HEAD')).Trim()
     }
     function script:New-FakePinModule {
         # A module at an exact version in a folder of its own, for a PSModulePath that finds it. -Decoy names commands
@@ -1030,10 +1063,13 @@ Describe 'LoaSuite run files and report' {
         @(ConvertTo-PinList -Spec 'PesterHelpers=1.0.0').Count | Should -Be 1 -Because 'only the module named Pester is refused'
     }
 
-    It 'ConvertTo-PesterVersion: takes a release version of three numbers, trimmed, and refuses every other form' {
+    It 'ConvertTo-PesterVersion: takes a release version of three numbers, trimmed and normalised, and refuses every other form' {
         ConvertTo-PesterVersion '5.7.1' | Should -BeExactly '5.7.1'
         ConvertTo-PesterVersion ' 6.2.0 ' | Should -BeExactly '6.2.0'
-        foreach ($bad in '', ' ', '6', '6.2', '6.2.0.1', '6.2.0-rc1', 'v6.2.0', 'latest', '6.x.0') {
+        # The import and the preflight read a leading zero away, the judge compares the text the run reports: normalised.
+        ConvertTo-PesterVersion '05.7.1' | Should -BeExactly '5.7.1'
+        ConvertTo-PesterVersion '6.02.000' | Should -BeExactly '6.2.0'
+        foreach ($bad in '', ' ', '6', '6.2', '6.2.0.1', '6.2.0-rc1', 'v6.2.0', 'latest', '6.x.0', '99999999999.0.0') {
             { ConvertTo-PesterVersion $bad } | Should -Throw "*release version of three numbers*'$bad'*" -Because "'$bad'"
         }
         { ConvertTo-PesterVersion $null } | Should -Throw '*release version of three numbers*'
@@ -1064,6 +1100,16 @@ Describe 'LoaSuite run files and report' {
         { Assert-PesterEngine -PesterVersion '6.2.0' -HostVersion '7.6.4' -Available @() } | Should -Throw '*Installed: none.*'
     }
 
+    It 'Assert-PesterEngine: refuses a version that is on the module path as a prerelease, alone or beside the release, and names the label' {
+        $alone = @(New-FakePesterModule -Version '6.0.0' -Prerelease 'rc1')
+        $beside = @((New-FakePesterModule -Version '6.0.0' -Path 'C:\a\6.0.0' -Prerelease ''), (New-FakePesterModule -Version '6.0.0' -Path 'C:\b\6.0.0' -Prerelease 'rc1'))
+        { Assert-PesterEngine -PesterVersion '6.0.0' -HostVersion '7.6.4' -Available $alone } | Should -Throw '*Pester 6.0.0 is on the module path as the prerelease 6.0.0-rc1*'
+        { Assert-PesterEngine -PesterVersion '6.0.0' -HostVersion '7.6.4' -Available $beside } | Should -Throw '*as the prerelease 6.0.0-rc1*' -Because 'which of the two a shard would load depends on the path'
+        Assert-PesterEngine -PesterVersion '6.0.0' -HostVersion '7.6.4' -Available @(New-FakePesterModule -Version '6.0.0' -Prerelease '') | Should -Be 'C:\modules\Pester\6.0.0' -Because 'a release carries an empty label'
+        Assert-PesterEngine -PesterVersion '6.2.0' -HostVersion '7.6.4' -Available @((New-FakePesterModule -Version '6.0.0' -Prerelease 'rc1'), (New-FakePesterModule -Version '6.2.0')) | Should -Be 'C:\modules\Pester\6.2.0' -Because 'a prerelease of another version does not matter'
+        Assert-PesterEngine -PesterVersion $script:engineVersion -HostVersion '7.6.4' -Available @(Get-Module -ListAvailable -Name Pester) | Should -Not -BeNullOrEmpty -Because 'the installed engine, read from its real manifest, is a release'
+    }
+
     It 'Get-SuiteSourceReceipt: outside a git work tree, no commit and a note that says so' {
         $outside = Join-Path $TestDrive ('no-repo-' + [guid]::NewGuid().ToString('N'))
         [void](New-Item -ItemType Directory -Path $outside -Force)
@@ -1072,19 +1118,60 @@ Describe 'LoaSuite run files and report' {
         $receipt.Note | Should -Be 'git found no work tree it could read here'
     }
 
+    It 'Get-SuiteSourceReceipt: with $PSNativeCommandUseErrorActionPreference turned on, a git call that fails still gives a note, not a throw' {
+        $outside = Join-Path $TestDrive ('no-repo-' + [guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $outside -Force)
+        $git = (Get-Command -Name git -CommandType Application | Select-Object -First 1).Source
+        $before = Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue
+        try {
+            $global:PSNativeCommandUseErrorActionPreference = $true
+            # CONTROL: the setting is live in this host, so the same failing call throws where nothing turns it off.
+            { $ErrorActionPreference = 'Stop'; & $git -C $outside rev-parse --show-toplevel 2>$null } | Should -Throw
+            $receipt = Get-SuiteSourceReceipt -Directory $outside
+        } finally {
+            if ($null -ne $before) { $global:PSNativeCommandUseErrorActionPreference = $before.Value }
+            else { Remove-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue }
+        }
+        $receipt.Note | Should -Be 'git found no work tree it could read here'
+    }
+
+    It 'Get-SuiteSourceReceipt: an inherited GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE neither redirect it nor are left changed, and the fixtures stay out of that repository too' {
+        $decoy = Join-Path $TestDrive ('decoy-' + [guid]::NewGuid().ToString('N'))
+        $decoyHead = New-FixtureRepository -Root $decoy -Content 'decoy'
+        $decoyGit = Join-Path $decoy '.git'
+        $decoyFiles = { (@('config', 'index', 'HEAD') | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $decoyGit $_) -Algorithm SHA256).Hash }) -join ' ' }
+        $decoyBefore = & $decoyFiles
+        $inherited = @{ GIT_DIR = $decoyGit; GIT_WORK_TREE = $decoy; GIT_INDEX_FILE = (Join-Path $decoyGit 'index') }
+        $saved = @{}
+        foreach ($name in @($inherited.Keys)) {
+            $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            $saved[$name] = if ($null -ne $item) { $item.Value } else { $null }
+        }
+        try {
+            # As a git hook would hand them over: everything below runs with the variables pointing at the decoy.
+            foreach ($name in @($inherited.Keys)) { Set-Item -LiteralPath "Env:$name" -Value $inherited[$name] }
+            $repo = Join-Path $TestDrive ('repo-' + [guid]::NewGuid().ToString('N'))
+            $head = New-FixtureRepository -Root $repo
+            $receipt = Get-SuiteSourceReceipt -Directory (Join-Path $repo 'tests')
+            $after = @{}
+            foreach ($name in @($inherited.Keys)) { $after[$name] = [System.Environment]::GetEnvironmentVariable($name) }
+        } finally {
+            foreach ($name in @($inherited.Keys)) {
+                if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] } else { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+            }
+        }
+        $head | Should -Not -Be $decoyHead -Because 'the two fixtures hold different content'
+        $receipt.Commit | Should -Be $head -Because 'the receipt reads the tree it was asked about, not the one GIT_DIR names'
+        $receipt.Note | Should -Be ''
+        foreach ($name in @($inherited.Keys)) { $after[$name] | Should -Be $inherited[$name] -Because "$name is put back as it was" }
+        ([string](Invoke-FixtureGit -Argument '-C', $decoy, 'rev-parse', 'HEAD')).Trim() | Should -Be $decoyHead -Because 'nothing was committed to the decoy'
+        & $decoyFiles | Should -Be $decoyBefore -Because 'its config, index and HEAD are as they were'
+    }
+
     It 'Get-SuiteSourceReceipt: in a git work tree, the commit, a hash of the tracked changes that follows them, and the untracked files, from any folder of the tree' {
         $repo = Join-Path $TestDrive ('repo-' + [guid]::NewGuid().ToString('N'))
         $sub = Join-Path $repo 'tests'
-        [void](New-Item -ItemType Directory -Path $sub -Force)
-        $git = (Get-Command -Name git -CommandType Application | Select-Object -First 1).Source
-        & $git -C $repo init -q
-        # A machine-wide core.autocrlf would make git warn about the LF files below; this fixture repository opts out.
-        & $git -C $repo config core.autocrlf false
-        [System.IO.File]::WriteAllText((Join-Path $sub 'a.Tests.ps1'), "one`n", $script:utf8NoBom)
-        [System.IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "ignored.txt`n", $script:utf8NoBom)
-        & $git -C $repo add -A
-        & $git -C $repo -c user.name=LoaSuite -c user.email=loasuite@example.invalid -c commit.gpgsign=false commit -q -m 'fixture'
-        $head = ([string](& $git -C $repo rev-parse HEAD)).Trim()
+        $head = New-FixtureRepository -Root $repo
 
         $clean = Get-SuiteSourceReceipt -Directory $sub
         "$($clean.Commit) [$($clean.TrackedChangesSha256)] $($clean.UntrackedFiles) [$($clean.Note)]" | Should -Be "$head [] 0 []"
@@ -1213,7 +1300,7 @@ Describe 'LoaSuite run files and report' {
 
 Describe 'Invoke-LoaSuite -- the runner as a process' {
     BeforeAll {
-        # Seven runs are started together and each It reads one of them: what takes time here is starting pwsh,
+        # Ten runs are started together and each It reads one of them: what takes time here is starting pwsh,
         # not running anything, and the runs share nothing (each has a directory of its own).
         function script:Start-RunnerProcess {
             param([Parameter(Mandatory)][string[]]$Argument, [string]$ModulePath)

@@ -359,11 +359,14 @@ function ConvertTo-PinList {
 
 function ConvertTo-PesterVersion {
     # A release version of three numbers. Import-Module -RequiredVersion cannot tell a prerelease apart, and
-    # [version] reads '6.2' as different from '6.2.0', so neither form is accepted.
+    # [version] reads '6.2' as different from '6.2.0', so neither form is accepted. The result is normalised:
+    # the import and the preflight read '05.7.1' as 5.7.1, but the judge compares the text the run reports.
     param([AllowNull()][AllowEmptyString()][string]$Value)
+    $refusal = "-PesterVersion is a release version of three numbers (for example 5.7.1), got '$Value'."
     $text = if ($null -eq $Value) { '' } else { $Value.Trim() }
-    if ($text -notmatch '^\d+\.\d+\.\d+$') { throw "-PesterVersion is a release version of three numbers (for example 5.7.1), got '$Value'." }
-    return $text
+    if ($text -notmatch '^\d+\.\d+\.\d+$') { throw $refusal }
+    try { $parsed = [version]$text } catch { throw $refusal }
+    return $parsed.ToString()
 }
 
 function Get-PesterHostRequirement {
@@ -389,13 +392,53 @@ function Assert-PesterEngine {
         throw "Pester $PesterVersion needs PowerShell $needed or later, and this is PowerShell $HostVersion. Run on a newer PowerShell, or choose an engine this host supports with -PesterVersion."
     }
     $wanted = [version]$PesterVersion
-    $match = @($Available | Where-Object { $null -ne $_ -and $_.Version -eq $wanted }) | Select-Object -First 1
-    if ($null -eq $match) {
+    $candidates = @($Available | Where-Object { $null -ne $_ -and $_.Version -eq $wanted })
+    if ($candidates.Count -eq 0) {
         $found = @($Available | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.Version } | Sort-Object -Unique { [version]$_ } -Descending)
         $listed = if ($found.Count -gt 0) { $found -join ', ' } else { 'none' }
         throw "Pester $PesterVersion is not installed on the module path the shards use (PSModulePath). Installed: $listed. Install it side by side, or choose one of those with -PesterVersion."
     }
-    return [string]$match.ModuleBase
+    # A prerelease carries the release's number in its manifest, so Import-Module -RequiredVersion would take it for
+    # the release; refused here, beside the release too, since which of the two a shard loads would depend on the path.
+    $prerelease = @($candidates | ForEach-Object { Get-ModulePrereleaseLabel -Module $_ } | Where-Object { $_ })
+    if ($prerelease.Count -gt 0) {
+        throw "Pester $PesterVersion is on the module path as the prerelease $PesterVersion-$($prerelease[0]), which Import-Module -RequiredVersion cannot tell from the release. Remove the prerelease, or choose another version with -PesterVersion."
+    }
+    return [string]$candidates[0].ModuleBase
+}
+
+function Get-ModulePrereleaseLabel {
+    # The prerelease label of a module (PrivateData.PSData.Prerelease), or ''. Get-Module -ListAvailable gives both
+    # levels as hashtables; anything else is read by property.
+    param($Module)
+    $private = Get-OptionalProperty -Object $Module -Name 'PrivateData' -Default $null
+    $psData = if ($private -is [System.Collections.IDictionary]) { $private['PSData'] } else { Get-OptionalProperty -Object $private -Name 'PSData' -Default $null }
+    $label = if ($psData -is [System.Collections.IDictionary]) { $psData['Prerelease'] } else { Get-OptionalProperty -Object $psData -Name 'Prerelease' -Default $null }
+    return [string]$label
+}
+
+# The git variables that point a git command at another repository than the one -C names. git honours them over -C,
+# and a run started from a git hook inherits them (git exports GIT_DIR to its hooks).
+$script:GitLocationVariables = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')
+
+function Suspend-GitLocationVariable {
+    # Removes those variables from this process and returns their values ($null for one that was not set).
+    # Remove-Item, not [Environment]::SetEnvironmentVariable($name, $null): PowerShell hands $null to that string
+    # parameter as '', which leaves the variable set and empty (measured: git then fails on an empty GIT_DIR).
+    $saved = [ordered]@{}
+    foreach ($name in $script:GitLocationVariables) {
+        $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        $saved[$name] = if ($null -ne $item) { $item.Value } else { $null }
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
+    return $saved
+}
+
+function Resume-GitLocationVariable {
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Saved)
+    foreach ($name in @($Saved.Keys)) {
+        if ($null -ne $Saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $Saved[$name] }
+    }
 }
 
 function Get-SuiteSourceReceipt {
@@ -404,31 +447,41 @@ function Get-SuiteSourceReceipt {
     # not ignore. Best effort: outside a git work tree (or in one git refuses to read), or without git, the commit
     # is '' and Note says why.
     param([Parameter(Mandatory)][string]$Directory)
+    # A failing git call must give a note, not a throw. With $PSNativeCommandUseErrorActionPreference on (an opt-in a
+    # profile can set), a native command's non-zero exit throws under this module's ErrorActionPreference.
+    $PSNativeCommandUseErrorActionPreference = $false
     $receipt = [ordered]@{ Commit = ''; TrackedChangesSha256 = ''; UntrackedFiles = 0; Note = '' }
     $git = Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $git) { $receipt.Note = 'git was not found'; return $receipt }
-    $top = @(& $git.Source -C $Directory rev-parse --show-toplevel 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $top.Count -eq 0) { $receipt.Note = 'git found no work tree it could read here'; return $receipt }
-    $root = ([string]$top[0]).Trim()
-    $commit = @(& $git.Source -C $root rev-parse HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $commit.Count -eq 0) { $receipt.Note = 'the git work tree has no commit'; return $receipt }
-    $receipt.Commit = ([string]$commit[0]).Trim()
-    # Written by git to a file and hashed there: piping a binary diff through PowerShell would re-encode it.
-    $patch = Join-Path ([System.IO.Path]::GetTempPath()) ('loasuite-' + [guid]::NewGuid().ToString('N') + '.patch')
+    # With an inherited GIT_DIR the receipt would name another repository's commit, and its git diff would refresh that
+    # repository's index: the variables are suspended for these calls only.
+    $savedGitLocation = Suspend-GitLocationVariable
     try {
-        & $git.Source -C $root diff --binary --no-ext-diff --no-textconv "--output=$patch" HEAD 2>$null
-        if ($LASTEXITCODE -ne 0) {
-            $receipt.Note = 'git diff failed, so the tracked changes are unknown'
-        } elseif ((Test-Path -LiteralPath $patch -PathType Leaf) -and (Get-Item -LiteralPath $patch).Length -gt 0) {
-            $receipt.TrackedChangesSha256 = (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash
+        $top = @(& $git.Source -C $Directory rev-parse --show-toplevel 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $top.Count -eq 0) { $receipt.Note = 'git found no work tree it could read here'; return $receipt }
+        $root = ([string]$top[0]).Trim()
+        $commit = @(& $git.Source -C $root rev-parse HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $commit.Count -eq 0) { $receipt.Note = 'the git work tree has no commit'; return $receipt }
+        $receipt.Commit = ([string]$commit[0]).Trim()
+        # Written by git to a file and hashed there: piping a binary diff through PowerShell would re-encode it.
+        $patch = Join-Path ([System.IO.Path]::GetTempPath()) ('loasuite-' + [guid]::NewGuid().ToString('N') + '.patch')
+        try {
+            & $git.Source -C $root diff --binary --no-ext-diff --no-textconv "--output=$patch" HEAD 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                $receipt.Note = 'git diff failed, so the tracked changes are unknown'
+            } elseif ((Test-Path -LiteralPath $patch -PathType Leaf) -and (Get-Item -LiteralPath $patch).Length -gt 0) {
+                $receipt.TrackedChangesSha256 = (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash
+            }
+        } finally {
+            Remove-Item -LiteralPath $patch -Force -ErrorAction SilentlyContinue
         }
+        $untracked = @(& $git.Source -C $root ls-files --others --exclude-standard 2>$null)
+        if ($LASTEXITCODE -eq 0) { $receipt.UntrackedFiles = @($untracked | Where-Object { $_ }).Count }
+        elseif (-not $receipt.Note) { $receipt.Note = 'git ls-files failed, so the untracked files are unknown' }
+        return $receipt
     } finally {
-        Remove-Item -LiteralPath $patch -Force -ErrorAction SilentlyContinue
+        Resume-GitLocationVariable -Saved $savedGitLocation
     }
-    $untracked = @(& $git.Source -C $root ls-files --others --exclude-standard 2>$null)
-    if ($LASTEXITCODE -eq 0) { $receipt.UntrackedFiles = @($untracked | Where-Object { $_ }).Count }
-    elseif (-not $receipt.Note) { $receipt.Note = 'git ls-files failed, so the untracked files are unknown' }
-    return $receipt
 }
 
 function Format-SuiteReceipt {
