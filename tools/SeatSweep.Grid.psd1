@@ -645,14 +645,16 @@
         # AuditLogIngestionEnabled, AuditLogCoverageConfirmed, the window and the days read; the token AuditLogData). Every block states
         # all three families loaded, complete and observed over the whole 90-day window, and the audit-log preflight on, unless the trait
         # says otherwise. Eighteen traits in three groups:
-        #   unconfirmed positives -- the real state today, where no family is confirmed and the operator passed no coverage statement:
-        #     alLaunch (3 launches), alFlow (2 flow authoring events), alAgentAuthor (1 agent authoring event), alAgentChat (4 agent
-        #     interactions), alCopilot (5 Copilot interactions on 2 days), alLaunchPartial (3 launches from a powerapps read that was NOT
-        #     complete: 63 of 90 days). The stamping copies a positive whatever is confirmed; the Task 2 consumers will not read it.
+        #   real-state positives -- no list of their own, so the seat carries the swept tree's own confirmation list, as a real run
+        #     does (the worker threads it, 2026-10-25: flow and copilot since the confirming commit, none before), and the operator
+        #     passed no coverage statement: alLaunch (3 launches), alFlow (2 flow authoring events), alAgentAuthor (1 agent authoring
+        #     event), alAgentChat (4 agent interactions), alCopilot (5 Copilot interactions on 2 days), alLaunchPartial (3 launches
+        #     from a powerapps read that was NOT complete: 63 of 90 days). The stamping copies a positive whatever is confirmed.
         #   confirmed counterparts -- the same blocks with AuditLogConfirmedFamilies naming the family: alLaunchC, alFlowC, alAgentAuthorC,
         #     alAgentChatC, alCopilotC, alLaunchPartialC (a confirmed positive from a partial read), and alMixedC (a launch AND a flow
         #     event with ONLY powerapps confirmed).
-        #   zeros -- an empty profile entry: alZeroUnconfirmed (coverage stated, no family confirmed), alZeroObserved (all confirmed, no
+        #   zeros -- an empty profile entry: alZeroUnconfirmed (coverage stated, no family confirmed: it names an EMPTY list, so it
+        #     keeps that meaning whatever the swept tree confirms), alZeroObserved (all confirmed, no
         #     coverage statement), alZeroMeasured (all confirmed, coverage stated: the one that may read as a measured zero), alZeroPartial
         #     (every family read incompletely) and alZeroDeadPipeline (no family returned a record).
         alLaunch = @{ _TenantData = @('AuditLogData')
@@ -705,7 +707,7 @@
                                               copilot   = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } } } }
         alZeroUnconfirmed = @{ _TenantData = @('AuditLogData')
                                _Tenant = @{ AuditLogLoaded = $true; AuditLogComplete = $true; AuditLogWindowDays = 90; AuditLogDaysRead = 90
-                                            AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                                            AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogConfirmedFamilies = @()
                                             AuditLogProfile = @{ 'testuser@contoso.com' = @{} }
                                             AuditLogFamilies = @{
                                                 powerapps = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }

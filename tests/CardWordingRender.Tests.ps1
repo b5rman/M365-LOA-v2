@@ -35,13 +35,13 @@ using module ..\modules\Classes.psm1
 # hours and Power BI), and 130's evidence sentence is split in two (R4) so that the evidence list is a bullet of its own. They are rendered the same way: the context is stamped by
 # the real Set-AuditLogContextFields, the scenario runs alone, the row is Build-UserRow's. One, two and five legs on a complete and on a partial read beside Office on the web (130),
 # and one leg in 135's dormant and low-mail arms (the low-mail arm also with two and with five legs, and with the legs that existed before the audit log at their widest; its
-# evidence sentence is split like 130's), each against the SAME seat without the audit log: the same bullets bar the evidence bullet, no chip, nothing booked. The five-leg
-# 130 evidence bullet runs 37 words on a complete read and 41 on a partial one: a disclosed limit, not an assertion.
+# evidence sentence is split like 130's), each against the SAME seat without the audit log: the same bullets bar the evidence bullet, no chip, nothing booked. The five-count
+# 130 evidence bullet ran 37 words on a complete read and 41 on a partial one: a disclosed limit, not an assertion (34 and 38 since 2026-10-25, see the paragraph on the confirming commit below).
 # THE AUDIT-LOG TERM IN 050 AND 170 (audit-log PR 2, Task 4): 050's Power Platform note is three-state (today's two sentences while the log cannot speak, the absence stated when it can), and 170's
 # activity sentence names the audit item of an account the log shows at work (its sync-only closing gives way to the standard one). They are rendered the same way: the flat removal and the right-size
 # arm of 050, each state (unread through an unconfirmed family, an observed zero, an observed zero from a partial read, a measured zero) against the unread twin -- the note is one callout and one
 # whole bullet in every state, the same bullet count, the same chips, the same figure, at Review -- and 170's sync and audit-only cards against the card master writes for an account whose mail is
-# read. The worst 170 shape (every counter just under its Low bar plus five audit legs on a partial read) is rendered and its longest bullet reported, not asserted.
+# read. The worst 170 shape (every counter just under its Low bar plus five audit counts on a partial read; four are named since 2026-10-25, and the five-name shape is c4-170-wide-6p) is rendered and its longest bullet reported, not asserted.
 # THE F1 SENTENCES OF 080 AND 081 (audit-log PR 2, Task 5): 080's F1 body note and the "Note:" callout of 081's three F1 arms (the booked card, the unverified-hold card, the apps-unmeasured hedge) are
 # three-state, and a confirmed launch or flow authoring event sends the seat to the F3 card instead (owner decision D2). They are rendered the same way, each state against the unread twin: the
 # absence is exactly ONE bullet of its own (a callout takes one sentence, so it follows the callout), every bullet is whole and at most 40 words, the chip, the callouts and the figure are the
@@ -52,12 +52,21 @@ using module ..\modules\Classes.psm1
 # THE FOUR NOTES OF 125 (audit-log PR 2, Task 7): the guest review's Power Platform note (the swap card, the increment card, the covered-outright card and the no-dependency card) is three-state like the others, and a confirmed
 # Power Apps launch or flow authoring event is named in it. They are rendered the same way, on the no-dependency card (High on master; a guest holding Power BI Pro alone) and on the swap card, each state against the unread twin:
 # the absence is exactly ONE bullet after the note, the note stays one callout, the chips and the figure are the twin's; a positive turns the note into one callout that names the use and, on the no-dependency card, adds the
-# activity sentence as one bullet and drops the card from High to Review. Round 2 (owner decision 2026-10-23): ANY confirmed audit-log use is activity for that card, so an agent or Copilot count alone (the copilot family confirmed alone: the note stays today's; all three confirmed: the observed or measured note) gives it the same activity sentence and Review. 050's observed and measured notes say "are not read by this audit" (a card may only say what this audit reads).
+# activity sentence as one bullet and drops the card from High to Review. Round 2 (owner decision 2026-10-23): ANY confirmed audit-log use is activity for that card, so an agent or Copilot count alone (the copilot family confirmed alone: the note stays today's; all three confirmed: the observed or measured note) gives it the same activity sentence and Review. 050's observed and measured notes say "are not read by this audit" (a card may only say what this audit reads). Since 2026-10-25 (the paragraph on the confirming commit below): a Copilot Studio agent interaction is HELD and a guest's zero is never read, so the 125 cases of the observed and measured states, and the agent-interaction ones, assert the unread card.
 # Task 9b (the owner's "maximize usable signals" rule): when the confirmed evidence is of the copilot family (an agent interaction, an agent authoring event or a Copilot interaction), the Power Platform note cannot name it, so
 # the no-dependency card names it in ONE sentence of its own right after the activity sentence ("The audit log shows <evidence> by this guest."): two more bullets than the unread card (the activity sentence and this one), three
 # beside the absence sentence the note's clause states. They are rendered the same way, on a complete and on a partial read, with three counts at once, with a long license name, and on the suite arm (the mailbox axis unverified);
 # the evidence bullet is at most 40 words, follows the activity bullet, and is never written beside a launch or a flow authoring event (the note names it: the seat that holds a launch and a Copilot count renders the note alone).
 # THE SIXTH AUDIT-LOG LEG (Copilot identity fix, Task 3, review finding C4): interactions with Microsoft first-party agents are a sixth count the evidence phrase names, last, after the Copilot interactions ("6 interactions with Microsoft first-party agents"), and scenario 100's COPILOT_WATCHLIST card appends the owner's caveat sentence ("The interactions with Microsoft first-party agents show activity, but do not establish use of the paid Microsoft 365 Copilot license.") after the evidence sentence in BOTH forms (the usage report read, the usage report unavailable). They are rendered the same way, in the last Describe of this file: the card with the agent count alone (the evidence bullet and the caveat bullet are the two bullets its unaudited twin lacks), beside real Copilot activity, and with all six legs at once on a complete and on a partial read; and the sixth leg inside 130's and 135's evidence text, where the six-leg bullet is longer than the five-leg one by exactly six words. Every row records the longest bullet it renders and asserts the measured number, so a change of length fails the row; the rows whose six-leg bullet is over the 40-word bar say so and prove that the check refuses them (a disclosed limit, not a hidden one).
+# THE CONFIRMING COMMIT (owner decision 2026-10-25: flow and copilot are confirmed on the collector's list, powerapps is not, and two questions stay unread). Two of its rules reach this file; the third, the shipped list
+# itself, does not, because every audit tenant here passes its own confirmation list (New-CwAuditTenant -Confirmed).
+#   * THE GUEST RULE (ledger T7): no probe has shown which key a guest's records carry, so a guest's ZERO is never read, in any family; a guest's positive is unchanged. Scenario 125 sees only guests, so its observed-zero
+#     and measured-zero notes are unreachable: the 125 cases of those states (obs, obsp, obs1, meas) assert the UNREAD card -- the unread twin's text and rendered card byte for byte, the old absence sentence absent --
+#     and carry "guest rule 2026-10-25: unread" in their names. They stay, and flip back when the rule is lifted.
+#   * THE STUDIO HOLD (ledger OQ2): no probe has shown whose identity an autonomous Copilot Studio agent's run carries, so the positive count of Copilot Studio agent interactions is never read -- not activity, not in the
+#     evidence phrase, not a Positive of the Power Platform clause; its zero is read as any zero. A case whose only trigger was that count now renders the card of a seat the log says nothing about and asserts exactly that,
+#     naming the hold; the path it covered stays covered on a count that is not held (agent AUTHORING in 125 and 100, a Copilot interaction in 265), in cases of their own. A case that stamped it among other counts keeps
+#     the stamped count and names the others: "five counts, four named" and "six counts, five named" (the fixtures keep the count, the cards no longer name it), and every word count and verdict is the measured one.
 # Needs node, like the other rendered-chain tests; without it the cases are skipped.
 
 Set-StrictMode -Version Latest
@@ -221,43 +230,60 @@ foreach ($f3Positive in @('pos', 'posf', 'posb', 'posp')) {
 $cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 confirmed positive beside SharePoint activity'; Case = 'f3-265-sp-pos'; Twin = 'f3-265-sp'; Extra = 1; Limit = 7; Marker = 'The downgrade would otherwise save about' })
 $cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 confirmed positive beside a confirmed hold'; Case = 'f3-265-hold-pos'; Twin = 'f3-265-hold'; Extra = 0; Limit = 7; Marker = 'the litigation hold blocks the swap' })
 $cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 confirmed positive on the longest realistic shape'; Case = 'f3-265-wide-pos'; Twin = 'f3-265-wide'; Extra = 1; Limit = 7; Marker = 'The downgrade would otherwise save about' })
-$cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 no activity at all beside a confirmed agent interaction (the fallback bullet out, the absence bullet in)'; Case = 'f3-265-none-agent'; Twin = 'f3-265-none'; Extra = 0; Limit = 7; Marker = 'The audit log shows no Power Apps launch or flow authoring' })
+# Studio hold (owner decision 2026-10-25): the agent interaction is never read, so the card keeps master's fallback bullet and gains the observed absence (+1); the path the row used to cover -- a
+# confirmed copilot-family count that is no launch and no flow event: the fallback bullet out, the absence bullet in -- is kept on a Copilot interaction.
+$cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 no activity at all beside a HELD agent interaction (the fallback bullet stays, the observed absence bullet joins)'; Case = 'f3-265-none-agent'; Twin = 'f3-265-none'; Extra = 1; Limit = 7; Marker = 'The audit log shows no Power Apps launch or flow authoring' })
+$cwBudgetRows.Add(@{ Card = 'F3_TO_F1'; Name = '265 no activity at all beside a confirmed Copilot interaction (the fallback bullet out, the absence bullet in)'; Case = 'f3-265-none-copilot'; Twin = 'f3-265-none'; Extra = 0; Limit = 7; Marker = 'The audit log shows no Power Apps launch or flow authoring' })
 
 # Audit-log PR 2 (Task 7): 125's four Power Platform notes, on the no-dependency card (nodep, Tier 1) and the swap card (swap, Tier 2). Each state against the unread twin, which is the card master writes: the unconfirmed
 # state (the real state today) adds nothing; an observed or a measured zero adds exactly ONE bullet, the absence sentence after the note; a confirmed positive replaces the note by one that names the use (a callout
 # either way) and, on the no-dependency card, adds ONE bullet: the activity sentence a Positive now joins (the swap card has no activity sentence to join, so its callout is all that changes). Limit 7 holds in every state.
+# THE GUEST RULE (owner decision 2026-10-25): scenario 125 sees only guests and a guest's zero is never read, so the observed and measured states answer the UNREAD note and add nothing -- those rows are declared
+# with Extra 0, the unread note's marker and the old arm's absence sentence as ABSENT (a row's Absent lists words the card must NOT carry, Why says which rule keeps them out). The cases stay: when the rule is lifted they flip back.
+$cwGuestAbsence = 'The audit log shows no Power Apps launch or flow authoring by this guest'
+$cwGuestWhy = 'a guest''s zero is never read (guest rule 2026-10-25)'
+$cwHeldWhy = 'the Copilot Studio agent interactions on the seat are held (Studio hold 2026-10-25)'
 foreach ($g125Arm in @('nodep', 'swap')) {
     foreach ($g125State in @('unc', 'obs', 'obsp', 'obs1', 'meas')) {
-        $g125Extra = if ($g125State -eq 'unc') { 0 } else { 1 }
-        $g125Marker = if ($g125State -eq 'unc') { 'not visible in usage reports' } else { 'The audit log shows no Power Apps launch or flow authoring by this guest' }
-        $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 $g125Arm note, $g125State"; Case = "g125-$g125Arm-$g125State"; Twin = "g125-$g125Arm-unread"; Extra = $g125Extra; Limit = 7; Marker = $g125Marker })
+        $g125Suffix = if ($g125State -eq 'unc') { '' } else { ' -- guest rule 2026-10-25: unread' }
+        $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 $g125Arm note, $g125State$g125Suffix"; Case = "g125-$g125Arm-$g125State"; Twin = "g125-$g125Arm-unread"; Extra = 0; Limit = 7; Marker = 'not visible in usage reports'; Absent = @($cwGuestAbsence); Why = $cwGuestWhy })
     }
     foreach ($g125Positive in @('pos', 'posf', 'posb', 'posp')) {
         $g125Extra = if ($g125Arm -eq 'nodep') { 1 } else { 0 }
         $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 $g125Arm confirmed positive, $g125Positive"; Case = "g125-$g125Arm-$g125Positive"; Twin = "g125-$g125Arm-unread"; Extra = $g125Extra; Limit = 7; Marker = 'verify which license supports that use' })
     }
 }
-# ... and round 2: an agent interaction (4) alone on the no-dependency card. The copilot family confirmed alone (alone) leaves the note as today's and adds the activity sentence AND (Task 9b) the sentence that names the
-# evidence (+2); all three confirmed adds those two AND the absence sentence the note's clause states (+3: the longest shape this card renders, 7 bullets, the budget exactly, with the one-day window).
+# ... and round 2: an agent interaction (4) alone on the no-dependency card. Since 2026-10-25 that interaction is Copilot Studio's and HELD (its positive is never read: no activity sentence, no evidence sentence) and a guest's zero
+# is never read, so all four states render the unread twin (+0, the unread note's marker, no audit-log words at all). The path they covered -- a confirmed copilot-family count that is no launch and no flow event: the
+# copilot family confirmed alone leaves the note as today's and adds the activity sentence AND (Task 9b) the sentence that names the evidence (+2) -- is kept on agent AUTHORING, in all four tenants: a guest gets the
+# same +2 and today's note in every one of them, because the absence sentence the other three used to add (+3) is a guest's zero.
 foreach ($g125AgentState in @('alone', 'obs', 'obs1', 'meas')) {
-    $g125Extra = if ($g125AgentState -eq 'alone') { 2 } else { 3 }
-    $g125Marker = if ($g125AgentState -eq 'alone') { 'The audit log shows 4 agent interactions observed in the last 90 days by this guest' } else { 'The audit log shows no Power Apps launch or flow authoring by this guest' }
-    $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 nodep, an agent interaction, $g125AgentState"; Case = "g125-nodep-agent-$g125AgentState"; Twin = 'g125-nodep-unread'; Extra = $g125Extra; Limit = 7; Marker = $g125Marker })
+    $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 nodep, a HELD agent interaction, $g125AgentState -- Studio hold 2026-10-25: unread"; Case = "g125-nodep-agent-$g125AgentState"; Twin = 'g125-nodep-unread'; Extra = 0; Limit = 7; Marker = 'not visible in usage reports'; Absent = @('audit log'); Why = $cwHeldWhy })
+    $g125AuthorMarker = if ($g125AgentState -eq 'obs1') { 'The audit log shows 1 agent authoring event observed in the collected portions of the last 90 days by this guest' } else { 'The audit log shows 1 agent authoring event observed in the last 90 days by this guest' }
+    $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 nodep, an agent authoring event, $g125AgentState"; Case = "g125-nodep-author-$g125AgentState"; Twin = 'g125-nodep-unread'; Extra = 2; Limit = 7; Marker = $g125AuthorMarker; Absent = @($cwGuestAbsence); Why = $cwGuestWhy })
 }
 # Task 9b: the copilot family's counts on the no-dependency card, each against the unread twin of its own seat. A Copilot interaction alone, the three counts at once, on a complete and on a partial read, with
-# the one-day read beside the absence sentence (the longest shape: 7 bullets), with a long license name, and on the suite arm. The seat holding a launch AND a Copilot count renders the note's launch AND (PR 3, the phrase scoped to the copilot family) the copilot-family sentence (+2: the activity sentence and that sentence).
+# the one-day read (-obs1), with a long license name, and on the suite arm. The seat holding a launch AND a Copilot count renders the note's launch AND (PR 3, the phrase scoped to the copilot family) the copilot-family sentence (+2: the activity sentence and that sentence).
+# Since 2026-10-25 the three counts of -copilot3 name two (the agent interaction is held, Absent '4 agent interaction'), and the one-day read of a GUEST no longer adds the absence sentence (+2, not +3): the
+# longest shape this card renders is now 6 bullets.
 foreach ($g125Evidence in @(
-        @{ Key = 'nodep-copilot-alone'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'The audit log shows 12 Copilot interactions observed in the last 90 days by this guest' }
-        @{ Key = 'nodep-copilot3-alone'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest' }
-        @{ Key = 'nodep-copilot3-p'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest' }
-        @{ Key = 'nodep-copilot3-obs1'; Twin = 'g125-nodep-unread'; Extra = 3; Marker = 'The audit log shows no Power Apps launch or flow authoring by this guest' }
-        @{ Key = 'nodep-copilot3-long'; Twin = 'g125-nodep-long-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest' }
-        @{ Key = 'suite-copilot3-p'; Twin = 'g125-suite-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest' }
-        @{ Key = 'suite-copilot3-obs1'; Twin = 'g125-suite-unread'; Extra = 3; Marker = 'The audit log shows no Power Apps launch or flow authoring by this guest' }
-        @{ Key = 'nodep-mixed'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'verify which license supports that use' }
-        @{ Key = 'nodep-five'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'verify which license supports that use' }
-        @{ Key = 'nodep-five-p'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'verify which license supports that use' })) {
-    $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 $($g125Evidence.Key), the copilot family's evidence"; Case = "g125-$($g125Evidence.Key)"; Twin = $g125Evidence.Twin; Extra = $g125Evidence.Extra; Limit = 7; Marker = $g125Evidence.Marker })
+        @{ Key = 'nodep-copilot-alone'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'The audit log shows 12 Copilot interactions observed in the last 90 days by this guest'; Absent = @(); Why = '' }
+        @{ Key = 'nodep-copilot3-alone'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest'; Absent = @('4 agent interaction'); Why = $cwHeldWhy }
+        @{ Key = 'nodep-copilot3-p'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest'; Absent = @('4 agent interaction'); Why = $cwHeldWhy }
+        @{ Key = 'nodep-copilot3-obs1'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest'; Absent = @('4 agent interaction', $cwGuestAbsence); Why = "$cwHeldWhy and $cwGuestWhy" }
+        @{ Key = 'nodep-copilot3-long'; Twin = 'g125-nodep-long-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest'; Absent = @('4 agent interaction'); Why = $cwHeldWhy }
+        @{ Key = 'suite-copilot3-p'; Twin = 'g125-suite-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest'; Absent = @('4 agent interaction'); Why = $cwHeldWhy }
+        @{ Key = 'suite-copilot3-obs1'; Twin = 'g125-suite-unread'; Extra = 2; Marker = 'observed in the collected portions of the last 90 days by this guest'; Absent = @('4 agent interaction', $cwGuestAbsence); Why = "$cwHeldWhy and $cwGuestWhy" }
+        @{ Key = 'nodep-mixed'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'verify which license supports that use'; Absent = @(); Why = '' }
+        @{ Key = 'nodep-five'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'verify which license supports that use'; Absent = @('4 agent interaction'); Why = $cwHeldWhy }
+        @{ Key = 'nodep-five-p'; Twin = 'g125-nodep-unread'; Extra = 2; Marker = 'verify which license supports that use'; Absent = @('4 agent interaction'); Why = $cwHeldWhy })) {
+    $g125EvidenceSuffix = if ($g125Evidence.Key -like '*-obs1') { ' -- guest rule 2026-10-25: unread' } else { '' }
+    $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = "125 $($g125Evidence.Key), the copilot family's evidence$g125EvidenceSuffix"; Case = "g125-$($g125Evidence.Key)"; Twin = $g125Evidence.Twin; Extra = $g125Evidence.Extra; Limit = 7; Marker = $g125Evidence.Marker; Absent = $g125Evidence.Absent; Why = $g125Evidence.Why })
+}
+# Every row names the words its card must NOT carry (Absent, a list) and the rule that keeps them out (Why); the rows above that say nothing get the empty defaults, because a -ForEach row is read under strict mode.
+foreach ($cwBudgetRow in $cwBudgetRows) {
+    if (-not $cwBudgetRow.ContainsKey('Absent')) { $cwBudgetRow['Absent'] = @() }
+    if (-not $cwBudgetRow.ContainsKey('Why')) { $cwBudgetRow['Why'] = '' }
 }
 
 # The money bullet of every INACTIVE_HOLD arm that carries the disclosure.
@@ -713,8 +739,9 @@ BeforeAll {
     }
     $alOne = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1 } }
     $alTwo = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2 } }
+    # $alFive stamps FIVE counts; since 2026-10-25 the 4 agent interactions among them are Copilot Studio's and held (never read), so every card built from it names the other four.
     $alFive = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true } }
-    # 130 with Office on the web: the twin without the audit log, then one, two and five legs, complete and partial.
+    # 130 with Office on the web: the twin without the audit log, then one, two and five counts (four named), complete and partial.
     New-CwAuditCase 'al-lsa-web' '130-LegacyServiceAccount.ps1' (New-CwLegacySeat -Web @('Word')) (New-CwTenant)
     foreach ($leg in @(@{ K = '1'; Entry = $alOne }, @{ K = '2'; Entry = $alTwo }, @{ K = '5'; Entry = $alFive })) {
         foreach ($win in @(@{ K = 'c'; Partial = $false }, @{ K = 'p'; Partial = $true })) {
@@ -841,7 +868,8 @@ BeforeAll {
     #    read of ONE day, -meas every family confirmed and the coverage stated (a measured zero). -pos is a confirmed launch, -posf a confirmed flow authoring event alone, -posb both, -posp a launch from
     #    a partial read. -sp / -hold / -none are the SharePoint, the confirmed-hold and the no-activity-at-all arms of master's card, and their -pos twins the same seat beside a confirmed launch;
     #    -wide / -wide-pos the longest realistic shape (SharePoint, Teams chat, two legs from a partial read); -none-agent the no-activity seat beside a confirmed agent interaction (every family confirmed, no
-    #    coverage statement: the grid's copilot-family shape) and -none-agent-unc its twin with nothing confirmed, which must render master's card exactly.
+    #    coverage statement: the grid's copilot-family shape) and -none-agent-unc its twin with nothing confirmed, which must render master's card exactly. Since 2026-10-25 that agent interaction is Copilot Studio's and held,
+    #    so -none-agent renders what -none-obs renders (the same seat on the same tenant with a quiet entry); -none-copilot / -none-copilot-unc are the same pair on a Copilot interaction, the path -none-agent covered before.
     function script:New-CwF3Seat {
         param([int]$Sharepoint = 0, [int]$Chat = 0, [switch]$Hold, [switch]$NoActivity)
         $c = New-CwF1Seat @('SPE_F1')
@@ -871,6 +899,14 @@ BeforeAll {
     $agentChat = @{ $script:cwUpn = @{ AgentInteractions = 4 } }
     New-CwAuditCase 'f3-265-none-agent' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -NoActivity) (New-CwAuditTenant -AuditProfile $agentChat)
     New-CwAuditCase 'f3-265-none-agent-unc' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -NoActivity) (New-CwAuditTenant -AuditProfile $agentChat -Confirmed @())
+    # THE STUDIO HOLD (owner decision 2026-10-25): the agent interaction above is Copilot Studio's and its positive is never read, so -none-agent renders what the same seat renders beside a quiet
+    # entry on the same tenant (-none-obs: every family confirmed, no coverage statement, nothing positive). The path the case used to cover -- a confirmed copilot-family count that is no launch
+    # and no flow event is workload activity, so master's "No activity detected" bullet goes and the observed absence takes its place -- stays covered on a count that is NOT held and does not touch
+    # 265's F1 target: a Copilot interaction (-none-copilot; agent authoring would block F1 and change the card, decision D1) and its unconfirmed twin (-none-copilot-unc).
+    New-CwAuditCase 'f3-265-none-obs' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -NoActivity) (New-CwAuditTenant -AuditProfile $quietEntry)
+    $copilotChat = @{ $script:cwUpn = @{ CopilotInteractions = 12 } }
+    New-CwAuditCase 'f3-265-none-copilot' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -NoActivity) (New-CwAuditTenant -AuditProfile $copilotChat)
+    New-CwAuditCase 'f3-265-none-copilot-unc' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -NoActivity) (New-CwAuditTenant -AuditProfile $copilotChat -Confirmed @())
     New-CwAuditCase 'f3-265-wide' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -Sharepoint 7 -Chat 12) (New-CwTenant)
     New-CwAuditCase 'f3-265-wide-pos' '265-F3ToF1Downgrade.ps1' (New-CwF3Seat -Sharepoint 7 -Chat 12) (New-CwAuditTenant -AuditProfile $alTwo -Partial)
 
@@ -902,16 +938,24 @@ BeforeAll {
         New-CwAuditCase "g125-$g125Arm-posb" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $alTwo)
         New-CwAuditCase "g125-$g125Arm-posp" '125-GuestReview.ps1' (New-CwG125Seat $g125Arm) (New-CwAuditTenant -AuditProfile $alOne -Partial)
     }
-    # Round 2: an agent interaction (4) alone. -alone: the copilot family confirmed alone with the coverage stated (the Power Platform note stays today's); -obs / -obs1 / -meas: all three families confirmed (no coverage
-    # statement; a one-day read with the coverage stated; the coverage stated) so the note states the zero it reads for Power Apps and flows.
+    # Round 2: an agent interaction (4) alone. -alone: the copilot family confirmed alone with the coverage stated; -obs / -obs1 / -meas: all three families confirmed (no coverage statement; a one-day read with
+    # the coverage stated; the coverage stated). Since 2026-10-25 the agent interaction is HELD (Copilot Studio's positive is never read) and the guest's zero is never read, so all four render the unread twin's
+    # card byte for byte. The path they covered -- a confirmed copilot-family count that is no launch and no flow event gives the no-dependency card its activity sentence and the sentence naming the evidence -- stays
+    # covered on agent AUTHORING (1), a count that is not held and that scenario 125 reads in the same words (-author-*): the same four tenants, and no absence sentence in any of them (the guest rule).
+    $agentAuthor = @{ $script:cwUpn = @{ AgentAuthoringEvents = 1 } }
     New-CwAuditCase 'g125-nodep-agent-alone' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat -Confirmed @('copilot') -Coverage)
     New-CwAuditCase 'g125-nodep-agent-obs' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat)
     New-CwAuditCase 'g125-nodep-agent-obs1' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat -Partial -Coverage -DaysRead 1)
     New-CwAuditCase 'g125-nodep-agent-meas' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentChat -Coverage)
+    New-CwAuditCase 'g125-nodep-author-alone' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentAuthor -Confirmed @('copilot') -Coverage)
+    New-CwAuditCase 'g125-nodep-author-obs' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentAuthor)
+    New-CwAuditCase 'g125-nodep-author-obs1' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentAuthor -Partial -Coverage -DaysRead 1)
+    New-CwAuditCase 'g125-nodep-author-meas' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $agentAuthor -Coverage)
     # Task 9b: the copilot family's counts. copilot-alone: a Copilot interaction (12) with the copilot family confirmed alone; copilot3-*: an agent interaction (4), an agent authoring event (1) and 12 Copilot
     # interactions together, the copilot family confirmed alone (-alone), read incompletely (-p, the partial form of the window), and with every family confirmed on a one-day read (-obs1: the absence sentence
-    # follows, the longest shape); copilot3-long: the partial read on a seat with a long license name, beside its own unread twin; suite-*: the same on the Microsoft 365 E3 guest whose mailbox axis is unverified;
-    # mixed: a launch (3) AND a Copilot interaction (12) with every family confirmed (the note names the launch, so the card writes no sentence of its own).
+    # followed it, the longest shape, until 2026-10-25; a guest's zero is never read now, so it adds none); copilot3-long: the partial read on a seat with a long license name, beside its own unread twin; suite-*: the
+    # same on the Microsoft 365 E3 guest whose mailbox axis is unverified; mixed: a launch (3) AND a Copilot interaction (12) with every family confirmed (the note names the launch, so the card writes no sentence of
+    # its own). Since 2026-10-25 the 4 agent interactions of -copilot3-* are held (Copilot Studio's, never read), so those cards name the authoring event and the 12 Copilot interactions.
     $copilotOne = @{ $script:cwUpn = @{ CopilotInteractions = 12 } }
     $copilotThree = @{ $script:cwUpn = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 } }
     $launchPlusCopilot = @{ $script:cwUpn = @{ AppLaunches = 3; CopilotInteractions = 12 } }
@@ -926,7 +970,8 @@ BeforeAll {
     New-CwAuditCase 'g125-suite-copilot3-p' '125-GuestReview.ps1' (New-CwG125Seat 'suite') (New-CwAuditTenant -AuditProfile $copilotThree -Confirmed @('copilot') -Partial -Coverage)
     New-CwAuditCase 'g125-suite-copilot3-obs1' '125-GuestReview.ps1' (New-CwG125Seat 'suite') (New-CwAuditTenant -AuditProfile $copilotThree -Partial -Coverage -DaysRead 1)
     New-CwAuditCase 'g125-nodep-mixed' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $launchPlusCopilot -Coverage)
-    # five: all five counts (3 launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event, 12 Copilot interactions) with every family confirmed, on a complete (five) and on a partial (five-p) read.
+    # five: all five counts (3 launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event, 12 Copilot interactions) with every family confirmed, on a complete (five) and on a partial (five-p) read;
+    # since 2026-10-25 the sentence of its own names two of them (the agent interactions are held) and the note names the launches and the flow events.
     New-CwAuditCase 'g125-nodep-five' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $alFive -Coverage)
     New-CwAuditCase 'g125-nodep-five-p' '125-GuestReview.ps1' (New-CwG125Seat 'nodep') (New-CwAuditTenant -AuditProfile $alFive -Partial -Coverage)
 
@@ -971,6 +1016,7 @@ BeforeAll {
     $cpPrompt36 = @{ $script:cwUpn = @{ CopilotInteractions = 12; CopilotPrompts = 9; CopilotPromptsVerified = $true; CopilotDaysActive = 5; CopilotDaysVerified = $true; CopilotHosts = $cpHosts36; CopilotGroundedInteractions = 4 } }
     $cpLongest = @{ $script:cwUpn = @{ CopilotInteractions = 1234; CopilotPrompts = 2000; CopilotPromptsVerified = $true; CopilotDaysActive = 90; CopilotDaysVerified = $true; CopilotHosts = $cpHosts36; CopilotGroundedInteractions = 1000 } }
     $cpInter = @{ $script:cwUpn = @{ CopilotInteractions = 12 } }
+    # $cpMixed stamps the five signals below; since 2026-10-25 the 4 agent interactions are Copilot Studio's and held, so every card built from it names four ("all five signals" in the comments that follow means the five on the seat).
     $cpMixed = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 } }
     # COPILOT_ACTIVE, the usage report shows two apps: master's card (the twin), then with a verified prompt in the log (two sentences after the closing one), then the longest form.
     New-CwAuditCase 'c100-act-apps-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set @{ CopilotUsage = $cpApps }) (New-CwCopilotPlainTenant)
@@ -1010,9 +1056,14 @@ BeforeAll {
     # as a sentence of its own on EVERY run, beside any evidence and none. -agent is agent interactions alone and -author agent authoring alone (no Copilot interaction, so no prompt sentence);
     # -wide-mixed-p is the widest seat of all (every one of the seven workload counts, all five signals on a partial read, Business and Enterprise); -wide-launch the widest seat with a launch alone;
     # -wide-mixed-p-unavail the widest seat on the unmeasured arm.
+    # THE STUDIO HOLD (owner decision 2026-10-25): the agent interactions of -agent are Copilot Studio's and are never read, so -agent-active renders the unaudited twin's card and -agent-idle the card of an
+    # idle holder the log says nothing about: master's COPILOT_RECLAIM (-rc-idle-unread is that twin, on the plain tenant). The watchlist routing those two cases covered -- an idle holder, and a holder who
+    # works in M365, whom the confirmed log shows at work through a copilot-family count that is no Copilot interaction -- stays covered on agent AUTHORING (-author-active, and -author-idle for the idle holder).
     $cpAgent = @{ $script:cwUpn = @{ AgentInteractions = 4 } }
     $cpAuthor = @{ $script:cwUpn = @{ AgentAuthoringEvents = 1 } }
     New-CwAuditCase 'c100-wl-agent-idle' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpAgent)
+    New-CwAuditCase 'c100-rc-idle-unread' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotPlainTenant)
+    New-CwAuditCase 'c100-wl-author-idle' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $cpAuthor)
     New-CwAuditCase 'c100-wl-agent-active' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpAgent)
     New-CwAuditCase 'c100-wl-author-active' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWork) (New-CwCopilotAuditTenant -AuditProfile $cpAuthor)
     New-CwAuditCase 'c100-wl-wide-mixed-p' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $cpMixed -Partial)
@@ -1028,11 +1079,13 @@ BeforeAll {
     New-CwAuditCase 'c100-wl-wide-enterprise-unavail-mixed-p' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $cpMixed -Partial -Unavailable)
 
     # -- Copilot identity fix (Task 3, review finding C4): the sixth audit-log leg, "N interactions with Microsoft first-party agents" (owner decisions ID-8 and DB), rendered in MIXED evidence and not only
-    #    alone. msAgent is the agent count alone (6); msSix is all six legs at once (3 launches, 2 flow events, 4 agent interactions, 1 agent authoring event, 12 Copilot interactions, 6 first-party agent
-    #    interactions). c4-100-*: scenario 100's COPILOT_WATCHLIST with the evidence sentence AND the owner's caveat -- the agent count alone on an idle holder (-idle) and on a holder who works in M365
-    #    (-active), on a read report and on an unavailable one (-unavail), and the six legs on a partial read beside the widest lead (-six-p; the sentence there is "the six-leg shared phrase on a partial
-    #    window", beside the verified-prompt sentence and the caveat). c4-lsa-web-6* is 130 (Office on the web beside the six legs) and c4-fwd-*-6* is 135's low-mail and dormant arms, on a complete (c) and
-    #    a partial (p) read; their twins are the cards with Office on the web alone (al-lsa-web, al-fwd-low-web, al-fwd-dormant-web), as for the five-leg rows above.
+    #    alone. msAgent is the agent count alone (6); msSix is all six counts at once (3 launches, 2 flow events, 4 agent interactions, 1 agent authoring event, 12 Copilot interactions, 6 first-party agent
+    #    interactions) -- since 2026-10-25 FIVE of them are named, because the 4 agent interactions are Copilot Studio's and held (never read), and the five-count seat of the rows above names four. c4-100-*:
+    #    scenario 100's COPILOT_WATCHLIST with the evidence sentence AND the owner's caveat -- the agent count alone on an idle holder (-idle) and on a holder who works in M365
+    #    (-active), on a read report and on an unavailable one (-unavail), and the six counts on a partial read beside the widest lead (-six-p; the sentence there is "the shared phrase of the five named
+    #    counts on a partial window", beside the verified-prompt sentence and the caveat). c4-lsa-web-6* is 130 (Office on the web beside the six counts) and c4-fwd-*-6* is 135's low-mail and dormant arms, on a complete (c) and
+    #    a partial (p) read; their twins are the cards with Office on the web alone (al-lsa-web, al-fwd-low-web, al-fwd-dormant-web), as for the five-count rows above. c4-170-wide-6p is 170's worst shape
+    #    (every counter just under its Low bar) with every count the hold leaves named: the widest activity sentence the card can carry, beside the four-name one of al170-wide-5p.
     $msAgent = @{ $script:cwUpn = @{ MicrosoftAgentInteractions = 6 } }
     $msSix = @{ $script:cwUpn = @{ AppLaunches = 3; AppsDistinct = 1; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12; CopilotDaysActive = 5; CopilotDaysVerified = $true; MicrosoftAgentInteractions = 6 } }
     New-CwAuditCase 'c4-100-agent-idle' '100-CopilotAdoption.ps1' (New-CwCopilotSeat) (New-CwCopilotAuditTenant -AuditProfile $msAgent)
@@ -1043,12 +1096,14 @@ BeforeAll {
     New-CwAuditCase 'c4-100-six-p' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $msSix -Partial)
     New-CwAuditCase 'c4-100-six-p-unavail' '100-CopilotAdoption.ps1' (New-CwCopilotSeat -Skus $cpBusiness -Set $cpWide) (New-CwCopilotAuditTenant -AuditProfile $msSix -Partial -Unavailable)
     foreach ($win in @(@{ K = 'c'; Partial = $false }, @{ K = 'p'; Partial = $true })) {
-        # 135's dormant arm with the five legs of audit-log PR 2 (the form that existed before the sixth leg; no earlier row renders it): the reference the six-leg dormant rows are measured against.
+        # 135's dormant arm with the five counts of audit-log PR 2 (the seat that existed before the sixth leg; no earlier row renders it) -- four of them named since 2026-10-25, because the agent interactions are held:
+        # the reference the six-count dormant rows are measured against.
         New-CwAuditCase "c4-fwd-dormant-5$($win.K)" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm dormant) (New-CwAuditTenant -AuditProfile $alFive -Partial:([bool]$win.Partial))
         New-CwAuditCase "c4-lsa-web-6$($win.K)" '130-LegacyServiceAccount.ps1' (New-CwLegacySeat -Web @('Word')) (New-CwAuditTenant -AuditProfile $msSix -Partial:([bool]$win.Partial))
         New-CwAuditCase "c4-fwd-low-6$($win.K)" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm low) (New-CwAuditTenant -AuditProfile $msSix -Partial:([bool]$win.Partial))
         New-CwAuditCase "c4-fwd-dormant-6$($win.K)" '135-ForwardingMailbox.ps1' (New-CwForwardSeat -Arm dormant) (New-CwAuditTenant -AuditProfile $msSix -Partial:([bool]$win.Partial))
     }
+    New-CwAuditCase 'c4-170-wide-6p' '170-StorageWarnings.ps1' (New-CwStorageSeat -Wide) (New-CwAuditTenant -AuditProfile $msSix -Partial)
 
 
 
@@ -1281,6 +1336,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
     Context 'the 7-bullet budget -- every card the batch touched, on its longest realistic shape' {
         It '<Card> (<Name>): within the budget, or exactly as long as the same seat without the new wording, plus the <Extra> bullet(s) declared' -Skip:(-not $script:cwHasNode) -ForEach $cwBudgetRows {
             $script:cwTexts[$Case] | Should -BeLike "*$Marker*" -Because "$Case : the case reached the arm it is named for"
+            # A row that no longer reaches the arm its old name described lists that arm's words as ABSENT (and says which rule keeps them out): the unread form is present, the arm's own words are not.
+            foreach ($absentWords in @($Absent)) { $script:cwTexts[$Case] | Should -Not -BeLike "*$absentWords*" -Because "$Case : the case does not reach the arm its old name described -- $Why" }
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
             $twin = @(Get-CwBullets $script:cwCards[$Twin])
             $twin.Count | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin rendered"
@@ -1527,15 +1584,17 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $others | Should -Be $twinOthers -Because "$Case : every other bullet is the twin's, word for word"
         }
 
-        It '<Case>: the FIVE-leg 130 evidence is one whole bullet of its own (capital start, terminal stop, the audit item last); its word count is a disclosed limit and not an assertion' -Skip:(-not $script:cwHasNode) -ForEach @(
-            @{ Case = 'al-lsa-web-5c'; Evidence = 'Office on the web (Word), 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
-            @{ Case = 'al-lsa-web-5p'; Evidence = 'Office on the web (Word), 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
+        It '<Case>: the 130 evidence beside FIVE counts on the seat -- the Copilot Studio agent interactions are held, so FOUR are named -- is one whole bullet of its own (capital start, terminal stop, the audit item last); its word count is a disclosed limit and not an assertion' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-lsa-web-5c'; Evidence = 'Office on the web (Word), 3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+            @{ Case = 'al-lsa-web-5p'; Evidence = 'Office on the web (Word), 3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
         ) {
-            # Measured on the real chain: this bullet is 37 words on a complete read and 41 on a partial one, so the partial read is over the 40-word bar. That is the
-            # plan's disclosed known limit for five legs at once (one item keeps it far shorter than five items); nothing here asserts the length.
+            # Studio hold (owner decision 2026-10-25): the seat carries 4 agent interactions, Copilot Studio's, and that positive is never read, so the evidence names the other four counts and not it.
+            # Measured on the real chain: this bullet is 34 words on a complete read and 38 on a partial one, both inside the 40-word bar (it was 37 and 41 while the fifth count was named: the
+            # partial read was over the bar then, the plan's disclosed known limit). The widest bullet the card can carry now is the six-count seat of c4-lsa-web-6c / -6p, in the last Describe. Nothing here asserts the length.
             $evidenceBullet = "This account also shows activity beyond email ($Evidence)."
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
-            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the five legs are one item inside one whole bullet"
+            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the four named counts are one item inside one whole bullet"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*agent interaction*' -Because "$Case : the 4 Copilot Studio agent interactions on the seat are held (Studio hold 2026-10-25), so no sentence names them"
             foreach ($b in $bullets) {
                 if ($b -ceq $evidenceBullet -or $b -like 'That activity contradicts*') { continue }
                 $b | Should -MatchExactly '^[A-Z0-9]'
@@ -1603,15 +1662,17 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $others | Should -Be $twinOthers -Because "$Case : every other bullet is the twin's, word for word"
         }
 
-        It '<Case>: 135''s low-mail arm with FIVE audit-log legs renders one whole evidence bullet of its own; its longest bullet is reported, not asserted' -Skip:(-not $script:cwHasNode) -ForEach @(
-            @{ Case = 'al-fwd-low-5c'; Evidence = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
-            @{ Case = 'al-fwd-low-5p'; Evidence = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
+        It '<Case>: 135''s low-mail arm beside FIVE audit-log counts on the seat -- the Copilot Studio agent interactions are held, so FOUR are named -- renders one whole evidence bullet of its own; its longest bullet is reported, not asserted' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al-fwd-low-5c'; Evidence = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+            @{ Case = 'al-fwd-low-5p'; Evidence = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
         ) {
-            # Measured on the real chain: the evidence bullet is 32 words on a complete read and 36 on a partial one, under the 40-word bar since the split (the merged
-            # evidence-plus-consequence bullet ran 50 and 54). Nothing here asserts the length.
+            # Studio hold (owner decision 2026-10-25): the seat carries 4 agent interactions, Copilot Studio's, and that positive is never read, so the evidence names the other four counts and not it.
+            # Measured on the real chain: the evidence bullet is 29 words on a complete read and 33 on a partial one, under the 40-word bar since the split (the merged
+            # evidence-plus-consequence bullet ran 50 and 54; with the fifth count named it was 32 and 36). Nothing here asserts the length.
             $evidenceBullet = "This account also shows active non-email workloads ($Evidence)."
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
-            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the five legs are one item inside one whole bullet"
+            @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the four named counts are one item inside one whole bullet"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*agent interaction*' -Because "$Case : the 4 Copilot Studio agent interactions on the seat are held (Studio hold 2026-10-25), so no sentence names them"
             foreach ($b in $bullets) {
                 $b | Should -MatchExactly '^[A-Z0-9]'
                 $b | Should -Match '[.!?]$'
@@ -1692,13 +1753,15 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @{ Case = 'al170-sync-1p'; Activity = 'Measured activity in the report period: 5 OneDrive actions, 3 Power Apps launches observed in the collected portions of the last 90 days.' }
             @{ Case = 'al170-only-1c'; Activity = 'Measured activity in the report period: 3 Power Apps launches observed in the last 90 days.' }
             @{ Case = 'al170-only-2p'; Activity = 'Measured activity in the report period: 3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days.' }
-            @{ Case = 'al170-only-5c'; Activity = 'Measured activity in the report period: 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days.' }
-            @{ Case = 'al170-only-5p'; Activity = 'Measured activity in the report period: 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.' }
+            # al170-only-5c / -5p carry FIVE counts on the seat; the 4 agent interactions are Copilot Studio's and held (owner decision 2026-10-25), so the sentence names the other four.
+            @{ Case = 'al170-only-5c'; Activity = 'Measured activity in the report period: 3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days.' }
+            @{ Case = 'al170-only-5p'; Activity = 'Measured activity in the report period: 3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.' }
         ) {
             # "It may be worth confirming ..." is the card's own second closing sentence, a pronoun-led bullet on master as well (al170-reads has it).
             Assert-CwWholeBullets $Case -KnownPronounLed @('It may be worth confirming that the stored data is still required and that the storage profile is intentional.')
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
             @($bullets | Where-Object { $_ -ceq $Activity }).Count | Should -Be 1 -Because "$Case : the activity sentence, audit item last, is one whole bullet"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*agent interaction*' -Because "$Case : no sentence names a Copilot Studio agent interaction -- the seat that stamps 4 of them holds them (Studio hold 2026-10-25)"
             @($bullets | Where-Object { $_ -ceq 'The account is in use, so this is a data-hygiene observation rather than a licensing finding.' }).Count | Should -Be 1 -Because "$Case : the standard closing"
             $script:cwTexts[$Case] | Should -Not -BeLike '*only measured activity is OneDrive sync*'
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
@@ -1713,20 +1776,26 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $script:cwTexts['al170-wide'] | Should -Not -BeLike '*audit log*'
         }
 
-        It 'the worst 170 shape (every counter just under its Low bar and five audit legs on a partial read) renders one whole activity bullet of its own; its length is reported, not asserted' -Skip:(-not $script:cwHasNode) {
-            # Measured on the real chain: that bullet is 56 words (the same card without the audit item: 27), over the 40-word bar -- a disclosed known limit, reachable only with four counters
-            # within a few events of their Low bars AND five audit legs at once. The plan's form ("Measured activity in the report period: ...; <audit item>.") is kept, so nothing asserts the length.
-            $bullets = @(Get-CwBullets $script:cwCards['al170-wide-5p'])
+        It 'the worst 170 shape (every counter just under its Low bar and the audit counts on a partial read: <Case>, <Named> counts named) renders one whole activity bullet of its own; its length is reported, not asserted' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'al170-wide-5p'; Named = 'four'; Phrase = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.' }
+            @{ Case = 'c4-170-wide-6p'; Named = 'five'; Phrase = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents observed in the collected portions of the last 90 days.' }
+        ) {
+            # Studio hold (owner decision 2026-10-25): al170-wide-5p stamps five counts and names four (the 4 agent interactions are Copilot Studio's and held); c4-170-wide-6p stamps six and names five, the widest
+            # activity sentence the card can carry. Measured on the real chain: that bullet is 53 words on the first (it was 56 while the agent interactions were named) and 59 on the second (the same card without the
+            # audit item: 27), both over the 40-word bar -- a disclosed known limit, reachable only with four counters within a few events of their Low bars AND four or five audit counts at once. The plan's form
+            # ("Measured activity in the report period: ...; <audit item>.") is kept, so nothing asserts the length.
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
             $activity = @($bullets | Where-Object { $_ -like 'Measured activity in the report period:*' })
             $activity.Count | Should -Be 1
             $activity[0] | Should -MatchExactly '^[A-Z0-9]'
             $activity[0] | Should -Match '[.!?]$'
-            $activity[0] | Should -BeLike '*3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.'
+            $activity[0] | Should -BeLike "*$Phrase"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*4 agent interaction*' -Because "$Case : the 4 Copilot Studio agent interactions on the seat are held (Studio hold 2026-10-25), so the sentence does not name them"
             foreach ($b in $bullets) {
                 $b | Should -MatchExactly '^[A-Z0-9]'
                 $b | Should -Match '[.!?]$'
             }
-            @(Get-CwChips $script:cwCards['al170-wide-5p']).Count | Should -Be 0
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
         }
     }
 
@@ -1965,20 +2034,39 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @(Get-CwBullets $script:cwCards['f3-265-none-pos']).Count | Should -Be (@(Get-CwBullets $script:cwCards['f3-265-none']).Count + 1) -Because 'one bullet out, two in'
         }
 
-        It 'a card with no activity at all loses master''s "No activity detected" bullet beside a confirmed agent interaction too: the observed absence bullet takes its place, the booked figure and chip are master''s, and the unconfirmed twin renders master''s card exactly' -Skip:(-not $script:cwHasNode) {
+        It 'a card with no activity at all keeps master''s "No activity detected" bullet beside a HELD agent interaction (Copilot Studio''s positive is never read, Studio hold 2026-10-25): the card is the quiet entry''s card exactly -- the observed absence bullet joins, the booked figure and chip are master''s -- and the unconfirmed twin renders master''s card exactly' -Skip:(-not $script:cwHasNode) {
             Assert-CwWholeBullets 'f3-265-none-agent'
             $bullets = @(Get-CwBullets $script:cwCards['f3-265-none-agent'])
+            $twinBullets = @(Get-CwBullets $script:cwCards['f3-265-none'])
+            @($twinBullets | Where-Object { $_ -ceq 'No activity detected across any workload in the report period.' }).Count | Should -Be 1 -Because 'non-vacuity: master''s card has the bullet'
+            @($bullets | Where-Object { $_ -ceq 'No activity detected across any workload in the report period.' }).Count | Should -Be 1 -Because 'the held agent interaction is no activity the card can read (Studio hold 2026-10-25), so master''s fallback bullet stays'
+            @($bullets | Where-Object { $_ -ceq 'The audit log shows no Power Apps launch or flow authoring by this account in the last 90 days, but it may not cover every environment.' }).Count | Should -Be 1 -Because 'the held count is no positive for launches or flow authoring, so those two read as a quiet entry reads: an observed zero'
+            $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because 'nothing out, one in'
+            @(Get-CwChips $script:cwCards['f3-265-none-agent']).Count | Should -Be 1 -Because 'the card still books, so its money sentence is still lifted into the chip'
+            (@(Get-CwChips $script:cwCards['f3-265-none-agent']) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards['f3-265-none']) -join '|')
+            [decimal]$script:cwRows['f3-265-none-agent'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['f3-265-none'].'Estimated Annual Savings (EUR)')
+            $script:cwRows['f3-265-none-agent'].'Assessment Confidence' | Should -BeExactly $script:cwRows['f3-265-none'].'Assessment Confidence'
+            # the held count changes nothing at all: same seat, same tenant, an entry with nothing positive in it renders the same card byte for byte
+            $script:cwTexts['f3-265-none-agent'] | Should -BeExactly $script:cwTexts['f3-265-none-obs'] -Because 'the held agent interaction changes nothing: f3-265-none-obs is the same seat on the same tenant with a quiet entry'
+            $script:cwCards['f3-265-none-agent'] | Should -BeExactly $script:cwCards['f3-265-none-obs']
+            $script:cwTexts['f3-265-none-agent-unc'] | Should -BeExactly $script:cwTexts['f3-265-none']
+            $script:cwCards['f3-265-none-agent-unc'] | Should -BeExactly $script:cwCards['f3-265-none']
+        }
+
+        It 'a card with no activity at all loses master''s "No activity detected" bullet beside a confirmed Copilot interaction too (the path the agent interaction covered before the Studio hold): the observed absence bullet takes its place, the booked figure and chip are master''s, and the unconfirmed twin renders master''s card exactly' -Skip:(-not $script:cwHasNode) {
+            Assert-CwWholeBullets 'f3-265-none-copilot'
+            $bullets = @(Get-CwBullets $script:cwCards['f3-265-none-copilot'])
             $twinBullets = @(Get-CwBullets $script:cwCards['f3-265-none'])
             @($twinBullets | Where-Object { $_ -ceq 'No activity detected across any workload in the report period.' }).Count | Should -Be 1 -Because 'non-vacuity: master''s card has the bullet'
             @($bullets | Where-Object { $_ -like 'No activity detected*' }).Count | Should -Be 0
             @($bullets | Where-Object { $_ -ceq 'The audit log shows no Power Apps launch or flow authoring by this account in the last 90 days, but it may not cover every environment.' }).Count | Should -Be 1
             $bullets.Count | Should -Be $twinBullets.Count -Because 'one bullet out, one in'
-            @(Get-CwChips $script:cwCards['f3-265-none-agent']).Count | Should -Be 1 -Because 'the card still books, so its money sentence is still lifted into the chip'
-            (@(Get-CwChips $script:cwCards['f3-265-none-agent']) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards['f3-265-none']) -join '|')
-            [decimal]$script:cwRows['f3-265-none-agent'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['f3-265-none'].'Estimated Annual Savings (EUR)')
-            $script:cwRows['f3-265-none-agent'].'Assessment Confidence' | Should -BeExactly $script:cwRows['f3-265-none'].'Assessment Confidence'
-            $script:cwTexts['f3-265-none-agent-unc'] | Should -BeExactly $script:cwTexts['f3-265-none']
-            $script:cwCards['f3-265-none-agent-unc'] | Should -BeExactly $script:cwCards['f3-265-none']
+            @(Get-CwChips $script:cwCards['f3-265-none-copilot']).Count | Should -Be 1 -Because 'the card still books, so its money sentence is still lifted into the chip'
+            (@(Get-CwChips $script:cwCards['f3-265-none-copilot']) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards['f3-265-none']) -join '|')
+            [decimal]$script:cwRows['f3-265-none-copilot'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['f3-265-none'].'Estimated Annual Savings (EUR)')
+            $script:cwRows['f3-265-none-copilot'].'Assessment Confidence' | Should -BeExactly $script:cwRows['f3-265-none'].'Assessment Confidence'
+            $script:cwTexts['f3-265-none-copilot-unc'] | Should -BeExactly $script:cwTexts['f3-265-none']
+            $script:cwCards['f3-265-none-copilot-unc'] | Should -BeExactly $script:cwCards['f3-265-none']
         }
 
         It 'the longest realistic positive (SharePoint, Teams chat, two legs from a partial read) renders whole bullets of at most 40 words within the budget; its bullets are reported, not asserted' -Skip:(-not $script:cwHasNode) {
@@ -2008,8 +2096,11 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             }
         }
 
+        # GUEST RULE (owner decision 2026-10-25, Helpers' Test-AuditLogGuestAccount): no probe has shown which key a guest's audit-log records carry, so a guest's zero is never read, in any family, and scenario 125 sees
+        # only guests. Every zero state below -- observed, observed from a partial read, observed from a one-day read, measured -- therefore answers the UNREAD note: the card is the unread twin's card byte for byte and the
+        # absence sentence these cases used to pin (the would-be sentence is still built here, so the case flips back when the rule is lifted) is asserted ABSENT. A guest's positive is unchanged (the Positive Its below).
         # obsp is a partial read of 63 of the 90 days and obs1 a read of ONE day: the collector's longest window phrase, so the longest absence bullet it can produce (35 words).
-        It '<Case>: the absence is ONE whole bullet of its own after the note, the card has the bullets (plus that one), callouts, chips and figure of the unread twin, and every bullet is at most 40 words' -Skip:(-not $script:cwHasNode) -ForEach $cwG125NoteCases {
+        It '<Case>: a guest''s zero is read as the unread note -- the card is the unread twin''s card exactly, no absence bullet, and every bullet is at most 40 words -- guest rule 2026-10-25: unread' -Skip:(-not $script:cwHasNode) -ForEach $cwG125NoteCases {
             Assert-CwWholeBullets $Case
             $windowText = switch ($State) {
                 'obsp' { 'in the 63 of the last 90 days the audit log covered' }
@@ -2021,20 +2112,25 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
             $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
             $twinBullets.Count | Should -BeGreaterThan 1 -Because "$Twin : non-vacuity, the twin rendered a bullet list"
-            @($bullets | Where-Object { $_ -ceq $absence }).Count | Should -Be 1 -Because "$Case : the absence is one whole bullet"
-            $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because "$Case : the absence is the one bullet the state adds to the unread card"
-            (@($bullets | Where-Object { $_ -cne $absence }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's, word for word"
-            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's, and no figure is lifted out of the new sentence"
+            @($bullets | Where-Object { $_ -ceq $absence }).Count | Should -Be 0 -Because "$Case : a guest's zero is never read (guest rule 2026-10-25), so the absence sentence is not written"
+            @($bullets | Where-Object { $_ -like 'The audit log shows*' }).Count | Should -Be 0 -Because "$Case : nothing the audit log shows reaches the card of a guest whose log shows nothing positive"
+            $script:cwTexts[$Case] | Should -BeExactly $script:cwTexts[$Twin] -Because "$Case : the unread form -- the unread twin's text, byte for byte (guest rule 2026-10-25)"
+            $script:cwCards[$Case] | Should -BeExactly $script:cwCards[$Twin] -Because "$Case : and the unread twin's rendered card"
+            $bullets.Count | Should -Be $twinBullets.Count -Because "$Case : the state adds no bullet to the unread card"
+            ($bullets -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every bullet is the twin's, word for word"
+            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's"
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
             [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
             [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence' -Because "$Case : a zero from the log never moves the confidence"
         }
 
-        It '<Case>: the note stays ONE sentence and a callout (narrowed on a measured zero, never dropped), and the absence is not inside it' -Skip:(-not $script:cwHasNode) -ForEach $cwG125NoteCases {
+        It '<Case>: the note stays ONE sentence and a callout -- today''s note in every state, because a guest''s measured zero is not read either (the narrowed note is unreachable) -- and no absence is inside it -- guest rule 2026-10-25: unread' -Skip:(-not $script:cwHasNode) -ForEach $cwG125NoteCases {
             $unreadCallout = "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate), these are not visible in usage reports and $Ending."
-            $callout = if ($State -eq 'meas') { "Note: verify the guest does not run flows or model-driven apps, this audit does not read them, and they $Ending." } else { $unreadCallout }
+            $narrowedCallout = "Note: verify the guest does not run flows or model-driven apps, this audit does not read them, and they $Ending."
+            $callout = $unreadCallout
             $callouts = @(Get-CwCallouts $script:cwCards[$Case])
+            @($callouts | Where-Object { $_ -ceq $narrowedCallout }).Count | Should -Be 0 -Because "$Case : the note narrows only on a measured zero, and a guest's zero is never read (guest rule 2026-10-25)"
             @($callouts | Where-Object { $_ -ceq $callout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is one callout"
             foreach ($one in @($callouts | Where-Object { $_ -like 'Note: verify the guest*' })) {
                 $one | Should -Not -BeLike '*audit log*' -Because "$Case : the absence is a bullet of its own, not part of the callout"
@@ -2079,37 +2175,61 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             }
         }
 
-        It '<Case>: an agent interaction alone gives the no-dependency card the activity sentence AND the sentence naming the evidence, each one whole bullet of its own, and drops it from High to Review; the Power Platform note is the <Kind> note (a callout, the absence a bullet of its own when it is stated); the figure, chips and callouts are the twin''s' -Skip:(-not $script:cwHasNode) -ForEach @(
-            @{ Case = 'g125-nodep-agent-alone'; Kind = 'unread'; Window = ''; Evidence = 'observed in the last 90 days' }
-            @{ Case = 'g125-nodep-agent-obs'; Kind = 'observed'; Window = 'in the last 90 days'; Evidence = 'observed in the last 90 days' }
-            @{ Case = 'g125-nodep-agent-obs1'; Kind = 'observed'; Window = 'in the 1 day of the last 90 days the audit log covered'; Evidence = 'observed in the collected portions of the last 90 days' }
-            @{ Case = 'g125-nodep-agent-meas'; Kind = 'measured'; Window = 'in the last 90 days'; Evidence = 'observed in the last 90 days' }
+        # STUDIO HOLD (owner decision 2026-10-25): no probe has shown whose identity an autonomous Copilot Studio agent's run carries, so the positive count of Copilot Studio agent interactions is never read -- not activity, not
+        # in the evidence phrase, not a Positive of the Power Platform clause -- although the copilot family is confirmed. The four cases stamp 4 of them on the no-dependency guest in the four tenants this section always used
+        # (the copilot family confirmed alone; every family confirmed with no coverage statement, on a one-day read, and with the coverage stated), and each now renders the unread twin's card byte for byte (for the
+        # last three the GUEST RULE says the same of the zero states: a guest's zero is never read). The path they covered is kept on agent AUTHORING in the next It.
+        It '<Case>: a Copilot Studio agent interaction is HELD -- the no-dependency card is the unread twin''s card exactly (no activity sentence, no evidence sentence, no absence, today''s note, High confidence) -- Studio hold 2026-10-25: unread' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'g125-nodep-agent-alone' }
+            @{ Case = 'g125-nodep-agent-obs' }
+            @{ Case = 'g125-nodep-agent-obs1' }
+            @{ Case = 'g125-nodep-agent-meas' }
         ) {
             $twinName = 'g125-nodep-unread'
             $activityBullet = 'This guest holds POWER_BI_PRO and shows activity in the period, review what that access is used for before treating the license as removable.'
-            $lead = "The audit log shows no Power Apps launch or flow authoring by this guest $Window"
-            $absence = if ($Kind -eq 'measured') { "$lead." } else { "$lead, but it may not cover every environment." }
             $unreadCallout = 'Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate), these are not visible in usage reports and require a license.'
-            $callout = if ($Kind -eq 'measured') { 'Note: verify the guest does not run flows or model-driven apps, this audit does not read them, and they require a license.' } else { $unreadCallout }
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets = @(Get-CwBullets $script:cwCards[$twinName])
+            $twinBullets.Count | Should -BeGreaterThan 1 -Because "$twinName : non-vacuity, the twin rendered a bullet list"
+            @($bullets | Where-Object { $_ -ceq $activityBullet }).Count | Should -Be 0 -Because "$Case : a held agent interaction is no activity the card can read (Studio hold 2026-10-25), so the card does not say the guest shows activity"
+            @($bullets | Where-Object { $_ -like 'The audit log shows*' }).Count | Should -Be 0 -Because "$Case : and no sentence names the held interaction or, for a guest, a zero (Studio hold and guest rule 2026-10-25)"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*audit log*' -Because "$Case : the card names no audit log, as the unread twin's does not"
+            Assert-CwWholeBullets $Case
+            $script:cwTexts[$Case] | Should -BeExactly $script:cwTexts[$twinName] -Because "$Case : the unread form -- the unread twin's text, byte for byte"
+            $script:cwCards[$Case] | Should -BeExactly $script:cwCards[$twinName] -Because "$Case : and the unread twin's rendered card"
+            $bullets.Count | Should -Be $twinBullets.Count -Because "$Case : the held count adds no bullet"
+            ($bullets -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every bullet is the twin's, word for word"
+            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
+            @($callouts | Where-Object { $_ -ceq $unreadCallout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is today's one callout"
+            $callouts.Count | Should -Be @(Get-CwCallouts $script:cwCards[$twinName]).Count -Because "$Case : no callout is added or lost"
+            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$twinName]) -join '|') -Because "$Case : the chips are the twin's"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$twinName].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            $script:cwRows[$twinName].'Assessment Confidence' | Should -BeExactly 'High' -Because "$twinName : non-vacuity, master's no-dependency card is High on this seat"
+            $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'High' -Because "$Case : a held count leaves the twin's High (it moved the card to Review while the interaction was read)"
+        }
+
+        It '<Case>: an agent authoring event alone (the path the agent interaction covered before the Studio hold) gives the no-dependency card the activity sentence AND the sentence naming the evidence, each one whole bullet of its own, and drops it from High to Review; the Power Platform note is today''s note in every tenant -- a guest''s zero is never read, so no absence bullet follows (guest rule 2026-10-25) -- and the figure, chips and callouts are the twin''s' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'g125-nodep-author-alone'; Evidence = 'observed in the last 90 days' }
+            @{ Case = 'g125-nodep-author-obs'; Evidence = 'observed in the last 90 days' }
+            @{ Case = 'g125-nodep-author-obs1'; Evidence = 'observed in the collected portions of the last 90 days' }
+            @{ Case = 'g125-nodep-author-meas'; Evidence = 'observed in the last 90 days' }
+        ) {
+            $twinName = 'g125-nodep-unread'
+            $activityBullet = 'This guest holds POWER_BI_PRO and shows activity in the period, review what that access is used for before treating the license as removable.'
+            $unreadCallout = 'Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate), these are not visible in usage reports and require a license.'
             Assert-CwWholeBullets $Case -KnownPronounLed @($activityBullet)
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
             $twinBullets = @(Get-CwBullets $script:cwCards[$twinName])
             $twinBullets.Count | Should -BeGreaterThan 1 -Because "$twinName : non-vacuity, the twin rendered a bullet list"
-            $evidenceBullet = "The audit log shows 4 agent interactions $Evidence by this guest."
+            $evidenceBullet = "The audit log shows 1 agent authoring event $Evidence by this guest."
             @($bullets | Where-Object { $_ -ceq $activityBullet }).Count | Should -Be 1 -Because "$Case : the activity sentence is one whole bullet"
             @($bullets | Where-Object { $_ -ceq $evidenceBullet }).Count | Should -Be 1 -Because "$Case : the evidence is one whole bullet of its own"
             [array]::IndexOf($bullets, $evidenceBullet) | Should -Be ([array]::IndexOf($bullets, $activityBullet) + 1) -Because "$Case : the evidence bullet follows the activity bullet"
-            if ($Kind -eq 'unread') {
-                $bullets.Count | Should -Be ($twinBullets.Count + 2) -Because "$Case : the activity sentence and the evidence are the two bullets the count adds"
-                (@($bullets | Where-Object { $_ -cne $activityBullet -and $_ -cne $evidenceBullet }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
-            }
-            else {
-                @($bullets | Where-Object { $_ -ceq $absence }).Count | Should -Be 1 -Because "$Case : the absence is one whole bullet"
-                $bullets.Count | Should -Be ($twinBullets.Count + 3) -Because "$Case : the activity sentence, the evidence and the absence are the three bullets the state adds"
-                (@($bullets | Where-Object { $_ -cne $activityBullet -and $_ -cne $evidenceBullet -and $_ -cne $absence }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
-            }
+            @($bullets | Where-Object { $_ -like 'The audit log shows no Power Apps launch or flow authoring*' }).Count | Should -Be 0 -Because "$Case : a guest's zero is never read (guest rule 2026-10-25), even where every family is confirmed, so the absence sentence of the old observed and measured arms is not written"
+            $bullets.Count | Should -Be ($twinBullets.Count + 2) -Because "$Case : the activity sentence and the evidence are the two bullets the count adds"
+            (@($bullets | Where-Object { $_ -cne $activityBullet -and $_ -cne $evidenceBullet }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
             $callouts = @(Get-CwCallouts $script:cwCards[$Case])
-            @($callouts | Where-Object { $_ -ceq $callout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is one callout, the $Kind note"
+            @($callouts | Where-Object { $_ -ceq $unreadCallout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is today's one callout, in every tenant"
             $callouts.Count | Should -Be @(Get-CwCallouts $script:cwCards[$twinName]).Count -Because "$Case : no callout is added or lost"
             $script:cwTexts[$Case] | Should -Not -BeLike '*Note: the audit log shows*' -Because "$Case : an agent count is no Positive for the Power Platform note"
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$twinName]) -join '|') -Because "$Case : the chips are the twin's"
@@ -2121,14 +2241,17 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
 
     Context '125 with the audit log (audit-log PR 2, Task 9b) -- the copilot family''s evidence is named once, in a sentence of its own, through the real chain' {
         # The seat holds POWER_BI_PRO (the license name the fixtures print), the long-name seat the 16-word name below, the suite seat Microsoft 365 E3 (SPE_E3). The twin of a case is the card master writes for the same seat.
-        It '<Case>: the evidence is ONE whole bullet of at most 40 words right after the activity bullet; the card has the twin''s other bullets (and the absence sentence where the note''s clause states one), callouts, chips and figure, at Review' -Skip:(-not $script:cwHasNode) -ForEach @(
-            @{ Case = 'g125-nodep-copilot-alone'; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 12 Copilot interactions observed in the last 90 days by this guest.' }
-            @{ Case = 'g125-nodep-copilot3-alone'; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest.' }
-            @{ Case = 'g125-nodep-copilot3-p'; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
-            @{ Case = 'g125-nodep-copilot3-obs1'; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'observed'; Window = 'in the 1 day of the last 90 days the audit log covered'; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
-            @{ Case = 'g125-nodep-copilot3-long'; Twin = 'g125-nodep-long-unread'; Licence = 'Microsoft 365 E5 (no Teams); Microsoft Power BI Pro; Microsoft Teams Premium; Windows 10/11 Enterprise E5'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
-            @{ Case = 'g125-suite-copilot3-p'; Twin = 'g125-suite-unread'; Licence = 'SPE_E3'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
-            @{ Case = 'g125-suite-copilot3-obs1'; Twin = 'g125-suite-unread'; Licence = 'SPE_E3'; Kind = 'observed'; Window = 'in the 1 day of the last 90 days the audit log covered'; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
+        # Since 2026-10-25: the three counts of -copilot3 (an agent interaction, an agent authoring event, 12 Copilot interactions) name TWO, because the agent interaction is Copilot Studio's and held (Studio hold); and the
+        # two -obs1 cases read a ONE-day window of every family with the coverage stated, which used to add the absence sentence and now does not, because a guest's zero is never read (guest rule): their Kind is 'unread'
+        # and their name carries the rule. The observed branch of the body is the one a lifted guest rule returns those rows to.
+        It '<Case><Suffix>: the evidence is ONE whole bullet of at most 40 words right after the activity bullet; the card has the twin''s other bullets (and the absence sentence where the note''s clause states one), callouts, chips and figure, at Review' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'g125-nodep-copilot-alone'; Suffix = ''; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 12 Copilot interactions observed in the last 90 days by this guest.' }
+            @{ Case = 'g125-nodep-copilot3-alone'; Suffix = ''; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest.' }
+            @{ Case = 'g125-nodep-copilot3-p'; Suffix = ''; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
+            @{ Case = 'g125-nodep-copilot3-obs1'; Suffix = ' -- guest rule 2026-10-25: unread'; Twin = 'g125-nodep-unread'; Licence = 'POWER_BI_PRO'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
+            @{ Case = 'g125-nodep-copilot3-long'; Suffix = ''; Twin = 'g125-nodep-long-unread'; Licence = 'Microsoft 365 E5 (no Teams); Microsoft Power BI Pro; Microsoft Teams Premium; Windows 10/11 Enterprise E5'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
+            @{ Case = 'g125-suite-copilot3-p'; Suffix = ''; Twin = 'g125-suite-unread'; Licence = 'SPE_E3'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
+            @{ Case = 'g125-suite-copilot3-obs1'; Suffix = ' -- guest rule 2026-10-25: unread'; Twin = 'g125-suite-unread'; Licence = 'SPE_E3'; Kind = 'unread'; Window = ''; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
         ) {
             # (the dashboard turns a semicolon between licenses into a comma: cleanBody)
             $activityBullet = "This guest holds $($Licence.Replace('; ', ', ')) and shows activity in the period, review what that access is used for before treating the license as removable."
@@ -2140,6 +2263,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
             $twinBullets.Count | Should -BeGreaterThan 1 -Because "$Twin : non-vacuity, the twin rendered a bullet list"
             @($bullets | Where-Object { $_ -ceq $activityBullet }).Count | Should -Be 1 -Because "$Case : the activity sentence is one whole bullet"
+            @($bullets | Where-Object { $_ -like '*4 agent interaction*' }).Count | Should -Be 0 -Because "$Case : no sentence names a Copilot Studio agent interaction -- the rows that stamp 4 of them hold them (Studio hold 2026-10-25)"
+            @($bullets | Where-Object { $_ -like 'The audit log shows no Power Apps launch or flow authoring*' }).Count | Should -Be 0 -Because "$Case : a guest's zero is never read (guest rule 2026-10-25), so no absence is written beside the evidence"
             @($bullets | Where-Object { $_ -ceq $Evidence }).Count | Should -Be 1 -Because "$Case : the evidence is one whole bullet of its own"
             @($Evidence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : the evidence bullet is at most 40 words"
             [array]::IndexOf($bullets, $Evidence) | Should -Be ([array]::IndexOf($bullets, $activityBullet) + 1) -Because "$Case : the evidence bullet follows the activity bullet"
@@ -2164,8 +2289,9 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
 
         It '<Case>: a launch or a flow authoring event beside copilot-family counts -- the note names the launch (and the flow event) and the card writes the copilot family''s sentence after the activity sentence, each fact once, whole bullets' -Skip:(-not $script:cwHasNode) -ForEach @(
             @{ Case = 'g125-nodep-mixed'; Use = '3 Power Apps launches observed in the last 90 days'; Evidence = 'The audit log shows 12 Copilot interactions observed in the last 90 days by this guest.' }
-            @{ Case = 'g125-nodep-five'; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest.' }
-            @{ Case = 'g125-nodep-five-p'; Use = '3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days'; Evidence = 'The audit log shows 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
+            # g125-nodep-five / -five-p stamp FIVE counts (3 launches, 2 flow events, 4 agent interactions, 1 agent authoring event, 12 Copilot interactions); the agent interactions are Copilot Studio's and held (owner decision 2026-10-25), so the sentence of its own names two.
+            @{ Case = 'g125-nodep-five'; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the last 90 days by this guest.' }
+            @{ Case = 'g125-nodep-five-p'; Use = '3 Power Apps launches and 2 flow authoring events observed in the collected portions of the last 90 days'; Evidence = 'The audit log shows 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days by this guest.' }
         ) {
             $twinName = 'g125-nodep-unread'
             $activityBullet = 'This guest holds POWER_BI_PRO and shows activity in the period, review what that access is used for before treating the license as removable.'
@@ -2173,6 +2299,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             Assert-CwWholeBullets $Case -KnownPronounLed @($activityBullet)
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
             $twinBullets = @(Get-CwBullets $script:cwCards[$twinName])
+            $script:cwTexts[$Case] | Should -Not -BeLike '*4 agent interaction*' -Because "$Case : no sentence names a Copilot Studio agent interaction -- the rows that stamp 4 of them hold them (Studio hold 2026-10-25)"
             @($bullets | Where-Object { $_ -ceq $activityBullet }).Count | Should -Be 1
             @($bullets | Where-Object { $_ -ceq $Evidence }).Count | Should -Be 1 -Because "$Case : the copilot family's evidence is one whole bullet of its own"
             @($Evidence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : the evidence bullet is at most 40 words"
@@ -2241,7 +2368,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @{ Case = 'c100-wl-active-unread' }, @{ Case = 'c100-wl-inter-idle' }, @{ Case = 'c100-wl-inter-idle-unavail' }, @{ Case = 'c100-wl-inter-active' }
             @{ Case = 'c100-wl-inter-active-unavail-unread' }, @{ Case = 'c100-wl-inter-active-unavail' }, @{ Case = 'c100-wl-launch-active' }, @{ Case = 'c100-wl-mixed-p' }
             @{ Case = 'c100-wl-mixed-p-unavail' }, @{ Case = 'c100-wl-note-unread' }, @{ Case = 'c100-wl-note' }, @{ Case = 'c100-wl-wide-unread' }, @{ Case = 'c100-wl-wide-enterprise' }, @{ Case = 'c100-wl-wide' }
-            @{ Case = 'c100-wl-agent-idle' }, @{ Case = 'c100-wl-agent-active' }, @{ Case = 'c100-wl-author-active' }, @{ Case = 'c100-wl-wide-mixed-p' }, @{ Case = 'c100-wl-wide-enterprise-mixed-p' }
+            # c100-wl-agent-idle left this list on 2026-10-25 (Studio hold): its held agent interaction is never read, so it is master's COPILOT_RECLAIM card of an idle holder, which chips its money; its own It is below. -author-idle takes its place.
+            @{ Case = 'c100-wl-author-idle' }, @{ Case = 'c100-wl-agent-active' }, @{ Case = 'c100-wl-author-active' }, @{ Case = 'c100-wl-wide-mixed-p' }, @{ Case = 'c100-wl-wide-enterprise-mixed-p' }
             @{ Case = 'c100-wl-wide-launch' }, @{ Case = 'c100-wl-wide-mixed-p-unavail' }, @{ Case = 'c100-wl-wide-enterprise-unread' }
             @{ Case = 'c100-wl-wide-unavail-unread' }, @{ Case = 'c100-wl-wide-enterprise-unavail-unread' }, @{ Case = 'c100-wl-wide-enterprise-unavail-mixed-p' }
         ) {
@@ -2342,9 +2470,9 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
         }
 
-        It 'COPILOT_WATCHLIST beside copilot-family evidence that is no Copilot interaction (agent interactions, agent authoring): <Case> -- the same lead and usage-report sentence as beside Copilot interactions and the card never claims zero, but no sentence says a prompt is unverified (no Copilot interaction is named)' -Skip:(-not $script:cwHasNode) -ForEach @(
-            @{ Case = 'c100-wl-agent-idle'; Evidence = 'The audit log shows 4 agent interactions observed in the last 90 days.'; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads.' }
-            @{ Case = 'c100-wl-agent-active'; Evidence = 'The audit log shows 4 agent interactions observed in the last 90 days.'; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).' }
+        # Since 2026-10-25 (Studio hold) this path is covered on agent AUTHORING, the copilot-family count that is not held: -author-idle takes the place of -agent-idle and -author-active stays; the two agent-interaction cases have their own It below.
+        It 'COPILOT_WATCHLIST beside copilot-family evidence that is no Copilot interaction (agent authoring): <Case> -- the same lead and usage-report sentence as beside Copilot interactions and the card never claims zero, but no sentence says a prompt is unverified (no Copilot interaction is named)' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-wl-author-idle'; Evidence = 'The audit log shows 1 agent authoring event observed in the last 90 days.'; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads.' }
             @{ Case = 'c100-wl-author-active'; Evidence = 'The audit log shows 1 agent authoring event observed in the last 90 days.'; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).' }
         ) {
             $card = @(Get-CwBullets $script:cwCards[$Case])
@@ -2359,13 +2487,34 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
         }
 
+        # STUDIO HOLD (owner decision 2026-10-25): the 4 agent interactions of these two cases are Copilot Studio's and never read, so the log shows this holder nothing the card can use and each case renders the card of the
+        # same holder on a tenant with no audit key, byte for byte. A holder who works in M365 keeps master's COPILOT_WATCHLIST card (it was this card plus the evidence sentence while the interaction was read); an IDLE holder is
+        # master's COPILOT_RECLAIM card -- zero Copilot activity and zero workload activity, the money sentence chipped -- and no longer a watchlist card (it routed to the watchlist while the interaction was read).
+        It 'COPILOT_WATCHLIST / COPILOT_RECLAIM beside a HELD agent interaction: <Case> is the card of the same holder the log says nothing about (<Twin>), byte for byte -- <What> -- Studio hold 2026-10-25: unread' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'c100-wl-agent-idle'; Twin = 'c100-rc-idle-unread'; Tag = 'COPILOT_RECLAIM'; Booked = $true; What = 'an idle holder is no longer a watchlist card: it is the reclaim card, which books' }
+            @{ Case = 'c100-wl-agent-active'; Twin = 'c100-wl-active-unread'; Tag = 'COPILOT_WATCHLIST'; Booked = $false; What = 'a holder who works in M365 keeps master''s watchlist card, with no evidence sentence' }
+        ) {
+            Assert-CwWholeBullets $Case
+            $script:cwRows[$Case].'All Tags' | Should -BeExactly $Tag -Because "$Case : the held interaction changes no card: $What"
+            $script:cwTexts[$Case] | Should -BeExactly $script:cwTexts[$Twin] -Because "$Case : the unread form -- the text of $Twin, byte for byte"
+            $script:cwCards[$Case] | Should -BeExactly $script:cwCards[$Twin] -Because "$Case : and its rendered card"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*audit log*' -Because "$Case : a held agent interaction is named nowhere on the card"
+            @(Get-CwBullets $script:cwCards[$Twin]).Count | Should -BeGreaterThan 2 -Because "$Twin : non-vacuity, the twin rendered its bullets"
+            (@(Get-CwBullets $script:cwCards[$Case]) -join "`n") | Should -BeExactly (@(Get-CwBullets $script:cwCards[$Twin]) -join "`n") -Because "$Case : every bullet is the twin's, word for word"
+            (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's"
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be $(if ($Booked) { 1 } else { 0 }) -Because "$Case : the reclaim card chips its money sentence, the watchlist card chips nothing"
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            if ($Booked) { [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Case : non-vacuity, the reclaim card books" }
+            $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence' -Because "$Case : the confidence is the twin's"
+        }
+
         # Every measured WATCHLIST card carries the owner's usage-report sentence right after the lead (decision 2026-10-24), the twin of a seat the log says nothing about included, so the audit
         # rows add only the log's own sentences after it; the unmeasured rows keep their lead and add the log's sentences before the unmeasured notice.
         It 'COPILOT_WATCHLIST of a holder who works in M365: <Case> is the unaudited twin''s card plus exactly <Extra> bullet(s) right after the usage-report sentence / the lead -- <What>' -Skip:(-not $script:cwHasNode) -ForEach @(
             @{ Case = 'c100-wl-inter-active'; Twin = 'c100-wl-active-unread'; Extra = 2; Measured = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the evidence sentence and the prompt sentence' }
             @{ Case = 'c100-wl-launch-active'; Twin = 'c100-wl-active-unread'; Extra = 1; Measured = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the evidence sentence alone (a launch is no Copilot interaction: no prompt sentence)' }
-            @{ Case = 'c100-wl-mixed-p'; Twin = 'c100-wl-active-unread'; Extra = 2; Measured = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'ONE evidence sentence over all five signals on a partial read, and the prompt sentence' }
-            @{ Case = 'c100-wl-agent-active'; Twin = 'c100-wl-active-unread'; Extra = 1; Measured = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the evidence sentence (agent interactions alone: no prompt sentence)' }
+            @{ Case = 'c100-wl-mixed-p'; Twin = 'c100-wl-active-unread'; Extra = 2; Measured = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'ONE evidence sentence over the four signals the Studio hold leaves of the five on the seat, on a partial read, and the prompt sentence' }
+            # (c100-wl-agent-active is not here since 2026-10-25: its agent interactions are held, so it adds no bullet to the twin -- it has its own It above, beside c100-wl-agent-idle.)
             @{ Case = 'c100-wl-author-active'; Twin = 'c100-wl-active-unread'; Extra = 1; Measured = $true; Lead = 'M365 Copilot (*) assigned, and the user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the evidence sentence (agent authoring alone: no prompt sentence)' }
             @{ Case = 'c100-wl-inter-active-unavail'; Twin = 'c100-wl-inter-active-unavail-unread'; Extra = 2; Measured = $false; Lead = 'M365 Copilot (*) assigned, user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the unmeasured arm: both sentences before the unmeasured notice, the lead unchanged' }
             @{ Case = 'c100-wl-mixed-p-unavail'; Twin = 'c100-wl-inter-active-unavail-unread'; Extra = 2; Measured = $false; Lead = 'M365 Copilot (*) assigned, user is active in M365 workloads (45 emails, 12 Teams chats).'; What = 'the unmeasured arm on a partial read, the lead unchanged' }
@@ -2395,18 +2544,21 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count
         }
 
-        It 'the mixed-evidence evidence sentence is ONE whole bullet of 33 words or fewer (plan evidence E2b: 33), naming all five signals' -Skip:(-not $script:cwHasNode) {
+        It 'the mixed-evidence evidence sentence is ONE whole bullet of 33 words or fewer (plan evidence E2b: 33), naming the four signals the Studio hold leaves of the five on the seat' -Skip:(-not $script:cwHasNode) {
+            # Studio hold (owner decision 2026-10-25): the seat stamps 4 agent interactions, Copilot Studio's, and that positive is never read. Measured: the sentence is 30 words (it was 33 while the fifth signal was named).
             $card = @(Get-CwBullets $script:cwCards['c100-wl-mixed-p'])
-            $evidence = @($card | Where-Object { $_ -clike 'The audit log shows 3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.' })
+            $evidence = @($card | Where-Object { $_ -clike 'The audit log shows 3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days.' })
             $evidence.Count | Should -Be 1
             (Measure-CwBulletWords $evidence[0]) | Should -BeLessOrEqual 33
+            $script:cwTexts['c100-wl-mixed-p'] | Should -Not -BeLike '*4 agent interaction*' -Because 'the 4 Copilot Studio agent interactions on the seat are held (Studio hold 2026-10-25), so no sentence names them'
         }
 
         # THE 40-WORD RULE ON THE WIDEST SEATS. Master's lead with every one of the seven workload counts present was 36 words on the Enterprise seat and 37 on the Business seat. A ONE-sentence lead
         # that carried the usage-report clause as well would be 41 words on the Enterprise seat and 42 on the Business seat (the lead and the owner's 8-word sentence run together), over the rule. The
         # owner's sentence "No Copilot activity recorded in the usage report." is a sentence of its own instead, so the widest lead is 34 words on the Business seat and 33 on the Enterprise seat, three
         # SHORTER than master's, and EVERY bullet of every widest card is within 40 words, in every form the card can take, on EVERY run: with no audit evidence at all, beside Copilot interactions,
-        # beside all five signals on a partial read, beside a launch alone, and on the unmeasured arm with and without audit evidence (its lead is one word shorter, the notice 26 words).
+        # beside the five signals on the seat on a partial read (four are named since 2026-10-25: the agent interactions are Copilot Studio's and held), beside a launch alone, and on the unmeasured arm with and
+        # without audit evidence (its lead is one word shorter, the notice 26 words).
         It 'the widest seats (every one of the seven workload counts present): <Case> -- every bullet is within 40 words and the lead is <LeadWords> words' -Skip:(-not $script:cwHasNode) -ForEach @(
             @{ Case = 'c100-wl-wide-unread'; LeadWords = 34; Lead = 'M365 Copilot (Business) (*) assigned, and the user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
             @{ Case = 'c100-wl-wide'; LeadWords = 34; Lead = 'M365 Copilot (Business) (*) assigned, and the user is active in M365 workloads (1234 emails, 99 emails read, 40 Teams chats, 12 Teams meetings, 3 Teams meetings organized, 20 SharePoint actions, 30 OneDrive actions).' }
@@ -2530,8 +2682,9 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
                     @{ Key = 'tp'; Activity = 'User is active elsewhere: 120 emails.' }
                     @{ Key = 'visio'; Activity = 'User is active elsewhere: 120 emails, 45 Teams actions.' }
                     @{ Key = 'pbi'; Activity = 'User is active elsewhere: 120 emails, 45 Teams actions.' })) {
-                @{ Key = $seatRow.Key; Activity = $seatRow.Activity; Variant = 'five'; Case = "a1-$($seatRow.Key)-five"; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
-                @{ Key = $seatRow.Key; Activity = $seatRow.Activity; Variant = 'five from a partial read'; Case = "a1-$($seatRow.Key)-five-p"; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
+                # Both variants stamp FIVE counts; the 4 agent interactions are Copilot Studio's and held (owner decision 2026-10-25), so the sentence names four.
+                @{ Key = $seatRow.Key; Activity = $seatRow.Activity; Variant = 'five counts, four named'; Case = "a1-$($seatRow.Key)-five"; Item = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+                @{ Key = $seatRow.Key; Activity = $seatRow.Activity; Variant = 'five counts from a partial read, four named'; Case = "a1-$($seatRow.Key)-five-p"; Item = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days' }
             }
         ) {
             Assert-CwWholeBullets $Case
@@ -2542,7 +2695,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $twinBullets.Count | Should -BeGreaterThan 1 -Because "$twinName : non-vacuity, the twin rendered a bullet list"
             @($twinBullets | Where-Object { $_ -ceq $Activity }).Count | Should -Be 1 -Because "$twinName : non-vacuity, the twin carries the activity bullet"
             @($bullets | Where-Object { $_ -ceq $sentence }).Count | Should -Be 1 -Because "$Case : the audit sentence is one whole bullet of its own"
-            @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : at most 40 words (E2b measured the longest at 33)"
+            $script:cwTexts[$Case] | Should -Not -BeLike '*agent interaction*' -Because "$Case : no sentence names a Copilot Studio agent interaction -- the seat that stamps 4 of them holds them (Studio hold 2026-10-25)"
+            @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : at most 40 words (E2b measured the longest at 33; 30 since the Studio hold named four of the five counts)"
             [array]::IndexOf($bullets, $sentence) | Should -Be ([array]::IndexOf($bullets, $Activity) + 1) -Because "$Case : the audit bullet follows the activity bullet"
             $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because "$Case : the audit sentence is the one bullet the evidence adds"
             (@($bullets | Where-Object { $_ -cne $sentence }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
@@ -2565,7 +2719,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
     }
 }
 
-Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 3, review finding C4) -- scenario 100''s watchlist card with the evidence and the caveat, and the six-leg phrase inside 130''s and 135''s evidence text: every row records the longest bullet it renders and asserts the measured number' {
+Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 3, review finding C4) -- scenario 100''s watchlist card with the evidence and the caveat, and the phrase of the six counts on the seat (five named since 2026-10-25: the Copilot Studio agent interactions are held) inside 130''s and 135''s evidence text: every row records the longest bullet it renders and asserts the measured number' {
     BeforeAll {
         # The words of one rendered bullet (the way Assert-CwWholeBullets counts them) and the longest bullet of a rendered card. Names of their own: a helper parked in a sibling Context is invisible
         # when a filter runs this one alone.
@@ -2577,7 +2731,9 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         }
         $script:cwAgentEvidence = 'The audit log shows 6 interactions with Microsoft first-party agents observed in the last 90 days.'
         $script:cwAgentCaveat = 'The interactions with Microsoft first-party agents show activity, but do not establish use of the paid Microsoft 365 Copilot license.'
-        $script:cwSixItem = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents'
+        # The phrase of the six counts on the seat (3 launches, 2 flow events, 4 agent interactions, 1 agent authoring event, 12 Copilot interactions, 6 first-party agent interactions) since the Studio hold
+        # (owner decision 2026-10-25): the 4 agent interactions are Copilot Studio's and never read, so five counts are named.
+        $script:cwSixItem = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event, 12 Copilot interactions and 6 interactions with Microsoft first-party agents'
         $script:cwContradicts = 'That activity contradicts the Exchange-only premise, so no savings are booked here, review what the account actually needs before considering an Exchange-only plan.'
         # Defined here as well as in the Copilot Context of the big Describe: this Describe stands alone, and a filter that runs it alone must not depend on a sibling's BeforeAll.
         $script:cwNoneLine = 'None of the Copilot interactions is a verified prompt.'
@@ -2613,17 +2769,20 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         }
     }
 
-    It '<Case>: all six legs beside the widest lead -- the ONE evidence bullet is <EvidenceWords> words (the five-leg bullet of c100-wl-wide-mixed-p is 33: the sixth leg adds 6 to the partial form), then the verified-prompt bullet and the caveat; <Bullets> bullets (the budget is 7), every one inside the 40-word bar, the longest <Longest> words' -Skip:(-not $script:cwHasNode) -ForEach @(
-        @{ Case = 'c4-100-six-c'; Window = 'observed in the last 90 days'; EvidenceWords = 35; Bullets = 7; LeadWords = 34; Longest = 35; Report = $true }
-        @{ Case = 'c4-100-six-p'; Window = 'observed in the collected portions of the last 90 days'; EvidenceWords = 39; Bullets = 7; LeadWords = 34; Longest = 39; Report = $true }
-        @{ Case = 'c4-100-six-p-unavail'; Window = 'observed in the collected portions of the last 90 days'; EvidenceWords = 39; Bullets = 6; LeadWords = 32; Longest = 39; Report = $false }
+    # Studio hold (owner decision 2026-10-25): these seats stamp SIX counts and the sentence names FIVE -- the 4 agent interactions are Copilot Studio's and never read. Measured on the real chain, the evidence bullet is 32 words on a complete
+    # read and 36 on a partial one (35 and 39 while all six were named), so on the complete read the widest bullet of the card is the 34-word lead, not the evidence.
+    It '<Case>: all six counts on the seat, five of them named (the Copilot Studio agent interactions are held, 2026-10-25), beside the widest lead -- the ONE evidence bullet is <EvidenceWords> words (the four-count bullet of c100-wl-wide-mixed-p is 30: the first-party count adds 6 to the partial form), then the verified-prompt bullet and the caveat; <Bullets> bullets (the budget is 7), every one inside the 40-word bar, the longest <Longest> words' -Skip:(-not $script:cwHasNode) -ForEach @(
+        @{ Case = 'c4-100-six-c'; Window = 'observed in the last 90 days'; EvidenceWords = 32; Bullets = 7; LeadWords = 34; Longest = 34; Report = $true }
+        @{ Case = 'c4-100-six-p'; Window = 'observed in the collected portions of the last 90 days'; EvidenceWords = 36; Bullets = 7; LeadWords = 34; Longest = 36; Report = $true }
+        @{ Case = 'c4-100-six-p-unavail'; Window = 'observed in the collected portions of the last 90 days'; EvidenceWords = 36; Bullets = 6; LeadWords = 32; Longest = 36; Report = $false }
     ) {
         Assert-CwWholeBullets $Case
         $card = @(Get-CwBullets $script:cwCards[$Case])
         $evidence = "The audit log shows $($script:cwSixItem) $Window."
         $card.Count | Should -Be $Bullets
         Assert-CwBulletBudget -Case $Case -Limit 7
-        @($card | Where-Object { $_ -ceq $evidence }).Count | Should -Be 1 -Because "$Case : the six legs are ONE evidence bullet, exactly as the shared phrase words them"
+        $script:cwTexts[$Case] | Should -Not -BeLike '*4 agent interaction*' -Because "$Case : the 4 Copilot Studio agent interactions on the seat are held (Studio hold 2026-10-25), so the sentence does not name them"
+        @($card | Where-Object { $_ -ceq $evidence }).Count | Should -Be 1 -Because "$Case : the five named counts are ONE evidence bullet, exactly as the shared phrase words them"
         (Measure-CwLegWords $evidence) | Should -Be $EvidenceWords
         (Measure-CwLegWords $card[0]) | Should -Be $LeadWords -Because 'the lead is the widest one the card can carry'
         $at = [array]::IndexOf($card, $evidence)
@@ -2636,24 +2795,29 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
     }
 
-    It '<Case>: <Card> -- the six-leg evidence bullet is <Words> words (<Verdict>); the five-leg form of <Five> is <FiveWords> (<FiveVerdict>), so the sixth leg adds exactly 6; the sentence adds no bullet to its twin and moves no other bullet; the 40-word check <Check> this card' -Skip:(-not $script:cwHasNode) -ForEach @(
-        @{ Case = 'c4-lsa-web-6c'; Card = '130 beside Office on the web, a complete read'; Twin = 'al-lsa-web'; Five = 'al-lsa-web-5c'; Frame = 'This account also shows activity beyond email (Office on the web (Word), {0}).'; Window = 'observed in the last 90 days'; Prefix = 'This account also shows activity beyond email*'; Words = 43; FiveWords = 37; Verdict = 'OVER the bar: newly'; FiveVerdict = 'inside it'; Check = 'refuses' }
-        @{ Case = 'c4-lsa-web-6p'; Card = '130 beside Office on the web, a partial read'; Twin = 'al-lsa-web'; Five = 'al-lsa-web-5p'; Frame = 'This account also shows activity beyond email (Office on the web (Word), {0}).'; Window = 'observed in the collected portions of the last 90 days'; Prefix = 'This account also shows activity beyond email*'; Words = 47; FiveWords = 41; Verdict = 'OVER the bar'; FiveVerdict = 'already over, disclosed since audit-log PR 2'; Check = 'refuses' }
-        @{ Case = 'c4-fwd-low-6c'; Card = '135 low-mail arm, a complete read'; Twin = 'al-fwd-low-web'; Five = 'al-fwd-low-5c'; Frame = 'This account also shows active non-email workloads ({0}).'; Window = 'observed in the last 90 days'; Prefix = 'This account also shows active non-email workloads*'; Words = 38; FiveWords = 32; Verdict = 'inside the bar'; FiveVerdict = 'inside it'; Check = 'accepts' }
-        @{ Case = 'c4-fwd-low-6p'; Card = '135 low-mail arm, a partial read'; Twin = 'al-fwd-low-web'; Five = 'al-fwd-low-5p'; Frame = 'This account also shows active non-email workloads ({0}).'; Window = 'observed in the collected portions of the last 90 days'; Prefix = 'This account also shows active non-email workloads*'; Words = 42; FiveWords = 36; Verdict = 'OVER the bar: newly'; FiveVerdict = 'inside it'; Check = 'refuses' }
-        @{ Case = 'c4-fwd-dormant-6c'; Card = '135 dormant arm, a complete read'; Twin = 'al-fwd-dormant-web'; Five = 'c4-fwd-dormant-5c'; Frame = 'This account also shows app use beyond email ({0}), which an interactive sign-in record does not capture.'; Window = 'observed in the last 90 days'; Prefix = 'This account also shows app use beyond email*'; Words = 47; FiveWords = 41; Verdict = 'OVER the bar'; FiveVerdict = 'already over: no earlier row renders it'; Check = 'refuses' }
-        @{ Case = 'c4-fwd-dormant-6p'; Card = '135 dormant arm, a partial read'; Twin = 'al-fwd-dormant-web'; Five = 'c4-fwd-dormant-5p'; Frame = 'This account also shows app use beyond email ({0}), which an interactive sign-in record does not capture.'; Window = 'observed in the collected portions of the last 90 days'; Prefix = 'This account also shows app use beyond email*'; Words = 51; FiveWords = 45; Verdict = 'OVER the bar'; FiveVerdict = 'already over: no earlier row renders it'; Check = 'refuses' }
+    # Studio hold (owner decision 2026-10-25): the six-count seat names FIVE (the 4 agent interactions are never read) and the five-count seat of the reference names FOUR, so the first-party count still adds exactly 6 words.
+    # Measured on the real chain, every number is 3 below what it was while the agent interactions were named; two verdicts moved with them: 130's complete read is exactly AT the bar now (40 words, accepted) and 135's
+    # low-mail partial read is inside it (39); the five-count reference of 130's partial read (38) and of 135's dormant complete read (38) are no longer over it.
+    It '<Case>: <Card> -- the evidence bullet of the six counts on the seat (five named: the Copilot Studio agent interactions are held, 2026-10-25) is <Words> words (<Verdict>); the four-name form of <Five> (five counts on the seat) is <FiveWords> (<FiveVerdict>), so the first-party count adds exactly 6; the sentence adds no bullet to its twin and moves no other bullet; the 40-word check <Check> this card' -Skip:(-not $script:cwHasNode) -ForEach @(
+        @{ Case = 'c4-lsa-web-6c'; Card = '130 beside Office on the web, a complete read'; Twin = 'al-lsa-web'; Five = 'al-lsa-web-5c'; Frame = 'This account also shows activity beyond email (Office on the web (Word), {0}).'; Window = 'observed in the last 90 days'; Prefix = 'This account also shows activity beyond email*'; Words = 40; FiveWords = 34; Verdict = 'inside the bar: exactly at it'; FiveVerdict = 'inside it'; Check = 'accepts' }
+        @{ Case = 'c4-lsa-web-6p'; Card = '130 beside Office on the web, a partial read'; Twin = 'al-lsa-web'; Five = 'al-lsa-web-5p'; Frame = 'This account also shows activity beyond email (Office on the web (Word), {0}).'; Window = 'observed in the collected portions of the last 90 days'; Prefix = 'This account also shows activity beyond email*'; Words = 44; FiveWords = 38; Verdict = 'OVER the bar: newly'; FiveVerdict = 'inside it'; Check = 'refuses' }
+        @{ Case = 'c4-fwd-low-6c'; Card = '135 low-mail arm, a complete read'; Twin = 'al-fwd-low-web'; Five = 'al-fwd-low-5c'; Frame = 'This account also shows active non-email workloads ({0}).'; Window = 'observed in the last 90 days'; Prefix = 'This account also shows active non-email workloads*'; Words = 35; FiveWords = 29; Verdict = 'inside the bar'; FiveVerdict = 'inside it'; Check = 'accepts' }
+        @{ Case = 'c4-fwd-low-6p'; Card = '135 low-mail arm, a partial read'; Twin = 'al-fwd-low-web'; Five = 'al-fwd-low-5p'; Frame = 'This account also shows active non-email workloads ({0}).'; Window = 'observed in the collected portions of the last 90 days'; Prefix = 'This account also shows active non-email workloads*'; Words = 39; FiveWords = 33; Verdict = 'inside the bar'; FiveVerdict = 'inside it'; Check = 'accepts' }
+        @{ Case = 'c4-fwd-dormant-6c'; Card = '135 dormant arm, a complete read'; Twin = 'al-fwd-dormant-web'; Five = 'c4-fwd-dormant-5c'; Frame = 'This account also shows app use beyond email ({0}), which an interactive sign-in record does not capture.'; Window = 'observed in the last 90 days'; Prefix = 'This account also shows app use beyond email*'; Words = 44; FiveWords = 38; Verdict = 'OVER the bar: newly'; FiveVerdict = 'inside it'; Check = 'refuses' }
+        @{ Case = 'c4-fwd-dormant-6p'; Card = '135 dormant arm, a partial read'; Twin = 'al-fwd-dormant-web'; Five = 'c4-fwd-dormant-5p'; Frame = 'This account also shows app use beyond email ({0}), which an interactive sign-in record does not capture.'; Window = 'observed in the collected portions of the last 90 days'; Prefix = 'This account also shows app use beyond email*'; Words = 48; FiveWords = 42; Verdict = 'OVER the bar'; FiveVerdict = 'already over: no earlier row renders it'; Check = 'refuses' }
     ) {
-        # (The evidence bullet is a pronoun-led sentence ("This account ...") and, on 130, so is "That activity contradicts ...": both are the cards' own, as in the five-leg rows above.)
+        # (The evidence bullet is a pronoun-led sentence ("This account ...") and, on 130, so is "That activity contradicts ...": both are the cards' own, as in the five-count rows above.)
         $evidence = $Frame -f "$($script:cwSixItem) $Window"
         $bullets = @(Get-CwBullets $script:cwCards[$Case])
         $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
-        @($bullets | Where-Object { $_ -ceq $evidence }).Count | Should -Be 1 -Because "$Case : the six legs are one item inside one whole bullet"
+        @($bullets | Where-Object { $_ -ceq $evidence }).Count | Should -Be 1 -Because "$Case : the five named counts are one item inside one whole bullet"
+        $script:cwTexts[$Case] | Should -Not -BeLike '*4 agent interaction*' -Because "$Case : the 4 Copilot Studio agent interactions on the seat are held (Studio hold 2026-10-25), so the sentence does not name them"
+        $script:cwTexts[$Five] | Should -Not -BeLike '*4 agent interaction*' -Because "$Five : and neither does the reference, whose seat stamps them too"
         (Measure-CwLegWords $evidence) | Should -Be $Words -Because "$Case : the measured length of the evidence bullet"
         (Measure-CwLegWords (Get-CwLongestBullet $Case)) | Should -Be $Words -Because "$Case : the evidence bullet is the longest bullet of the card"
-        (Measure-CwLegWords (Get-CwLongestBullet $Five)) | Should -Be $FiveWords -Because "$Five : the five-leg reference, measured on the same chain"
-        ($Words - $FiveWords) | Should -Be 6 -Because 'the sixth leg is "6 interactions with Microsoft first-party agents": six words'
-        $bullets.Count | Should -Be $twinBullets.Count -Because "$Case : the sixth leg adds no bullet to the twin with Office on the web alone"
+        (Measure-CwLegWords (Get-CwLongestBullet $Five)) | Should -Be $FiveWords -Because "$Five : the four-name reference, measured on the same chain"
+        ($Words - $FiveWords) | Should -Be 6 -Because 'the first-party count is "6 interactions with Microsoft first-party agents": six words'
+        $bullets.Count | Should -Be $twinBullets.Count -Because "$Case : the first-party count adds no bullet to the twin with Office on the web alone"
         $others = @($bullets | Where-Object { $_ -notlike $Prefix })
         $twinOthers = @($twinBullets | Where-Object { $_ -notlike $Prefix })
         $others | Should -Be $twinOthers -Because "$Case : every other bullet is the twin's, word for word"
@@ -2663,7 +2827,7 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
             if ($b -cne $evidence) { (Measure-CwLegWords $b) | Should -BeLessOrEqual 40 -Because "$Case : every bullet but the evidence bullet is inside the 40-word bar: $b" }
         }
         ($Words -gt 40) | Should -Be ($Verdict -like 'OVER*') -Because "$Case : the verdict follows the measurement"
-        ($FiveWords -gt 40) | Should -Be ($FiveVerdict -like 'already over*') -Because "$Five : the five-leg verdict follows the measurement"
+        ($FiveWords -gt 40) | Should -Be ($FiveVerdict -like 'already over*') -Because "$Five : the verdict of the four-name reference follows the measurement"
         $wholeBullets = { Assert-CwWholeBullets $Case -KnownPronounLed @($evidence, $script:cwContradicts) }
         if ($Check -eq 'refuses') { $wholeBullets | Should -Throw -ExpectedMessage '*rendered bullet over 40 words*' -Because "$Case : the 40-word rule bites on this bullet, so the limit is disclosed here and not hidden" }
         else { $wholeBullets | Should -Not -Throw }

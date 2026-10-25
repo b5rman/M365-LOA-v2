@@ -1146,7 +1146,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
             'Holders, no active day'         = "1 $($script:dash) a measured zero: no Copilot interaction in the window"
             'Holders, 1-2 active days'       = "1 $($script:dash) Copilot interactions dated on 1-2 days"
             'Holders, 3 or more active days' = "1 $($script:dash) Copilot interactions dated on 3 or more days"
-            'Holders, usage unread'          = "0 $($script:dash) the log could not date every interaction, or the holder's count could not be read"
+            'Holders, usage unread'          = "0 $($script:dash) the log could not date every interaction, the holder's count could not be read, or the holder is a guest, whose zero is not read"
         }
         foreach ($label in $expected.Keys) {
             $item = @($r.copilot.items | Where-Object { $_[0] -ceq $label })

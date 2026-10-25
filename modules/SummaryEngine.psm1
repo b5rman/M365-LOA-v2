@@ -415,7 +415,7 @@ function Get-LoaCopilotAuditView {
             [PSCustomObject]@{ Category = 'Copilot holders with 3 or more active days'; Users = $threeOrMoreDays; TxtLabel = 'Holders, 3 or more active days'
                 TxtNote = 'Copilot interactions dated on 3 or more days' }
             [PSCustomObject]@{ Category = 'Copilot holders with usage unread'; Users = $usageUnread; TxtLabel = 'Holders, usage unread'
-                TxtNote = "the log could not date every interaction, or the holder's count could not be read" }
+                TxtNote = "the log could not date every interaction, the holder's count could not be read, or the holder is a guest, whose zero is not read" }
         )
     }
     else {

@@ -1372,7 +1372,7 @@ Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins
                     '  +-- Holders, no active day      : 1 <- a measured zero: no Copilot interaction in the window'
                     '  +-- Holders, 1-2 active days    : 2 <- Copilot interactions dated on 1-2 days'
                     '  +-- Holders, 3 or more active days : 2 <- Copilot interactions dated on 3 or more days'
-                    "  +-- Holders, usage unread       : 2 <- the log could not date every interaction, or the holder's count could not be read"
+                    "  +-- Holders, usage unread       : 2 <- the log could not date every interaction, the holder's count could not be read, or the holder is a guest, whose zero is not read"
                 ) -join "`n"))
         $output.Block[$at + 6] | Should -BeLike '  Reclaim savings*' -Because 'the audit lines are tree lines: they sit with the tree, above the two summary lines'
         $output.Block.Count | Should -Be 15

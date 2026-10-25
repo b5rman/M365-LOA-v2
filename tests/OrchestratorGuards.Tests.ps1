@@ -927,12 +927,12 @@ Describe 'Orchestrator wiring -- the audit-log confirmation list (PR 2, keep sig
         $verdict = & $script:ksIsThreadedCopy $table.KeyValuePairs[0].Item2
         $verdict | Should -Be $Good
     }
-    It 'evaluates, with the real module, to an EMPTY [string[]] today -- and to a copy: nothing the consumer does to it reaches the collector''s list' {
+    It 'evaluates, with the real module, to the [string[]] flow, copilot (since 2026-10-25) -- and to a copy: nothing the consumer does to it reaches the collector''s list' {
         $text = $script:ksEntries[0].Item2.Extent.Text
         $text | Should -BeExactly '[string[]]@(Get-AuditLogConfirmedFamilies)'
         $threaded = & $script:ksEvaluateList $text
         $threaded.GetType().FullName | Should -Be 'System.String[]'
-        $threaded.Count | Should -Be 0 -Because 'no family has met its criteria: the first probe run found no record'
+        $threaded | Should -Be @('flow', 'copilot') -Because 'the owner''s probe runs of 2026-10-24 and 2026-10-25 met the flow and copilot criteria; powerapps returned no record'
         try {
             InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@('powerapps') }
             $copy = & $script:ksEvaluateList $text
@@ -942,23 +942,24 @@ Describe 'Orchestrator wiring -- the audit-log confirmation list (PR 2, keep sig
             (& $script:ksEvaluateList $text) | Should -Be @('powerapps') -Because 'the threaded array is a copy'
         }
         finally {
-            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@() }
+            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@('flow', 'copilot') }
         }
     }
-    It 'end to end: with the list the orchestrator threads today no family is confirmed or measurable, and the same tenant with one family on the list is' {
+    It 'end to end: with the list the orchestrator threads, flow and copilot are confirmed and measurable and powerapps is neither; an empty list confirms nothing' {
         $text = $script:ksEntries[0].Item2.Extent.Text
         $family = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 }
         $tenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogFamilies = @{ powerapps = $family; flow = $family; copilot = $family } }
         $tenant['AuditLogConfirmedFamilies'] = & $script:ksEvaluateList $text
-        $tenant['AuditLogConfirmedFamilies'].GetType().FullName | Should -Be 'System.String[]' -Because 'non-vacuity: the tenant carries the real, empty array and not $null'
-        foreach ($name in 'powerapps', 'flow', 'copilot') {
-            Test-AuditLogFamilyConfirmed -Family $name -Tenant $tenant | Should -BeFalse -Because "$name is not confirmed by the real, empty list"
-            Test-AuditLogAbsenceMeasurable -Family $name -Tenant $tenant | Should -BeFalse -Because "$name's zero stays blank until the family is confirmed"
+        $tenant['AuditLogConfirmedFamilies'].GetType().FullName | Should -Be 'System.String[]' -Because 'non-vacuity: the tenant carries the real array and not $null'
+        foreach ($name in 'flow', 'copilot') {
+            Test-AuditLogFamilyConfirmed -Family $name -Tenant $tenant | Should -BeTrue -Because "$name is on the real list"
+            Test-AuditLogAbsenceMeasurable -Family $name -Tenant $tenant | Should -BeTrue -Because "$name's zero may be measured once every other condition holds"
         }
-        $tenant['AuditLogConfirmedFamilies'] = [string[]]@('flow')
-        Test-AuditLogFamilyConfirmed -Family flow -Tenant $tenant | Should -BeTrue
-        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant | Should -BeTrue -Because 'CONTROL: only the list differs'
+        Test-AuditLogFamilyConfirmed -Family powerapps -Tenant $tenant | Should -BeFalse -Because 'powerapps is not on the real list'
         Test-AuditLogAbsenceMeasurable -Family powerapps -Tenant $tenant | Should -BeFalse
+        $tenant['AuditLogConfirmedFamilies'] = [string[]]@()
+        Test-AuditLogFamilyConfirmed -Family flow -Tenant $tenant | Should -BeFalse
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $tenant | Should -BeFalse -Because 'CONTROL: only the list differs'
     }
 }
 

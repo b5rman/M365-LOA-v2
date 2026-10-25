@@ -82,7 +82,9 @@
         # sentence names). It serves the four Power Platform notes below, through the one local function that builds them. (The no-dependency card's activity test
         # and confidence ask a different question -- is the guest at work at all? -- and read Test-AuditLogHumanUse, see there.) Four states reach this file:
         #   Unread        the log cannot speak (no loaded collection, a family not confirmed or never observed, an unreadable count): TODAY'S note, byte for byte,
-        #                 at all four sites. No real run reads anything else until a family is confirmed.
+        #                 at all four sites. Since 2026-10-25 a guest's zero is never read (Helpers' guest rule: no probe has shown which key a guest's
+        #                 records carry), so for a guest this state answers whenever no launch or flow authoring is shown -- the two zero states below
+        #                 are unreachable until that rule is lifted.
         #   ObservedZero  the log shows no launch and no flow authoring by this guest, but its coverage was not established (no coverage statement, or an
         #                 incomplete read): today's note stays whole and the absence follows it as a sentence of its own, with its limit.
         #   MeasuredZero  the same with the coverage established: the absence follows plainly, and the note narrows to what this audit does not read. Flow RUNS are in

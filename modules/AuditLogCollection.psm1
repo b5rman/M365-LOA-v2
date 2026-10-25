@@ -104,7 +104,16 @@ $script:AuditLogFamilyDefinitions = @(
     }
 )
 
-# The CONFIRMATION LIST: the audit-log families whose live acceptance criteria (design spec section 9) have been met in a probe run. EMPTY until one has.
+# CONFIRMED 2026-10-25 (owner go-ahead): flow and copilot, on the owner's probe runs of 2026-10-24 and 2026-10-25 on a tenant whose log records (a 7-day
+# window each, counts and Microsoft's labels only; the probe prints no clock time, so the runs are cited by their dates -- the lane ledger's rows RP-1
+# and RP-2). flow: CreateFlow and EditFlow returned by a person both times. copilot: CopilotInteraction records under Copilot.M365Copilot.<surface>
+# with the identity in auditData, and BotCreate / BotUpdateOperation-BotPublish / BotComponentUpdate returned. powerapps stays off: no Power Apps
+# record of any kind was returned. Two questions stay open and are kept UNREAD in Helpers' readers, not here: whose identity an autonomous Copilot
+# Studio agent's run carries (its interaction count is held, the metric table's Held), and which key a guest's records carry (a guest's zero is
+# never read, Test-AuditLogGuestAccount). A commit that changes the list also edits the five pins that assert it: tests/AuditLogKeepSignals.Tests.ps1
+# (the list, its literal and the resets), tests/OrchestratorGuards.Tests.ps1 (the threaded copy, end to end), tests/AuditLogConfirmedFamilies.Tests.ps1
+# (the shipped list) and tests/SeatSweep.Tests.ps1 (its worker Describe empties this exact literal in a copy of the tree).
+# The CONFIRMATION LIST: the audit-log families whose live acceptance criteria (design spec section 9) have been met in a probe run.
 # A family that is not on it stays UNREAD in every consumer: its zeros stay blank in the CSV (condition 5 of Helpers' Test-AuditLogAbsenceMeasurable) and
 # its positives change no assessment (owner decision D1, strict, 2026-10-22); they are still collected, stamped on the context and written to the CSV.
 # A family joins ONLY by a commit that adds its name here and cites the probe run, by its timestamp, in which its criteria were met. Criteria, per family:
@@ -116,7 +125,7 @@ $script:AuditLogFamilyDefinitions = @(
 #              (auditData.AppIdentity, then auditData.CopilotEventData.AppIdentity), AND at least one Bot* authoring operation was seen as Graph
 #              spells it (else the family's agent-authoring zero stays unread).
 # The orchestrator threads a COPY of this list into the TenantContext as AuditLogConfirmedFamilies (Get-AuditLogConfirmedFamilies).
-$script:AuditLogConfirmedFamilies = [string[]]@()
+$script:AuditLogConfirmedFamilies = [string[]]@('flow', 'copilot')
 
 # The operation, identity, host and user-type tables that record classification reads. The strings are the ones the design spec names
 # and Learn documents; the first real run's probe confirms them as Graph returns them.
@@ -266,7 +275,7 @@ function Get-AuditLogFamilies {
 function Get-AuditLogConfirmedFamilies {
     <#
     .SYNOPSIS
-        The confirmation list: the audit-log families whose live acceptance criteria were met in a probe run (design spec section 9). Empty today.
+        The confirmation list: the audit-log families whose live acceptance criteria were met in a probe run (design spec section 9). Since 2026-10-25: flow and copilot.
     .DESCRIPTION
         A COPY of the module's list ($script:AuditLogConfirmedFamilies, written beside the family definitions with the criteria per family), so a
         caller that changes what it received cannot change the list. One name per output item, like Get-AuditLogFamilies; wrap the call in @() where a

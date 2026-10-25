@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 # AuditLogKeepSignals.Tests.ps1 -- audit-log collector PR 2 ("keep signals and hedges"): the first consumers of the audit-log fields PR 1 collects.
 #
 # This container starts with Task 2 of the plan: the confirmation gate, the positive reader, the eligibility rule and the state helper.
-#   * AuditLogCollection's confirmation list (Get-AuditLogConfirmedFamilies): empty today, a literal, a copy, with the criteria written beside it.
+#   * AuditLogCollection's confirmation list (Get-AuditLogConfirmedFamilies): flow and copilot since 2026-10-25 (empty before), a literal, a copy, with the criteria written beside it.
 #   * Helpers' eligibility rule, once, for three consumers: Test-AuditLogHumanUse, Get-AuditLogUseItem and Get-PowerPlatformUseClause. A count is read only
 #     when the TENANT's collection is loaded (N1), the count is positive and its family is confirmed (strict D1, owner decision 2026-10-22). A positive of an
 #     unconfirmed family stays on the context and in the CSV and changes nothing; it is never read as a zero either.
@@ -42,6 +42,16 @@ Set-StrictMode -Version Latest
 # is "write the sentence only while the note names no use": a seat holding BOTH a launch and a Copilot count renders the note's launch alone, and its Copilot count is not named on the card. PR 3 (review finding N2) scopes the phrase with -Families @('copilot') instead: the same seat renders the note's launch AND the sentence for its copilot-family counts, each fact once.
 # Later tasks add their own Describes below.
 #
+# Re-pinned 2026-10-25 for the confirming commit (owner go-ahead: flow and copilot confirmed, the unresolved parts kept unread). Three things moved the expectations below:
+#   * THE LIST: Get-AuditLogConfirmedFamilies answers flow and copilot, and powerapps stays off. Tests that build their own tenant through New-KsTenant thread the list they name and are not affected.
+#   * THE GUEST RULE: no audit-log zero is ever read for a guest, in any family. The stamper writes the empty text (never a measured 0) and the Power Platform clause answers Unread for a guest
+#     once no positive answered; a guest's POSITIVE is unchanged. Scenario 125 sees only guests, so its observed-zero and measured-zero Power Platform notes are unreachable: those states keep
+#     their rows here, suffixed " -- guest rule 2026-10-25: unread", expect today's unread note byte for byte and carry a member control, so they flip back when the rule is lifted.
+#   * THE STUDIO HOLD: the positive of a Copilot Studio agent interaction (PpAgentInteractions, entry key AgentInteractions) is HELD: never eligible, so it is no human use, no evidence phrase and
+#     no Positive, and a seat holding only that count behaves exactly as the seat with no audit data. Its zero is read as any zero. The leg tables below carry Held = $true on its row; the held
+#     row keeps its case with the held expectation and the generic path is covered by the non-held legs of the same table (agent authoring, Copilot interactions, launches, flow authoring).
+# tests/AuditLogConfirmedFamilies.Tests.ps1 pins both rules at the helper level; the lines below pin what each scenario does with them.
+#
 # Every value that matters is pinned BY TYPE. `'' | Should -Be 0` passes and `Should -BeFalse` accepts $null (measured on Pester 5.7.1), so a measured zero is
 # asserted with -BeOfType [int], a blank with a [string] of length 0 and a decision with -BeOfType [bool].
 #
@@ -61,7 +71,7 @@ BeforeAll {
         return @{ Loaded = $Loaded; Complete = $Complete; PipelineObserved = $Observed; DaysRead = $DaysRead; RecordCount = [int]$Observed }
     }
 
-    # A TenantContext carrying the audit-log keys the way the orchestrator threads them. -Confirmed $null leaves the key OUT; @() is the real, empty list of today.
+    # A TenantContext carrying the audit-log keys the way the orchestrator threads them. -Confirmed $null leaves the key OUT; @() is an empty list (the shipped list was empty until 2026-10-25).
     function script:New-KsTenant {
         param($AuditProfile = @{}, $Confirmed = @(), [bool]$Coverage = $false, [bool]$Loaded = $true, $Families = $null, $Ingestion = $true, [int]$WindowDays = 90)
         if ($null -eq $Families) { $Families = @{ powerapps = (New-KsFamily); flow = (New-KsFamily); copilot = (New-KsFamily) } }
@@ -309,7 +319,7 @@ BeforeAll {
 
     # The tenant of one named audit state, the way the three-state Describes of Task 5 read them. Every state is a tenant the REAL stamper then stamps the seat from.
     #   none          no audit keys at all (a tenant as it was before the collector)         oneConfirmed  the coverage stated, only powerapps confirmed (the clause asks two families)
-    #   unconfirmed   loaded, the coverage stated, no family confirmed (the real state today) dead          every family confirmed, the coverage stated, no family returned a record
+    #   unconfirmed   loaded, the coverage stated, no family confirmed (the real state until 2026-10-25) dead          every family confirmed, the coverage stated, no family returned a record
     #   unreadable    the launch count is text the stamper cannot read                         unloaded      every family confirmed, the coverage stated, the collection not loaded
     #   observed      every family confirmed, NO coverage statement (an observed zero)         partial       every family confirmed and read 63 of the 90 days, the coverage stated (an observed zero)
     #   twoConfirmed  powerapps and flow confirmed, copilot not, the coverage stated (a measured zero for the two families the card asks)   measured  every family confirmed, the coverage stated
@@ -459,12 +469,12 @@ Describe 'Get-AuditLogConfirmedFamilies -- the collector''s confirmation list' {
         $script:ksModuleLines = [System.IO.File]::ReadAllLines($script:ksModulePath)
     }
     AfterAll {
-        # The copy test sets the module's own list; whatever happened, the list is empty again.
-        InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@() }
+        # The copy test sets the module's own list; whatever happened, the list is the shipped one again (the literal the last-but-one It pins).
+        InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@('flow', 'copilot') }
     }
 
-    It 'lists no family today: the first probe run returned no record, so no family has met its criteria' {
-        @(Get-AuditLogConfirmedFamilies).Count | Should -Be 0
+    It 'lists flow and copilot since 2026-10-25: the owner''s probe runs met their criteria; powerapps returned no record and stays off' {
+        @(Get-AuditLogConfirmedFamilies) | Should -Be @('flow', 'copilot')
     }
     It 'is exported by the module and is a function of that module' {
         $command = Get-Command Get-AuditLogConfirmedFamilies
@@ -488,7 +498,7 @@ Describe 'Get-AuditLogConfirmedFamilies -- the collector''s confirmation list' {
             (InModuleScope AuditLogCollection { , $script:AuditLogConfirmedFamilies }) | Should -Be @('powerapps', 'flow')
         }
         finally {
-            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@() }
+            InModuleScope AuditLogCollection { $script:AuditLogConfirmedFamilies = [string[]]@('flow', 'copilot') }
         }
     }
     It 'is a literal in the module that nothing else assigns, so a family can join only by a commit that edits it' {
@@ -496,7 +506,7 @@ Describe 'Get-AuditLogConfirmedFamilies -- the collector''s confirmation list' {
         $assignments = @($script:ksModuleAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$script:AuditLogConfirmedFamilies' }, $true))
         $assignments.Count | Should -Be 1 -Because 'one assignment, no += and no second write anywhere in the module'
         $assignments[0].Operator | Should -Be ([System.Management.Automation.Language.TokenKind]::Equals)
-        $assignments[0].Right.Extent.Text | Should -BeExactly '[string[]]@()' -Because 'the shipped list is the empty literal; a confirming commit edits exactly this line'
+        $assignments[0].Right.Extent.Text | Should -BeExactly "[string[]]@('flow', 'copilot')" -Because 'the shipped list is this literal (2026-10-25); a confirming commit edits exactly this line'
     }
     It 'carries a comment that names the acceptance criteria of each family and the confirmation-by-commit rule' {
         $at = -1
@@ -588,7 +598,7 @@ Describe 'Strict D1 through the real stamper -- an unconfirmed family changes no
         Assert-KsInt $readableContext.PpFlowAuthoringEvents 0 'PpFlowAuthoringEvents (control)'
         (Get-PowerPlatformUseClause -Ctx $readableContext -Tenant $readable -Families @('flow')).State | Should -BeExactly 'MeasuredZero'
     }
-    It 'CONTROL: the real, empty list of today and an absent key read alike -- no family is confirmed, whatever the collection read' {
+    It 'CONTROL: an empty list and an absent key read alike -- no family is confirmed, whatever the collection read (the shipped list was empty until 2026-10-25)' {
         $auditProfile = @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 5 } }
         foreach ($confirmed in @($null, @())) {
             $tenant = New-KsTenant -AuditProfile $auditProfile -Confirmed $confirmed -Coverage $true
@@ -713,29 +723,32 @@ Describe 'N1 -- a count on a context is not proof of a loaded collection' {
 }
 
 Describe 'Test-AuditLogHumanUse -- the six counts' {
-    It 'reads <Metric> alone as a person at work once <Family> is confirmed, and as nothing while it is not' -ForEach @(
-        @{ Metric = 'PpAppLaunches'; Family = 'powerapps' }
-        @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow' }
-        @{ Metric = 'PpAgentInteractions'; Family = 'copilot' }
-        @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot' }
-        @{ Metric = 'CopilotInteractions'; Family = 'copilot' }
-        @{ Metric = 'MicrosoftAgentInteractions'; Family = 'copilot' }
+    It 'reads <Metric> alone as a person at work once <Family> is confirmed unless the metric is held (<Held>), and as nothing while it is not' -ForEach @(
+        @{ Metric = 'PpAppLaunches'; Family = 'powerapps'; Held = $false }
+        @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow'; Held = $false }
+        # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the positive of a Copilot Studio agent interaction is never read, though copilot is confirmed.
+        @{ Metric = 'PpAgentInteractions'; Family = 'copilot'; Held = $true }
+        @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot'; Held = $false }
+        @{ Metric = 'CopilotInteractions'; Family = 'copilot'; Held = $false }
+        @{ Metric = 'MicrosoftAgentInteractions'; Family = 'copilot'; Held = $false }
     ) {
         $context = New-KsBareContext @{ $Metric = 1 }
+        Assert-KsInt $context.$Metric 1 "$Metric (on the context: a held metric's positive is kept there and never read)"
         $confirmed = Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed @($Family))
         $confirmed | Should -BeOfType ([bool])
-        $confirmed | Should -BeTrue -Because "$Metric of 1 in a confirmed $Family family"
+        if ($Held) { $confirmed | Should -BeFalse -Because "$Metric is HELD (owner decision 2026-10-25): its positive in a confirmed $Family family is read as nothing, like the seat with no audit data" }
+        else { $confirmed | Should -BeTrue -Because "$Metric of 1 in a confirmed $Family family" }
         $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
         $unconfirmed = Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed $others)
         $unconfirmed | Should -BeOfType ([bool])
         $unconfirmed | Should -BeFalse -Because "$Family is not on the list, however many other families are"
-        (Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed @())) | Should -BeFalse -Because 'the real, empty list'
+        (Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed @())) | Should -BeFalse -Because 'an empty list (the shipped list until 2026-10-25)'
         (Test-AuditLogHumanUse -Ctx $context -Tenant (New-KsTenant -Confirmed $null)) | Should -BeFalse -Because 'no list at all'
     }
-    It 'reads a count of 1, 3 and the numeric texts "3" and " 3 " as positive, and never a 0, a blank, an unreadable or a negative value, for any of the six' {
+    It 'reads a count of 1, 3 and the numeric texts "3" and " 3 " as positive, and never a 0, a blank, an unreadable or a negative value, for any of the six (a HELD metric''s positives are read as nothing, 2026-10-25)' {
         $metrics = @(
-            @{ Metric = 'PpAppLaunches'; Family = 'powerapps' }, @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow' }, @{ Metric = 'PpAgentInteractions'; Family = 'copilot' },
-            @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot' }, @{ Metric = 'CopilotInteractions'; Family = 'copilot' }, @{ Metric = 'MicrosoftAgentInteractions'; Family = 'copilot' })
+            @{ Metric = 'PpAppLaunches'; Family = 'powerapps'; Held = $false }, @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow'; Held = $false }, @{ Metric = 'PpAgentInteractions'; Family = 'copilot'; Held = $true },
+            @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot'; Held = $false }, @{ Metric = 'CopilotInteractions'; Family = 'copilot'; Held = $false }, @{ Metric = 'MicrosoftAgentInteractions'; Family = 'copilot'; Held = $false })
         $tenant = New-KsTenant -Confirmed @('powerapps', 'flow', 'copilot')
         $positives = @(1, 3, '3', ' 3 ', [long]7)
         $neverPositive = @(0, '', '   ', 'abc', -1, '-1', 3.5, '3.5', '1,234', $null, $true, $false, @(), @(3), @{ n = 3 }, [long]3000000000, '3 apples')
@@ -744,7 +757,8 @@ Describe 'Test-AuditLogHumanUse -- the six counts' {
             foreach ($value in $positives) {
                 $answer = Test-AuditLogHumanUse -Ctx (New-KsBareContext @{ $entry.Metric = $value }) -Tenant $tenant
                 $answer | Should -BeOfType ([bool])
-                $answer | Should -BeTrue -Because "$($entry.Metric) = '$value' is a positive count"
+                if ($entry.Held) { $answer | Should -BeFalse -Because "$($entry.Metric) = '$value' is a positive count of a HELD metric (owner decision 2026-10-25): never read, like the seat with no audit data" }
+                else { $answer | Should -BeTrue -Because "$($entry.Metric) = '$value' is a positive count" }
                 $checked++
             }
             foreach ($value in $neverPositive) {
@@ -801,21 +815,33 @@ Describe 'Test-AuditLogHumanUse -- the six counts' {
 }
 
 Describe 'Get-AuditLogUseItem -- the one audit-log evidence phrase' {
-    It 'words <Metric> at one and at many: "<One>" / "<Many>"' -ForEach @(
-        @{ Metric = 'PpAppLaunches'; Family = 'powerapps'; One = '1 Power Apps launch'; Many = '3 Power Apps launches' }
-        @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow'; One = '1 flow authoring event'; Many = '3 flow authoring events' }
-        @{ Metric = 'PpAgentInteractions'; Family = 'copilot'; One = '1 agent interaction'; Many = '3 agent interactions' }
-        @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot'; One = '1 agent authoring event'; Many = '3 agent authoring events' }
-        @{ Metric = 'CopilotInteractions'; Family = 'copilot'; One = '1 Copilot interaction'; Many = '3 Copilot interactions' }
+    It 'words <Metric> at one and at many: "<One>" / "<Many>" (a HELD metric, <Held>, is worded as nothing, 2026-10-25)' -ForEach @(
+        @{ Metric = 'PpAppLaunches'; Family = 'powerapps'; One = '1 Power Apps launch'; Many = '3 Power Apps launches'; Held = $false }
+        @{ Metric = 'PpFlowAuthoringEvents'; Family = 'flow'; One = '1 flow authoring event'; Many = '3 flow authoring events'; Held = $false }
+        # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the phrase table still knows the words, but a held metric's positive is never eligible, so no phrase is built.
+        @{ Metric = 'PpAgentInteractions'; Family = 'copilot'; One = '1 agent interaction'; Many = '3 agent interactions'; Held = $true }
+        @{ Metric = 'PpAgentAuthoringEvents'; Family = 'copilot'; One = '1 agent authoring event'; Many = '3 agent authoring events'; Held = $false }
+        @{ Metric = 'CopilotInteractions'; Family = 'copilot'; One = '1 Copilot interaction'; Many = '3 Copilot interactions'; Held = $false }
     ) {
         $tenant = New-KsTenant -Confirmed @($Family)
-        (Get-AuditLogUseItem -Ctx (New-KsBareContext @{ $Metric = 1 }) -Tenant $tenant) | Should -BeExactly "$One observed in the last 90 days"
-        (Get-AuditLogUseItem -Ctx (New-KsBareContext @{ $Metric = 3 }) -Tenant $tenant) | Should -BeExactly "$Many observed in the last 90 days"
+        $atOne = Get-AuditLogUseItem -Ctx (New-KsBareContext @{ $Metric = 1 }) -Tenant $tenant
+        $atMany = Get-AuditLogUseItem -Ctx (New-KsBareContext @{ $Metric = 3 }) -Tenant $tenant
+        if ($Held) {
+            $atOne | Should -BeOfType ([string]) -Because "$Metric is HELD: the empty text, not a missing answer"
+            $atOne.Length | Should -Be 0 -Because "$Metric of 1 is a held positive: no phrase, though $Family is confirmed"
+            $atMany | Should -BeOfType ([string])
+            $atMany.Length | Should -Be 0 -Because "$Metric of 3 is a held positive: no phrase, though $Family is confirmed"
+        }
+        else {
+            $atOne | Should -BeExactly "$One observed in the last 90 days"
+            $atMany | Should -BeExactly "$Many observed in the last 90 days"
+        }
     }
-    It 'joins the legs "A, B and C" in the fixed order -- launches, flow authoring, agent interactions, agent authoring, Copilot interactions' {
+    It 'joins the legs "A, B and C" in the fixed order -- launches, flow authoring, agent authoring, Copilot interactions -- and words no HELD agent interaction (2026-10-25)' {
         $tenant = New-KsTenant -Confirmed @('powerapps', 'flow', 'copilot')
         $all = New-KsBareContext @{ PpAppLaunches = 3; PpFlowAuthoringEvents = 2; PpAgentInteractions = 4; PpAgentAuthoringEvents = 1; CopilotInteractions = 5 }
-        (Get-AuditLogUseItem -Ctx $all -Tenant $tenant) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 5 Copilot interactions observed in the last 90 days'
+        Assert-KsInt $all.PpAgentInteractions 4 'PpAgentInteractions (the held count is on the context beside the others: kept, never worded)'
+        (Get-AuditLogUseItem -Ctx $all -Tenant $tenant) | Should -BeExactly '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 5 Copilot interactions observed in the last 90 days' -Because 'the held leg (agent interactions, third in the metric table) is left out of the words; the legs around it keep the fixed order'
         $two = New-KsBareContext @{ CopilotInteractions = 5; PpAppLaunches = 3 }
         (Get-AuditLogUseItem -Ctx $two -Tenant $tenant) | Should -BeExactly '3 Power Apps launches and 5 Copilot interactions observed in the last 90 days'
         $three = New-KsBareContext @{ PpAgentAuthoringEvents = 1; PpFlowAuthoringEvents = 2; PpAppLaunches = 3 }
@@ -898,7 +924,9 @@ Describe 'Get-PowerPlatformUseClause -- the four states' {
         It 'names the legs it counts, per family set: <Name>' -ForEach @(
             @{ Name = 'a launch'; Families = @('powerapps'); Counts = @{ PpAppLaunches = 1 }; Use = '1 Power Apps launch observed in the last 90 days' }
             @{ Name = 'flow authoring'; Families = @('flow'); Counts = @{ PpFlowAuthoringEvents = 2 }; Use = '2 flow authoring events observed in the last 90 days' }
-            @{ Name = 'agent interactions and agent authoring'; Families = @('copilot'); Counts = @{ PpAgentInteractions = 4; PpAgentAuthoringEvents = 1 }; Use = '4 agent interactions and 1 agent authoring event observed in the last 90 days' }
+            # THE STUDIO HOLD (owner decision 2026-10-25): the agent interaction beside the authoring event is held, so only the authoring event is named; the authoring event alone is the generic path.
+            @{ Name = 'a HELD agent interaction beside agent authoring (only the authoring event is named)'; Families = @('copilot'); Counts = @{ PpAgentInteractions = 4; PpAgentAuthoringEvents = 1 }; Use = '1 agent authoring event observed in the last 90 days' }
+            @{ Name = 'agent authoring alone'; Families = @('copilot'); Counts = @{ PpAgentAuthoringEvents = 1 }; Use = '1 agent authoring event observed in the last 90 days' }
             @{ Name = 'all three families'; Families = @('powerapps', 'flow', 'copilot'); Counts = @{ PpAgentAuthoringEvents = 1; PpAppLaunches = 3; PpFlowAuthoringEvents = 2 }; Use = '3 Power Apps launches, 2 flow authoring events and 1 agent authoring event observed in the last 90 days' }
         ) {
             $tenant = New-KsTenant -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true
@@ -1204,23 +1232,29 @@ Describe 'Get-HumanAppUseEvidence -- the audit-log item, ONE item after the web,
         $script:ksOtherItems = @('Office on the web (Word)', '5 connected hours on a Cloud PC', '2 Power BI report views in the last 30 days')
     }
 
-    # The five legs: the profile key the stamper reads, the context property it writes, the family that confirms it and the count phrase at three.
+    # The five legs: the profile key the stamper reads, the context property it writes, the family that confirms it and the count phrase at three. Held = the metric's POSITIVE is never read
+    # (the Studio hold, owner decision 2026-10-25): the Copilot Studio agent interaction. Lifting the hold flips that one word.
     $ksLegs = @(
-        @{ Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Many = '3 Power Apps launches' }
-        @{ Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Many = '3 flow authoring events' }
-        @{ Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Many = '3 agent interactions' }
-        @{ Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Many = '3 agent authoring events' }
-        @{ Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Many = '3 Copilot interactions' }
+        @{ Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Many = '3 Power Apps launches'; Held = $false }
+        @{ Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Many = '3 flow authoring events'; Held = $false }
+        @{ Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Many = '3 agent interactions'; Held = $true }
+        @{ Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Many = '3 agent authoring events'; Held = $false }
+        @{ Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Many = '3 Copilot interactions'; Held = $false }
     )
 
-    It 'adds <Entry> alone as ONE item once <Family> is confirmed, through the real stamper: "<Many> observed in the last 90 days"' -ForEach $ksLegs {
+    It 'adds <Entry> alone as ONE item once <Family> is confirmed (nothing for a HELD metric, <Held>), through the real stamper: "<Many> observed in the last 90 days"' -ForEach $ksLegs {
         $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ $Entry = 3 } } -Confirmed @($Family)
         $context = New-KsContext $tenant
         Assert-KsInt $context.$Prop 3 $Prop
         $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
-        $items.Count | Should -Be 1 -Because 'nothing but the audit log was measured, and it is one item'
-        $items[0] | Should -BeOfType ([string])
-        $items[0] | Should -BeExactly "$Many observed in the last 90 days"
+        if ($Held) {
+            $items.Count | Should -Be 0 -Because "$Entry is HELD (owner decision 2026-10-25): the count is stamped on the context and never read, so the builder names nothing, as for the seat with no audit data"
+        }
+        else {
+            $items.Count | Should -Be 1 -Because 'nothing but the audit log was measured, and it is one item'
+            $items[0] | Should -BeOfType ([string])
+            $items[0] | Should -BeExactly "$Many observed in the last 90 days"
+        }
     }
 
     It 'an agent authoring event alone is a person at work: one item, "1 agent authoring event observed in the last 90 days"' {
@@ -1232,7 +1266,7 @@ Describe 'Get-HumanAppUseEvidence -- the audit-log item, ONE item after the web,
         $items[0] | Should -BeExactly '1 agent authoring event observed in the last 90 days'
         # 050's decision point reads the same eligible positive: the account is a person at work there too
         (Test-AuditLogHumanUse -Ctx $context -Tenant $tenant) | Should -BeTrue
-        # CONTROL: the same context under today's real, empty confirmation list gives no item
+        # CONTROL: the same context under an empty confirmation list (the shipped list until 2026-10-25) gives no item
         $today = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AgentAuthoringEvents = 1 } } -Confirmed @()
         @(Get-HumanAppUseEvidence -Ctx $context -Tenant $today).Count | Should -Be 0
     }
@@ -1245,36 +1279,48 @@ Describe 'Get-HumanAppUseEvidence -- the audit-log item, ONE item after the web,
             Assert-KsInt $context.$Prop 3 "$Prop (preserved on the context)"
             @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant).Count | Should -Be 0 -Because "$Family is not on the confirmation list"
         }
-        # CONTROL: confirm the family and the same profile gives the item
+        # CONTROL: confirm the family and the same profile gives the item -- except for a HELD metric (2026-10-25), which still gives nothing, so its silence above is the hold's and not the missing confirmation's
         $good = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ $Entry = 3 } } -Confirmed @($Family)
-        @(Get-HumanAppUseEvidence -Ctx (New-KsContext $good) -Tenant $good).Count | Should -Be 1
+        $goodItems = @(Get-HumanAppUseEvidence -Ctx (New-KsContext $good) -Tenant $good)
+        if ($Held) { $goodItems.Count | Should -Be 0 -Because "$Entry is HELD: confirming $Family does not release it" }
+        else { $goodItems.Count | Should -Be 1 }
     }
 
     It 'shares ONE item between confirmed legs, in the fixed order: <Name>' -ForEach @(
         @{ Name = 'launches and flow authoring'; Counts = @{ AppLaunches = 3; FlowAuthoringEvents = 2 }; Item = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days' }
-        @{ Name = 'flow authoring, agent interactions and agent authoring (entered in another order)'; Counts = @{ AgentAuthoringEvents = 1; AgentInteractions = 4; FlowAuthoringEvents = 2 }; Item = '2 flow authoring events, 4 agent interactions and 1 agent authoring event observed in the last 90 days' }
-        @{ Name = 'all five legs'; Counts = @{ CopilotInteractions = 5; AgentAuthoringEvents = 1; AgentInteractions = 4; FlowAuthoringEvents = 2; AppLaunches = 3 }; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 5 Copilot interactions observed in the last 90 days' }
+        @{ Name = 'flow authoring, a HELD agent interaction and agent authoring (entered in another order; the held count is not named, 2026-10-25)'; Counts = @{ AgentAuthoringEvents = 1; AgentInteractions = 4; FlowAuthoringEvents = 2 }; Item = '2 flow authoring events and 1 agent authoring event observed in the last 90 days' }
+        @{ Name = 'all five legs (the held agent interaction is not named, 2026-10-25)'; Counts = @{ CopilotInteractions = 5; AgentAuthoringEvents = 1; AgentInteractions = 4; FlowAuthoringEvents = 2; AppLaunches = 3 }; Item = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 5 Copilot interactions observed in the last 90 days' }
     ) {
         $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = $Counts } -Confirmed @('powerapps', 'flow', 'copilot')
         $context = New-KsContext $tenant
+        if ($Counts.ContainsKey('AgentInteractions')) { Assert-KsInt $context.PpAgentInteractions 4 'PpAgentInteractions (the held count is stamped beside the others and never named)' }
         $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
         $items.Count | Should -Be 1 -Because 'the legs share one item, so 130 and 135 list the audit log once'
         $items[0] | Should -BeExactly $Item
     }
 
     It 'names a confirmed leg beside an unconfirmed one by the confirmed leg only: <Name>' -ForEach @(
-        @{ Name = 'launches confirmed, flow and agents not'; Confirmed = @('powerapps'); Item = '3 Power Apps launches observed in the last 90 days' }
-        @{ Name = 'flow confirmed, launches and agents not'; Confirmed = @('flow'); Item = '2 flow authoring events observed in the last 90 days' }
-        @{ Name = 'copilot confirmed, launches and flow not'; Confirmed = @('copilot'); Item = '4 agent interactions observed in the last 90 days' }
+        @{ Name = 'launches confirmed, flow and agents not'; Confirmed = @('powerapps'); Authoring = $false; Item = '3 Power Apps launches observed in the last 90 days' }
+        @{ Name = 'flow confirmed, launches and agents not'; Confirmed = @('flow'); Authoring = $false; Item = '2 flow authoring events observed in the last 90 days' }
+        # THE STUDIO HOLD (owner decision 2026-10-25): the only copilot-family count in this profile is the held agent interaction, so confirming copilot names nothing.
+        @{ Name = 'copilot confirmed, launches and flow not (the profile holds only a HELD agent interaction: nothing is named)'; Confirmed = @('copilot'); Authoring = $false; Item = '' }
+        # The generic path of the same row: the profile gains an agent authoring event, the copilot leg that is read, and only it is named beside the held count.
+        @{ Name = 'copilot confirmed, launches and flow not (an agent authoring event beside the held agent interaction: only the authoring event is named)'; Confirmed = @('copilot'); Authoring = $true; Item = '1 agent authoring event observed in the last 90 days' }
     ) {
-        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4 } } -Confirmed $Confirmed
+        $entry = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4 }
+        if ($Authoring) { $entry['AgentAuthoringEvents'] = 1 }
+        $tenant = New-KsTenant -AuditProfile @{ $script:ksUpn = $entry } -Confirmed $Confirmed
         $context = New-KsContext $tenant
         Assert-KsInt $context.PpAppLaunches 3 'PpAppLaunches (all three are stamped)'
         Assert-KsInt $context.PpFlowAuthoringEvents 2 'PpFlowAuthoringEvents'
         Assert-KsInt $context.PpAgentInteractions 4 'PpAgentInteractions'
+        if ($Authoring) { Assert-KsInt $context.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents' }
         $items = @(Get-HumanAppUseEvidence -Ctx $context -Tenant $tenant)
-        $items.Count | Should -Be 1
-        $items[0] | Should -BeExactly $Item
+        if ($Item.Length -eq 0) { $items.Count | Should -Be 0 -Because 'a held count is stamped and never named: copilot is confirmed and nothing else of its family is in the profile' }
+        else {
+            $items.Count | Should -Be 1
+            $items[0] | Should -BeExactly $Item
+        }
     }
 
     It 'gives nothing for a 0, a blank or an unreadable count, however confirmed and measurable the families are: <Name>' -ForEach @(
@@ -1596,15 +1642,19 @@ Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and
         }
     }
 
+    # Held = the metric's POSITIVE is never read (the Studio hold, owner decision 2026-10-25): the held leg keeps its case in the dedicated Its below, with the held expectation; the other four
+    # legs (130 and 135 read all of them through the one builder) cover the generic path.
     $ksChainLegs = @(
-        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Many = '3 Power Apps launches' }
-        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Many = '3 flow authoring events' }
-        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Many = '3 agent interactions' }
-        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Many = '3 agent authoring events' }
-        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Many = '3 Copilot interactions' }
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Many = '3 Power Apps launches'; Held = $false }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Many = '3 flow authoring events'; Held = $false }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Many = '3 agent interactions'; Held = $true }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Many = '3 agent authoring events'; Held = $false }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Many = '3 Copilot interactions'; Held = $false }
     )
+    $ksChainReadLegs = @($ksChainLegs | Where-Object { -not $_.Held })
+    $ksChainHeldLegs = @($ksChainLegs | Where-Object { $_.Held })
 
-    It '130 on a legacy-protocol seat: <Name>, once its family is confirmed, zeroes the figure at Review and the card names it -- the seat without the trait and the unconfirmed twin book as on master' -ForEach $ksChainLegs {
+    It '130 on a legacy-protocol seat: <Name>, once its family is confirmed, zeroes the figure at Review and the card names it -- the seat without the trait and the unconfirmed twin book as on master' -ForEach $ksChainReadLegs {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = 3 } }
         $base = Get-KsRun 'LEGACY_SERVICE' -NoAudit
         $base.Rec.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: this seat books its Exchange-only replacement on master'
@@ -1656,7 +1706,7 @@ Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and
                 @{ Arm = 'dormant arm'; Forward = 'dormant'; Clause = 'This account also shows app use beyond email ({0} observed in the last 90 days), which an interactive sign-in record does not capture.' }
                 @{ Arm = 'low-mail arm'; Forward = 'low'; Clause = 'This account also shows active non-email workloads ({0} observed in the last 90 days). The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }
             )) {
-            foreach ($leg in $ksChainLegs) { @{ Arm = $arm.Arm; Forward = $arm.Forward; Clause = $arm.Clause; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Many = $leg.Many } }
+            foreach ($leg in $ksChainReadLegs) { @{ Arm = $arm.Arm; Forward = $arm.Forward; Clause = $arm.Clause; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Many = $leg.Many } }
         }
     ) {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = 3 } }
@@ -1690,6 +1740,51 @@ Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and
         $partial.Rec.Text | Should -Match ([regex]::Escape($Clause))
         $partial.Rec.Text | Should -Not -Match ([regex]::Escape(" -- the license is serving")) -Because "the evidence sentence ends at its closing parenthesis and the booking consequence stands alone (the R4 split of 135, as in 130)"
     }
+
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the held leg keeps its case, with the held expectation. Its family is confirmed and its count is on the seat, yet nothing reads it:
+    # the card is the seat-without-the-trait card, byte for byte, exactly as for the unconfirmed twin -- no zeroed figure, no Review demotion, no evidence sentence.
+    It '130 on a legacy-protocol seat: <Name>, though its family is confirmed, is HELD and changes nothing -- the card books as on master, like the seat with no audit data and the unconfirmed twin' -ForEach $ksChainHeldLegs {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = 3 } }
+        $base = Get-KsRun 'LEGACY_SERVICE' -NoAudit
+        $base.Rec.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: this seat books its Exchange-only replacement on master'
+        $base.Rec.Confidence | Should -BeExactly 'Medium'
+        $hit = Get-KsRun 'LEGACY_SERVICE' -AuditProfile $auditProfile -Confirmed @($Family)
+        Assert-KsInt $hit.Seat.$Prop 3 "$Prop (stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, so nothing below can come from the audit log'
+        Assert-KsSameCard $hit.Rec $base.Rec 'a held agent interaction in a confirmed copilot family'
+        $hit.Rec.Text | Should -Not -Match 'activity beyond email'
+        $hit.Rec.Text | Should -Match 'Potential savings:' -Because 'the booking voice stays: nothing contradicts the Exchange-only premise'
+        # ... and it is the unconfirmed twin's card too: confirming copilot changes nothing for a held count
+        $twin = Get-KsRun 'LEGACY_SERVICE' -AuditProfile $auditProfile -Confirmed @()
+        Assert-KsInt $twin.Seat.$Prop 3 "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsSameCard $twin.Rec $base.Rec 'the unconfirmed twin'
+        Assert-KsSameCard $hit.Rec $twin.Rec 'the held seat against its unconfirmed twin'
+    }
+
+    It '135 <Arm>: <Name>, though its family is confirmed, is HELD and changes nothing -- the card books as on master, like the seat with no audit data and the unconfirmed twin' -ForEach @(
+        foreach ($arm in @(
+                @{ Arm = 'dormant arm'; Forward = 'dormant' }
+                @{ Arm = 'low-mail arm'; Forward = 'low' }
+            )) {
+            foreach ($leg in $ksChainHeldLegs) { @{ Arm = $arm.Arm; Forward = $arm.Forward; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family } }
+        }
+    ) {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = 3 } }
+        $seatArgs = @{ Client = 'outlook'; Forward = $Forward }
+        $base = Get-KsRun 'FORWARDING_MAILBOX' $seatArgs -NoAudit
+        $base.Rec.Savings | Should -Be ([decimal]$base.Seat.AnnualCost) -Because 'non-vacuity: this seat books the whole licence as a Mail Contact reclaim on master'
+        $base.Rec.Confidence | Should -BeExactly 'Medium'
+        $hit = Get-KsRun 'FORWARDING_MAILBOX' $seatArgs -AuditProfile $auditProfile -Confirmed @($Family)
+        Assert-KsInt $hit.Seat.$Prop 3 "$Prop (stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, so nothing below can come from the audit log'
+        Assert-KsSameCard $hit.Rec $base.Rec 'a held agent interaction in a confirmed copilot family'
+        $hit.Rec.Text | Should -Not -Match 'app use beyond email|active non-email workloads'
+        # ... and it is the unconfirmed twin's card too: confirming copilot changes nothing for a held count
+        $twin = Get-KsRun 'FORWARDING_MAILBOX' $seatArgs -AuditProfile $auditProfile -Confirmed @()
+        Assert-KsInt $twin.Seat.$Prop 3 "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsSameCard $twin.Rec $base.Rec 'the unconfirmed twin'
+        Assert-KsSameCard $hit.Rec $twin.Rec 'the held seat against its unconfirmed twin'
+    }
 }
 
 Describe 'Task 4 -- 050 reads the audit log: its activity gate and its passive-sync exclusion (the real Evaluate; the confirmed seat, its unconfirmed twin and the seat with no audit data)' {
@@ -1698,16 +1793,23 @@ Describe 'Task 4 -- 050 reads the audit log: its activity gate and its passive-s
         Initialize-KsNa
     }
 
-    # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses.
+    # The five counts the audit predicate reads: the profile key the stamper reads, the context property it writes, the family that confirms it and the value the fixture uses. Held = the metric's
+    # POSITIVE is never read (the Studio hold, owner decision 2026-10-25): the held leg keeps its case in the dedicated Its below, with the held expectation (050 fires exactly as for the seat with no
+    # audit data); the other four legs cover the generic path.
     $ksNaLegs = @(
-        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3 }
-        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2 }
-        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1 }
-        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4 }
-        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5 }
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Held = $false }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Held = $false }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1; Held = $false }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4; Held = $true }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Held = $false }
     )
+    $ksNaReadLegs = @($ksNaLegs | Where-Object { -not $_.Held })
+    $ksNaHeldLegs = @($ksNaLegs | Where-Object { $_.Held })
     $ksNaGateCases = foreach ($gateArm in @('removal', 'rightsize')) {
-        foreach ($leg in $ksNaLegs) { @{ Arm = $gateArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+        foreach ($leg in $ksNaReadLegs) { @{ Arm = $gateArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+    }
+    $ksNaHeldGateCases = foreach ($gateArm in @('removal', 'rightsize')) {
+        foreach ($leg in $ksNaHeldLegs) { @{ Arm = $gateArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
     }
     # BACKGROUND_SYNC has three arms; the sign-in age and the tenant's inactivity threshold put a sync-only seat on each (050 reads a sign-in within 30 days as "recent", and a seat is dormant
     # from the run's -InactiveSignInDays: a sign-in 45 days ago needs a threshold above 45 to be neither recent nor dormant, which is the grid trait syncStaleSignIn).
@@ -1717,7 +1819,13 @@ Describe 'Task 4 -- 050 reads the audit log: its activity gate and its passive-s
         @{ SyncArm = 'the stale Tier-1 arm'; SignIn = 45; Inactive = 60; Unmeasured = $false; Tier = 1; Booked = $true; Lead = 'This usually indicates an abandoned, powered-on device.' }
     )
     $ksNaSyncCases = foreach ($syncArm in $ksNaSyncArms) {
-        foreach ($leg in $ksNaLegs) {
+        foreach ($leg in $ksNaReadLegs) {
+            @{ SyncArm = $syncArm.SyncArm; SignIn = $syncArm.SignIn; Inactive = $syncArm.Inactive; Unmeasured = $syncArm.Unmeasured; Tier = $syncArm.Tier; Booked = $syncArm.Booked; Lead = $syncArm.Lead
+               Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value }
+        }
+    }
+    $ksNaHeldSyncCases = foreach ($syncArm in $ksNaSyncArms) {
+        foreach ($leg in $ksNaHeldLegs) {
             @{ SyncArm = $syncArm.SyncArm; SignIn = $syncArm.SignIn; Inactive = $syncArm.Inactive; Unmeasured = $syncArm.Unmeasured; Tier = $syncArm.Tier; Booked = $syncArm.Booked; Lead = $syncArm.Lead
                Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value }
         }
@@ -1771,6 +1879,50 @@ Describe 'Task 4 -- 050 reads the audit log: its activity gate and its passive-s
         $twin = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @() @tenantArgs)
         Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
         Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+    }
+
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the held leg keeps its case, with the held expectation. The count is on the seat and its family is confirmed, yet 050 reads no person at
+    # work: every card fires exactly as for the seat with no audit data (the same cards, the same figures, confidence, tier, category and text).
+    It '<Arm> arm: <Name>, though <Family> is confirmed, is HELD and takes nothing out of NO_ACTIVITY: the seat fires exactly as the seat with no audit data' -ForEach $ksNaHeldGateCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $base = Get-KsNaRun (New-KsNaSeat -Arm $Arm) (New-KsNaTenant -NoAudit)
+        $baseRec = Select-KsNaRec $base 'NO_ACTIVITY'
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: this seat is idle on master, and 050 books its Tier-1 card'
+        $baseRec.Tier | Should -Be 1
+        $baseRec.Savings | Should -BeGreaterThan 0
+
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm $Arm) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family))
+        Assert-KsInt $hit.Seat.$Prop $Value "$Prop (stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, so the gate has nothing to read'
+        ($hit.Tags -contains 'NO_ACTIVITY') | Should -BeTrue -Because "$Name is held (2026-10-25): the seat stays idle"
+        Assert-KsNaSameRun $hit $base "$Name in a confirmed $Family family, held"
+        # ... and it is the unconfirmed twin's run too: confirming copilot changes nothing for a held count
+        $twin = Get-KsNaRun (New-KsNaSeat -Arm $Arm) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @())
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+        Assert-KsNaSameRun $hit $twin "$Name in a confirmed $Family family, held, against its unconfirmed twin"
+    }
+
+    It 'on <SyncArm>: <Name>, though <Family> is confirmed, is HELD and leaves the sync-only seat in BACKGROUND_SYNC: the seat fires exactly as the seat with no audit data' -ForEach $ksNaHeldSyncCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $seatArgs = @{ OdSync = $true; SignInDays = $SignIn }
+        $tenantArgs = @{ InactiveSignInDays = $Inactive; AppsUnmeasured = $Unmeasured }
+        $base = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -NoAudit @tenantArgs)
+        $sync = Select-KsNaRec $base 'BACKGROUND_SYNC'
+        $sync | Should -Not -BeNullOrEmpty -Because 'non-vacuity: this seat is the abandoned-device shape on master'
+        $sync.Text | Should -Match ([regex]::Escape($Lead)) -Because "non-vacuity: the seat is on $SyncArm"
+        $sync.Tier | Should -Be $Tier
+
+        $hit = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family) @tenantArgs)
+        Assert-KsInt $hit.Seat.$Prop $Value "$Prop (stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, so the exclusion has nothing to read'
+        ($hit.Tags -contains 'BACKGROUND_SYNC') | Should -BeTrue -Because "$Name is held (2026-10-25): the seat is still the abandoned-device shape"
+        Assert-KsNaSameRun $hit $base "$Name in a confirmed $Family family, held ($SyncArm)"
+        # ... and it is the unconfirmed twin's run too: confirming copilot changes nothing for a held count
+        $twin = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @() @tenantArgs)
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+        Assert-KsNaSameRun $hit $twin "$Name in a confirmed $Family family, held ($SyncArm), against its unconfirmed twin"
     }
 
     It 'reads the audit contribution alone, not the human-use builder: connected hours on a Cloud PC (one of the builder''s other items) leave an idle seat idle, with or without the audit log' {
@@ -1831,15 +1983,19 @@ Describe 'Task 4 -- 170 reads the audit log: the twin of 050''s gate, and the sy
         $script:ksNaClosing = 'The account is in use, so this is a data-hygiene observation rather than a licensing finding.'
     }
 
+    # Held = the metric's POSITIVE is never read (the Studio hold, owner decision 2026-10-25): the held leg keeps its case in the dedicated It below, with the held expectation.
     $ksNaLegs170 = @(
-        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches' }
-        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events' }
-        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event' }
-        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions' }
-        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions' }
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches'; Held = $false }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events'; Held = $false }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event'; Held = $false }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions'; Held = $true }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions'; Held = $false }
     )
     $ksNaR2Cases = foreach ($seatKind in @('sync', 'audit-only')) {
-        foreach ($leg in $ksNaLegs170) { @{ SeatKind = $seatKind; Name = $leg.Name; Entry = $leg.Entry; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase } }
+        foreach ($leg in @($ksNaLegs170 | Where-Object { -not $_.Held })) { @{ SeatKind = $seatKind; Name = $leg.Name; Entry = $leg.Entry; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase } }
+    }
+    $ksNaR2HeldCases = foreach ($seatKind in @('sync', 'audit-only')) {
+        foreach ($leg in @($ksNaLegs170 | Where-Object { $_.Held })) { @{ SeatKind = $seatKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase } }
     }
 
     It 'on a <SeatKind> seat with a 15 GB mailbox, <Name> in a confirmed family makes STORAGE_WARNING name it in the activity sentence and close with the standard wording, never "the only measured activity is OneDrive sync"; the unconfirmed twin is the card master writes' -ForEach $ksNaR2Cases {
@@ -1868,6 +2024,32 @@ Describe 'Task 4 -- 170 reads the audit log: the twin of 050''s gate, and the sy
 
         $twin = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @())
         Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+    }
+
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the held leg keeps its case, with the held expectation. The count is on the seat and its family is confirmed, yet 170 reads no person at work:
+    # the seat's cards are exactly the cards of the seat with no audit data (050's card stays, and the storage card keeps its sync-only wording where the seat is a sync-only one).
+    It 'on a <SeatKind> seat with a 15 GB mailbox, <Name>, though <Family> is confirmed, is HELD: the cards are the cards of the seat with no audit data, the sync-only wording and 050''s card included' -ForEach $ksNaR2HeldCases {
+        $seatArgs = @{ MailboxMB = 15360 }
+        if ($SeatKind -eq 'sync') { $seatArgs['OdSync'] = $true; $seatArgs['SignInDays'] = 10 }
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $base = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -NoAudit)
+        if ($SeatKind -eq 'sync') {
+            ($base.Tags -join ',') | Should -BeExactly 'BACKGROUND_SYNC,STORAGE_WARNING' -Because 'non-vacuity: master reports this seat as an abandoned device and its storage card says the only activity is sync'
+            (Select-KsNaRec $base 'STORAGE_WARNING').Text | Should -Match 'The only measured activity is OneDrive sync traffic'
+        }
+        else {
+            ($base.Tags -join ',') | Should -BeExactly 'COLD_STORAGE,NO_ACTIVITY' -Because 'non-vacuity: master reports this seat as idle with a big mailbox'
+        }
+
+        $hit = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family))
+        Assert-KsInt $hit.Seat.$Prop $Value "$Prop (stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, so neither 050 nor 170 has anything to read'
+        Assert-KsNaSameRun $hit $base "$Name in a confirmed $Family family, held ($SeatKind seat)"
+        # ... and it is the unconfirmed twin's run too: confirming copilot changes nothing for a held count
+        $twin = Get-KsNaRun (New-KsNaSeat @seatArgs) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @())
+        Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+        Assert-KsNaSameRun $hit $twin "$Name in a confirmed $Family family, held ($SeatKind seat), against its unconfirmed twin"
     }
 
     It 'keeps the sentence of a true sync-only seat byte for byte: the sync traffic named, the sync-only closing, no audit item' {
@@ -1922,7 +2104,7 @@ Describe 'Task 4 -- 050''s Power Platform note is three-state: today''s two sent
 
     $ksNaPpStates = @(
         @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
-        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state until 2026-10-25)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'the coverage stated, but only two of the three families confirmed'; Case = 'twoConfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
@@ -2074,19 +2256,29 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
     # adds the evidence phrase the WATCHLIST card names ("3 Power Apps launches") and whether the evidence is a Copilot interaction (CopilotUse: adds the sentence "None of the Copilot
     # interactions is a verified prompt."). The lead is the same beside every leg (owner decision 2026-10-24). No leg carries a prompt: a verified prompt makes the holder COPILOT_ACTIVE,
     # which the Intensity container pins.
+    # Held = the metric's POSITIVE is never read (the Studio hold, owner decision 2026-10-25): the held leg keeps its case in the dedicated Its below, with the held expectation (100 behaves as for the
+    # seat with no audit data); the other four legs cover the generic path. Agent authoring is the generic twin of the held agent interaction here (same family, no side effect on 100's cards).
     $ksCpLegs = @(
-        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches'; CopilotUse = $false }
-        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events'; CopilotUse = $false }
-        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event'; CopilotUse = $false }
-        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions'; CopilotUse = $false }
-        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions'; CopilotUse = $true }
+        @{ Name = 'a Power Apps launch'; Entry = 'AppLaunches'; Prop = 'PpAppLaunches'; Family = 'powerapps'; Value = 3; Phrase = '3 Power Apps launches'; CopilotUse = $false; Held = $false }
+        @{ Name = 'a flow authoring event'; Entry = 'FlowAuthoringEvents'; Prop = 'PpFlowAuthoringEvents'; Family = 'flow'; Value = 2; Phrase = '2 flow authoring events'; CopilotUse = $false; Held = $false }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Family = 'copilot'; Value = 1; Phrase = '1 agent authoring event'; CopilotUse = $false; Held = $false }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Family = 'copilot'; Value = 4; Phrase = '4 agent interactions'; CopilotUse = $false; Held = $true }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Family = 'copilot'; Value = 5; Phrase = '5 Copilot interactions'; CopilotUse = $true; Held = $false }
     )
+    $ksCpReadLegs = @($ksCpLegs | Where-Object { -not $_.Held })
+    $ksCpHeldLegs = @($ksCpLegs | Where-Object { $_.Held })
     $ksCpCases = foreach ($cpArm in @('removal', 'rightsize')) {
-        foreach ($leg in $ksCpLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
+        foreach ($leg in $ksCpReadLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
     }
-    # Task 8a, item 1: the same five legs on a GUEST, with a mailbox and with none.
+    $ksCpHeldCases = foreach ($cpArm in @('removal', 'rightsize')) {
+        foreach ($leg in $ksCpHeldLegs) { @{ Arm = $cpArm; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
+    }
+    # Task 8a, item 1: the same legs on a GUEST, with a mailbox and with none.
     $ksCpGuestCases = foreach ($cpGuestKind in @('with a mailbox', 'with no mailbox')) {
-        foreach ($leg in $ksCpLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
+        foreach ($leg in $ksCpReadLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value; Phrase = $leg.Phrase; CopilotUse = $leg.CopilotUse } }
+    }
+    $ksCpHeldGuestCases = foreach ($cpGuestKind in @('with a mailbox', 'with no mailbox')) {
+        foreach ($leg in $ksCpHeldLegs) { @{ Guest = $cpGuestKind; Name = $leg.Name; Entry = $leg.Entry; Prop = $leg.Prop; Family = $leg.Family; Value = $leg.Value } }
     }
 
     It '<Arm> arm: <Name>, once <Family> is confirmed, voids the reclaim of an idle Copilot seat -- 100 alone writes the WATCHLIST card at Savings 0 and beside 050 (which withdraws its own card) the same card and no money; the unconfirmed twin and the twin confirmed for another family are master''s cards' -ForEach $ksCpCases {
@@ -2155,6 +2347,69 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsNaSameRun (Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed $others) -Scenarios $script:ksNaCopilotOnly) $master 'a guest twin whose family is not the confirmed one'
     }
 
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the held leg keeps its case, with the held expectation. The count is on the seat and its family is confirmed, yet it is no workload
+    # activity in 100's gate, so the reclaim is NOT void: every card is master's card, byte for byte, as for the unconfirmed twin.
+    It '<Arm> arm: <Name>, though <Family> is confirmed, is HELD and does NOT void the reclaim of an idle Copilot seat -- 100 alone and beside 050 write master''s cards, byte for byte' -ForEach $ksCpHeldCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+
+        # 100 alone: nothing claims the seat, so the reclaim books the whole add-on, held count or not
+        $master = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotOnly
+        ($master.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: with nothing else on the seat, 100 books the reclaim on this idle Copilot seat'
+        (Select-KsNaRec $master 'COPILOT_RECLAIM').Savings | Should -BeGreaterThan 0
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotOnly
+        Assert-KsInt $hit.Seat.$Prop $Value "$Prop (stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, so 100''s workload gate has nothing to read'
+        ($hit.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM' -Because "$Name is held (2026-10-25): it does not contradict 'zero M365 workload activity', so the reclaim stands"
+        Assert-KsNaSameRun $hit $master "$Name in a confirmed $Family family, held (100 alone)"
+
+        # beside 050: master has 050's whole-licence card and 100 stands down on its presence; 050 reads no person at work either, so the pair is master's pair
+        $pairBase = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotPair
+        ($pairBase.Tags -join ',') | Should -BeExactly 'NO_ACTIVITY' -Because 'non-vacuity: on master 050 books this seat and 100 stands down on its presence'
+        $pair = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotPair
+        Assert-KsNaSameRun $pair $pairBase "$Name in a confirmed $Family family, held (100 beside 050)"
+
+        # ... and both are the unconfirmed twin's runs too: confirming copilot changes nothing for a held count
+        $twinAlone = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotOnly
+        Assert-KsNaSameRun $twinAlone $master 'the unconfirmed twin, 100 alone'
+        Assert-KsNaSameRun $hit $twinAlone "$Name in a confirmed $Family family, held, against its unconfirmed twin (100 alone)"
+        $twinPair = Get-KsNaRun (New-KsNaSeat -Arm $Arm -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotPair
+        Assert-KsNaSameRun $twinPair $pairBase 'the unconfirmed twin, beside 050'
+        Assert-KsNaSameRun $pair $twinPair "$Name in a confirmed $Family family, held, against its unconfirmed twin (100 beside 050)"
+    }
+
+    It 'a GUEST <Guest>: <Name>, though <Family> is confirmed, is HELD and does NOT void the reclaim of an idle Copilot guest -- the card is master''s card byte for byte, as for a member' -ForEach $ksCpHeldGuestCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $baseSeat = New-KsCpGuestSeat -Kind $Guest
+        $baseSeat.IsGuest | Should -BeTrue -Because 'non-vacuity: the seat IS a guest, which is the whole point of this row'
+        $master = Get-KsNaRun $baseSeat (New-KsNaTenant -NoAudit) -Scenarios $script:ksNaCopilotOnly
+        ($master.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM' -Because 'non-vacuity: with nothing else on the seat, 100 books the reclaim on this idle Copilot guest'
+        $hit = Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -Scenarios $script:ksNaCopilotOnly
+        $hit.Seat.IsGuest | Should -BeTrue
+        Assert-KsInt $hit.Seat.$Prop $Value "$Prop (a guest's positive is kept: stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, for a guest as for a member'
+        ($hit.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM' -Because "$Name is held (2026-10-25): the reclaim stands for a guest as for a member"
+        Assert-KsNaSameRun $hit $master "$Name in a confirmed $Family family, held (guest $Guest)"
+        # ... and it is the unconfirmed twin's run too: confirming copilot changes nothing for a held count
+        $twin = Get-KsNaRun (New-KsCpGuestSeat -Kind $Guest) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksNaCopilotOnly
+        Assert-KsNaSameRun $twin $master 'the unconfirmed guest twin'
+        Assert-KsNaSameRun $hit $twin "$Name in a confirmed $Family family, held (guest $Guest), against its unconfirmed twin"
+    }
+
+    It 'an ACTIVE seat (it reads and writes mail): <Name>, though <Family> is confirmed, is HELD -- the WATCHLIST card is the card of a seat the log says nothing about, byte for byte, with no audit sentence' -ForEach $ksCpHeldLegs {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $base = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        ($base.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'non-vacuity: an active seat with no Copilot usage is 100''s training candidate, and 050 does not fire on it'
+        $hit = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @($Family)) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        Assert-KsInt $hit.Seat.$Prop $Value "$Prop (stamped on the context, held: never read)"
+        $hit.Tags | Should -Be $base.Tags
+        Assert-KsNaSameRun $hit $base "$Name in a confirmed $Family family, held (active seat)"
+        (Select-KsNaRec $hit 'COPILOT_WATCHLIST').Text | Should -Not -BeLike '*The audit log shows*' -Because 'a held count is named nowhere: the card carries no audit sentence'
+        # ... and it is the unconfirmed twin's run too: confirming copilot changes nothing for a held count
+        $twin = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -AuditProfile $auditProfile -Confirmed @()) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
+        Assert-KsNaSameRun $twin $base 'the unconfirmed twin'
+        Assert-KsNaSameRun $hit $twin "$Name in a confirmed $Family family, held (active seat), against its unconfirmed twin"
+    }
+
     It 'the reclaim''s other forms are void too, for every form asserts "no M365 workload activity", and the watchlist card of that arm takes their place: <Form>' -ForEach @(
         @{ Form = 'the Copilot usage report unavailable (Review, no figure)'; Case = 'unmeasured'; Marker = 'the Copilot usage report was unavailable this run'; Measured = $false }
         @{ Form = 'the account inside its onboarding window (Review, no figure)'; Case = 'onboarding'; Marker = 'still inside its onboarding window'; Measured = $true }
@@ -2202,7 +2457,7 @@ Describe 'Task 4 -- 100''s Copilot reclaim stands down on the audit log: the pre
         Assert-KsNaSameRun $run $master $Name
     }
 
-    It 'an ACTIVE seat (it reads and writes mail) gets the WATCHLIST card of a seat the log says nothing about (the owner''s wording) with the audit sentence added after the usage-report sentence when <Name> is confirmed: the stand-down is no gate on the pipeline, and the card is otherwise that card' -ForEach $ksCpLegs {
+    It 'an ACTIVE seat (it reads and writes mail) gets the WATCHLIST card of a seat the log says nothing about (the owner''s wording) with the audit sentence added after the usage-report sentence when <Name> is confirmed: the stand-down is no gate on the pipeline, and the card is otherwise that card' -ForEach $ksCpReadLegs {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
         $base = Get-KsNaRun (New-KsNaSeat -Arm rightsize -Skus $script:ksCpSkus) (New-KsNaTenant -NoAudit) -ByHand $script:ksCpActive -Scenarios $script:ksNaCopilotPair
         ($base.Tags -join ',') | Should -BeExactly 'COPILOT_WATCHLIST' -Because 'non-vacuity: an active seat with no Copilot usage is 100''s training candidate, and 050 does not fire on it'
@@ -2495,7 +2750,7 @@ Describe 'Task 5 -- 080''s F1 body note is three-state: today''s sentence while 
 
     $ksF1States = @(
         @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
-        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state until 2026-10-25)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
@@ -2556,7 +2811,7 @@ Describe 'Task 5 -- 081''s F1 callouts are three-state: today''s callout while t
 
     $ksF1States = @(
         @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
-        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state until 2026-10-25)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
@@ -2782,9 +3037,10 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
 
     # PR 3, plan decision D1 (owner-approved 2026-10-24): a confirmed agent AUTHORING event is no longer one of the rows below. It keeps the seat off F1, so the card is not "master's card minus
     # the fallback sentence" any more but the blocked card (Savings 0 at Review, the authoring closing); that card, and the fallback sentence going from it, are pinned in
-    # tests/AuditLogCopilotIntensity.Tests.ps1 (Task 4, 265). Agent and Copilot CHAT never block (owner decision 2026-10-23), so the two rows that remain are unchanged.
+    # tests/AuditLogCopilotIntensity.Tests.ps1 (Task 4, 265). Agent and Copilot CHAT never block (owner decision 2026-10-23), so the Copilot interaction is the row that remains here as the generic
+    # path: the same family and no side effect on 265's figure. Since 2026-10-25 the agent interaction is not a row here either: it is HELD (the Studio hold), so it contradicts nothing -- it keeps its
+    # case in the next It, with the held expectation.
     It 'the fallback "No activity detected across any workload" is dropped beside <Name> too (any confirmed use contradicts it): master''s card without that sentence, at master''s figure, confidence, tier and category; the unconfirmed twins and a count put on the context by hand are master''s card byte for byte; a launch beside it still zeroes the card as before' -ForEach @(
-        @{ Name = 'a confirmed agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Value = 4 }
         @{ Name = 'a confirmed Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Value = 5 }
     ) {
         $fallback = ' No activity detected across any workload in the report period.'
@@ -2835,6 +3091,46 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
         $both.Text | Should -BeExactly $launchOnly.Text -Because 'the card names the launch alone, exactly as without the agent or Copilot count'
     }
 
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the held agent interaction keeps its case, with the held expectation. The count is on the seat and copilot is confirmed, yet nothing reads it:
+    # the quiet seat's card keeps its "No activity detected across any workload" sentence (a held count contradicts nothing) and is master's card, byte for byte, exactly as for the unconfirmed twin.
+    It 'the fallback "No activity detected across any workload" STAYS beside a confirmed agent interaction: the metric is HELD, so the card is master''s card byte for byte, as for the unconfirmed twin; a launch beside it still zeroes the card as before' {
+        $fallback = ' No activity detected across any workload in the report period.'
+        $unreadNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
+        $observedSentence = ' The audit log shows no Power Apps launch or flow authoring by this account in the last 90 days, but it may not cover every environment.'
+        $quietSeat = { $quiet = New-KsF1Seat -Skus $script:ksF3Held; $quiet.HasAnyActivity = $false; $quiet }
+        $auditProfile = @{ $script:ksUpn = @{ AgentInteractions = 4 } }
+        $master = Get-KsNaRun (& $quietSeat) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only265
+        $masterCard = Get-KsF1Card $master 'F3_TO_F1'
+        $masterCard.Text.Contains($fallback) | Should -BeTrue -Because 'non-vacuity: master''s card claims no activity at all for this seat'
+        $masterCard.Savings | Should -Be $script:ksF3Figure -Because 'non-vacuity: master books the delta'
+        $masterCard.Confidence | Should -BeExactly 'Medium'
+
+        # the copilot family confirmed alone: the held count is stamped and read as nothing, so the card is master's card, fallback sentence included
+        $hit = Get-KsNaRun (& $quietSeat) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @('copilot')) -Scenarios $script:ksF1Only265
+        Assert-KsInt $hit.Seat.PpAgentInteractions 4 'PpAgentInteractions (stamped on the context, held: never read)'
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use'
+        (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow')).State | Should -BeExactly 'Unread' -Because 'the Power Platform note keeps today''s wording'
+        (Get-KsF1Card $hit 'F3_TO_F1').Text.Contains($fallback) | Should -BeTrue -Because 'a held count contradicts nothing: the sentence stays'
+        Assert-KsNaSameRun $hit $master 'a confirmed agent interaction, held'
+
+        # every family confirmed, no coverage statement (the grid's shape): the observed zero for the two Power Platform families follows the note, and the held count changes nothing else
+        $obs = Get-KsF1Card (Get-KsNaRun (& $quietSeat) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @('powerapps', 'flow', 'copilot')) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
+        $obs.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, "$unreadNote$observedSentence") -Because 'the fallback sentence stays; only the observed sentence is added'
+        $obs.Savings | Should -Be $masterCard.Savings
+        $obs.Confidence | Should -BeExactly $masterCard.Confidence
+
+        # the unconfirmed twin is master's card byte for byte, as the held seat is
+        Assert-KsNaSameRun (Get-KsNaRun (& $quietSeat) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @()) -Scenarios $script:ksF1Only265) $master 'the unconfirmed twin'
+
+        # a launch beside it still behaves as it does without it: zeroed, at Review, the closing sentences name the launch alone, no fallback
+        $launchOnly = Get-KsF1Card (Get-KsNaRun (& $quietSeat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps', 'flow', 'copilot')) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
+        $launchOnly.Savings | Should -Be 0 -Because 'non-vacuity: the launch alone zeroes the card'
+        $both = Get-KsF1Card (Get-KsNaRun (& $quietSeat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3; AgentInteractions = 4 } } -Confirmed @('powerapps', 'flow', 'copilot')) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
+        $both.Savings | Should -Be 0
+        $both.Confidence | Should -BeExactly 'Review'
+        $both.Text | Should -BeExactly $launchOnly.Text -Because 'the card names the launch alone, exactly as without the held agent interaction'
+    }
+
     It 'the no-Teams F3 keeps its own target and figure: the comparison sentence quotes the delta against the no-Teams F1' {
         $source = @('Microsoft_365_F3_EEA_(no_Teams)')
         $f1 = 'Microsoft_365_F1_EEA_(no_Teams)'
@@ -2880,7 +3176,7 @@ Describe 'Task 6 -- 265''s note is three-state: today''s note while the log cann
 
     $ksF3States = @(
         @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
-        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state until 2026-10-25)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
         @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
@@ -2981,23 +3277,26 @@ Describe 'Task 7 -- 125''s four Power Platform notes are three-state and built b
         Initialize-KsGuest
     }
 
+    # THE GUEST RULE (owner decision 2026-10-25, ledger T7): no audit-log zero is read for a guest, so 125 -- which sees only guests -- gets the unread note in the four zero states. Those rows keep their
+    # case, suffixed " -- guest rule 2026-10-25: unread", with Kind = 'unread' (today's note, byte for byte); MemberState is what a MEMBER's context reads on the same tenant (the control that
+    # shows the guest rule, and nothing else, makes the note unread). When the rule is lifted the four rows flip back by setting Kind to MemberState's kind (observed / measured).
     $ksGuestStates = @(
-        @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; Window = '' }
-        @{ State = 'loaded, the coverage stated, no family confirmed (the real state today)'; Case = 'unconfirmed'; Kind = 'unread'; Window = '' }
-        @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; Window = '' }
-        @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; Window = '' }
-        @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; Window = '' }
-        @{ State = 'every family confirmed and the coverage stated, but the collection is not loaded'; Case = 'unloaded'; Kind = 'unread'; Window = '' }
-        @{ State = 'every family confirmed, no coverage statement (an observed zero)'; Case = 'observed'; Kind = 'observed'; Window = 'in the last 90 days' }
-        @{ State = 'every family confirmed, the coverage stated, but read incompletely (an observed zero)'; Case = 'partial'; Kind = 'observed'; Window = 'in the 63 of the last 90 days the audit log covered' }
-        @{ State = 'powerapps and flow confirmed (copilot is not asked), the coverage stated (a measured zero)'; Case = 'twoConfirmed'; Kind = 'measured'; Window = 'in the last 90 days' }
-        @{ State = 'every family confirmed and the coverage stated (a measured zero)'; Case = 'measured'; Kind = 'measured'; Window = 'in the last 90 days' }
+        @{ State = 'no audit keys on the tenant'; Case = 'none'; Kind = 'unread'; MemberState = 'Unread'; Window = '' }
+        @{ State = 'loaded, the coverage stated, no family confirmed (the real state until 2026-10-25)'; Case = 'unconfirmed'; Kind = 'unread'; MemberState = 'Unread'; Window = '' }
+        @{ State = 'the coverage stated, but only powerapps confirmed (the card asks two families)'; Case = 'oneConfirmed'; Kind = 'unread'; MemberState = 'Unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, but no family returned a record'; Case = 'dead'; Kind = 'unread'; MemberState = 'Unread'; Window = '' }
+        @{ State = 'every family confirmed, the coverage stated, and the launch count unreadable'; Case = 'unreadable'; Kind = 'unread'; MemberState = 'Unread'; Window = '' }
+        @{ State = 'every family confirmed and the coverage stated, but the collection is not loaded'; Case = 'unloaded'; Kind = 'unread'; MemberState = 'Unread'; Window = '' }
+        @{ State = 'every family confirmed, no coverage statement (an observed zero) -- guest rule 2026-10-25: unread'; Case = 'observed'; Kind = 'unread'; MemberState = 'ObservedZero'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed, the coverage stated, but read incompletely (an observed zero) -- guest rule 2026-10-25: unread'; Case = 'partial'; Kind = 'unread'; MemberState = 'ObservedZero'; Window = 'in the 63 of the last 90 days the audit log covered' }
+        @{ State = 'powerapps and flow confirmed (copilot is not asked), the coverage stated (a measured zero) -- guest rule 2026-10-25: unread'; Case = 'twoConfirmed'; Kind = 'unread'; MemberState = 'MeasuredZero'; Window = 'in the last 90 days' }
+        @{ State = 'every family confirmed and the coverage stated (a measured zero) -- guest rule 2026-10-25: unread'; Case = 'measured'; Kind = 'unread'; MemberState = 'MeasuredZero'; Window = 'in the last 90 days' }
     )
     $ksGuestNoteCases = foreach ($armName in @('swap', 'increment', 'residual', 'covered', 'nodep', 'nodepSuite')) {
-        foreach ($stateRow in $ksGuestStates) { @{ Arm = $armName; State = $stateRow.State; Case = $stateRow.Case; Kind = $stateRow.Kind; Window = $stateRow.Window } }
+        foreach ($stateRow in $ksGuestStates) { @{ Arm = $armName; State = $stateRow.State; Case = $stateRow.Case; Kind = $stateRow.Kind; MemberState = $stateRow.MemberState; Window = $stateRow.Window } }
     }
 
-    It '<Arm> card, <State>: the note reads as the <Kind> note, the absence follows it as a sentence of its own, and nothing else in the card moves' -ForEach $ksGuestNoteCases {
+    It '<Arm> card, <State>: the note reads as the <Kind> note (a guest''s zero is never read, 2026-10-25), the absence sentence follows it only where the note is not unread, and nothing else in the card moves' -ForEach $ksGuestNoteCases {
         $unreadNote = Get-KsGuestUnreadNote $Arm
         $expected = switch ($Kind) {
             'unread' { $unreadNote }
@@ -3020,6 +3319,21 @@ Describe 'Task 7 -- 125''s four Power Platform notes are three-state and built b
         $card.Tier | Should -Be $baseCard.Tier
         $card.Category | Should -BeExactly $baseCard.Category
         (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $baseCard) -Because 'no stamp is added or lost'
+        # THE GUEST RULE (2026-10-25): what the clause answers for THIS guest, and for a MEMBER on the very same tenant. The two differ in exactly the four zero states, so the unread note above is the
+        # guest rule's doing and nothing else's; in the six unread states member and guest agree.
+        (Get-PowerPlatformUseClause -Ctx $run.Seat -Tenant $run.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Unread' -Because "$State : a guest's zero is never read"
+        $memberTenant = New-KsF1StateTenant $Case
+        $member = New-KsContext $memberTenant
+        (Get-PowerPlatformUseClause -Ctx $member -Tenant $memberTenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly $MemberState -Because "CONTROL: a MEMBER on this tenant ($State) reads $MemberState"
+        if ($MemberState -in @('ObservedZero', 'MeasuredZero')) {
+            if ($MemberState -eq 'MeasuredZero') { Assert-KsInt $member.PpAppLaunches 0 'CONTROL: the member''s launch count (the measured zero that the guest rule withholds from a guest)' }
+            Assert-KsBlank $run.Seat.PpAppLaunches 'the guest''s launch count (the guest rule: the stamper writes no measured 0 for a guest)'
+            Assert-KsBlank $run.Seat.PpFlowAuthoringEvents 'the guest''s flow authoring count (the guest rule)'
+            # The markers of the two zero notes are absent and the unread note is present, once: the arm the state is named for is no longer reached.
+            $card.Text.Contains((Get-KsGuestAbsence $Window)) | Should -BeFalse -Because "$State : the absence sentence is the marker of the observed and measured notes, and a guest's zero is never read"
+            $card.Text.Contains('does not run flows or model-driven apps') | Should -BeFalse -Because "$State : the measured note's narrowed wording is not written for a guest"
+            ([regex]::Matches($card.Text, [regex]::Escape($unreadNote))).Count | Should -Be 1 -Because "$State : today's unread note stands in the card once"
+        }
         if ($Kind -ne 'unread') {
             $card.Text | Should -BeLike "*$(Get-KsGuestAbsence $Window)*"
             $card.Text | Should -Not -Match 'would end'
@@ -3178,20 +3492,28 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
         Initialize-KsGuest
     }
 
+    # Held = the metric's POSITIVE is never read (the Studio hold, owner decision 2026-10-25): the held leg keeps its case in the dedicated It below, with the held expectation (nothing is read, so the
+    # card is master's card); the agent authoring event and the Copilot interaction cover the generic path (same family, same reach on 125's no-dependency card).
     $ksGuestUseLegs = @(
-        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Value = 1; Phrase = '1 agent authoring event' }
-        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Value = 4; Phrase = '4 agent interactions' }
-        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Value = 5; Phrase = '5 Copilot interactions' }
+        @{ Name = 'an agent authoring event'; Entry = 'AgentAuthoringEvents'; Prop = 'PpAgentAuthoringEvents'; Value = 1; Phrase = '1 agent authoring event'; Held = $false }
+        @{ Name = 'an agent interaction'; Entry = 'AgentInteractions'; Prop = 'PpAgentInteractions'; Value = 4; Phrase = '4 agent interactions'; Held = $true }
+        @{ Name = 'a Copilot interaction'; Entry = 'CopilotInteractions'; Prop = 'CopilotInteractions'; Value = 5; Phrase = '5 Copilot interactions'; Held = $false }
     )
+    $ksGuestUseReadLegs = @($ksGuestUseLegs | Where-Object { -not $_.Held })
+    $ksGuestUseHeldLegs = @($ksGuestUseLegs | Where-Object { $_.Held })
     # The note is keyed on the Power Platform clause (powerapps and flow), which an agent or Copilot count is neither a launch nor a flow event for: with the copilot family confirmed ALONE the clause cannot
-    # speak (Unread: today's note), and with all three confirmed it states the zero it reads (observed without the coverage statement, measured with it).
+    # speak (Unread: today's note). With all three confirmed it would state the zero it reads (observed without the coverage statement, measured with it) for a MEMBER; since 2026-10-25 (THE GUEST RULE) a
+    # guest's zero is never read, so the clause is Unread for the guest and the note is today's note. The two zero forms keep their rows, suffixed, with MemberState = what a member reads on the same tenant.
     $ksGuestUseForms = @(
-        @{ Form = 'the copilot family confirmed alone, the coverage stated'; Families = @('copilot'); Coverage = $true; Kind = 'unread'; Window = ''; ClauseState = 'Unread' }
-        @{ Form = 'all three families confirmed, no coverage statement'; Families = @('powerapps', 'flow', 'copilot'); Coverage = $false; Kind = 'observed'; Window = 'in the last 90 days'; ClauseState = 'ObservedZero' }
-        @{ Form = 'all three families confirmed and the coverage stated'; Families = @('powerapps', 'flow', 'copilot'); Coverage = $true; Kind = 'measured'; Window = 'in the last 90 days'; ClauseState = 'MeasuredZero' }
+        @{ Form = 'the copilot family confirmed alone, the coverage stated'; Families = @('copilot'); Coverage = $true; Kind = 'unread'; Window = ''; ClauseState = 'Unread'; MemberState = 'Unread' }
+        @{ Form = 'all three families confirmed, no coverage statement -- guest rule 2026-10-25: unread'; Families = @('powerapps', 'flow', 'copilot'); Coverage = $false; Kind = 'unread'; Window = 'in the last 90 days'; ClauseState = 'Unread'; MemberState = 'ObservedZero' }
+        @{ Form = 'all three families confirmed and the coverage stated -- guest rule 2026-10-25: unread'; Families = @('powerapps', 'flow', 'copilot'); Coverage = $true; Kind = 'unread'; Window = 'in the last 90 days'; ClauseState = 'Unread'; MemberState = 'MeasuredZero' }
     )
     $ksGuestUseCases = foreach ($armName in @('nodep', 'nodepSuite')) {
-        foreach ($leg in $ksGuestUseLegs) { foreach ($form in $ksGuestUseForms) { $leg + $form + @{ Arm = $armName } } }
+        foreach ($leg in $ksGuestUseReadLegs) { foreach ($form in $ksGuestUseForms) { $leg + $form + @{ Arm = $armName } } }
+    }
+    $ksGuestUseHeldCases = foreach ($armName in @('nodep', 'nodepSuite')) {
+        foreach ($leg in $ksGuestUseHeldLegs) { foreach ($form in $ksGuestUseForms) { $leg + $form + @{ Arm = $armName } } }
     }
     $ksGuestUseArmLegs = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($leg in $ksGuestUseLegs) { $leg + @{ Arm = $armName } } }
 
@@ -3212,6 +3534,9 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
         (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
         (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly $ClauseState -Because 'non-vacuity: the clause the note is keyed on is not a Positive -- an agent or Copilot count is no launch and no flow authoring'
+        # THE GUEST RULE (owner decision 2026-10-25): a MEMBER on this very tenant reads the zero (MemberState), a guest never does -- so the note below is today's unread note in every form.
+        $memberTenant = New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $Families -Coverage $Coverage
+        (Get-PowerPlatformUseClause -Ctx (New-KsContext $memberTenant) -Tenant $memberTenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly $MemberState -Because "CONTROL: a MEMBER on this tenant ($Form) reads $MemberState"
         $card = Get-KsGuestCard $hit
         $anchor = 'The license may be a candidate for removal. '
         $clause = "This guest holds $($hit.Seat.LicenseFriendly) and shows activity in the period -- review what that access is used for before treating the license as removable. "
@@ -3231,7 +3556,34 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
         (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard) -Because 'no stamp is added or lost'
     }
 
-    It '<Arm> card, <Name>: the unconfirmed twin (stamped, nothing confirmed) and a count put on the context by hand under an unloaded collection are master''s card byte for byte; the twin confirmed for powerapps and flow ALONE (the count''s own family unconfirmed) is no use: the measured note only, no activity sentence, master''s confidence' -ForEach $ksGuestUseArmLegs {
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the held leg keeps its case, with the held expectation, in every form. The count is on the seat and copilot is confirmed, yet nothing reads
+    # it: no human use, no activity sentence, no evidence sentence, master's confidence -- and, for a guest, the note is today's unread note whatever the form (the guest rule). The card is master's card.
+    It '<Arm> card, <Name>, <Form>: a HELD agent interaction is read as nothing (2026-10-25) -- the card is master''s card byte for byte: no activity sentence, no evidence sentence, master''s confidence, the unread note' -ForEach $ksGuestUseHeldCases {
+        $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $masterCard = Get-KsGuestCard $master
+        $masterCard.Text | Should -Not -BeLike '*shows activity in the period*' -Because 'non-vacuity: master''s card names no activity'
+        if ($Arm -eq 'nodep') { $masterCard.Confidence | Should -BeExactly 'High' -Because 'non-vacuity: master''s no-dependency card on this seat is High' } else { $masterCard.Confidence | Should -BeExactly 'Review' }
+
+        $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $Families -Coverage $Coverage)
+        Assert-KsInt $hit.Seat.$Prop $Value "$Prop (stamped on the context, held: never read)"
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use, so the activity test has nothing to read'
+        (Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('copilot')).Length | Should -Be 0 -Because 'non-vacuity: no evidence phrase is built for a held count'
+        (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly $ClauseState -Because 'the clause the note is keyed on is not a Positive'
+        $card = Get-KsGuestCard $hit
+        $card.Text | Should -BeExactly $masterCard.Text -Because "$Arm card ($Form): nothing is read, so the card is master's card, byte for byte"
+        $card.Text | Should -Not -BeLike '*shows activity in the period*'
+        $card.Text | Should -Not -BeLike '*The audit log shows*'
+        $card.Confidence | Should -BeExactly $masterCard.Confidence -Because 'a held count does not make the removal advice Review'
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be $masterCard.Savings
+        $card.Tier | Should -Be $masterCard.Tier
+        $card.Category | Should -BeExactly $masterCard.Category
+        (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard) -Because 'no stamp is added or lost'
+        Assert-KsNaSameRun $hit $master "$Arm card, $Name, $Form"
+    }
+
+    It '<Arm> card, <Name>: the unconfirmed twin (stamped, nothing confirmed) and a count put on the context by hand under an unloaded collection are master''s card byte for byte; the twin confirmed for powerapps and flow ALONE (the count''s own family unconfirmed) is no use, and a guest''s measured zero is never read (2026-10-25): master''s card, the unread note, no activity sentence, master''s confidence' -ForEach $ksGuestUseArmLegs {
         $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
         $unreadNote = Get-KsGuestUnreadNote $Arm
         $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
@@ -3250,12 +3602,17 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
         Assert-KsInt $other.Seat.$Prop $Value "$Prop (stamped; its family is not confirmed)"
         (Test-AuditLogHumanUse -Ctx $other.Seat -Tenant $other.Tenant) | Should -BeFalse -Because 'non-vacuity: a count of an unconfirmed family is no use'
         $otherCard = Get-KsGuestCard $other
-        $otherCard.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, (Get-KsGuestMeasuredNote $Arm 'in the last 90 days')) -Because 'the clause states its measured zero for powerapps and flow; nothing else in the card moves'
+        # THE GUEST RULE (owner decision 2026-10-25): a MEMBER on this tenant reads the measured zero for powerapps and flow, a guest never does -- so the guest's note is today's unread note and the card is master's.
+        $otherTenant = New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @('powerapps', 'flow') -Coverage $true
+        (Get-PowerPlatformUseClause -Ctx (New-KsContext $otherTenant) -Tenant $otherTenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'MeasuredZero' -Because 'CONTROL: a MEMBER on this tenant reads the measured zero for powerapps and flow'
+        (Get-PowerPlatformUseClause -Ctx $other.Seat -Tenant $other.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Unread' -Because 'the guest rule: a guest''s zero is never read'
+        $otherCard.Text | Should -BeExactly $masterCard.Text -Because 'the guest''s measured zero is never read (2026-10-25), so the note is today''s unread note; nothing else in the card moves'
+        ([regex]::Matches($otherCard.Text, [regex]::Escape($unreadNote))).Count | Should -Be 1 -Because 'the unread note, the one master wrote, stands in the card once'
         $otherCard.Text | Should -Not -BeLike '*shows activity in the period*'
         $otherCard.Confidence | Should -BeExactly $masterCard.Confidence
     }
 
-    It '<Arm> card: only the no-dependency card reads the human-use reader -- an agent or Copilot count (every leg, every form) changes this card''s note exactly as the zero states do, adds no activity sentence, and leaves the figure, tier, confidence and stamp as they were' -ForEach @(
+    It '<Arm> card: only the no-dependency card reads the human-use reader -- an agent or Copilot count (every leg, every form) leaves this card''s note as master wrote it (a guest''s zero is never read, 2026-10-25), adds no activity sentence, and leaves the figure, tier, confidence and stamp as they were' -ForEach @(
         @{ Arm = 'swap' }
         @{ Arm = 'increment' }
         @{ Arm = 'residual' }
@@ -3266,23 +3623,30 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
         $masterCard = Get-KsGuestCard $master
         $masterCard.Text.Contains($unreadNote) | Should -BeTrue -Because 'non-vacuity: master''s note is in master''s card'
         $runs = 0
+        # Held = the Studio hold (owner decision 2026-10-25): a held agent interaction is no human use, though the leg stays in the loop with its held expectation.
         foreach ($leg in @(
-                @{ Entry = 'AgentAuthoringEvents'; Value = 1 }
-                @{ Entry = 'AgentInteractions'; Value = 4 }
-                @{ Entry = 'CopilotInteractions'; Value = 5 })) {
+                @{ Entry = 'AgentAuthoringEvents'; Value = 1; Held = $false }
+                @{ Entry = 'AgentInteractions'; Value = 4; Held = $true }
+                @{ Entry = 'CopilotInteractions'; Value = 5; Held = $false })) {
+            # The two zero forms read as the unread note for a guest (THE GUEST RULE, 2026-10-25); MemberState is what a MEMBER reads on the same tenant.
             foreach ($form in @(
-                    @{ Families = @('copilot'); Coverage = $true; Kind = 'unread'; Window = '' }
-                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $false; Kind = 'observed'; Window = 'in the last 90 days' }
-                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $true; Kind = 'measured'; Window = 'in the last 90 days' })) {
+                    @{ Families = @('copilot'); Coverage = $true; Kind = 'unread'; Window = ''; MemberState = 'Unread' }
+                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $false; Kind = 'unread'; Window = 'in the last 90 days'; MemberState = 'ObservedZero' }
+                    @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $true; Kind = 'unread'; Window = 'in the last 90 days'; MemberState = 'MeasuredZero' })) {
                 $expectedNote = switch ($form.Kind) {
                     'unread' { $unreadNote }
                     'observed' { "$unreadNote $(Get-KsGuestAbsence $form.Window), but it may not cover every environment." }
                     'measured' { Get-KsGuestMeasuredNote $Arm $form.Window }
                 }
                 $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ $leg.Entry = $leg.Value } } -Confirmed $form.Families -Coverage $form.Coverage)
-                (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
+                $humanUse = Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant
+                $humanUse | Should -BeOfType ([bool])
+                if ($leg.Held) { $humanUse | Should -BeFalse -Because "non-vacuity: $($leg.Entry) is HELD (owner decision 2026-10-25): its positive is read as nothing" }
+                else { $humanUse | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use' }
+                $memberTenant = New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ $leg.Entry = $leg.Value } } -Confirmed $form.Families -Coverage $form.Coverage
+                (Get-PowerPlatformUseClause -Ctx (New-KsContext $memberTenant) -Tenant $memberTenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly $form.MemberState -Because "CONTROL: a MEMBER on this tenant ($Arm, $($leg.Entry)) reads $($form.MemberState)"
                 $card = Get-KsGuestCard $hit
-                $card.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, $expectedNote) -Because "$Arm card, $($leg.Entry), $($form.Kind): the note only"
+                $card.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, $expectedNote) -Because "$Arm card, $($leg.Entry), $($form.Kind): the note only (a guest's zero is never read)"
                 $card.Text | Should -Not -BeLike '*shows activity in the period*'
                 $card.Savings | Should -Be $masterCard.Savings
                 $card.Confidence | Should -BeExactly $masterCard.Confidence
@@ -3301,21 +3665,32 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
     ) {
         $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
         $runs = 0
-        foreach ($entry in @(@{ AgentAuthoringEvents = 1 }, @{ AgentInteractions = 4 }, @{ CopilotInteractions = 5 })) {
+        # Held = the Studio hold (owner decision 2026-10-25): a held agent interaction is no human use, though the entry stays in the loop; these cards read nothing, so master's card holds either way.
+        foreach ($entry in @(
+                @{ Profile = @{ AgentAuthoringEvents = 1 }; Held = $false }
+                @{ Profile = @{ AgentInteractions = 4 }; Held = $true }
+                @{ Profile = @{ CopilotInteractions = 5 }; Held = $false })) {
             foreach ($form in @(
                     @{ Families = @('copilot'); Coverage = $true }
                     @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $false }
                     @{ Families = @('powerapps', 'flow', 'copilot'); Coverage = $true })) {
-                $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $entry } -Confirmed $form.Families -Coverage $form.Coverage)
-                (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
-                Assert-KsNaSameRun $hit $master "$Arm card beside $(($entry.Keys | Sort-Object) -join ' and ')"
+                $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $entry.Profile } -Confirmed $form.Families -Coverage $form.Coverage)
+                $humanUse = Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant
+                $humanUse | Should -BeOfType ([bool])
+                if ($entry.Held) { $humanUse | Should -BeFalse -Because 'non-vacuity: a HELD agent interaction is read as nothing (2026-10-25)' }
+                else { $humanUse | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use' }
+                Assert-KsNaSameRun $hit $master "$Arm card beside $(($entry.Profile.Keys | Sort-Object) -join ' and ')"
                 $runs++
             }
         }
         $runs | Should -Be 9
     }
 
-    It 'a confirmed agent interaction on a guest who already shows workload activity or a human Teams signal leaves the no-dependency card''s activity sentence as master wrote it (one clause, not two), names the evidence in a sentence right after it, and keeps its Review as it was' {
+    # The agent authoring event is the generic path (it is named in a sentence of its own); the agent interaction keeps its case with the held expectation (2026-10-25: a HELD count adds nothing).
+    It 'a confirmed <Name> on a guest who already shows workload activity or a human Teams signal leaves the no-dependency card''s activity sentence as master wrote it (one clause, not two) and keeps its Review as it was; <Outcome>' -ForEach @(
+        @{ Name = 'agent authoring event'; Entry = @{ AgentAuthoringEvents = 1 }; Item = '1 agent authoring event observed in the last 90 days'; Outcome = 'the evidence is named in a sentence right after the activity sentence' }
+        @{ Name = 'agent interaction (HELD, 2026-10-25)'; Entry = @{ AgentInteractions = 4 }; Item = ''; Outcome = 'the held count adds no sentence, so the card is master''s card byte for byte' }
+    ) {
         $upn = $script:ksUpn
         foreach ($variant in @(@{ Set = @{ HasAnyActivity = $true; ODTotal = 7 } }, @{ Set = @{ TeamsMeetingsOrganized = 3 } })) {
             $seatOf = { $seat = New-KsGuestSeat 'nodep'; foreach ($key in $variant.Set.Keys) { $seat.$key = $variant.Set[$key] }; $seat }
@@ -3323,12 +3698,15 @@ Describe 'Task 7 (round 2) -- 125''s no-dependency card reads ANY confirmed audi
             $masterCard = Get-KsGuestCard $masterRun
             $masterCard.Confidence | Should -BeExactly 'Review' -Because 'non-vacuity: the activity already makes master''s card Review'
             ([regex]::Matches($masterCard.Text, 'shows activity in the period')).Count | Should -Be 1 -Because 'non-vacuity: master''s card already names the activity'
-            $hitRun = Get-KsNaRun (& $seatOf) (New-KsF1Tenant -AuditProfile @{ $upn = @{ AgentInteractions = 4 } } -Confirmed @('copilot')) -Scenarios $script:ksGuestOnly125
+            $hitRun = Get-KsNaRun (& $seatOf) (New-KsF1Tenant -AuditProfile @{ $upn = $Entry } -Confirmed @('copilot')) -Scenarios $script:ksGuestOnly125
             $hitCard = Get-KsGuestCard $hitRun
             # master's activity sentence (with its own counters) stands once; the evidence sentence is the only thing added, right after it
             $activityEnd = 'review what that access is used for before treating the license as removable. '
             ([regex]::Matches($masterCard.Text, [regex]::Escape($activityEnd))).Count | Should -Be 1 -Because 'non-vacuity: master''s activity sentence is in master''s card once'
-            $hitCard.Text | Should -BeExactly $masterCard.Text.Replace($activityEnd, $activityEnd + (Get-KsGuestEvidenceSentence '4 agent interactions observed in the last 90 days'))
+            $expectedHit = $masterCard.Text
+            if ($Item.Length -gt 0) { $expectedHit = $masterCard.Text.Replace($activityEnd, $activityEnd + (Get-KsGuestEvidenceSentence $Item)) }
+            else { (Test-AuditLogHumanUse -Ctx $hitRun.Seat -Tenant $hitRun.Tenant) | Should -BeFalse -Because 'non-vacuity: a HELD count is no human use (owner decision 2026-10-25), so nothing is added to the card' }
+            $hitCard.Text | Should -BeExactly $expectedHit
             ([regex]::Matches($hitCard.Text, 'shows activity in the period')).Count | Should -Be 1
             $hitCard.Confidence | Should -BeExactly 'Review'
             $hitCard.Savings | Should -Be $masterCard.Savings
@@ -3350,19 +3728,23 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
     # The copilot family's counts, alone and together, on a complete and on a partial read, under every Power Platform note the clause can speak. Kind 'unread': the copilot family confirmed alone (the clause
     # cannot speak for powerapps and flow); 'observed': every family confirmed and the read incomplete (or the coverage not stated); 'measured': every family confirmed, a complete read, the coverage stated.
     # Withheld names what the card must NOT say (a stamped count of a family nobody confirmed is never named).
+    # THE STUDIO HOLD (owner decision 2026-10-25): Held marks the form whose only copilot-family count is the held agent interaction; it keeps its case in the dedicated It below with the held expectation.
+    # Where a held agent interaction sits beside other counts it is stamped and never named, so the Item of those forms leaves it out. THE GUEST RULE (same date): the two forms that were a measured and an
+    # observed zero for the note read as the unread note for a guest; they keep their rows, suffixed, with Kind 'unread' and MemberState = what a MEMBER reads on the same tenant.
     $ks9bForms = @(
-        @{ Form = 'one agent interaction, the copilot family confirmed alone'; Entry = @{ AgentInteractions = 4 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; Window = ''; Item = '4 agent interactions observed in the last 90 days'; Withheld = @() }
-        @{ Form = 'one agent authoring event, the copilot family confirmed alone'; Entry = @{ AgentAuthoringEvents = 1 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; Window = ''; Item = '1 agent authoring event observed in the last 90 days'; Withheld = @() }
-        @{ Form = 'one Copilot interaction, the copilot family confirmed alone'; Entry = @{ CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; Window = ''; Item = '12 Copilot interactions observed in the last 90 days'; Withheld = @() }
-        @{ Form = 'all three counts, the copilot family confirmed alone (the items in the metrics'' own order)'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; Window = ''; Item = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; Withheld = @() }
-        @{ Form = 'all three counts from a partial read, the copilot family confirmed alone (the partial form of the window)'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $true; Kind = 'unread'; Window = ''; Item = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days'; Withheld = @() }
-        @{ Form = 'all three counts, every family confirmed and the coverage stated (a measured zero for the note)'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Coverage = $true; Partial = $false; Kind = 'measured'; Window = 'in the last 90 days'; Item = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; Withheld = @() }
-        @{ Form = 'all three counts from a partial read, every family confirmed (an observed zero for the note)'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Coverage = $true; Partial = $true; Kind = 'observed'; Window = 'in the 63 of the last 90 days the audit log covered'; Item = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days'; Withheld = @() }
-        @{ Form = 'a Copilot interaction beside a STAMPED launch whose family is not confirmed (only the confirmed count is named)'; Entry = @{ AppLaunches = 3; CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; Window = ''; Item = '12 Copilot interactions observed in the last 90 days'; Withheld = @('Power Apps launch') }
+        @{ Form = 'one agent interaction, the copilot family confirmed alone'; Entry = @{ AgentInteractions = 4 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; MemberState = 'Unread'; Window = ''; Item = ''; Withheld = @('agent interaction'); Held = $true }
+        @{ Form = 'one agent authoring event, the copilot family confirmed alone'; Entry = @{ AgentAuthoringEvents = 1 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; MemberState = 'Unread'; Window = ''; Item = '1 agent authoring event observed in the last 90 days'; Withheld = @(); Held = $false }
+        @{ Form = 'one Copilot interaction, the copilot family confirmed alone'; Entry = @{ CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; MemberState = 'Unread'; Window = ''; Item = '12 Copilot interactions observed in the last 90 days'; Withheld = @(); Held = $false }
+        @{ Form = 'all three counts, the copilot family confirmed alone (the items in the metrics'' own order; the held agent interaction is not named)'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; MemberState = 'Unread'; Window = ''; Item = '1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; Withheld = @('agent interaction'); Held = $false }
+        @{ Form = 'all three counts from a partial read, the copilot family confirmed alone (the partial form of the window; the held agent interaction is not named)'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $true; Kind = 'unread'; MemberState = 'Unread'; Window = ''; Item = '1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days'; Withheld = @('agent interaction'); Held = $false }
+        @{ Form = 'all three counts, every family confirmed and the coverage stated (a measured zero for the note) -- guest rule 2026-10-25: unread; the held agent interaction is not named'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Coverage = $true; Partial = $false; Kind = 'unread'; MemberState = 'MeasuredZero'; Window = 'in the last 90 days'; Item = '1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; Withheld = @('agent interaction'); Held = $false }
+        @{ Form = 'all three counts from a partial read, every family confirmed (an observed zero for the note) -- guest rule 2026-10-25: unread; the held agent interaction is not named'; Entry = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Coverage = $true; Partial = $true; Kind = 'unread'; MemberState = 'ObservedZero'; Window = 'in the 63 of the last 90 days the audit log covered'; Item = '1 agent authoring event and 12 Copilot interactions observed in the collected portions of the last 90 days'; Withheld = @('agent interaction'); Held = $false }
+        @{ Form = 'a Copilot interaction beside a STAMPED launch whose family is not confirmed (only the confirmed count is named)'; Entry = @{ AppLaunches = 3; CopilotInteractions = 12 }; Families = @('copilot'); Coverage = $true; Partial = $false; Kind = 'unread'; MemberState = 'Unread'; Window = ''; Item = '12 Copilot interactions observed in the last 90 days'; Withheld = @('Power Apps launch'); Held = $false }
     )
-    $ks9bCases = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($form in $ks9bForms) { $form + @{ Arm = $armName } } }
+    $ks9bCases = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($form in @($ks9bForms | Where-Object { -not $_.Held })) { $form + @{ Arm = $armName } } }
+    $ks9bHeldCases = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($form in @($ks9bForms | Where-Object { $_.Held })) { $form + @{ Arm = $armName } } }
 
-    It '<Arm> card, <Form>: the confirmed evidence is named in ONE sentence of its own right after the activity sentence, the Power Platform note is the <Kind> note, and the figure, tier, stamp and Review are the card''s' -ForEach $ks9bCases {
+    It '<Arm> card, <Form>: the confirmed evidence is named in ONE sentence of its own right after the activity sentence, the Power Platform note is the <Kind> note (a guest''s zero is never read, 2026-10-25), and the figure, tier, stamp and Review are the card''s' -ForEach $ks9bCases {
         $unreadNote = Get-KsGuestUnreadNote $Arm
         $expectedNote = switch ($Kind) {
             'unread' { $unreadNote }
@@ -3379,6 +3761,10 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
         (Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeExactly $Item -Because 'non-vacuity: the builder says what the card is expected to repeat'
         (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -Not -BeExactly 'Positive' -Because 'non-vacuity: the note names none of this evidence'
+        # THE GUEST RULE (owner decision 2026-10-25): a MEMBER on this very tenant reads MemberState, a guest never reads a zero -- so the guest's note is today's unread note in every form.
+        $memberTenant = New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $Entry } -Confirmed $Families -Coverage $Coverage -Partial:$Partial
+        (Get-PowerPlatformUseClause -Ctx (New-KsContext $memberTenant) -Tenant $memberTenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly $MemberState -Because "CONTROL: a MEMBER on this tenant ($Form) reads $MemberState"
+        (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Unread' -Because 'the guest rule: a guest''s zero is never read'
         $card = Get-KsGuestCard $hit
         $sentence = Get-KsGuestEvidenceSentence $Item
         $expected = $masterCard.Text.Replace($unreadNote, $expectedNote).Replace($anchor, $anchor + (Get-KsGuestActivitySentence $hit.Seat.LicenseFriendly) + $sentence)
@@ -3392,6 +3778,32 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         $card.Tier | Should -Be $masterCard.Tier
         $card.Category | Should -BeExactly $masterCard.Category
         (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard) -Because 'no stamp is added or lost'
+    }
+
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the form whose only copilot-family count is the held agent interaction keeps its case, with the held expectation. Nothing is read, so no activity
+    # sentence and no evidence sentence are written: the card is master's card, byte for byte, with master's confidence.
+    It '<Arm> card, <Form>: a HELD agent interaction is named nowhere (2026-10-25) -- the card is master''s card byte for byte, with no activity sentence, no evidence sentence and master''s confidence' -ForEach $ks9bHeldCases {
+        $master = Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit)
+        $masterCard = Get-KsGuestCard $master
+        $masterCard.Text | Should -Not -BeLike '*audit log*' -Because 'non-vacuity: master''s card names no audit log'
+        $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $Entry } -Confirmed $Families -Coverage $Coverage -Partial:$Partial)
+        Assert-KsInt $hit.Seat.PpAgentInteractions 4 'PpAgentInteractions (stamped on the context, held: never read)'
+        (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeFalse -Because 'non-vacuity: the held count is no human use'
+        $builder = Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant
+        $builder | Should -BeOfType ([string]) -Because 'non-vacuity: the builder answers with the empty text, not with nothing'
+        $builder.Length | Should -Be 0 -Because 'non-vacuity: the builder names nothing the card could repeat'
+        $card = Get-KsGuestCard $hit
+        $card.Text | Should -BeExactly $masterCard.Text -Because "$Arm card ($Form): nothing is read, so the card is master's card"
+        $card.Text | Should -Not -BeLike '*audit log*'
+        $card.Text | Should -Not -BeLike '*agent interaction*'
+        $card.Text | Should -Not -BeLike '*shows activity in the period*'
+        $card.Confidence | Should -BeExactly $masterCard.Confidence -Because 'a held count does not make the removal advice Review'
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be $masterCard.Savings
+        $card.Tier | Should -Be $masterCard.Tier
+        $card.Category | Should -BeExactly $masterCard.Category
+        (Get-KsStamp $card) | Should -BeExactly (Get-KsStamp $masterCard) -Because 'no stamp is added or lost'
+        Assert-KsNaSameRun $hit $master "$Arm card, $Form"
     }
 
     # A launch or a flow authoring event is named by the Power Platform note ("Note: the audit log shows <use> by this guest"), so the card says nothing more about it.
@@ -3425,11 +3837,14 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
     # A seat that holds BOTH a launch (or a flow event) AND a copilot-family count. PR 2 left the copilot-family count off the card there (Get-AuditLogUseItem could not be scoped to the
     # families the note does not cover); PR 3 (review finding N2) scopes the phrase with -Families @('copilot'), so the card renders the note's launch AND the sentence for the copilot family:
     # each fact once, the launch by the note and the copilot-family counts by the sentence right after the activity sentence. CopilotItem is what that sentence names.
+    # THE STUDIO HOLD (owner decision 2026-10-25): 'a launch and an agent interaction' is no row here any more -- its agent interaction is held, so the seat has no copilot-family count to name; it keeps its case
+    # in the dedicated It below with the held expectation, and 'a launch and an agent authoring event' is its generic twin (same family, same reach). Where a held agent interaction sits beside other
+    # counts it is stamped and never named, so the all-counts row leaves it out of both items.
     $ks9bMixed = @(
         @{ Name = 'a launch and a Copilot interaction'; Entry = @{ AppLaunches = 3; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 12 Copilot interactions observed in the last 90 days'; CopilotItem = '12 Copilot interactions observed in the last 90 days' }
-        @{ Name = 'a launch and an agent interaction'; Entry = @{ AppLaunches = 3; AgentInteractions = 4 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 4 agent interactions observed in the last 90 days'; CopilotItem = '4 agent interactions observed in the last 90 days' }
+        @{ Name = 'a launch and an agent authoring event'; Entry = @{ AppLaunches = 3; AgentAuthoringEvents = 1 }; Families = $ks9bAll3; Use = '3 Power Apps launches observed in the last 90 days'; Item = '3 Power Apps launches and 1 agent authoring event observed in the last 90 days'; CopilotItem = '1 agent authoring event observed in the last 90 days' }
         @{ Name = 'a flow authoring event and an agent authoring event'; Entry = @{ FlowAuthoringEvents = 2; AgentAuthoringEvents = 1 }; Families = $ks9bAll3; Use = '2 flow authoring events observed in the last 90 days'; Item = '2 flow authoring events and 1 agent authoring event observed in the last 90 days'; CopilotItem = '1 agent authoring event observed in the last 90 days' }
-        @{ Name = 'a launch, a flow authoring event and all three copilot-family counts'; Entry = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '3 Power Apps launches, 2 flow authoring events, 4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; CopilotItem = '4 agent interactions, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
+        @{ Name = 'a launch, a flow authoring event and all three copilot-family counts (the held agent interaction is not named)'; Entry = @{ AppLaunches = 3; FlowAuthoringEvents = 2; AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Families = $ks9bAll3; Use = '3 Power Apps launches and 2 flow authoring events observed in the last 90 days'; Item = '3 Power Apps launches, 2 flow authoring events, 1 agent authoring event and 12 Copilot interactions observed in the last 90 days'; CopilotItem = '1 agent authoring event and 12 Copilot interactions observed in the last 90 days' }
     )
     $ks9bMixedCases = foreach ($armName in @('nodep', 'nodepSuite')) { foreach ($leg in $ks9bMixed) { $leg + @{ Arm = $armName } } }
 
@@ -3440,6 +3855,7 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         $masterCard = Get-KsGuestCard $master
         $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $Entry } -Confirmed $Families -Coverage $true)
         (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the note names a use'
+        if ($Entry.ContainsKey('AgentInteractions')) { Assert-KsInt $hit.Seat.PpAgentInteractions 4 'PpAgentInteractions (a held count beside the others: stamped and never named, 2026-10-25)' }
         $builder = Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant
         $builder | Should -BeExactly $Item -Because 'non-vacuity: the unscoped builder holds the launch and the copilot-family counts together'
         (Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('copilot')) | Should -BeExactly $CopilotItem -Because 'non-vacuity: the scoped phrase holds the copilot family alone'
@@ -3449,6 +3865,28 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         ([regex]::Matches($card.Text, [regex]::Escape($Use))).Count | Should -Be 1 -Because 'the launch (and the flow event) is named once, by the note'
         ([regex]::Matches($card.Text, [regex]::Escape($CopilotItem))).Count | Should -Be 1 -Because 'the copilot-family counts are named once, by the sentence'
         ([regex]::Matches($card.Text, 'The audit log shows (?!no )')).Count | Should -Be 1 -Because 'the sentence is the only one that opens "The audit log shows <evidence>" (the note''s own is lower case)'
+        $card.Text | Should -Not -BeLike '*agent interaction*' -Because 'a HELD agent interaction is named nowhere (owner decision 2026-10-25)'
+        $card.Confidence | Should -BeExactly 'Review'
+        $card.Savings | Should -Be $masterCard.Savings
+    }
+    # THE STUDIO HOLD (owner decision 2026-10-25, ledger OQ2): the seat that holds a launch AND only a held agent interaction keeps its case, with the held expectation: the card is the Task 7 launch card
+    # (the note names the launch, the activity sentence follows the anchor) and carries NO sentence of its own for the held count -- the scoped copilot phrase is empty.
+    It '<Arm> card: a launch beside a HELD agent interaction is the Task 7 launch card (2026-10-25): the held count is stamped and named nowhere, so there is no evidence sentence' -ForEach @(@{ Arm = 'nodep' }, @{ Arm = 'nodepSuite' }) {
+        $unreadNote = Get-KsGuestUnreadNote $Arm
+        $anchor = 'The license may be a candidate for removal. '
+        $use = '3 Power Apps launches observed in the last 90 days'
+        $masterCard = Get-KsGuestCard (Get-KsGuestRun $Arm (New-KsF1Tenant -NoAudit))
+        $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3; AgentInteractions = 4 } } -Confirmed @('powerapps', 'flow', 'copilot') -Coverage $true)
+        Assert-KsInt $hit.Seat.PpAgentInteractions 4 'PpAgentInteractions (stamped on the context, held: never read)'
+        (Get-PowerPlatformUseClause -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('powerapps', 'flow') -Subject guest).State | Should -BeExactly 'Positive' -Because 'non-vacuity: the launch is named by the note'
+        (Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeExactly $use -Because 'non-vacuity: the builder holds the launch alone, the held count is left out of the words'
+        $scoped = Get-AuditLogUseItem -Ctx $hit.Seat -Tenant $hit.Tenant -Families @('copilot')
+        $scoped | Should -BeOfType ([string]) -Because 'non-vacuity: the scoped phrase answers with the empty text, not with nothing'
+        $scoped.Length | Should -Be 0 -Because 'the copilot family holds nothing that is read: the card has no evidence sentence to write'
+        $card = Get-KsGuestCard $hit
+        $card.Text | Should -BeExactly $masterCard.Text.Replace($unreadNote, (Get-KsGuestPositiveNote $use)).Replace($anchor, $anchor + (Get-KsGuestActivitySentence $hit.Seat.LicenseFriendly)) -Because "$Arm card: the Task 7 launch card, nothing for the held count"
+        ([regex]::Matches($card.Text, 'The audit log shows (?!no )')).Count | Should -Be 0 -Because 'no sentence of its own: the launch is named by the note and the held count by nobody'
+        $card.Text | Should -Not -BeLike '*agent interaction*'
         $card.Confidence | Should -BeExactly 'Review'
         $card.Savings | Should -Be $masterCard.Savings
     }
@@ -3491,9 +3929,17 @@ Describe 'Task 9b -- 125''s no-dependency card names the confirmed audit-log evi
         @{ Arm = 'swap' }, @{ Arm = 'increment' }, @{ Arm = 'residual' }, @{ Arm = 'covered' }
     ) {
         $runs = 0
-        foreach ($entry in @(@{ AgentInteractions = 4 }, @{ AgentAuthoringEvents = 1 }, @{ CopilotInteractions = 12 }, @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 })) {
-            $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $entry } -Confirmed @('copilot') -Coverage $true)
-            (Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant) | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use'
+        # Held = the Studio hold (owner decision 2026-10-25): the held agent interaction alone is no human use, so its entry keeps its case with the held expectation of the non-vacuity check; no entry makes these cards carry the sentence.
+        foreach ($entry in @(
+                @{ Profile = @{ AgentInteractions = 4 }; Held = $true }
+                @{ Profile = @{ AgentAuthoringEvents = 1 }; Held = $false }
+                @{ Profile = @{ CopilotInteractions = 12 }; Held = $false }
+                @{ Profile = @{ AgentInteractions = 4; AgentAuthoringEvents = 1; CopilotInteractions = 12 }; Held = $false })) {
+            $hit = Get-KsGuestRun $Arm (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = $entry.Profile } -Confirmed @('copilot') -Coverage $true)
+            $humanUse = Test-AuditLogHumanUse -Ctx $hit.Seat -Tenant $hit.Tenant
+            $humanUse | Should -BeOfType ([bool])
+            if ($entry.Held) { $humanUse | Should -BeFalse -Because 'non-vacuity: a HELD agent interaction is read as nothing (2026-10-25)' }
+            else { $humanUse | Should -BeTrue -Because 'non-vacuity: the confirmed log shows use' }
             (Get-KsGuestCard $hit).Text | Should -Not -MatchExactly 'The audit log shows (?!no )' -Because "$Arm card: no evidence sentence"
             $runs++
         }
