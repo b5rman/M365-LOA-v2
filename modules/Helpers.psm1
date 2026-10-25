@@ -1629,8 +1629,9 @@ function Test-AuditLogAbsenceMeasurable {
           5. the family is CONFIRMED (2026-10-22, PR 2): it is on the collector's confirmation list (Get-AuditLogConfirmedFamilies, threaded as the
              TenantContext key AuditLogConfirmedFamilies), which stays empty until a commit cites a probe run that met design spec section 9's
              acceptance criteria for that family. Until then the family's zeros stay blank in the CSV and no consumer states an absence for it.
-        Condition 3 is NOT coverage; it only rules out a dead pipeline. Every consumer that speaks of an absence calls this predicate: the
-        stamping function, the clause helper (scenario 283 reads a measured absence only through it), the summary buckets. No card raises its confidence above Review on an absence,
+        Condition 3 is NOT coverage; it only rules out a dead pipeline. Every reader that speaks of an absence rests on this predicate: the
+        stamping function and the summary buckets call it, and the clause helper reads only the zeros the stamper wrote through it (scenario
+        283 reads a measured absence through the clause). No card raises its confidence above Review on an absence,
         even when this is true. This predicate does not read AuditLogLoaded (a family can only be confirmed, observed and complete on a loaded
         collection); Get-PowerPlatformUseClause does.
 

@@ -615,7 +615,7 @@ $_autoTileDesc = @{
     'Power BI PPU to Pro'              = 'Activity recorded, no Premium Per User workspace used'
     'Power BI PPU Unclassified'        = 'Premium Per User in use, workspace capacity mode unread'
     # 283-PowerAppsActivityReview (audit-log lane PR 4): the category and the tag label are the same text, so one entry serves both lookups.
-    'Power Apps Review'                = 'No canvas-app launch, flow authoring or Studio use seen'
+    'Power Apps Review'                = 'No canvas launch, flow authoring or Copilot Studio use'
     'OneDrive Plan 2 Review'           = 'OD Plan 2, under 1 TB usage'
     'OneDrive Storage Warning'         = 'OneDrive approaching capacity'
     'Over-Licensed Archive'            = 'Archive on plan exceeding needs'

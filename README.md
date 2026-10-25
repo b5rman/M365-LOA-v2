@@ -532,18 +532,18 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 - **A new Power Apps Review card (check 105) questions a Power Apps Premium licence whose canvas-app
   launches, flow authoring and Copilot Studio agent use the confirmed audit log measures at zero,
-  and books no saving.** It covers enabled member accounts (not guests, shared mailboxes or rooms;
-  administrators included) where the customer confirms that every relevant production environment
-  logs to Purview. This audit does not read model-driven app use or flow runs, so the licence may
-  still be in use; the card names both gaps and points to the Power Platform admin center's Active
-  users and All licensed users reports, and shows the list price for comparison only, or says none
-  is on file. Microsoft 365 Copilot and Microsoft first-party agent interactions do not stop the
-  card, and the Power Apps per app plan is not assessed. It stands down beside a sign-in, dormancy
-  or no-activity finding, a booked whole-account route or another finding that already books the
-  licence, and never leads over one that books money. No audit-log kind is confirmed yet, so no real
-  run shows the card or changes a figure. Verified: the full suite passed 13,967 tests across 79
-  files (zero failures, two skips); the seat sweep over 316,020 synthetic seats added the card on 40
-  seats at no saving and moved no figure.
+  and books no saving.** It covers enabled member accounts (not guests, shared mailboxes, rooms or
+  equipment; administrators included) where the customer confirms that every relevant production
+  environment logs to Purview. This audit does not read model-driven app use or flow runs, so the
+  licence may still be in use; the card names both gaps and points to the Power Platform admin
+  center's Active users and All licensed users reports, and shows the list price for comparison
+  only, or says none is on file. Microsoft 365 Copilot and Microsoft first-party agent interactions
+  do not stop the card, and the Power Apps per app plan is not assessed. It stands down beside a
+  device-account, sign-in, dormancy or no-activity finding, a booked whole-account route or another
+  finding that already books the licence, and never leads over one that books money. No audit-log
+  kind is confirmed yet, so no real run shows the card or changes a figure. Verified: the full suite
+  passed 13,967 tests across 79 files (zero failures, two skips); the seat sweep over 316,020
+  synthetic seats added the card on 40 seats at no saving and moved no figure.
 
 - **The audit log collector reads the Copilot identities a real tenant writes, and counts
   Microsoft's own agents as activity, not as paid Copilot use.** The first probe on a tenant whose
