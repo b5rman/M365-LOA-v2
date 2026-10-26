@@ -123,21 +123,27 @@ Describe 'Import-RemediationActions' {
 }
 
 Describe 'Get-EngagementConfig' {
+    BeforeEach {
+        # A folder per test: $TestDrive is shared by the whole Describe, so a config file one test writes would still be
+        # there for the next (Pester 6's Run.Shuffle, seed 20261025, ran 'Reads ...' before 'Returns the default ...').
+        $script:engagementRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $script:engagementRoot)
+    }
     It 'Returns the default rate when no config file exists' {
-        $cfg = Get-EngagementConfig -ScriptRoot $TestDrive
+        $cfg = Get-EngagementConfig -ScriptRoot $script:engagementRoot
         $cfg.HourlyRateEUR | Should -Be 125
     }
     It 'Reads HourlyRateEUR from LOA-Engagement.json when present' {
-        '{ "HourlyRateEUR": 150 }' | Set-Content (Join-Path $TestDrive 'LOA-Engagement.json')
-        (Get-EngagementConfig -ScriptRoot $TestDrive).HourlyRateEUR | Should -Be 150
+        '{ "HourlyRateEUR": 150 }' | Set-Content (Join-Path $script:engagementRoot 'LOA-Engagement.json')
+        (Get-EngagementConfig -ScriptRoot $script:engagementRoot).HourlyRateEUR | Should -Be 150
     }
     It 'Falls back to the default on malformed config without throwing' {
-        'not-json{{' | Set-Content (Join-Path $TestDrive 'LOA-Engagement.json')
-        (Get-EngagementConfig -ScriptRoot $TestDrive).HourlyRateEUR | Should -Be 125
+        'not-json{{' | Set-Content (Join-Path $script:engagementRoot 'LOA-Engagement.json')
+        (Get-EngagementConfig -ScriptRoot $script:engagementRoot).HourlyRateEUR | Should -Be 125
     }
     It 'Ignores a non-positive configured rate' {
-        '{ "HourlyRateEUR": 0 }' | Set-Content (Join-Path $TestDrive 'LOA-Engagement.json')
-        (Get-EngagementConfig -ScriptRoot $TestDrive).HourlyRateEUR | Should -Be 125
+        '{ "HourlyRateEUR": 0 }' | Set-Content (Join-Path $script:engagementRoot 'LOA-Engagement.json')
+        (Get-EngagementConfig -ScriptRoot $script:engagementRoot).HourlyRateEUR | Should -Be 125
     }
 }
 
