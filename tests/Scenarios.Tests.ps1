@@ -11034,6 +11034,17 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
     BeforeAll {
         $script:scenario170 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
         $script:tenant = New-TestTenantContext
+        # Here, not in one Context: two sibling Contexts call it, and a sibling's BeforeAll has not run when the
+        # other Context runs first (Pester 6's Run.Shuffle, seed 20261025, ran them in that order).
+        function script:New-BizMbxCtx {
+            param([string]$Sku, [int]$SizeMB)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($Sku)
+            [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = $SizeMB
+            return $ctx
+        }
     }
 
     It 'Does not fire for unlicensed user' {
@@ -11054,18 +11065,8 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
     Context 'Packaging 2026 -- Business-family 100 GB mailbox quota (mailboxQuotaOverrideGB)' {
         # Microsoft's summer 2026 update raised the Business primary mailbox from 50 GB
         # to 100 GB. Business suites still expand to the EXCHANGESTANDARD tier token, so
-        # the ceiling now comes from SkuData.MailboxQuotaOverrideGB, not the tier alone.
-        BeforeAll {
-            function script:New-BizMbxCtx {
-                param([string]$Sku, [int]$SizeMB)
-                $ctx = New-BaseUserContext
-                $ctx.SkuList = @($Sku)
-                [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD')
-                $ctx.HasExchangeEntitlement = $true
-                $ctx.MailboxSizeMB = $SizeMB
-                return $ctx
-            }
-        }
+        # the ceiling now comes from SkuData.MailboxQuotaOverrideGB, not the tier alone. New-BizMbxCtx is defined in
+        # the Describe's BeforeAll.
 
         It 'Business Basic at 47000 MB no longer warns (old 50 GB threshold would have fired)' {
             Mock Write-Log { } -ModuleName ScenarioEngine
@@ -15906,6 +15907,18 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
     BeforeAll {
         $script:s110fix = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
         $script:tenant110fix = New-TestTenantContext
+        # A copy of 'Batch B''s stub, the one file order handed this Describe before. Plain, not script:, so it stays in
+        # this block: three Describes define a script: New-StubScenario of their own, and a BeforeAll-defined helper exists
+        # only once its block has run (Pester 6's Run.Shuffle ran this Describe before 'Batch B').
+        function New-StubScenario {
+            param([string]$Tag, [int]$Priority = 1)
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+        }
     }
 
     It 'Governance-only user under a scoped risk CA policy now fires RISK_CA_COMPLIANCE (Bug 1 false-negative fix)' {
@@ -25038,19 +25051,18 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $script:s025nha = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $script:nhaTenant = New-TestTenantContext
 
-        # New-StubScenario is defined in an earlier Describe's BeforeAll and leaks via
-        # script scope (Pester runs Describes in file order). Define a local fallback so
-        # these tests still run under a -TestName/tag filter that excludes that block.
-        if (-not (Get-Command New-StubScenario -ErrorAction SilentlyContinue)) {
-            function script:New-StubScenario {
-                param([string]$Tag, [int]$Priority = 1)
-                $sb = {
-                    param($ctx, $pr, $tenant)
-                    $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
-                    return $r
-                }.GetNewClosure()
-                return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
-            }
+        # This block's own copy, always defined and plain (not script:), so it stays in this block. A guarded script:
+        # fallback used whichever copy another Describe had defined first, and the copies differ: this one has no
+        # -RightSize, and 'Task D2' picked it up when this Describe ran before it (found by an adversarial review of the
+        # Run.Shuffle fixes).
+        function New-StubScenario {
+            param([string]$Tag, [int]$Priority = 1)
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
         }
     }
 
@@ -28310,21 +28322,20 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
         $script:d2s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
         $script:d2s245 = $script:allScenarios | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }
 
-        # New-StubScenario is defined in an earlier Describe's BeforeAll (Batch B) and
-        # leaks via script scope (Pester runs Describes in file order). Define a local
-        # fallback so this block still runs standalone under a -TestName/tag filter.
-        if (-not (Get-Command New-StubScenario -ErrorAction SilentlyContinue)) {
-            function script:New-StubScenario {
-                param([string]$Tag, [int]$Priority = 1, [switch]$RightSize)
-                $rs = [bool]$RightSize
-                $sb = {
-                    param($ctx, $pr, $tenant)
-                    $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
-                    if ($rs) { $r.Metadata['NoActRightsizeSave'] = [decimal]50 }
-                    return $r
-                }.GetNewClosure()
-                return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
-            }
+        # This block's own copy, always defined and plain (not script:), so it stays in this block. The guarded script:
+        # fallback it replaces used whichever copy another Describe had defined first: '026-NonHumanAddon''s copy has no
+        # -RightSize, so with that Describe run first the two right-size calls below silently built a plain NO_ACTIVITY
+        # stub and still passed (found by an adversarial review of the Run.Shuffle fixes).
+        function New-StubScenario {
+            param([string]$Tag, [int]$Priority = 1, [switch]$RightSize)
+            $rs = [bool]$RightSize
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                if ($rs) { $r.Metadata['NoActRightsizeSave'] = [decimal]50 }
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
         }
 
         function script:New-D2Spo245Ctx {

@@ -1296,11 +1296,18 @@ Describe 'Get-PbiData -- connection state and the optional warnings accumulator'
         $script:PbiNoThumbRes.DatasetMap | Should -BeOfType [hashtable]
         $script:PbiNoThumbRes.DatasetMap.Count | Should -Be 0
     }
+}
 
+# A Describe of its own, like the 403 one: 'Makes no admin request at all' counts at -Scope Describe, and this test's own
+# Get-PbiData call asks for a token, so the count read 1 whenever this test ran first (Pester 6's Run.Shuffle, seed 2).
+Describe 'Get-PbiData -- a token failure with no warnings accumulator' {
     It 'Does not throw on a soft-fail path when no warnings accumulator is supplied (the guard form)' {
         Mock Write-Log  -ModuleName PbiActivityCollection {}
         Mock Write-Host -ModuleName PbiActivityCollection {}
         Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { throw 'certificate AABBCC not found in CurrentUser\My or LocalMachine\My' }
+        # Out of the connection block, this test no longer sits under that block's admin-API mock: its own keeps any
+        # request from reaching the real Power BI admin API, should the token failure ever stop short-circuiting it.
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection { throw 'no admin request is expected after a token failure' }
         # The assignment is $script:-scoped on purpose: a Should -Not -Throw scriptblock runs
         # in a child scope, so a plain $res would still be $null at the assertion below.
         $script:PbiNoAccRes = $null
@@ -1397,7 +1404,11 @@ Describe 'Get-PbiData -- the Fabric admin-API tenant setting is off (HTTP 401)' 
         $script:Pbi401Res.DatasetMap | Should -BeOfType [hashtable]
         $script:Pbi401Res.DatasetMap.Count | Should -Be 0
     }
+}
 
+# A Describe of its own: the 401 block's invocation counters read -Scope Describe, so a second Get-PbiData call
+# in that block counted its capacity probe twice whenever this test ran first (Pester 6's Run.Shuffle, seed 20261025).
+Describe 'Get-PbiData -- the Fabric admin-API tenant setting is off (HTTP 403)' {
     It 'Treats a 403 the same way (the tenant setting can present either code)' {
         Mock Write-Log  -ModuleName PbiActivityCollection {}
         Mock Write-Host -ModuleName PbiActivityCollection {}
