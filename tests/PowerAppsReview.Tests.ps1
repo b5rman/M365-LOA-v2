@@ -692,6 +692,17 @@ Describe 'Power Apps review card (283) -- the stand-downs through the real produ
 }
 
 Describe 'Power Apps review card (283) -- it books nothing, never leads over a money card, and the real row says so (P4-R5)' {
+    BeforeAll {
+        # A money column of the real row, read as it is: present, a [decimal], then its value. A cast before the assertion
+        # (`[decimal]$row.$Column | Should -Be 0`) passes on the empty text, on $null and on a missing column.
+        function Assert-PaRowMoney {
+            param($Row, [string]$Column, [decimal]$Expected, [string]$What = 'the row')
+            $Row.PSObject.Properties.Name | Should -Contain $Column -Because "$What has the column $Column"
+            $Row.$Column | Should -BeOfType ([decimal]) -Because "$Column of $What is a number, never a blank"
+            $Row.$Column | Should -Be $Expected -Because "$Column of $What"
+        }
+    }
+
     It 'every field of the card through the engine: tag, category, Tier 2, Review, Savings an exact decimal 0, compliance cost 0, Priority 283, no FlaggedSkus' {
         $card = (Get-PaCardRow (New-PaSeat)).Rec
         $card | Should -BeOfType ([Recommendation])
@@ -719,9 +730,10 @@ Describe 'Power Apps review card (283) -- it books nothing, never leads over a m
         [string]$run.Row.'Savings Breakdown' | Should -Not -Match 'POWER_APPS_REVIEW'
         [string]$run.Row.'Savings Breakdown' | Should -Match 'ZZ_MONEY'
         $twin = Build-UserRow -Context $seat.Ctx -Recommendations @($run.Recs | Where-Object { $_.Tag -ne 'POWER_APPS_REVIEW' }) -PrimaryCategory 'Stub money'
-        [decimal]$run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$twin.'Estimated Annual Savings (EUR)')
-        [decimal]$run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]100)
-        [decimal]$run.Row.'Estimated Compliance Cost (EUR)' | Should -Be ([decimal]$twin.'Estimated Compliance Cost (EUR)')
+        Assert-PaRowMoney $run.Row 'Estimated Annual Savings (EUR)' 100
+        Assert-PaRowMoney $twin 'Estimated Annual Savings (EUR)' 100 'the twin row without the card'
+        Assert-PaRowMoney $run.Row 'Estimated Compliance Cost (EUR)' 0
+        Assert-PaRowMoney $twin 'Estimated Compliance Cost (EUR)' 0 'the twin row without the card'
         [string]$run.Row.'Savings Breakdown' | Should -BeExactly ([string]$twin.'Savings Breakdown')
     }
 
@@ -739,16 +751,19 @@ Describe 'Power Apps review card (283) -- it books nothing, never leads over a m
         [string]$run.Row.'Savings Breakdown' | Should -Not -Match 'POWER_APPS_REVIEW'
         $withoutCard = @($run.Recs | Where-Object { $_.Tag -ne 'POWER_APPS_REVIEW' })
         $twin = Build-UserRow -Context $seat.Ctx -Recommendations $withoutCard -PrimaryCategory (Get-PrimaryCategory -Results $withoutCard)
-        [decimal]$run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$twin.'Estimated Annual Savings (EUR)')
-        [decimal]$run.Row.'Estimated Compliance Cost (EUR)' | Should -Be ([decimal]$twin.'Estimated Compliance Cost (EUR)')
+        $twin.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because 'the twin row''s figure is a number'
+        $twin.'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because 'the premise: the twin row books the right-size'
+        Assert-PaRowMoney $run.Row 'Estimated Annual Savings (EUR)' $twin.'Estimated Annual Savings (EUR)'
+        $twin.'Estimated Compliance Cost (EUR)' | Should -BeOfType ([decimal]) -Because 'the twin row''s compliance cost is a number'
+        Assert-PaRowMoney $run.Row 'Estimated Compliance Cost (EUR)' $twin.'Estimated Compliance Cost (EUR)'
         [string]$run.Row.'Savings Breakdown' | Should -BeExactly ([string]$twin.'Savings Breakdown')
         $run.Row.'Assessment Category' | Should -BeExactly $twin.'Assessment Category'
     }
 
     It 'the real row of the card alone: nothing booked, no Savings Breakdown entry, the card is the primary' {
         $row = (Get-PaCardRow (New-PaSeat)).Row
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]0)
-        [decimal]$row.'Estimated Compliance Cost (EUR)' | Should -Be ([decimal]0)
+        Assert-PaRowMoney $row 'Estimated Annual Savings (EUR)' 0
+        Assert-PaRowMoney $row 'Estimated Compliance Cost (EUR)' 0
         [string]$row.'Savings Breakdown' | Should -BeExactly ''
         $row.'Assessment Category' | Should -BeExactly 'Power Apps Review'
         $row.'All Tags' | Should -BeExactly 'POWER_APPS_REVIEW'

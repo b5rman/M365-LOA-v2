@@ -66,6 +66,45 @@ BeforeAll {
             UserDisabledPlansMap = @{}
         }
     }
+
+    # The six money columns of a row, for the zero-versus-blank tests of the row and of the CSV.
+    function Get-MoneyColumnNames {
+        return @('Monthly License Cost (EUR)', 'Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)',
+            'Estimated Compliance Cost (EUR)', 'Unassessed Licence Cost (EUR)', 'Unassessed Licence Claimed (EUR)')
+    }
+
+    # Two real rows: one with nothing to price, where every money column is a zero, and one where every money column holds a
+    # figure (a Tier-1 removal that claims a Dynamics 365 licence, beside a compliance cost). The figures keep two decimals, which
+    # is what the CSV then writes: they are parsed with [decimal]::Parse, because a PowerShell cast drops the trailing zeros
+    # ([decimal]'72.30' is 72.3).
+    function New-MoneyColumnRows {
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        $zeroCtx = New-MinimalUserContext -AnnualCost ([decimal]0) -MonthlyCost ([decimal]0)
+        $zero = Build-UserRow -Context $zeroCtx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $pricedCtx = New-MinimalUserContext -AnnualCost ([decimal]::Parse('432.00', $inv)) -MonthlyCost ([decimal]::Parse('36.00', $inv))
+        $pricedCtx.UnassessedAnnualCost = [decimal]::Parse('1092.00', $inv)
+        $removal = [Recommendation]::new()
+        $removal.Tag = 'DORMANT'; $removal.Text = 'DORMANT - test removal'; $removal.Tier = 1; $removal.Priority = 40; $removal.Confidence = 'High'
+        $removal.Savings = [decimal]::Parse('1524.00', $inv)
+        $removal.Metadata = @{ ClaimsUnassessedCost = [decimal]::Parse('1092.00', $inv) }
+        $compliance = [Recommendation]::new()
+        $compliance.Tag = 'CA_COMPLIANCE'; $compliance.Text = 'CA_COMPLIANCE - test compliance cost'; $compliance.Tier = 3; $compliance.Priority = 110; $compliance.Confidence = 'High'
+        $compliance.ComplianceCost = [decimal]::Parse('72.30', $inv)
+        $priced = Build-UserRow -Context $pricedCtx -Recommendations @($removal, $compliance) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $cells = [ordered]@{
+            'Monthly License Cost (EUR)'       = '36.00'
+            'Annual License Cost (EUR)'        = '432.00'
+            'Estimated Annual Savings (EUR)'   = '1524.00'
+            'Estimated Compliance Cost (EUR)'  = '72.30'
+            'Unassessed Licence Cost (EUR)'    = '1092.00'
+            'Unassessed Licence Claimed (EUR)' = '1092.00'
+        }
+        $expected = @{}
+        foreach ($column in $cells.Keys) { $expected[$column] = [decimal]::Parse($cells[$column], $inv) }
+        return @{ Zero = $zero; Priced = $priced; Expected = $expected; ExpectedCells = $cells }
+    }
 }
 
 Describe 'Build-UserRow' {
@@ -91,6 +130,8 @@ Describe 'Build-UserRow' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $row.PSObject.Properties.Name | Should -Contain 'Unassessed Licence Cost (EUR)'
+            # The type first: `'' | Should -Be 0` passes on both Pester engines, so a blank cell would hide behind the 0.
+            $row.'Unassessed Licence Cost (EUR)' | Should -BeOfType ([decimal])
             $row.'Unassessed Licence Cost (EUR)' | Should -Be 0
             [array]::IndexOf($row.PSObject.Properties.Name, 'Unassessed Licence Claimed (EUR)') | Should -Be ([array]::IndexOf($row.PSObject.Properties.Name, 'Unassessed Licence Cost (EUR)') + 1) -Because 'column 108 follows column 107 directly: nothing is wedged between them'
             # CONTROL: the same builder, a context that holds a Dynamics 365 app licence.
@@ -98,6 +139,7 @@ Describe 'Build-UserRow' {
             $held.AnnualCost = [decimal]476.04
             $held.UnassessedAnnualCost = [decimal]1092.00
             $heldRow = Build-UserRow -Context $held -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $heldRow.'Unassessed Licence Cost (EUR)' | Should -BeOfType ([decimal])
             $heldRow.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00
             $heldRow.'Annual License Cost (EUR)' | Should -Be 476.04 -Because 'the assessable cost is its own figure, not the sum of the two'
         }
@@ -109,6 +151,7 @@ Describe 'Build-UserRow' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $row.PSObject.Properties.Name | Should -Contain 'Unassessed Licence Claimed (EUR)'
+            $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
             $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
             $row.PSObject.Properties.Name[107] | Should -Be 'Unassessed Licence Claimed (EUR)' -Because 'column 108 is the 108th property: the audit-log columns are appended after it, nothing is inserted before it'
             # CONTROL: an account that holds a Dynamics licence but whose cards claim none still reads 0 here, and 1,092.00 in column 107.
@@ -116,7 +159,21 @@ Describe 'Build-UserRow' {
             $held.UnassessedAnnualCost = [decimal]1092.00
             $heldRow = Build-UserRow -Context $held -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $heldRow.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00
+            $heldRow.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
             $heldRow.'Unassessed Licence Claimed (EUR)' | Should -Be 0 -Because 'a Dynamics licence that no card claims is counted in the spend and booked nowhere'
+        }
+
+        It 'Emits the six money columns as [decimal] numbers: a zero is the number 0, never a blank, a null or a missing column, and a priced row is the control' {
+            # A bare `Should -Be 0` passes on the empty text, and `[decimal]$value | Should -Be 0` passes on the empty text, on $null and on a
+            # missing column, on both Pester engines. So each column is read as it is: present, of type [decimal], then its value.
+            $rows = New-MoneyColumnRows
+            foreach ($column in (Get-MoneyColumnNames)) {
+                $rows.Zero.PSObject.Properties.Name | Should -Contain $column
+                $rows.Zero.$column | Should -BeOfType ([decimal]) -Because "$column on a row with nothing to price is the number 0"
+                $rows.Zero.$column | Should -Be 0 -Because $column
+                $rows.Priced.$column | Should -BeOfType ([decimal]) -Because "$column on the priced row"
+                $rows.Priced.$column | Should -Be $rows.Expected[$column] -Because "$column on the priced row"
+            }
         }
 
         It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
@@ -465,6 +522,7 @@ Describe 'Build-UserRow' {
             $rec.Priority = 70
             $rec.Confidence = 'High'
             $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Duplicate' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because 'the capped zero is the number 0, not a blank'
             $row.'Estimated Annual Savings (EUR)' | Should -Be 0
         }
 
@@ -610,6 +668,8 @@ Describe 'Build-UserRow' {
             $rec.Confidence = 'Review'
             $rec.Metadata = @{ NoActRightsizeSave = [decimal]0 }
             $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+            # This branch assigns the integer literal 0; the cap below it turns the figure back into a [decimal].
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because 'the hatch''s exact zero is the number 0, not a blank'
             $row.'Estimated Annual Savings (EUR)' | Should -Be 0
         }
 
@@ -1047,6 +1107,27 @@ Describe 'Export-LicenseOptimizationCsv' {
         $path | Should -BeLike "*M365_LicenseOptimization_${ts}.csv"
     }
 
+    It 'writes a money zero as the cell 0, never as an empty cell, and every figure with a decimal point whatever the host culture (de-DE writes 72,30)' {
+        # The cells are compared as the text the file holds: a cast to a number before the assertion would read an empty cell as 0.
+        $outFolder = Join-Path $TestDrive 'csv-money-cells'
+        $before = [cultureinfo]::CurrentCulture
+        try {
+            [cultureinfo]::CurrentCulture = [cultureinfo]::GetCultureInfo('de-DE')
+            $rows = New-MoneyColumnRows
+            $rows.Priced.'Estimated Compliance Cost (EUR)'.ToString() | Should -BeExactly '72,30' -Because 'non-vacuity: under de-DE a bare ToString writes a decimal comma, so the culture really is in effect'
+            $path =Export-LicenseOptimizationCsv -Rows @($rows.Zero, $rows.Priced) -OutputFolder $outFolder -Timestamp '20261026_120000'
+        } finally {
+            [cultureinfo]::CurrentCulture = $before
+        }
+        $back = @(Import-Csv -LiteralPath $path)
+        $back.Count | Should -Be 2
+        foreach ($column in (Get-MoneyColumnNames)) {
+            $back[0].PSObject.Properties.Name | Should -Contain $column -Because "the header names $column"
+            $back[0].$column | Should -BeExactly '0' -Because "$column on the row with nothing to price is written as 0, not left empty"
+            $back[1].$column | Should -BeExactly $rows.ExpectedCells[$column] -Because "$column on the priced row"
+        }
+    }
+
     It 'CSV starts with a UTF-8 BOM so Windows Excel keeps the euro sign' {
         $outFolder = Join-Path $TestDrive 'bom-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120001'
@@ -1460,7 +1541,8 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
         $released.Metadata.Remove('CpcSeatReleased')
         $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @($released, (New-R2CpcRec)) `
             -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be 0 `
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0 `
             -Because 'the exact-zero hatch REPLACES the row total whenever a Tier-1 rec exists -- the reason the arm had to move to Tier 2'
         $row.'Assessment Category' | Should -Be 'No Activity' -Because 'at Priority 50 the moneyless suite review also held the primary slot'
     }
@@ -1468,7 +1550,8 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
     It 'THE ROW: the released card alone still books nothing -- the hand-off adds no money of its own' {
         $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @((New-R2ReleasedRec)) `
             -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be 0 `
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0 `
             -Because 'the arm has no cheaper suite to offer; moving it to Tier 2 must not turn its silence into a claim'
         $row.'Savings Breakdown' | Should -Be ''
     }
