@@ -1118,20 +1118,25 @@ Describe 'LoaSuite run files and report' {
         $receipt.Note | Should -Be 'git found no work tree it could read here'
     }
 
-    It 'Get-SuiteSourceReceipt: with $PSNativeCommandUseErrorActionPreference turned on, a git call that fails still gives a note, not a throw' {
+    It 'Get-SuiteSourceReceipt: with $PSNativeCommandUseErrorActionPreference turned on, a git call that fails still gives a note, not a throw, and the test puts the setting back' {
         $outside = Join-Path $TestDrive ('no-repo-' + [guid]::NewGuid().ToString('N'))
         [void](New-Item -ItemType Directory -Path $outside -Force)
-        $git = (Get-Command -Name git -CommandType Application | Select-Object -First 1).Source
-        $before = Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue
+        # The VALUE, not the variable: Get-Variable returns the live variable, whose .Value follows the assignment below, so a
+        # restore from it would leave the setting on for every later test file of the shard.
+        $hadSetting = $null -ne (Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue)
+        $settingBefore = if ($hadSetting) { $global:PSNativeCommandUseErrorActionPreference } else { $null }
         try {
             $global:PSNativeCommandUseErrorActionPreference = $true
-            # CONTROL: the setting is live in this host, so the same failing call throws where nothing turns it off.
-            { $ErrorActionPreference = 'Stop'; & $git -C $outside rev-parse --show-toplevel 2>$null } | Should -Throw
+            # CONTROL: the setting is live in this host, so the same failing call throws where nothing turns it off. Through
+            # Invoke-FixtureGit, so that a GIT_DIR inherited from a git hook cannot make the call succeed.
+            { $ErrorActionPreference = 'Stop'; Invoke-FixtureGit -Argument '-C', $outside, 'rev-parse', '--show-toplevel' 2>$null } | Should -Throw
             $receipt = Get-SuiteSourceReceipt -Directory $outside
         } finally {
-            if ($null -ne $before) { $global:PSNativeCommandUseErrorActionPreference = $before.Value }
+            if ($hadSetting) { $global:PSNativeCommandUseErrorActionPreference = $settingBefore }
             else { Remove-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue }
         }
+        ($null -ne (Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue)) | Should -Be $hadSetting -Because 'the setting exists after the test exactly when it existed before'
+        if ($hadSetting) { $global:PSNativeCommandUseErrorActionPreference | Should -Be $settingBefore -Because 'the test puts the setting back as it found it' }
         $receipt.Note | Should -Be 'git found no work tree it could read here'
     }
 
@@ -1166,6 +1171,39 @@ Describe 'LoaSuite run files and report' {
         foreach ($name in @($inherited.Keys)) { $after[$name] | Should -Be $inherited[$name] -Because "$name is put back as it was" }
         ([string](Invoke-FixtureGit -Argument '-C', $decoy, 'rev-parse', 'HEAD')).Trim() | Should -Be $decoyHead -Because 'nothing was committed to the decoy'
         & $decoyFiles | Should -Be $decoyBefore -Because 'its config, index and HEAD are as they were'
+    }
+
+    It 'Get-SuiteSourceReceipt: a git variable that was unset stays unset, and one that was set comes back on the early return too' {
+        # The two ways the restore can go wrong without the decoy test above seeing it: an unset variable put back as an
+        # empty one (git then fails on an empty GIT_DIR), and a set one left removed when the function returns early.
+        $names = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')
+        $outside = Join-Path $TestDrive ('no-repo-' + [guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $outside -Force)
+        $repo = Join-Path $TestDrive ('repo-' + [guid]::NewGuid().ToString('N'))
+        $head = New-FixtureRepository -Root $repo
+        $saved = @{}
+        foreach ($name in $names) {
+            $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            $saved[$name] = if ($null -ne $item) { $item.Value } else { $null }
+        }
+        $state = { param([string[]]$Of) foreach ($name in $Of) { if (Test-Path -LiteralPath "Env:$name") { "$name=[$((Get-Item -LiteralPath "Env:$name").Value)]" } else { "$name unset" } } }
+        try {
+            foreach ($name in $names) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+            $unsetReceipt = Get-SuiteSourceReceipt -Directory (Join-Path $repo 'tests')
+            $afterUnset = @(& $state $names)
+            $set = @{ GIT_DIR = (Join-Path $outside 'not-a-repo.git'); GIT_WORK_TREE = $outside; GIT_INDEX_FILE = (Join-Path $outside 'not-an-index') }
+            foreach ($name in $names) { Set-Item -LiteralPath "Env:$name" -Value $set[$name] }
+            $earlyReceipt = Get-SuiteSourceReceipt -Directory $outside
+            $afterEarly = @(& $state $names)
+        } finally {
+            foreach ($name in $names) {
+                if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] } else { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+            }
+        }
+        $unsetReceipt.Commit | Should -Be $head -Because 'the premise: the full path ran, to the final return'
+        ($afterUnset -join '; ') | Should -Be 'GIT_DIR unset; GIT_WORK_TREE unset; GIT_INDEX_FILE unset' -Because 'an unset variable is not put back as an empty one'
+        $earlyReceipt.Note | Should -Be 'git found no work tree it could read here' -Because 'the premise: the function returned early'
+        ($afterEarly -join '; ') | Should -Be (@($names | ForEach-Object { "$_=[$($set[$_])]" }) -join '; ') -Because 'each set variable is back after the early return'
     }
 
     It 'Get-SuiteSourceReceipt: in a git work tree, the commit, a hash of the tracked changes that follows them, and the untracked files, from any folder of the tree' {
