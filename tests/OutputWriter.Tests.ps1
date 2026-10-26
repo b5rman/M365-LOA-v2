@@ -1115,7 +1115,7 @@ Describe 'Export-LicenseOptimizationCsv' {
             [cultureinfo]::CurrentCulture = [cultureinfo]::GetCultureInfo('de-DE')
             $rows = New-MoneyColumnRows
             $rows.Priced.'Estimated Compliance Cost (EUR)'.ToString() | Should -BeExactly '72,30' -Because 'non-vacuity: under de-DE a bare ToString writes a decimal comma, so the culture really is in effect'
-            $path =Export-LicenseOptimizationCsv -Rows @($rows.Zero, $rows.Priced) -OutputFolder $outFolder -Timestamp '20261026_120000'
+            $path = Export-LicenseOptimizationCsv -Rows @($rows.Zero, $rows.Priced) -OutputFolder $outFolder -Timestamp '20261026_120000'
         } finally {
             [cultureinfo]::CurrentCulture = $before
         }
@@ -1739,12 +1739,15 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
         $row.'Estimated Annual Savings (EUR)' | Should -Be 1092.00
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 1092.00
         $row.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00 -Because 'the licence is still counted in the spend'
+        $row.'Annual License Cost (EUR)' | Should -BeOfType ([decimal])
         $row.'Annual License Cost (EUR)' | Should -Be 0 -Because 'the per-user cost column stays the ASSESSABLE cost'
     }
 
     It 'CONTROL: without the marker the same rec on the same row books 0 -- the cap is the assessable AnnualCost, which is all a Dynamics-only account has' {
         $row = New-ClaimTestRow -AnnualCost 0 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1092.00)
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
         $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
 
@@ -1760,6 +1763,7 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
     It 'CONTROL: the same two recs without the marker are capped at the assessable cost, as before' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @((New-ClaimTestRec -Savings 1568.04), (New-ClaimTestRec -Savings 200.00 -Tier 2 -Tag 'TEAMS_UNBUNDLING' -Priority 90))
         $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
 
@@ -1778,6 +1782,7 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
     It 'the marker is read from Tier-1 recs only: a Tier-2 rec that carries one lifts nothing and column 108 stays 0' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Tier 2 -Claim ([decimal]1092.00))
         $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
 
@@ -1793,18 +1798,21 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
         $claim = New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00)
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @($hatch, $claim)
         $row.'Estimated Annual Savings (EUR)' | Should -Be 100.00
+        $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0 -Because 'the claim is not in that figure, so it must not be reported as booked'
     }
 
     It 'a marker that is not a number claims nothing' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim 'not-a-number')
         $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
 
     It 'a negative marker claims nothing' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]-5))
         $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
 
