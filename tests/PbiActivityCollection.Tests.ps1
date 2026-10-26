@@ -1305,6 +1305,9 @@ Describe 'Get-PbiData -- a token failure with no warnings accumulator' {
         Mock Write-Log  -ModuleName PbiActivityCollection {}
         Mock Write-Host -ModuleName PbiActivityCollection {}
         Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { throw 'certificate AABBCC not found in CurrentUser\My or LocalMachine\My' }
+        # Out of the connection block, this test no longer sits under that block's admin-API mock: its own keeps any
+        # request from reaching the real Power BI admin API, should the token failure ever stop short-circuiting it.
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection { throw 'no admin request is expected after a token failure' }
         # The assignment is $script:-scoped on purpose: a Should -Not -Throw scriptblock runs
         # in a child scope, so a plain $res would still be $null at the assertion below.
         $script:PbiNoAccRes = $null
