@@ -1,12 +1,12 @@
 # Changelog
 
-Current: **v0.9.230**
+Current: **v0.9.231**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased
+### v0.9.231 -- Power Automate and Copilot activity from the audit log, prices for licences that had none, and fewer savings counted twice
 
 - **Power Automate flow authoring and Microsoft 365 Copilot use in the audit log are now confirmed,
   so they change assessments on every run that reads the log.** An account the log shows authoring a
@@ -694,6 +694,19 @@ Pester test count the change was gated on. The current release is summarised in
   move is on a licensed guest. Gated on 8,733 tests across 57 files (0 failed, 2 skipped -- the
   opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant)
   on PowerShell 7.6.4.
+
+- **Verified at release scale.** The full suite passed 14,079 tests with zero failures and two
+  skips, both environment-dependent. The sweep over 318,320 synthetic seats against v0.9.230 passed
+  with zero scenario errors on either side and no row booking more than its licence cost: 23,580
+  accounts book more (3,525,108.48 EUR in total), 28,442 book less (3,828,850.80 EUR), and
+  compliance cost rises by 546.24 EUR. The three known limits of v0.9.230 are closed: the Kiosk
+  downgrade beside the forwarding finding (the forward-only Mail Contact entry above), the Purview
+  Suite (FLW) read as included in F5 Compliance (the frontline compliance add-on entry), and the
+  guest review's saving counted twice beside the legacy-protocol replacement (the legacy-protocol
+  guest entry). The three known limits of the entry on licences with no price were closed later in
+  this release (the cards that name unpriced licences, the trial readers and the new 0.00 price
+  rows). Limits still open are named in their own entries, such as Microsoft 365 E7, priced but not
+  modelled.
 
 ### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 

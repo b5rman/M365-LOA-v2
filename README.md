@@ -525,10 +525,10 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.230** -- latest change below; the full history (235 entries) is in
+Current: **v0.9.231** -- latest change below; the full history (236 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### Unreleased
+### v0.9.231 -- Power Automate and Copilot activity from the audit log, prices for licences that had none, and fewer savings counted twice
 
 - **Power Automate flow authoring and Microsoft 365 Copilot use in the audit log are now confirmed,
   so they change assessments on every run that reads the log.** An account the log shows authoring a
@@ -1110,6 +1110,12 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   Business Premium, Business Standard and Defender add-on consolidations stand down beside a booked
   guest review too. Measured across 136,080 synthetic seats: 1,424 book less (-78,090.72), none
   more. Gated on 8,733 tests across 57 files (0 failed, 2 skipped).
+
+- **Verified at release scale.** The full suite passed 14,079 tests with zero failures and two
+  skips. The sweep over 318,320 synthetic seats against v0.9.230 passed with no row above its
+  licence cost: 23,580 accounts book more (3,525,108.48 EUR), 28,442 book less (3,828,850.80
+  EUR). The three known limits of v0.9.230 are closed, and the limits still open are named in
+  their entries (see [CHANGELOG.md](CHANGELOG.md)).
 
 ### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 
@@ -1959,47 +1965,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
 - **Test coverage**: gated on 7487 passing tests, 0 failures and 1 skipped (the opt-in
   Word path) across 34 Pester containers, unchanged from the 7487 on v0.9.214
   (comment-only change).
-
-### v0.9.214 -- Every change to a savings figure is measured across 16,168 synthetic seats before it ships
-
-- **A differential seat sweep is now part of the definition of done for any change that
-  decides a euro figure.** A new tool, Invoke-SeatSweep, runs the complete set of 165 checks
-  over a grid of 16,168 synthetic seats -- 86 license stacks, 47 account shapes (licensed
-  guests with and without a mailbox, with Conditional Access or Defender coverage, with a Mac
-  activation, dormant, never signed in, shared-mailbox and room accounts, and non-guest
-  controls), both tenant families, with and without telephony data -- on two copies of the
-  audit at once: the release being changed and the change itself. It then classifies every
-  difference: which rows book more or less and by how much, grouped by account shape and
-  license stack; which assessments appeared, disappeared or changed a figure, tier,
-  confidence, claimed license or wording, each attributed to the check that produces it; and
-  whether that check is one the change touched. Five conditions fail the sweep outright: a
-  row booking more than the account's annual cost, a whole-account guest figure that is not
-  the annual cost, a full-removal figure newly zeroed without the marker that keeps the row
-  honest (the report would otherwise read the whole annual cost from it), an assessment that
-  moved although its check was not touched and runs before every touched check (so it cannot
-  be a downstream effect of the change), and a check that threw on either copy (a comparison
-  against a copy that threw is incomplete). A license price that moved shows up as a changed
-  annual cost on every seat holding it, even where nothing books. The sweep's exit code
-  carries the verdict, so a script chaining it sees a failure. Four more conditions are
-  listed for review: an assessment that moved downstream
-  of a touched check, which the change must explain; a per-assessment breakdown that adds
-  up to more than the row it belongs to; a full-removal figure below the annual cost on a
-  check other than the guest review (a retained add-on is legitimate there); and a
-  license-removal claim newly booked beside another figure on the same seat, listed in the
-  form the repository's same-seat guard uses to name such pairs. The report is produced by the person making the change and attached
-  to the change; it is not a reviewer's tool. Every seat in the grid is synthetic.
-- **The sweep reproduces the hand-built measurement it replaces.** Run on the two development
-  copies that measurement was last taken on, the tool's figures match it seat for seat:
-  16,168 of 16,168 seats identical on row savings, tags, breakdown, tier and category, and
-  every one of the 40,990 and 38,610 individual assessments on the two sides.
-- **Its own tests prove it can see a change.** They sweep the same tree twice and require
-  zero differences, add a check to a copy of the release and require the sweep to report
-  exactly that addition on every seat, export a baseline straight from version control, and
-  keep the tool's list of removal-claim tags in lockstep with the same-seat guard so the two
-  can never drift.
-- **No assessment output moves**: no savings figure, tier, confidence or card text changes.
-  Everything in this release is tooling and tests.
-- **Test coverage**: gated on 7487 tests across 34 Pester containers, measured against the
-  7411 passing on the previous release. The 76 new tests: forty-five on the comparator's
-  classification and its markdown summary, ten on the grid data file, and twenty-one end
-  to end across ten real sweeps.
