@@ -890,3 +890,76 @@ Describe 'Power Apps review card (283) -- rendered through the real dashboard ch
         @(Get-PaBullets $script:paRendered['unpriced'].Card)[4] | Should -BeExactly 'No list price is on file for Power Apps Premium, so no saving is counted for it.'
     }
 }
+
+Describe 'Power Apps review card (283) -- beside a money card, the money reconciles through the row, the CSV, the executive summary and the rendered cards (test plan Task 3)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+        # Expected amounts are FROZEN from the fixture price, never computed with the code under test: a money card of EUR 10.29 a month books 10.29 x 12 = 123.48 a year.
+        $script:rcMoney = [decimal]::Parse('123.48', [System.Globalization.CultureInfo]::InvariantCulture)
+        $script:rcZero = [decimal]0
+        # Row A: the review card alone. Row B: the same seat with a money card of the last money band (278) listed before it, as the engine orders them.
+        $script:rcAlone = Invoke-PaAll -Seat (New-PaSeat) -Scenarios @($script:paDef[0])
+        $script:rcBeside = Invoke-PaAll -Seat (New-PaSeat) -Scenarios @((New-PaStubScenario -Tag 'ZZ_MONEY' -Priority 278 -Savings $script:rcMoney), $script:paDef[0])
+        $script:rcBeside.Row.'User Principal Name' = 'money@contoso.com'
+        $script:rcTwin = Invoke-PaAll -Seat (New-PaSeat) -Scenarios @((New-PaStubScenario -Tag 'ZZ_MONEY' -Priority 278 -Savings $script:rcMoney))
+        $script:rcTwin.Row.'User Principal Name' = 'money@contoso.com'
+        function script:Get-RcSummaryAmount {
+            param([object[]]$Summary, [string]$Category)
+            $hits = @($Summary | Where-Object { $_.Category -eq $Category })
+            $hits.Count | Should -Be 1 -Because "the summary has one '$Category' row (an empty summary fails here)"
+            $hits[0].'Annual Amount (EUR)' | Should -BeOfType ([decimal]) -Because "'$Category' is a number"
+            return $hits[0].'Annual Amount (EUR)'
+        }
+    }
+
+    It 'the rows: the review card books nothing alone, and beside the money card the row books exactly the frozen 123.48 with no Power Apps slice' {
+        @(Get-PaRecs $script:rcBeside.Recs 'POWER_APPS_REVIEW').Count | Should -Be 1 -Because 'non-vacuity: the review card fired beside the money card'
+        $script:rcAlone.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $script:rcAlone.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:rcZero
+        $script:rcBeside.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $script:rcBeside.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:rcMoney
+        [string]$script:rcBeside.Row.'Savings Breakdown' | Should -Match 'ZZ_MONEY'
+        [string]$script:rcBeside.Row.'Savings Breakdown' | Should -Not -Match 'POWER_APPS_REVIEW'
+        $script:rcBeside.Row.'Assessment Category' | Should -BeExactly 'Stub money'
+    }
+
+    It 'the CSV: the zero row writes the text 0 and the money row 123.48, read back as text (never cast before the check)' {
+        $folder = Join-Path $TestDrive 'rc-csv'
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        $path = Invoke-PaWithCulture 'de-DE' { Export-LicenseOptimizationCsv -Rows @($script:rcAlone.Row, $script:rcBeside.Row) -OutputFolder $folder -Timestamp '20261027_010000' }
+        $back = @(Import-Csv -LiteralPath $path)
+        $back.Count | Should -Be 2
+        $back[0].'Estimated Annual Savings (EUR)' | Should -BeExactly '0'
+        $back[1].'Estimated Annual Savings (EUR)' | Should -BeExactly '123.48'
+        $back[0].'All Tags' | Should -BeExactly 'POWER_APPS_REVIEW'
+    }
+
+    It 'the executive summary: the headline and the Tier 2 subtotal are the row attribution, 123.48, and equal the summary of the money row without the review row' {
+        $summary = @(Build-ExecutiveSummary -UserRows @($script:rcAlone.Row, $script:rcBeside.Row) -SkuInventoryData @{})
+        $twin = @(Build-ExecutiveSummary -UserRows @($script:rcTwin.Row) -SkuInventoryData @{})
+        (Get-RcSummaryAmount $summary 'Estimated Optimization Potential') | Should -Be $script:rcMoney
+        (Get-RcSummaryAmount $summary 'TIER 2 SUBTOTAL') | Should -Be $script:rcMoney
+        (Get-RcSummaryAmount $summary 'Estimated Optimization Potential') | Should -Be (Get-RcSummaryAmount $twin 'Estimated Optimization Potential')
+        (Get-RcSummaryAmount $summary 'TIER 2 SUBTOTAL') | Should -Be (Get-RcSummaryAmount $twin 'TIER 2 SUBTOTAL')
+        @($summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' }).Count | Should -Be 0 -Because 'nothing is left outside the two tiers'
+        foreach ($entry in @($summary | Where-Object { $_.Category -eq 'Power Apps Review' })) {
+            [string]$entry.'Annual Amount (EUR)' | Should -BeIn @('', '0') -Because 'the review category carries no amount'
+        }
+    }
+
+    It 'the rendered cards, side by side: the money card keeps its euro badge, the review card gets none' -Skip:(-not $script:paHasNode) {
+        $cases = [ordered]@{
+            review = @{ Text = [string](Get-PaRecs $script:rcBeside.Recs 'POWER_APPS_REVIEW')[0].Text; Tags = @('POWER_APPS_REVIEW'); Category = 'Power Apps Review' }
+            money  = @{ Text = "Synthetic money card. Potential savings: $($script:paEur)10.29/mo ($($script:paEur)123.48/yr)."; Tags = @('ZZ_MONEY'); Category = 'Stub money' }
+        }
+        $folder = Join-Path $TestDrive 'rc-render'
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        $rendered = Invoke-PaRender -Cases $cases -Folder $folder
+        $rendered['review'].Card | Should -Not -BeNullOrEmpty -Because 'the renderer emitted the review card'
+        $rendered['money'].Card | Should -Not -BeNullOrEmpty -Because 'the renderer emitted the money card'
+        [string]$rendered['money'].Amount | Should -Match '123\.48' -Because 'CONTROL: the money card''s terminal sentence is lifted into its badge'
+        @(Get-PaChips $rendered['money'].Card).Count | Should -BeGreaterThan 0
+        $rendered['review'].Amount | Should -BeNullOrEmpty -Because 'the review card''s figure is in the comparison voice, not a saving'
+        @(Get-PaChips $rendered['review'].Card).Count | Should -Be 0
+    }
+}
