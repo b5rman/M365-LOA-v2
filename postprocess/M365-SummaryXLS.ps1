@@ -23,7 +23,7 @@
     Path containing the LOA output files. The latest XLSX by LastWriteTime is used.
 
 .EXAMPLE
-    pwsh -File M365-SummaryXLS.ps1 -OutputFolder ./output
+    pwsh -File postprocess/M365-SummaryXLS.ps1 -OutputFolder ./output
 #>
 [CmdletBinding()]
 param(

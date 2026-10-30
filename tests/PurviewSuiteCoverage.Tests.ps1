@@ -43,7 +43,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     $script:pscRoot     = (Resolve-Path "$PSScriptRoot\..").Path
     $script:pscSkuData  = Initialize-SkuData -ScriptRoot $script:pscRoot
-    $script:pscJson     = Get-Content -LiteralPath (Join-Path $script:pscRoot 'M365SkuData.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $script:pscJson     = Get-Content -LiteralPath (Join-Path $script:pscRoot 'data\M365SkuData.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $script:psc070      = @(Import-Scenarios -Path (Join-Path $script:pscRoot 'scenarios') | Where-Object { $_.Tag -eq 'DUPLICATE' })[0]
     # 2026-10-25: Power Apps Premium joined the set (its row names only its in-app Power Automate plan; tests/PowerAutomateCatalogue.Tests.ps1).
     $script:pscPartial  = @('INFORMATION_PROTECTION_COMPLIANCE', 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS', 'SPE_F5_COMP', 'POWERAPPS_PER_USER')
@@ -116,15 +116,16 @@ Describe 'Purview Suite coverage 2026-10-13 -- the catalogue rows and the partia
         $set.Contains('SPE_F5_SECCOMP') | Should -BeFalse -Because 'its security plans make its row discriminating; it is covered by the subset test as before'
     }
     It 'a catalogue without the key gives an EMPTY set, never $null' {
-        $dir = Join-Path $TestDrive 'nokey'
+        $tree = Join-Path $TestDrive 'nokey'
+        $dir = Join-Path $tree 'data'
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $script:pscRoot 'M365SkuPricing.csv') -Destination $dir
-        $raw = Get-Content -LiteralPath (Join-Path $script:pscRoot 'M365SkuData.json') -Raw -Encoding UTF8
+        Copy-Item -LiteralPath (Join-Path $script:pscRoot 'data\M365SkuPricing.csv') -Destination $dir
+        $raw = Get-Content -LiteralPath (Join-Path $script:pscRoot 'data\M365SkuData.json') -Raw -Encoding UTF8
         $stripped = $raw -replace '(?m)^\s*"partialSuiteRows":[^\r\n]*\r?\n', ''
         $stripped | Should -Not -Match 'partialSuiteRows' -Because 'the control catalogue has no key'
         $stripped | Should -Not -Be $raw -Because 'non-vacuity: the line was there to strip'
         [System.IO.File]::WriteAllText((Join-Path $dir 'M365SkuData.json'), $stripped, [System.Text.UTF8Encoding]::new($false))
-        $old = Initialize-SkuData -ScriptRoot $dir
+        $old = Initialize-SkuData -ScriptRoot $tree
         # Not piped: an empty HashSet on the pipeline is nothing, which -Not -BeNull would read as $null.
         ($null -ne $old.PartialSuiteRows) | Should -BeTrue -Because 'an older catalogue gives an empty set, never $null'
         $old.PartialSuiteRows.GetType().FullName | Should -Match 'HashSet'

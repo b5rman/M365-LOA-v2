@@ -25,8 +25,8 @@
 $script:rmCanRender = [bool](Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath "$PSScriptRoot\..\node_modules\docx")
 
 BeforeAll {
-    $script:docPath = "$PSScriptRoot\..\M365-AssessmentDoc.ps1"
-    $script:jsPath  = "$PSScriptRoot\..\generate-report.js"
+    $script:docPath = "$PSScriptRoot\..\postprocess\M365-AssessmentDoc.ps1"
+    $script:jsPath  = "$PSScriptRoot\..\report\generate-report.js"
     $script:docSrc  = Get-Content -LiteralPath $script:docPath -Raw
     $script:jsSrc   = Get-Content -LiteralPath $script:jsPath -Raw
 
@@ -439,7 +439,7 @@ Describe 'generate-report.js -- the Purview notice is not framed as a licensing 
     # Source-invariant per this file's own convention (line 19): generate-report.js is not unit
     # tested, so its behaviour is pinned by literal substring plus a syntax check.
     BeforeAll {
-        $script:pvJsPath = "$PSScriptRoot\..\generate-report.js"
+        $script:pvJsPath = "$PSScriptRoot\..\report\generate-report.js"
         $script:pvJsSrc  = Get-Content -LiteralPath $script:pvJsPath -Raw
     }
 
@@ -645,7 +645,7 @@ Describe 'M365-AssessmentDoc.ps1 -- TENANT RIGHT-SIZING block parse (Teams Rooms
         try {
             $jsonPath = Join-Path $dir 'in.json'; $docxPath = Join-Path $dir 'out.docx'; $textPath = Join-Path $dir 'text.txt'
             [System.IO.File]::WriteAllText($jsonPath, ($r | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
-            $raw = (& node (Join-Path $root 'generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
+            $raw = (& node (Join-Path $root 'report/generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
             $LASTEXITCODE | Should -Be 0 -Because "generate-report.js must accept the parser's JSON. Output:`n$raw"
             # The text comes back through a UTF-8 FILE, never a pipe: the euro sign does not survive the console code page.
             $probe = 'const { docxText } = require(process.argv[1]); require("fs").writeFileSync(process.argv[3], docxText(process.argv[2]), "utf8");'
@@ -1026,7 +1026,7 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         try {
             $jsonPath = Join-Path $dir 'in.json'; $docxPath = Join-Path $dir 'out.docx'; $textPath = Join-Path $dir 'text.txt'
             [System.IO.File]::WriteAllText($jsonPath, ($r | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
-            $raw = (& node (Join-Path $root 'generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
+            $raw = (& node (Join-Path $root 'report/generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
             $LASTEXITCODE | Should -Be 0 -Because "generate-report.js must accept the parser's JSON. Output:`n$raw"
             $probe = 'const { docxText } = require(process.argv[1]); require("fs").writeFileSync(process.argv[3], docxText(process.argv[2]), "utf8");'
             $null = & node -e $probe (Join-Path $root 'tests/js/helpers/docx.js') $docxPath $textPath 2>&1
@@ -1257,7 +1257,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
         try {
             $jsonPath = Join-Path $dir 'in.json'; $docxPath = Join-Path $dir 'out.docx'; $textPath = Join-Path $dir 'text.txt'
             [System.IO.File]::WriteAllText($jsonPath, ($r | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
-            $raw = (& node (Join-Path $root 'generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
+            $raw = (& node (Join-Path $root 'report/generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
             $LASTEXITCODE | Should -Be 0 -Because "generate-report.js must accept the parser's JSON. Output:`n$raw"
             $probe = 'const { docxText } = require(process.argv[1]); require("fs").writeFileSync(process.argv[3], docxText(process.argv[2]), "utf8");'
             $null = & node -e $probe (Join-Path $root 'tests/js/helpers/docx.js') $docxPath $textPath 2>&1

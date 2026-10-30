@@ -28,7 +28,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force
     Import-Module "$PSScriptRoot\ScenarioTagScanner.psm1" -Force
 
-    $script:heatmapPath = "$PSScriptRoot\..\M365-Heatmap.ps1"
+    $script:heatmapPath = "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
     $script:heatmapLines = Get-Content -LiteralPath $script:heatmapPath
     $script:scenDir = "$PSScriptRoot\..\scenarios"
 

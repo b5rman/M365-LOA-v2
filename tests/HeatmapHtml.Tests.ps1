@@ -11,7 +11,7 @@
 $script:hasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
 
 BeforeAll {
-    $script:scriptPath = "$PSScriptRoot\..\M365-Heatmap.ps1"
+    $script:scriptPath = "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
 
     # The heatmap runs under Set-StrictMode -Version 2, so a fixture row must carry EVERY
     # column the script reads off the user CSV -- a missing property would throw.
@@ -389,7 +389,7 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         }
 
         It 'formatRec skips a NON-PRIMARY COPILOT_ACTIVE segment but keeps the primary position (both renderers)' {
-            foreach ($src in @("$PSScriptRoot\..\M365-Heatmap.ps1", "$PSScriptRoot\..\M365-RemediationPlan.ps1")) {
+            foreach ($src in @("$PSScriptRoot\..\postprocess\M365-Heatmap.ps1", "$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1")) {
                 $raw = Get-Content $src -Raw
                 $raw | Should -Match "tag === 'COPILOT_ACTIVE' && i > 0 && parts\.length > 1" -Because "$src must carry the mirrored skip rule"
             }
@@ -454,7 +454,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $m.Success | Should -BeTrue
         $roi = $m.Groups[1].Value | ConvertFrom-Json
         $roi.total | Should -Be 2
-        $priceRow = Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot' }
+        $priceRow = Import-Csv "$PSScriptRoot\..\data\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot' }
         [decimal]$priceRow.MonthlyPriceEUR | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
         $expected = ([math]::Round([decimal]$priceRow.MonthlyPriceEUR * 12, 2)) * 2
         [decimal]$roi.annualInvestment | Should -Be $expected -Because 'must equal real per-seat price x 12 x holder count, computed from the CSV, not hardcoded'
@@ -469,7 +469,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-nodup')
         $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
         $roi = $m.Groups[1].Value | ConvertFrom-Json
-        $bizPriceRow = Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot_Business' }
+        $bizPriceRow = Import-Csv "$PSScriptRoot\..\data\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot_Business' }
         $expected = [math]::Round([decimal]$bizPriceRow.MonthlyPriceEUR * 12, 2)
         [decimal]$roi.annualInvestment | Should -Be $expected -Because 'one holder, one Copilot SKU price -- not summed across both the Business SKU and its Enterprise-tier substring'
     }
@@ -482,7 +482,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
         $m.Success | Should -BeTrue
         $roi = $m.Groups[1].Value | ConvertFrom-Json
-        $csvLine = (Get-Content (Join-Path (Split-Path $script:scriptPath) 'M365SkuPricing.csv')) | Where-Object { $_ -like 'MICROSOFT_365_COPILOT_FOR_BUSINESS,*' } | Select-Object -First 1
+        $csvLine = (Get-Content (Join-Path (Split-Path (Split-Path $script:scriptPath)) 'data\M365SkuPricing.csv')) | Where-Object { $_ -like 'MICROSOFT_365_COPILOT_FOR_BUSINESS,*' } | Select-Object -First 1
         $csvLine | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the row must exist'
         $monthly = [decimal](($csvLine -split ',')[1])
         $monthly | Should -BeGreaterThan 0
@@ -521,7 +521,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
         $roi = $m.Groups[1].Value | ConvertFrom-Json
         $roi.total | Should -Be 1
-        $csvLine = (Get-Content (Join-Path (Split-Path $script:scriptPath) 'M365SkuPricing.csv')) | Where-Object { $_ -like 'M365_Copilot,*' } | Select-Object -First 1
+        $csvLine = (Get-Content (Join-Path (Split-Path (Split-Path $script:scriptPath)) 'data\M365SkuPricing.csv')) | Where-Object { $_ -like 'M365_Copilot,*' } | Select-Object -First 1
         $csvLine | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the row must exist'
         $monthly = [decimal](($csvLine -split ',')[1])
         $monthly | Should -BeGreaterThan 0
@@ -541,7 +541,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         # And the real CSV prices every listed spelling (so the behavioural variant of this test
         # would now be vacuous -- which is WHY it became a source pin).
         foreach ($sku in @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')) {
-            $line = (Get-Content (Join-Path (Split-Path $script:scriptPath) 'M365SkuPricing.csv')) | Where-Object { $_ -like "$sku,*" } | Select-Object -First 1
+            $line = (Get-Content (Join-Path (Split-Path (Split-Path $script:scriptPath)) 'data\M365SkuPricing.csv')) | Where-Object { $_ -like "$sku,*" } | Select-Object -First 1
             $line | Should -Not -BeNullOrEmpty -Because "$sku must have a CSV row"
             [decimal]($line -split ',')[1] | Should -BeGreaterThan 0
         }
@@ -889,7 +889,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
         # PR #134 lesson: a static-literal assertion passes even when a feature is computed
         # but never concatenated. Pin the actual splice, and pin that the gate is derived
         # from LICENSE data (the lockstep spelling scan) rather than from usage/trend data.
-        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
 
         # The gate block runs from its $false seed to the first gated consumer. Everything the
         # gate reads must sit inside it, so extract it once and interrogate the block itself.
@@ -931,7 +931,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
         # CSV post-processor and cannot import Helpers), and a spelling added to one file
         # but not the other is exactly the silent divergence spec N item 1 exists to stop --
         # scenario 100 would price/flag the new spelling while the tab gate missed it.
-        $heatSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $heatSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $helpSrc = Get-Content -LiteralPath "$PSScriptRoot\..\modules\Helpers.psm1" -Raw
 
         $parseList = {
@@ -978,7 +978,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
     }
 
     It 'SPLICE-SITE PIN -- the const emission carries the do-not-gate contract for the docx pipeline' {
-        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $contractIdx = $src.IndexOf('CONTRACT (do not gate these on tenant state)')
         $contractIdx | Should -BeGreaterThan -1 -Because 'the emission site must state the AssessmentDoc re-ingestion contract'
         $roiIdx = $src.IndexOf('const COPILOT_ROI = $jsCopilotRoi;')
@@ -1738,7 +1738,7 @@ Describe 'M365-Heatmap.ps1 -- spend counted, not assessed (owner decision 2026-1
 # page's own renderSkuInventory in node -- lifted out of the rendered HTML by signature, never a copy kept here -- and reads the markup.
 Describe 'M365-Heatmap.ps1 -- tenant subscriptions in the licence inventory: the flag and the sentences (owner decision 2026-10-12)' {
     BeforeAll {
-        $script:tsRoot = (Resolve-Path (Split-Path -Parent $script:scriptPath)).Path
+        $script:tsRoot = (Resolve-Path (Join-Path (Split-Path -Parent $script:scriptPath) '..')).Path
         $script:tsUserRows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '100')
 
         # Test-SkuIsTenantLevel's answer for each { Sku; AppliesTo } pair, asked in a clean child session the way Export-SkuInventoryCsv asks
@@ -1796,7 +1796,7 @@ $answers = @($pairs | ForEach-Object {
     }
 
     It 'embeds tenant:true for a part number in the catalogue''s tenantLevelSkus list even when the row says User; the same row on a part number outside the list is false' {
-        $catalogue = [System.IO.File]::ReadAllText((Join-Path $script:tsRoot 'M365SkuData.json')) | ConvertFrom-Json
+        $catalogue = [System.IO.File]::ReadAllText((Join-Path $script:tsRoot 'data\M365SkuData.json')) | ConvertFrom-Json
         @($catalogue.tenantLevelSkus) | Should -Contain 'SHAREPOINTSTORAGE' -Because 'non-vacuity: the list this test reads through the page is really in the catalogue'
         $inv = @(
             (New-SkuInventoryRow -Sku 'SHAREPOINTSTORAGE' -Name 'Office 365 Extra File Storage' -Total 1000 -Consumed 0 -Price '0,18' -Annual '2160,00' -AppliesTo 'User'),
@@ -1871,7 +1871,7 @@ $answers = @($pairs | ForEach-Object {
 # ============================================================
 Describe 'M365-Heatmap.ps1 -- a retired licence on the License Inventory: the CSV Retired cell becomes the embedded month (2026-10-13)' {
     BeforeAll {
-        $script:rcRoot = (Resolve-Path (Split-Path -Parent $script:scriptPath)).Path
+        $script:rcRoot = (Resolve-Path (Join-Path (Split-Path -Parent $script:scriptPath) '..')).Path
         $script:rcUserRows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '100')
 
         # Get-SkuRetiredDate's and Get-SkuRetiredMonth's answers for each part number, asked in a clean child session that really imports
@@ -2410,7 +2410,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot verdict correctness (cubic PR #74 follow-u
 
 Describe 'Route-choice badge (savings-vs-compliance fork indicator)' {
     BeforeAll {
-        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     It 'Injects TAG_ROUTE_MAP as a JS const, following the TAG_DISPLAY_LABELS injection pattern' {
@@ -2443,7 +2443,7 @@ Describe 'Route-choice badge (savings-vs-compliance fork indicator)' {
 
 Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
     BeforeAll {
-        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     It 'showTileModal sums totalSav from primary-category matches only, not every tile-matched row' {
@@ -2741,7 +2741,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
 
     It 'showTileModal applies licFilter to CA-family tag matches only, not primary category' {
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
-        $xls = Get-Content -LiteralPath "$PSScriptRoot\..\M365-SummaryXLS.ps1" -Raw
+        $xls = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1" -Raw
         $src | Should -Match '(?s)if \(isPrimaryMatch\(u\)\) return true;'
         $src | Should -Match 'licFilterTags'
         $src | Should -Match 'tagLicOk\(u, tag\)'
@@ -2824,7 +2824,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
     }
 
     It 'Source: the route gate binds the RouteMap next to the existing DisplayMap binding, ahead of the tile-build loop (not the later :1156 binding)' {
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match '\(Get-LoaTagDisplay\)\.RouteMap'
         $bindIdx = $script:heatmapSrcA3.IndexOf('(Get-LoaTagDisplay).RouteMap')
         $loopIdx = $script:heatmapSrcA3.IndexOf('$tileData = @($tileDefs | ForEach-Object')
@@ -2834,19 +2834,19 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
     }
 
     It 'Source: the COPILOT_WATCHLIST carve-out comment ships with the route-gate code' {
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match "COPILOT_WATCHLIST"
         $script:heatmapSrcA3 | Should -Match 'firstTag -eq .COPILOT_WATCHLIST.'
     }
 
     It 'Source: the JS tile card branches on countOnly with an explanatory tooltip instead of a bare dash' {
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match 't\.countOnly' -Because 'the JS tile-card renderer must branch on the countOnly flag'
         $script:heatmapSrcA3 | Should -Match 'Hygiene/compliance review'
     }
 
     It 'Source: the JS tile card renders an "(advisory)" marker when a tile''s savings figure is advisory' {
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match 't\.advisory'
         $script:heatmapSrcA3 | Should -Match '\(advisory\)'
     }
@@ -2858,7 +2858,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         # a genuine booked-savings bar. Scoped to the dash-breakdown block specifically (not
         # a whole-file match) so this cannot pass merely because the tile card above it
         # already carries the marker.
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $breakdownStart = $script:heatmapSrcA3.IndexOf("const breakdown = document.getElementById('dash-breakdown')")
         $breakdownEnd   = $script:heatmapSrcA3.IndexOf('breakdown.innerHTML = bars;')
         $breakdownStart | Should -BeGreaterThan 0
@@ -2869,7 +2869,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
     }
 
     It 'Source: no literal em-dash or curly apostrophe was introduced -- JS keeps the escape-text convention' {
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match '&#39;' -Because 'the countOnly tooltip apostrophe must be the HTML entity, not a curly glyph'
         # FIX 4 (whole-branch review): the title claimed both em-dash AND curly-apostrophe
         # coverage, but only the apostrophe half was ever asserted here. The em-dash half is
@@ -2962,13 +2962,13 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
     }
 
     It 'Fix wave 2 FIX 1: Source -- the JS route lookup builds a case-insensitive (upper-cased) copy of TAG_ROUTE_MAP instead of indexing the raw case-sensitive object directly' {
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match 'const TAG_ROUTE_MAP_UC\s*=\s*\{\}' -Because 'a derived upper-cased map must exist so lookups no longer depend on the CSV''s tag casing matching the RouteMap keys exactly'
         $script:heatmapSrcA3 | Should -Match 'TAG_ROUTE_MAP_UC\[k\.toUpperCase\(\)\]\s*=\s*TAG_ROUTE_MAP\[k\]'
     }
 
     It 'Fix wave 2 FIX 1: Source -- firstTag is normalized with .toUpperCase() before both the map lookup and the COPILOT_WATCHLIST comparisons, whose literal text stays unchanged' {
-        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         # Rebaselined for cubic PR #114 P1: firstTag is no longer uTags[0] verbatim -- it now
         # skips tags that provably cannot be the row's primary (TAG_NEVER_PRIMARY_WITH_PEERS,
         # mirroring TagDisplay's Get-LoaPrimaryTag on the PS side). The ASSERTED INTENT is
@@ -3026,7 +3026,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         # independent re-derivation would no longer contradict a sibling on screen, so
         # nothing visible would give it away -- it would silently reintroduce the off-by-one
         # against the headline. Assert the tooltip interpolates the shared variables.
-        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $tipLine = @($src -split "`n" | Where-Object { $_ -match 'Per-user savings: &euro;' })
         $tipLine.Count | Should -Be 1 -Because 'exactly one line should build the savings tooltip'
         $tipLine[0] | Should -Match '\$_kpiPerUserR' -Because 'the tooltip must print the shared reconciled per-user figure'
@@ -3037,7 +3037,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
 
 Describe 'M365-Heatmap.ps1 -- Assessment Guide modal chrome (guide-refresh Task 1: advisory tone + real report window)' {
     BeforeAll {
-        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         function script:Get-ShowTileGuideBody([string]$Source) {
             [regex]::Match($Source, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         }
@@ -3102,7 +3102,7 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide modal chrome (guide-refresh Task 
 
 Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: locked new entries + Viral Cleanup rewrite)' {
     BeforeAll {
-        $script:heatmapSrc2 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrc2 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         function script:Get-ShowTileGuideBody2([string]$Source) {
             [regex]::Match($Source, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         }
@@ -3174,8 +3174,8 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: 
 
 Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh Task 3: stale fixes + coverage completion)' {
     BeforeAll {
-        $script:heatmapSrc3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
-        $script:heatmapLines3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1"
+        $script:heatmapSrc3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
+        $script:heatmapLines3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
         # Scope $_autoTileDesc assertions to the map's own block -- the file also has an
         # unrelated $categorySkuPattern map (~line 309) using the same 'Label' = 'value'
         # shape (e.g. 'Cloud PC Review' = '(?i)Windows 365|Cloud PC'), which a whole-file
@@ -3265,7 +3265,7 @@ Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh
 Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricing, softened overclaim, KPI tooltip button name)' {
     BeforeAll {
         function script:Get-PricingCsvRow([string]$Sku) {
-            Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq $Sku } | Select-Object -First 1
+            Import-Csv "$PSScriptRoot\..\data\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq $Sku } | Select-Object -First 1
         }
     }
 
@@ -3314,7 +3314,7 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricin
 
 Describe 'M365-Heatmap.ps1 -- Welcome overlay (Task B1: numbered manual-steps restructure)' {
     BeforeAll {
-        $script:heatmapSrcB1 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcB1 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $rowsB1 = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
         $script:htmlB1 = Invoke-Heatmap -Rows $rowsB1 -Folder (Join-Path $TestDrive 'welcome-b1-steps')
     }
@@ -3347,7 +3347,7 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (Task B1: numbered manual-steps re
     }
 
     It 'Still renders the live worked-example price (never a false EUR 0.00, no leaked $welcome... literal)' {
-        $exoRow = Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'EXCHANGESTANDARD' } | Select-Object -First 1
+        $exoRow = Import-Csv "$PSScriptRoot\..\data\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'EXCHANGESTANDARD' } | Select-Object -First 1
         $expectedAnnual = [int][math]::Round([decimal]$exoRow.MonthlyPriceEUR * 12, 0)
         $script:htmlB1 | Should -Match ([regex]::Escape("Exchange Online Plan 1 (&euro;$expectedAnnual/yr)"))
         $script:htmlB1 | Should -Not -Match '\$welcome[A-Za-z]+' -Because 'an unexpanded PowerShell variable must never leak into rendered HTML'
@@ -3362,7 +3362,7 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (Task B1: numbered manual-steps re
 
 Describe 'M365-Heatmap.ps1 -- disclaimer4 usage window (guide-refresh Task 4: reuse $usagePeriodDays, no third derivation)' {
     BeforeAll {
-        $script:heatmapSrc4b = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrc4b = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     It 'disclaimer4 source reuses $usagePeriodDays rather than a hardcoded 90 or a new derivation' {
@@ -3418,7 +3418,7 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
         # what they have, then what is missing. This bans the forms that broke it, over
         # BOTH maps. Real abbreviations (E3/E5, CA/MDO, web/mobile) are not slashes
         # standing in for 'or' and stay allowed.
-        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $tileDescs = [regex]::Matches($src, "Label='[^']+';\s*Desc='([^']+)'") | ForEach-Object { $_.Groups[1].Value }
         $autoStart = $src.IndexOf('$_autoTileDesc')
         $autoBlock = $src.Substring($autoStart, $src.IndexOf("`n}", $autoStart) - $autoStart)
@@ -3466,7 +3466,7 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
         # BOTH maps, deliberately: the manual '36 characters' rule was only ever applied to
         # $tileDefs (36 entries), but $_autoTileDesc (117 and growing) feeds the SAME
         # .dt-desc element for any category without a predefined tile.
-        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $tileDescs = [regex]::Matches($src, "Label='[^']+';\s*Desc='([^']+)'") | ForEach-Object { $_.Groups[1].Value }
         $autoStart = $src.IndexOf('$_autoTileDesc')
         $autoEnd   = $src.IndexOf("`n}", $autoStart)
@@ -3521,7 +3521,7 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
 
 Describe 'M365-Heatmap.ps1 -- source invariant: no literal em-dash glyph anywhere (task A4)' {
     BeforeAll {
-        $script:heatmapSrcRaw = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcRaw = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     It 'Contains zero literal U+2014 (em-dash) characters anywhere in the file' {
@@ -3534,7 +3534,7 @@ Describe 'M365-Heatmap.ps1 -- source invariant: no literal em-dash glyph anywher
 
 Describe 'M365-Heatmap.ps1 -- ReportPeriod-days derivation dedup (task A5)' {
     BeforeAll {
-        $script:heatmapSrcRaw = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcRaw = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     It 'The ReportPeriod day-count regex literal appears exactly once in the file' {
@@ -3552,7 +3552,7 @@ Describe 'M365-Heatmap.ps1 -- ReportPeriod-days derivation dedup (task A5)' {
 
 Describe 'M365-Heatmap.ps1 -- formatRecBody advisory sentences render last (run-review item G)' {
     BeforeAll {
-        $script:heatmapSource = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSource = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     It 'formatRecBody floats advisory-lead sentences to the end of the bullet list (run-review item G)' {
@@ -3576,7 +3576,7 @@ Describe 'M365-Heatmap.ps1 -- formatRecBody advisory sentences render last (run-
 
 Describe 'M365-Heatmap.ps1 -- Task C6: advisory-lead vocabulary widened (51-card "may be a candidate" class)' {
     BeforeAll {
-        $script:heatmapSrcC6 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcC6 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         # Extract the ACTUAL shipped isAdvisory regex source (not a hand-typed copy elsewhere
         # in this file) so these tests exercise the real pattern and catch drift. The JS regex
         # literal has no JS-specific syntax here (plain anchored alternation), so it is valid
@@ -3624,7 +3624,7 @@ Describe 'M365-Heatmap.ps1 -- Task C6: advisory-lead vocabulary widened (51-card
 
 Describe 'M365-Heatmap.ps1 -- Confidence chip on the user card (task B3)' {
     BeforeAll {
-        $script:heatmapSrcB3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcB3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     function script:Get-UsersB3([string]$Html) {
@@ -3698,7 +3698,7 @@ Describe 'M365-Heatmap.ps1 -- Confidence chip on the user card (task B3)' {
 
 Describe 'M365-Heatmap.ps1 -- Confidence chip reads as an outline, never a tag bubble (fix wave 1)' {
     BeforeAll {
-        $script:heatmapSrcB3Fix = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcB3Fix = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
 
         function script:Get-CssRuleBody([string]$Selector) {
             $m = [regex]::Match($script:heatmapSrcB3Fix, [regex]::Escape($Selector) + '\{([^}]*)\}')
@@ -3767,7 +3767,7 @@ Describe 'M365-Heatmap.ps1 -- Confidence chip reads as an outline, never a tag b
 
 Describe 'M365-Heatmap.ps1 -- "only savings-bearing" toggle on the User Analysis table (task B4)' {
     BeforeAll {
-        $script:heatmapSrcB4 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcB4 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
     }
 
     It 'Adds a savings-only checkbox to the filter bar, wired to the same re-render call the text/dept/category filters already use' {
@@ -3827,13 +3827,14 @@ Describe 'M365-Heatmap.ps1 -- "only savings-bearing" toggle on the User Analysis
 
 Describe 'M365-Heatmap.ps1 -- self-hosted font embedding (task B5: mechanism + CDN fallback)' {
     BeforeAll {
-        # $PSScriptRoot inside the INVOKED M365-Heatmap.ps1 resolves to the repo root (the
-        # script's own directory) -- not this test file's directory -- since the generator
-        # is dot-run via `& $script:scriptPath`. So the font source dir it reads from is the
+        # $PSScriptRoot inside the INVOKED M365-Heatmap.ps1 resolves to the script's own
+        # directory (postprocess/) -- not this test file's directory -- since the generator
+        # is dot-run via `& $script:scriptPath`, and it takes the repo root from the parent of
+        # that directory. So the font source dir it reads from is the
         # real repo-adjacent assets/fonts, never anything under $TestDrive. The embed test
         # below must create it there and remove it in a `finally` so it never leaks into
         # the working tree (PR B does not ship font binaries -- see pr-b-constraints.md).
-        $script:repoRoot    = Split-Path $script:scriptPath -Parent
+        $script:repoRoot    = Split-Path (Split-Path $script:scriptPath -Parent) -Parent
         $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
     }
 
@@ -4016,7 +4017,7 @@ Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -S
 Describe 'Light theme: browser-painted colours and control contrast' {
     BeforeAll {
         $script:tcRoot  = Split-Path $PSCommandPath -Parent | Split-Path -Parent
-        $script:tcFiles = @('M365-Heatmap.ps1', 'M365-RemediationPlan.ps1')
+        $script:tcFiles = @('postprocess\M365-Heatmap.ps1', 'postprocess\M365-RemediationPlan.ps1')
     }
 
     It 'color-scheme follows the selected theme, never a static "light dark"' {
@@ -4114,7 +4115,7 @@ Describe 'Light theme: browser-painted colours and control contrast' {
         # painted, so the fix provably changed nothing for dark-theme viewers; light is
         # checked by computing the real contrast of the header text token against it, so a
         # future edit cannot quietly drop a too-dark (or too-pale) colour in.
-        $src = Get-Content (Join-Path $script:tcRoot 'M365-Heatmap.ps1') -Raw
+        $src = Get-Content (Join-Path $script:tcRoot 'postprocess\M365-Heatmap.ps1') -Raw
         $rule = [regex]::Match($src, '\bth:hover\{[^}]*\}')
         $rule.Success | Should -BeTrue -Because 'the heatmap must style its sortable header hover'
         $rule.Value | Should -Not -Match '--purple-dim' `
@@ -4261,7 +4262,7 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
         # matching key silently falls through to the muted default, so introducing one is a
         # lockstep obligation: the rows that used to render as 'No Activity' (light peach)
         # would otherwise turn grey on every chip and chart segment.
-        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $keys = @([regex]::Matches($src, "(?m)^\s*'([a-z0-9 &/.,\-]+)':\s*'(?:#[0-9a-f]{6}|var\(--text-dim\))'") |
             ForEach-Object { $_.Groups[1].Value })
         $keys.Count | Should -BeGreaterThan 20 -Because 'a vacuous key scan would hide exactly the drift this guards'
@@ -4302,7 +4303,7 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
 Describe 'M365-Heatmap.ps1 -- universal sortable table headers (task K)' {
     BeforeAll {
         $script:kRoot = Split-Path $PSCommandPath -Parent | Split-Path -Parent
-        $script:kSrc  = Get-Content (Join-Path $script:kRoot 'M365-Heatmap.ps1') -Raw
+        $script:kSrc  = Get-Content (Join-Path $script:kRoot 'postprocess\M365-Heatmap.ps1') -Raw
         function script:Get-KFn {
             param([string]$Src, [string]$Name)
             return [regex]::Match($Src, "function $Name\([^)]*\) \{[\s\S]*?\r?\n\}").Value
@@ -5112,7 +5113,7 @@ foreach ($shape in @(@{ K = 'pro'; Id = 'ws-shared'; W = (New-A8Ws 'Finance Repo
     It 'The remediation dashboard carries the identical extractAmount pattern set' {
         # The two copies are KEEP-IN-SYNC by hand, and 177's card is rendered by both. Pinned
         # on the shipped SOURCE of the sibling script, since rendering it needs a full plan.
-        $rp = Get-Content "$PSScriptRoot\..\M365-RemediationPlan.ps1" -Raw
+        $rp = Get-Content "$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1" -Raw
         $mine = [regex]::Match((Get-Content $script:scriptPath -Raw), 'function extractAmount\(body\) \{[\s\S]*?\r?\n\}').Value
         $theirs = [regex]::Match($rp, 'function extractAmount\(body\) \{[\s\S]*?\r?\n\}').Value
         $mine | Should -Not -BeNullOrEmpty

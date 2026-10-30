@@ -332,7 +332,7 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
     }
 
     It 'keeps the file''s own format: header, CRLF, two decimals, no duplicate part number, ASCII' {
-        $bytes = [System.IO.File]::ReadAllBytes((Join-Path $script:npRoot 'M365SkuPricing.csv'))
+        $bytes = [System.IO.File]::ReadAllBytes((Join-Path $script:npRoot 'data\M365SkuPricing.csv'))
         $bytes.Count | Should -BeGreaterThan 3
         ($bytes[0] -ne 0xEF) | Should -BeTrue -Because 'no byte-order mark'
         @($bytes | Where-Object { $_ -gt 0x7E }).Count | Should -Be 0 -Because 'ASCII only'
@@ -390,9 +390,9 @@ Describe 'Names and prices 2026-10-11 -- the catalogue names' {
         $rows.Add('"Microsoft Teams Premium Introductory Pricing","Microsoft_Teams_Premium",00000000-0000-0000-0000-000000000000,PLAN,00000000-0000-0000-0000-000000000001,PLAN')
         $csv = Join-Path $TestDrive 'np-licensing.csv'
         [System.IO.File]::WriteAllText($csv, ($rows -join "`r`n") + "`r`n", [System.Text.UTF8Encoding]::new($false))
-        $catalogue = Join-Path $script:npRoot 'M365SkuData.json'
+        $catalogue = Join-Path $script:npRoot 'data\M365SkuData.json'
         $before = (Get-FileHash -LiteralPath $catalogue -Algorithm SHA256).Hash
-        $result = & (Join-Path $script:npRoot 'tools\Update-SkuFriendlyNames.ps1') -CsvPath $csv -SkuDataPath $catalogue -PricingPath (Join-Path $script:npRoot 'M365SkuPricing.csv') 6>$null 3>$null
+        $result = & (Join-Path $script:npRoot 'tools\Update-SkuFriendlyNames.ps1') -CsvPath $csv -SkuDataPath $catalogue -PricingPath (Join-Path $script:npRoot 'data\M365SkuPricing.csv') 6>$null 3>$null
         $result.CsvIdCount | Should -Be 11 -Because 'non-vacuity: the ten rows and the Teams Premium row were read'
         @($result.Added).Count | Should -Be 0 -Because 'every one of the ten is in the catalogue already'
         @($result.NameDifferences | Where-Object { $_.Sku -in @('Microsoft_Teams_Premium', 'M365_TEAMS_PREMIUM') }).Count | Should -Be 0 `

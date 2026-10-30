@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // remediation-doc.js — Produces the EASI-branded remediation proposal document
 // from the M365-RemediationDoc.ps1 JSON payload (RemediationEngine plan).
-// Usage: node remediation-doc.js <payload.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]
+// Usage: node report/remediation-doc.js <payload.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]
 //
 // This document presents findings, savings, risk, prerequisites, verification
 // questions and renewal deadlines only. It intentionally carries NO effort hours,
@@ -13,6 +13,7 @@
 // generate-report.js so the two deliverables cannot drift apart.
 
 const fs = require('fs');
+const path = require('path');
 const { Packer, HeadingLevel } = require('docx');
 const brand = require('./docx-brand.js');
 const { text: txt, para, emptyPara, pageBreak, heading, bullet } = brand;
@@ -21,12 +22,12 @@ const { text: txt, para, emptyPara, pageBreak, heading, bullet } = brand;
 const PURPLE = brand.BRAND.ACCENT;
 
 // ── CLI Args ────────────────────────────────────────────────────────────────
-const cli = brand.parseCli(process.argv.slice(2), __dirname);
+const cli = brand.parseCli(process.argv.slice(2), path.resolve(__dirname, '..'));
 const inputPath  = cli.inputPath;
 const outputPath = cli.outputPath;
 
 if (!inputPath || !outputPath) {
-  console.error('Usage: node remediation-doc.js <payload.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]');
+  console.error('Usage: node report/remediation-doc.js <payload.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]');
   process.exit(1);
 }
 

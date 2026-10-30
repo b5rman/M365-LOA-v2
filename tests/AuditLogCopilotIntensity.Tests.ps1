@@ -262,7 +262,7 @@ BeforeAll {
         $context.UPN = 'render@contoso.com'; $context.DisplayName = 'Render'; $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''
         $row = Build-UserRow -Context $context -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{}
         @($row) | Export-Csv -LiteralPath (Join-Path $Folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
-        & "$script:ciRoot\M365-Heatmap.ps1" -OutputFolder $Folder *> $null
+        & "$script:ciRoot\postprocess\M365-Heatmap.ps1" -OutputFolder $Folder *> $null
         $htmlPath = Get-ChildItem -LiteralPath $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
         if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
         $html = Get-Content -Raw -LiteralPath $htmlPath
@@ -1800,7 +1800,7 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
         }
 
         It 'the unavailable-report lead is the phrase the dashboard''s availability flag reads (M365-Heatmap.ps1), and the measured lead is not: the two leads are told apart by that very pattern' {
-            $heatmap = Get-Content -Raw -LiteralPath (Join-Path $script:ciRoot 'M365-Heatmap.ps1')
+            $heatmap = Get-Content -Raw -LiteralPath (Join-Path $script:ciRoot 'postprocess\M365-Heatmap.ps1')
             $match = [regex]::Match($heatmap, '\$copilotUsageMeasured = -not \(.*?-match ''(?<phrase>[^'']+)''')
             $match.Success | Should -BeTrue -Because 'the page''s flag must be found in the heatmap source for this pin to mean anything'
             $pattern = $match.Groups['phrase'].Value
@@ -2214,7 +2214,7 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
         # The dashboard's availability flag (M365-Heatmap.ps1 $copilotUsageMeasured) must still read a run whose usage report never downloaded as unmeasured when the only unmeasured cards are WATCHLIST
         # cards (plan finding T1): the owner's rewording of the notice keeps the parenthesis the flag matches. The pattern is read OUT OF the heatmap source, so a change of either side fails here.
         It 'the unmeasured WATCHLIST notice still matches the dashboard''s availability flag, and no measured WATCHLIST form does (the flag is read out of M365-Heatmap.ps1)' {
-            $heatmap = Get-Content -Raw -LiteralPath (Join-Path $script:ciRoot 'M365-Heatmap.ps1')
+            $heatmap = Get-Content -Raw -LiteralPath (Join-Path $script:ciRoot 'postprocess\M365-Heatmap.ps1')
             $match = [regex]::Match($heatmap, '\$copilotUsageMeasured = -not \(.*?-match ''(?<phrase>[^'']+)''')
             $match.Success | Should -BeTrue -Because 'the page''s flag must be found in the heatmap source for this pin to mean anything'
             $pattern = $match.Groups['phrase'].Value

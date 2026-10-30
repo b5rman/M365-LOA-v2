@@ -500,7 +500,8 @@ Describe 'Export-OptimizationSummaryText' {
     It 'Contains MANUAL AUDIT CHECKLIST when LOA_RulePack_M365.json exists' {
         $rulePackDir = Join-Path $TestDrive 'subdir'
         New-Item -Path $rulePackDir -ItemType Directory -Force | Out-Null
-        $rulePackPath = Join-Path $TestDrive 'LOA_RulePack_M365.json'
+        New-Item -Path (Join-Path $TestDrive 'data') -ItemType Directory -Force | Out-Null
+        $rulePackPath = Join-Path $TestDrive 'data\LOA_RulePack_M365.json'
         $rulePackContent = @{
             docs = @(
                 @{ id = 'DOC001'; title = 'Test Doc'; url = 'https://example.com' }
@@ -2671,7 +2672,7 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
     }
 
     It 'BF-172 -- no Cloud PC rule in LOA_RulePack_M365.json claims a 90-day window (CodeRabbit PR #212: the templates are currently rendered by nothing, but stale window claims in the catalogue are the drift this scan exists to stop)' {
-        $rpPath = Join-Path $PSScriptRoot '..' 'LOA_RulePack_M365.json'
+        $rpPath = Join-Path $PSScriptRoot '..\data\LOA_RulePack_M365.json'
         $rpRaw = Get-Content $rpPath -Raw
         $rpRaw.Length | Should -BeGreaterThan 0
         # -AsHashtable + foreach, NOT a pipeline over PSObject.Properties.Value: the
@@ -3631,7 +3632,7 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
                 # separator lines, and a Mandatory [string[]] rejects the whole argument on
                 # the first empty element ("cannot bind ... because it is an empty string").
                 param([Parameter(Mandatory)][AllowEmptyString()][string[]]$TxtLines)
-                $docSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-AssessmentDoc.ps1" -Raw
+                $docSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-AssessmentDoc.ps1" -Raw
                 $startMarker = 'function Get-LineValue([string]$line) {'
                 $endMarker   = '$heatmapHtml = Resolve-RunFile $OutputFolder'
                 $si = $docSrc.IndexOf($startMarker)
@@ -5889,7 +5890,7 @@ Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its 
     }
 
     It 'CONTROL -- a catalogue without retiredSkus (an older one) leaves both texts exactly as they read before the key existed (2026-10-13)' {
-        $text = [System.IO.File]::ReadAllText((Join-Path $script:lmRoot 'M365SkuData.json'))
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:lmRoot 'data\M365SkuData.json'))
         $stripped = [regex]::Replace($text, '(?s)\s*"retiredSkus":\s*\{.*?\},', '')
         $stripped | Should -Not -Match 'retiredSkus' -Because 'non-vacuity: the key was removed'
         $r = Get-LmLinesOverCatalogue -CatalogueText $stripped -Stamp 'TSLM05'
@@ -5902,7 +5903,7 @@ Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its 
     }
 
     It 'the month is the catalogue''s, not the code''s: a catalogue that dates the licence differently moves both texts together, right after the part number' {
-        $text = [System.IO.File]::ReadAllText((Join-Path $script:lmRoot 'M365SkuData.json'))
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:lmRoot 'data\M365SkuData.json'))
         $moved = $text.Replace('"D365_MARKETING_USER": "2023-09-01"', '"D365_MARKETING_USER": "2024-02-15"')
         $moved | Should -Not -BeExactly $text -Because 'non-vacuity: the date was changed'
         $r = Get-LmLinesOverCatalogue -CatalogueText $moved -Stamp 'TSLM06'
@@ -5935,7 +5936,7 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
         $script:wlSku = Initialize-SkuData -ScriptRoot $script:wlRoot -WarningAction SilentlyContinue
         $script:wlScenario = @(Import-Scenarios -Path (Join-Path $script:wlRoot 'scenarios') | Where-Object { $_._SourceFile -like '*100-CopilotAdoption.ps1' })
         if ($script:wlScenario.Count -ne 1) { throw "expected one scenario 100, found $($script:wlScenario.Count)" }
-        $script:wlDocSource = [System.IO.File]::ReadAllText((Join-Path $script:wlRoot 'M365-AssessmentDoc.ps1'))
+        $script:wlDocSource = [System.IO.File]::ReadAllText((Join-Path $script:wlRoot 'postprocess\M365-AssessmentDoc.ps1'))
         $script:wlUpn = 'wlseat@contoso.com'
         $script:wlDash = [string][char]0x2014   # the " -- " the parser puts between a count and its note ("$count -- $note")
         # The words that call a holder a non-user or an enablement candidate. The Reclaim population legitimately carries "zero" words (it IS zero Copilot and zero M365), so a scan runs over

@@ -85,8 +85,8 @@
     Microsoft's CSV (untrusted input, read only). Needs the columns String_Id and Product_Display_Name.
     A relative path resolves against PowerShell's current location.
 .PARAMETER SkuDataPath
-    The catalogue to compare with and, with -Apply, to extend. Defaults to M365SkuData.json in the repo
-    root. A relative path resolves against PowerShell's current location.
+    The catalogue to compare with and, with -Apply, to extend. Defaults to M365SkuData.json in the repo's
+    data folder. A relative path resolves against PowerShell's current location.
 .PARAMETER Apply
     Write the additions. Without it the tool reports and writes nothing.
 .PARAMETER ReportPath
@@ -101,7 +101,7 @@
     writing the report would write through it to another file).
 .PARAMETER PricingPath
     The price list (header SkuPartNumber,MonthlyPriceEUR) the additions are checked against. Defaults to
-    M365SkuPricing.csv in the repo root. Read only. A relative path resolves against PowerShell's
+    M365SkuPricing.csv in the repo's data folder. Read only. A relative path resolves against PowerShell's
     current location.
 .NOTES
     Parameters are named only (positional binding is off): a stray third argument cannot bind to
@@ -124,10 +124,10 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$CsvPath,
-    [ValidateNotNullOrEmpty()][string]$SkuDataPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'M365SkuData.json'),
+    [ValidateNotNullOrEmpty()][string]$SkuDataPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'data\M365SkuData.json'),
     [switch]$Apply,
     [ValidateNotNullOrEmpty()][string]$ReportPath,
-    [ValidateNotNullOrEmpty()][string]$PricingPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'M365SkuPricing.csv')
+    [ValidateNotNullOrEmpty()][string]$PricingPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'data\M365SkuPricing.csv')
 )
 
 Set-StrictMode -Version Latest

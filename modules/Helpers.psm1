@@ -4762,7 +4762,7 @@ function Initialize-SkuData {
         Loads all SKU reference data (pricing, friendly names, suite mappings, capabilities).
         Returns a hashtable containing all reference data structures.
     .PARAMETER ScriptRoot
-        Root directory where M365SkuData.json and M365SkuPricing.csv are located.
+        Repository root directory. M365SkuData.json and M365SkuPricing.csv are read from its data folder.
     .PARAMETER PricingCsvPath
         Optional override path for SKU pricing CSV.
     .PARAMETER SkuDataPath
@@ -4791,7 +4791,7 @@ function Initialize-SkuData {
 
     # -- Monthly EUR list prices (from CSV) --
     $skuMonthlyPrices = @{}
-    $pricingCsvDefault = Join-Path $ScriptRoot "M365SkuPricing.csv"
+    $pricingCsvDefault = Join-Path $ScriptRoot 'data\M365SkuPricing.csv'
     $_pricingCsvFile   = if ($PricingCsvPath) { $PricingCsvPath } else { $pricingCsvDefault }
     if (Test-Path $_pricingCsvFile) {
         $csvPrices = Import-Csv $_pricingCsvFile
@@ -4827,7 +4827,7 @@ function Initialize-SkuData {
     }
 
     # -- M365SkuData.json --
-    $skuJsonPath = if ($SkuDataPath) { $SkuDataPath } else { Join-Path $ScriptRoot "M365SkuData.json" }
+    $skuJsonPath = if ($SkuDataPath) { $SkuDataPath } else { Join-Path $ScriptRoot 'data\M365SkuData.json' }
     $skuDataDate = $null
     $skuDataAge  = -1
     $skuDataLoaded = $false

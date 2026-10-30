@@ -2218,10 +2218,10 @@ function Export-OptimizationSummaryText {
     # ── Load manual audit checklist from LOA_RulePack_M365.json ──
     $manualRules = @()
     $rulePackDocs = @{}
-    $rulePackPath = Join-Path (Split-Path $OutputFolder -Parent) "LOA_RulePack_M365.json"
+    $rulePackPath = Join-Path (Split-Path $OutputFolder -Parent) 'data\LOA_RulePack_M365.json'
     if (-not (Test-Path $rulePackPath)) {
-        # Try script root or current directory
-        $rulePackPath = Join-Path $PSScriptRoot "..\LOA_RulePack_M365.json"
+        # Fall back to the data folder at the repository root (this module sits in modules/)
+        $rulePackPath = Join-Path $PSScriptRoot "..\data\LOA_RulePack_M365.json"
     }
     if (Test-Path $rulePackPath) {
         try {
@@ -2927,7 +2927,7 @@ function Export-OptimizationSummaryText {
     if ($manualRules.Count -eq 0) {
         [void]$sb.AppendLine("MANUAL AUDIT CHECKLIST: Not available.")
         if (-not (Test-Path $rulePackPath)) {
-            [void]$sb.AppendLine("  LOA_RulePack_M365.json was not found. Place it alongside the script or in the output folder's parent directory.")
+            [void]$sb.AppendLine("  LOA_RulePack_M365.json was not found. Place it in the repository's data folder.")
         } else {
             [void]$sb.AppendLine("  LOA_RulePack_M365.json was loaded but contained no manual check items.")
         }

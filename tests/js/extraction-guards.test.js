@@ -20,7 +20,8 @@ const {
   extractFunction,
   extractConst,
   compile,
-  REPO_ROOT
+  REPO_ROOT,
+  GENERATOR_DIR
 } = require('./helpers/extract.js');
 const zlib = require('zlib');
 const {
@@ -382,7 +383,7 @@ describe('the docx reader really reads documents', () => {
 describe('the CLI harness targets the real repo sources', () => {
   for (const file of Object.keys(REQUIRED)) {
     test(`${file} resolves inside the repo root`, () => {
-      assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `${file} should exist at REPO_ROOT`);
+      assert.ok(fs.existsSync(path.join(GENERATOR_DIR, file)), `${file} should exist at GENERATOR_DIR`);
     });
   }
 

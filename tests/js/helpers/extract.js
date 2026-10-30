@@ -21,9 +21,10 @@ const fs = require('fs');
 const path = require('path');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const GENERATOR_DIR = path.join(REPO_ROOT, 'report');
 
 function readSource(fileName) {
-  const p = path.join(REPO_ROOT, fileName);
+  const p = path.join(GENERATOR_DIR, fileName);
   const src = fs.readFileSync(p, 'utf8');
   if (!src.trim()) throw new Error(`source file is empty: ${p}`);
   return src;
@@ -133,4 +134,4 @@ function compile(code, exportNames, label, extraGlobals = {}) {
   return out;
 }
 
-module.exports = { readSource, sliceBetween, extractFunction, extractConst, compile, REPO_ROOT };
+module.exports = { readSource, sliceBetween, extractFunction, extractConst, compile, REPO_ROOT, GENERATOR_DIR };

@@ -2,7 +2,7 @@
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force
     Import-Module "$PSScriptRoot\ScenarioTagScanner.psm1" -Force
-    $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
 }
 Describe 'Get-LoaTagDisplay' {
     BeforeAll { $script:td = Get-LoaTagDisplay }

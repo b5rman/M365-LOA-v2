@@ -162,8 +162,8 @@ Describe 'Complete-LoaWordDocument -- the Word refresh (LOA_TEST_WORD=1 only)' -
 
 Describe 'the two Word wrappers hand the document to Word after node succeeds (source pins)' {
     BeforeAll {
-        $script:assess = Get-Content -LiteralPath "$PSScriptRoot\..\M365-AssessmentDoc.ps1" -Raw
-        $script:remed  = Get-Content -LiteralPath "$PSScriptRoot\..\M365-RemediationDoc.ps1" -Raw
+        $script:assess = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-AssessmentDoc.ps1" -Raw
+        $script:remed  = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-RemediationDoc.ps1" -Raw
         # A call placed inside a finally (or catch) clause still runs when the guard above it
         # throws, so containment in the success branch is only half the proof.
         function script:Test-InsideFinallyOrCatch([System.Management.Automation.Language.Ast]$Node) {
@@ -188,7 +188,7 @@ Describe 'the two Word wrappers hand the document to Word after node succeeds (s
     It 'M365-AssessmentDoc.ps1 calls it INSIDE the $LASTEXITCODE -eq 0 branch (AST, not text order)' {
         # A textual "after the exit-code check" pin passes even when the call sits after the
         # whole if/else, i.e. also on a failed node run. The AST pins containment.
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\M365-AssessmentDoc.ps1", [ref]$null, [ref]$null)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\postprocess\M365-AssessmentDoc.ps1", [ref]$null, [ref]$null)
         $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Complete-LoaWordDocument' }, $true)
         @($calls).Count | Should -Be 1
         $ifs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -match 'LASTEXITCODE\s+-eq\s+0' }, $true)
@@ -201,7 +201,7 @@ Describe 'the two Word wrappers hand the document to Word after node succeeds (s
     }
 
     It 'M365-RemediationDoc.ps1 calls it only past the throwing $LASTEXITCODE -ne 0 guard (AST)' {
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\M365-RemediationDoc.ps1", [ref]$null, [ref]$null)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\postprocess\M365-RemediationDoc.ps1", [ref]$null, [ref]$null)
         $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Complete-LoaWordDocument' }, $true)
         @($calls).Count | Should -Be 1
         $guards = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -match 'LASTEXITCODE\s+-ne\s+0' }, $true)

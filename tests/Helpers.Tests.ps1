@@ -3933,7 +3933,7 @@ Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
         # Superset, never a replacement: every Enterprise partnumber must still answer true
         # here, or the four consumers' pre-existing Enterprise blocking silently regresses.
         $repoRoot = Split-Path $PSScriptRoot -Parent
-        $names = (Get-Content -LiteralPath "$repoRoot\M365SkuData.json" -Raw | ConvertFrom-Json).skuFriendlyNames
+        $names = (Get-Content -LiteralPath "$repoRoot\data\M365SkuData.json" -Raw | ConvertFrom-Json).skuFriendlyNames
         $cpcSkus = @($names.PSObject.Properties.Name | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
         $cpcSkus.Count | Should -BeGreaterThan 20 -Because 'a broken derivation would leave the loop below asserting nothing'
         foreach ($s in $cpcSkus) {
@@ -5277,7 +5277,7 @@ Describe 'ConvertTo-XlsxSafeRows KEEP-IN-SYNC drift-guard (PR #101 final-review 
             return ($lines -join "`n")
         }
         $script:helpersXlsxText = Get-Content -Raw "$PSScriptRoot\..\modules\Helpers.psm1"
-        $script:summaryXlsxText = Get-Content -Raw "$PSScriptRoot\..\M365-SummaryXLS.ps1"
+        $script:summaryXlsxText = Get-Content -Raw "$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1"
     }
 
     It 'ConvertTo-XlsxSafeRows is extractable from both files' {
@@ -5864,7 +5864,7 @@ Describe 'SKU capability data -- verified against the licensing matrix' {
     # Only the M365 F1 entry disagreed. NOTE the Microsoft naming quirk that makes this easy
     # to get backwards: SPE_F1 is Microsoft 365 *F3*, and M365_F1 is Microsoft 365 F1.
     BeforeAll {
-        $script:skuData = Get-Content -LiteralPath "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json
+        $script:skuData = Get-Content -LiteralPath "$PSScriptRoot\..\data\M365SkuData.json" -Raw | ConvertFrom-Json
     }
 
     It 'Microsoft 365 F1 carries the Information Protection entitlement' {
@@ -6184,7 +6184,7 @@ Describe 'M365SkuData.json planCapabilities matches the 27/7/2026 licensing matr
     fixed so the next consumer to gate on one inherits correct data rather than a silent lie,
     which is exactly what ExchangeTier's first consumer just did.
     #>
-    BeforeAll { $script:capJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json }
+    BeforeAll { $script:capJson = Get-Content "$PSScriptRoot\..\data\M365SkuData.json" -Raw | ConvertFrom-Json }
 
     It 'Business Premium does not claim a Windows Enterprise entitlement' {
         # Matrix "Windows" row gives Business Premium the value 'Business' (Windows 11
@@ -6299,7 +6299,7 @@ Describe 'M365SkuData.json AIP coverage agrees with itself' {
     The pending set is therefore empty, and the guard below is unconditional.
     #>
     BeforeAll {
-        $script:aipJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json
+        $script:aipJson = Get-Content "$PSScriptRoot\..\data\M365SkuData.json" -Raw | ConvertFrom-Json
     }
 
     It 'Business Premium carries RIGHTSMANAGEMENT in suiteIncludes, in every spelling' {
@@ -6492,7 +6492,7 @@ Describe 'Resolve-SkuCanonicalBase (BF-011/013 shared alias hop)' {
 Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIncludes row' {
     BeforeAll {
         # $PSScriptRoot does NOT resolve inside an It block -- resolve every path here.
-        $script:bf135JsonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'M365SkuData.json'
+        $script:bf135JsonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'data\M365SkuData.json'
         $bf135Doc = (Get-Content -LiteralPath $script:bf135JsonPath -Raw) | ConvertFrom-Json
         # PSObject.Properties for an explicit, ordered walk of the raw keys. NOTE the
         # destination @{} folds case (unlike -AsHashtable's case-sensitive OrderedHashtable) --
@@ -6683,7 +6683,7 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIn
 Describe 'FU-06 -- catalogue completion' {
     BeforeAll {
         # $PSScriptRoot does NOT resolve inside an It block -- resolve every path here.
-        $script:fu06JsonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'M365SkuData.json'
+        $script:fu06JsonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'data\M365SkuData.json'
         $fu06Doc = (Get-Content -LiteralPath $script:fu06JsonPath -Raw) | ConvertFrom-Json
         $script:fu06Si = @{}
         foreach ($p in $fu06Doc.suiteIncludes.PSObject.Properties) { $script:fu06Si[$p.Name] = @($p.Value) }
@@ -7817,9 +7817,17 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
         # the offending export can be added to ANY module later, and a per-module list is one
         # more thing to keep current. The switch is inert where it is not needed.
         $root = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        # The post-processors live in postprocess/ since the root-folder move, so the root filter alone matches only the orchestrator
+        # and the Count check below would still pass on the modules: the guard would stop covering the scripts it was written for.
         $files = @(Get-ChildItem $root -Filter 'M365-*.ps1' -File) +
+                 @(Get-ChildItem (Join-Path $root 'postprocess') -Filter '*.ps1' -File) +
                  @(Get-ChildItem (Join-Path $root 'modules') -Filter '*.psm1' -File)
         $files.Count | Should -BeGreaterThan 10 -Because 'a vacuous pass would hide the drift this guards'
+        # By name, so that moving a script out of an enumerated folder (or a folder out of the list above) fails here, not silently.
+        $guardedNames = @($files | ForEach-Object { $_.Name })
+        foreach ($expectedName in @('M365-LOA-v08.ps1', 'M365-Heatmap.ps1', 'M365-SummaryXLS.ps1', 'M365-AssessmentDoc.ps1', 'M365-RemediationPlan.ps1', 'M365-RemediationDoc.ps1', 'M365-MakeXLS.ps1')) {
+            $guardedNames | Should -Contain $expectedName -Because "$expectedName is a shipping script that may import repo modules (the orchestrator does), so this guard must scan it"
+        }
 
         # Matched via the PowerShell PARSER, not a source regex (cubic review). A regex over
         # raw lines only recognises the one spelling the repo happens to use today --
@@ -11626,7 +11634,7 @@ Describe 'Test-SkuIsTenantLevel / Test-SkuIsUnassessedApp -- the catalogue list,
     }
 
     It 'a catalogue without the key (an older one) has an EMPTY set and still works: the list answers false, the subscription flag still answers' {
-        $text = [System.IO.File]::ReadAllText((Join-Path $script:tsRoot 'M365SkuData.json'))
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:tsRoot 'data\M365SkuData.json'))
         $stripped = [regex]::Replace($text, '(?s)\s*"tenantLevelSkus":\s*\[.*?\],', '')
         $stripped | Should -Not -Match 'tenantLevelSkus' -Because 'non-vacuity: the key was removed'
         $thin = Join-Path $TestDrive 'M365SkuData.old.json'
@@ -11755,7 +11763,7 @@ Describe 'Retired licences -- the catalogue retiredSkus map and its two readers 
         $map.ContainsKey('SPE_E3') | Should -BeFalse -Because 'non-vacuity: an ordinary suite is not in it'
         # The dictionary is the catalogue FILE's key read through the real loader, and every part number in it is one the catalogue names
         # (a misspelt key would draw no chip, ever) with a date that has already happened (a future date would mark a licence still sold).
-        $fileKeys = @((([System.IO.File]::ReadAllText((Join-Path $script:rsRoot 'M365SkuData.json')) | ConvertFrom-Json).retiredSkus.PSObject.Properties).Name | Sort-Object)
+        $fileKeys = @((([System.IO.File]::ReadAllText((Join-Path $script:rsRoot 'data\M365SkuData.json')) | ConvertFrom-Json).retiredSkus.PSObject.Properties).Name | Sort-Object)
         $fileKeys | Should -Be @('D365_MARKETING_USER', 'MEETING_ROOM', 'MTR_PREM')
         foreach ($key in $map.Keys) {
             Test-SkuKnown $key | Should -BeTrue -Because "$key is a part number the catalogue names"
@@ -11764,7 +11772,7 @@ Describe 'Retired licences -- the catalogue retiredSkus map and its two readers 
     }
 
     It 'a catalogue without the retiredSkus key (an older one) loads an EMPTY dictionary, never $null, and nothing in it reads as retired' {
-        $text = [System.IO.File]::ReadAllText((Join-Path $script:rsRoot 'M365SkuData.json'))
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:rsRoot 'data\M365SkuData.json'))
         $stripped = [regex]::Replace($text, '(?s)\s*"retiredSkus":\s*\{.*?\},', '')
         $stripped | Should -Not -Match 'retiredSkus' -Because 'non-vacuity: the key was removed'
         $stripped.Length | Should -BeLessThan $text.Length

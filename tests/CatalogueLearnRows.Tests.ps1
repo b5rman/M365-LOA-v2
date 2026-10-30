@@ -39,7 +39,7 @@ using module ..\modules\Classes.psm1
 Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what the catalogue says' {
     BeforeAll {
         $root = Split-Path $PSScriptRoot -Parent
-        $doc = (Get-Content -LiteralPath (Join-Path $root 'M365SkuData.json') -Raw) | ConvertFrom-Json
+        $doc = (Get-Content -LiteralPath (Join-Path $root 'data\M365SkuData.json') -Raw) | ConvertFrom-Json
         $script:clrSi = @{}
         foreach ($p in $doc.suiteIncludes.PSObject.Properties) { $script:clrSi[$p.Name] = @($p.Value) }
         $script:clrAlias = @{}
@@ -51,7 +51,7 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
         $script:clrNames = @{}
         foreach ($p in $doc.skuFriendlyNames.PSObject.Properties) { $script:clrNames[$p.Name] = [string]$p.Value }
         $script:clrPrices = @{}
-        foreach ($r in (Import-Csv -LiteralPath (Join-Path $root 'M365SkuPricing.csv'))) { $script:clrPrices[$r.SkuPartNumber] = $r.MonthlyPriceEUR }
+        foreach ($r in (Import-Csv -LiteralPath (Join-Path $root 'data\M365SkuPricing.csv'))) { $script:clrPrices[$r.SkuPartNumber] = $r.MonthlyPriceEUR }
         $script:clrDonation = 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'
         $script:clrRooms = @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM', 'MEETING_ROOM')
     }

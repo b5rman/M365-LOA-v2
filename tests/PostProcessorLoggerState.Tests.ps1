@@ -2,8 +2,8 @@
 
 BeforeAll {
     $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-    $script:planScript = Join-Path $script:repoRoot 'M365-RemediationPlan.ps1'
-    $script:docScript = Join-Path $script:repoRoot 'M365-RemediationDoc.ps1'
+    $script:planScript = Join-Path $script:repoRoot 'postprocess\M365-RemediationPlan.ps1'
+    $script:docScript = Join-Path $script:repoRoot 'postprocess\M365-RemediationDoc.ps1'
     $script:helpersModule = Join-Path $script:repoRoot 'modules\Helpers.psm1'
 
     function script:New-PostProcessorFixture {

@@ -19,7 +19,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$OutputFolder = (Join-Path $PSScriptRoot 'output'),
+    [string]$OutputFolder = (Join-Path (Split-Path -Parent $PSScriptRoot) 'output'),
     [string]$ReportCsv,
     [string]$CustomerName = '',
     [string]$LogoPath,
@@ -114,25 +114,27 @@ if (-not $CustomerName) {
 }
 
 # ── Load RemediationEngine and build plan ─────────────────────────────────────
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
 # -DisableNameChecking: Helpers exports Download-GraphReport(NoPeriod), and "Download" is
 # not an approved PowerShell verb -- without the switch this prints an "unapproved verbs"
 # warning mid-run. See M365-RemediationPlan.ps1's fuller note; the flag is on every
 # repo-module import so the rule needs no per-module list.
 # Reuse the caller's Helpers instance so its initialized run logger remains active.
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
+Import-Module "$repoRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
 # After node writes the document, Word refreshes and re-saves it (Table of Contents filled,
 # Word's own application/author properties) -- optional, watchdog-guarded, never fatal.
-Import-Module "$PSScriptRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
+Import-Module "$repoRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
 
-$actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
+$actionsPath = Join-Path $repoRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
-$config      = Get-EngagementConfig -ScriptRoot $PSScriptRoot
+$config      = Get-EngagementConfig -ScriptRoot $repoRoot
 # ORDER IS LOAD-BEARING -- see the identical block in M365-RemediationPlan.ps1: Initialize-SkuData
 # populates the Helpers module-scope price state the engine's target-license pass reads, and Helpers
 # must be imported before RemediationEngine so TargetLicense's dependency guard binds to THIS
 # initialized instance instead of nesting a fresh empty one (every price would read 0).
-$skuData     = Initialize-SkuData -ScriptRoot $PSScriptRoot -WarningAction SilentlyContinue
+$skuData     = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
 $plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData
 
 # ── Format report date from run timestamp ─────────────────────────────────────
@@ -215,16 +217,16 @@ if ($PayloadOnly) {
 
 # ── Node step: auto-install docx, invoke remediation-doc.js ──────────────────
 # KEEP IN SYNC with docx auto-install mechanism in M365-AssessmentDoc.ps1
-$scriptDir = $PSScriptRoot
-$generatorPath = Join-Path $scriptDir 'remediation-doc.js'
+$generatorDir = Join-Path $repoRoot 'report'
+$generatorPath = Join-Path $generatorDir 'remediation-doc.js'
 $docxPath = Join-Path $OutputFolder "M365_RemediationProposal_$runStamp.docx"
 
 # Pin to major 9 -- the remediation-doc.js API surface is verified against docx 9.x
 $docxPin = 'docx@^9.6.1'
-$docxModulePath = Join-Path $scriptDir 'node_modules' 'docx'
+$docxModulePath = Join-Path $repoRoot 'node_modules' 'docx'
 if (-not (Test-Path $docxModulePath)) {
     Write-Host "  Installing required Node package: $docxPin..." -ForegroundColor DarkYellow
-    Push-Location $scriptDir
+    Push-Location $repoRoot
     # Capture install output so it can be surfaced on failure -- silencing npm's stderr with
     # Out-Null made install failures (proxy, registry, EACCES) undiagnosable in the field.
     # try/finally: a terminating npm error must not leave the caller (the orchestrator
@@ -233,7 +235,7 @@ if (-not (Test-Path $docxModulePath)) {
     finally { Pop-Location }
     if (-not (Test-Path $docxModulePath)) {
         if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
-        Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $scriptDir then retry."
+        Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $repoRoot then retry."
         return
     }
 }
