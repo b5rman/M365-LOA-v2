@@ -8,7 +8,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$OutputFolder = (Join-Path $PSScriptRoot 'output'),
+    [string]$OutputFolder = (Join-Path (Split-Path -Parent $PSScriptRoot) 'output'),
     [string]$ReportCsv,          # explicit user CSV; else newest M365_LicenseOptimization_*.csv in OutputFolder
     [string]$TenantName = '',    # optional display name; orchestrator passes it; else derived (see below)
     # DR-012 (D4): also write a second, fully share-safe M365_RemediationPlan_<ts>_DEMO.html
@@ -281,6 +281,8 @@ if (-not $TenantName) {
 }
 
 # ── Load RemediationEngine and build plan ───────────────────────────────────────
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
 # -DisableNameChecking on every repo-module import (see the orchestrator, which already
 # does this for all 12): Helpers exports Download-GraphReport / DownloadGraphReportNoPeriod,
 # and "Download" is not one of PowerShell's approved verbs, so importing it without the
@@ -288,19 +290,19 @@ if (-not $TenantName) {
 # no unapproved verbs today -- the flag is on them for uniformity, so the rule is "every
 # repo-module import carries it" rather than a list someone has to keep current.
 # Reuse the caller's Helpers instance so its initialized run logger remains active.
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
+Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
+Import-Module "$repoRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
 
-$actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
+$actionsPath = Join-Path $repoRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
-$config      = Get-EngagementConfig -ScriptRoot $PSScriptRoot
+$config      = Get-EngagementConfig -ScriptRoot $repoRoot
 # ORDER IS LOAD-BEARING: Initialize-SkuData populates Helpers' module-scope SKU/price state, and the
 # engine's target-license pass prices every base SKU through it. Called BEFORE Build-RemediationPlan
 # (and with Helpers imported before RemediationEngine, above, so TargetLicense's own dependency guard
 # binds to THIS initialized instance rather than nesting a fresh empty one) -- otherwise every price
 # reads 0 and the base-licence view silently reports the tenant as costing nothing.
-$skuData     = Initialize-SkuData -ScriptRoot $PSScriptRoot -WarningAction SilentlyContinue
+$skuData     = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
 $plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData
 
 # ── Format report date from run timestamp ───────────────────────────────────────
@@ -360,7 +362,7 @@ $safeReportDate = ConvertTo-HtmlSafe $reportDate
 # turns on automatically with no further code change.
 # KEEP IN SYNC with the identical block in M365-Heatmap.ps1.
 $_fontCss = ''
-$_fontDir = Join-Path $PSScriptRoot 'assets' 'fonts'
+$_fontDir = Join-Path $repoRoot 'assets' 'fonts'
 $_fontMap = @(
     @{File='sora-v*-latin-regular.woff2';           Family='Sora';           Weight=400},
     @{File='sora-v*-latin-600.woff2';                Family='Sora';           Weight=600},

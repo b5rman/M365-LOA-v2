@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // generate-report.js — Produces the EASI-branded Word assessment report from LOA summary data
-// Usage: node generate-report.js <input.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]
+// Usage: node report/generate-report.js <input.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]
 //
 // Everything visual -- page geometry, fonts, colours, numbered headings, the artwork, the
 // page/date footer, the cover and the Table of Contents -- comes from docx-brand.js, the
@@ -8,6 +8,7 @@
 // drift apart. This file decides WHAT is said; the module decides how it looks.
 
 const fs = require('fs');
+const path = require('path');
 const { Packer, HeadingLevel } = require('docx');
 const brand = require('./docx-brand.js');
 const { text: txt, para, emptyPara, pageBreak, heading, bullet, calloutTable } = brand;
@@ -16,12 +17,12 @@ const { text: txt, para, emptyPara, pageBreak, heading, bullet, calloutTable } =
 const PURPLE = brand.BRAND.ACCENT;
 
 // ── CLI Args ────────────────────────────────────────────────────────────────
-const cli = brand.parseCli(process.argv.slice(2), __dirname);
+const cli = brand.parseCli(process.argv.slice(2), path.resolve(__dirname, '..'));
 const inputPath  = cli.inputPath;
 const outputPath = cli.outputPath;
 
 if (!inputPath || !outputPath) {
-  console.error('Usage: node generate-report.js <input.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]');
+  console.error('Usage: node report/generate-report.js <input.json> <output.docx> [--assets <dir>] [--cover <img>] [--cover-header <img>] [--header <img>] [--engagement <json>]');
   process.exit(1);
 }
 

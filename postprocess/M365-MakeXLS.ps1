@@ -13,17 +13,19 @@
     Path containing the LOA output CSV files. Defaults to ./output.
 
 .EXAMPLE
-    pwsh -File M365-MakeXLS.ps1 -OutputFolder ./output
+    pwsh -File postprocess/M365-MakeXLS.ps1 -OutputFolder ./output
 #>
 [CmdletBinding()]
 param(
-    [string]$OutputFolder = (Join-Path $PSScriptRoot 'output')
+    [string]$OutputFolder = (Join-Path (Split-Path -Parent $PSScriptRoot) 'output')
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-Import-Module "$PSScriptRoot\modules\ExcelWriter.psm1" -Force -DisableNameChecking
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Import-Module "$repoRoot\modules\ExcelWriter.psm1" -Force -DisableNameChecking
 
 # ── Locate latest CSVs ─────────────────────────────────────────────────────────
 function Get-LatestCsv ([string]$folder, [string]$pattern) {
@@ -69,5 +71,5 @@ $xlPath = Export-LicenseOptimizationXlsx `
     -Timestamp    $ts
 
 if ($xlPath) {
-    Write-Host "       Run M365-SummaryXLS.ps1 -OutputFolder '$OutputFolder' to generate customer-facing copy." -ForegroundColor DarkGray
+    Write-Host "       Run postprocess/M365-SummaryXLS.ps1 -OutputFolder '$OutputFolder' to generate customer-facing copy." -ForegroundColor DarkGray
 }

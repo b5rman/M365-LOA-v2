@@ -1402,7 +1402,7 @@ Export-LicenseOptimizationXlsx `
 
 # Heatmap HTML
 if (-not $NoHeatmap) {
-    $heatmapScript = Join-Path $PSScriptRoot "M365-Heatmap.ps1"
+    $heatmapScript = Join-Path $PSScriptRoot "postprocess\M365-Heatmap.ps1"
     if (Test-Path $heatmapScript) {
         Write-Host "  Generating heatmap dashboard ..." -ForegroundColor DarkGreen
         try {
@@ -1416,7 +1416,7 @@ if (-not $NoHeatmap) {
 }
 
 # Customer-facing XLSX (post-processed copy)
-$summaryXlsScript = Join-Path $PSScriptRoot "M365-SummaryXLS.ps1"
+$summaryXlsScript = Join-Path $PSScriptRoot "postprocess\M365-SummaryXLS.ps1"
 if (Test-Path $summaryXlsScript) {
     Write-Host "  Generating customer-facing XLSX ..." -ForegroundColor DarkGreen
     try {
@@ -1429,7 +1429,7 @@ if (Test-Path $summaryXlsScript) {
 }
 
 # Assessment Word document
-$assessmentDocScript = Join-Path $PSScriptRoot "M365-AssessmentDoc.ps1"
+$assessmentDocScript = Join-Path $PSScriptRoot "postprocess\M365-AssessmentDoc.ps1"
 if (Test-Path $assessmentDocScript) {
     Write-Host "  Generating assessment Word document ..." -ForegroundColor DarkGreen
     try {
@@ -1442,7 +1442,7 @@ if (Test-Path $assessmentDocScript) {
 }
 
 # Remediation plan dashboard (standalone deliverable -- spec 2026-06-12)
-$remediationScript = Join-Path $PSScriptRoot "M365-RemediationPlan.ps1"
+$remediationScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationPlan.ps1"
 if (Test-Path $remediationScript) {
     Write-Host "  Generating remediation plan dashboard ..." -ForegroundColor DarkGreen
     try {
@@ -1455,7 +1455,7 @@ if (Test-Path $remediationScript) {
 }
 
 # Remediation proposal document (standalone deliverable -- spec 2026-06-12)
-$remediationDocScript = Join-Path $PSScriptRoot "M365-RemediationDoc.ps1"
+$remediationDocScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationDoc.ps1"
 if (Test-Path $remediationDocScript) {
     Write-Host "  Generating remediation proposal document ..." -ForegroundColor DarkGreen
     try {

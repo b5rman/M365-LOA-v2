@@ -36,8 +36,8 @@
     non-default run. Defaults to D90 (this script's historical implicit assumption).
 
 .EXAMPLE
-    .\M365-Heatmap.ps1
-    .\M365-Heatmap.ps1 -OutputFolder "C:\Reports\Contoso"
+    .\postprocess\M365-Heatmap.ps1
+    .\postprocess\M365-Heatmap.ps1 -OutputFolder "C:\Reports\Contoso"
 #>
 
 [CmdletBinding()]
@@ -271,9 +271,11 @@ function Get-EstimatedComplianceCost([string]$recommendation) {
 
 # ── Build per-user heatmap data ───────────────────────────────────────────────
 Write-Host "  Processing users..." -ForegroundColor Gray
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
 # ── Tag → display name mapping (for secondary tag bubbles) ───────────────────
 # Maps rec.Tag values from the 'All Tags' CSV column to friendly display names.
-Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
+Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 # Route gate (PR A 2026-07-24, task A3, items 19a/23): bound here, ahead of the tile-build
 # loop at :713-728 that consumes it, next to the existing DisplayMap binding. A second
@@ -1454,8 +1456,8 @@ $jsCopilotTrend = To-JsonString $copilotTrendJs
 # Business-tier holders to the Enterprise-tier SKU.
 $copilotPriceSkus = @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
 $copilotPrices = @{}
-if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
-    foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {
+if (Test-Path "$repoRoot\data\M365SkuPricing.csv") {
+    foreach ($priceRow in Import-Csv "$repoRoot\data\M365SkuPricing.csv") {
         if ($priceRow.SkuPartNumber -in $copilotPriceSkus) {
             $copilotPrices[$priceRow.SkuPartNumber] = [decimal]$priceRow.MonthlyPriceEUR
         }
@@ -1482,8 +1484,8 @@ foreach ($ch in $copilotHolders) {
 # three resolved so the markup below can fall back to wording with no figure instead.
 $welcomeExSkus = @('EXCHANGESTANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
 $welcomeExPrices = @{}
-if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
-    foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {
+if (Test-Path "$repoRoot\data\M365SkuPricing.csv") {
+    foreach ($priceRow in Import-Csv "$repoRoot\data\M365SkuPricing.csv") {
         if ($priceRow.SkuPartNumber -in $welcomeExSkus) {
             $_welcomeExPrice = [decimal]0
             if ([decimal]::TryParse($priceRow.MonthlyPriceEUR, [System.Globalization.NumberStyles]::Number,
@@ -1630,7 +1632,7 @@ $copilotPanelHtml = if ($copilotHasHolders) {
 # KEEP IN SYNC with Test-SkuIsTenantLevel: tests/HeatmapHtml.Tests.ps1 compares the two on a flagged row, a listed row, a
 # plain row and the spellings the helper normalises.
 $tenantLevelSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-$skuCatalogueFile = Join-Path $PSScriptRoot 'M365SkuData.json'
+$skuCatalogueFile = Join-Path $repoRoot 'data\M365SkuData.json'
 if ($skuInvRows.Count -gt 0 -and (Test-Path -LiteralPath $skuCatalogueFile)) {
     try {
         $skuCatalogue = Get-Content -LiteralPath $skuCatalogueFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
@@ -1727,7 +1729,7 @@ $jsNeverPrimaryTags = To-JsonString @($_td.NeverPrimaryWithPeers)
 # turns on automatically with no further code change.
 # KEEP IN SYNC with the identical block in M365-RemediationPlan.ps1.
 $_fontCss = ''
-$_fontDir = Join-Path $PSScriptRoot 'assets' 'fonts'
+$_fontDir = Join-Path $repoRoot 'assets' 'fonts'
 $_fontMap = @(
     @{File='sora-v*-latin-regular.woff2';           Family='Sora';           Weight=400},
     @{File='sora-v*-latin-600.woff2';                Family='Sora';           Weight=600},

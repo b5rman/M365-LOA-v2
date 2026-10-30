@@ -13,7 +13,7 @@
 .PARAMETER SummaryFile
     Specific summary file path. Defaults to the latest in OutputFolder.
 .EXAMPLE
-    .\M365-AssessmentDoc.ps1 -OutputFolder .\output -CustomerName "Contoso"
+    .\postprocess\M365-AssessmentDoc.ps1 -OutputFolder .\output -CustomerName "Contoso"
 #>
 [CmdletBinding()]
 param(
@@ -43,9 +43,11 @@ if ($LogoPath) {
     }
 }
 
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
 # After node writes the document, Word refreshes and re-saves it (Table of Contents filled,
 # Word's own application/author properties) -- optional, watchdog-guarded, never fatal.
-Import-Module "$PSScriptRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
+Import-Module "$repoRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
 
 # ── Resolve summary file ─────────────────────────────────────────────────────
 if (-not $SummaryFile) {
@@ -703,17 +705,17 @@ $docxPath = Join-Path $OutputFolder "M365_AssessmentReport_$timestamp.docx"
 
 $result | ConvertTo-Json -Depth 10 | Set-Content -Path $jsonPath -Encoding UTF8
 
-$scriptDir = $PSScriptRoot
-$generatorPath = Join-Path $scriptDir 'generate-report.js'
+$generatorDir = Join-Path $repoRoot 'report'
+$generatorPath = Join-Path $generatorDir 'generate-report.js'
 
 # Auto-install docx if missing (package.json is not distributed, install by name directly).
 # Pin to major 9 -- the generate-report.js API surface is verified against docx 9.x, so a
 # future breaking major (10+) must not be silently pulled on a customer machine.
 $docxPin = 'docx@^9.6.1'
-$docxModulePath = Join-Path $scriptDir 'node_modules' 'docx'
+$docxModulePath = Join-Path $repoRoot 'node_modules' 'docx'
 if (-not (Test-Path $docxModulePath)) {
     Write-Host "  Installing required Node package: $docxPin..." -ForegroundColor DarkYellow
-    Push-Location $scriptDir
+    Push-Location $repoRoot
     # Capture install output so it can be surfaced on failure -- silencing npm's stderr with
     # Out-Null made install failures (proxy, registry, EACCES) undiagnosable in the field.
     # try/finally: a terminating npm error must not leave the caller (the orchestrator
@@ -722,7 +724,7 @@ if (-not (Test-Path $docxModulePath)) {
     finally { Pop-Location }
     if (-not (Test-Path $docxModulePath)) {
         if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
-        Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $scriptDir then retry."
+        Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $repoRoot then retry."
         return
     }
 }
