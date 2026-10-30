@@ -18538,7 +18538,7 @@ Describe 'Batch 2 -- 235/245 EffectiveSkuSet-token gating (SHAREPOINTDESKLESS / 
         # data file were still missing the entries -- this test proves the real production data
         # file (not a hand-built fixture) actually resolves the token via Build-UserContext's
         # suiteIncludes-expansion path (modules/UserContext.psm1: $SkuData.SuiteIncludes.ContainsKey).
-        $skuDataRaw = Get-Content (Join-Path $PSScriptRoot '..\M365SkuData.json') -Raw | ConvertFrom-Json
+        $skuDataRaw = Get-Content (Join-Path $PSScriptRoot '..\data\M365SkuData.json') -Raw | ConvertFrom-Json
         $suiteIncludes = $skuDataRaw.suiteIncludes
         foreach ($sku in @('MICROSOFT365_E3', 'MICROSOFT365_E5')) {
             $suiteIncludes.PSObject.Properties.Name | Should -Contain $sku -Because "$sku is a real, commonly-assigned partnumber and must have a suiteIncludes entry"
@@ -34794,7 +34794,7 @@ Describe 'PR #147 cubic round 1 -- four confirmed findings' {
             # the Tier-1 teal shows a Tier-1 card while declaring Tier 2 -- undercutting the
             # exact distinction BF-033 exists to draw. #5b89b6 is the documented steel-blue
             # exception for usage-observation/review tiles (see CLAUDE.md).
-            $src = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1"
+            $src = Get-Content "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
             $tileLines = $src | Where-Object { $_ -match "\[PSCustomObject\]@\{\s*Label=" -and $_ -match "Tier=\d" }
             $tileLines.Count | Should -BeGreaterThan 20 -Because 'a vacuous pass would hide the drift this guards'
 
@@ -34811,7 +34811,7 @@ Describe 'PR #147 cubic round 1 -- four confirmed findings' {
         }
 
         It 'The Cold Storage tile is Tier 2 with the Tier-2 colour' {
-            $src = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1"
+            $src = Get-Content "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
             $line = $src | Where-Object { $_ -match "Label='Expensive Cold Storage'" } | Select-Object -First 1
             $line | Should -Not -BeNullOrEmpty
             $line | Should -Match 'Tier=2'
@@ -37128,7 +37128,7 @@ Describe 'BF-025 -- 226 books under its own category, and the exec row follows i
     It 'BF-025 lockstep: both dashboards carry a guide entry for the new category, and keep 225 s' {
         # GuideCoverage enforces this generally, but pin the specific pair here so the intent
         # -- ADD for 226, KEEP for 225 -- is legible at the point of change.
-        $hm = Get-Content (Join-Path $script:scenarioDir '..\M365-Heatmap.ps1') -Raw
+        $hm = Get-Content (Join-Path $script:scenarioDir '..\postprocess\M365-Heatmap.ps1') -Raw
         $hm.Length | Should -BeGreaterThan 10000 -Because 'non-vacuity: a scan that read nothing would pass'
         $cat226 = $script:bf025s226.Category
         $hm | Should -Match ([regex]::Escape("'$cat226'")) -Because 'a category with no tile subtitle / guide entry renders as an unexplained tile'
@@ -52917,7 +52917,7 @@ Describe 'BF-161 -- the under-10-hours Cloud PC card never quotes a fabricated E
 
     It 'Non-vacuity: five of the six unpriced catalogue spellings are NOT CPC_LVL_, which is why the key is $cpcPriced' {
         $repoRoot = Split-Path $PSScriptRoot -Parent
-        $names = (Get-Content -LiteralPath "$repoRoot\M365SkuData.json" -Raw | ConvertFrom-Json).skuFriendlyNames
+        $names = (Get-Content -LiteralPath "$repoRoot\data\M365SkuData.json" -Raw | ConvertFrom-Json).skuFriendlyNames
         $cpc = @($names.PSObject.Properties.Name | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
         $unpriced = @($cpc | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 })
         $unpriced.Count | Should -BeGreaterThan 1
@@ -57504,11 +57504,11 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             # The two renderers escape the euro as \u20AC (JS); the PowerShell tool
             # interpolates $eur. Both spellings are ASCII in source -- the repo's own rule --
             # so the needles below are literal source text, not rendered output.
-            @{ File = 'M365-Heatmap.ps1';                 Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
-            @{ File = 'M365-RemediationPlan.ps1';         Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
-            @{ File = 'tools\Measure-AssessmentText.ps1'; Needle = '(Potential annual savings:\s*$eur[\d.,]*\d(?:/yr)?)' }
+            @{ File = 'M365-Heatmap.ps1';                 RelPath = 'postprocess\M365-Heatmap.ps1';         Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
+            @{ File = 'M365-RemediationPlan.ps1';         RelPath = 'postprocess\M365-RemediationPlan.ps1'; Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
+            @{ File = 'tools\Measure-AssessmentText.ps1'; RelPath = 'tools\Measure-AssessmentText.ps1';     Needle = '(Potential annual savings:\s*$eur[\d.,]*\d(?:/yr)?)' }
         ) {
-            $src = Get-Content -LiteralPath (Join-Path $script:pasRepo $File) -Raw
+            $src = Get-Content -LiteralPath (Join-Path $script:pasRepo $RelPath) -Raw
             # -match on the boolean rather than Should -Match on the file: a failed
             # Should -Match prints the WHOLE source file into the run log.
             ($src -match [regex]::Escape($Needle)) | Should -BeTrue -Because "$File is a documented KEEP-IN-SYNC copy of extractAmount"
@@ -58753,7 +58753,7 @@ Describe 'PR-A final wave -- residual unit nouns and the rendered comma splice' 
         It 'MIRROR DRIFT PIN: the three renderer rules this Context mirrors ship as written' {
             # Without this the mirror is just a second implementation that can quietly diverge
             # from the dashboards it claims to reproduce.
-            $js = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\M365-Heatmap.ps1')
+            $js = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\postprocess\M365-Heatmap.ps1')
             $js | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a mistyped path must not read as clean'
             $js | Should -Match ([regex]::Escape("/([.!?])\s+(?=[A-Z0-9])/g"))
             $js | Should -Match ([regex]::Escape('/\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i'))
@@ -59813,7 +59813,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
         BeforeAll {
             $script:prbRepoRoot = Split-Path -Parent $PSScriptRoot
             $script:prbActionsJson = Get-Content -LiteralPath (Join-Path $script:prbRepoRoot 'remediation\RemediationActions.json') -Raw
-            $script:prbHeatmapSrc = Get-Content -LiteralPath (Join-Path $script:prbRepoRoot 'M365-Heatmap.ps1') -Raw
+            $script:prbHeatmapSrc = Get-Content -LiteralPath (Join-Path $script:prbRepoRoot 'postprocess\M365-Heatmap.ps1') -Raw
             $script:prbWatchEntry = ([regex]::Match($script:prbActionsJson, '"ONBOARDING_WATCH":\s*\{[^}]*\}')).Value
             $script:prbGuideEntry = ([regex]::Match($script:prbHeatmapSrc, "'Onboarding Watch':'[^']*'")).Value
         }
@@ -81257,7 +81257,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
     }
     It 'ACTUAL CSV LOADER: an authored-zero retained Plan 2 remains enabled coverage and 125 claims only the paid co-hold' {
         $csvPath = Join-Path $TestDrive 'guest-retained-plan2-pricing.csv'
-        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\M365SkuPricing.csv'))
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\data\M365SkuPricing.csv'))
         $changed = 0
         foreach ($priceRow in $rows) {
             if ($priceRow.SkuPartNumber -eq 'EXCHANGEENTERPRISE') {

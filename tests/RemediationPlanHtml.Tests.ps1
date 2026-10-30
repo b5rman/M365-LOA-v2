@@ -8,7 +8,7 @@
 $script:hasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
 
 BeforeAll {
-    $script:scriptPath = "$PSScriptRoot\..\M365-RemediationPlan.ps1"
+    $script:scriptPath = "$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1"
 
     function script:New-FixtureRun {
         param([string]$Folder, [string]$Ts = '20990101_000000')
@@ -1574,8 +1574,8 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
             }
             return $null
         }
-        $script:hmText = Get-Content -Raw "$PSScriptRoot\..\M365-Heatmap.ps1"
-        $script:rpText = Get-Content -Raw "$PSScriptRoot\..\M365-RemediationPlan.ps1"
+        $script:hmText = Get-Content -Raw "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
+        $script:rpText = Get-Content -Raw "$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1"
     }
 
     # CLAUDE.md documents cleanBody/extractAmount/styleNotes/getTagLabelStyle/formatRecBody as
@@ -1614,7 +1614,7 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
 
 Describe 'M365-RemediationPlan.ps1 -- formatRecBody advisory sentences render last (run-review item G)' {
     BeforeAll {
-        $script:remPlanSource = Get-Content -LiteralPath "$PSScriptRoot\..\M365-RemediationPlan.ps1" -Raw
+        $script:remPlanSource = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1" -Raw
     }
 
     It 'formatRecBody floats advisory-lead sentences to the end of the bullet list (run-review item G)' {
@@ -1637,7 +1637,7 @@ Describe 'M365-RemediationPlan.ps1 -- formatRecBody advisory sentences render la
 
 Describe 'M365-RemediationPlan.ps1 -- Task C6: advisory-lead vocabulary widened (51-card "may be a candidate" class)' {
     BeforeAll {
-        $script:remPlanSrcC6 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-RemediationPlan.ps1" -Raw
+        $script:remPlanSrcC6 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1" -Raw
         # Extract the ACTUAL shipped isAdvisory regex source (KEEP-IN-SYNC copy) so these tests
         # exercise the real pattern, not an assumption about it.
         if ($script:remPlanSrcC6 -notmatch 'var isAdvisory = function\(s\)\{ return /(.+?)/\.test\(s\); \};') {
@@ -1678,13 +1678,14 @@ Describe 'M365-RemediationPlan.ps1 -- Task C6: advisory-lead vocabulary widened 
 
 Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mechanism + CDN fallback)' {
     BeforeAll {
-        # $PSScriptRoot inside the INVOKED M365-RemediationPlan.ps1 resolves to the repo root
-        # (the script's own directory) -- not this test file's directory -- since the generator
-        # is dot-run via `& $script:scriptPath`. So the font source dir it reads from is the
+        # $PSScriptRoot inside the INVOKED M365-RemediationPlan.ps1 resolves to the script's own
+        # directory (postprocess/) -- not this test file's directory -- since the generator
+        # is dot-run via `& $script:scriptPath`, and it takes the repo root from the parent of
+        # that directory. So the font source dir it reads from is the
         # real repo-adjacent assets/fonts, never anything under $TestDrive. The embed test
         # below must create it there and remove it in a `finally` so it never leaks into
         # the working tree (PR B does not ship font binaries -- see pr-b-constraints.md).
-        $script:repoRoot    = Split-Path $script:scriptPath -Parent
+        $script:repoRoot    = Split-Path (Split-Path $script:scriptPath -Parent) -Parent
         $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
     }
 
@@ -3244,7 +3245,7 @@ Describe 'Post-processors keep their UTF-8 BOM (PowerShell 5.1 fails fast, not c
         @{ Name = 'M365-RemediationPlan.ps1' }
         @{ Name = 'M365-RemediationDoc.ps1' }
     ) {
-        $path = Join-Path (Split-Path -Parent $PSCommandPath) "..\$Name"
+        $path = Join-Path (Split-Path -Parent $PSCommandPath) "..\postprocess\$Name"
         Test-Path -LiteralPath $path | Should -BeTrue -Because "$Name must exist to be guarded"
         $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path))
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF) -Because "$Name mixes #Requires -Version 7.0 with non-ASCII string bytes -- without the BOM a 5.1 launch dies on a parser error instead of the version message"
@@ -3352,8 +3353,8 @@ Describe 'M365-RemediationPlan.ps1 -- emitted JavaScript syntax guard (node --ch
 Describe 'M365-RemediationPlan.ps1 -- universal sortable table headers (task K)' {
     BeforeAll {
         $script:kRoot = Split-Path $PSCommandPath -Parent | Split-Path -Parent
-        $script:kSrc  = Get-Content (Join-Path $script:kRoot 'M365-RemediationPlan.ps1') -Raw
-        $script:kHeat = Get-Content (Join-Path $script:kRoot 'M365-Heatmap.ps1') -Raw
+        $script:kSrc  = Get-Content (Join-Path $script:kRoot 'postprocess\M365-RemediationPlan.ps1') -Raw
+        $script:kHeat = Get-Content (Join-Path $script:kRoot 'postprocess\M365-Heatmap.ps1') -Raw
     }
 
     It 'Marks all three tables sortable' {
@@ -3449,7 +3450,7 @@ Describe 'M365-RemediationPlan.ps1 -- .chip-users follows the theme (task K revi
     # white cards while every sibling chip (risk/deadline) followed the theme. Pure CSS fix:
     # the rule resolves through its own token pair, defined in BOTH theme blocks.
     BeforeAll {
-        $script:cuSrc = Get-Content (Join-Path (Split-Path $PSCommandPath -Parent | Split-Path -Parent) 'M365-RemediationPlan.ps1') -Raw
+        $script:cuSrc = Get-Content (Join-Path (Split-Path $PSCommandPath -Parent | Split-Path -Parent) 'postprocess\M365-RemediationPlan.ps1') -Raw
     }
 
     It 'Resolves both chip colours through tokens BOTH theme blocks define -- no literal colour left in the rule' {
@@ -4208,8 +4209,8 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI block hides on a determined non-h
     It 'The two dashboards carry the SAME gate expression -- hand-mirrored, so pin the mirror' {
         # These two copies are deliberately NOT byte-identical (different markup builders), so
         # the shared contract is the GATE, and it is the half a hand-mirror gets wrong.
-        $hm = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
-        $rp = Get-Content "$PSScriptRoot\..\M365-RemediationPlan.ps1" -Raw
+        $hm = Get-Content "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
+        $rp = Get-Content "$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1" -Raw
         $gate = "role === 'None' && ev === '0' && ent === 'No'"
         $hm.Contains($gate) | Should -BeTrue -Because 'the heatmap must carry the gate'
         $rp.Contains($gate) | Should -BeTrue -Because 'the remediation plan must carry the identical gate'

@@ -28,8 +28,8 @@ BeforeAll {
                         (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\node_modules\docx'))
 
     $script:root       = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-    $script:reportJs   = Join-Path $script:root 'generate-report.js'
-    $script:remJs      = Join-Path $script:root 'remediation-doc.js'
+    $script:reportJs   = Join-Path $script:root 'report\generate-report.js'
+    $script:remJs      = Join-Path $script:root 'report\remediation-doc.js'
     $script:work       = Join-Path ([System.IO.Path]::GetTempPath()) ('loa-docxbrand-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $script:work -Force | Out-Null
 
@@ -586,7 +586,7 @@ Describe 'docx brand -- building blocks (node)' -Skip:(-not $script:canRender) {
         @'
 const path = require('path');
 const [root, outPath, pngPath] = process.argv.slice(2);
-const brand = require(path.join(root, 'docx-brand.js'));
+const brand = require(path.join(root, 'report', 'docx-brand.js'));
 const { Packer, HeadingLevel } = require(path.join(root, 'node_modules', 'docx'));
 const fs = require('fs');
 const doc = brand.createDocument({
@@ -702,5 +702,247 @@ Describe 'docx brand -- missing artwork warns loudly and never blocks the docume
         $r.Exists | Should -BeTrue
         $r.StdErr | Should -Match 'brand image not readable'
         (Get-SectionPart $r.Docx 'footer' 'first') | Should -Not -Match '<wp:anchor'
+    }
+}
+
+Describe 'docx brand -- both generators find their default artwork and engagement file at the repository root, one level above report/' -Skip:(-not $script:canRender) {
+    # The two CLIs live in report/ and hand docx-brand.js's parseCli the REPOSITORY ROOT (path.resolve(__dirname, '..')); parseCli defaults to
+    # <dir>/assets and <dir>/LOA-Engagement.json. Every test above passes --assets and --engagement, so none of them proves the DEFAULTS -- and the
+    # defaults are exactly what living in report/ can break. A test that gives parseCli a correct root cannot show that the callers hand it one, so
+    # this runs the two CLIs themselves, copied into a repository root of their own, from a working directory unrelated to it.
+    #
+    # THE FIXTURE is a NEW temp directory, never inside $script:work (whose AfterAll removes recursively):
+    #   <fixture>\report\generate-report.js, remediation-doc.js, docx-brand.js   copies of the repository under test, taken here, so a change to a real file reaches the copy
+    #   <fixture>\assets\                                                          synthetic artwork under the template's file names
+    #   <fixture>\LOA-Engagement.json                                              a synthetic identity with distinctive values
+    #   <fixture>\node_modules                                                     a JUNCTION to the install the repository uses (the CLIs require('docx'))
+    # The junction is the one dangerous thing in here: a recursive delete that followed it would empty the shared install. AfterAll verifies that it is
+    # still the junction this file created, unlinks it WITHOUT recursion, asserts it is gone, and only then removes the fixture directory.
+    BeforeAll {
+        $script:r5 = @{ Fixture = $null; Target = $null }
+
+        # Nothing below is skipped. The render gate that let this Describe run says node and the docx install are present, so a fixture that cannot be
+        # built is a FAILURE (this BeforeAll throws and every It here fails), never a skip.
+        if ($null -eq (Get-Command node -ErrorAction SilentlyContinue)) { throw 'the fixture needs node, which the render gate found' }
+        $install = Join-Path $script:root 'node_modules'
+        if (-not (Test-Path -LiteralPath (Join-Path $install 'docx'))) { throw "the fixture needs the docx package at $install" }
+        # The install the repository uses, resolved to the directory itself (a worktree's node_modules is a junction to the shared install).
+        $linked = [System.IO.Directory]::ResolveLinkTarget($install, $true)
+        $script:r5.Target = if ($null -ne $linked) { $linked.FullName } else { (Get-Item -LiteralPath $install -Force).FullName }
+        if (-not (Test-Path -LiteralPath (Join-Path $script:r5.Target 'docx'))) { throw "the install resolves to $($script:r5.Target), which holds no docx package" }
+
+        function script:Get-R5Sha256 {
+            param([string]$Path)
+            return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.IO.File]::ReadAllBytes($Path)))
+        }
+        function script:New-R5AssetDir {
+            # The file's New-AssetDir idiom (the template's three file names, JPEG fixtures) with bytes that differ per FILE and per SET: a JPEG reader
+            # stops at the end-of-image marker, so a trailer after it changes the bytes and nothing the generators read. Returns file name -> SHA-256.
+            param([string]$Dir, [string]$Tag)
+            New-Item -ItemType Directory -Path $Dir -Force -ErrorAction Stop | Out-Null
+            $hashes = @{}
+            foreach ($n in $script:assetNames) {
+                $b64 = if ($n -eq 'footer-frontpage.jpg') { $script:footerJpegB64 } else { $script:headerJpegB64 }
+                $bytes = [byte[]]([Convert]::FromBase64String($b64) + [System.Text.Encoding]::ASCII.GetBytes("`n$Tag/$n"))
+                [System.IO.File]::WriteAllBytes((Join-Path $Dir $n), $bytes)
+                $hashes[$n] = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
+            }
+            return $hashes
+        }
+        function script:Get-R5MediaHash {
+            # SHA-256 of every picture part of a rendered document; the caller assigns the result before it pipes it.
+            param([string]$Docx)
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($Docx)
+            try {
+                $found = @()
+                foreach ($entry in @($zip.Entries | Where-Object { $_.FullName -like 'word/media/*' -and $_.Name })) {
+                    $buffer = [System.IO.MemoryStream]::new()
+                    $stream = $entry.Open()
+                    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+                    $found += [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($buffer.ToArray()))
+                }
+                return , @($found)
+            } finally { $zip.Dispose() }
+        }
+        function script:Get-R5RepoConfigSnapshot {
+            # What the owner keeps in the repository root: the file LIST of assets/ (names, sizes, times -- never the contents) and the engagement file's
+            # size and time, or the fact that either is absent. Nothing here reads a file.
+            $assetsDir = Join-Path $script:root 'assets'
+            $lines = @()
+            if (Test-Path -LiteralPath $assetsDir) {
+                $lines += @(Get-ChildItem -LiteralPath $assetsDir -Recurse -Force | Sort-Object FullName | ForEach-Object {
+                    '{0}|{1}|{2}|{3}' -f $_.FullName.Substring($assetsDir.Length), $_.PSIsContainer, $(if ($_.PSIsContainer) { 0 } else { $_.Length }), $_.LastWriteTimeUtc.Ticks
+                })
+            } else { $lines += '<no assets directory>' }
+            $engagement = Join-Path $script:root 'LOA-Engagement.json'
+            if (Test-Path -LiteralPath $engagement) {
+                $item = Get-Item -LiteralPath $engagement -Force
+                $lines += ('LOA-Engagement.json|{0}|{1}' -f $item.Length, $item.LastWriteTimeUtc.Ticks)
+            } else { $lines += '<no LOA-Engagement.json>' }
+            return ($lines -join "`n")
+        }
+
+        $script:r5SnapshotBefore = Get-R5RepoConfigSnapshot
+
+        $fixture = Join-Path ([System.IO.Path]::GetTempPath()) ('loa-docxbrand-root-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+        $script:r5.Fixture = $fixture
+        $reportDir = Join-Path $fixture 'report'
+        New-Item -ItemType Directory -Path $reportDir -ErrorAction Stop | Out-Null
+        foreach ($n in @('generate-report.js', 'remediation-doc.js', 'docx-brand.js')) {
+            Copy-Item -LiteralPath (Join-Path $script:root "report\$n") -Destination $reportDir -ErrorAction Stop
+        }
+        $script:r5DefaultArt = New-R5AssetDir -Dir (Join-Path $fixture 'assets') -Tag 'ROOT-DEFAULT'
+        $script:r5OverrideArt = New-R5AssetDir -Dir (Join-Path $fixture 'override\assets') -Tag 'OVERRIDE'
+        @{ ConsultantName = 'Rootdefault Consultant Alpha'; ConsultantRole = 'Rootdefault Role Alpha' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $fixture 'LOA-Engagement.json') -Encoding UTF8
+        @{ ConsultantName = 'Override Consultant Beta'; ConsultantRole = 'Override Role Beta' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $fixture 'override\engagement.json') -Encoding UTF8
+
+        # The junction last, so a failure above leaves nothing dangerous behind. It is VERIFIED at once and again before it is unlinked.
+        $junction = Join-Path $fixture 'node_modules'
+        New-Item -ItemType Junction -Path $junction -Target $script:r5.Target -ErrorAction Stop | Out-Null
+        $link = Get-Item -LiteralPath $junction -Force
+        if ($link.LinkType -ne 'Junction' -or -not [string]::Equals(([string]@($link.Target)[0]).TrimEnd('\'), $script:r5.Target.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "the fixture's node_modules is not the junction to $($script:r5.Target) that was asked for"
+        }
+
+        # A working directory unrelated to everything: empty, and neither the fixture nor the repository.
+        $script:r5Cwd = Join-Path $script:work ('cwd-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:r5Cwd -ErrorAction Stop | Out-Null
+        $generate = Join-Path $reportDir 'generate-report.js'
+        $remediate = Join-Path $reportDir 'remediation-doc.js'
+        $overrideArgs = @('--assets', (Join-Path $fixture 'override\assets'), '--engagement', (Join-Path $fixture 'override\engagement.json'))
+        Push-Location -LiteralPath $script:r5Cwd
+        try {
+            $script:r5DefaultRep = Invoke-Generator $generate $script:assessmentPayload @()
+            $script:r5DefaultRem = Invoke-Generator $remediate $script:remediationPayload @()
+            $script:r5OverrideRep = Invoke-Generator $generate $script:assessmentPayload $overrideArgs
+            $script:r5OverrideRem = Invoke-Generator $remediate $script:remediationPayload $overrideArgs
+        } finally { Pop-Location }
+    }
+
+    AfterAll {
+        $fixture = if ($script:r5) { $script:r5.Fixture } else { $null }
+        if ($fixture -and (Test-Path -LiteralPath $fixture)) {
+            $junction = Join-Path $fixture 'node_modules'
+            try {
+                $link = Get-Item -LiteralPath $junction -Force -ErrorAction SilentlyContinue
+                if ($null -ne $link) {
+                    # Only the junction this file created, and only as a link: a real directory here is refused by the non-recursive delete below.
+                    if ($link.LinkType -ne 'Junction' -or -not [string]::Equals(([string]@($link.Target)[0]).TrimEnd('\'), $script:r5.Target.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+                        throw "refusing to clean up: $junction is not the junction to $($script:r5.Target) that this file created"
+                    }
+                    [System.IO.Directory]::Delete($junction)
+                }
+                if ($null -ne (Get-Item -LiteralPath $junction -Force -ErrorAction SilentlyContinue)) { throw "the junction $junction is still there after it was unlinked" }
+            } finally {
+                # Recursion only once no junction is left under the fixture.
+                if ($null -eq (Get-Item -LiteralPath $junction -Force -ErrorAction SilentlyContinue)) {
+                    Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    It 'is a repository root of its own: outside the repository under test, copies of the three report/ files, the artwork and identity in the root, nothing beside the scripts, a verified junction to the install' {
+        $fixture = $script:r5.Fixture
+        $fixture | Should -Not -BeNullOrEmpty
+        ($fixture.TrimEnd('\') + '\').StartsWith(($script:root.TrimEnd('\') + '\'), [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse -Because 'the fixture lies outside the repository under test'
+        ($fixture.TrimEnd('\') + '\').StartsWith(($script:work.TrimEnd('\') + '\'), [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse -Because 'the fixture lies outside the folder this file removes recursively'
+        foreach ($n in @('generate-report.js', 'remediation-doc.js', 'docx-brand.js')) {
+            (Get-R5Sha256 (Join-Path $fixture "report\$n")) | Should -Be (Get-R5Sha256 (Join-Path $script:root "report\$n")) -Because "report/$n is a copy of the repository's file"
+        }
+        Test-Path -LiteralPath (Join-Path $fixture 'assets') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $fixture 'LOA-Engagement.json') | Should -BeTrue
+        # A default that was looked up beside the scripts would find nothing: the only answer is the root.
+        Test-Path -LiteralPath (Join-Path $fixture 'report\assets') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $fixture 'report\LOA-Engagement.json') | Should -BeFalse
+        $link = Get-Item -LiteralPath (Join-Path $fixture 'node_modules') -Force
+        $link.LinkType | Should -Be 'Junction'
+        ([string]@($link.Target)[0]).TrimEnd('\') | Should -Be $script:r5.Target.TrimEnd('\')
+        Test-Path -LiteralPath (Join-Path $fixture 'node_modules\docx') | Should -BeTrue
+        # The working directory is unrelated and was left untouched.
+        ($script:r5Cwd.TrimEnd('\') + '\').StartsWith(($fixture.TrimEnd('\') + '\'), [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse
+        ($script:r5Cwd.TrimEnd('\') + '\').StartsWith(($script:root.TrimEnd('\') + '\'), [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $script:r5Cwd -Force).Count | Should -Be 0
+    }
+
+    It 'exits 0 and writes the document with no --assets and no --engagement, run from an unrelated working directory (<Name>)' -ForEach @(
+        @{ Name = 'assessment' }, @{ Name = 'remediation' }
+    ) {
+        $r = if ($Name -eq 'assessment') { $script:r5DefaultRep } else { $script:r5DefaultRem }
+        $r.ExitCode | Should -Be 0 -Because $r.StdErr
+        $r.Exists | Should -BeTrue
+    }
+
+    It 'prints no [docx-brand] warning: the default assets directory and engagement file are found at the repository root (<Name>)' -ForEach @(
+        @{ Name = 'assessment' }, @{ Name = 'remediation' }
+    ) {
+        $r = if ($Name -eq 'assessment') { $script:r5DefaultRep } else { $script:r5DefaultRem }
+        $r.StdErr | Should -Not -Match '\[docx-brand\] WARNING' -Because $r.StdErr
+    }
+
+    It 'embeds all three pieces of the default artwork, byte for byte: the document carries the fixture''s pictures (<Name>)' -ForEach @(
+        @{ Name = 'assessment' }, @{ Name = 'remediation' }
+    ) {
+        $r = if ($Name -eq 'assessment') { $script:r5DefaultRep } else { $script:r5DefaultRem }
+        $media = Get-R5MediaHash $r.Docx
+        $media.Count | Should -BeGreaterThan 0 -Because 'the document should carry pictures at all'
+        foreach ($n in $script:assetNames) {
+            $media | Should -Contain $script:r5DefaultArt[$n] -Because "the fixture's assets/$n"
+        }
+    }
+
+    It 'names the default engagement file''s consultant as author and last editor and on the cover (<Name>)' -ForEach @(
+        @{ Name = 'assessment' }, @{ Name = 'remediation' }
+    ) {
+        $r = if ($Name -eq 'assessment') { $script:r5DefaultRep } else { $script:r5DefaultRem }
+        $core = Read-DocxPart $r.Docx 'docProps/core.xml'
+        $core | Should -Match '<dc:creator>Rootdefault Consultant Alpha</dc:creator>'
+        $core | Should -Match '<cp:lastModifiedBy>Rootdefault Consultant Alpha</cp:lastModifiedBy>'
+        $doc = Read-DocxPart $r.Docx 'word/document.xml'
+        $tocIdx = $doc.IndexOf('Table of Contents')
+        $tocIdx | Should -BeGreaterThan 0
+        $cover = $doc.Substring(0, $tocIdx)
+        $cover | Should -Match 'Rootdefault Consultant Alpha'
+        $cover | Should -Match 'Rootdefault Role Alpha'
+    }
+
+    It 'lets an explicit --assets and --engagement win over the root defaults: the override''s pictures and identity appear and the defaults'' do not (<Name>)' -ForEach @(
+        @{ Name = 'assessment' }, @{ Name = 'remediation' }
+    ) {
+        $r = if ($Name -eq 'assessment') { $script:r5OverrideRep } else { $script:r5OverrideRem }
+        $r.ExitCode | Should -Be 0 -Because $r.StdErr
+        $r.StdErr | Should -Not -Match '\[docx-brand\] WARNING' -Because $r.StdErr
+        $media = Get-R5MediaHash $r.Docx
+        foreach ($n in $script:assetNames) {
+            $media | Should -Contain $script:r5OverrideArt[$n] -Because "the override's $n"
+            $media | Should -Not -Contain $script:r5DefaultArt[$n] -Because "the root default's $n must not appear beside an override"
+        }
+        $core = Read-DocxPart $r.Docx 'docProps/core.xml'
+        $core | Should -Match '<dc:creator>Override Consultant Beta</dc:creator>'
+        $core | Should -Not -Match 'Rootdefault'
+        $doc = Read-DocxPart $r.Docx 'word/document.xml'
+        $cover = $doc.Substring(0, $doc.IndexOf('Table of Contents'))
+        $cover | Should -Match 'Override Consultant Beta'
+        $cover | Should -Match 'Override Role Beta'
+        $doc | Should -Not -Match 'Rootdefault'
+    }
+
+    It 'resolves the docx package from the fixture root: upward resolution from report/ reaches the root install through the junction' {
+        $report = Join-Path $script:r5.Fixture 'report'
+        $js = "console.log(require.resolve('docx', { paths: [process.argv[1]] }))"
+        # --preserve-symlinks keeps the path the resolution walked, which shows WHICH node_modules answered; without it Node reports the real path behind the junction.
+        $walked = [string](& node --preserve-symlinks -e $js $report | Select-Object -First 1)
+        $real = [string](& node -e $js $report | Select-Object -First 1)
+        $walked | Should -Not -BeNullOrEmpty
+        $walked.StartsWith((Join-Path $script:r5.Fixture 'node_modules\docx') + '\', [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue -Because "the resolution walked to $walked"
+        $real | Should -Not -BeNullOrEmpty
+        $real.StartsWith((Join-Path $script:r5.Target 'docx') + '\', [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue -Because "the real path behind the junction is $real"
+    }
+
+    It 'leaves the owner''s configuration alone: the repository''s assets/ file list and its LOA-Engagement.json are exactly as they were before the generators ran' {
+        # The fixture lies outside the repository (first It), the generators were handed no path into it, and the documents above carry the fixture's
+        # pictures and identity; this is the evidence that nothing was written there either.
+        Get-R5RepoConfigSnapshot | Should -BeExactly $script:r5SnapshotBefore
     }
 }

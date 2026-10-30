@@ -2497,3 +2497,88 @@ Describe 'PR 3 (audit-log Copilot intensity) -- the Copilot audit state is read 
         }
     }
 }
+
+Describe 'The orchestrator dispatches the five post-processors from postprocess/ (repo root restructure, AST assertions)' {
+    # The post-processors left the repository root for postprocess/. The orchestrator reaches each of them with Join-Path $PSScriptRoot "postprocess\<name>"
+    # (TWO arguments: the analyzer gate allows no new diagnostic, and the three-argument form adds a PSAvoidUsingPositionalParameters warning; the repo's idiom
+    # is the two-argument form with a backslash child path). Every fact below is read off the orchestrator's AST ($script:orchestratorAst, parsed with its
+    # error list asserted empty in the file-level BeforeAll), never matched on source text, so a reformatted line or a reordered argument cannot hide a stale
+    # path: exactly five Join-Path calls end in an M365-*.ps1 file name, each starts at $PSScriptRoot, each child path is exactly the two parts 'postprocess'
+    # and the script's name, each call is assigned to its own variable, the five names are the five post-processors the orchestrator runs (MakeXLS is a
+    # standalone wrapper and is not dispatched), and each target exists. A dispatch left on the bare name (the pre-move form) or on a misspelt folder is
+    # skipped by the orchestrator's own Test-Path guard, so nothing else would notice: the post-processor would simply stop running.
+    BeforeAll {
+        $script:ppRepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        $script:ppCalls = @($script:orchestratorAst.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Join-Path'
+        }, $true))
+        $script:ppDispatches = @(foreach ($call in $script:ppCalls) {
+            $arguments = @($call.CommandElements | Select-Object -Skip 1)
+            $constants = @($arguments | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] })
+            if ($constants.Count -eq 0) { continue }
+            $child = $constants[-1]
+            if ($child.Value -notlike '*M365-*.ps1') { continue }
+            $first = $null
+            if ($arguments.Count -gt 0 -and $arguments[0] -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $first = $arguments[0].VariablePath.UserPath -replace '^[A-Za-z]+:', ''
+            }
+            # CommandAst -> PipelineAst -> AssignmentStatementAst: the variable the dispatch is assigned to
+            $variable = $null
+            $assignment = $call.Parent.Parent
+            if ($call.Parent -is [System.Management.Automation.Language.PipelineAst] -and $assignment -is [System.Management.Automation.Language.AssignmentStatementAst] -and $assignment.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $variable = $assignment.Left.VariablePath.UserPath -replace '^[A-Za-z]+:', ''
+            }
+            [pscustomobject]@{ Child = [string]$child.Value; First = $first; Variable = $variable }
+        })
+    }
+
+    It 'finds exactly five Join-Path calls whose child path ends in an M365-*.ps1 file name' {
+        $script:ppCalls.Count | Should -BeGreaterThan 5 -Because 'non-vacuity: the orchestrator has more Join-Path calls than the five dispatches, so the filter is choosing between them'
+        $script:ppDispatches.Count | Should -Be 5 -Because 'the orchestrator runs five post-processors: Heatmap, SummaryXLS, AssessmentDoc, RemediationPlan and RemediationDoc'
+    }
+
+    It 'dispatches exactly Heatmap, SummaryXLS, AssessmentDoc, RemediationPlan and RemediationDoc -- MakeXLS is a standalone wrapper and is not dispatched' {
+        $names = @($script:ppDispatches | ForEach-Object { ($_.Child -split '[\\/]')[-1] } | Sort-Object)
+        $names -join ';' | Should -BeExactly 'M365-AssessmentDoc.ps1;M365-Heatmap.ps1;M365-RemediationDoc.ps1;M365-RemediationPlan.ps1;M365-SummaryXLS.ps1'
+        $names | Should -Not -Contain 'M365-MakeXLS.ps1'
+    }
+
+    It 'starts the <Name> dispatch at $PSScriptRoot and joins exactly the two parts postprocess and <Name>' -ForEach @(
+        @{ Name = 'M365-Heatmap.ps1' }
+        @{ Name = 'M365-SummaryXLS.ps1' }
+        @{ Name = 'M365-AssessmentDoc.ps1' }
+        @{ Name = 'M365-RemediationPlan.ps1' }
+        @{ Name = 'M365-RemediationDoc.ps1' }
+    ) {
+        $dispatch = @($script:ppDispatches | Where-Object { ($_.Child -split '[\\/]')[-1] -eq $Name })
+        $dispatch.Count | Should -Be 1 -Because "exactly one Join-Path call ends in $Name"
+        $dispatch[0].First | Should -BeExactly 'PSScriptRoot' -Because 'the first argument is the variable $PSScriptRoot, the orchestrator folder'
+        (@($dispatch[0].Child -split '[\\/]') -join '/') | Should -BeExactly "postprocess/$Name" -Because 'the child path is postprocess\<name>: two parts, the folder and the file'
+    }
+
+    It 'assigns the <Name> dispatch to $<Variable>' -ForEach @(
+        @{ Name = 'M365-Heatmap.ps1'; Variable = 'heatmapScript' }
+        @{ Name = 'M365-SummaryXLS.ps1'; Variable = 'summaryXlsScript' }
+        @{ Name = 'M365-AssessmentDoc.ps1'; Variable = 'assessmentDocScript' }
+        @{ Name = 'M365-RemediationPlan.ps1'; Variable = 'remediationScript' }
+        @{ Name = 'M365-RemediationDoc.ps1'; Variable = 'remediationDocScript' }
+    ) {
+        $dispatch = @($script:ppDispatches | Where-Object { ($_.Child -split '[\\/]')[-1] -eq $Name })
+        $dispatch.Count | Should -Be 1 -Because "exactly one Join-Path call ends in $Name"
+        $dispatch[0].Variable | Should -BeExactly $Variable -Because 'the Test-Path guard and the call below it read that variable'
+    }
+
+    It 'finds the dispatched <Name> on disk' -ForEach @(
+        @{ Name = 'M365-Heatmap.ps1' }
+        @{ Name = 'M365-SummaryXLS.ps1' }
+        @{ Name = 'M365-AssessmentDoc.ps1' }
+        @{ Name = 'M365-RemediationPlan.ps1' }
+        @{ Name = 'M365-RemediationDoc.ps1' }
+    ) {
+        $dispatch = @($script:ppDispatches | Where-Object { ($_.Child -split '[\\/]')[-1] -eq $Name })
+        $dispatch.Count | Should -Be 1 -Because "exactly one Join-Path call ends in $Name"
+        $target = Join-Path $script:ppRepoRoot $dispatch[0].Child
+        Test-Path -LiteralPath $target -PathType Leaf | Should -BeTrue -Because "the orchestrator joins the folder of $Name from its own folder and skips the script when it is not there: $($dispatch[0].Child)"
+    }
+}

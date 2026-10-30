@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { REPO_ROOT } = require('./extract.js');
+const { REPO_ROOT, GENERATOR_DIR } = require('./extract.js');
 
 // PREFLIGHT: `docx` is a real prerequisite of both generators -- generate-report.js
 // and remediation-doc.js each `require('docx')` at import time -- but it is installed
@@ -78,7 +78,7 @@ function runGenerator(script, payload, { args = [] } = {}) {
 
   const res = spawnSync(
     process.execPath,
-    [path.join(REPO_ROOT, script), inputPath, outputPath, ...args],
+    [path.join(GENERATOR_DIR, script), inputPath, outputPath, ...args],
     { encoding: 'utf8', cwd: REPO_ROOT, timeout: RUN_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES }
   );
 

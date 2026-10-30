@@ -485,7 +485,7 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $ad -Co
         }
 
         It 'the real AssessmentDoc parser reads the .txt back into the same subscriptions, total and Dynamics accounts' {
-            $docSrc = Get-Content -LiteralPath (Join-Path $script:tsRoot 'M365-AssessmentDoc.ps1') -Raw
+            $docSrc = Get-Content -LiteralPath (Join-Path $script:tsRoot 'postprocess\M365-AssessmentDoc.ps1') -Raw
             $startIdx = $docSrc.IndexOf('function Get-LineValue([string]$line) {')
             $endIdx = $docSrc.IndexOf('Override financial data from HTML heatmap')
             $startIdx | Should -BeGreaterThan -1
@@ -504,7 +504,7 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $ad -Co
         }
 
         It 'the heatmap''s Total Annual Spend KPI on the page is the same bill, and its savings KPI is the headline' {
-            $heatmap = Join-Path $script:tsRoot 'M365-Heatmap.ps1'
+            $heatmap = Join-Path $script:tsRoot 'postprocess\M365-Heatmap.ps1'
             & $heatmap -OutputFolder $script:tsFolder *> $null
             $html = Get-ChildItem $script:tsFolder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
             $html | Should -Not -BeNullOrEmpty -Because 'the heatmap produced its page'

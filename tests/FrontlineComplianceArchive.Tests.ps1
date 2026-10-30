@@ -140,7 +140,7 @@ Describe 'Frontline compliance archive -- the catalogue carries the archive Micr
     BeforeAll {
         # Parsed from the JSON SOURCE, as the BF-135 block in Helpers.Tests.ps1 does, so a loader
         # change cannot mask a catalogue regression.
-        $doc = (Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'M365SkuData.json') -Raw) | ConvertFrom-Json
+        $doc = (Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'data\M365SkuData.json') -Raw) | ConvertFrom-Json
         $script:fcRows = @{}
         foreach ($p in $doc.suiteIncludes.PSObject.Properties) { $script:fcRows[$p.Name] = @($p.Value) }
         $script:fcNames = @{}

@@ -102,7 +102,7 @@ BeforeAll {
     $renderFolder = Join-Path $TestDrive 'archive-consumer-renderer'
     New-Item -ItemType Directory -Path $renderFolder -Force | Out-Null
     (New-ArchiveConsumerHeatmapRow) | Export-Csv -Path (Join-Path $renderFolder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
-    & "$PSScriptRoot\..\M365-Heatmap.ps1" -OutputFolder $renderFolder *> $null
+    & "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -OutputFolder $renderFolder *> $null
     $renderedHeatmap = Get-ChildItem $renderFolder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
     if (-not $renderedHeatmap) { throw 'the heatmap fixture produced no rendered HTML' }
     $renderedHtml = Get-Content $renderedHeatmap.FullName -Raw

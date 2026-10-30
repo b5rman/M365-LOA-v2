@@ -266,7 +266,7 @@ text directly in the page and has no demo or anonymized variant — do not send 
 screenshot of it, outside the engagement team. The remediation plan HTML (file 12) is
 similar: its default output also embeds real data, and the in-browser `?demo=1` view only
 masks names on screen (the underlying page source is unchanged, so it is not safe to hand
-over as a file). Generating `M365-RemediationPlan.ps1` with the `-DemoOutput` switch writes
+over as a file). Generating `postprocess/M365-RemediationPlan.ps1` with the `-DemoOutput` switch writes
 a second, separate file with every identifier replaced server-side before the page is
 written — that file is the only deliverable in this pipeline that is safe to share outside
 the engagement.
@@ -309,27 +309,27 @@ M365-LOA-v08.ps1  (orchestrator)
 └── Stage 6    Post-processors — all run automatically by the orchestrator (each
     │          wrapped in try/catch; a failure logs a warning and does not stop
     │          the audit or the remaining post-processors)
-    ├── modules/ExcelWriter.psm1          ← runs in-process (data already in memory)
+    ├── modules/ExcelWriter.psm1              ← runs in-process (data already in memory)
     │   └── M365_LicenseOptimization_<ts>.xlsx  (9 sheets)
     │
-    ├── M365-Heatmap.ps1                  ← spawned as child process, reads CSVs
+    ├── postprocess/M365-Heatmap.ps1          ← spawned as child process, reads CSVs
     │   └── M365_OptimizationHeatmap_<ts>.html
     │
-    ├── M365-SummaryXLS.ps1               ← reads XLSX → customer-facing copy
+    ├── postprocess/M365-SummaryXLS.ps1       ← reads XLSX → customer-facing copy
     │   └── M365_LicenseAssessment_<ts>.xlsx
     │
-    ├── M365-AssessmentDoc.ps1            ← reads .txt + XLSX → Word report
+    ├── postprocess/M365-AssessmentDoc.ps1    ← reads .txt + XLSX → Word report
     │   └── M365_AssessmentReport_<ts>.docx
     │
-    ├── M365-RemediationPlan.ps1          ← reads CSVs → phased remediation dashboard
+    ├── postprocess/M365-RemediationPlan.ps1  ← reads CSVs → phased remediation dashboard
     │   └── M365_RemediationPlan_<ts>.html
     │
-    └── M365-RemediationDoc.ps1           ← reads CSVs → remediation proposal (calls remediation-doc.js)
+    └── postprocess/M365-RemediationDoc.ps1   ← reads CSVs → remediation proposal (calls report/remediation-doc.js)
         └── M365_RemediationProposal_<ts>.docx
 
 ─── Standalone — not run by the orchestrator, invoke manually ───────────────
 
-M365-MakeXLS.ps1             (reads CSVs → regenerate XLSX without re-running audit)
+postprocess/M365-MakeXLS.ps1 (reads CSVs → regenerate XLSX without re-running audit)
 └── M365_LicenseOptimization_<ts>.xlsx
 ```
 
@@ -358,7 +358,7 @@ all, because profiling is skipped entirely rather than run and fail.
 
 ## Updating SKU Data
 
-`M365SkuData.json` is the single source of truth for SKU reference data: friendly names,
+`data/M365SkuData.json` is the single source of truth for SKU reference data: friendly names,
 suite-to-service-plan mappings, plan capabilities, capability aliases, add-on bundles,
 premium suite lists, and coverage aliases. The main script warns if the file is older
 than 90 days. To refresh SKU friendly names:
@@ -369,7 +369,7 @@ than 90 days. To refresh SKU friendly names:
    This run only reports what it would change. Add `-ReportPath <file.md>` to save the report.
 3. Review the report, then run the same command again with `-Apply`.
 4. Once the names are in and the prices reviewed, update the `Last updated` date in the `_meta`
-   line of `M365SkuData.json`. The 90-day staleness warning reads that date; the tool leaves it
+   line of `data/M365SkuData.json`. The 90-day staleness warning reads that date; the tool leaves it
    alone.
 
 What the tool does:
@@ -387,7 +387,7 @@ What the tool does:
 .\tools\Update-SkuFriendlyNames.ps1 -CsvPath "$HOME\Downloads\Product names and service plan identifiers for licensing.csv" -Apply
 ```
 
-Add each new part number's price row to `M365SkuPricing.csv` in the same change (monthly EUR,
+Add each new part number's price row to `data/M365SkuPricing.csv` in the same change (monthly EUR,
 excluding VAT, list price, annual commitment billed annually; `0.00` only for a genuinely free
 licence). A licence without a price row is read as paid at an unknown price, unless its part number
 or product name marks it as a trial or free licence: either way it adds nothing to the cost or the
@@ -452,18 +452,21 @@ tools/
   Invoke-AuditLogProbe.ps1               # First-run probe of the audit-log collector: one small collection against a tenant; prints counts and the operation and host labels Microsoft returns (exactly what: see the script's help)
 tests/                                   # Pester test suite
   js/                                    # Node test suite for the two docx generators, 184 tests
-M365-Heatmap.ps1                         # Interactive HTML dashboard generator
-M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
-M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
-M365-RemediationPlan.ps1                 # Remediation dashboard HTML generator
-M365-RemediationDoc.ps1                  # Remediation proposal docx generator (calls remediation-doc.js)
-M365-MakeXLS.ps1                         # Standalone: regenerate XLSX from CSVs without re-running the audit
-docx-brand.js                            # The house Word template as code (page geometry, styles, numbering, artwork, cover, TOC) shared by both docx builders
-generate-report.js                       # Node.js docx builder for the assessment report (requires: npm install docx)
-remediation-doc.js                       # Node.js docx builder for the remediation proposal
-M365SkuData.json                         # SKU reference data (names, suite maps, capabilities, aliases)
-M365SkuPricing.csv                       # SKU monthly prices (EUR) — editable CSV
-LOA_RulePack_M365.json                   # Manual audit checklist rules and documentation refs
+postprocess/
+  M365-Heatmap.ps1                       # Interactive HTML dashboard generator
+  M365-SummaryXLS.ps1                    # Customer-facing XLSX post-processor
+  M365-AssessmentDoc.ps1                 # Word assessment report generator (calls report/generate-report.js)
+  M365-RemediationPlan.ps1               # Remediation dashboard HTML generator
+  M365-RemediationDoc.ps1                # Remediation proposal docx generator (calls report/remediation-doc.js)
+  M365-MakeXLS.ps1                       # Standalone: regenerate XLSX from CSVs without re-running the audit
+report/
+  docx-brand.js                          # The house Word template as code (page geometry, styles, numbering, artwork, cover, TOC) shared by both docx builders
+  generate-report.js                     # Node.js docx builder for the assessment report (requires: npm install docx)
+  remediation-doc.js                     # Node.js docx builder for the remediation proposal
+data/
+  M365SkuData.json                       # SKU reference data (names, suite maps, capabilities, aliases)
+  M365SkuPricing.csv                     # SKU monthly prices (EUR) — editable CSV
+  LOA_RulePack_M365.json                 # Manual audit checklist rules and documentation refs
 assets/                                  # Word-document artwork (header-allpages.jpg, header-frontpage.jpg, footer-frontpage.jpg; not tracked in git, a missing file is reported at generation time)
 App registration\
   LOA-App-Registration-Setup.ps1         # App registration + certificate setup

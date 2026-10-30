@@ -355,7 +355,7 @@ BeforeAll {
         $context.UPN = 'render@contoso.com'; $context.DisplayName = 'Render'; $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''
         $row = Build-UserRow -Context $context -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{}
         @($row) | Export-Csv -LiteralPath (Join-Path $Folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
-        & "$script:paRoot\M365-Heatmap.ps1" -OutputFolder $Folder *> $null
+        & "$script:paRoot\postprocess\M365-Heatmap.ps1" -OutputFolder $Folder *> $null
         $htmlPath = Get-ChildItem -LiteralPath $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
         if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
         $html = Get-Content -Raw -LiteralPath $htmlPath

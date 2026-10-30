@@ -922,7 +922,7 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
     It 'the customer workbook list holds it: M365-SummaryXLS.ps1 hides Savings Breakdown and exactly the fourteen audit-log columns the row builder writes after column 108, in order' {
         $tokens = $null
         $parseErrors = $null
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:idfRoot 'M365-SummaryXLS.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:idfRoot 'postprocess\M365-SummaryXLS.ps1'), [ref]$tokens, [ref]$parseErrors)
         @($parseErrors).Count | Should -Be 0 -Because 'the script must parse for its list to be read'
         $assignments = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$customerHiddenColumns' }, $true))
         $assignments.Count | Should -Be 1 -Because 'the script names its hidden columns once'

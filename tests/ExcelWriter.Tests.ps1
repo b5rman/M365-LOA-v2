@@ -722,7 +722,7 @@ Describe 'Primary-tag derivation is a SHARED helper, not a KEEP-IN-SYNC copy (cu
     #>
     BeforeAll {
         $script:excelWriterText = Get-Content -Raw "$PSScriptRoot\..\modules\ExcelWriter.psm1"
-        $script:heatmapText     = Get-Content -Raw "$PSScriptRoot\..\M365-Heatmap.ps1"
+        $script:heatmapText     = Get-Content -Raw "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
         # A re-inlined derivation would split 'All Tags' locally instead of delegating.
         $script:inlineDerivationRx = '(?m)^[ \t]*\$firstTag\s*=\s*"\$\(\$rawAllTags\s*-split'
     }

@@ -1590,12 +1590,12 @@ Describe 'Update-SkuFriendlyNames -- additions without a price row' {
         @($run.Result.AddedWithoutPrice).Count | Should -Be 0
     }
 
-    It 'defaults PricingPath to the repo root price list, and that file reads with this reader (header drift would fail here)' {
+    It 'defaults PricingPath to the price list in the repo data folder, and that file reads with this reader (header drift would fail here)' {
         $toolFile = (Resolve-Path $script:toolPath).Path
         $parsed = [Management.Automation.Language.Parser]::ParseFile($toolFile, [ref]$null, [ref]$null)
         $default = ($parsed.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'PricingPath' }).DefaultValue.Extent.Text
         $default | Should -Match 'M365SkuPricing\.csv'
-        $repoPricing = Join-Path (Split-Path -Parent (Split-Path -Parent $toolFile)) 'M365SkuPricing.csv'
+        $repoPricing = Join-Path (Split-Path -Parent (Split-Path -Parent $toolFile)) 'data\M365SkuPricing.csv'
         Test-Path -LiteralPath $repoPricing | Should -BeTrue
 
         $priced = Read-PricedPartNumberSet -Path $repoPricing

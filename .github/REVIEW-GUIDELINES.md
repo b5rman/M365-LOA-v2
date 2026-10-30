@@ -37,7 +37,7 @@ answers into the finding (or into the "looks good" verdict):
    silent)? Name the test.
 3. **Fixture reaches the branch.** Does the fixture actually take the branch the test
    names (see 3: unset `CaPolicies` silently selects the in-CA-scope branch)?
-4. **Worked figure.** State the euro figure from `M365SkuPricing.csv` for the change
+4. **Worked figure.** State the euro figure from `data/M365SkuPricing.csv` for the change
    (source price, target price, netted legs, the booked `Savings`) and check it against the
    figure in the card's text. A wrong-direction delta is a finding even when the code is
    tidy.
@@ -168,7 +168,7 @@ toward an MDO policy count. MDO coverage strings are joined with `"; "` -- a bar
   unpunctuated needs its own leading period.
 - Customer-facing labels say "assessment", never "recommendation"; assessment
   deliverables never reference the remediation plan (sold separately).
-- SKU friendly names come from `Resolve-SkuFriendlyName` / `M365SkuData.json`; never
+- SKU friendly names come from `Resolve-SkuFriendlyName` / `data/M365SkuData.json`; never
   invent product names or P-tier markers. Microsoft Learn is the only naming authority.
 
 ## 3. Tests (Pester 5)
@@ -204,7 +204,7 @@ version rather than silently skipping.
   tests while printing Failed:0).
 - **Verify absence before asserting it.** Before claiming that a test, drift guard, price
   row, alias entry or helper does not exist, search the PR's own test diff AND the tree
-  (`tests/`, `modules/`, `M365SkuPricing.csv`, `M365SkuData.json`) and cite what you
+  (`tests/`, `modules/`, `data/M365SkuPricing.csv`, `data/M365SkuData.json`) and cite what you
   searched. A "there is no test for X" finding that is contradicted by the diff is worse
   than no finding.
 - **Fixture realism.** Hand-built `[UserContext]` fixtures must set `CaPolicies`,

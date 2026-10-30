@@ -50,7 +50,7 @@ BeforeAll {
         $folder = Join-Path $TestDrive ('archive-waste-render-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path $folder | Out-Null
         $Row | Export-Csv -LiteralPath (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
-        & "$PSScriptRoot\..\M365-Heatmap.ps1" -OutputFolder $folder *> $null
+        & "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -OutputFolder $folder *> $null
         $htmlPath = Get-ChildItem -LiteralPath $folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
         if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
         $html = Get-Content -Raw -LiteralPath $htmlPath

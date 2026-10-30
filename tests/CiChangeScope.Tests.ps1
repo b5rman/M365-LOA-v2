@@ -818,11 +818,23 @@ Describe 'The Markdown-only skip rests on no code reading a tracked Markdown fil
         $alternatives = @($names | Sort-Object -Unique | ForEach-Object { [regex]::Escape($_) }) + '\*\.md'
         $pattern = [regex]::new('(?<![\w.-])(?:' + ($alternatives -join '|') + ')(?![\w])', [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, Multiline, Compiled')
 
-        $files = @(foreach ($directory in 'tests', 'tools', 'modules', 'scenarios', 'remediation') {
+        $files = @(foreach ($directory in 'tests', 'tools', 'modules', 'scenarios', 'remediation', 'postprocess', 'report') {
                 $full = Join-Path $script:repoRoot $directory
                 if (Test-Path -LiteralPath $full) { Get-ChildItem -LiteralPath $full -File -Recurse | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.js' } }
             }
             Get-ChildItem -LiteralPath $script:repoRoot -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.js' })
+        # The post-processors and the Word generators moved out of the root into postprocess/ and report/. A directory list that stopped naming either
+        # would leave every other file scanned and this It green, so the scan has to be shown to include each of them. The expected names come from the
+        # two folders themselves (not from git, which a mutation harness' copy does not have, and not from the list above), so dropping a folder from
+        # that list cannot also drop it from here.
+        $scanned = @($files | ForEach-Object { [System.IO.Path]::GetRelativePath($script:repoRoot, $_.FullName).Replace('\', '/') })
+        $expectedPostprocess = @(Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'postprocess') -File | Where-Object { $_.Extension -eq '.ps1' } | ForEach-Object { 'postprocess/' + $_.Name })
+        $expectedReport = @(Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'report') -File | Where-Object { $_.Extension -eq '.js' } | ForEach-Object { 'report/' + $_.Name })
+        $expectedPostprocess.Count | Should -BeGreaterOrEqual 6 -Because 'six post-processors live in postprocess/; fewer would make the check below prove less than it claims'
+        $expectedReport.Count | Should -BeGreaterOrEqual 3 -Because 'three Word generator files live in report/ (docx-brand.js, generate-report.js, remediation-doc.js)'
+        foreach ($relative in @($expectedPostprocess) + @($expectedReport)) {
+            $scanned | Should -Contain $relative -Because "$relative is code the Markdown-only skip rests on, so the scan has to read it"
+        }
         $mentions = [System.Collections.Generic.List[string]]::new()
         foreach ($file in $files) {
             $text = [System.IO.File]::ReadAllText($file.FullName)

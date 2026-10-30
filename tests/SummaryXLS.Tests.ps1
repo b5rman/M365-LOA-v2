@@ -11,7 +11,7 @@ using module ..\modules\Classes.psm1
 $script:hasImportExcel = [bool](Get-Module -ListAvailable ImportExcel)
 
 BeforeAll {
-    $script:scriptPath = "$PSScriptRoot\..\M365-SummaryXLS.ps1"
+    $script:scriptPath = "$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1"
     if ($script:hasImportExcel) {
         Import-Module ImportExcel -DisableNameChecking -Force
     }
@@ -343,7 +343,7 @@ Describe 'M365-SummaryXLS.ps1 -- BF-142 category-split lockstep (source invarian
     # source scan because the rename table and colour map are static data the ImportExcel-
     # gated behavioural tests never exercise. No -Skip: reads source text only.
     BeforeAll {
-        $script:sxlsSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-SummaryXLS.ps1" -Raw
+        $script:sxlsSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1" -Raw
         $script:sxlsSrc.Length | Should -BeGreaterThan 10000 -Because 'non-vacuity: the script source must actually be read'
     }
 
@@ -523,7 +523,7 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
 
         $sxParseErrors = $null
         $sxAst = [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path "$PSScriptRoot\..\M365-SummaryXLS.ps1").Path, [ref]$null, [ref]$sxParseErrors)
+            (Resolve-Path "$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1").Path, [ref]$null, [ref]$sxParseErrors)
         @($sxParseErrors) | Should -BeNullOrEmpty -Because 'a partial AST of an unparseable script would still yield map keys'
         $mapAssign = @($sxAst.FindAll({
             param($n)
@@ -703,7 +703,7 @@ Describe 'M365-SummaryXLS.ps1 -- every emitted tier has a colour (source invaria
     BeforeAll {
         $script:tierParseErrors = $null
         $sxAstT = [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path "$PSScriptRoot\..\M365-SummaryXLS.ps1").Path, [ref]$null, [ref]$script:tierParseErrors)
+            (Resolve-Path "$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1").Path, [ref]$null, [ref]$script:tierParseErrors)
         @($script:tierParseErrors) | Should -BeNullOrEmpty -Because 'a partial AST would still yield map keys'
         $tierAssign = @($sxAstT.FindAll({
             param($n)

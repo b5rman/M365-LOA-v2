@@ -108,7 +108,7 @@ BeforeAll {
         New-Item -ItemType Directory -Force -Path $folder | Out-Null
         $csv = Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv'
         (New-AswHeatmapRow -Recommendation $Recommendation) | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
-        & "$PSScriptRoot\..\M365-Heatmap.ps1" -OutputFolder $folder *> $null
+        & "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -OutputFolder $folder *> $null
         $htmlPath = Get-ChildItem -LiteralPath $folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
         if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
         $html = Get-Content -Raw -LiteralPath $htmlPath
@@ -138,7 +138,7 @@ BeforeAll {
         $folder = Join-Path $TestDrive ('archive-heatmap-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path $folder | Out-Null
         $Rows | Export-Csv -LiteralPath (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
-        & "$PSScriptRoot\..\M365-Heatmap.ps1" -OutputFolder $folder *> $null
+        & "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -OutputFolder $folder *> $null
         $htmlPath = Get-ChildItem -LiteralPath $folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
         if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
         return Get-Content -Raw -LiteralPath $htmlPath
@@ -498,7 +498,7 @@ Describe 'Archive storage warning reporting surfaces' {
     }
 
     It 'declares a distinct archive-warning heatmap tile and neutral action guidance' {
-        $heatmap = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1"
+        $heatmap = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
         $heatmap | Should -Match "Label='Archive Storage Warning'.*TagKey=@\('ARCHIVE_STORAGE'\)"
         $heatmap | Should -Match "'Archive Storage Warning':'Measured archive capacity and entitlement"
     }

@@ -2,7 +2,7 @@
 # -PayloadOnly keeps node out of the test path; the docx step is covered by the
 # real-data smoke in the plan's final task.
 BeforeAll {
-    $script:scriptPath = "$PSScriptRoot\..\M365-RemediationDoc.ps1"
+    $script:scriptPath = "$PSScriptRoot\..\postprocess\M365-RemediationDoc.ps1"
 
     function script:New-DocFixtureRun {
         param([string]$Folder, [string]$Ts = '20990101_000000')
@@ -221,7 +221,7 @@ Describe 'remediation-doc.js customer wording (Bruno 2026-07-20)' {
         # Effort/pricing is scoped separately; the deliverable must not pre-commit the
         # commercial model in customer text. Only CODE lines are checked -- the two
         # engineering comments explaining the no-hours design decision may stay.
-        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js" |
+        $codeLines = Get-Content "$PSScriptRoot\..\report\remediation-doc.js" |
             Where-Object { $_.TrimStart() -notlike '//*' }
         ($codeLines -join "`n") | Should -Not -Match 'fixed-price'
     }
@@ -230,7 +230,7 @@ Describe 'remediation-doc.js customer wording (Bruno 2026-07-20)' {
         # [Account manager: adapt this section to the customer] is an internal stage
         # direction that was rendered as literal bold pink italic text on the closing
         # page -- must never reach a customer deliverable.
-        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js" |
+        $codeLines = Get-Content "$PSScriptRoot\..\report\remediation-doc.js" |
             Where-Object { $_.TrimStart() -notlike '//*' }
         ($codeLines -join "`n") | Should -Not -Match ([regex]::Escape('[Account manager:'))
     }
@@ -238,20 +238,20 @@ Describe 'remediation-doc.js customer wording (Bruno 2026-07-20)' {
     It 'No customer-facing txt() carries "We recommend" (advisory tone / terminology rule)' {
         # "We recommend" is directive tone and pre-empts the customer's own decision --
         # banned the same way "recommendation" is banned elsewhere in this deliverable.
-        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js" |
+        $codeLines = Get-Content "$PSScriptRoot\..\report\remediation-doc.js" |
             Where-Object { $_.TrimStart() -notlike '//*' }
         ($codeLines -join "`n") | Should -Not -Match 'We recommend'
     }
 
     It 'Closing page points readers at the interactive dashboard without directive tone' {
-        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js"
+        $codeLines = Get-Content "$PSScriptRoot\..\report\remediation-doc.js"
         ($codeLines -join "`n") | Should -Match ([regex]::Escape('For per-user detail, see the interactive remediation dashboard, which provides drill-down for every work package.'))
     }
 }
 
 Describe 'remediation-doc.js payload validation (TargetLicense required)' {
     BeforeAll {
-        $script:jsText = (Get-Content "$PSScriptRoot\..\remediation-doc.js") -join "`n"
+        $script:jsText = (Get-Content "$PSScriptRoot\..\report\remediation-doc.js") -join "`n"
     }
 
     It 'Requires plan.TargetLicense in the shape validator (a dropped section fails loud, never silent)' {
@@ -272,7 +272,7 @@ Describe 'remediation-doc.js payload validation (TargetLicense required)' {
 
 Describe 'remediation-doc.js License Right-Sizing section' {
     BeforeAll {
-        $script:jsAll   = Get-Content "$PSScriptRoot\..\remediation-doc.js"
+        $script:jsAll   = Get-Content "$PSScriptRoot\..\report\remediation-doc.js"
         $script:jsText  = ($script:jsAll -join "`n")
         # Code lines only (top-of-file '// ...' comment carries the sole em-dash and
         # is excluded), matching the file's existing customer-wording test idiom.
