@@ -2262,8 +2262,10 @@ function Write-AuditLogDrainWarning {
 
 # Why the drain ended, read off the state it ended in, as the last clause of its summary line. Stopped is $true when it ended with
 # something left or on an error. Searches still running are left only by the deadline (the loop goes round while one runs and the time
-# allows another round); slices still queued with nothing running are left when submitting stopped for good (a throttle that could not
-# be waited out); the family warnings name the causes.
+# allows another round). Slices still queued with nothing running are left only when submitting stopped for good, which has three
+# causes: a throttle whose time could not be waited out or that carried none, the request wrapper refusing to start a submission with
+# under one whole second of the deadline left (a throttle with no time), and the submission loop's own pass limit. The clause names
+# none of them; the family warnings and the log do.
 function Get-AuditLogDrainStopReason {
     [OutputType([hashtable])]
     param([Parameter(Mandatory)][hashtable]$State)
@@ -2375,9 +2377,10 @@ function Complete-AuditLogQueries {
         drain re-enables progress for its own scope, as Get-PstnData does; Invoke-GraphWithRetry suppresses it again inside
         every Graph call. Many hosts do not show the bar and no transcript carries it, so the drain also writes console lines,
         counts only: before its first request "Reading the audit log: N search(es) submitted, Q waiting to be submitted; this
-        waits up to W minute(s) ..." (DarkGreen, and the same text as an INFO line); while it waits, right before a sleep and
-        at most once every 60 seconds of its own clock, "Still reading the audit log after E of up to W minute(s): " and the
-        bar's text (DarkGreen, console only); and at the end one line and the same text as an INFO line, "Audit log: R
+        waits up to W minute(s) ..." (DarkGreen, and the same text as an INFO line); while searches are running, right before
+        it sleeps between rounds and at most once every 60 seconds of its own clock, "Still reading the audit log after E of
+        up to W minute(s): " and the bar's text (DarkGreen, console only; no such line while nothing runs and the request
+        wrapper itself waits for a submission's not-before time); and at the end one line and the same text as an INFO line, "Audit log: R
         record(s), S of T slice(s) drained, F family(ies) complete, D-day window; " and why it ended: "nothing left to read"
         (DarkGreen), or in Yellow "stopped at the W-minute limit with N search(es) still running" (" and Q not submitted" when
         slices were never submitted), "submitting stopped with Q slice(s) not submitted" or "stopped on an unexpected error".
