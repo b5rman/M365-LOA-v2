@@ -764,7 +764,7 @@ function Build-ExecutiveSummary {
     # run 20260831_081535 printed "1 user / EUR 0,00" for a EUR 145.20 idle Power BI Pro seat.
     # A printed zero asserts there is nothing here; blank says the euros sit elsewhere, which
     # is exactly the treatment the Copilot Watchlist row already gets. Blank contributes
-    # nothing to $tier1Total (derived independently at :1097), so reconciliation is untouched.
+    # nothing to $tier1Total (derived independently in Export-OptimizationSummaryText), so reconciliation is untouched.
     # The LABEL stays byte-identical -- it is pinned, and the explanatory wording belongs in
     # the .txt zero branch where no pin constrains it.
     # The test is -ne 0, NOT -gt 0: compliance netting can in principle drive a category
@@ -916,7 +916,7 @@ function Build-ExecutiveSummary {
     # finally matches what the label claims. Finding #12 (2026-07-20): the Amount had the
     # identical gap -- 226's own euros book under that separate category, never read by
     # catSavings('Device Account Review') alone -- fixed with the same two-category sum
-    # idiom already used at :227/:268.
+    # idiom (see the Zero M365 Usage row).
     # BF-025 (2026-08-16): the second term was 'Intune Shelfware', which is 225's category
     # (Intune assigned, ZERO enrolled devices) -- the opposite population to 226's. Renaming
     # 226's category to 'Intune Device Reclaim' means this term must be REPLACED, never
@@ -960,7 +960,7 @@ function Build-ExecutiveSummary {
     # (040-Dormant.ps1 sets $rec.Savings = 0 on the card), so the $catSavings figure shown
     # here was ALWAYS a co-fired secondary finding's euros (e.g. an idle add-on reclaim on a
     # stale-primary row) -- never this tag's own money. Count-only, mirroring the Copilot
-    # Watchlist row (:436). The Tier-2 SUBTOTAL is computed independently and unchanged.
+    # Watchlist row. The Tier-2 SUBTOTAL is computed independently and unchanged.
     & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) "" ""
 
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
@@ -1712,7 +1712,7 @@ function Export-OptimizationSummaryText {
     $dormantCount    = & $catCount "Dormant"
     $disabledCount   = & $catCount "Disabled Account"
     # BF-142: two-category sum, the .txt twin of Build-ExecutiveSummary's Zero M365 Usage
-    # row (:204). 050's BACKGROUND_SYNC arms carry 'Background Sync Only' so the dashboards
+    # row. 050's BACKGROUND_SYNC arms carry 'Background Sync Only' so the dashboards
     # can attribute their euros to the sync lens; this narrative counter still describes the
     # whole zero-usage population and also feeds $totalIdentifiedWaste below.
     $noActivityCount = (& $catCount "No Activity") + (& $catCount "Background Sync Only")
@@ -1794,7 +1794,7 @@ function Export-OptimizationSummaryText {
     # $copilotAtRiskSavTag intentionally NOT computed: COPILOT_WATCHLIST is unconditionally
     # Savings=0 (100-CopilotAdoption.ps1), so a tag-based tagSavings sum here would only ever
     # be someone ELSE's money from a co-fired tag on the same user -- mirrors the CSV's own
-    # Watchlist row (Build-ExecutiveSummary :435), which renders count-only with no Amount.
+    # Watchlist row (in Build-ExecutiveSummary), which renders count-only with no Amount.
 
     # -- Tag-level counters (from the structured 'All Tags' column) --
     # Patterns that have no corresponding structured tag (pure rec-text sub-classifications
@@ -1919,7 +1919,7 @@ function Export-OptimizationSummaryText {
     # read 'Licensing check flags: 0 total' in the .txt and Word summary while the CSV
     # reported the user.
     # FRONTLINE_COMPLIANCE IS NOW IN THIS TOTAL. It renders as an indented sub-line of this
-    # very figure (:1726), so a tenant whose only compliance finding was 3 frontline breaches
+    # very figure (the "Frontline desktop breach" line), so a tenant whose only compliance finding was 3 frontline breaches
     # read "Licensing check flags: 0 total" with "3" printed underneath it -- the block
     # violating the invariant its own neighbouring comment states, that the sub-lines are the
     # members summing into the total.
@@ -2004,9 +2004,9 @@ function Export-OptimizationSummaryText {
     # ── Tier 1 / Tier 2 subtotals ──
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
     # are full-reclaim categories (Tier=1 in their scenarios) belonging in Quick Wins.
-    # 'Teams Standalone Shelfware' added (twin of Build-ExecutiveSummary :237/:244, finding
+    # 'Teams Standalone Shelfware' added (twin of Build-ExecutiveSummary's row and $tier1Savings list, finding
     # #14 2026-07-20): 091's full-reclaim branch is Tier=1, so it belongs in Quick Wins like
-    # every sibling Tier-1 category, and MUST also be excluded from $tier2Total below (:774)
+    # every sibling Tier-1 category, and MUST also be excluded from $tier2Total below
     # or its euros would double-count across both subtotals.
     # 'Background Sync Only' added (BF-142, twin of Build-ExecutiveSummary's $tier1Savings inclusion list): 050's
     # abandoned-device arm is Tier=1 full-cost. $tier2Total below derives from this list,
@@ -2076,7 +2076,7 @@ function Export-OptimizationSummaryText {
     # is computed independently and is unaffected.
     $cpcReclaimSav            = & $tagSliceSavings @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
     $cpcReclaimCount          = & $tagCount   @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
-    # Task 6: .txt twin of the exec-CSV Tier-2 Power BI activity row above (:526-ish).
+    # Task 6: .txt twin of the exec-CSV Tier-2 Power BI activity row above.
     $pbiActivitySav           = & $tagSliceSavings @('PBI_SHELFWARE','PBI_VIEWER_FREE')
     # B1: .txt twin of the exec-CSV Tier-2 Power BI PPU row. Same two tags, same slices --
     # PBI_PPU_UNRESOLVED is excluded on both surfaces (always Savings 0).
@@ -2095,14 +2095,14 @@ function Export-OptimizationSummaryText {
     $nonHumanCount            = & $tagCount   @('NON_HUMAN_PREMIUM')
     $exoShelfwareSav          = & $catSavings "Exchange Shelfware"
     $exoShelfwareCount        = & $catCount   "Exchange Shelfware"
-    # Twin of Build-ExecutiveSummary :237 -- same tagCount/catSavings idiom.
+    # Twin of Build-ExecutiveSummary's Teams Standalone Shelfware row -- same tagCount/catSavings idiom.
     $teamsStandaloneShelfwareSav   = & $catSavings "Teams Standalone Shelfware"
     $teamsStandaloneShelfwareCount = & $tagCount   @('TEAMS_STANDALONE_SHELFWARE')
     # Mirrors Build-ExecutiveSummary's "Device Account / Stale Intune device reclaim" row
-    # (:299) exactly: 226-IntuneDeviceStale's tags carry their own category, so
+    # exactly: 226-IntuneDeviceStale's tags carry their own category, so
     # catCount/catSavings('Device Account Review') alone misses that half of both the
     # count and the euros. Same two-category-sum idiom.
-    # BF-025: this second term must stay in lockstep with its twin at :309 -- it was
+    # BF-025: this second term must stay in lockstep with its twin in Build-ExecutiveSummary -- it was
     # 'Intune Shelfware' (225's ZERO-device category) and is now 226's own
     # 'Intune Device Reclaim'. A test pins the .txt figure to the CSV figure, so the two
     # sites move together or that pin fails.
@@ -2323,7 +2323,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Teams Unbundling (zero Teams on bundled suite)    : $E$($teamsUnbundlingSavings.ToString('N2'))  ($teamsUnbundlingCount users)")
     [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
     [void]$sb.AppendLine("    Cloud PC reclaim / downsize (dormant/low usage)  : $E$($cpcReclaimSav.ToString('N2'))  ($cpcReclaimCount users)")
-    # Union-safe count (matches the CSV row at :532): 176-PowerBiActivityRightsize emits at
+    # Union-safe count (matches the CSV row in Build-ExecutiveSummary): 176-PowerBiActivityRightsize emits at
     # most one rec per user so PBI_SHELFWARE/PBI_VIEWER_FREE are exclusive today and the plain
     # sum equals the union, but the two surfaces must never disagree if that ever changes.
     [void]$sb.AppendLine("    Power BI Pro unused / viewer on capacity         : $E$($pbiActivitySav.ToString('N2'))  ($(& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) users)")
@@ -2334,7 +2334,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $adminReviewCount users (hygiene review -- no savings booked under this finding)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
-    # run-review item B (2026-07-24): count-only, mirrors the CSV row (:304-309).
+    # run-review item B (2026-07-24): count-only, mirrors the CSV row (Build-ExecutiveSummary's Stale Sign-In row).
     # STALE_SIGNIN is unconditionally Savings=0, so any euro figure here was always a
     # co-fired secondary finding's money. The Tier 2 Subtotal is computed independently.
     $staleSignInCount = & $catCount   "Stale Sign-In"
@@ -2350,7 +2350,7 @@ function Export-OptimizationSummaryText {
     # passing -SubscribedSkus identically to BOTH generators, and omitting it produced a
     # WRONG figure rather than an absent one. $UserRows is Mandatory here, so instead sum
     # savings directly from it, exactly mirroring Build-ExecutiveSummary's own $totalSavings
-    # (:106-107) -- this is now independent of the pool parameter entirely.
+    # -- this is now independent of the pool parameter entirely.
     $txtTotalSavingsNoPool = ($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $txtTotalSavingsNoPool) { $txtTotalSavingsNoPool = 0 }
     $txtOtherSavings = [math]::Round($txtTotalSavingsNoPool - ($tier1Total + $tier2Total), 2)
@@ -2721,8 +2721,8 @@ function Export-OptimizationSummaryText {
         [void]$sb.AppendLine("  Legacy Marketing licences    : $txtLegacyMarketing account(s) hold D365_MARKETING_USER$legacyMarketingRetired, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal")
     }
 
-    # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only
-    # when it matches ':\s*\d+', and :347 drops it when the value is exactly '0'. Leading
+    # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1's COMPLIANCE test captures a line only
+    # when it matches ':\s*\d+', and its -ne '0' skip drops it when the value is exactly '0'. Leading
     # with "no DLP policies..." would be silently dropped -- the exact failure PR #227 fixed.
     # Gates KEPT IDENTICAL to Build-ExecutiveSummary's; a behavioural parity matrix fails if
     # either side moves alone. Placement inside LICENSING COMPLIANCE is what routes it into

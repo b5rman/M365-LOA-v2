@@ -436,7 +436,7 @@ Describe 'generate-report.js -- the Purview notice is not framed as a licensing 
     # banned-phrase tests guard the emitted STRINGS in SummaryEngine.psm1 and structurally cannot
     # see this frame, which lives in the JS renderer.
     #
-    # Source-invariant per this file's own convention (line 19): generate-report.js is not unit
+    # Source-invariant per this file's own convention (stated in its header): generate-report.js is not unit
     # tested, so its behaviour is pinned by literal substring plus a syntax check.
     BeforeAll {
         $script:pvJsPath = "$PSScriptRoot\..\report\generate-report.js"
@@ -468,7 +468,7 @@ Describe 'generate-report.js -- the Purview notice is not framed as a licensing 
         $script:pvJsSrc.Contains('Compliance gaps represent licenses that may need to be added to maintain policy coverage.') | Should -BeTrue
     }
 
-    # -Skip: at the It, not Set-ItResult inside it, matching tests/HeatmapHtml.Tests.ps1:7-11
+    # -Skip: at the It, not Set-ItResult inside it, matching the $script:hasNode probe in tests/HeatmapHtml.Tests.ps1
     # where node is documented as an OPTIONAL dependency. A skip is VISIBLE in the Pester
     # summary; a mid-body Set-ItResult reads as a pass in some reporters.
     #

@@ -92,7 +92,7 @@
                 # 20260825 run that card is 070-DuplicateDetection. Tag-scoped for that reason;
                 # Test-SkuClaimedByPrior is the canonical single-SKU form (the idiom 230/240 use).
                 # TWO axes, and BOTH are required -- neither helper alone is the predicate:
-                #   Test-SkuClaimedByPrior is TAG-scoped but NOT savings-aware (Helpers:4-26 --
+                #   Test-SkuClaimedByPrior is TAG-scoped but NOT savings-aware (in Helpers.psm1 --
                 #     it returns true on any stamp, including a Savings=0 blocked/hedged card,
                 #     which by this repo's rule is not a claim at all).
                 #   Get-PriorClaimedSkus IS savings-aware but tag-AGNOSTIC, so it also catches

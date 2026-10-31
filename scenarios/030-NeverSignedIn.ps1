@@ -92,7 +92,7 @@
         # matches room_ and conf_ -- exactly how such an account is named), and the flat
         # "genuinely never signed in" branch, which books full AnnualCost at High on the
         # strongest claim this file makes. Authoritative AND HasUsage: HasUsage alone is
-        # also true on the VoIP-proxy fallback (Helpers.psm1:1965), and a proxy must never
+        # also true on the VoIP-proxy fallback (Helpers.psm1's Test-HasPstnEvidence), and a proxy must never
         # delete a finding.
         $pstn030 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $hasLivePstn030 = ($pstn030.Authoritative -and $pstn030.HasUsage)
@@ -151,7 +151,7 @@
                     $hr.Text = $hr.Text -replace ' Potential annual savings: \S+', ''
                     # Deliberately NOT stripping other euro figures. Only a
                     # "LABEL: EUR amount" at END of body badges -- all six
-                    # extractAmount patterns are end-anchored (M365-Heatmap.ps1:3000-3014),
+                    # extractAmount patterns are end-anchored (in M365-Heatmap.ps1),
                     # so "potential net savings EUR X/yr" and "unused license spend
                     # (EUR X/yr)" never chip. Keeping the figure as conditional prose
                     # IS the repo convention (215/150/080; the pattern-6 comment calls
@@ -418,7 +418,7 @@
         # calls and generates no interactive sign-in at all, so it looks never-signed-in.
         # Test-HasPstnEvidence folds Direct Routing into its combined count, catching
         # DR-only tenants where getPstnCalls returns zero rows. Authoritative AND HasUsage:
-        # HasUsage is also true on the VoIP-proxy branch (Helpers.psm1:1965), and a proxy
+        # HasUsage is also true on the VoIP-proxy branch (Helpers.psm1's Test-HasPstnEvidence), and a proxy
         # must never delete a finding. Conjuncted into the SHAPE so it covers all three
         # exits (blocked, money, prose) with one change.
         # A real Teams call, private chat or ORGANIZED meeting is direct human activity
@@ -914,7 +914,7 @@
                 # segments on the 20260824 reference run). Split into evidence (19 words)
                 # and option (27 words); every fact is unchanged. The option now leads
                 # "Consider ", which is in the renderers' CLOSED isAdvisory set
-                # (M365-Heatmap.ps1:2868), so it floats to the end of the bullet list where
+                # (M365-Heatmap.ps1's isAdvisory), so it floats to the end of the bullet list where
                 # an action belongs -- do not reword that lead without updating both
                 # renderer copies. Text-only -- Savings/Tier/Confidence unchanged.
                 #

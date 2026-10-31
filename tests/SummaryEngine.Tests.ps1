@@ -805,7 +805,7 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
 Describe 'Export-ExecutiveSummaryCsv / Export-DeltaReport -- CSV formula-injection sanitization (DR-019a)' {
     It 'Quote-prefixes a formula-leading tenant display-name cell in the exec-summary CSV' {
         # TenantDisplayName flows into a Users-column cell via Build-ExecutiveSummary's own
-        # "Overview"/"Tenant" row (SummaryEngine.psm1:197) -- it is Entra/customer-supplied
+        # "Overview"/"Tenant" row (in SummaryEngine.psm1) -- it is Entra/customer-supplied
         # free text, exactly the class of untrusted value ConvertTo-CsvSafeRows already
         # guards for the SkuInventory/LicenseGroups/ServicePlanDetail Export-Csv paths.
         $rows = @(
@@ -2090,7 +2090,7 @@ Describe 'Product section stays count-only by design (decision D7)' {
     It 'A Product-section row shows no Amount even when its underlying finding carries real savings' {
         # Contrast the Windows License Waste fix above: WINDOWS_WASTE was an ISOLATED
         # blank-amount gap among money-showing Tier-2 peers. The 'Product' section
-        # (:381-393) is a uniform, documented count-only convention (decision D7) --
+        # (in Build-ExecutiveSummary) is a uniform, documented count-only convention (decision D7) --
         # this fixture proves the blank is deliberate (non-zero savings still renders
         # blank), not an artifact of an all-zero-savings fixture.
         $rows = @(
@@ -3735,14 +3735,14 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
             }
             $parsed = Invoke-AssessmentDocParse -TxtLines $lines
             $row = @($parsed.compliance | Where-Object { $_[0] -eq 'Purview deployment' })
-            $row.Count | Should -Be 1 -Because 'a label carrying a colon, or a value not starting with a digit, drops the row entirely -- M365-AssessmentDoc.ps1:342 requires ":\s*\d+" and :347 skips a bare 0'
+            $row.Count | Should -Be 1 -Because 'a label carrying a colon, or a value not starting with a digit, drops the row entirely -- the COMPLIANCE parser in M365-AssessmentDoc.ps1 requires ":\s*\d+" and its zero-count skip drops a bare 0'
             $row[0][1] | Should -BeLike '0 DLP policies*'
             $row[0][1] | Should -BeLike '*labels only when active*'
         }
 
         It 'a NON-DLP-leading line still reaches the Word payload (labels-only, retention-only)' {
             # The other parser test uses D=0, so the value always led with '0 DLP policies'.
-            # M365-AssessmentDoc.ps1:342 needs ':\s*\d+' -- if the labels or retention clause
+            # M365-AssessmentDoc.ps1's COMPLIANCE test needs ':\s*\d+' -- if the labels or retention clause
             # ever stopped leading with a digit, the .txt line would still be PRESENT (so the
             # parity matrix stays green) while the Word row vanished. Isolate each axis.
             $cases = @(
@@ -3773,7 +3773,7 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
 
 Describe 'Posture rows survive the entitlement suffix on coverage cells' {
     # OutputWriter now emits 'Advanced (entitlement)' rather than a bare 'Advanced'. The six
-    # posture counters at SummaryEngine.psm1:736-738 / :745-747 read those cells; left on
+    # posture counters ($secBasic/$secAdv/$secE5 and $compBasic/$compAdv/$compE5 in SummaryEngine.psm1) read those cells; left on
     # -eq they would all silently drop to zero and six executive-summary rows would read 0.
     # A grep anchored on "Coverage'] -eq" misses them entirely -- they are written
     # $_.'Security Coverage' -eq, with no bracket.
@@ -3810,7 +3810,7 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
     # Savings Breakdown reads INACTIVE_ADDON=145.20. A printed zero asserts there is no
     # money here. Blank says the euros sit elsewhere, which is the treatment the Copilot
     # Watchlist row already gets. Blank contributes nothing to $tier1Total (derived
-    # independently at :1097), so reconciliation is untouched.
+    # independently in Export-OptimizationSummaryText), so reconciliation is untouched.
     It 'renders count-only when the euros are booked under another primary finding' {
         $rows = @(
             (New-MockUserRow -UPN 'c@x.com' -AnnualCost 588.48 -Savings 588.48 `
@@ -3833,7 +3833,7 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
         [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]145.20)
     }
 
-    It 'keeps the Category label byte-identical (pinned at SummaryEngine.Tests.ps1:1116)' {
+    It 'keeps the Category label byte-identical (pinned by the ''Tier 1 shelfware row label'' It of this file)' {
         $rows = @((New-MockUserRow -UPN 'c@x.com' -Category 'Shared Mailbox Candidate' -Tags 'INACTIVE_ADDON'))
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
@@ -3984,7 +3984,7 @@ Describe 'PURVIEW DEPLOYMENT NOTICE' {
             $lines = New-PvTxt -D 0 -L 0 -R 0 -Stamp 'PVTXT01'
             $hit = @($lines | Where-Object { $_ -match '^\s*Purview deployment\s*:' })
             $hit.Count | Should -Be 1
-            $hit[0] | Should -Match ':\s*\d+' -Because 'M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only when it matches this'
+            $hit[0] | Should -Match ':\s*\d+' -Because 'the COMPLIANCE parser in M365-AssessmentDoc.ps1 captures a line only when it matches this'
         }
 
         It 'writes nothing when the parameters are OMITTED (the real back-compat path)' {
@@ -4497,7 +4497,7 @@ Describe 'Task 6 -- Power BI activity rows' {
         # exclusive on every real run and the plain sum ($pbiActivityUnused + $pbiViewerFree)
         # happens to equal the union -- the fixture above can't tell the two forms apart. This
         # one carries a user with BOTH tags in 'All Tags' so the two forms diverge: sum counts
-        # her twice (2+2=4), the union (matching the CSV row at :532) counts her once (3).
+        # her twice (2+2=4), the union (matching the CSV row in Build-ExecutiveSummary) counts her once (3).
         $bothRows = @(
             (New-MockUserRow -UPN 'both@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
                 -Tags 'PBI_SHELFWARE;PBI_VIEWER_FREE' -Breakdown 'PBI_SHELFWARE=145.20')

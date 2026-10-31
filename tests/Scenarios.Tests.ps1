@@ -53,12 +53,12 @@ BeforeAll {
         param([string]$Text)
         return @((& $script:atxRendered $Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
     }
-    # The renderers' own isCallout (M365-Heatmap.ps1:2869) -- \b-anchored WITH the colon,
+    # The renderers' own isCallout (in M365-Heatmap.ps1) -- \b-anchored WITH the colon,
     # and case-INsensitive (/i), so a Title-Case "Note:" lead is a callout too. A callout
     # is its own styled block rather than a body bullet, so the harness -- and every
     # Describe here -- exempts callout sentences from the word budget.
     $script:atxCalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
-    # extractAmount, mirrored VERBATIM from M365-Heatmap.ps1:2735-2749: SIX patterns, in
+    # extractAmount, mirrored VERBATIM from M365-Heatmap.ps1: SIX patterns, in
     # the renderer's order, first match wins, each anchored to the END of the string
     # (only a TRAILING money sentence is lifted into the euro badge). Euro via char code
     # -- the repo's ASCII-only source rule. The sixth (v0.9.159) is the "Potential annual
@@ -116,7 +116,7 @@ BeforeAll {
             MdoCoverageChecked   = $true
             # PR #233: 190/278 now BLOCK on an unmeasured provisioned-seat figure (unknown
             # must not be what lets a saving through). The orchestrator sets this key
-            # unconditionally (M365-LOA-v08.ps1:449), so the default fixture mirrors
+            # unconditionally (M365-LOA-v08.ps1's TenantContext), so the default fixture mirrors
             # production and every pre-existing test keeps its behaviour -- same reasoning
             # as the RC2 and BF-109 tokens above. A MEASURED 0 is real headroom, distinct
             # from 'no answer'; tests targeting the blocked or unmeasured states set their
@@ -160,7 +160,7 @@ BeforeAll {
         $ctx.LastSignIn = '2025-03-01'
         $ctx.DaysSinceSignIn = 10
         # BF-126 fixture contract: the orchestrator initialises these three to '' for every
-        # user (M365-LOA-v08.ps1:643-650, UserContext.psm1:470-478). The class default is $null,
+        # user (M365-LOA-v08.ps1's policy-coverage blocks, UserContext.psm1:470-478). The class default is $null,
         # and `$null -ne ''` is $true in PowerShell, so an unset fixture silently runs every
         # `-ne ''` policy gate's IN-SCOPE branch. A test that wants a policy in scope sets it
         # explicitly; a test that wants none must not rely on the class default.
@@ -1381,7 +1381,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
 
     # A truncated-PSTN control is IMPOSSIBLE and must never be added here: Test-HasPstnEvidence
     # returns Authoritative=$true whenever callCount > 0 REGARDLESS of the completeness flags
-    # (Helpers.psm1:1941 -- "PRESENCE proves presence regardless of any completeness/loaded
+    # (Helpers.psm1's Test-HasPstnEvidence -- "PRESENCE proves presence regardless of any completeness/loaded
     # flag"). Completeness governs only the ZERO path. The genuine non-authoritative shape is
     # no PstnData token at all, which is what this control uses. TeamsCalls must stay 0, or
     # Test-HasHumanTeamsSignal suppresses the conversion via the PR #92 fold instead.
@@ -5008,8 +5008,8 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
     }
 
     It 'SECURITY_GAP does not prepend the retention condition when ONBOARDING_WATCH co-fired (new account in onboarding grace period is not a reclaim candidate)' {
-        # Fixture mirrors the ONBOARDING_WATCH 30-59 day band test (Scenarios.Tests.ps1
-        # ~line 3026): DaysSinceAccountCreated = 33 lands squarely in that band.
+        # Fixture mirrors the ONBOARDING_WATCH 30-59 day band test ('Fires ONBOARDING_WATCH
+        # (savings 0) for an account 30-59 days old'): DaysSinceAccountCreated = 33 lands squarely in that band.
         $scenario030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
@@ -5057,7 +5057,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         # must be KEPT in that branch, so it is not a removal/conversion claim. Fixture is the
         # same archive-blocked shape as the already-passing 'Fires the BLOCKED
         # SHARED_MBX_CANDIDATE variant (Savings=0/Review) when an archive is active' test
-        # (Scenarios.Tests.ps1 ~line 553), combined with the SECURITY_GAP no-Defender fixture.
+        # (in this file), combined with the SECURITY_GAP no-Defender fixture.
         $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
@@ -5255,11 +5255,11 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
 
     It 'BIZ_DOWNGRADE labels the SECURITY_GAP fork when co-fired (chained Invoke-Scenarios call)' {
         # M365_BUSINESS_STANDARD is verified present in BOTH modules/Helpers.psm1's
-        # $businessNoSecurity (140's gate, Helpers.psm1:1098) AND $businessStandardSkus
-        # (145's gate, Helpers.psm1:1122). The UsesDesktop/UsesWeb/M365App combo below is
-        # copied verbatim from the already-passing test 'RC6 byte-stability: with-Teams
-        # M365 Business Standard still targets with-Teams Business Basic' (Scenarios.Tests.ps1
-        # ~line 2253), which confirms this exact fixture fires real BIZ_DOWNGRADE savings.
+        # $businessNoSecurity (140's gate, Initialize-SkuData) AND $businessStandardSkus
+        # (145's gate, Initialize-SkuData). The UsesDesktop/UsesWeb/M365App combo below is
+        # copied verbatim from the already-passing test 'RC4 byte-stability: with-Teams
+        # M365 Business Standard still targets with-Teams Business Basic' (in this file),
+        # which confirms this exact fixture fires real BIZ_DOWNGRADE savings.
         $scenario140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('M365_BUSINESS_STANDARD')
@@ -6187,7 +6187,7 @@ Describe 'Mutually exclusive downgrades book savings only once' {
         $script:tenant = New-TestTenantContext
 
         # Priors are produced BY the engine, so a prior is seeded with a stub scenario at a
-        # lower Priority than the scenario under test (the STALE_SIGNIN stub idiom, :1094).
+        # lower Priority than the scenario under test (the STALE_SIGNIN stub idiom: ZZ_DOWNSTREAM_STUB).
         function New-PriorStub {
             param([string]$Tag, [decimal]$Savings, [int]$Priority, [string[]]$FlaggedSkus)
             @{
@@ -9494,7 +9494,7 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
     It 'BIZ_PREMIUM_INVERSION labels the BIZ_DOWNGRADE fork when co-fired (chained Invoke-Scenarios call)' {
         # SkuList combo verified against the already-passing test 'Fires BIZ_PREMIUM_INVERSION
         # when Business Standard + Intune + Entra meets or exceeds Business Premium price'
-        # (Scenarios.Tests.ps1 ~line 7452): O365_BUSINESS_PREMIUM (12.10) + INTUNE_A (6.90) +
+        # (in this file): O365_BUSINESS_PREMIUM (12.10) + INTUNE_A (6.90) +
         # AAD_PREMIUM (6.03) = 25.03 >= SPB (19.10) -> BIZ_PREMIUM_INVERSION fires with
         # Savings > 0. O365_BUSINESS_PREMIUM is ALSO the exact SKU the 145 Describe's own
         # first test ('Fires BIZ_DOWNGRADE for Business Standard web-only user') uses (it is
@@ -10919,7 +10919,7 @@ Describe '120-ExoRightSizing: org-wide retention licensing disclosure' {
             $c.EmailIntensity   = 'Low'
             $c.HasArchiveMailbox = $false
             # Per-user EXO depth gate: a swept account always carries a MailboxType, which is
-            # what "verified" means per user (the :10425 idiom). Without it this fixture takes
+            # what "verified" means per user (the idiom of the It 'Stays Medium/full-savings when ExoConnected is true (unchanged behavior)'). Without it this fixture takes
             # the EXO-unverified arm and every Confidence/Savings assertion below flips.
             $c.MailboxType      = 'UserMailbox'
             return $c
@@ -12593,8 +12593,8 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         # Under real M365SkuPricing.csv data this source/target pair prices to a NEGATIVE
         # delta (4.90 -> 8.12), which would be caught by the price guard before ever
         # reaching the SP-hedge branch under test -- override the target price (established
-        # $script:minimalSkuData.MonthlyPrices mutation pattern, e.g. Scenarios.Tests.ps1
-        # ~line 402) so a real positive-savings SP-hedge card is reachable here, restoring
+        # $script:minimalSkuData.MonthlyPrices mutation pattern, e.g. the 'zero/missing EXCHANGEENTERPRISE
+        # price guard' Context in this file) so a real positive-savings SP-hedge card is reachable here, restoring
         # the real price afterward so no other test in the suite is affected.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Microsoft_365_Business_Basic_EEA_(no_Teams)')
@@ -13765,7 +13765,7 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
     It 'Batch 2b: O365-family consolidation names the paid SKUs the E5 target does not absorb (standalone Entra P1 + Copilot survive)' {
         $ctx = New-BaseUserContext
         # ENTERPRISEPACK (27.58) + MCOEV (8.70) + POWER_BI_PRO (12.10) = 48.38 > ENTERPRISEPREMIUM (43.49) => SUITE_INVERSION.
-        # AAD_PREMIUM and Microsoft_365_Copilot are paid but NOT in ENTERPRISEPREMIUM's suiteIncludes (M365SkuData.json:668).
+        # AAD_PREMIUM and Microsoft_365_Copilot are paid but NOT in ENTERPRISEPREMIUM's suiteIncludes (in M365SkuData.json).
         $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO', 'AAD_PREMIUM', 'Microsoft_365_Copilot')
         $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
         $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
@@ -13997,7 +13997,7 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
             # co-held-SKU classification loop and lands as an uncovered survivor, unchanged.
             $ctx = New-BaseUserContext
             # ENTERPRISEPACK (O365 E3) + MCOEV (paid e5AddOn ENTERPRISEPREMIUM absorbs) +
-            # MDATP_XPLAT. Office 365 E5's suiteIncludes (M365SkuData.json:668) does not
+            # MDATP_XPLAT. Office 365 E5's suiteIncludes (in M365SkuData.json) does not
             # carry WIN_DEF_ATP, so the WIN_DEF_ATP-alias resolution must NOT classify
             # MDATP_XPLAT as covered here -- pin against a future e5TargetMap/suiteIncludes
             # change silently absorbing it under the O365 family.
@@ -14145,11 +14145,11 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
     }
 
     It 'Task C2 (D4, M-5 final-review fix): E3_TO_BP does NOT fire for an M365 E3 holder co-holding MDATP_XPLAT (mirrors the E1_TO_BASIC guard -- same $e5AddOns read at 190-Arbitrage.ps1:152)' {
-        # M-5 (final whole-branch review): the E1_TO_BASIC guard test (line ~6587) pinned
+        # M-5 (final whole-branch review): the E1_TO_BASIC guard test ('Task C2 (D4): E1_TO_BASIC') pinned
         # D4's MDATP_XPLAT addition to Helpers.psm1's shared E5AddOns list, but E3_TO_BP
         # reads the identical $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in
         # $e5AddOns }) gate (190-Arbitrage.ps1:152) with no test of its own. Confirmed via
-        # source read: MDATP_XPLAT is in the shared E5AddOns list (Helpers.psm1:1505), so a
+        # source read: MDATP_XPLAT is in the shared E5AddOns list (Helpers.psm1's $e5AddOns), so a
         # co-held MDATP_XPLAT makes $enterpriseAddOnsE3.Count -gt 0 and the branch's own
         # `-eq 0` gate (line 159) suppresses E3_TO_BP the same way it already does for
         # WIN_DEF_ATP/DEFENDER_ENDPOINT_P2. Removing MDATP_XPLAT from SkuList reproduces the
@@ -20952,7 +20952,7 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         $tenant = New-TestTenantContext
         $tenant.TenantFamily = 'Business'
         $tenant.BusinessFamilyConsumed = 10
-        # The orchestrator sets this unconditionally (M365-LOA-v08.ps1:449), so the default
+        # The orchestrator sets this unconditionally (M365-LOA-v08.ps1's TenantContext), so the default
         # fixture mirrors production. 278 SUPPRESSES when it is missing or unreadable, so a
         # fixture without it would silently kill every other test in this Describe rather
         # than exercising them.
@@ -21756,7 +21756,7 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
             # Arrange zero-activity exactly as the existing 220-VisioSeeded NO_ACTIVITY
-            # deference test does (tests/Scenarios.Tests.ps1:5976-5986) so 050 genuinely fires.
+            # deference test does (the 'Suppresses when NO_ACTIVITY already fired' It in this file) so 050 genuinely fires.
             $ctx.HasAnyActivity = $false
             $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 45; $ctx.IsDormant = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
@@ -21768,7 +21768,7 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
 
     Context 'Task 7 -- 090 modern Business Standard partnumber' {
         It 'M365_BUSINESS_STANDARD with zero Teams activity fires TEAMS_UNBUNDLING with the no-Teams delta' {
-            # Mirror the Batch 2 090 arrangement (tests/Scenarios.Tests.ps1:6323-6333):
+            # Mirror the Batch 2 090 arrangement (the 'Fires TEAMS_UNBUNDLING for STANDARDPACK' It in this file):
             # HasTeamsEntitlement is a plain settable [bool] on [UserContext] (Classes.psm1:164),
             # not derived from EffectiveSkuSet, and ActiveUser is the [object] lookup-row shape
             # (Classes.psm1:69), not a bare boolean.
@@ -22196,7 +22196,7 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
         It 'Defers when 040-Dormant (DORMANT) already fired, chained in one Invoke-Scenarios call' {
             # Invoke-Scenarios has no -PriorResults parameter -- it builds priorResults
             # internally as each scenario in the array evaluates in priority order (confirmed
-            # pattern: tests/Scenarios.Tests.ps1's existing 235+265 chained test, ~line 3724).
+            # pattern: tests/Scenarios.Tests.ps1's existing 235+265 chained test, 'Defers to 235-OneDriveKioskWaste').
             # 040-Dormant's own gates (verified in scenarios/040-Dormant.ps1): IsDormant=true,
             # IsRoomOrEquipment=false, IsAccountEnabled=true, IsSharedMailbox=false,
             # IsLicensed=true, no DEVICE_ACCOUNT in priorResults -- New-BaseUserContext's
@@ -28158,7 +28158,7 @@ Describe 'Task D1 -- 085 claims absorbed add-ons via Metadata.FlaggedSkus; 095 d
     function script:New-D1InversionCtx {
         # SPE_E3 (34.90) + THREAT_INTELLIGENCE (4.30) + POWER_BI_PRO (12.10) + WIN_DEF_ATP (5.20)
         # = 56.50/mo vs SPE_E5 (55.20/mo) -> positive delta, exercises the savings-bearing
-        # SUITE_INVERSION branch (identical fixture to the pinned test at :15973-15989).
+        # SUITE_INVERSION branch (identical fixture to the pinned 256 test 'Defers to 085-SuiteInversion').
         # POWER_BI_PRO is also in ExpensiveStandalone (095's PBI branch); with zero app
         # activity below, BOTH scenarios would independently claim it absent the fix --
         # the verified CRITICAL repro from BUGS/VERIFICATION-2026-07-20.md Slice 1.
@@ -28211,7 +28211,7 @@ Describe 'Task D1 -- 085 claims absorbed add-ons via Metadata.FlaggedSkus; 095 d
     It '(b) pin: the delta<=0 E5_CONSOLIDATION branch carries NO FlaggedSkus' {
         $ctx = New-BaseUserContext
         # E3 (34.9) + THREAT_INTELLIGENCE (4.3) = 39.2 < E5 (55.2) => delta < 0 => E5_CONSOLIDATION
-        # (identical fixture to the pinned test at :8579-8588).
+        # (identical fixture to the pinned test 'E5_CONSOLIDATION path fires with Tag=E5_CONSOLIDATION').
         $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE')
         $ctx.AnnualCost = 500
         $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
@@ -28224,7 +28224,7 @@ Describe 'Task D1 -- 085 claims absorbed add-ons via Metadata.FlaggedSkus; 095 d
     It '(b) pin: the price-guard E5_CONSOLIDATION branch carries NO FlaggedSkus (even though it names absorbed add-ons in text)' {
         $ctx = New-BaseUserContext
         # Office_365_E3_(no_Teams) is unpriced -> price-guard fires. MCOEV is absorbed by the
-        # Office_365_w/o_Teams_Bundle_E5 target's SuiteIncludes (identical fixture to :8756-8766).
+        # Office_365_w/o_Teams_Bundle_E5 target's SuiteIncludes (identical fixture to 'Batch 2b: the price-guard branch').
         $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'MCOEV', 'Microsoft_365_Copilot')
         $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
@@ -28253,7 +28253,7 @@ Describe 'Task D1 -- 085 claims absorbed add-ons via Metadata.FlaggedSkus; 095 d
     }
 
     It '(d) preserves the PR #83 exclusion: a prior 070 DUPLICATE claim stays excluded from 085 math, and 085''s own FlaggedSkus never re-claims it' {
-        # Identical fixture to the existing pinned test at :8702-8721 (Batch 2b cubic r4) --
+        # Identical fixture to the existing pinned test 'Batch 2b (cubic r4): an absorbed add-on already claimed' --
         # EMSPREMIUM covers the co-held standalone AAD_PREMIUM_P2, so 070 claims it first;
         # PBI Pro/MCOEV/THREAT_INTELLIGENCE are unclaimed and absorbed by SPE_E5.
         $ctx = New-BaseUserContext
@@ -28733,7 +28733,7 @@ Describe 'Task B6 -- 085/095 dormancy deference is savings-aware (closes the PR 
             $ctx = New-BaseUserContext
             # SPE_E3 (39.67) + POWER_BI_PRO (12.10) + INFORMATION_PROTECTION_COMPLIANCE
             # (10.40) = 62.17 > SPE_E5 (61.04) => savings-bearing SUITE_INVERSION. Same
-            # fixture as the pinned 085-extended 'Batch 2b' test (:8717-8728), minus EMS.
+            # fixture as the pinned 085-extended 'Batch 2b: a held suite fully contained' test, minus EMS.
             $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
             return $ctx
         }
@@ -28872,7 +28872,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
     # NOT "Note:") so it never collides with Get-HoldDisclosure's own NOTE/CAUTION
     # keywords -- several pre-existing pinned tests in this file assert the ABSENCE of
     # '*NOTE*'/'*CAUTION*' on the clean (no-hold, EXO-verified) path for these exact
-    # branches (e.g. :11954, :12029, :12067), which a "Note:"-prefixed note would have
+    # branches (e.g. the 'Verified EXO + no hold' and 'verified, no hold' regression pins), which a "Note:"-prefixed note would have
     # broken the moment a fixture also set MailboxSizeMB/ODStorageMB above 100 MB.
     BeforeAll {
         $script:dbTenant = New-TestTenantContext
@@ -29403,7 +29403,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'mailbox: 3(\.0)? GB'
         }
 
-        It 'Pattern-based branch stays silent on the data note when no data is present (regression guard: the pre-existing byte-exact pin at line ~4233 relies on this)' {
+        It 'Pattern-based branch stays silent on the data note when no data is present (regression guard: the pre-existing byte-exact pin (the matrix-g AUTOMATION_ACCOUNT test) relies on this)' {
             $ctx = New-BaseUserContext
             $ctx.UPN = 'svc_scanner@contoso.com'
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
@@ -30913,7 +30913,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Not -Match '\.\.'
         }
 
-        It 'MdoUpnNote continuation (:115 + M365-LOA-v08.ps1 :587) renders as its own sentence, not merged into the cost figure' {
+        It 'MdoUpnNote continuation (:115 + the MdoUpnNote assignment in M365-LOA-v08.ps1) renders as its own sentence, not merged into the cost figure' {
             $ctx = New-BaseUserContext
             $ctx.UPN = 'shared020mdoterm2@fabrikam.com'
             $ctx.IsSharedMailbox = $true
@@ -32178,7 +32178,7 @@ Describe '050-NoActivity: no-cloud-mailbox determination' {
 # added together. Each pair below proves the new defer is SAVINGS-AWARE: a
 # Savings=0 (Review/hedge) prior must NOT suppress the still-valid later finding,
 # but a real Savings>0 prior MUST. TDD shape mirrors the existing 090-vs-256 pin
-# (this file, ~line 18565): chain both scenarios in one Invoke-Scenarios call.
+# (this file, 'Does NOT defer to 090-TeamsUnbundling'): chain both scenarios in one Invoke-Scenarios call.
 # ============================================================
 
 Describe 'Same-seat fix -- 090-TeamsUnbundling defers to 080-FrontlinePipeline (FRONTLINE/FRONTLINE_RESCUE)' {
@@ -33483,7 +33483,7 @@ Describe 'Single-claimant SKU double-claim -- BF-008: 210-ArchiveWaste defers to
         $script:b3Tenant = New-ArchiveWasteTenant
 
         # Priors are produced BY the engine, so seed one with a stub scenario at a lower
-        # Priority than the scenario under test (New-PriorStub idiom, :4791).
+        # Priority than the scenario under test (New-PriorStub idiom).
         function script:New-B3DupStub {
             param([string[]]$FlaggedSkus, [string]$Tag = 'DUPLICATE')
             @{
@@ -35626,7 +35626,7 @@ Describe 'BF-052 -- 190 E3_TO_BP variant-aware Business Premium target' {
         $tenant.E3ToBpEligible = $true
         # Invoke-Scenarios has no -PriorResults parameter (it chains them internally), so the
         # house idiom for a single-claimant test is to invoke Evaluate directly with a prior
-        # hashtable -- same shape as the existing 190 single-claimant Context (~line 22326).
+        # hashtable -- same shape as the existing 190 single-claimant Context ('190-Arbitrage defers per-SKU').
         $prior = [Recommendation]::new()
         $prior.Tag = 'DUPLICATE'; $prior.Text = 'stub'; $prior.Savings = 100; $prior.Tier = 2
         $prior.Confidence = 'High'
@@ -37886,7 +37886,7 @@ Describe '256-ExoOnlyDowngrade -- BF-029 mailbox-size wording, BF-021 Teams gate
         $script:b256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
         $script:b256 | Should -Not -BeNullOrEmpty
 
-        # The file's own qualifying shape (copied from New-T6DowngradeCtx, :19069): genuinely
+        # The file's own qualifying shape (copied from New-T6DowngradeCtx): genuinely
         # email-only, no hold/archive, small measured mailbox -- books a real delta today.
         function script:New-B256Ctx {
             param([string]$Sku = 'STANDARDPACK')
@@ -37902,7 +37902,7 @@ Describe '256-ExoOnlyDowngrade -- BF-029 mailbox-size wording, BF-021 Teams gate
         }
 
         # Priors are produced BY the engine, so a prior is seeded with a stub scenario at a
-        # lower Priority than the scenario under test (New-PriorStub idiom, :4800).
+        # lower Priority than the scenario under test (New-PriorStub idiom).
         function script:New-B256PriorStub {
             param([string]$Tag, [decimal]$Savings, [int]$Priority)
             @{
@@ -54643,7 +54643,7 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
                 @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because "the $($b.Name) data-backup note must be its own callout sentence"
                 # The trailing period is chip-NEUTRAL, which is why adding it is safe: every
                 # extractAmount pattern requires the colon IMMEDIATELY after the keyword
-                # (M365-Heatmap.ps1:2735-2749) and ends '\.?$', so a conditional label with
+                # (in M365-Heatmap.ps1) and ends '\.?$', so a conditional label with
                 # words between 'savings' and ':' never chipped, with or without the period.
                 $rec.Text | Should -Not -Match 'Annual savings:' -Because "the $($b.Name) money label must stay conditional (documented extractAmount exception)"
             }
@@ -55236,7 +55236,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
         }
 
         It 'The conversion option leads with an isAdvisory form so the renderer floats it last' {
-            # M365-Heatmap.ps1:2868 / M365-RemediationPlan.ps1 -- the closed set opens with
+            # M365-Heatmap.ps1's isAdvisory / M365-RemediationPlan.ps1 -- the closed set opens with
             # 'Consider ' / 'Review '. A near-miss lead silently fails to float.
             $rec = Get-S3Rec030Receive
             $sentences = & $script:s3Sentences $rec.Text
@@ -55379,7 +55379,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
 # Two independent defects, both measured on the 20260824 reference render:
 #
 #  (1) CHIP BREAK. extractAmount only lifts a TRAILING money sentence into the
-#      euro badge (M365-Heatmap.ps1:2731-2750). 145 emitted its money sentence in
+#      euro badge (in M365-Heatmap.ps1). 145 emitted its money sentence in
 #      the MIDDLE of the string with up to three cross-route disclosures stacked
 #      after it, so every disclosure-stacked BIZ_DOWNGRADE card rendered its figure
 #      as a buried mid-list bullet with no badge. 255 had the same ordering defect
@@ -58723,7 +58723,7 @@ Describe 'PR-A final wave -- residual unit nouns and the rendered comma splice' 
                 return $rec.Text
             }
 
-            # cleanBody (M365-Heatmap.ps1:2030) verbatim, in order.
+            # cleanBody (in M365-Heatmap.ps1) verbatim, in order.
             function script:Invoke-FwCleanBody {
                 param([string]$S)
                 $S = $S -replace "\s*$([char]0x2014)\s*", ', '
@@ -58734,7 +58734,7 @@ Describe 'PR-A final wave -- residual unit nouns and the rendered comma splice' 
                 return $S
             }
 
-            # formatRecBody (M365-Heatmap.ps1:2842) split + partition. -csplit because the JS
+            # formatRecBody (in M365-Heatmap.ps1) split + partition. -csplit because the JS
             # boundary regex carries no /i and its lookahead is [A-Z0-9]; -cmatch for isAdvisory
             # (also case-sensitive in JS); plain -match for isCallout, whose JS regex has /i.
             function script:Get-FwRenderedBlocks {
@@ -65762,7 +65762,7 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
 Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever arm produced it' {
     # CLASS-LEVEL GUARD, not a site pin. The property is the one the CUSTOMER sees: a card
     # booking nothing must not render a savings badge. All six extractAmount patterns
-    # (M365-Heatmap.ps1:3000-3014) are "LABEL: EUR amount" anchored at END of body, so that
+    # (in M365-Heatmap.ps1) are "LABEL: EUR amount" anchored at END of body, so that
     # -- not the presence of a euro character -- is what has to be absent.
     #
     # An earlier draft asserted "no euro character anywhere" and drove a broad strip that
@@ -71858,7 +71858,7 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
 
         # Review round (Sol LOW): the row-level test in OutputWriter.Tests injects the primary
         # the way the orchestrator does, so the 150-vs-151 winner is pinned HERE through the
-        # real selection the orchestrator calls (M365-LOA-v08.ps1:961), on the real chain.
+        # real selection the orchestrator calls (M365-LOA-v08.ps1's Get-PrimaryCategory call), on the real chain.
         [int]$na[0].Priority | Should -BeGreaterThan ([int]$cpc[0].Priority) -Because 'the released review must sit BELOW 150s card'
         (Get-PrimaryCategory -Results $results) | Should -Be 'Dormant Cloud PC' -Because 'the Cloud PC card leads the row; the suite review is a secondary'
 
@@ -79580,7 +79580,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # Microsoft 365 E3 guest, no mailbox, CA in scope, suite claimed -- the round-8 R5-7
             # supersede seat -- with Entra ID P1 taken OFF the price list for the duration: the
             # replacement cannot be judged, so the smaller figure wins and the card names the
-            # gap. Price restored in finally (the :756 idiom).
+            # gap. Price restored in finally (the 'zero/missing EXCHANGEENTERPRISE price guard' idiom).
             $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('AAD_PREMIUM')
             $origPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] } else { $null }
             try {
@@ -79615,7 +79615,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             #
             # The residual leg list stays EMPTY here (the Windows licence supplies neither capability),
             # which is why the unpriced arm above does not claim this seat: that arm reads the residual
-            # legs, and this seat has none. Price restored in finally (the :756 idiom).
+            # legs, and this seat has none. Price restored in finally (the 'zero/missing EXCHANGEENTERPRISE price guard' idiom).
             $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('AAD_PREMIUM')
             $origPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] } else { $null }
             try {

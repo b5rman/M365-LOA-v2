@@ -10,7 +10,7 @@
     During a live audit run, M365-LOA-v08.ps1 calls ExcelWriter.psm1 directly.
 
 .PARAMETER OutputFolder
-    Path containing the LOA output CSV files. Defaults to ./output.
+    Path containing the LOA output CSV files. Defaults to the repository's output folder, from any working directory.
 
 .EXAMPLE
     pwsh -File postprocess/M365-MakeXLS.ps1 -OutputFolder ./output

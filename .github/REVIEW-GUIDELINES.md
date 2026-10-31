@@ -308,9 +308,9 @@ Population, consequence, idiom, test -- in four sentences.
 
 - **KEEP-IN-SYNC copies** are intentional where a module import would be circular or would
   reset module state: `ConvertTo-RemDecimal` / `Get-TlMoney`, `formatRecBody` in
-  `M365-Heatmap.ps1` and `M365-RemediationPlan.ps1`, `ConvertTo-XlsxSafeRows` in
-  `M365-SummaryXLS.ps1`, `256-ExoOnlyDowngrade.ps1`'s `e3Suites` copy. Flag DIVERGENCE
-  between the copies, not their existence.
+  `postprocess/M365-Heatmap.ps1` and `postprocess/M365-RemediationPlan.ps1`,
+  `ConvertTo-XlsxSafeRows` in `postprocess/M365-SummaryXLS.ps1`, `256-ExoOnlyDowngrade.ps1`'s
+  `e3Suites` copy. Flag DIVERGENCE between the copies, not their existence.
 - Presence-based defers that look like they "should be savings-aware" are often correct
   (class (c) above, and the `NO_ACTIVITY` hatch semantics) -- check the class first.
 - (Resolved) The two formerly grandfathered zero-and-demote cards (195 BIZ_PREMIUM_INVERSION,

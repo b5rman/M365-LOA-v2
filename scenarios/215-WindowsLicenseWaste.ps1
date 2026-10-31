@@ -35,7 +35,7 @@
         # so there is no stamp to compare a SKU against in the first place.
         #
         # Second -- and this is the half that needs stating, because 125 DOES net stamped
-        # claims out of its own residual and Get-PaidSkuStack (Helpers.psm1:3347) makes a
+        # claims out of its own residual and Helpers.psm1's Get-PaidSkuStack makes a
         # whole-stack stamp name every priced licence a seat holds, this Windows one
         # included: a NETTED 125 arm is still never a claim that leaves this reclaim live.
         # (a) A PARTIAL pre-125 stamp can never take this licence out of 125's residual.

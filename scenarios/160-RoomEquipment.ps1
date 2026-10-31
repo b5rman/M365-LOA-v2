@@ -259,7 +259,7 @@
         # Design note (unchanged, established convention): $userNonRoomSkus feeds both the sum
         # AND $nonRoomFriendly, so an excluded SKU also leaves the named list, and a room whose
         # only non-room SKU is already claimed emits nothing at all -- pinned for the 026 case
-        # at Scenarios.Tests.ps1:22576-22579.
+        # by Scenarios.Tests.ps1's 'does not double-claim an add-on already claimed by 026'.
         #
         # HIGH-1 (Lane D fix round, EX-18): INACTIVE_ADDON joins the list. 025 used to claim
         # every priced SKU on a premium-suite room at Priority 25, which suppressed 095
@@ -852,7 +852,7 @@
             #   HOLD cause: options stay VERBATIM. SIG-10 (owner ruling, master e21940e)
             #   settled that a held room KEEPS its conditional Options, qualified by the
             #   CAUTION that $roomRetentionNote appends -- "the removal advice is qualified,
-            #   not absent". Pinned at Scenarios.Tests.ps1:31671. Not ours to overturn.
+            #   not absent". Pinned by 'A held room stays visible' in Scenarios.Tests.ps1. Not ours to overturn.
             #   SIZE / ARCHIVE causes: there IS no CAUTION on those paths, so the qualifier
             #   the ruling rests on is absent and the removal offer stands unopposed. Option 1
             #   is therefore conditioned on the blocker clearing. A booking-only room over the

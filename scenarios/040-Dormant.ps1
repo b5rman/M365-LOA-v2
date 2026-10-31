@@ -116,7 +116,7 @@
         # generic DORMANT rec at full AnnualCost (:817 / :442 / :453) -- a worse booking,
         # not a fixed one.
         # Authoritative AND HasUsage: HasUsage is also true on the VoIP-proxy branch
-        # (Helpers.psm1:1965), and a proxy must never delete a finding.
+        # (Helpers.psm1's Test-HasPstnEvidence), and a proxy must never delete a finding.
         $pstn040 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $hasLivePstn040 = ($pstn040.Authoritative -and $pstn040.HasUsage)
         if ($hasLivePstn040) { $hasInteractiveActivityExclReads = $true }
@@ -423,8 +423,8 @@
                 # Stale sign-in but workload activity detected.
                 # Option A (2026-07-22): suppress this STALE_SIGNIN hygiene card when the user
                 # is CLEARLY ACTIVE -- a direct human Teams signal ($hasHumanTeamsSignal), or any
-                # single workload at or above the tool's own Low-intensity bar (M365-LOA-v08.ps1
-                # :265-271 $Thresholds Low values: Exchange send+receive >= 50, Teams >= 20,
+                # single workload at or above the tool's own Low-intensity bar (M365-LOA-v08.ps1's
+                # $Thresholds Low values: Exchange send+receive >= 50, Teams >= 20,
                 # OneDrive >= 10, SharePoint >= 10). For such a user an old interactive sign-in is
                 # a benign background-token-refresh artefact, not worth a card; the card is kept
                 # only for the "marginal" set (some interactive signal, every workload below the
@@ -1082,7 +1082,7 @@
                     $hr.Text = $hr.Text -replace ' Potential annual savings: \S+', ''
                     # Deliberately NOT stripping other euro figures. Only a
                     # "LABEL: EUR amount" at END of body badges -- all six
-                    # extractAmount patterns are end-anchored (M365-Heatmap.ps1:3000-3014),
+                    # extractAmount patterns are end-anchored (in M365-Heatmap.ps1),
                     # so "potential net savings EUR X/yr" and "unused license spend
                     # (EUR X/yr)" never chip. Keeping the figure as conditional prose
                     # IS the repo convention (215/150/080; the pattern-6 comment calls

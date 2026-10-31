@@ -224,7 +224,7 @@
         }
 
         # PR S6 (assessment-text plan, Task 7) -- MONEY SENTENCE LAST, the same fix PR S4
-        # applied to 145. extractAmount (M365-Heatmap.ps1:2731-2750) only lifts a TRAILING
+        # applied to 145. M365-Heatmap.ps1's extractAmount only lifts a TRAILING
         # money sentence into the euro badge, and this card emitted its figure in the MIDDLE
         # with the whole-account disclosure, the SHARED_MAILBOX_RETAIN pair and the
         # unverified-hold note stacked after it. $moneyLine025 is now appended after every

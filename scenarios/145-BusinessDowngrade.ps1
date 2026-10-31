@@ -250,7 +250,7 @@
 
             $rec = [Recommendation]::new()
             # PR S4 (assessment-text plan, Task 4) -- MONEY SENTENCE LAST. extractAmount
-            # (M365-Heatmap.ps1:2731-2750) only lifts a TRAILING money sentence into the euro
+            # (in M365-Heatmap.ps1) only lifts a TRAILING money sentence into the euro
             # badge, and this card used to emit "Savings: ..." in the MIDDLE with up to three
             # cross-route disclosures stacked after it -- so every disclosure-stacked card
             # rendered its figure as a buried mid-list bullet with no badge (6 such segments

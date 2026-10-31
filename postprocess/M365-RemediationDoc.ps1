@@ -6,7 +6,7 @@
     Companion deliverable to M365-RemediationPlan.ps1 (HTML dashboard).
     Spec: docs/superpowers/specs/2026-06-12-remediation-plan-design.md, Deliverable 2.
 .PARAMETER OutputFolder
-    Folder containing the LOA output files. Defaults to ./output.
+    Folder containing the LOA output files. Defaults to the repository's output folder, from any working directory.
 .PARAMETER ReportCsv
     Explicit user CSV; if omitted the newest M365_LicenseOptimization_*.csv is used.
 .PARAMETER CustomerName
@@ -183,7 +183,7 @@ $strippedCompliance = @(Remove-UsersFromPackages -Packages @($plan.ComplianceLan
 # emits TargetLicense from Get-TargetLicenseAggregate real/catch/no-SkuData alike -- "a stub
 # or a null would turn a data problem into a renderer crash"), so trust the contract here
 # exactly as the four keys below do. NOTE: a bare $plan.TargetLicense probe would NOT be a
-# safe guard anyway -- under Set-StrictMode -Version Latest (line 27) a missing hashtable
+# safe guard anyway -- under Set-StrictMode -Version Latest a missing hashtable
 # key THROWS PropertyNotFoundException rather than returning $null.
 $strippedTargetLicense = $plan.TargetLicense | Select-Object -ExcludeProperty Users
 

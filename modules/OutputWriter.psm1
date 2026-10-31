@@ -420,7 +420,7 @@ function Build-UserRow {
         'Assessment Confidence'            = $recConfidence
         'All Tags'                         = $allRecTags
         'Assessment Tier'                  = $primaryTier
-        'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (M365-LOA-v08.ps1:543)
+        'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (M365-LOA-v08.ps1's $ctx.CaPolicies assignment)
         'DLP User Scope'                   = $dlpUserScopeStr         # scoped DLP policies + workloads from tenant ComplianceData
         'Savings Breakdown'                = $savingsBreakdown        # per-rec TAG=amount pairs, Savings>0 only, All Tags order (raw, pre-cap/pre-Tier-1-override)
         # Where the mailbox lives: Cloud | OnPremises | None | Unknown (Helpers Get-LoaMailboxLocation).

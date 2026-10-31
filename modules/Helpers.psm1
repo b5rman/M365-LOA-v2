@@ -3063,7 +3063,7 @@ function Get-TenantFamilyInfo {
     #
     # SET FIXED (licensing-expert confirmation, 2026-08-31): the pattern used to carry a bare
     # '^MICROSOFT_BUSINESS' alternative, whose ONLY real match in M365SkuData.json is
-    # MICROSOFT_BUSINESS_CENTER (:423) -- a FREE portal SKU on both known-free lists, not a trio
+    # MICROSOFT_BUSINESS_CENTER -- a FREE portal SKU on both known-free lists, not a trio
     # member. The expert confirmed the aggregate names exactly Business Basic/Standard/Premium.
     # The alternative is REMOVED rather than narrowed: all 18 real trio spellings match on the
     # other alternatives, so a narrowed '^MICROSOFT_BUSINESS_(BASIC|STANDARD|PREMIUM)' matched
@@ -3075,7 +3075,7 @@ function Get-TenantFamilyInfo {
     # directions (all reproduced by direct invocation, all pinned by test):
     #   1. $bizConsumed drops, which OPENS 278-BundleOpportunity's -ge 250 gate -- a real
     #      savings card was being suppressed by a free product.
-    #   2. $bizConsumed also feeds CombinedArbitrageSeats (:1642), which gates
+    #   2. $bizConsumed also feeds CombinedArbitrageSeats (this function's return), which gates
     #      E1ToBasicEligible / E3ToBpEligible / AppsEntToBizEligible and so 190/195/080/279.
     #      A tenant near the 250 boundary can newly see arbitrage cards fire.
     #   3. A tenant whose ONLY Business-family match was Business Center no longer sets
@@ -3619,13 +3619,13 @@ function Test-HoldsTelephonyLicence {
         [Parameter()][AllowNull()][string[]]$SkuList,
         [Parameter()][AllowNull()]$EffectiveSkuSet
     )
-    # KEEP IN LOCKSTEP with $teamsPhoneSkus / $callingPlanSkus at :2474-2481 -- that set
+    # KEEP IN LOCKSTEP with $teamsPhoneSkus / $callingPlanSkus in Initialize-SkuData -- that set
     # is this module's own answer to "is this a phone SKU". TEAMS_PHONE_STANDARD shares
     # no prefix with the others, so a direct holder of that spelling escaped the hedge
     # entirely and could still be reclaimed from unmeasured call data (CodeRabbit, #231).
     # MCOMEETADV belongs here for the same reason even though it places no calls of its
     # own: getPstnCalls folds Audio Conferencing dial-in/dial-out rows (conf_in/conf_out)
-    # into the same log (:1881), so a dial-in-only account's usage is precisely what
+    # into the same log (see Test-HasPstnEvidence), so a dial-in-only account's usage is precisely what
     # unmeasured call data hides. The pay-as-you-go calling plan (2026-10-12) shares no
     # MCOPSTN prefix with the other calling plans, so its spelling is its own alternative;
     # tests/Helpers.Tests.ps1's drift guard fails on any set member this regex misses.
@@ -3652,7 +3652,7 @@ function Get-PstnUnmeasuredCause {
     .DESCRIPTION
         Test-HasPstnEvidence collapses FOUR distinct gaps into a single
         Authoritative=$false, and a card that names the wrong one states something untrue
-        about the customer's tenant. The zero path (Helpers.psm1 ~:1956-1965) gates on
+        about the customer's tenant. The zero path (in Test-HasPstnEvidence) gates on
         three separate flags -- PstnDataComplete for the calling-plan log,
         PstnDirectRoutingLoaded and PstnDirectRoutingComplete for Direct Routing -- plus
         the presence of the PstnData token itself.
@@ -3677,14 +3677,14 @@ function Get-PstnUnmeasuredCause {
     # it labelled a token-without-profile tenant "not collected" when records were in fact
     # collected and only the per-user profile was absent. Both would have printed a false
     # statement on a customer card.
-    # @() wrap matches production (:1924) -- a single-string AvailableData behaves
+    # @() wrap matches production (Test-HasPstnEvidence's $pstnAvailable) -- a single-string AvailableData behaves
     # differently under -contains without it.
     $hasToken   = ($Tenant.ContainsKey('AvailableData') -and (@($Tenant.AvailableData) -contains 'PstnData'))
     if (-not $hasToken) { return 'PSTN call records were not collected on this run' }
     # TENANT-level key. This is "the call map was never attached to this run", which
-    # Test-HasPstnEvidence (:1923-1925) treats as unavailable -- NOT per-user absence.
+    # Test-HasPstnEvidence ($pstnAvailable) treats as unavailable -- NOT per-user absence.
     # A user simply MISSING from a present, complete map is confirmed silence
-    # (callCount 0 -> Authoritative $true at :1957), and this branch must never claim
+    # (callCount 0 -> Authoritative $true in Test-HasPstnEvidence), and this branch must never claim
     # otherwise. Do not "improve" this to PstnCallProfile.ContainsKey($UPN): that would
     # hedge measured zeros and withhold real savings.
     if (-not $Tenant.ContainsKey('PstnCallProfile')) {
@@ -5231,7 +5231,7 @@ function Initialize-SkuData {
     # list) 230-DefenderOverlap -- CodeRabbit PR23 caught 100/232's hand-duplicated 7-entry
     # list silently missing the 4 EEA/calling-minutes/no-audio-conf variants that 230's own
     # list already carries as "identical security entitlements to SPE_E5" (M365SkuData.json
-    # planCapabilityAliases ~1415-1418 confirms all 4 alias to SPE_E5). Deliberately excludes
+    # planCapabilityAliases confirms all 4 alias to SPE_E5). Deliberately excludes
     # O365 E5 (ENTERPRISEPREMIUM) -- O365 E5 bundles no Intune components.
     $m365E5FamilySkus = @(
         "SPE_E5","MICROSOFT365_E5","SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",

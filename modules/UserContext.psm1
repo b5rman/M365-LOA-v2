@@ -281,7 +281,7 @@ function Build-UserContext {
         # client (the Chromebook experience is the PWA / Android container), so Desktop would
         # make 040's "desktop app usage: Teams" channel text and 145's "Teams desktop client is
         # unaffected" note render false sentences for Chromebook users, flip the CSV's
-        # 'Teams No Desktop' column against its own glossary (SummaryEngine.psm1:1341), and put
+        # 'Teams No Desktop' column against its own glossary (in SummaryEngine.psm1), and put
         # new euros through 190's E3->BP gate (190:297 reads UsesDesktop -or TeamsUsesDesktop)
         # on a desktop-usage premise that does not hold. Web is true under both readings.
         # This was the ONLY platform column setting no TeamsUses* boolean, and the boolean --

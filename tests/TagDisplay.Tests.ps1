@@ -127,7 +127,7 @@ Describe 'Get-LoaTagDisplay -- RouteMap (savings-vs-compliance route classificat
 Describe 'M365-Heatmap.ps1 -- Shared Mailbox tile TagKey lockstep (adversarial review item 2, 2026-07-19)' {
     # SHARED_MAILBOX_RETAIN (020's retain-only branches, DR-016) is a live emitted tag with
     # RouteMap 'info' and no home in the "Shared Mailbox" tile's TagKey array. Without this
-    # tag listed here, the heatmap's auto-tag-tile pass (M365-Heatmap.ps1 ~:611-633) treats it
+    # tag listed here, the heatmap's auto-tag-tile pass (in M365-Heatmap.ps1) treats it
     # as an unclaimed tag and creates a SEPARATE "Shared Mailbox (Retain)" tag-tile (its
     # TagDisplay label) for the same always-EUR0 users the Shared Mailbox tile already lists
     # -- a spurious duplicate tile. Source-presence guard (house convention: no JS harness to

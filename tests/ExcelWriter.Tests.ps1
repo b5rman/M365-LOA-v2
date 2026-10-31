@@ -753,7 +753,7 @@ Describe 'Primary-tag derivation is a SHARED helper, not a KEEP-IN-SYNC copy (cu
         # TagDisplay the guard correctly detected the miss and then silently failed to fix it.
         #
         # That session state is reached by ordinary use, not by misuse: M365-Heatmap.ps1
-        # (Stage 6 post-processor, :274) imports TagDisplay IN-PROCESS and leaves it loaded,
+        # (Stage 6 post-processor) imports TagDisplay IN-PROCESS and leaves it loaded,
         # so any long-lived session that ran an audit before a TagDisplay change carries the
         # old module into the next run. Stage 6 then aborted at the Get-LoaPrimaryTag call --
         # taking the Assessments, Intensity Analysis and Executive Summary sheets plus every

@@ -18,7 +18,7 @@
 #      still unset then, so -Skip:(-not $ctx.CanRun) would read as -Skip:$true and skip
 #      the Node suite on EVERY machine, and -TestCases would collapse to a single It with
 #      no bound variable. So the flags are computed at FILE scope, as
-#      tests/HeatmapHtml.Tests.ps1:11 already does for its own $script:hasNode.
+#      tests/HeatmapHtml.Tests.ps1 already does for its own $script:hasNode.
 #   2. A $script: variable set at discovery is NOT visible inside an It at RUN time,
 #      but a FUNCTION declared at file scope is. So the whole derivation lives in
 #      Get-LoaJsSuiteContext and is called once per phase -- one source of truth, no

@@ -736,7 +736,7 @@ Describe 'MDO pre-computation equivalence' {
 
         $mdoPolicyDomains = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        # Run pre-computation (replicated from M365-LOA-v08.ps1 lines 282-321)
+        # Run pre-computation (replicated from M365-LOA-v08.ps1's $preMdo block)
         $preMdo = @{}
         $_allTenantSrcs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($s in $mdoAllTenantSources) { [void]$_allTenantSrcs.Add($s) }
@@ -3242,7 +3242,7 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         # These six EEA-unbundled "no Teams" base partnumbers are the exact spellings the
         # forthcoming target-license right-sizing model reads (current-base isolation +
         # Resolve-TargetBaseSku). Get-SkuMonthlyPrice has NO alias fallback (held spelling
-        # -> zero-width-stripped held -> [decimal]0.00; Helpers.psm1:416-422), so until a row
+        # -> zero-width-stripped held -> [decimal]0.00; in Helpers.psm1), so until a row
         # exists under each spelling a holder of one of these SKUs reads as UNPRICED (EUR 0.00)
         # and surfaces in the pricing-gap warning. Pricing each spelling moves it from 0 to its
         # real rate (an INCREASE, e.g. Office_365_E3_(no_Teams) -> 19.79). Values are the
@@ -3253,7 +3253,7 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         $script:prices['Microsoft_365_Business_Standard_EEA_(no_Teams)'] | Should -Be ([decimal]10.83)
         $script:prices['Office_365_E3_(no_Teams)']                       | Should -Be ([decimal]19.79)
         # Note the literal SPACE (not underscore) in this legacy Business Basic spelling --
-        # it is a real planCapabilityAliases key (M365SkuData.json:255) and must be priced verbatim.
+        # it is a real planCapabilityAliases key (in M365SkuData.json) and must be priced verbatim.
         $script:prices['Microsoft_365_Business_Basic_(no Teams)']        | Should -Be ([decimal]4.90)
         # Distinct-rate guard: each held no-Teams row is priced at its OWN rate, distinct from
         # its with-Teams sibling -- a data-entry sanity check (a copy-paste of the with-Teams
@@ -8321,7 +8321,7 @@ Describe 'Test-SkuClaimedByPrior -HoldSafe (2026-10-09 hold ruling) -- the whole
 # ============================================================
 Describe '2026-08-28 catalogue-gap pass -- the three new 0.00 rows and their suppression-gate reach' {
     # WHY THIS EXISTS. Adding an explicit 0.00 row is NOT inert data. SkuInventory.psm1:135-138
-    # and Helpers.psm1:2505-2508 both build FreeSkuSet from exactly the pricing rows whose value
+    # and Helpers.psm1's Initialize-SkuData both build FreeSkuSet from exactly the pricing rows whose value
     # is 0 -- a SKU with NO row is never in it. So pricing a free product at 0.00 moves it
     # unpriced -> priced-free, and Test-IdentityOnlyLicenseStack excludes FreeSkuSet members from
     # its paid-SKU test. That WIDENS a suppression gate feeding 030/040/050/280, and this
@@ -8834,7 +8834,7 @@ Describe 'Format-PolicyNameBulletSentences -- one sentence per policy name' {
     BeforeAll {
         # The renderers' sentence splitter, mirrored from
         # tests/AssessmentTextBudget.Tests.ps1's $ToStaticSentences (which in turn mirrors
-        # tools/Measure-AssessmentText.ps1 and M365-Heatmap.ps1's formatRecBody:2845):
+        # tools/Measure-AssessmentText.ps1 and M365-Heatmap.ps1's formatRecBody):
         # cleanBody's separator rewrites first, then a case-SENSITIVE split. -csplit is
         # load-bearing -- PowerShell's -split is case-insensitive by default and would
         # break where the dashboards glue, hiding exactly the defect this helper prevents.
@@ -9214,7 +9214,7 @@ Describe 'Test-HoldsTelephonyLicence' {
     # hedging it would withhold a real saving for a reason that cannot apply to it.
     It 'matches every telephony plan family' {
         # DERIVED, not hand-listed: every spelling this module's own $teamsPhoneSkus /
-        # $callingPlanSkus sets (Helpers.psm1:2474-2481) call a phone SKU must match here,
+        # $callingPlanSkus sets (Helpers.psm1's Initialize-SkuData) call a phone SKU must match here,
         # or the hedge has a hole. TEAMS_PHONE_STANDARD shares no prefix with the rest and
         # was missing until CodeRabbit caught it on PR #231.
         foreach ($s in @('MCOEV','MCOEV_DOD','MCOEV_GOV','MCOPSTN1','MCOPSTN2','MCOPSTN5',
@@ -9292,7 +9292,7 @@ Describe 'Test-HoldsTelephonyLicence -- suite-bundled telephony' {
     }
     It 'matches Audio Conferencing, whose usage is visible ONLY in the call log' {
         # getPstnCalls folds dial-in/dial-out rows (conf_in/conf_out) into the same log
-        # (Helpers.psm1:1881), and 095 already treats a standalone MCOMEETADV holder's idle
+        # (see Test-HasPstnEvidence in Helpers.psm1), and 095 already treats a standalone MCOMEETADV holder's idle
         # signal as the profile's Conference counter -- there is no other report that sees
         # it. So when the log is unmeasured, a dial-in-only account is exactly the account
         # whose activity is invisible, and reclaiming it as idle is the bug the hedge exists
@@ -10332,7 +10332,7 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
             # boundary on its own -- a helper that returned the bare set would have it
             # ENUMERATED into the output stream, so a 1-element set arrives as a plain
             # System.String and .Contains() silently becomes a substring test. That is the
-            # trap Helpers.psm1:1410-1417 documents, and it produced a fail-open-looking
+            # trap Helpers.psm1's Test-IdentityOnlyLicenseStack documents, and it produced a fail-open-looking
             # result here on the first draft of these tests. Built with New-Object + .Add()
             # so it mirrors SkuInventory.psm1:135-138, which is where the real set comes from.
             param([string[]]$Free)

@@ -761,7 +761,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
     # report leaves the tab up. States 2 and 3 are indistinguishable at this layer BY DESIGN
     # (both have holders) and both resolve to "show": HOLDERS => tab visible.
     BeforeAll {
-        # Uses M365-AssessmentDoc.ps1:576's regex VERBATIM -- the docx pipeline re-ingests
+        # Uses M365-AssessmentDoc.ps1's COPILOT_ROI regex VERBATIM -- the docx pipeline re-ingests
         # COPILOT_ROI from the rendered HTML, so the const must survive in EVERY state.
         # AssessmentDoc matches it against the whole -Raw file with no (?s), so its greedy
         # '.*' is already bounded to the const's own line; iterating lines here is equivalent.
@@ -802,7 +802,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
         $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'this fixture must really be in the hidden state, or the const assertion below proves nothing'
 
         $roi = Get-AssessmentDocCopilotRoi -Html $html
-        $roi | Should -Not -BeNullOrEmpty -Because 'AssessmentDoc.ps1:576 must still find const COPILOT_ROI on one line in the hidden state'
+        $roi | Should -Not -BeNullOrEmpty -Because 'the COPILOT_ROI regex in M365-AssessmentDoc.ps1 must still find const COPILOT_ROI on one line in the hidden state'
         [int]$roi.total | Should -Be 0
         # The sibling constants AssessmentDoc extracts the same way must survive too.
         $html | Should -Match 'const TILES\s*=\s*\['
@@ -2823,14 +2823,14 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile.advisory | Should -Be $false
     }
 
-    It 'Source: the route gate binds the RouteMap next to the existing DisplayMap binding, ahead of the tile-build loop (not the later :1156 binding)' {
+    It 'Source: the route gate binds the RouteMap next to the existing DisplayMap binding, ahead of the tile-build loop (not the later $_td binding)' {
         $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match '\(Get-LoaTagDisplay\)\.RouteMap'
         $bindIdx = $script:heatmapSrcA3.IndexOf('(Get-LoaTagDisplay).RouteMap')
         $loopIdx = $script:heatmapSrcA3.IndexOf('$tileData = @($tileDefs | ForEach-Object')
         $bindIdx | Should -BeGreaterThan 0
         $loopIdx | Should -BeGreaterThan 0
-        $bindIdx | Should -BeLessThan $loopIdx -Because 'the RouteMap must be bound before the tile-build loop that consumes it, near the existing :275 DisplayMap binding'
+        $bindIdx | Should -BeLessThan $loopIdx -Because 'the RouteMap must be bound before the tile-build loop that consumes it, near the existing $_tagDisplayMap binding'
     }
 
     It 'Source: the COPILOT_WATCHLIST carve-out comment ships with the route-gate code' {
@@ -2987,7 +2987,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $script:heatmapSrcA3 | Should -Match "firstTag\s*!==\s*'COPILOT_WATCHLIST'"
     }
 
-    It 'Fix wave 2 FIX 2: a row whose "All Tags" starts with a stray "; " segment before the real first tag produces the identical tile amount as a clean row (mirrors the :307 filtered-split idiom)' {
+    It 'Fix wave 2 FIX 2: a row whose "All Tags" starts with a stray "; " segment before the real first tag produces the identical tile amount as a clean row (mirrors the $rawTagArr filtered-split idiom)' {
         # Pre-fix, ($m.'All Tags' -split ';')[0] on '; STALE_SIGNIN' yields the leading empty
         # segment '' (unfiltered), which fell through to the 'savings' default route and
         # wrongly counted the row's money -- exactly the divergence class FIX 1 closes for
@@ -3177,7 +3177,7 @@ Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh
         $script:heatmapSrc3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapLines3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1"
         # Scope $_autoTileDesc assertions to the map's own block -- the file also has an
-        # unrelated $categorySkuPattern map (~line 309) using the same 'Label' = 'value'
+        # unrelated $categorySkuPattern map using the same 'Label' = 'value'
         # shape (e.g. 'Cloud PC Review' = '(?i)Windows 365|Cloud PC'), which a whole-file
         # regex with \s* (matches across newlines) can false-positive-match against.
         $startIdx = ($script:heatmapLines3 | Select-String -Pattern '^\$_autoTileDesc = @\{').LineNumber[0]

@@ -55,11 +55,11 @@ Set-StrictMode -Version Latest
 # merged sentence lengths vs what the dashboard actually renders. Every use below is
 # -csplit / -cmatch to mirror the renderer exactly.
 $splitter = '(?<=[.!?])\s+(?=[A-Z0-9])'
-# The renderers' own isCallout (M365-Heatmap.ps1:2869): \b-anchored WITH the colon, /i --
+# The renderers' own isCallout (in M365-Heatmap.ps1): \b-anchored WITH the colon, /i --
 # a keyword-only lead like "Important guidance" is NOT a callout and must count toward
 # the word budget; the /i means plain -match (case-insensitive) is the faithful mirror.
 $calloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
-# The renderers' extractAmount (M365-Heatmap.ps1:2731-2758), mirrored verbatim: a trailing
+# The renderers' extractAmount (in M365-Heatmap.ps1), mirrored verbatim: a trailing
 # money sentence is STRIPPED into a chip before formatRecBody ever sees the text, so
 # counting it as a rendered bullet over-counts (cubic PR #193 round 2). Same order, first
 # match wins, case-insensitive like the /i; euro via char code (ASCII-only source rule).
@@ -134,7 +134,7 @@ if ($CsvPath) {
             # them reports false over-budget findings (cubic PR #193 round 2).
             if ($tag -eq 'COPILOT_ACTIVE' -and $i -gt 0 -and $segments.Count -gt 1) { continue }
             # cleanBody mirror, FIRST -- the renderer's order is cleanBody -> extractAmount
-            # -> split (M365-Heatmap.ps1:2894-2895). Each " -- " separator and semicolon
+            # -> split (M365-Heatmap.ps1's formatRec). Each " -- " separator and semicolon
             # becomes an attached comma, so the RENDERED text is one token lighter per
             # separator than the raw CSV; counting raw tokens overstates (cubic PR #193
             # round 3). Em-dash via char code (ASCII-only source rule).
