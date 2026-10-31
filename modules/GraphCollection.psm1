@@ -1,6 +1,10 @@
 # GraphCollection.psm1 - Graph report downloads + lookup table building
 # Extracted from M365-LOA.ps1 Sections 3+4 (lines 1098-1510)
 
+# Root of the usage-report URLs the parallel download runspaces request. Module scope so a test can
+# point the real runspace pool at a loopback socket: Pester mocks do not cross runspaces.
+$script:GraphReportsBaseUri = 'https://graph.microsoft.com/v1.0/reports'
+
 function Hide-GraphSecret {
     <#
     .SYNOPSIS
@@ -61,55 +65,44 @@ function Get-GraphReports {
     # $null = download failure; @() = successfully downloaded but empty -- the two must
     # not be conflated, or a failed Email report reads as a tenant with zero email.
     $reportLoadStatus = @{}
+    # Why the run falls back to sequential downloads; set wherever the parallel path gives up.
+    $fallbackReason = $null
 
     try {
-        # Extract bearer token by piggybacking on the first report download (activeUserDetail)
-        # instead of wasting a separate /v1.0/organization call (#7 perf fix)
+        # The runspaces send their own requests, so they need the bearer token of the current Graph
+        # connection. It is read off the request the SDK signed for a small call Graph answers with
+        # 200 itself (Learn, "List organizations"; Organization.Read.All, which the app registration
+        # grants). A usage report cannot hand it over: every report endpoint answers 302 with a
+        # preauthenticated download URL on another host (Learn, "reportRoot:
+        # getOffice365ActiveUserDetail", Response), the SDK follows it, and its redirect handler
+        # drops the Authorization header when the origin changes (Learn, Kiota "Implementing
+        # middleware", "Scrubbing sensitive headers on redirects"). Reading the token off a report
+        # response therefore found none, and every run fell back to sequential downloads.
         $graphToken = $null
-        $firstDef = $reportDefs[0]  # activeUserDetail
+        $tokenResp = $null
         try {
-            $firstUri = "https://graph.microsoft.com/v1.0/reports/$($firstDef[1])(period='$ReportPeriod')"
-            $tokenResp = Invoke-MgGraphRequest -Method GET -Uri $firstUri -OutputType HttpResponseMessage
+            $tokenResp = Invoke-MgGraphRequest -Method GET -Uri 'https://graph.microsoft.com/v1.0/organization?$select=id' -OutputType HttpResponseMessage
             $graphToken = $tokenResp.RequestMessage.Headers.Authorization.Parameter
-        } catch { $graphToken = $null }
-
-        # Parse the piggybacked response body (separate try/catch so a parse failure
-        # does not discard a valid token -- CodeRabbit finding #1)
-        if ($graphToken -and $tokenResp) {
-            try {
-                $bodyText = $tokenResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-                if ($bodyText -and $bodyText.Length -ge 10) {
-                    if ($bodyText[0] -eq [char]0xFEFF) { $bodyText = $bodyText.Substring(1) }
-                    $reportResults[$firstDef[0]] = @($bodyText | ConvertFrom-Csv)
-                    $reportLoadStatus[$firstDef[0]] = $true
-                    Write-Log "Piggybacked token extraction on $($firstDef[0]): $($reportResults[$firstDef[0]].Count) rows"
-                } else {
-                    $reportResults[$firstDef[0]] = $null  # mark for retry
-                }
-            } catch {
-                Write-Log "Failed to parse piggybacked response for $($firstDef[0]): $($_.Exception.Message)" -Level WARN
-                $reportResults[$firstDef[0]] = $null  # mark for retry
-            } finally {
-                if ($tokenResp -is [System.IDisposable]) { $tokenResp.Dispose() }
+            if (-not $graphToken) {
+                Write-Log "No Graph bearer token for the parallel report downloads: the signed request carried no Authorization header" -Level WARN
             }
+        } catch {
+            Write-Log "Could not read the Graph bearer token for the parallel report downloads: $(Hide-GraphSecret $_.Exception.Message)" -Level WARN
+        } finally {
+            if ($tokenResp -is [System.IDisposable]) { $tokenResp.Dispose() }
         }
+        if (-not $graphToken) { $fallbackReason = 'no Graph token for the parallel downloads (details in the log)' }
 
         if ($graphToken) {
-            # If piggybacked body was captured, skip first report in parallel pool;
-            # otherwise re-download it alongside the rest
-            $remainingDefs = if ($reportResults.ContainsKey($firstDef[0]) -and $null -ne $reportResults[$firstDef[0]]) {
-                @($reportDefs | Select-Object -Skip 1)
-            } else {
-                $reportDefs
-            }
-            Write-Host "  Downloading $($remainingDefs.Count) remaining reports ($MaxParallel concurrent) ..." -ForegroundColor DarkGreen
+            Write-Host "  Downloading $($reportDefs.Count) reports ($MaxParallel concurrent) ..." -ForegroundColor DarkGreen
+            Write-Log "Downloading $($reportDefs.Count) reports in parallel (max $MaxParallel)"
 
             $downloadBlock = {
-                param([string]$ReportName, [string]$Period, [bool]$HasPeriod, [string]$Token)
+                param([string]$ReportName, [string]$Period, [bool]$HasPeriod, [string]$Token, [string]$BaseUri)
                 $uri = if ($HasPeriod) {
-                    "https://graph.microsoft.com/v1.0/reports/$ReportName(period='$Period')"
+                    "$BaseUri/$ReportName(period='$Period')"
                 } else {
-                    "https://graph.microsoft.com/v1.0/reports/$ReportName"
+                    "$BaseUri/$ReportName"
                 }
                 $headers = @{ Authorization = "Bearer $Token" }
                 $maxAttempts = 3
@@ -158,12 +151,13 @@ function Get-GraphReports {
             $pool.Open()
             try {
                 $jobs = [System.Collections.Generic.List[hashtable]]::new()
-                foreach ($def in $remainingDefs) {
+                foreach ($def in $reportDefs) {
                     $ps = [System.Management.Automation.PowerShell]::Create().AddScript($downloadBlock)
                     $ps.AddParameter("ReportName", $def[1]) | Out-Null
                     $ps.AddParameter("Period",     $ReportPeriod) | Out-Null
                     $ps.AddParameter("HasPeriod",  $def[2]) | Out-Null
                     $ps.AddParameter("Token",      $graphToken) | Out-Null
+                    $ps.AddParameter("BaseUri",    $script:GraphReportsBaseUri) | Out-Null
                     $ps.RunspacePool = $pool
                     $jobs.Add(@{
                         VarName  = $def[0]
@@ -254,10 +248,12 @@ function Get-GraphReports {
     } catch {
         Write-Log "Parallel download setup failed" -Level WARN -ErrorRecord $_
         Write-Host "  Parallel download setup failed: $($_.Exception.Message)" -ForegroundColor Yellow
+        $fallbackReason = 'the parallel download setup failed'
     }
 
     if (-not $parallelSuccess) {
-        Write-Host "  Falling back to sequential downloads ..." -ForegroundColor Yellow
+        Write-Host "  Falling back to sequential downloads: $fallbackReason ..." -ForegroundColor Yellow
+        Write-Log "Falling back to sequential report downloads: $fallbackReason" -Level WARN
         $reportResults["activeUserDetail"]   = Download-GraphReport -ReportName "getOffice365ActiveUserDetail"   -Period $ReportPeriod
         $reportResults["m365AppDetail"]      = Download-GraphReport -ReportName "getM365AppUserDetail"           -Period $ReportPeriod
         $reportResults["emailActivity"]      = Download-GraphReport -ReportName "getEmailActivityUserDetail"     -Period $ReportPeriod
