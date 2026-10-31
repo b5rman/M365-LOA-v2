@@ -44,8 +44,11 @@
 #    target whose parameter block is cut from the real orchestrator: every parameter form of the old command line binds, forwards and exits as the new one does) and from
 #    its AST (its parameter block is the orchestrator's, character for character; it forwards with one call operator and a splat, imports and defines nothing, requires
 #    PowerShell 7.0 and holds only ASCII). The orchestrator is known by its SHAPE, never by its name alone: the file the scan puts in the orchestrator group must open with
-#    the Classes using statement, which no stub does. And the old name may appear only in the files that document the stub: the drift guard reads every TRACKED text file
-#    (a walk by hand where the root is no work tree) and fails on any other. Not tested here: what the orchestrator does when it runs (the other containers own that).
+#    the Classes using statement, which no stub does. And the old name may appear only in the two files the stub is written in and pinned by, the stub itself and this file: the
+#    drift guard reads every TRACKED text file that is not Markdown (a walk by hand where the root is no work tree) and fails on any other. Markdown is left out because CI skips
+#    the suite when a push changes Markdown only, so no test outcome may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that): the README sentence and the CHANGELOG
+#    entry about the stub are outside the guard's sight, and the README sentence is checked when the pull request is made. Not tested here: what the orchestrator does when it runs
+#    (the other containers own that).
 
 BeforeAll {
     Set-StrictMode -Version Latest
@@ -64,6 +67,10 @@ BeforeAll {
     # whether the drift guard reads it as text: its first 8,192 bytes hold no NUL byte.
     $script:retiredName = 'M365-LOA-v08'
     $script:textProbeBytes = 8192
+    # The drift guard does not read a file whose name ends like this: Markdown, in any letter case (the test tools/Get-CiChangeScope.ps1 makes). CI skips the whole suite when a
+    # push changes Markdown only, which is sound only while no test outcome depends on a Markdown file; tests/CiChangeScope.Tests.ps1 pins that over every script of the test
+    # tree, this one included.
+    $script:markdownSuffix = '\.md\z'
 
     # ---------------------------------------------------------------- AST plumbing
     function script:Get-LayoutPlainName {
@@ -723,7 +730,7 @@ BeforeAll {
     # root that is no work tree (a plain copy, the mutation runner's scratch copies, a fixture): it never enters a reparse point and skips the top-level folders named in
     # SkipTopLevel. A path Git lists that is not a file on the disk (an index entry whose file is gone), or that sits behind a link, is left out. Once Git says the root is
     # a work tree a Git failure throws. Get-LayoutWalkFile and Get-LayoutProductionFile are left alone: they list scripts only, and their own fixtures pin them (the
-    # production scan keeps --others, which is its own contract; this guard asks what ships).
+    # production scan keeps --others, which is its own contract; this guard asks what ships). It lists Markdown too: leaving it out is the guard's rule, in Find-LayoutTextHolder.
     function script:Get-LayoutRepositoryFile {
         param([string]$Root, [string[]]$SkipTopLevel)
         $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
@@ -791,12 +798,13 @@ BeforeAll {
     }
 
     # The root-relative paths of the text files under a root that contain a string (ordinal), beside every text file that was read: the second list is what shows that a
-    # scan that found nothing did read something.
+    # scan that found nothing did read something. A Markdown file is left out BEFORE the text test, whichever arm of Get-LayoutRepositoryFile listed it ($script:markdownSuffix).
     function script:Find-LayoutTextHolder {
         param([string]$Root, [string[]]$SkipTopLevel, [string]$Needle)
         $scanned = [System.Collections.Generic.List[string]]::new()
         $holders = [System.Collections.Generic.List[string]]::new()
         foreach ($file in (Get-LayoutRepositoryFile -Root $Root -SkipTopLevel $SkipTopLevel)) {
+            if ($file.Relative -match $script:markdownSuffix) { continue }
             if (-not (Test-LayoutTextFile $file.Path)) { continue }
             $scanned.Add($file.Relative)
             $text = [System.IO.File]::ReadAllText($file.Path, [System.Text.UTF8Encoding]::new($false))
@@ -1926,18 +1934,20 @@ Write-Output ('VerbosePreference=' + $VerbosePreference)
 Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by its shape, and the retired name survives only where the stub is documented' {
     # R3. The scan finds the orchestrator by its file name (Get-LayoutScanGroup), which a stub that took over the old name would satisfy just as well; so the file in the
     # orchestrator group is also held to the orchestrator's SHAPE (it opens with the Classes using statement, which no stub does). R6. The old name may be written in the
-    # files that document the stub and nowhere else: every text file of the repository is searched for it (Get-LayoutRepositoryFile: the TRACKED files Git lists -- an
-    # untracked local note on a developer's checkout is not part of the repository and never ships -- and, for a root that is no work tree, a walk by hand), and the four
-    # files below are the closed list of those that may hold it.
+    # two files the stub is written in and pinned by, and nowhere else: every text file of the repository that is not Markdown is searched for it (Get-LayoutRepositoryFile:
+    # the TRACKED files Git lists -- an untracked local note on a developer's checkout is not part of the repository and never ships -- and, for a root that is no work tree,
+    # a walk by hand), and the two files below are the closed list of those that may hold it, each of which must. Markdown is left out because CI skips the suite when a push
+    # changes Markdown only, so no test outcome may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that over the whole test tree): the README sentence about
+    # the stub and the CHANGELOG entry are outside this guard's sight, and the README sentence is checked when the pull request is made, with git grep -cF 'M365-LOA-v08' --
+    # README.md printing 1, never by the suite.
     BeforeAll {
         $script:identityFiles = Get-LayoutProductionFile -Root $script:repoRoot -SkipTopLevel $script:skipTopLevel
         # The top-level folders left out of the walk are the scan's, MINUS tests: a stale name in a test is what this guard exists to find.
         $script:driftSkip = @($script:skipTopLevel | Where-Object { $_ -ne 'tests' })
         $script:driftScan = Find-LayoutTextHolder -Root $script:repoRoot -SkipTopLevel $script:driftSkip -Needle $script:retiredName
-        # The stub that bears the old name, the README note and the CHANGELOG entry that tell the operator about it, and this file, whose pins and guard name it.
-        $script:driftAllowList = @('M365-LOA-v08.ps1', 'README.md', 'CHANGELOG.md', 'tests/RepoLayout.Tests.ps1')
-        # CHANGELOG.md is on the list so that its release note may name the stub, but it holds the name nowhere today, so no presence is asserted for it.
-        $script:driftNotRequired = @('CHANGELOG.md')
+        # The closed list of the scanned files that may hold the old name, each of which must: the stub that bears it, and this file, whose pins and guard name it. When the
+        # stub is removed (the release after the next) the list becomes this file alone.
+        $script:driftAllowList = @('M365-LOA-v08.ps1', 'tests/RepoLayout.Tests.ps1')
     }
 
     It 'lists the forwarding stub at the root of the scan, in the group root, and the data-path detector finds no data site in it' {
@@ -1974,41 +1984,70 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         $faults[0] | Should -BeLike '*using statement*'
     }
 
-    It 'reads the text files of the repository, not a handful: at least 50, among them tests/Helpers.Tests.ps1, modules/Helpers.psm1 and README.md' {
+    It 'control: the shape test refuses a copy of the orchestrator that has lost <Fact>, and reports that fact only' -ForEach @(
+        @{ Fact = 'its CmdletBinding attribute'; Old = "[CmdletBinding()]`n"; New = ''; Expect = '*one attribute*' }
+        @{ Fact = 'its CmdletBinding attribute to another attribute'; Old = '[CmdletBinding()]'; New = '[OutputType([string])]'; Expect = '*one attribute*' }
+        @{ Fact = 'its sole attribute to a second one beside it'; Old = '[CmdletBinding()]'; New = "[CmdletBinding()]`n[OutputType([string])]"; Expect = '*one attribute*' }
+        @{ Fact = 'its #Requires line'; Old = '#Requires -Version 7.0'; New = '# no version requirement'; Expect = '*PowerShell 7.0*' }
+        @{ Fact = 'its Classes using statement to another using statement'; Old = "using module .\modules\Classes.psm1`n`n<#"; New = "using namespace System.IO`n`n<#"; Expect = '*not a using module*' }
+    ) {
+        $source = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'Invoke-M365LOA.ps1')) -replace "`r`n", "`n"
+        $baseline = Get-LayoutOrchestratorShapeFault (Get-LayoutAstFromText $source)
+        $baseline.Count | Should -Be 0 -Because 'non-vacuity: the unchanged text of the orchestrator has every fact, so only the change can make the test refuse it'
+        ([regex]::Matches($source, [regex]::Escape($Old))).Count | Should -Be 1 -Because 'non-vacuity: the text to change occurs exactly once in the orchestrator'
+        $faults = Get-LayoutOrchestratorShapeFault (Get-LayoutAstFromText $source.Replace($Old, $New))
+        @($faults).Count | Should -Be 1 -Because "only $Fact was changed, so only that fact is reported: $(@($faults) -join '; ')"
+        $faults[0] | Should -BeLike $Expect
+    }
+
+    It 'control: the shape test refuses a script that has no parameter block, and says so' {
+        $faults = Get-LayoutOrchestratorShapeFault (Get-LayoutAstFromText "#Requires -Version 7.0`nWrite-Output 'x'`n")
+        @($faults | Where-Object { $_ -like '*no parameter block*' }).Count | Should -Be 1 -Because "the faults are: $(@($faults) -join '; ')"
+    }
+
+    It 'reads the text files of the repository, not a handful: at least 50, among them tests/Helpers.Tests.ps1, modules/Helpers.psm1 and .github/workflows/pester.yml' {
         $script:driftScan.Scanned.Count | Should -BeGreaterOrEqual 50 -Because 'non-vacuity: a scan of a handful of files proves nothing'
-        foreach ($sentinel in 'tests/Helpers.Tests.ps1', 'modules/Helpers.psm1', 'README.md') {
-            $script:driftScan.Scanned | Should -Contain $sentinel -Because "$sentinel is a file the guard must read (a test, a module and a document)"
+        foreach ($sentinel in 'tests/Helpers.Tests.ps1', 'modules/Helpers.psm1', '.github/workflows/pester.yml') {
+            $script:driftScan.Scanned | Should -Contain $sentinel -Because "$sentinel is a file the guard must read (a test, a module and a workflow: the last is neither a script nor Markdown, so a listing narrowed to scripts loses it)"
         }
     }
 
-    It 'finds the retired name only in the files that document the stub' {
+    It 'leaves every Markdown file out of what it reads: the repository holds some, and no scanned path ends like one' {
+        # CI skips the suite when a push changes Markdown only, so no outcome of this suite may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that over the test tree).
+        $listed = Get-LayoutRepositoryFile -Root $script:repoRoot -SkipTopLevel $script:driftSkip
+        @($listed | Where-Object { $_.Relative -match '\.md\z' }).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the repository holds Markdown files, so none of them being read is the exclusion at work'
+        @($script:driftScan.Scanned | Where-Object { $_ -match '\.md\z' }) | Should -BeNullOrEmpty -Because 'a Markdown file read by this guard would let a Markdown-only edit turn the suite red, and CI would not run the suite to see it'
+    }
+
+    It 'finds the retired name only in the two files the stub is written in and pinned by' {
         $offenders = @($script:driftScan.Holders | Where-Object { $_ -notin $script:driftAllowList })
-        $offenders | Should -BeNullOrEmpty -Because "the old name belongs in the stub, the README and CHANGELOG notes and this file's pins, and nowhere else; found in: $($offenders -join ', ')"
+        $offenders | Should -BeNullOrEmpty -Because "the old name belongs in the stub and in this file's pins, and nowhere else the guard reads; found in: $($offenders -join ', ')"
     }
 
-    It 'still finds the retired name in every listed file that must hold it: the list is load-bearing, a stale entry is a hole' {
-        $required = @($script:driftAllowList | Where-Object { $_ -notin $script:driftNotRequired })
-        $required.Count | Should -BeGreaterThan 0
-        foreach ($file in $required) {
-            $script:driftScan.Holders | Should -Contain $file -Because "$file documents the stub, so it holds the retired name; an entry that holds it nowhere is a hole in the guard"
+    It 'still finds the retired name in both listed files: the list is load-bearing, a stale entry is a hole' {
+        $script:driftAllowList.Count | Should -BeGreaterThan 0
+        foreach ($file in $script:driftAllowList) {
+            $script:driftScan.Holders | Should -Contain $file -Because "$file is written in or pinned by the stub, so it holds the retired name; an entry that holds it nowhere is a hole in the guard"
         }
     }
 
-    It 'control, a folder that is no Git work tree: the walk reads the text files below the folders it keeps (tests included) and leaves out the skipped folders, a file with a NUL byte early and everything behind a link' -Skip:(-not $IsWindows) {
+    It 'control, a folder that is no Git work tree: the walk reads the text files below the folders it keeps (tests included) and leaves out the skipped folders, Markdown, a file with a NUL byte early and everything behind a link' -Skip:(-not $IsWindows) {
         $tree = Join-Path $TestDrive 'drift-walk'
         $outside = Join-Path $TestDrive 'drift-walk-outside'
         $needle = $script:retiredName
-        foreach ($relative in @('README.md', 'modules/leaks.psm1', 'tests/leaks-too.ps1', 'scenarios/docs/nested.md', 'docs/skipped.md', 'node_modules/skipped.js', 'output/skipped.csv')) {
+        # Two Markdown files that hold the name (one with an upper-case extension) sit among the text files that hold it: the first are left out, the second found. The names of the
+        # text files are not Markdown on purpose, so that the skipped folders and the other exclusions are what is pinned and not the Markdown rule.
+        foreach ($relative in @('notes.txt', 'modules/leaks.psm1', 'tests/leaks-too.ps1', 'scenarios/docs/nested.txt', 'docs/skipped.txt', 'node_modules/skipped.js', 'output/skipped.csv', 'markdown-note.md', 'LOUD-NOTE.MD')) {
             Write-LayoutFile -Path (Join-Path $tree $relative) -Content "see $needle for details`n"
         }
         Write-LayoutFile -Path (Join-Path $tree 'modules/clean.psm1') -Content "# nothing to see`n"
-        Write-LayoutFile -Path (Join-Path $tree 'other-case.md') -Content "see $($needle.ToLowerInvariant()) in lower case`n"
+        Write-LayoutFile -Path (Join-Path $tree 'other-case.txt') -Content "see $($needle.ToLowerInvariant()) in lower case`n"
         # A NUL byte inside the first 8,192 bytes makes a file binary (one at byte 13, one near the end of that window); one just after the window does not. The sizes are
         # written out here, not taken from the constant the guard reads, so that the rule and not the constant is what is pinned.
         [System.IO.File]::WriteAllBytes((Join-Path $tree 'binary-early-nul.bin'), [byte[]]([System.Text.Encoding]::ASCII.GetBytes("$needle ") + [byte[]](0) + [System.Text.Encoding]::ASCII.GetBytes('after the NUL')))
         [System.IO.File]::WriteAllBytes((Join-Path $tree 'binary-late-in-window.bin'), [byte[]]([System.Text.Encoding]::ASCII.GetBytes("$needle " + ('x' * 8000)) + [byte[]](0)))
         [System.IO.File]::WriteAllBytes((Join-Path $tree 'text-after-window.dat'), [byte[]]([System.Text.Encoding]::ASCII.GetBytes("$needle " + ('x' * 8192)) + [byte[]](0)))
-        Write-LayoutFile -Path (Join-Path $outside 'behind-the-link.md') -Content "see $needle`n"
+        Write-LayoutFile -Path (Join-Path $outside 'behind-the-link.txt') -Content "see $needle`n"
         $link = Join-Path $tree 'linked'
         [void](New-Item -ItemType Junction -Path $link -Target $outside)
         try {
@@ -2018,45 +2057,47 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         finally {
             [System.IO.Directory]::Delete($link, $false)
         }
-        (@($found.Holders | Sort-Object) -join ';') | Should -BeExactly ((@('README.md', 'modules/leaks.psm1', 'scenarios/docs/nested.md', 'tests/leaks-too.ps1', 'text-after-window.dat') | Sort-Object) -join ';') -Because 'a text file that holds the name is found wherever it sits, tests included, a folder called docs below the top is not the skipped one, and a NUL byte after the first 8,192 bytes does not hide a file'
-        foreach ($readButClean in 'modules/clean.psm1', 'other-case.md') {
+        (@($found.Holders | Sort-Object) -join ';') | Should -BeExactly ((@('notes.txt', 'modules/leaks.psm1', 'scenarios/docs/nested.txt', 'tests/leaks-too.ps1', 'text-after-window.dat') | Sort-Object) -join ';') -Because 'a text file that holds the name is found wherever it sits, tests included, a folder called docs below the top is not the skipped one, a NUL byte after the first 8,192 bytes does not hide a file, and a Markdown file that holds the name is not read, whatever the letter case of its extension'
+        foreach ($readButClean in 'modules/clean.psm1', 'other-case.txt') {
             $found.Scanned | Should -Contain $readButClean -Because "non-vacuity: $readButClean was read and does not hold the name (the match is ordinal, so another case of it is not the name)"
         }
-        foreach ($left in 'docs/skipped.md', 'node_modules/skipped.js', 'output/skipped.csv', 'binary-early-nul.bin', 'binary-late-in-window.bin', 'linked/behind-the-link.md') {
+        foreach ($left in 'docs/skipped.txt', 'node_modules/skipped.js', 'output/skipped.csv', 'binary-early-nul.bin', 'binary-late-in-window.bin', 'linked/behind-the-link.txt', 'markdown-note.md', 'LOUD-NOTE.MD') {
             $found.Scanned | Should -Not -Contain $left -Because "$left is not a file the guard reads"
         }
     }
 
-    It 'control, a Git work tree: only the TRACKED files are read, so an untracked file (a local note ships nothing) and an ignored one are left out, an index entry whose file is gone is skipped and a tracked file behind a link is not read' -Skip:(-not $IsWindows) {
+    It 'control, a Git work tree: only the TRACKED files are read, so an untracked file (a local note ships nothing), an ignored one and Markdown are left out, an index entry whose file is gone is skipped and a tracked file behind a link is not read' -Skip:(-not $IsWindows) {
         $tree = Join-Path $TestDrive 'drift-git'
         $outside = Join-Path $TestDrive 'drift-git-outside'
         $needle = $script:retiredName
         New-LayoutGitRepository -Path $tree
         Write-LayoutFile -Path (Join-Path $tree '.gitignore') -Content "ignored.txt`n"
-        foreach ($relative in @('tracked.md', 'untracked.md', 'ignored.txt', 'gone.md', 'linked/inner.md')) {
+        # The tracked file that holds the name is neither a script nor Markdown (a listing narrowed to scripts or to Markdown would lose it); a tracked Markdown file that holds
+        # it is left out. The other names are not Markdown on purpose, so that Git's own rules and the link are what is pinned and not the Markdown rule.
+        foreach ($relative in @('tracked.yml', 'tracked-note.md', 'untracked.yml', 'ignored.txt', 'gone.txt', 'linked/inner.txt')) {
             Write-LayoutFile -Path (Join-Path $tree $relative) -Content "see $needle`n"
         }
-        Write-LayoutFile -Path (Join-Path $tree 'clean.md') -Content "# nothing to see`n"
+        Write-LayoutFile -Path (Join-Path $tree 'clean.txt') -Content "# nothing to see`n"
         [System.IO.File]::WriteAllBytes((Join-Path $tree 'binary.bin'), [byte[]]([System.Text.Encoding]::ASCII.GetBytes("$needle ") + [byte[]](0)))
-        Write-LayoutFile -Path (Join-Path $outside 'inner.md') -Content "see $needle (the file the link leads to)`n"
-        [void](Invoke-LayoutGitChecked -Directory $tree -GitArguments @('add', '--', '.gitignore', 'tracked.md', 'gone.md', 'clean.md', 'binary.bin', 'linked/inner.md'))
-        Remove-Item -LiteralPath (Join-Path $tree 'gone.md')
+        Write-LayoutFile -Path (Join-Path $outside 'inner.txt') -Content "see $needle (the file the link leads to)`n"
+        [void](Invoke-LayoutGitChecked -Directory $tree -GitArguments @('add', '--', '.gitignore', 'tracked.yml', 'tracked-note.md', 'gone.txt', 'clean.txt', 'binary.bin', 'linked/inner.txt'))
+        Remove-Item -LiteralPath (Join-Path $tree 'gone.txt')
         Remove-Item -LiteralPath (Join-Path $tree 'linked') -Recurse -Force
         $link = Join-Path $tree 'linked'
         [void](New-Item -ItemType Junction -Path $link -Target $outside)
         try {
             [bool]((Get-Item -LiteralPath $link -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) | Should -BeTrue -Because 'non-vacuity: the fixture link is a reparse point'
             $gitList = @((Invoke-LayoutGitChecked -Directory $tree -GitArguments @('ls-files', '-z', '--cached', '--others', '--exclude-standard')).Output.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries))
-            foreach ($seen in 'gone.md', 'linked/inner.md', 'untracked.md') { $gitList | Should -Contain $seen -Because "non-vacuity: Git's own listing with --others shows $seen, so it is the scan that leaves it out" }
+            foreach ($seen in 'gone.txt', 'linked/inner.txt', 'untracked.yml', 'tracked-note.md') { $gitList | Should -Contain $seen -Because "non-vacuity: Git's own listing with --others shows $seen, so it is the scan that leaves it out" }
             $gitList | Should -Not -Contain 'ignored.txt' -Because 'non-vacuity: Git does not list the ignored file'
             $found = Find-LayoutTextHolder -Root $tree -SkipTopLevel $script:driftSkip -Needle $needle
         }
         finally {
             [System.IO.Directory]::Delete($link, $false)
         }
-        (@($found.Holders | Sort-Object) -join ';') | Should -BeExactly 'tracked.md' -Because 'the tracked file that holds the name is found; the untracked one (not part of the repository), the ignored one, the one whose file is gone and the one behind the link are not'
-        $found.Scanned | Should -Contain 'clean.md' -Because 'non-vacuity: a tracked file without the name was read too'
-        foreach ($left in 'untracked.md', 'ignored.txt', 'gone.md', 'binary.bin', 'linked/inner.md') {
+        (@($found.Holders | Sort-Object) -join ';') | Should -BeExactly 'tracked.yml' -Because 'the tracked file that holds the name is found, whatever its type; the untracked one (not part of the repository), the ignored one, the tracked Markdown one, the one whose file is gone and the one behind the link are not'
+        $found.Scanned | Should -Contain 'clean.txt' -Because 'non-vacuity: a tracked file without the name was read too'
+        foreach ($left in 'untracked.yml', 'ignored.txt', 'gone.txt', 'binary.bin', 'linked/inner.txt', 'tracked-note.md') {
             $found.Scanned | Should -Not -Contain $left -Because "$left is not a file the guard reads"
         }
     }
