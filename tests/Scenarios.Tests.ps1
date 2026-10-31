@@ -116,7 +116,7 @@ BeforeAll {
             MdoCoverageChecked   = $true
             # PR #233: 190/278 now BLOCK on an unmeasured provisioned-seat figure (unknown
             # must not be what lets a saving through). The orchestrator sets this key
-            # unconditionally (M365-LOA-v08.ps1's TenantContext), so the default fixture mirrors
+            # unconditionally (Invoke-M365LOA.ps1's TenantContext), so the default fixture mirrors
             # production and every pre-existing test keeps its behaviour -- same reasoning
             # as the RC2 and BF-109 tokens above. A MEASURED 0 is real headroom, distinct
             # from 'no answer'; tests targeting the blocked or unmeasured states set their
@@ -160,7 +160,7 @@ BeforeAll {
         $ctx.LastSignIn = '2025-03-01'
         $ctx.DaysSinceSignIn = 10
         # BF-126 fixture contract: the orchestrator initialises these three to '' for every
-        # user (M365-LOA-v08.ps1's policy-coverage blocks, UserContext.psm1:470-478). The class default is $null,
+        # user (Invoke-M365LOA.ps1's policy-coverage blocks, UserContext.psm1:470-478). The class default is $null,
         # and `$null -ne ''` is $true in PowerShell, so an unset fixture silently runs every
         # `-ne ''` policy gate's IN-SCOPE branch. A test that wants a policy in scope sets it
         # explicitly; a test that wants none must not rely on the class default.
@@ -20952,7 +20952,7 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         $tenant = New-TestTenantContext
         $tenant.TenantFamily = 'Business'
         $tenant.BusinessFamilyConsumed = 10
-        # The orchestrator sets this unconditionally (M365-LOA-v08.ps1's TenantContext), so the default
+        # The orchestrator sets this unconditionally (Invoke-M365LOA.ps1's TenantContext), so the default
         # fixture mirrors production. 278 SUPPRESSES when it is missing or unreadable, so a
         # fixture without it would silently kill every other test in this Describe rather
         # than exercising them.
@@ -30913,7 +30913,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Not -Match '\.\.'
         }
 
-        It 'MdoUpnNote continuation (:115 + the MdoUpnNote assignment in M365-LOA-v08.ps1) renders as its own sentence, not merged into the cost figure' {
+        It 'MdoUpnNote continuation (:115 + the MdoUpnNote assignment in Invoke-M365LOA.ps1) renders as its own sentence, not merged into the cost figure' {
             $ctx = New-BaseUserContext
             $ctx.UPN = 'shared020mdoterm2@fabrikam.com'
             $ctx.IsSharedMailbox = $true
@@ -34646,7 +34646,7 @@ Describe 'PR #147 cubic round 1 -- four confirmed findings' {
 
     Context 'Finding 1: MDO coverage is joined with "; " so a bare -split on ";" leaves a leading space' {
         It 'Excludes BuiltInProtection even when a real policy precedes it (production string shape)' {
-            # M365-LOA-v08.ps1 builds Coverage as `$srcs -join "; "` -- semicolon AND SPACE.
+            # Invoke-M365LOA.ps1 builds Coverage as `$srcs -join "; "` -- semicolon AND SPACE.
             # `-split ';'` therefore yields ' BuiltInProtection' for any non-first token, and
             # `-ne 'BuiltInProtection'` never matches it. The exclusion only ever worked when
             # the preset happened to sort first, which is exactly what the original fixture
@@ -66550,7 +66550,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             [hashtable]$DatasetMap = @{},
             [bool]$Complete = $true,
             # PR C: mirrors the orchestrator, which always stamps PbiWorkspaceMapComplete
-            # (M365-LOA-v08.ps1, `-ne $false`). $true by default so the confirmed-model tests
+            # (Invoke-M365LOA.ps1, `-ne $false`). $true by default so the confirmed-model tests
             # exercise the lift; the incomplete and ABSENT-key states are explicit shapes.
             [bool]$WorkspaceMapComplete = $true,
             [int]$Days = 28,
@@ -71858,7 +71858,7 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
 
         # Review round (Sol LOW): the row-level test in OutputWriter.Tests injects the primary
         # the way the orchestrator does, so the 150-vs-151 winner is pinned HERE through the
-        # real selection the orchestrator calls (M365-LOA-v08.ps1's Get-PrimaryCategory call), on the real chain.
+        # real selection the orchestrator calls (Invoke-M365LOA.ps1's Get-PrimaryCategory call), on the real chain.
         [int]$na[0].Priority | Should -BeGreaterThan ([int]$cpc[0].Priority) -Because 'the released review must sit BELOW 150s card'
         (Get-PrimaryCategory -Results $results) | Should -Be 'Dormant Cloud PC' -Because 'the Cloud PC card leads the row; the suite review is a secondary'
 

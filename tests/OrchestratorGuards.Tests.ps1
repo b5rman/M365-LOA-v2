@@ -1,5 +1,5 @@
 # OrchestratorGuards.Tests.ps1 -- regression tests for guard logic that lives as inline
-# top-level code in M365-LOA-v08.ps1 (the orchestrator), which requires a live Graph/EXO
+# top-level code in Invoke-M365LOA.ps1 (the orchestrator), which requires a live Graph/EXO
 # connection, `#Requires -Version 7.0`, and `using module` at file-scope -- it cannot be
 # dot-sourced or invoked in isolation inside a Pester run. Per this suite's established
 # convention (see Helpers.Tests.ps1's "CA/MDO pre-computation equivalence" Describe blocks,
@@ -8,7 +8,7 @@
 # (b) exercises an inline-replicated copy of the guard's logic against representative inputs.
 
 BeforeAll {
-    $script:orchestratorSource = Get-Content "$PSScriptRoot\..\M365-LOA-v08.ps1" -Raw
+    $script:orchestratorSource = Get-Content "$PSScriptRoot\..\Invoke-M365LOA.ps1" -Raw
     $parseTokens = $null
     $parseErrors = $null
     $script:orchestratorAst = [System.Management.Automation.Language.Parser]::ParseInput(
@@ -57,7 +57,7 @@ Describe 'Orchestrator archive-size collection controls' {
     }
 }
 
-Describe 'M365-LOA-v08.ps1 empty-tenant guard (Stage 4, source-shape assertions)' {
+Describe 'Invoke-M365LOA.ps1 empty-tenant guard (Stage 4, source-shape assertions)' {
     It 'Throws an ABORT-prefixed error mentioning "no users found in tenant inventory" when $allUPNs is empty' {
         $script:orchestratorSource | Should -Match 'if\s*\(\$allUPNs\.Count\s+-eq\s+0\)\s*\{'
         $script:orchestratorSource | Should -Match 'throw\s+"ABORT:\s+no users found in tenant inventory'
@@ -92,7 +92,7 @@ Describe 'M365-LOA-v08.ps1 empty-tenant guard (Stage 4, source-shape assertions)
 }
 
 Describe 'Empty-tenant guard logic (inline-replicated, since the orchestrator cannot be invoked in a unit test)' {
-    # Exact replication of M365-LOA-v08.ps1's merge + guard block (the empty-tenant guard).
+    # Exact replication of Invoke-M365LOA.ps1's merge + guard block (the empty-tenant guard).
     function script:Invoke-EmptyTenantGuardLogic {
         param(
             [string[]]$AllUpnsSource = @(),
@@ -164,7 +164,7 @@ Describe 'Empty-tenant guard logic (inline-replicated, since the orchestrator ca
     }
 }
 
-Describe 'M365-LOA-v08.ps1 privacy-setting restore is opt-in (review 2026-07 S15, source-shape assertions)' {
+Describe 'Invoke-M365LOA.ps1 privacy-setting restore is opt-in (review 2026-07 S15, source-shape assertions)' {
     # Per Bruno's directive during the 2026-07-06 review ("we need to be able to run the
     # LOA multiple times so do not reset privacy settings"): displayConcealedNames changes
     # take time to propagate into Graph usage reports, so an automatic restore after every
@@ -192,7 +192,7 @@ Describe 'M365-LOA-v08.ps1 privacy-setting restore is opt-in (review 2026-07 S15
     }
 }
 
-Describe 'M365-LOA-v08.ps1 catastrophic-failure guard (source-shape assertions)' {
+Describe 'Invoke-M365LOA.ps1 catastrophic-failure guard (source-shape assertions)' {
     It 'Aborts with an ABORT-prefixed message when userFailCount > 0 and userRows.Count == 0' {
         $script:orchestratorSource | Should -Match '\$userFailCount -gt 0 -and \$userRows\.Count -eq 0'
         $script:orchestratorSource | Should -Match 'throw\s+"ABORT:\s+all \$userFailCount user\(s\) failed per-user analysis'
@@ -251,7 +251,7 @@ Describe 'M365-LOA-v08.ps1 catastrophic-failure guard (source-shape assertions)'
     }
 }
 
-Describe 'M365-LOA-v08.ps1 Stage 3-6 crash-safe privacy restore wrap (D8/D9, source-shape assertions)' {
+Describe 'Invoke-M365LOA.ps1 Stage 3-6 crash-safe privacy restore wrap (D8/D9, source-shape assertions)' {
     # Per D4 task decisions D8 (opt-in catch-rethrow) + D9 (best-effort disconnect at
     # COMPLETION only): the two pre-existing inline abort guards (empty-tenant,
     # catastrophic-failure) already restore-then-throw on their own; this wrap makes the
@@ -313,7 +313,7 @@ Describe 'M365-LOA-v08.ps1 Stage 3-6 crash-safe privacy restore wrap (D8/D9, sou
 }
 
 Describe 'Catastrophic-failure guard logic (inline-replicated, since the orchestrator cannot be invoked in a unit test)' {
-    # Exact replication of M365-LOA-v08.ps1's post-loop guard (the $userFailCount check). Distinct
+    # Exact replication of Invoke-M365LOA.ps1's post-loop guard (the $userFailCount check). Distinct
     # from the empty-tenant guard above -- that one fires BEFORE the per-user loop ever
     # runs (zero UPNs to iterate); this one fires AFTER the loop, when every user that WAS
     # iterated threw (e.g. a renamed Build-UserContext param), which the per-user try/catch
@@ -346,7 +346,7 @@ Describe 'Catastrophic-failure guard logic (inline-replicated, since the orchest
     }
 }
 
-Describe 'M365-LOA-v08.ps1 Power BI Premium Capacity detection (RC6 ord 4, source-shape assertion)' {
+Describe 'Invoke-M365LOA.ps1 Power BI Premium Capacity detection (RC6 ord 4, source-shape assertion)' {
     It 'Computes _hasPbiPremiumCapacity via the exported Test-PbiPremiumCapacitySku helper, not an inline regex' {
         # Regression guard: the CRITICAL fix moved the PER_USER-exclusion logic into a
         # tested, exported Helpers.psm1 function -- a future edit reverting to an inline
@@ -356,7 +356,7 @@ Describe 'M365-LOA-v08.ps1 Power BI Premium Capacity detection (RC6 ord 4, sourc
     }
 }
 
-Describe 'M365-LOA-v08.ps1 tenant-family/arbitrage-seat pre-computation (external-review money batch 2026-07-12, source-shape assertion)' {
+Describe 'Invoke-M365LOA.ps1 tenant-family/arbitrage-seat pre-computation (external-review money batch 2026-07-12, source-shape assertion)' {
     It 'Computes tenant family via the exported Get-TenantFamilyInfo helper, not inline regexes' {
         # Regression guard, same shape as the RC6 ord-4 assertion above: a hashtable-key
         # typo on any of the six reads below returns $null silently, which flows into
@@ -849,7 +849,7 @@ Describe 'Orchestrator wiring -- the audit-log confirmation list (PR 2, keep sig
         Import-Module "$PSScriptRoot\..\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
         $ksTokens = $null
         $ksErrors = $null
-        $script:ksOrchestratorPath = (Resolve-Path "$PSScriptRoot\..\M365-LOA-v08.ps1").Path
+        $script:ksOrchestratorPath = (Resolve-Path "$PSScriptRoot\..\Invoke-M365LOA.ps1").Path
         $script:ksOrchestratorAst = [System.Management.Automation.Language.Parser]::ParseFile($script:ksOrchestratorPath, [ref]$ksTokens, [ref]$ksErrors)
         $script:ksOrchestratorErrors = @($ksErrors)
         $script:ksTenantAssignments = @($script:ksOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$TenantContext' -and $node.Right.Extent.Text.TrimStart().StartsWith('@{') }, $true))
@@ -963,7 +963,7 @@ Describe 'Orchestrator wiring -- the audit-log confirmation list (PR 2, keep sig
     }
 }
 
-Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {
+Describe 'Invoke-M365LOA.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {
     # v0.7.1's monolith exposed -KeepHashedUPNs so an operator could opt OUT of the
     # automatic privacy-unhide behavior; the v0.8 orchestrator dropped the parameter but
     # kept passing a hardcoded $false into Connect-LOA's -Params splat, so the switch
@@ -980,7 +980,7 @@ Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7
     }
 }
 
-Describe 'M365-LOA-v08.ps1 session disconnect at COMPLETION (#23, D9, source-shape assertions)' {
+Describe 'Invoke-M365LOA.ps1 session disconnect at COMPLETION (#23, D9, source-shape assertions)' {
     # v0.7.1 explicitly disconnected Graph + EXO/S&C sessions at completion; v0.8 never
     # did, leaving the operator's PowerShell session connected indefinitely after every
     # run. D9 decision: best-effort cleanup, COMPLETION path only (not the abort paths --
@@ -1080,7 +1080,7 @@ Describe 'ComplianceCollection.psm1 DLP scope-resolution silent catches now log 
     }
 }
 
-Describe 'M365-LOA-v08.ps1 BF-171 -- MDO DomainScope-only coverage withheld for no-mailbox accounts (source-shape assertions)' {
+Describe 'Invoke-M365LOA.ps1 BF-171 -- MDO DomainScope-only coverage withheld for no-mailbox accounts (source-shape assertions)' {
     <#
     Run analysis 2026-08-28. The $preMdo domain-based fallback (a few lines above the per-
     user assignment) credits DomainScope:<domain> coverage by UPN-domain match alone, with
@@ -1176,7 +1176,7 @@ Describe 'M365-LOA-v08.ps1 BF-171 -- MDO DomainScope-only coverage withheld for 
     }
 }
 
-Describe 'M365-LOA-v08.ps1 ComplianceDLP token + DLP-scope wiring (source-shape assertions)' {
+Describe 'Invoke-M365LOA.ps1 ComplianceDLP token + DLP-scope wiring (source-shape assertions)' {
     It 'Stamps the ComplianceDLP token gated on (-not Loaded) OR (-not DlpPoliciesLoaded)' {
         $script:orchestratorSource | Should -Match "MissingDataSources\s*\+=\s*'ComplianceDLP'"
         $script:orchestratorSource | Should -Match '-not\s+\$ComplianceData\.Loaded'
@@ -1228,7 +1228,7 @@ Describe 'ComplianceDLP token logic (inline-replicated, since the orchestrator c
     }
 }
 
-Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with the class' {
+Describe 'Invoke-M365LOA.ps1 stale-[UserContext]-class probe stays in step with the class' {
     <#
     REGRESSION, live runs 20260726_230414 and 20260726_232042. PowerShell pins a class
     loaded via `using module` to the session at first parse, and Import-Module -Force
@@ -1459,7 +1459,7 @@ Describe 'cubic PR #167 r1 -- CaDataLoaded really is a TenantContext key (the de
 # together (the natural response to a failing pin) left the replica exercising the old
 # list, all green.
 
-Describe 'EX-15 / EX-01 counters -- source-shape assertions (M365-LOA-v08.ps1)' {
+Describe 'EX-15 / EX-01 counters -- source-shape assertions (Invoke-M365LOA.ps1)' {
 
     It 'Declares both counters and both token lists BEFORE the per-user loop' {
         $loopIdx = $script:orchestratorSource.IndexOf('foreach ($upn in $allUPNs)')
@@ -1564,7 +1564,7 @@ Describe 'EX-15 / EX-01 predicate logic (inline-replicated against the real cata
             param([Parameter(Mandatory)][string]$VarName)
             $pattern = '(?m)^\s*\$' + [regex]::Escape($VarName) + '\s*=\s*@\((?<body>[^)]*)\)\s*$'
             $m = [regex]::Match($script:orchestratorSource, $pattern)
-            if (-not $m.Success) { throw "MEDIUM-6 lockstep: could not extract '$VarName' from M365-LOA-v08.ps1" }
+            if (-not $m.Success) { throw "MEDIUM-6 lockstep: could not extract '$VarName' from Invoke-M365LOA.ps1" }
             return ,@([regex]::Matches($m.Groups['body'].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
         }
         $script:exSpoTokens = Get-ExTokenListFromSource -VarName 'exSpoTokens'
@@ -1866,7 +1866,7 @@ Describe 'Purview deployment counts are wired into BOTH summary surfaces' {
     # Without the orchestrator wiring the feature is dead code on every live run: the counts
     # are collected, placed on TenantContext, and dropped.
     BeforeAll {
-        $script:pvOrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
+        $script:pvOrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
     }
 
     It 'derives each count from its OWN load flag AND its own count field' {
@@ -1924,7 +1924,7 @@ Describe 'A2/CR-244 -- only a COMPLETE Power BI activity log may assert a measur
     Presence, by contrast, IS provable on a truncated run, so a row that exists keeps its
     measured facts on either completeness state.
 
-    The block is top-level script code in M365-LOA-v08.ps1 -- which needs a live Graph/EXO
+    The block is top-level script code in Invoke-M365LOA.ps1 -- which needs a live Graph/EXO
     connection and a file-scope `using module` -- so it is EXTRACTED FROM THE SOURCE and run
     in a child pwsh against a real [UserContext]. A retyped copy would prove nothing about
     what ships: this way DROPPING the PbiActivityComplete term reds the truncated+absent
@@ -1938,7 +1938,7 @@ Describe 'A2/CR-244 -- only a COMPLETE Power BI activity log may assert a measur
         $body = @'
 using module '__REPO__\modules\Classes.psm1'
 $ErrorActionPreference = 'Stop'
-$src = [System.IO.File]::ReadAllText('__REPO__\M365-LOA-v08.ps1')
+$src = [System.IO.File]::ReadAllText('__REPO__\Invoke-M365LOA.ps1')
 # The region ends where the ACTIVITY block ends -- at the entitlement fold's own start
 # marker, not at the MDO marker further down. Running to the MDO marker swept the fold
 # (spec D item D3) into a child that does not test it, which then needed a Helpers import
@@ -2079,7 +2079,7 @@ Describe 'Spec D / D3 -- the Power BI entitlement fold (row-level Yes / Unknown 
     uncatalogued SKU, and a 'No' that folded to 'Unknown' would leave the owner-reported
     noise on every non-holder card.
 
-    THE FOLD IS TOP-LEVEL SCRIPT CODE in M365-LOA-v08.ps1 -- a file needing a live Graph/EXO
+    THE FOLD IS TOP-LEVEL SCRIPT CODE in Invoke-M365LOA.ps1 -- a file needing a live Graph/EXO
     connection and a file-scope `using module` -- so it is EXTRACTED FROM THE SOURCE and run
     in a child pwsh against a real [UserContext], the same technique (and the same reasoning)
     as the A2/CR-244 Describe above: a retyped copy would prove nothing about what ships.
@@ -2100,7 +2100,7 @@ using module '__REPO__\modules\Classes.psm1'
 $ErrorActionPreference = 'Stop'
 Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
 $catalogue = Initialize-SkuData -ScriptRoot '__REPO__'
-$src = [System.IO.File]::ReadAllText('__REPO__\M365-LOA-v08.ps1')
+$src = [System.IO.File]::ReadAllText('__REPO__\Invoke-M365LOA.ps1')
 # Its OWN markers, so this harness reads the fold and not the activity block above it --
 # which is also what makes the extraction failure loud rather than silently over-broad.
 $startMarker = '        # -- Power BI ENTITLEMENT (row-level three-state verdict) --'
@@ -2329,7 +2329,7 @@ Describe 'PR C (C3) -- the Power BI capacity-trade count and state are wired int
     # is dead code on every live run: 176 stamps the facts, nobody counts them, both summary
     # functions keep their -1 defaults and the row never renders.
     BeforeAll {
-        $script:c3OrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
+        $script:c3OrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
     }
 
     It 'passes both into Build-ExecutiveSummary AND Export-OptimizationSummaryText' {
@@ -2376,7 +2376,7 @@ Describe 'PR 3 (audit-log Copilot intensity) -- the Copilot audit state is read 
         $discoveryArgs = '-CopilotAuditState $_cpAudit.State -CopilotAuditReason $_cpAudit.Reason -CopilotAuditWindow $_cpAudit.Window'
     }
     BeforeAll {
-        $script:caOrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
+        $script:caOrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
         $script:caParameterNames = @('CopilotAuditState', 'CopilotAuditReason', 'CopilotAuditWindow')
         $script:caMemberOf = @{ CopilotAuditState = 'State'; CopilotAuditReason = 'Reason'; CopilotAuditWindow = 'Window' }
         # Returns the problems a source has (an empty array = the wiring is right). The statement of a node is its ancestor whose parent is a block (the script's own

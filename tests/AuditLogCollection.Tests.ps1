@@ -2405,7 +2405,7 @@ Describe 'No production PowerShell calls Set-MgRequestContext (revision 8d)' {
     It 'scans at least 100 production files, among them the module under test, the orchestrator and a file of every folder of the copy' {
         $scanned = @($script:productionScan.Files)
         $scanned.Count | Should -BeGreaterOrEqual 100 -Because "$($scanned.Count) file(s) is not a scan of the production tree (114 are Git-visible, 112 in a mutation scratch copy)"
-        foreach ($sentinel in 'modules/AuditLogCollection.psm1', 'modules/Helpers.psm1', 'scenarios/100-CopilotAdoption.ps1', 'tools/Invoke-AuditLogProbe.ps1', 'M365-LOA-v08.ps1') {
+        foreach ($sentinel in 'modules/AuditLogCollection.psm1', 'modules/Helpers.psm1', 'scenarios/100-CopilotAdoption.ps1', 'tools/Invoke-AuditLogProbe.ps1', 'Invoke-M365LOA.ps1') {
             $scanned | Should -Contain $sentinel -Because "$sentinel is a production file the scan must read"
         }
         @($scanned | Where-Object { $_ -like 'tests/*' }).Count | Should -Be 0 -Because 'the tests are not production code'
@@ -5914,7 +5914,7 @@ Describe 'The module''s Graph surface is a POST of audit-log searches and GETs o
 Describe 'tools/Invoke-AuditLogProbe.ps1' {
     BeforeAll {
         $script:probePath = Join-Path $PSScriptRoot '..\tools\Invoke-AuditLogProbe.ps1'
-        $script:orchestratorPath = Join-Path $PSScriptRoot '..\M365-LOA-v08.ps1'
+        $script:orchestratorPath = Join-Path $PSScriptRoot '..\Invoke-M365LOA.ps1'
         $script:probeRepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
         # The script the Connect-LOA check below runs in a CHILD process: the repository's real Helpers and Connection modules, with every cmdlet
         # Connect-LOA reaches for (the Graph and Exchange connections, the module lookups, the Graph request, the installers) replaced by a global
@@ -6103,7 +6103,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $params['SkipEXO'] | Should -BeOfType ([bool]); $params['SkipEXO'] | Should -BeFalse -Because 'the preflight needs Exchange Online'
         foreach ($name in 'ClientId', 'TenantId', 'CertificateThumbprint', 'CertificatePath', 'CertificatePassword') { $params[$name] | Should -BeNullOrEmpty -Because "$name is read from LOA-Connection.json by Connect-LOA, as in the orchestrator" }
         $params['ScriptRoot'] | Should -Be $script:probeRepoRoot -Because 'LOA-Connection.json sits next to the orchestrator, one level above tools'
-        (Test-Path -LiteralPath (Join-Path $params['ScriptRoot'] 'M365-LOA-v08.ps1')) | Should -BeTrue
+        (Test-Path -LiteralPath (Join-Path $params['ScriptRoot'] 'Invoke-M365LOA.ps1')) | Should -BeTrue
     }
     It 'builds that table with the same keys as the orchestrator''s Connect-LOA call, so that a key Connect-LOA starts to require cannot be missed' {
         $orchestratorAst = [System.Management.Automation.Language.Parser]::ParseFile($script:orchestratorPath, [ref]$null, [ref]$null)

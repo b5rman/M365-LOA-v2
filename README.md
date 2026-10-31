@@ -29,10 +29,10 @@ license reviews on tenants from 100 to 100,000+ users.
 .\App registration\LOA-App-Registration-Setup.ps1
 
 # Run the assessment (PowerShell 7; output in <script folder>\output)
-.\M365-LOA-v08.ps1
+.\Invoke-M365LOA.ps1
 
 # Custom dormancy threshold and output folder
-.\M365-LOA-v08.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
+.\Invoke-M365LOA.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
 ```
 
 Everything the run needs (modules, permissions, RBAC roles) is listed under
@@ -102,7 +102,7 @@ and all post-processors carry `#Requires -Version 7.0` and fail immediately with
 message under 5.1.
 
 ```powershell
-pwsh -File M365-LOA-v08.ps1
+pwsh -File Invoke-M365LOA.ps1
 ```
 
 ### PowerShell Modules
@@ -176,7 +176,7 @@ not confirm; `App-Registration-Details.txt` in the package has the line for each
 .\App registration\LOA-App-Registration-Setup.ps1
 
 # Then just run the report — connection config is auto-detected
-.\M365-LOA-v08.ps1
+.\Invoke-M365LOA.ps1
 ```
 
 To point the tool at a different app registration or certificate, edit `LOA-Connection.json`
@@ -187,23 +187,25 @@ CLI override.
 
 ```powershell
 # Basic run (30-day lookback, output in <script folder>\output)
-.\M365-LOA-v08.ps1
+.\Invoke-M365LOA.ps1
 
 # Custom lookback and output folder
-.\M365-LOA-v08.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
+.\Invoke-M365LOA.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
 
 # Run without Exchange Online (Graph-only mode) -- also skips Compliance by default
-.\M365-LOA-v08.ps1 -SkipEXO
+.\Invoke-M365LOA.ps1 -SkipEXO
 
 # Delta report comparing against a previous run
-.\M365-LOA-v08.ps1 -PriorReportPath "C:\Reports\M365_LicenseOptimization_20260201.csv"
+.\Invoke-M365LOA.ps1 -PriorReportPath "C:\Reports\M365_LicenseOptimization_20260201.csv"
 
 # Verbose per-user/per-scenario debug logging, skip heatmap generation
-.\M365-LOA-v08.ps1 -VerboseLog -NoHeatmap
+.\Invoke-M365LOA.ps1 -VerboseLog -NoHeatmap
 
 # Engagement's final run: restore the tenant privacy setting on completion
-.\M365-LOA-v08.ps1 -RestorePrivacySetting
+.\Invoke-M365LOA.ps1 -RestorePrivacySetting
 ```
+
+The old command `.\M365-LOA-v08.ps1` still works in this release: it is a forwarding stub that starts `Invoke-M365LOA.ps1` with the same parameters, and it is removed in the next release.
 
 ### Parameters
 
@@ -294,7 +296,7 @@ the engagement.
 ## Output Pipeline
 
 ```
-M365-LOA-v08.ps1  (orchestrator)
+Invoke-M365LOA.ps1  (orchestrator)
 │
 ├── Stage 1-4  Auth, Graph download, data collection
 │
@@ -411,7 +413,7 @@ targets. The analyzer inspects source and never runs the target scripts.
 ## Project Structure
 
 ```
-M365-LOA-v08.ps1                         # v0.8 orchestrator -- imports modules, runs the
+Invoke-M365LOA.ps1                       # the orchestrator -- imports modules, runs the
                                           # per-user scenario engine, invokes post-processors
 modules/
   Classes.psm1                           # Core types: UserContext, Recommendation
