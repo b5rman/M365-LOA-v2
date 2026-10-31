@@ -198,6 +198,149 @@ Describe 'Hide-GraphSecret (log redaction, Sprint 4 T5)' {
     }
 }
 
+Describe 'Get-GraphReports parallel download token' {
+    # Every usage report answers 302 with a preauthenticated download URL on another host, and the
+    # Graph SDK's redirect handler drops the Authorization header when the origin changes, so the
+    # request the SDK hands back on a report response carries no token. The Invoke-MgGraphRequest
+    # mock gives every call that shape: a report URI comes back as the redirected request with no
+    # Authorization header, any other URI as the request the SDK signed.
+    BeforeAll {
+        $script:testToken = 'test-token-0001'
+        $script:orgTokenUri = 'https://graph.microsoft.com/v1.0/organization?$select=id'
+        $script:reportNames = @(
+            'getOffice365ActiveUserDetail', 'getM365AppUserDetail', 'getEmailActivityUserDetail',
+            'getTeamsUserActivityUserDetail', 'getOneDriveActivityUserDetail', 'getSharePointActivityUserDetail',
+            'getMailboxUsageDetail', 'getEmailAppUsageUserDetail', 'getOneDriveUsageAccountDetail',
+            'getTeamsDeviceUsageUserDetail', 'getOffice365ActivationsUserDetail')
+        $script:reportVars = @(
+            'activeUserDetail', 'm365AppDetail', 'emailActivity', 'teamsActivity', 'oneDriveActivity',
+            'sharePointActivity', 'mailboxUsage', 'emailAppUsage', 'oneDriveUsage', 'teamsDeviceUsage', 'activations')
+        # A display name outside ASCII, built from code points so this file stays ASCII.
+        $script:accentedName = 'Ana' + [char]0x00EF + 's Caf' + [char]0x00E9
+    }
+
+    BeforeEach {
+        $script:tokenMode = 'sdk'   # sdk = the SDK's real shapes; throws; noHeader = a 200 with no Authorization
+        $script:responseCalls = [System.Collections.Generic.List[string]]::new()
+        $script:logLines = [System.Collections.Generic.List[string]]::new()
+        $script:hostLines = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-MgGraphRequest -ModuleName GraphCollection {
+            if ("$OutputType" -ne 'HttpResponseMessage') { throw "unexpected Invoke-MgGraphRequest call: $Uri" }
+            $script:responseCalls.Add([string]$Uri)
+            if ($script:tokenMode -eq 'throws') {
+                throw 'Forbidden: the request had Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.payloadpayload.signaturesig'
+            }
+            $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+            if ([string]$Uri -match '/reports/') {
+                $resp.RequestMessage = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, 'https://reports.office.com/data/download/test')
+            } else {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, [string]$Uri)
+                if ($script:tokenMode -ne 'noHeader') {
+                    $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $script:testToken)
+                }
+                $resp.RequestMessage = $req
+            }
+            $resp
+        }
+        Mock Download-GraphReport -ModuleName GraphCollection { @([pscustomobject]@{ 'User Principal Name' = 'seq@contoso.com' }) }
+        Mock Download-GraphReportNoPeriod -ModuleName GraphCollection { @([pscustomobject]@{ 'User Principal Name' = 'seq@contoso.com' }) }
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { throw 'the Copilot reports are not under test' }
+        Mock Write-Log -ModuleName GraphCollection { $script:logLines.Add("$Level|$Message") }
+        Mock Write-Host -ModuleName GraphCollection { $script:hostLines.Add([string]$Object) }
+    }
+
+    It 'downloads all 11 reports, the first included, through the parallel pool with the token of the signed request' {
+        # The real runspace pool runs against a loopback socket that records each request line and
+        # Authorization header and answers with a UTF-8 CSV that starts with a byte order mark.
+        $csv = "Report Refresh Date,User Principal Name,Display Name`r`n2026-10-30,user1@contoso.com,$script:accentedName`r`n"
+        $utf8 = [System.Text.UTF8Encoding]::new($true)
+        $body = [Convert]::ToBase64String([byte[]]($utf8.GetPreamble() + $utf8.GetBytes($csv)))
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $listener.Start()
+        $original = InModuleScope GraphCollection { $script:GraphReportsBaseUri }
+        try {
+            $port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+            $server = Start-ThreadJob -ArgumentList $listener, 11, $body -ScriptBlock {
+                param($l, $n, $b64)
+                $bytes = [Convert]::FromBase64String($b64)
+                $seen = [System.Collections.Generic.List[string]]::new()
+                $deadline = [datetime]::UtcNow.AddSeconds(30)
+                while ($seen.Count -lt $n -and [datetime]::UtcNow -lt $deadline) {
+                    # The test stops the listener once Get-GraphReports returns; Pending() then throws.
+                    try { $pending = $l.Pending() } catch { break }
+                    if (-not $pending) { Start-Sleep -Milliseconds 20; continue }
+                    $c = $l.AcceptTcpClient()
+                    try {
+                        $s = $c.GetStream()
+                        $s.ReadTimeout = 5000
+                        $buf = New-Object byte[] 8192
+                        $req = ''
+                        while ($req -notmatch "`r`n`r`n") {
+                            $k = $s.Read($buf, 0, $buf.Length)
+                            if ($k -le 0) { break }
+                            $req += [System.Text.Encoding]::ASCII.GetString($buf, 0, $k)
+                        }
+                        $lines = $req -split "`r`n"
+                        $seen.Add("$($lines[0])|$(@($lines | Where-Object { $_ -like 'Authorization:*' }) -join ';')")
+                        $head = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/octet-stream`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`n`r`n")
+                        $s.Write($head, 0, $head.Length)
+                        $s.Write($bytes, 0, $bytes.Length)
+                        $s.Flush()
+                    } catch { } finally { $c.Close() }
+                }
+                $seen.ToArray()
+            }
+            InModuleScope GraphCollection -Parameters @{ BaseUri = "http://127.0.0.1:$port/v1.0/reports" } { param($BaseUri) $script:GraphReportsBaseUri = $BaseUri }
+            $result = Get-GraphReports -ReportPeriod 'D90' -MaxParallel 4 -SkippedWarnings ([System.Collections.Generic.List[string]]::new())
+        } finally {
+            InModuleScope GraphCollection -Parameters @{ BaseUri = $original } { param($BaseUri) $script:GraphReportsBaseUri = $BaseUri }
+            $listener.Stop()
+        }
+        $requests = @(Receive-Job $server -Wait)
+        Remove-Job $server -Force
+
+        Should -Invoke Download-GraphReport -ModuleName GraphCollection -Times 0 -Exactly
+        Should -Invoke Download-GraphReportNoPeriod -ModuleName GraphCollection -Times 0 -Exactly
+        @($script:hostLines | Where-Object { $_ -like '*Falling back*' }) | Should -BeNullOrEmpty
+        $requests.Count | Should -Be 11 -Because 'every report goes through the pool, the first one included'
+        @($requests | Where-Object { $_ -notlike "*|Authorization: Bearer $script:testToken" }) | Should -BeNullOrEmpty -Because 'each runspace sends the token read off the signed organization request'
+        foreach ($name in $script:reportNames) {
+            @($requests | Where-Object { $_ -like "GET /v1.0/reports/$name*" }).Count | Should -Be 1 -Because "$name is requested once"
+        }
+        $requests | Should -Contain "GET /v1.0/reports/getOffice365ActiveUserDetail(period='D90') HTTP/1.1|Authorization: Bearer $script:testToken"
+        $requests | Should -Contain "GET /v1.0/reports/getOffice365ActivationsUserDetail HTTP/1.1|Authorization: Bearer $script:testToken"
+        foreach ($var in $script:reportVars) { $result.ReportLoadStatus[$var] | Should -BeTrue -Because "$var downloaded" }
+        # The pool parses the same rows the sequential path reads from its file: the byte order mark
+        # is gone from the first header and a name outside ASCII arrives intact.
+        $result.activeUserDetail[0].'Report Refresh Date' | Should -BeExactly '2026-10-30'
+        $result.activeUserDetail[0].'Display Name' | Should -BeExactly $script:accentedName
+    }
+
+    It 'reads the token off a call Graph answers with 200 itself, never off a usage report that redirects' {
+        # noHeader keeps this test off the pool: no token, so the sequential path runs on the mocks.
+        $script:tokenMode = 'noHeader'
+        $null = Get-GraphReports -ReportPeriod 'D90' -SkippedWarnings ([System.Collections.Generic.List[string]]::new())
+        $script:responseCalls | Should -Be @($script:orgTokenUri)
+    }
+
+    It 'says why it falls back to sequential downloads when <Name>' -ForEach @(
+        # [[] is a literal bracket under -like: the logged message carries the token redacted.
+        @{ Name = 'the token call fails'; Mode = 'throws'; Warn = 'WARN|Could not read the Graph bearer token for the parallel report downloads: Forbidden: the request had Authorization: Bearer [[]REDACTED]' }
+        @{ Name = 'the signed request carries no Authorization header'; Mode = 'noHeader'; Warn = 'WARN|No Graph bearer token for the parallel report downloads: the signed request carried no Authorization header' }
+    ) {
+        $script:tokenMode = $Mode
+        $result = Get-GraphReports -ReportPeriod 'D90' -SkippedWarnings ([System.Collections.Generic.List[string]]::new())
+
+        @($script:logLines | Where-Object { $_ -like $Warn }).Count | Should -Be 1
+        @($script:logLines | Where-Object { $_ -like 'WARN|Falling back to sequential report downloads: no Graph token*' }).Count | Should -Be 1
+        @($script:hostLines | Where-Object { $_ -like '*Falling back to sequential downloads: no Graph token*' }).Count | Should -Be 1
+        @($script:logLines | Where-Object { $_ -match 'eyJ0eXAiOiJKV1Qi' }) | Should -BeNullOrEmpty -Because 'a token in the error message is redacted before it is logged'
+        Should -Invoke Download-GraphReport -ModuleName GraphCollection -Times 10 -Exactly
+        Should -Invoke Download-GraphReportNoPeriod -ModuleName GraphCollection -Times 1 -Exactly
+        foreach ($var in $script:reportVars) { $result.ReportLoadStatus[$var] | Should -BeTrue -Because "$var downloaded sequentially" }
+    }
+}
+
 Describe 'Get-CopilotAdoptionTrend' {
     # 2026-07-13 400-fix: the v1.0 copilot endpoints serve CSV ONLY -- requesting
     # $format=application/json is rejected with 400 "JSON format is not supported"
