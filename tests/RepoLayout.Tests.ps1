@@ -457,15 +457,30 @@ BeforeAll {
     }
 
     # ---------------------------------------------------------------- a fresh pwsh with a hard timeout
+    # The script is launched with -File unless -FromSession is given. -FromSession launches it the way a consultant types it, from a session: the child runs -Command with the text
+    # & '<script>' followed by the arguments. The two launches differ in the one scope fact that tells $PSScriptRoot from $global:PSScriptRoot: under -File the script is the top-level
+    # script, so its script scope IS the global scope and both variables hold its folder; called with & from a session, $PSScriptRoot holds the folder of the script and
+    # $global:PSScriptRoot is the session's own, an empty string. The text is built by one rule: an argument that starts like a parameter (a letter after the dash: -SkipEXO:$false,
+    # -ReportPeriod) is written as it is, so that the session parses it as a parameter token and reads $false as the value; any other argument is a value and is single-quoted with
+    # each ' doubled, so that a space, a $ or a quote in it stays text.
     function script:Invoke-LayoutChild {
-        param([string]$ScriptPath, [string[]]$ScriptArguments = @(), [string]$WorkingDirectory, [int]$TimeoutSeconds = 60)
+        param([string]$ScriptPath, [string[]]$ScriptArguments = @(), [string]$WorkingDirectory, [int]$TimeoutSeconds = 60, [switch]$FromSession)
         $start = [System.Diagnostics.ProcessStartInfo]::new()
         $start.FileName = $script:pwshPath
         $start.WorkingDirectory = $WorkingDirectory
         $start.UseShellExecute = $false
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
-        foreach ($argument in (@('-NoProfile', '-NonInteractive', '-File', $ScriptPath) + @($ScriptArguments))) { [void]$start.ArgumentList.Add($argument) }
+        $launch = @('-File', $ScriptPath) + @($ScriptArguments)
+        if ($FromSession) {
+            $commandText = "& '" + $ScriptPath.Replace("'", "''") + "'"
+            foreach ($argument in $ScriptArguments) {
+                if ($argument -match '^-[A-Za-z]') { $commandText += ' ' + $argument }
+                else { $commandText += " '" + $argument.Replace("'", "''") + "'" }
+            }
+            $launch = @('-Command', $commandText)
+        }
+        foreach ($argument in (@('-NoProfile', '-NonInteractive') + $launch)) { [void]$start.ArgumentList.Add($argument) }
         $process = [System.Diagnostics.Process]::Start($start)
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
@@ -797,8 +812,10 @@ BeforeAll {
         return $true
     }
 
-    # The root-relative paths of the text files under a root that contain a string (ordinal), beside every text file that was read: the second list is what shows that a
-    # scan that found nothing did read something. A Markdown file is left out BEFORE the text test, whichever arm of Get-LayoutRepositoryFile listed it ($script:markdownSuffix).
+    # The root-relative paths of the text files under a root that contain a string, whatever its letter case, beside every text file that was read: the second list is what shows that a
+    # scan that found nothing did read something. The match ignores case because Windows resolves a script path without regard to case: a file that writes the retired name in another
+    # case still runs the stub today and breaks the release after, so it is a live dependency this guard has to find. A Markdown file is left out BEFORE the text test, whichever arm of
+    # Get-LayoutRepositoryFile listed it ($script:markdownSuffix).
     function script:Find-LayoutTextHolder {
         param([string]$Root, [string[]]$SkipTopLevel, [string]$Needle)
         $scanned = [System.Collections.Generic.List[string]]::new()
@@ -808,7 +825,7 @@ BeforeAll {
             if (-not (Test-LayoutTextFile $file.Path)) { continue }
             $scanned.Add($file.Relative)
             $text = [System.IO.File]::ReadAllText($file.Path, [System.Text.UTF8Encoding]::new($false))
-            if ($text.Contains($Needle, [System.StringComparison]::Ordinal)) { $holders.Add($file.Relative) }
+            if ($text.Contains($Needle, [System.StringComparison]::OrdinalIgnoreCase)) { $holders.Add($file.Relative) }
         }
         return [pscustomobject]@{ Scanned = $scanned.ToArray(); Holders = $holders.ToArray() }
     }
@@ -1798,6 +1815,33 @@ Write-Output ('VerbosePreference=' + $VerbosePreference)
         (@($stubLines | Select-Object -Skip 1) -join "`n") | Should -BeExactly ($directLines -join "`n") -Because 'the stub hands the target exactly the parameters the operator typed'
     }
 
+    # The same shapes, launched the way a consultant types the old command line: & '<stub>' <arguments> in a child pwsh, not -File (Invoke-LayoutChild -FromSession). It is the one launch that
+    # tells $PSScriptRoot from $global:PSScriptRoot: under -File the stub is the top-level script and both variables hold its folder, so a stub that forwarded through $global:PSScriptRoot passes
+    # every case above; called from a session, $global:PSScriptRoot is empty, Join-Path throws on it and the target never runs. The three cases are the shapes that differ in kind (no argument at
+    # all, a switch handed $false, a value with a space); the assertions are the ones of the It above.
+    It 'called from a session (& in a child pwsh, not -File) <Case>: the stub still finds its target beside itself and binds it as a direct call does' -ForEach @(
+        @{ Case = 'no arguments'; Arguments = @(); Expected = @('VerbosePreference=SilentlyContinue') }
+        @{ Case = '-SkipEXO:$false'; Arguments = @('-SkipEXO:$false'); Expected = @('SkipEXO=False', 'VerbosePreference=SilentlyContinue') }
+        @{ Case = 'a folder with a space in its name'; Arguments = @('{TD}\forward out'); Expected = @('OutputFolder={TD}\forward out', 'VerbosePreference=SilentlyContinue') }
+    ) {
+        # {TD} stands for $TestDrive, which does not exist yet when the cases are read.
+        $arguments = @($Arguments | ForEach-Object { ([string]$_).Replace('{TD}', $TestDrive) })
+        $expected = @($Expected | ForEach-Object { ([string]$_).Replace('{TD}', $TestDrive) })
+        $viaStub = Invoke-LayoutChild -FromSession -ScriptPath (Join-Path $script:fwdPrintFolder 'M365-LOA-v08.ps1') -ScriptArguments $arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
+        $direct = Invoke-LayoutChild -FromSession -ScriptPath (Join-Path $script:fwdPrintFolder 'Invoke-M365LOA.ps1') -ScriptArguments $arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
+        $viaStub.ExitCode | Should -Be 0 -Because "the run through the stub printed: $($viaStub.Error)"
+        $direct.ExitCode | Should -Be 0 -Because "the direct run printed: $($direct.Error)"
+        $viaStub.Error | Should -BeNullOrEmpty -Because 'nothing reached the error stream of the run through the stub'
+        $stubLines = Split-LayoutOutputLine $viaStub.Output
+        $directLines = Split-LayoutOutputLine $direct.Output
+        $stubLines.Count | Should -BeGreaterThan 0 -Because 'the stub printed something'
+        $directLines.Count | Should -BeGreaterThan 0 -Because 'the fake target printed something'
+        $stubLines[0] | Should -BeLike '*has been renamed to Invoke-M365LOA.ps1*' -Because 'the first line the operator sees is the banner'
+        $directLines[0] | Should -Not -BeLike '*has been renamed to Invoke-M365LOA.ps1*' -Because 'non-vacuity: the target prints no banner, so a banner in the other run is the stub''s'
+        ($directLines -join "`n") | Should -BeExactly ($expected -join "`n") -Because 'the fake target prints what it was bound with: this is the bound text the case stands for'
+        (@($stubLines | Select-Object -Skip 1) -join "`n") | Should -BeExactly ($directLines -join "`n") -Because 'the stub hands the target exactly the parameters the operator typed, from a session as from -File'
+    }
+
     It 'refuses <Case> as the orchestrator does: exit 1, the same message under the name the operator typed, and no banner' -ForEach @(
         @{ Case = '-InactiveSignInDays 0 (below the range)'; Arguments = @('-InactiveSignInDays', '0'); Fragment = "parameter 'InactiveSignInDays'" }
         @{ Case = '-ReportPeriod D45 (outside the set)'; Arguments = @('-ReportPeriod', 'D45'); Fragment = "parameter 'ReportPeriod'" }
@@ -1891,7 +1935,7 @@ Write-Output ('VerbosePreference=' + $VerbosePreference)
             $inner[0].GetCommandName() | Should -BeExactly 'Join-Path'
             $inner[0].CommandElements.Count | Should -Be 3 -Because 'Join-Path, the folder and the file name'
             $inner[0].CommandElements[1] | Should -BeOfType ([System.Management.Automation.Language.VariableExpressionAst])
-            (Get-LayoutPlainName $inner[0].CommandElements[1]) | Should -BeExactly 'PSScriptRoot' -Because 'the target is looked up beside the stub, whatever the working directory is'
+            $inner[0].CommandElements[1].VariablePath.UserPath | Should -BeExactly 'PSScriptRoot' -Because 'the target is looked up beside the stub, whatever the working directory is, through the UNQUALIFIED automatic variable: $global:PSScriptRoot is empty when the stub is called from a session, and a -File launch cannot tell the two apart because there the stub''s script scope is the global scope'
             $inner[0].CommandElements[2] | Should -BeOfType ([System.Management.Automation.Language.StringConstantExpressionAst])
             $inner[0].CommandElements[2].Value | Should -BeExactly 'Invoke-M365LOA.ps1'
             $call.CommandElements[1] | Should -BeOfType ([System.Management.Automation.Language.VariableExpressionAst])
@@ -2057,9 +2101,9 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         finally {
             [System.IO.Directory]::Delete($link, $false)
         }
-        (@($found.Holders | Sort-Object) -join ';') | Should -BeExactly ((@('notes.txt', 'modules/leaks.psm1', 'scenarios/docs/nested.txt', 'tests/leaks-too.ps1', 'text-after-window.dat') | Sort-Object) -join ';') -Because 'a text file that holds the name is found wherever it sits, tests included, a folder called docs below the top is not the skipped one, a NUL byte after the first 8,192 bytes does not hide a file, and a Markdown file that holds the name is not read, whatever the letter case of its extension'
-        foreach ($readButClean in 'modules/clean.psm1', 'other-case.txt') {
-            $found.Scanned | Should -Contain $readButClean -Because "non-vacuity: $readButClean was read and does not hold the name (the match is ordinal, so another case of it is not the name)"
+        (@($found.Holders | Sort-Object) -join ';') | Should -BeExactly ((@('notes.txt', 'modules/leaks.psm1', 'other-case.txt', 'scenarios/docs/nested.txt', 'tests/leaks-too.ps1', 'text-after-window.dat') | Sort-Object) -join ';') -Because 'a text file that holds the name is found wherever it sits, tests included, and whatever the letter case of the name (Windows resolves a script path without regard to case), a folder called docs below the top is not the skipped one, a NUL byte after the first 8,192 bytes does not hide a file, and a Markdown file that holds the name is not read, whatever the letter case of its extension'
+        foreach ($readButClean in 'modules/clean.psm1') {
+            $found.Scanned | Should -Contain $readButClean -Because "non-vacuity: $readButClean was read and does not hold the name"
         }
         foreach ($left in 'docs/skipped.txt', 'node_modules/skipped.js', 'output/skipped.csv', 'binary-early-nul.bin', 'binary-late-in-window.bin', 'linked/behind-the-link.txt', 'markdown-note.md', 'LOUD-NOTE.MD') {
             $found.Scanned | Should -Not -Contain $left -Because "$left is not a file the guard reads"
