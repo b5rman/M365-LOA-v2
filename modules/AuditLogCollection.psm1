@@ -1515,6 +1515,8 @@ $script:AuditLogInFlightHighest = 50
 $script:AuditLogFailedQueryStatuses = [string[]]@('failed', 'cancelled')
 # The title of the drain's progress bar.
 $script:AuditLogProgressActivity = 'Reading the audit log'
+# The fewest seconds of the drain's own clock between two of its console lines while it waits (Write-AuditLogDrainHeartbeat).
+$script:AuditLogHeartbeatSeconds = 60
 
 # One family's entry of the result. Every figure comes from the same few facts, so the default result (no slices at all) and a
 # drained one cannot drift apart. Loaded is "some data successfully read" (the service returned a record, or a slice was read
@@ -1579,12 +1581,15 @@ function Get-AuditLogDefaultResult {
 # could not be polled) or not-submitted (the submission failed, or Start gave it no search). A slice still queued or running when the drain
 # ends is counted as not submitted or not finished. Queue holds the queued items in the order they are submitted. NotBefore is
 # the instant before which the next submission is not made; SubmitClosed says no submission can follow in this drain. MaxInFlight is
-# the most searches kept running at once. Forbidden says, per family, that a poll or a page was refused with 403.
+# the most searches kept running at once. Forbidden says, per family, that a poll or a page was refused with 403. WaitMinutes is the
+# drain's bound and StartedUtc its start (the deadline less the bound), both for the console lines; HeartbeatUtc is when the last
+# console line while waiting was written, the start until the first.
 function Initialize-AuditLogDrainState {
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][hashtable]$Handle,
         [Parameter(Mandatory)][datetime]$Deadline,
+        [Parameter(Mandatory)][int]$WaitMinutes,
         [Parameter(Mandatory)][scriptblock]$Clock,
         [Parameter(Mandatory)][scriptblock]$Sleep,
         [Parameter(Mandatory)][int]$PollSeconds,
@@ -1644,9 +1649,13 @@ function Initialize-AuditLogDrainState {
 
     $notBefore = $null
     if ($Handle.NotBeforeUtc -is [datetime]) { $notBefore = ([datetime]$Handle.NotBeforeUtc).ToUniversalTime() }
+    $startedUtc = $Deadline.ToUniversalTime().AddMinutes(-$WaitMinutes)
     return @{
         Handle       = $Handle
         Deadline     = $Deadline.ToUniversalTime()
+        WaitMinutes  = $WaitMinutes
+        StartedUtc   = $startedUtc
+        HeartbeatUtc = $startedUtc
         Clock        = $Clock
         Sleep        = $Sleep
         PollSeconds  = $PollSeconds
@@ -2062,7 +2071,8 @@ function Read-AuditLogRunningSlice {
 # Sleeps until the next round and says whether there is one. With searches running the next round is a poll interval away (or the
 # earliest not-before time when every running slice is waiting for one); when that is not before the last whole second of the
 # drain's deadline there is no next round and nothing is slept. With nothing running the next round is the next submission, which
-# the request wrapper waits for itself, so there is no sleep here.
+# the request wrapper waits for itself, so there is no sleep here. Right before it sleeps it may write the console line of a drain that
+# waits (Write-AuditLogDrainHeartbeat), on the time it has just read.
 function Wait-AuditLogDrain {
     [OutputType([bool])]
     param([Parameter(Mandatory)][hashtable]$State)
@@ -2075,12 +2085,15 @@ function Wait-AuditLogDrain {
     $gates = @($running | Where-Object { $null -ne $_.NextPollUtc -and $_.NextPollUtc -gt $wake } | ForEach-Object { $_.NextPollUtc })
     if ($gates.Count -eq $running.Count) { $wake = $gates | Sort-Object | Select-Object -First 1 }
     if ($wake -gt $State.Deadline.AddSeconds(-1)) { return $false }
+    Write-AuditLogDrainHeartbeat -State $State -Now $now
     & $State.Sleep ([int][math]::Ceiling(($wake - $now).TotalSeconds)) | Out-Null
     return $true
 }
 
-# The drain's progress bar, once per round: counts only. The title and the status carry no name, id or date.
-function Write-AuditLogDrainProgress {
+# The drain's counts, in the words of its progress bar: counts only, no name, id or date. The bar and the console line while the drain
+# waits both show this text, so the two cannot disagree.
+function Get-AuditLogDrainStatus {
+    [OutputType([hashtable])]
     param([Parameter(Mandatory)][hashtable]$State)
 
     $total = $State.Items.Count
@@ -2088,8 +2101,41 @@ function Write-AuditLogDrainProgress {
     $running = @($State.Items | Where-Object { $_.Phase -eq 'running' }).Count
     $percent = 100
     if ($total -gt 0) { $percent = [int][math]::Floor(100 * $finished / $total) }
-    $status = '{0} of {1} slice(s) finished, {2} running, {3} waiting to be submitted' -f $finished, $total, $running, $State.Queue.Count
-    Write-Progress -Activity $script:AuditLogProgressActivity -Status $status -PercentComplete $percent
+    return @{
+        Percent = $percent
+        Text    = '{0} of {1} slice(s) finished, {2} running, {3} waiting to be submitted' -f $finished, $total, $running, $State.Queue.Count
+    }
+}
+
+# The drain's progress bar, once per round. The title and the status carry no name, id or date.
+function Write-AuditLogDrainProgress {
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    $status = Get-AuditLogDrainStatus -State $State
+    Write-Progress -Activity $script:AuditLogProgressActivity -Status $status.Text -PercentComplete $status.Percent
+}
+
+# The drain's first console line, and the same text as an INFO line in the run log: what it reads and the longest it can take. Many hosts
+# do not show the progress bar and no transcript carries it, so without this line a drain that waits its whole time looks hung.
+function Write-AuditLogDrainStart {
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    $running = @($State.Items | Where-Object { $_.Phase -eq 'running' }).Count
+    $line = 'Reading the audit log: {0} search(es) submitted, {1} waiting to be submitted; this waits up to {2} minute(s) ...' -f $running, $State.Queue.Count, $State.WaitMinutes
+    Write-Host "  $line" -ForegroundColor DarkGreen
+    Write-Log -Message $line -Level INFO
+}
+
+# The drain's console line while it waits: at most one every AuditLogHeartbeatSeconds of the drain's own clock, with the progress bar's
+# counts, so a console or a transcript shows the run is alive. Console only: the log has the first and the last line.
+function Write-AuditLogDrainHeartbeat {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][datetime]$Now)
+
+    if (($Now - $State.HeartbeatUtc).TotalSeconds -lt $script:AuditLogHeartbeatSeconds) { return }
+    $State.HeartbeatUtc = $Now
+    $elapsed = [int][math]::Floor(($Now - $State.StartedUtc).TotalMinutes)
+    $status = Get-AuditLogDrainStatus -State $State
+    Write-Host ('    Still reading the audit log after {0} of up to {1} minute(s): {2}' -f $elapsed, $State.WaitMinutes, $status.Text) -ForegroundColor DarkGreen
 }
 
 # Rounds until nothing is left to submit or read, or the deadline leaves no room for another round.
@@ -2214,9 +2260,30 @@ function Write-AuditLogDrainWarning {
     }
 }
 
-# The one console line of a drained run, and the same text as an INFO line in the run log.
+# Why the drain ended, read off the state it ended in, as the last clause of its summary line. Stopped is $true when it ended with
+# something left or on an error. Searches still running are left only by the deadline (the loop goes round while one runs and the time
+# allows another round); slices still queued with nothing running are left when submitting stopped for good (a throttle that could not
+# be waited out); the family warnings name the causes.
+function Get-AuditLogDrainStopReason {
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    if ($State.Fault -ne '') { return @{ Stopped = $true; Text = 'stopped on an unexpected error' } }
+    $running = @($State.Items | Where-Object { $_.Phase -eq 'running' }).Count
+    $queued = $State.Queue.Count
+    if ($running -gt 0) {
+        $text = 'stopped at the {0}-minute limit with {1} search(es) still running' -f $State.WaitMinutes, $running
+        if ($queued -gt 0) { $text += (' and {0} not submitted' -f $queued) }
+        return @{ Stopped = $true; Text = $text }
+    }
+    if ($queued -gt 0) { return @{ Stopped = $true; Text = ('submitting stopped with {0} slice(s) not submitted' -f $queued) } }
+    return @{ Stopped = $false; Text = 'nothing left to read' }
+}
+
+# The last console line of a drained run, and the same text as an INFO line in the run log: what was read and why the drain ended,
+# DarkGreen when nothing was left and Yellow when it stopped with something left or on an error.
 function Write-AuditLogDrainSummary {
-    param([Parameter(Mandatory)][hashtable]$Result)
+    param([Parameter(Mandatory)][hashtable]$Result, [Parameter(Mandatory)][hashtable]$State)
 
     $records = 0
     $drained = 0
@@ -2228,8 +2295,11 @@ function Write-AuditLogDrainSummary {
         $slices += $entry.SliceCount
         if ($entry.Complete) { $complete++ }
     }
-    $line = 'Audit log: {0} record(s), {1} of {2} slice(s) drained, {3} family(ies) complete, {4}-day window' -f $records, $drained, $slices, $complete, $Result.AuditLogWindowDays
-    Write-Host "    $line" -ForegroundColor DarkGreen
+    $stop = Get-AuditLogDrainStopReason -State $State
+    $line = 'Audit log: {0} record(s), {1} of {2} slice(s) drained, {3} family(ies) complete, {4}-day window; {5}' -f $records, $drained, $slices, $complete, $Result.AuditLogWindowDays, $stop.Text
+    $colour = 'DarkGreen'
+    if ($stop.Stopped) { $colour = 'Yellow' }
+    Write-Host "    $line" -ForegroundColor $colour
     Write-Log -Message $line -Level INFO
 }
 
@@ -2301,10 +2371,16 @@ function Complete-AuditLogQueries {
         or unresolved actor). The raw AppIdentity, the principal name and the licence type are never passed. A test seam and the probe's window.
 
         One WARN log line and one SkippedWarnings line (the same text) per family that was not read completely, naming the
-        counts and the causes only; one console line and one INFO line, "Audit log: R record(s), S of T slice(s) drained, F
-        family(ies) complete, D-day window". A progress bar shows once per round, with counts only, and is cleared on every exit.
-        The drain re-enables progress for its own scope, as Get-PstnData does; Invoke-GraphWithRetry suppresses it again inside
-        every Graph call.
+        counts and the causes only. A progress bar shows once per round, with counts only, and is cleared on every exit. The
+        drain re-enables progress for its own scope, as Get-PstnData does; Invoke-GraphWithRetry suppresses it again inside
+        every Graph call. Many hosts do not show the bar and no transcript carries it, so the drain also writes console lines,
+        counts only: before its first request "Reading the audit log: N search(es) submitted, Q waiting to be submitted; this
+        waits up to W minute(s) ..." (DarkGreen, and the same text as an INFO line); while it waits, right before a sleep and
+        at most once every 60 seconds of its own clock, "Still reading the audit log after E of up to W minute(s): " and the
+        bar's text (DarkGreen, console only); and at the end one line and the same text as an INFO line, "Audit log: R
+        record(s), S of T slice(s) drained, F family(ies) complete, D-day window; " and why it ended: "nothing left to read"
+        (DarkGreen), or in Yellow "stopped at the W-minute limit with N search(es) still running" (" and Q not submitted" when
+        slices were never submitted), "submitting stopped with Q slice(s) not submitted" or "stopped on an unexpected error".
 
         Returns @{ AuditLogLoaded; AuditLogComplete; AuditLogWindowDays; AuditLogDaysRead; AuditLogProfile; SkipReason; Families }
         with the keys and types of Get-AuditLogDefaultResult. The result holds hashtables, integers, text and booleans alone: the
@@ -2350,7 +2426,8 @@ function Complete-AuditLogQueries {
     # the drain's own bar needs this local opt-in (the pattern of Get-PstnData and Get-SignInLogData).
     $ProgressPreference = 'Continue'
     $startedUtc = ([datetime](& $Clock)).ToUniversalTime()
-    $state = Initialize-AuditLogDrainState -Handle $Handle -Deadline $startedUtc.AddMinutes($WaitMinutes) -Clock $Clock -Sleep $Sleep -PollSeconds $PollSeconds -Observe $Observe
+    $state = Initialize-AuditLogDrainState -Handle $Handle -Deadline $startedUtc.AddMinutes($WaitMinutes) -WaitMinutes $WaitMinutes -Clock $Clock -Sleep $Sleep -PollSeconds $PollSeconds -Observe $Observe
+    Write-AuditLogDrainStart -State $state
     try {
         Invoke-AuditLogDrainLoop -State $state
     }
@@ -2364,7 +2441,7 @@ function Complete-AuditLogQueries {
     $result = Get-AuditLogDrainResult -State $state
     $Handle.Pending = @($Handle.Slices | Where-Object { $_.Status -eq 'pending' })
     Write-AuditLogDrainWarning -State $state -Result $result -SkippedWarnings $SkippedWarnings
-    Write-AuditLogDrainSummary -Result $result
+    Write-AuditLogDrainSummary -Result $result -State $state
     return $result
 }
 

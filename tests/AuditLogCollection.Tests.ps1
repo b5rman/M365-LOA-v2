@@ -3852,11 +3852,11 @@ Describe 'Complete-AuditLogQueries -- progress, the summary line and the warning
         $calls.Count | Should -BeGreaterThan 1
         foreach ($call in $calls) { $call.Preference | Should -Be 'Continue' }
     }
-    It 'writes the summary line exactly once: one DarkGreen console line and the same text as one INFO line: <Case>' -ForEach @(
-        @{ Case = 'two records, two of three slices drained, a failed search'; Line = 'Audit log: 2 record(s), 2 of 3 slice(s) drained, 2 family(ies) complete, 7-day window'; Setup = 'mixed' }
-        @{ Case = 'a quiet tenant with ingestion confirmed'; Line = 'Audit log: 0 record(s), 3 of 3 slice(s) drained, 3 family(ies) complete, 7-day window'; Setup = 'quiet' }
-        @{ Case = 'the no-records rule'; Line = 'Audit log: 0 record(s), 3 of 3 slice(s) drained, 3 family(ies) complete, 7-day window'; Setup = 'unverified' }
-        @{ Case = 'a 30-day window of one family'; Line = 'Audit log: 0 record(s), 5 of 5 slice(s) drained, 3 family(ies) complete, 30-day window'; Setup = 'd30' }
+    It 'writes the summary line exactly once, last: one DarkGreen console line and the same text as one INFO line: <Case>' -ForEach @(
+        @{ Case = 'two records, two of three slices drained, a failed search'; Line = 'Audit log: 2 record(s), 2 of 3 slice(s) drained, 2 family(ies) complete, 7-day window; nothing left to read'; Setup = 'mixed' }
+        @{ Case = 'a quiet tenant with ingestion confirmed'; Line = 'Audit log: 0 record(s), 3 of 3 slice(s) drained, 3 family(ies) complete, 7-day window; nothing left to read'; Setup = 'quiet' }
+        @{ Case = 'the no-records rule'; Line = 'Audit log: 0 record(s), 3 of 3 slice(s) drained, 3 family(ies) complete, 7-day window; nothing left to read'; Setup = 'unverified' }
+        @{ Case = 'a 30-day window of one family'; Line = 'Audit log: 0 record(s), 5 of 5 slice(s) drained, 3 family(ies) complete, 30-day window; nothing left to read'; Setup = 'd30' }
     ) {
         $h = New-Handle @('powerapps', 'flow', 'copilot') 1
         foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
@@ -3870,16 +3870,19 @@ Describe 'Complete-AuditLogQueries -- progress, the summary line and the warning
         }
         if ($Setup -eq 'unverified') { $h.IngestionEnabled = $null }
         Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn | Out-Null
-        @($global:LoaAuditTestCounter.console).Count | Should -Be 1
-        $global:LoaAuditTestCounter.console[0] | Should -BeExactly "    $Line"
-        Should -Invoke Write-Host -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $ForegroundColor -eq 'DarkGreen' }
-        $info = @(Get-LoggedMessages 'INFO'); $info.Count | Should -Be 1; $info[0] | Should -BeExactly $Line
+        # Two console lines and two INFO lines: the drain's first line ('Reading the audit log: ...', pinned in the Describe on the drain's
+        # console lines) and this summary, last. No round sleeps here, so no line while waiting is written.
+        @($global:LoaAuditTestCounter.console).Count | Should -Be 2
+        $global:LoaAuditTestCounter.console[-1] | Should -BeExactly "    $Line"
+        Should -Invoke Write-Host -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $Object -like '    Audit log: *' -and $ForegroundColor -eq 'DarkGreen' }
+        $info = @(Get-LoggedMessages 'INFO'); $info.Count | Should -Be 2; $info[-1] | Should -BeExactly $Line
+        @($info | Where-Object { $_ -like 'Audit log: *' }).Count | Should -Be 1
     }
     It 'counts the records the service returned, not only the ones that fed a metric, in the summary line' {
         $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now), (New-AuditRecord 'b' 'DeleteFlow' 'u@x' $script:now), (New-AuditRecord 'c' 'CreateFlow' 'u@x' $script:now @{} 'system')) })
         Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
-        @(Get-LoggedMessages 'INFO')[0] | Should -Match '^Audit log: 3 record\(s\), '
+        @(Get-LoggedMessages 'INFO')[-1] | Should -Match '^Audit log: 3 record\(s\), '
     }
     It 'warns once for a family that was not read completely, naming the counts and the causes in a fixed order and nothing else' {
         $h = New-Handle @('flow') 6 42; $h.Slices[5].QueryId = ''; $h.Slices[5].Status = 'pending'; $h.Pending = @($h.Slices[5])
@@ -3958,6 +3961,133 @@ Describe 'Complete-AuditLogQueries -- progress, the summary line and the warning
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# The drain on the console (2026-10-31): a line when it starts, at most one a minute while it waits, and why it ended
+# ---------------------------------------------------------------------------------------------------------------------
+# The drain may wait up to -WaitMinutes (15 by default) and its progress bar was its only sign of life while it did: many hosts do not
+# show a bar and no transcript carries one, so a live run that waited its full 15 minutes looked hung. Write-Host is recorded here with
+# the fake clock, its colour and the number of progress calls made so far, so a test can tell WHEN a line was written and which progress
+# update it sat beside. The recorder reads and writes globals only (harness H1, H2) and is declared inside InModuleScope, as
+# Initialize-DrainTest declares its own, which it replaces: the same mock declared from the test with -ModuleName does run, but its body
+# sees an empty $Object (Pester 5.7.1, measured 2026-10-31 with a two-mock spike).
+
+Describe 'Complete-AuditLogQueries -- the console lines while the drain waits' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+        $global:LoaAuditConsoleAt = [System.Collections.Generic.List[hashtable]]::new()
+        InModuleScope AuditLogCollection {
+            Mock Write-Host {
+                $global:LoaAuditTestCounter.console.Add([string]$Object)
+                $global:LoaAuditTestFake.CallLog.Add('host')
+                $global:LoaAuditConsoleAt.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor; At = $global:LoaAuditTestClock.T; Updates = $global:LoaAuditTestCounter.progress.Count })
+            }
+        }
+    }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams; Remove-Variable -Name LoaAuditConsoleAt -Scope Global -ErrorAction SilentlyContinue } }
+
+    It 'says what it reads and the longest it can take, before its first request: <Case>' -ForEach @(
+        @{ Case = 'one search submitted, two waiting, a 7-minute bound'; Pending = 2; Wait = 7; Line = 'Reading the audit log: 1 search(es) submitted, 2 waiting to be submitted; this waits up to 7 minute(s) ...' }
+        @{ Case = 'three searches submitted, none waiting, the default bound'; Pending = 0; Wait = 0; Line = 'Reading the audit log: 3 search(es) submitted, 0 waiting to be submitted; this waits up to 15 minute(s) ...' }
+    ) {
+        $h = New-Handle @('flow') 3
+        for ($i = 3 - $Pending; $i -lt 3; $i++) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }
+        $h.Pending = @($h.Slices | Where-Object { $_.Status -eq 'pending' })
+        $script:fake.DefaultQuery = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $arguments = @{ Handle = $h; SkippedWarnings = $script:warn }
+        if ($Wait -gt 0) { $arguments.WaitMinutes = $Wait }
+        Complete-AuditLogQueries @arguments | Out-Null
+        $script:fake.CallLog[0] | Should -BeExactly 'host' -Because 'the line is written before the first submission, poll or page'
+        @($script:fake.CallLog | Where-Object { $_ -ne 'host' }).Count | Should -BeGreaterThan 0 -Because 'the drain went on to make requests, or the order above proves nothing'
+        $global:LoaAuditConsoleAt[0].Text | Should -BeExactly "  $Line"
+        $global:LoaAuditConsoleAt[0].Color | Should -Be 'DarkGreen'
+        @(Get-LoggedMessages 'INFO')[0] | Should -BeExactly $Line -Because 'the log carries the same text, so it shows when the drain began'
+        @($global:LoaAuditConsoleAt | Where-Object { $_.Text -clike '  Reading the audit log: *' }).Count | Should -Be 1
+    }
+    It 'writes a line while it waits about once a minute, not on every poll, with the counts of the progress update beside it' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }) * 15 + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -PollSeconds 10 -SkippedWarnings $script:warn | Out-Null
+        $updates = @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed })
+        $updates.Count | Should -Be 16 -Because 'one progress update per round: fifteen polls that find the search running and the one that finds it done, ten seconds apart'
+        $waiting = @($global:LoaAuditConsoleAt | Where-Object { $_.Text -clike '    Still reading the audit log after *' })
+        $waiting.Count | Should -Be 2 -Because 'the rounds span 150 seconds of the drain''s clock: a line at 60 and at 120 seconds, not one per poll'
+        @($waiting | ForEach-Object { ($_.At - $script:now).TotalSeconds }) | Should -Be @(60, 120)
+        $waiting[0].Text | Should -BeExactly '    Still reading the audit log after 1 of up to 15 minute(s): 0 of 1 slice(s) finished, 1 running, 0 waiting to be submitted'
+        $waiting[1].Text | Should -BeExactly '    Still reading the audit log after 2 of up to 15 minute(s): 0 of 1 slice(s) finished, 1 running, 0 waiting to be submitted'
+        foreach ($line in $waiting) {
+            $line.Text.EndsWith(': ' + $updates[$line.Updates - 1].Status) | Should -BeTrue -Because 'the line shows the counts of the progress update written just before it'
+            $line.Color | Should -Be 'DarkGreen'
+        }
+        @(Get-LoggedMessages 'INFO' | Where-Object { $_ -clike '*Still reading*' }).Count | Should -Be 0 -Because 'the line while waiting is for the console; the log has the first and the last line'
+    }
+    It 'never writes two lines while waiting less than a minute apart, nor leaves much more than a minute between them, polling every <Poll> seconds' -ForEach @(
+        @{ Poll = 7 }, @{ Poll = 25 }, @{ Poll = 60 }
+    ) {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -WaitMinutes 5 -PollSeconds $Poll -SkippedWarnings $script:warn | Out-Null
+        $rounds = @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed }).Count
+        $waiting = @($global:LoaAuditConsoleAt | Where-Object { $_.Text -clike '    Still reading the audit log after *' })
+        foreach ($line in $waiting) {
+            $minutes = [int][math]::Floor(($line.At - $script:now).TotalMinutes)
+            $line.Text | Should -BeExactly "    Still reading the audit log after $minutes of up to 5 minute(s): 0 of 1 slice(s) finished, 1 running, 0 waiting to be submitted" -Because 'the line names the whole minutes spent and the drain''s own bound'
+        }
+        $times = @($waiting | ForEach-Object { ($_.At - $script:now).TotalSeconds })
+        $times.Count | Should -BeGreaterOrEqual 3 -Because 'a drain that waits five minutes writes a line in each of its later minutes'
+        $times.Count | Should -BeLessThan $rounds -Because 'not one per poll'
+        $previous = 0
+        foreach ($at in $times) {
+            ($at - $previous) | Should -BeGreaterOrEqual 60 -Because 'at most one line a minute'
+            ($at - $previous) | Should -BeLessThan (60 + $Poll + 1) -Because 'the first round that starts a minute after the last line writes the next'
+            $previous = $at
+        }
+    }
+    It 'ends with one line that says why it stopped, the same text as the summary in the log: <Case>' -ForEach @(
+        @{ Case = 'nothing left to read'; Setup = 'done'; Color = 'DarkGreen'; Line = 'Audit log: 0 record(s), 1 of 1 slice(s) drained, 3 family(ies) complete, 7-day window; nothing left to read' }
+        @{ Case = 'the time limit with a search still running'; Setup = 'deadline'; Color = 'Yellow'; Line = 'Audit log: 0 record(s), 1 of 2 slice(s) drained, 2 family(ies) complete, 7-day window; stopped at the 1-minute limit with 1 search(es) still running' }
+        @{ Case = 'the time limit with a search running and slices never submitted'; Setup = 'deadline-queued'; Color = 'Yellow'; Line = 'Audit log: 0 record(s), 0 of 3 slice(s) drained, 2 family(ies) complete, 21-day window; stopped at the 1-minute limit with 1 search(es) still running and 2 not submitted' }
+        @{ Case = 'submitting stopped with nothing running'; Setup = 'closed'; Color = 'Yellow'; Line = 'Audit log: 0 record(s), 1 of 2 slice(s) drained, 2 family(ies) complete, 14-day window; submitting stopped with 1 slice(s) not submitted' }
+        @{ Case = 'an unexpected error'; Setup = 'fault'; Color = 'Yellow'; Line = 'Audit log: 0 record(s), 0 of 1 slice(s) drained, 2 family(ies) complete, 7-day window; stopped on an unexpected error' }
+    ) {
+        $arguments = @{ SkippedWarnings = $script:warn }
+        switch ($Setup) {
+            'done' {
+                $arguments.Handle = New-Handle @('flow') 1
+                $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+            }
+            'deadline' {
+                $arguments.Handle = New-Handle @('flow', 'copilot') 1; $arguments.WaitMinutes = 1; $arguments.PollSeconds = 20
+                $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Queries['copilot-0'] = @(@{ status = 'running' })
+            }
+            'deadline-queued' {
+                $h = New-Handle @('flow') 3; foreach ($i in 1, 2) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[1], $h.Slices[2])
+                $arguments.Handle = $h; $arguments.WaitMinutes = 1; $arguments.PollSeconds = 30
+                $script:fake.Queries['flow-0'] = @(@{ status = 'running' }); $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 5000 })
+            }
+            'closed' {
+                $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = ''; $h.Slices[1].Status = 'pending'; $h.Pending = @($h.Slices[1])
+                $arguments.Handle = $h
+                $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 5000 })
+            }
+            'fault' {
+                $arguments.Handle = New-Handle @('flow') 1
+                $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+                Mock Read-AuditLogSlice { throw 'boom' } -ModuleName AuditLogCollection
+            }
+        }
+        Complete-AuditLogQueries @arguments | Out-Null
+        $closing = @($global:LoaAuditConsoleAt | Where-Object { $_.Text -clike '    Audit log: *' })
+        $closing.Count | Should -Be 1
+        $global:LoaAuditConsoleAt[-1].Text | Should -BeExactly $closing[0].Text -Because 'it is the last console line of the drain'
+        $closing[0].Text | Should -BeExactly "    $Line"
+        $closing[0].Color | Should -Be $Color
+        $summary = @(Get-LoggedMessages 'INFO' | Where-Object { $_ -clike 'Audit log: *' })
+        $summary.Count | Should -Be 1
+        $summary[0] | Should -BeExactly $Line
+        $closing[0].Text | Should -BeExactly ('    ' + $summary[0]) -Because 'the console and the log carry one text, so they cannot disagree'
+    }
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Task 5: the module surface, the parameters and the reworded submit warning (brief decision 10)
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -3978,7 +4108,8 @@ Describe 'Complete-AuditLogQueries -- parameters and the module surface' {
         'Get-AuditLogFamilyTally', 'Write-AuditLogDrainWarning', 'Write-AuditLogDrainSummary', 'Get-AuditLogObservation', 'Test-AuditLogPromptFlag', 'Get-AuditLogQueryUri',
         'Get-AuditLogMember', 'Get-AuditLogQueryProgress', 'Get-AuditLogNextLink', 'Close-AuditLogDrainSlice', 'Get-AuditLogDrainNow',
         'Get-AuditLogCopilotIdentity', 'Get-AuditLogCopilotEventData', 'Get-AuditLogCopilotHostLabel', 'Measure-AuditLogWait',
-        'Get-AuditLogAllowedLabel', 'Get-AuditLogIdentityForm', 'Get-AuditLogLicenceTypeCategory', 'Get-AuditLogActorCategory'
+        'Get-AuditLogAllowedLabel', 'Get-AuditLogIdentityForm', 'Get-AuditLogLicenceTypeCategory', 'Get-AuditLogActorCategory',
+        'Get-AuditLogDrainStatus', 'Write-AuditLogDrainStart', 'Write-AuditLogDrainHeartbeat', 'Get-AuditLogDrainStopReason'
     ) | ForEach-Object { @{ Helper = $_ } }) {
         (Get-Module AuditLogCollection).ExportedCommands.ContainsKey($Helper) | Should -BeFalse -Because "$Helper is a private helper"
         InModuleScope AuditLogCollection -Parameters @{ name = $Helper } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $Helper, which the module is expected to define"
@@ -4156,7 +4287,7 @@ Describe 'Submit-AuditLogPendingSlice -- a call is bounded by the queue it was g
             $handle.MaxInFlight = $Limit
             InModuleScope AuditLogCollection -Parameters @{ handle = $handle; deadline = $script:now.AddMinutes(15); tick = $global:LoaAuditDrainClock; sleepBlock = $global:LoaAuditTestAdvance } {
                 param($handle, $deadline, $tick, $sleepBlock)
-                Initialize-AuditLogDrainState -Handle $handle -Deadline $deadline -Clock $tick -Sleep $sleepBlock -PollSeconds 10
+                Initialize-AuditLogDrainState -Handle $handle -Deadline $deadline -WaitMinutes 15 -Clock $tick -Sleep $sleepBlock -PollSeconds 10
             }
         }
         # One call of the submission loop on a state from New-PassState.

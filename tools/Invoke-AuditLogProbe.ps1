@@ -43,9 +43,11 @@
       - the error-handling check's one line: its verdict in words, then the HTTP status, the number of waits and the number of SDK error records
         kept off the console, and "It was retried." when the collector waited; a GUID, a URI and the error message are never part of it;
       - what the collector itself shows while it works, which carries counts only: after the submission the console line "Audit log: N search(es)
-        submitted, M pending (D-day window)"; while the searches are read back a progress bar ("F of T slice(s) finished, R running, Q waiting to
-        be submitted"); and when they are read the console line "Audit log: R record(s), D of S slice(s) drained, C family(ies) complete, D-day
-        window";
+        submitted, M pending (D-day window)"; before the searches are read back the line "Reading the audit log: N search(es) submitted, Q waiting
+        to be submitted; this waits up to W minute(s) ..."; while they are read a progress bar ("F of T slice(s) finished, R running, Q waiting to
+        be submitted") and, at most once a minute, the line "Still reading the audit log after E of up to W minute(s): " with the bar's counts;
+        and when the reading ends the console line "Audit log: R record(s), D of S slice(s) drained, C family(ies) complete, D-day window; " and
+        why it ended (nothing left to read, the time limit with searches still running, submitting stopped, or an unexpected error);
       - the summary of Get-AuditLogProbeSummary: whether ingestion is on, off or unread; how many searches were planned, accepted by the service,
         left pending or not submitted; the days read; the run's warnings, verbatim (they are fixed texts: a family name, a slice number, counts, an
         exception type name and an HTTP status; a refused poll shows with its permission sentence); and for each area its slices, records returned
