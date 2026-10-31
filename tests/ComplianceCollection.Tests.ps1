@@ -180,7 +180,7 @@ Describe 'Get-CompliancePosture' {
 
     Context 'DR-023/024 wiring (source-shape, per SkippedWarningsGuard.Tests.ps1 convention)' {
         It 'Orchestrator passes the -SkippedWarnings accumulator to Get-CompliancePosture' {
-            $orch = Get-Content "$PSScriptRoot\..\M365-LOA-v08.ps1" -Raw
+            $orch = Get-Content "$PSScriptRoot\..\Invoke-M365LOA.ps1" -Raw
             $orch | Should -Match 'Get-CompliancePosture[^\r\n]*-SkippedWarnings \$SkippedWarnings'
         }
 

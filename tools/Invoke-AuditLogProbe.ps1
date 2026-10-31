@@ -9,7 +9,7 @@
     a search can be read with the one permission the app registration asks for (AuditLogsQuery.Read.All), and how long the searches take. This
     tool is that run. The tenant owner runs it, and nothing in the repository runs it for him.
 
-    WHAT IT DOES. It connects with the audit's own app registration (the same LOA-Connection.json, found the same way as for M365-LOA-v08.ps1:
+    WHAT IT DOES. It connects with the audit's own app registration (the same LOA-Connection.json, found the same way as for Invoke-M365LOA.ps1:
     next to the orchestrator), reads whether unified audit log ingestion is on (Exchange Online, Get-AdminAuditLogConfig), checks how a failed Graph
     call is handled (one read of a search that does not exist, described below), submits the collector's searches for the last -Days days (3 searches
     for 7 days: one per area and week, newest week first), polls and pages them back to the end or until -WaitMinutes have passed (no new request

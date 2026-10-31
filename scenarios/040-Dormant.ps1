@@ -423,7 +423,7 @@
                 # Stale sign-in but workload activity detected.
                 # Option A (2026-07-22): suppress this STALE_SIGNIN hygiene card when the user
                 # is CLEARLY ACTIVE -- a direct human Teams signal ($hasHumanTeamsSignal), or any
-                # single workload at or above the tool's own Low-intensity bar (M365-LOA-v08.ps1's
+                # single workload at or above the tool's own Low-intensity bar (Invoke-M365LOA.ps1's
                 # $Thresholds Low values: Exchange send+receive >= 50, Teams >= 20,
                 # OneDrive >= 10, SharePoint >= 10). For such a user an old interactive sign-in is
                 # a benign background-token-refresh artefact, not worth a card; the card is kept

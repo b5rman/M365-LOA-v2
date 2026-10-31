@@ -602,7 +602,7 @@ Describe 'CA/MDO pre-computation equivalence' {
             @{ Name = 'Medium Risk MFA'; IncludedUpns = $riskScopedInclude; ExcludedUpns = $riskScopedExclude; IncludesGuests = $false; ExcludesGuests = $false }
         )
 
-        # Run pre-computation (replicated from M365-LOA-v08.ps1 CA/Risk batch, incl. guest scope)
+        # Run pre-computation (replicated from Invoke-M365LOA.ps1 CA/Risk batch, incl. guest scope)
         $_guestUpns = $script:guestUpns
         $script:_caPerUser = @{}; $script:_riskPerUser = @{}
         $script:_scopedCa = @{}; $script:_scopedRisk = @{}
@@ -736,7 +736,7 @@ Describe 'MDO pre-computation equivalence' {
 
         $mdoPolicyDomains = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        # Run pre-computation (replicated from M365-LOA-v08.ps1's $preMdo block)
+        # Run pre-computation (replicated from Invoke-M365LOA.ps1's $preMdo block)
         $preMdo = @{}
         $_allTenantSrcs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($s in $mdoAllTenantSources) { [void]$_allTenantSrcs.Add($s) }
@@ -7703,7 +7703,7 @@ Describe 'Console progress policy -- the Graph SDK must not pin a banner to the 
             # Script scope only appeared to work because for a `pwsh -File` entry script the
             # script scope IS the global scope -- true of that invocation, not of script
             # scope, so dot-sourcing would have silently brought the banner back.
-            $src = Get-Content (Join-Path $script:ppRoot 'M365-LOA-v08.ps1') -Raw
+            $src = Get-Content (Join-Path $script:ppRoot 'Invoke-M365LOA.ps1') -Raw
             $src | Should -Match "\`$global:ProgressPreference\s*=\s*'SilentlyContinue'" `
                 -Because 'module functions read the global scope, not the caller''s'
             $src | Should -Match '_priorProgressPreference' `
@@ -7817,15 +7817,17 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
         # the offending export can be added to ANY module later, and a per-module list is one
         # more thing to keep current. The switch is inert where it is not needed.
         $root = Split-Path $PSCommandPath -Parent | Split-Path -Parent
-        # The post-processors live in postprocess/ since the root-folder move, so the root filter alone matches only the orchestrator
+        # The post-processors live in postprocess/ since the root-folder move, so a root enumeration alone covers only the orchestrator
         # and the Count check below would still pass on the modules: the guard would stop covering the scripts it was written for.
-        $files = @(Get-ChildItem $root -Filter 'M365-*.ps1' -File) +
+        # The orchestrator is enumerated by its ONE name, never by a glob: M365-*.ps1 would now match the forwarding stub (which imports nothing) in its place, and a *.ps1 glob
+        # would read the gitignored local scripts that .gitignore reserves for the owner's checkout. Get-Item throws when the file is missing, so a rename fails here.
+        $files = @(Get-Item -LiteralPath (Join-Path $root 'Invoke-M365LOA.ps1') -ErrorAction Stop) +
                  @(Get-ChildItem (Join-Path $root 'postprocess') -Filter '*.ps1' -File) +
                  @(Get-ChildItem (Join-Path $root 'modules') -Filter '*.psm1' -File)
         $files.Count | Should -BeGreaterThan 10 -Because 'a vacuous pass would hide the drift this guards'
         # By name, so that moving a script out of an enumerated folder (or a folder out of the list above) fails here, not silently.
         $guardedNames = @($files | ForEach-Object { $_.Name })
-        foreach ($expectedName in @('M365-LOA-v08.ps1', 'M365-Heatmap.ps1', 'M365-SummaryXLS.ps1', 'M365-AssessmentDoc.ps1', 'M365-RemediationPlan.ps1', 'M365-RemediationDoc.ps1', 'M365-MakeXLS.ps1')) {
+        foreach ($expectedName in @('Invoke-M365LOA.ps1', 'M365-Heatmap.ps1', 'M365-SummaryXLS.ps1', 'M365-AssessmentDoc.ps1', 'M365-RemediationPlan.ps1', 'M365-RemediationDoc.ps1', 'M365-MakeXLS.ps1')) {
             $guardedNames | Should -Contain $expectedName -Because "$expectedName is a shipping script that may import repo modules (the orchestrator does), so this guard must scan it"
         }
 
@@ -7854,6 +7856,7 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
         # If a form is listed above, there is a case for it in the sibling
         # "recognises every import form" test -- do not add a claim here without one.
         $offenders = @()
+        $orchestratorImports = 0
         foreach ($f in $files) {
             $parseErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$parseErrors)
@@ -7869,9 +7872,16 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
                 if (& $script:importNeedsSwitch $cmd $ast) {
                     $offenders += "$($f.Name):$($cmd.Extent.StartLineNumber)"
                 }
+                elseif ($f.Name -eq 'Invoke-M365LOA.ps1' -and $cmd.Extent.Text -match '\.psm1') {
+                    $orchestratorImports++
+                }
             }
         }
         $offenders | Should -BeNullOrEmpty -Because "these imports print an unapproved-verbs warning during a run: $($offenders -join ', ')"
+        # Non-vacuity for the file this guard exists for: the orchestrator's OWN repo-module imports were inspected (one without the switch is listed above, so each one counted
+        # here carries it). The orchestrator imports its modules from $PSScriptRoot\modules; the floor leaves room for a module to go, not for the file to drop out of the list.
+        $minimumOrchestratorImports = 15
+        $orchestratorImports | Should -BeGreaterOrEqual $minimumOrchestratorImports -Because 'the orchestrator imports its repo modules itself, so the guard has to have read those imports'
     }
 
     It 'The import-form matcher recognises every form the guard above claims to cover' {

@@ -2406,7 +2406,7 @@ Describe 'Disabled service plans -- per held licence (2026-10-02)' {
         $ret.Count | Should -Be 1
         $pair = @($ret[0].KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'UserLicenseOffTokensMap' })[0]
         $pair.Item2.Extent.Text | Should -Be '$userLicenseOffTokensMap'
-        $main = Get-Content -Raw (Resolve-Path "$PSScriptRoot\..\M365-LOA-v08.ps1").Path
+        $main = Get-Content -Raw (Resolve-Path "$PSScriptRoot\..\Invoke-M365LOA.ps1").Path
         $main | Should -Match '(?m)^\s*UserLicenseOffTokensMap\s*=\s*\$SkuInventoryData\.UserLicenseOffTokensMap\s*$'
     }
 }

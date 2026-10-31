@@ -474,7 +474,7 @@ function Get-CompliancePosture {
     # Disconnect S&C (shares the EXO module, so use Disconnect-ExchangeOnline carefully)
     # Note: Connect-IPPSSession reuses the ExchangeOnlineManagement module -- disconnecting
     # here would kill the EXO session too, which other in-flight collection could still need.
-    # We leave it connected here; the orchestrator's COMPLETION block (M365-LOA-v08.ps1) is
+    # We leave it connected here; the orchestrator's COMPLETION block (Invoke-M365LOA.ps1) is
     # the one that calls Disconnect-ExchangeOnline (best-effort, gated on the cmdlet being
     # resolvable -- NOT on $ConnectionState.ExoConnected, since this S&C session connects
     # independently of the EXO connect and must be cleaned up even when EXO failed), which

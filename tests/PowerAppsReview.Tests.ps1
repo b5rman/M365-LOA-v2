@@ -511,7 +511,7 @@ Describe 'Power Apps review card (283) -- the trigger: MeasuredZero of the four 
     It 'the real confirmation list, threaded the way the orchestrator threads it (a [string[]] copy of Get-AuditLogConfirmedFamilies), gives the card exactly when powerapps, flow and copilot are all on it' {
         $real = [string[]]@(Get-AuditLogConfirmedFamilies)
         $seat = New-PaSeat -Confirmed $real
-        ($seat.Tenant.AuditLogConfirmedFamilies -is [string[]]) | Should -BeTrue -Because 'a typed string list, as M365-LOA-v08.ps1 hands it to the scenarios'
+        ($seat.Tenant.AuditLogConfirmedFamilies -is [string[]]) | Should -BeTrue -Because 'a typed string list, as Invoke-M365LOA.ps1 hands it to the scenarios'
         $allThree = @($script:paFamilies | Where-Object { $real -notcontains $_ }).Count -eq 0
         $cards = @(Invoke-PaCard $seat)
         if ($allThree) { $cards.Count | Should -Be 1 } else { $cards.Count | Should -Be 0 -Because "strict D1: the real list holds [$($real -join ',')], so the card is dormant on a real run" }

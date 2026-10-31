@@ -723,7 +723,7 @@
         }
 
         # -- Apps Enterprise -> Apps Business --
-        # TenantFamily gate: the orchestrator's AppsEntToBizEligible flag (M365-LOA-v08.ps1)
+        # TenantFamily gate: the orchestrator's AppsEntToBizEligible flag (Invoke-M365LOA.ps1)
         # only encodes the 250-seat combined-arbitrage eligibility buffer -- it does NOT
         # check TenantFamily, unlike the E1/E3 cross-family paths above which both test
         # $tenantFamily -ne 'Enterprise' directly. Without this check a small Enterprise-

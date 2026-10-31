@@ -7,7 +7,7 @@ glossary; section 8 lists patterns that are deliberate and should NOT be raised.
 
 ## 0. What this code is
 
-PowerShell 7. `M365-LOA-v08.ps1` orchestrates modules under `modules/` and per-scenario
+PowerShell 7. `Invoke-M365LOA.ps1` orchestrates modules under `modules/` and per-scenario
 files under `scenarios/`. Each scenario's `Evaluate` block receives one `[UserContext]`
 (`$ctx`), the recommendations emitted by earlier scenarios for the same user
 (`$priorResults`, keyed by Tag), and tenant-level context (`$tenant`). It returns
