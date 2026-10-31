@@ -7,7 +7,9 @@
 #    names, argument order, offsets) and compared as text of the AST, never matched on the source; the help examples are read off the script's own
 #    comment tokens; and the three default output folders are shown BEHAVIOURALLY: the REAL parameter text of the script is run in a fresh pwsh whose
 #    working directory is unrelated. Not tested, on purpose: M365-Heatmap.ps1's default (".\output") is working-directory relative by design, and
-#    M365-SummaryXLS.ps1 / M365-AssessmentDoc.ps1 have a mandatory OutputFolder.
+#    M365-SummaryXLS.ps1 / M365-AssessmentDoc.ps1 have a mandatory OutputFolder. What the scripts tell the reader is pinned from their text too: every
+#    runnable hint (Run / pwsh -File / node and a moved name) in the post-processors and the Word generators names its folder, and no OutputFolder help
+#    whose default is the repository output folder calls it ./output.
 #
 # 2. R4. The three data files (M365SkuData.json, M365SkuPricing.csv, LOA_RulePack_M365.json) live in data/, and the default discovery of every
 #    production PowerShell file reads them from there. THE RULE (one rule, used by the production scan AND by the fixtures that show the detector can
@@ -24,8 +26,14 @@
 #    from before the move: the Test-SweepTree function in tools/Invoke-SeatSweep.ps1 and the foreach over the two catalogue names in
 #    tools/SeatSweep.Worker.ps1 (found by AST node, never by line number or by file).
 #    THE TWO ALLOW-LISTED BLOCKS ARE DELETED together with the D2 shim in the first release after this PR merges; the allow-list in this file goes with them.
-#    Scanned: modules/*.psm1, postprocess/*.ps1, tools/*.ps1, tools/*.psm1, tools/*.psd1 and M365-LOA-v08.ps1. scenarios/ and App registration/ read no
-#    data file (the scenarios get the catalogue through the tenant context), and tests/ is the subject of other containers.
+#    Scanned: every *.ps1, *.psm1 and *.psd1 under the repository root that Git can see (tracked, or untracked and not ignored), found by hand (a junction
+#    or a symlink is never entered or read), except the top-level folders tests (the subject of other containers), node_modules, output, .git, .claude
+#    and docs. That is modules, postprocess, scenarios, tools, App registration, the orchestrator and the analyzer settings at the root; the scenarios get
+#    the catalogue through the tenant context and read no data file, and the scan keeps it so. A gitignored local file (an old copy of the monolith, a
+#    scratch folder, a package's own node_modules) is not part of the repository, so a checkout that holds one scans what a clean checkout scans. The
+#    walk decides what exists and Git only narrows it, and only where the root is the TOP LEVEL of a Git work tree; for any other root (a plain copy, the
+#    mutation runner's scratch copies, a fixture, a folder nested inside some other repository) the walk alone decides. Once Git says the root is a work
+#    tree, a Git failure throws: a scan that quietly widened is how a gitignored file turned this gate red on a checkout that held one.
 #    Known limits of the detector, stated rather than hidden: a name built by concatenation, a splatted Join-Path, a bare name in parentheses, an
 #    array handed to -AdditionalChildPath and a here-string are not seen; a Join-Path fed by the pipeline IS seen and always counts as a ROOT read
 #    (the safe direction); and a variable standing for the bare name counts only as a Join-Path argument (handed to Test-Path, Get-Content or
@@ -39,6 +47,11 @@ BeforeAll {
     $script:dataNames = @('M365SkuData.json', 'M365SkuPricing.csv', 'LOA_RulePack_M365.json')
     $script:catalogueNames = @('M365SkuData.json', 'M365SkuPricing.csv')
     $script:postprocessNames = @('M365-AssessmentDoc.ps1', 'M365-Heatmap.ps1', 'M365-MakeXLS.ps1', 'M365-RemediationDoc.ps1', 'M365-RemediationPlan.ps1', 'M365-SummaryXLS.ps1')
+    # The top-level folders that hold no production code: the tests (other containers read them), the shared Node install, the audit output, git's own
+    # folder, the agent folders (a worktree is a whole copy of the repository) and the docs.
+    $script:skipTopLevel = @('tests', 'node_modules', 'output', '.git', '.claude', 'docs')
+    # The longest a git call may run before it is killed: listing this repository takes a fraction of a second, so a minute is a hang, not a slow disk.
+    $script:gitTimeoutSeconds = 60
 
     # ---------------------------------------------------------------- AST plumbing
     function script:Get-LayoutPlainName {
@@ -452,6 +465,166 @@ BeforeAll {
         [System.IO.File]::WriteAllText($Path, $Content, [System.Text.UTF8Encoding]::new($false))
     }
 
+    # ---------------------------------------------------------------- git, for the files the production scan is limited to
+    # The git on the PATH, or $null when there is none. With -CommandType Application Get-Command returns EVERY git.exe on the PATH (a Git for Windows
+    # install can put two there, its cmd and its mingw64\bin) and a list is not a file name, so the first is taken: the one a shell would run.
+    function script:Get-LayoutGitPath {
+        try { return [string](Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
+        catch { return $null }
+    }
+
+    # One git call in a Process of its own: the arguments go over one by one (a folder with a space needs no quoting), the output is decoded as UTF-8 (a piped
+    # call decodes with the console code page and silently drops every non-ASCII file name -- the lesson of tools/Invoke-LoaScriptAnalysis.ps1), the call is
+    # killed after TimeoutSeconds, and no GIT_* variable of the caller reaches it: a git hook's GIT_DIR or GIT_INDEX_FILE would aim -C at that repository
+    # instead of the folder asked about, and the fixtures below CREATE repositories.
+    function script:Invoke-LayoutGit {
+        param([string]$Directory, [string[]]$GitArguments, [int]$TimeoutSeconds = $script:gitTimeoutSeconds)
+        $git = Get-LayoutGitPath
+        if ($null -eq $git) { throw 'git is not on the PATH' }
+        $start = [System.Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $git
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $start.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+        foreach ($variable in @($start.Environment.Keys | Where-Object { $_ -like 'GIT_*' })) { [void]$start.Environment.Remove($variable) }
+        foreach ($argument in (@('-C', $Directory) + @($GitArguments))) { [void]$start.ArgumentList.Add($argument) }
+        $limitMilliseconds = $TimeoutSeconds * 1000
+        $process = [System.Diagnostics.Process]::Start($start)
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($limitMilliseconds)) {
+            try { $process.Kill($true) } catch { Write-Verbose "git had already gone: $($_.Exception.Message)" }
+            $process.WaitForExit()
+            throw "git $($GitArguments -join ' ') did not finish within $TimeoutSeconds seconds"
+        }
+        $process.WaitForExit()
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdout.GetAwaiter().GetResult(); Error = $stderr.GetAwaiter().GetResult() }
+    }
+
+    # A git call the fixtures cannot go on without: a failure names the call and git's own complaint.
+    function script:Invoke-LayoutGitChecked {
+        param([string]$Directory, [string[]]$GitArguments)
+        $run = Invoke-LayoutGit -Directory $Directory -GitArguments $GitArguments
+        if ($run.ExitCode -ne 0) { throw "git $($GitArguments -join ' ') failed in $Directory (exit $($run.ExitCode)): $($run.Error.Trim())" }
+        return $run
+    }
+
+    # A real, empty repository in a fixture folder. No commit is ever needed (--cached lists what is staged). A machine-wide core.autocrlf would make git warn
+    # about the LF files the fixtures write, so this repository opts out of it.
+    function script:New-LayoutGitRepository {
+        param([string]$Path)
+        [void](New-Item -ItemType Directory -Path $Path -Force)
+        [void](Invoke-LayoutGitChecked -Directory $Path -GitArguments @('init', '-q'))
+        [void](Invoke-LayoutGitChecked -Directory $Path -GitArguments @('config', 'core.autocrlf', 'false'))
+    }
+
+    # What Git can see under a root -- tracked, or untracked and not ignored -- as a set of root-relative paths with forward slashes, compared without case (after
+    # a case-only rename the index and the disk spell a file differently, and the walk reads the disk's spelling). The pathspecs carry :(icase) because the walk
+    # takes .PS1 as it takes .ps1, while a plain *.ps1 pathspec skips an upper-case extension even where core.ignorecase is on (-z already stops git from quoting
+    # paths; core.quotepath=false is the analyzer runner's belt and braces).
+    # $null means Git does not decide this root and the walk alone does: git is not on the PATH, the root is not inside a repository, or it is not the TOP LEVEL
+    # of one (a plain copy, the mutation runner's scratch copies, a fixture, a folder nested inside some other repository, whose .gitignore must not filter it).
+    # The top level is compared as a path, so a root reached through a junction or a subst drive (git names the real path) is not taken for one: the walk
+    # decides there, which is the wider answer and never the narrower. Once git says the root IS the top level of a work tree nothing falls back any more: a
+    # listing that fails throws, because a scan that quietly widened is how a gitignored file once turned this gate red.
+    function script:Get-LayoutGitVisibleSet {
+        param([string]$Root)
+        if ($null -eq (Get-LayoutGitPath)) { return $null }
+        $top = Invoke-LayoutGit -Directory $Root -GitArguments @('rev-parse', '--show-toplevel')
+        if ($top.ExitCode -ne 0) { return $null }
+        $topLevel = [System.IO.Path]::GetFullPath($top.Output.Trim()).TrimEnd('\', '/')
+        if ($topLevel -ine $Root) { return $null }
+        $listing = Invoke-LayoutGit -Directory $Root -GitArguments @('-c', 'core.quotepath=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(icase)*.ps1', ':(icase)*.psm1', ':(icase)*.psd1')
+        if ($listing.ExitCode -ne 0) { throw "git ls-files failed in the work tree $Root (exit $($listing.ExitCode)): $($listing.Error.Trim())" }
+        $visible = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($path in $listing.Output.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries)) { [void]$visible.Add($path) }
+        return , $visible
+    }
+
+    # ---------------------------------------------------------------- the production PowerShell files
+    # THE WALK. Every *.ps1, *.psm1 and *.psd1 under a root, found by hand so that no junction or symlink is ever followed: the reparse-point attribute is
+    # tested on every entry before anything is entered or read. The folders named in SkipTopLevel are skipped by name, at the top only (scenarios/tests is
+    # scanned). Group is the top-level folder, or 'root' for a file that sits at the root; Relative has forward slashes, the way the allow-list names a file.
+    function script:Get-LayoutWalkFile {
+        param([string]$Root, [string[]]$SkipTopLevel)
+        $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+        $extensions = @('.ps1', '.psm1', '.psd1')
+        $found = [System.Collections.Generic.List[object]]::new()
+        $pending = [System.Collections.Generic.Stack[object]]::new()
+        $pending.Push([pscustomobject]@{ Directory = [System.IO.DirectoryInfo]::new($rootFull); Top = '' })
+        while ($pending.Count -gt 0) {
+            $current = $pending.Pop()
+            foreach ($entry in $current.Directory.EnumerateFileSystemInfos()) {
+                if (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if ($entry -is [System.IO.DirectoryInfo]) {
+                    if ($current.Top -eq '' -and $entry.Name -in $SkipTopLevel) { continue }
+                    $top = $current.Top
+                    if ($top -eq '') { $top = $entry.Name }
+                    $pending.Push([pscustomobject]@{ Directory = $entry; Top = $top })
+                }
+                elseif ($entry.Extension -in $extensions) {
+                    $group = $current.Top
+                    if ($group -eq '') { $group = 'root' }
+                    $found.Add([pscustomobject]@{ Group = $group; Relative = $entry.FullName.Substring($rootFull.Length + 1).Replace('\', '/'); Path = $entry.FullName })
+                }
+            }
+        }
+        return , @($found | Sort-Object Relative)
+    }
+
+    # THE SCAN. The walk, narrowed to the files Git can see when the root is the top level of a Git work tree (Get-LayoutGitVisibleSet: tracked, or untracked
+    # and not ignored). The scanned set is the INTERSECTION and nothing else: the walk decides what exists (a Git-visible path behind a junction or a symlink is
+    # never read, and a file that is only in the index is not there to read) and Git only takes out what is not part of the repository, such as a gitignored
+    # local file on a developer's checkout. Where Git does not decide the root, the walk is the scan.
+    function script:Get-LayoutProductionFile {
+        param([string]$Root, [string[]]$SkipTopLevel)
+        $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+        $walked = Get-LayoutWalkFile -Root $rootFull -SkipTopLevel $SkipTopLevel
+        $visible = Get-LayoutGitVisibleSet -Root $rootFull
+        if ($null -eq $visible) { return , @($walked) }
+        return , @($walked | Where-Object { $visible.Contains($_.Relative) })
+    }
+
+    # ---------------------------------------------------------------- what the moved scripts tell the reader
+    # A runnable hint is a string that tells the reader to start a moved script or generator: Run / pwsh -File / node, then a path, then the name. What stands
+    # between the introducer and the name is what the move changed, so the caller is told whether the folder the script now lives in is right before the name.
+    # Prose that merely mentions a name is not a hint, and comments are out of scope here (the help pin owns the .EXAMPLE lines).
+    function script:Get-LayoutRunnableHint {
+        param([string]$File, [string]$Text, [int]$Line)
+        $names = 'M365-(?:Heatmap|SummaryXLS|AssessmentDoc|RemediationPlan|RemediationDoc|MakeXLS)\.ps1|generate-report\.js|remediation-doc\.js'
+        $pattern = '(?i)(?:\bRun\s+|\bpwsh(?:\.exe)?\s+(?:-\w+\s+)*-File\s+|\bnode\s+)(?<before>\S*?)(?<name>' + $names + ')'
+        $hints = [System.Collections.Generic.List[object]]::new()
+        foreach ($found in [regex]::Matches($Text, $pattern)) {
+            $name = $found.Groups['name'].Value
+            $folder = if ($name -like '*.ps1') { 'postprocess' } else { 'report' }
+            $hasFolder = $found.Groups['before'].Value -match ('(?i)(?:^|[^\w-])' + $folder + '[\\/]$')
+            $hints.Add([pscustomobject]@{ File = $File; Line = $Line; Name = $name; Folder = $folder; Text = $found.Value; HasFolder = $hasFolder })
+        }
+        return , $hints.ToArray()
+    }
+
+    # The text of one .PARAMETER section of a script's comment-based help, its lines joined by a space ($null when the script has no such section).
+    function script:Get-LayoutHelpParameterText {
+        param($Tokens, [string]$Name)
+        $help = @($Tokens | Where-Object { $_.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment -and $_.Text.StartsWith('<#') -and $_.Text -match '\.SYNOPSIS' } | Select-Object -First 1)
+        if ($help.Count -eq 0) { return $null }
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $inside = $false
+        $present = $false
+        foreach ($line in ($help[0].Text -split '\r?\n')) {
+            if ($line -match '^\s*\.(?<keyword>[A-Za-z]+)\b(?<rest>.*)$') {
+                $inside = ($Matches['keyword'] -ieq 'PARAMETER' -and $Matches['rest'].Trim() -ieq $Name)
+                if ($inside) { $present = $true }
+                continue
+            }
+            if ($inside -and $line.Trim() -ne '' -and $line.Trim() -ne '#>') { $lines.Add($line.Trim()) }
+        }
+        if (-not $present) { return $null }
+        return ($lines -join ' ')
+    }
+
     # ---------------------------------------------------------------- the six post-processors, parsed once
     $script:pp = @{}
     foreach ($ppName in $script:postprocessNames) {
@@ -683,6 +856,57 @@ Describe 'Repo layout (R3) -- the post-processors reach the repository through i
             $example | Should -Match ('postprocess[\\/]' + [regex]::Escape($Script)) -Because "the example '$example' must start the script from where it now lives"
         }
     }
+
+    It 'every runnable hint in the post-processors and the Word generators names the folder the script lives in' {
+        # A hint is a string that says Run / pwsh -File / node and then a moved name (M365-MakeXLS.ps1 tells the reader to run the summary workbook script; the
+        # generators say how to call them). A .ps1 file is read as its string tokens, a .js file as the lines that are not comments.
+        $hints = [System.Collections.Generic.List[object]]::new()
+        foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'postprocess') -Filter '*.ps1' -File | Sort-Object Name)) {
+            $parsed = Get-LayoutAstFromFile $file.FullName
+            $parsed.Errors | Should -BeNullOrEmpty -Because "postprocess/$($file.Name) must parse for its strings to be read"
+            foreach ($token in $parsed.Tokens) {
+                if ($token.Kind -notmatch '^(HereString|String)(Literal|Expandable)$') { continue }
+                $hints.AddRange((Get-LayoutRunnableHint -File "postprocess/$($file.Name)" -Text ([string]$token.Value) -Line $token.Extent.StartLineNumber))
+            }
+        }
+        foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'report') -Filter '*.js' -File | Sort-Object Name)) {
+            $number = 0
+            foreach ($line in [System.IO.File]::ReadAllLines($file.FullName)) {
+                $number++
+                if ($line -match '^\s*(//|/\*|\*)') { continue }
+                $hints.AddRange((Get-LayoutRunnableHint -File "report/$($file.Name)" -Text $line -Line $number))
+            }
+        }
+        foreach ($known in @(
+                @{ File = 'postprocess/M365-MakeXLS.ps1'; Name = 'M365-SummaryXLS.ps1' }
+                @{ File = 'report/generate-report.js'; Name = 'generate-report.js' }
+                @{ File = 'report/remediation-doc.js'; Name = 'remediation-doc.js' }
+            )) {
+            @($hints | Where-Object { $_.File -eq $known.File -and $_.Name -eq $known.Name }).Count | Should -BeGreaterOrEqual 1 -Because "non-vacuity: $($known.File) tells the reader to run $($known.Name), and the finder must see it"
+        }
+        $bare = @($hints | Where-Object { -not $_.HasFolder } | ForEach-Object { "$($_.File):$($_.Line) says '$($_.Text)', without $($_.Folder)/ in front of the name" })
+        $bare | Should -BeNullOrEmpty -Because 'since the move a bare name does not run from the repository root'
+    }
+
+    It 'no post-processor whose default output folder is the repository one says in its help that the default is ./output' {
+        $checked = [System.Collections.Generic.List[string]]::new()
+        $wrong = [System.Collections.Generic.List[string]]::new()
+        foreach ($name in $script:postprocessNames) {
+            $ast = Get-PostprocessAst $name
+            $parameter = @($ast.ParamBlock.Parameters | Where-Object { (Get-LayoutPlainName $_.Name) -ieq 'OutputFolder' })
+            if ($parameter.Count -ne 1 -or $null -eq $parameter[0].DefaultValue) { continue }
+            # Only a default built from $PSScriptRoot is the repository's output folder. M365-Heatmap.ps1's ".\output" is the working directory BY DESIGN
+            # (see the header), so its help says so, truthfully.
+            $roots = Get-LayoutVariableNode $parameter[0].DefaultValue 'PSScriptRoot'
+            if ($roots.Count -eq 0) { continue }
+            $section = Get-LayoutHelpParameterText $script:pp[$name].Tokens 'OutputFolder'
+            if ($null -eq $section) { continue }
+            $checked.Add($name)
+            if ($section -match '(?i)Defaults?\s+to\s+\.[\\/]output') { $wrong.Add("$name says '$section'") }
+        }
+        $checked.Count | Should -BeGreaterOrEqual 2 -Because 'non-vacuity: M365-MakeXLS.ps1 and M365-RemediationDoc.ps1 each have a repository-rooted default and a help section for it'
+        $wrong | Should -BeNullOrEmpty -Because 'the default is the repository output folder from any working directory, so the help must not call it ./output'
+    }
 }
 
 Describe 'Repo layout (R3) -- the default output folder is the repository output folder, whatever the working directory' {
@@ -752,6 +976,10 @@ Describe 'Repo layout (R4) -- the data-path detector sees every form it claims t
         @{ Form = 'the colon form of -ChildPath data and -AdditionalChildPath the file name'; Source = '$path = Join-Path -Path $root -ChildPath:''data'' -AdditionalChildPath:''M365SkuData.json'''; Expect = 'DATA:M365SkuData.json' }
         @{ Form = 'a call nested in a call, with data below the inner one'; Source = '$path = Join-Path (Join-Path $root ''data'') ''M365SkuData.json'''; Expect = 'DATA:M365SkuData.json' }
         @{ Form = 'a call nested in a call, with some other folder below the inner one'; Source = '$path = Join-Path (Join-Path $root ''sub'') ''M365SkuData.json'''; Expect = 'ROOT:M365SkuData.json' }
+        # The argument right before the bare file name is an INTERPOLATED string: the tail reader rebuilds it with '?' for every part it cannot read.
+        @{ Form = 'an interpolated path that ends in data, then the file name'; Source = '$path = Join-Path "$root\data" ''M365SkuData.json'''; Expect = 'DATA:M365SkuData.json' }
+        @{ Form = 'an interpolated path that ends in some other folder, then the file name (a root read)'; Source = '$path = Join-Path "$root\sub" ''M365SkuData.json'''; Expect = 'ROOT:M365SkuData.json' }
+        @{ Form = 'an interpolated path whose last folder cannot be read, then the file name (a root read, never a guess at data)'; Source = '$path = Join-Path "data$suffix" ''M365SkuData.json'''; Expect = 'ROOT:M365SkuData.json' }
         @{ Form = 'a static Path.Combine call (a root read)'; Source = '$path = [System.IO.Path]::Combine($root, ''M365SkuData.json'')'; Expect = 'ROOT:M365SkuData.json' }
         @{ Form = 'a static Path.Combine call with data in front'; Source = '$path = [System.IO.Path]::Combine($root, ''data'', ''M365SkuData.json'')'; Expect = 'DATA:M365SkuData.json' }
     ) {
@@ -819,28 +1047,14 @@ foreach ($item in $names) { $w = Join-Path $Root $item }
 Describe 'Repo layout (R4) -- production code reads the data files from data, and only the two D2 shim blocks fall back to the root' {
     BeforeAll {
         $script:scanFiles = [System.Collections.Generic.List[object]]::new()
-        $scanSpecs = @(
-            @{ Group = 'modules'; Folder = 'modules'; Extension = '.psm1' }
-            @{ Group = 'postprocess'; Folder = 'postprocess'; Extension = '.ps1' }
-            @{ Group = 'tools'; Folder = 'tools'; Extension = '.ps1' }
-            @{ Group = 'tools'; Folder = 'tools'; Extension = '.psm1' }
-            @{ Group = 'tools'; Folder = 'tools'; Extension = '.psd1' }
-        )
-        $scanPaths = [System.Collections.Generic.List[object]]::new()
-        foreach ($spec in $scanSpecs) {
-            $folder = Join-Path $script:repoRoot $spec.Folder
-            if (-not (Test-Path -LiteralPath $folder)) { continue }
-            foreach ($file in (Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Extension -ieq $spec.Extension } | Sort-Object Name)) {
-                $scanPaths.Add([pscustomobject]@{ Group = $spec.Group; Relative = "$($spec.Folder)/$($file.Name)"; Path = $file.FullName })
-            }
-        }
-        $orchestrator = Join-Path $script:repoRoot 'M365-LOA-v08.ps1'
-        if (Test-Path -LiteralPath $orchestrator) { $scanPaths.Add([pscustomobject]@{ Group = 'orchestrator'; Relative = 'M365-LOA-v08.ps1'; Path = $orchestrator }) }
+        $scanPaths = Get-LayoutProductionFile -Root $script:repoRoot -SkipTopLevel $script:skipTopLevel
         foreach ($entry in $scanPaths) {
+            $group = $entry.Group
+            if ($entry.Relative -eq 'M365-LOA-v08.ps1') { $group = 'orchestrator' }
             $parsed = Get-LayoutAstFromFile $entry.Path
             $sites = @()
             if ($parsed.Errors.Count -eq 0) { $sites = Get-LayoutDataSite $parsed.Ast $entry.Relative }
-            $script:scanFiles.Add([pscustomobject]@{ Group = $entry.Group; Relative = $entry.Relative; Ast = $parsed.Ast; Errors = $parsed.Errors; Sites = $sites })
+            $script:scanFiles.Add([pscustomobject]@{ Group = $group; Relative = $entry.Relative; Ast = $parsed.Ast; Errors = $parsed.Errors; Sites = $sites })
         }
         $script:allSites = @($script:scanFiles | ForEach-Object { $_.Sites } | ForEach-Object { $_ })
 
@@ -871,8 +1085,212 @@ Describe 'Repo layout (R4) -- production code reads the data files from data, an
         @($script:scanFiles | Where-Object { $_.Group -eq 'postprocess' }).Count | Should -Be 6
         @($script:scanFiles | Where-Object { $_.Group -eq 'tools' }).Count | Should -BeGreaterOrEqual 10
         @($script:scanFiles | Where-Object { $_.Group -eq 'orchestrator' }).Count | Should -Be 1
+        @($script:scanFiles | Where-Object { $_.Group -eq 'scenarios' }).Count | Should -BeGreaterOrEqual 70 -Because 'the scenario files are production code; none of them reads a data file'
+        @($script:scanFiles | Where-Object { $_.Group -eq 'App registration' }).Count | Should -Be 1
+        @($script:scanFiles | Where-Object { $_.Relative -eq 'PSScriptAnalyzerSettings.psd1' }).Count | Should -Be 1 -Because 'the analyzer settings at the root are scanned too'
         $broken = @($script:scanFiles | Where-Object { $_.Errors.Count -gt 0 } | ForEach-Object { "$($_.Relative): $($_.Errors[0])" })
         $broken | Should -BeNullOrEmpty -Because 'a file that does not parse would hide its sites'
+    }
+
+    It 'enumerates the production PowerShell files by hand: three extensions at any depth, no skipped top-level folder, no junction' -Skip:(-not $IsWindows) {
+        # The fixture holds a file under each skipped top-level folder, a text file, a folder that merely SHARES a skipped name (scenarios\tests) and a
+        # junction to a folder outside the tree: the junction must be neither entered nor read. It is unlinked with a non-recursive delete, so nothing behind it is touched.
+        $tree = Join-Path $TestDrive 'enumeration'
+        $outside = Join-Path $TestDrive 'enumeration-outside'
+        foreach ($relative in @('root.ps1', 'settings.psd1', 'notes.txt', 'modules\a.psm1', 'modules\deep\er\b.PS1', 'scenarios\tests\nested.ps1', 'App registration\setup.ps1',
+                'tests\t.ps1', 'node_modules\n.ps1', 'output\o.ps1', '.git\g.ps1', '.claude\c.ps1', 'docs\d.ps1')) {
+            Write-LayoutFile -Path (Join-Path $tree $relative) -Content "# $relative`r`n"
+        }
+        Write-LayoutFile -Path (Join-Path $outside 'outside.ps1') -Content "# outside`r`n"
+        $link = Join-Path $tree 'linked'
+        [void](New-Item -ItemType Junction -Path $link -Target $outside)
+        try {
+            [bool]((Get-Item -LiteralPath $link -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) | Should -BeTrue -Because 'non-vacuity: the fixture link is a reparse point'
+            $files = Get-LayoutProductionFile -Root $tree -SkipTopLevel $script:skipTopLevel
+            $listed = @($files | ForEach-Object { '{0} = {1}' -f $_.Group, $_.Relative })
+        }
+        finally {
+            [System.IO.Directory]::Delete($link, $false)
+        }
+        $expected = @('root = root.ps1', 'root = settings.psd1', 'modules = modules/a.psm1', 'modules = modules/deep/er/b.PS1', 'scenarios = scenarios/tests/nested.ps1', 'App registration = App registration/setup.ps1')
+        @($expected | Where-Object { $_ -notin $listed }) | Should -BeNullOrEmpty -Because 'every extension is found, at any depth, under a folder that shares a skipped name, with its group and forward slashes'
+        @($listed | Where-Object { $_ -notin $expected }) | Should -BeNullOrEmpty -Because 'a skipped top-level folder, a text file and everything behind the junction add nothing'
+    }
+
+    It 'narrows the walk to what Git can see when the root is the top level of a work tree: tracked and untracked files stay, ignored files, skipped folders and anything behind a junction go' -Skip:(-not $IsWindows) {
+        # A REAL repository: git init, the tracked files staged (no commit is needed, --cached lists the index). Tracked: a root script, a module, a module whose
+        # extension is upper case, a module with a non-ASCII name, a script in a folder and under a name that hold a space, a script the disk then spells in another
+        # case than the index, a script in a skipped folder, and a script under a folder that is then replaced by a junction. Untracked and not ignored: a scenario, a
+        # module with an upper-case extension and a script in another skipped folder. Ignored: by folder name and by file name, each at the top and one level down.
+        # The root is handed over with a lower-case drive letter, the way an editor's terminal spells it; git prints it with an upper-case one.
+        $tree = Join-Path $TestDrive 'git-visible'
+        $outside = Join-Path $TestDrive 'git-visible-outside'
+        $unicodeModule = 'modules/caf' + [char]0x00E9 + '.psm1'
+        $tracked = @('tracked.ps1', 'modules/tracked.psm1', 'modules/Upper.PSM1', $unicodeModule, 'App registration/tracked setup.ps1', 'case-renamed.ps1', 'tests/skipped-tracked.ps1', 'linked/inner.ps1')
+        $untracked = @('scenarios/untracked.ps1', 'modules/Untracked.PS1', 'docs/skipped-untracked.ps1')
+        $ignored = @('ignored-folder/in-the-folder.ps1', 'tools/ignored-folder/deeper.ps1', 'ignored-by-name.ps1', 'modules/ignored-by-name.ps1')
+        New-LayoutGitRepository -Path $tree
+        Write-LayoutFile -Path (Join-Path $tree '.gitignore') -Content "ignored-folder/`nignored-by-name.ps1`n"
+        foreach ($relative in (@($tracked) + @($untracked) + @($ignored))) { Write-LayoutFile -Path (Join-Path $tree $relative) -Content "# $relative`n" }
+        Write-LayoutFile -Path (Join-Path $outside 'inner.ps1') -Content "# the file the junction leads to`n"
+        Write-LayoutFile -Path (Join-Path $outside 'outside.ps1') -Content "# a second file the junction leads to`n"
+        [void](Invoke-LayoutGitChecked -Directory $tree -GitArguments (@('add', '--') + $tracked))
+        # The disk now spells one tracked file differently from the index (through a temporary name: a rename that changes only the case must reach the file
+        # system as a rename). The tracked folder 'linked' is then replaced by a junction to a folder outside the tree: the index still lists linked/inner.ps1, and
+        # the file is reachable through the link. The junction is created before the try and unlinked, not recursed into, in the finally.
+        Rename-Item -LiteralPath (Join-Path $tree 'case-renamed.ps1') -NewName 'case-renamed.tmp'
+        Rename-Item -LiteralPath (Join-Path $tree 'case-renamed.tmp') -NewName 'Case-Renamed.ps1'
+        Remove-Item -LiteralPath (Join-Path $tree 'linked') -Recurse -Force
+        $link = Join-Path $tree 'linked'
+        [void](New-Item -ItemType Junction -Path $link -Target $outside)
+        try {
+            (Get-Item -LiteralPath $link -Force).Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) | Should -BeTrue -Because 'non-vacuity: linked is a junction'
+            $topLevel = (Invoke-LayoutGitChecked -Directory $tree -GitArguments @('rev-parse', '--show-toplevel')).Output.Trim()
+            ([System.IO.Path]::GetFullPath($topLevel) -ieq $tree) | Should -BeTrue -Because 'non-vacuity: the fixture is the top level of a work tree of its own, named by git the way this test spells it'
+            $gitList = @((Invoke-LayoutGitChecked -Directory $tree -GitArguments @('ls-files', '-z', '--cached', '--others', '--exclude-standard')).Output.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries))
+            foreach ($seen in @('tests/skipped-tracked.ps1', 'docs/skipped-untracked.ps1', 'linked/inner.ps1')) {
+                $gitList | Should -Contain $seen -Because "non-vacuity: Git itself lists $seen, so the scan is what leaves it out"
+            }
+            $walkAlone = @(Get-LayoutWalkFile -Root $tree -SkipTopLevel $script:skipTopLevel | ForEach-Object { $_.Relative })
+            foreach ($hidden in $ignored) {
+                (Test-Path -LiteralPath (Join-Path $tree $hidden) -PathType Leaf) | Should -BeTrue -Because "non-vacuity: $hidden is on the disk"
+                $gitList | Should -Not -Contain $hidden -Because "non-vacuity: Git does not list the ignored $hidden"
+                $walkAlone | Should -Contain $hidden -Because "non-vacuity: the walk alone would read the ignored $hidden"
+            }
+            $spelled = $tree.Substring(0, 1).ToLowerInvariant() + $tree.Substring(1)
+            $files = Get-LayoutProductionFile -Root $spelled -SkipTopLevel $script:skipTopLevel
+            $listed = @($files | ForEach-Object { '{0} = {1}' -f $_.Group, $_.Relative })
+        }
+        finally {
+            [System.IO.Directory]::Delete($link, $false)
+        }
+        $expected = @('root = tracked.ps1', 'root = Case-Renamed.ps1', 'modules = modules/tracked.psm1', 'modules = modules/Upper.PSM1', "modules = $unicodeModule", 'modules = modules/Untracked.PS1',
+            'App registration = App registration/tracked setup.ps1', 'scenarios = scenarios/untracked.ps1')
+        @($expected | Where-Object { $_ -cnotin $listed }) | Should -BeNullOrEmpty -Because 'every tracked file and every untracked one that is not ignored is scanned, under the spelling the disk has, with its group and forward slashes'
+        @($listed | Where-Object { $_ -cnotin $expected }) | Should -BeNullOrEmpty -Because 'an ignored file, a skipped top-level folder and everything behind the junction add nothing'
+        $listed.Count | Should -Be $expected.Count
+    }
+
+    It 'leaves a folder that is nested inside another repository to the walk: that repository is not this root, and its ignore rules do not apply' {
+        $outer = Join-Path $TestDrive 'git-nested-outer'
+        $inner = Join-Path $outer 'inner'
+        New-LayoutGitRepository -Path $outer
+        Write-LayoutFile -Path (Join-Path $outer '.gitignore') -Content "hidden-by-parent.ps1`n"
+        foreach ($relative in @('kept.ps1', 'hidden-by-parent.ps1', 'modules/deep.psm1')) { Write-LayoutFile -Path (Join-Path $inner $relative) -Content "# $relative`n" }
+        # Non-vacuity: git names the OUTER folder as the top level of the inner one, and asked from inside the inner one it hides the file the outer .gitignore names.
+        $topLevel = (Invoke-LayoutGitChecked -Directory $inner -GitArguments @('rev-parse', '--show-toplevel')).Output.Trim()
+        ([System.IO.Path]::GetFullPath($topLevel) -ieq $outer) | Should -BeTrue -Because 'the repository that holds the folder is the outer one, not the folder'
+        $fromInside = @((Invoke-LayoutGitChecked -Directory $inner -GitArguments @('ls-files', '-z', '--cached', '--others', '--exclude-standard')).Output.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries))
+        $fromInside | Should -Contain 'kept.ps1' -Because 'git lists the untracked file that nothing ignores'
+        $fromInside | Should -Not -Contain 'hidden-by-parent.ps1' -Because 'non-vacuity: the outer .gitignore hides it from git, so a filter by the outer repository would drop it'
+        $files = Get-LayoutProductionFile -Root $inner -SkipTopLevel $script:skipTopLevel
+        $listed = @($files | ForEach-Object { '{0} = {1}' -f $_.Group, $_.Relative })
+        $expected = @('root = kept.ps1', 'root = hidden-by-parent.ps1', 'modules = modules/deep.psm1')
+        @($expected | Where-Object { $_ -cnotin $listed }) | Should -BeNullOrEmpty -Because 'the walk alone decides for a folder that is not the top level of a work tree'
+        @($listed | Where-Object { $_ -cnotin $expected }) | Should -BeNullOrEmpty
+        $listed.Count | Should -Be $expected.Count
+    }
+
+    It 'throws, and does not fall back to the walk, when Git cannot list the files of a work tree' {
+        $tree = Join-Path $TestDrive 'git-broken-index'
+        New-LayoutGitRepository -Path $tree
+        Write-LayoutFile -Path (Join-Path $tree 'a.ps1') -Content "# a`n"
+        [void](Invoke-LayoutGitChecked -Directory $tree -GitArguments @('add', '--', 'a.ps1'))
+        # A corrupt index: git still names the top level, and every listing fails.
+        [System.IO.File]::WriteAllBytes((Join-Path $tree '.git/index'), [byte[]](1..64))
+        (Invoke-LayoutGit -Directory $tree -GitArguments @('rev-parse', '--show-toplevel')).ExitCode | Should -Be 0 -Because 'non-vacuity: git still takes the folder for the top level of a work tree'
+        (Invoke-LayoutGit -Directory $tree -GitArguments @('ls-files', '-z', '--cached')).ExitCode | Should -Not -Be 0 -Because 'non-vacuity: the corrupt index makes the listing fail'
+        { Get-LayoutProductionFile -Root $tree -SkipTopLevel $script:skipTopLevel } | Should -Throw -ExpectedMessage '*git ls-files failed*'
+    }
+
+    It 'is not steered by the GIT_DIR of its caller, which a git hook sets: the fixtures and the listing are about the folder they are given' {
+        $tree = Join-Path $TestDrive 'git-hook-tree'
+        $other = Join-Path $TestDrive 'git-hook-other'
+        New-LayoutGitRepository -Path $other
+        Write-LayoutFile -Path (Join-Path $other 'only-in-the-other.ps1') -Content "# only in the other`n"
+        [void](Invoke-LayoutGitChecked -Directory $other -GitArguments @('add', '--', 'only-in-the-other.ps1'))
+        $before = $null
+        if (Test-Path -LiteralPath 'Env:GIT_DIR') { $before = (Get-Item -LiteralPath 'Env:GIT_DIR').Value }
+        try {
+            # The hostile variable is set BEFORE the tree is built, so that git init, config and add are covered too. The tree holds a tracked file and a tracked file
+            # that a .gitignore rule also names (git add -f): only the tree's OWN index lists the second, so a listing steered at the other repository drops it.
+            $env:GIT_DIR = Join-Path $other '.git'
+            New-LayoutGitRepository -Path $tree
+            Write-LayoutFile -Path (Join-Path $tree '.gitignore') -Content "ignored-but-tracked.ps1`n"
+            foreach ($name in @('in-the-tree.ps1', 'ignored-but-tracked.ps1')) { Write-LayoutFile -Path (Join-Path $tree $name) -Content "# $name`n" }
+            [void](Invoke-LayoutGitChecked -Directory $tree -GitArguments @('add', '-f', '--', 'in-the-tree.ps1', 'ignored-but-tracked.ps1'))
+            $plain = @(& (Get-LayoutGitPath) -C $tree ls-files --cached)
+            $plain | Should -Contain 'only-in-the-other.ps1' -Because 'non-vacuity: with GIT_DIR set, a plain git call about the tree answers about the other repository'
+            $files = Get-LayoutProductionFile -Root $tree -SkipTopLevel $script:skipTopLevel
+        }
+        finally {
+            if ($null -ne $before) { $env:GIT_DIR = $before }
+            elseif (Test-Path -LiteralPath 'Env:GIT_DIR') { Remove-Item -LiteralPath 'Env:GIT_DIR' }
+        }
+        (Test-Path -LiteralPath (Join-Path $tree '.git') -PathType Container) | Should -BeTrue -Because 'the tree became a repository of its own, not a re-initialisation of the other one'
+        ((Invoke-LayoutGitChecked -Directory $other -GitArguments @('ls-files', '--cached')).Output.Trim()) | Should -BeExactly 'only-in-the-other.ps1' -Because 'nothing the fixture did was written to the repository the environment names'
+        (@($files | ForEach-Object { $_.Relative } | Sort-Object) -join ';') | Should -BeExactly ((@('in-the-tree.ps1', 'ignored-but-tracked.ps1') | Sort-Object) -join ';') -Because 'the scan lists the tree it was given, tracked files included, whatever repository the environment names'
+    }
+
+    It 'decodes what git prints as UTF-8, explicitly: a console code page drops every non-ASCII file name without a word (pinned on the helper, because a UTF-8 console hides the difference)' {
+        $parsed = Get-LayoutAstFromFile $script:thisFile
+        $parsed.Errors | Should -BeNullOrEmpty
+        $functions = Get-LayoutNode $parsed.Ast ([System.Management.Automation.Language.FunctionDefinitionAst])
+        $helpers = @($functions | Where-Object { $_.Name -match '(^|:)Invoke-LayoutGit$' })
+        $helpers.Count | Should -Be 1 -Because 'every git call of this file goes through one helper'
+        $assignments = Get-LayoutNode $helpers[0] ([System.Management.Automation.Language.AssignmentStatementAst])
+        $decoding = @($assignments | Where-Object { $_.Left.Extent.Text -match '\.StandardOutputEncoding$' })
+        $decoding.Count | Should -Be 1 -Because 'the helper sets the encoding of git''s output once'
+        $decoding[0].Right.Extent.Text | Should -Match '^\[(System\.)?Text\.Encoding\]::UTF8$' -Because 'git writes UTF-8 whatever the console code page is'
+    }
+
+    It 'kills a git call that outlives its timeout, and says so' {
+        $tree = Join-Path $TestDrive 'git-timeout'
+        New-LayoutGitRepository -Path $tree
+        # A git alias that starts a shell and sleeps is a call that does not finish: sleeps 30 seconds, is given 2.
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        { Invoke-LayoutGit -Directory $tree -GitArguments @('-c', 'alias.nap=!sleep 30', 'nap') -TimeoutSeconds 2 } | Should -Throw -ExpectedMessage '*did not finish within 2 seconds*'
+        $clock.Stop()
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 20 -Because 'the call was killed at its timeout, not left to run to its end'
+    }
+
+    It 'scans the repository itself through Git where it is a work tree: every scanned file is one Git lists, and none that Git lists outside the skipped folders is missed' {
+        $scanned = @($script:scanFiles | ForEach-Object { $_.Relative })
+        $topLevel = $null
+        if ($null -ne (Get-LayoutGitPath)) {
+            $run = Invoke-LayoutGit -Directory $script:repoRoot -GitArguments @('rev-parse', '--show-toplevel')
+            if ($run.ExitCode -eq 0) { $topLevel = [System.IO.Path]::GetFullPath($run.Output.Trim()).TrimEnd('\', '/') }
+        }
+        if ($null -eq $topLevel -or $topLevel -ine $script:repoRoot.TrimEnd('\', '/')) {
+            # Not the top level of a work tree (a plain copy such as the mutation runner's scratch copies, or a source archive): Git does not decide, the walk is the scan.
+            $walk = @(Get-LayoutWalkFile -Root $script:repoRoot -SkipTopLevel $script:skipTopLevel | ForEach-Object { $_.Relative })
+            $walk.Count | Should -BeGreaterThan 35 -Because 'non-vacuity: two empty lists would be equal'
+            ($scanned -join "`n") | Should -BeExactly ($walk -join "`n") -Because 'where Git does not decide the root, the walk alone is the scan'
+        }
+        else {
+            # Git's own list, asked a different way than the scan asks (no pathspec, the extensions tested here), cut down to what the walk can read: a PowerShell file
+            # outside the skipped top-level folders that is on the disk as a file with no link on the way to it.
+            $listing = Invoke-LayoutGitChecked -Directory $script:repoRoot -GitArguments @('ls-files', '-z', '--cached', '--others', '--exclude-standard')
+            $listedByGit = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $expected = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($path in $listing.Output.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries)) {
+                [void]$listedByGit.Add($path)
+                if ($path -notmatch '\.(ps1|psm1|psd1)$') { continue }
+                $segments = @($path -split '/')
+                if ($script:skipTopLevel -contains $segments[0]) { continue }
+                $reachable = $true
+                $onDisk = $script:repoRoot
+                foreach ($segment in $segments) {
+                    $onDisk = Join-Path $onDisk $segment
+                    if (-not (Test-Path -LiteralPath $onDisk) -or ([System.IO.File]::GetAttributes($onDisk) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { $reachable = $false; break }
+                }
+                if ($reachable -and (Test-Path -LiteralPath $onDisk -PathType Leaf)) { [void]$expected.Add($path) }
+            }
+            $expected.Count | Should -BeGreaterThan 35 -Because 'non-vacuity: Git lists the production tree'
+            @($scanned | Where-Object { -not $listedByGit.Contains($_) }) | Should -BeNullOrEmpty -Because 'every scanned file is one Git lists: a gitignored local file is not part of the repository'
+            @($expected | Where-Object { $scanned -notcontains $_ }) | Should -BeNullOrEmpty -Because 'every file Git lists outside the skipped folders is scanned'
+            $scanned.Count | Should -Be $expected.Count -Because 'the scan is exactly what Git lists outside the skipped folders'
+        }
     }
 
     It 'finds <Label> exactly once, by AST node' -ForEach @(
