@@ -363,7 +363,7 @@
                 # prescribes a group removal that may not be available.
                 # ctx.MatchedScopedCaPolicy is a measured determination whenever CaPolicies
                 # is non-empty: the orchestrator's batch sets it on every scoped-policy match
-                # (guest-include pass included, M365-LOA-v08.ps1's $_scopedCa batch), so false + a
+                # (guest-include pass included, Invoke-M365LOA.ps1's $_scopedCa batch), so false + a
                 # non-empty CaPolicies means every matched policy came from the include-all
                 # pass. No unmeasured arm is needed HERE: a failed CA fetch empties
                 # CaPolicies for everyone (the 200/255 CaDataLoaded idiom), so no CA-half

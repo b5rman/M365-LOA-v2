@@ -2958,7 +2958,7 @@ function Get-TenantFamilyInfo {
         seat counts feeding the 250-seat cross-family eligibility gates.
     .DESCRIPTION
         External-review money batch (2026-07-12, finding 1.4): extracted from
-        M365-LOA-v08.ps1's inline pre-computation block. The old inline regexes missed
+        Invoke-M365LOA.ps1's inline pre-computation block. The old inline regexes missed
         the modern MICROSOFT365_E3/E5 partnumbers, modern M365_BUSINESS_*, and every
         EEA/no-Teams variant -- a fully Teams-unbundled EEA tenant classified as
         'Mixed' (steering 080-FrontlinePipeline's rescue target to Business Basic on

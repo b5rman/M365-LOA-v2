@@ -641,7 +641,7 @@
 
         # 2026-10-22, the first consumers of the Purview audit-log fields (PR 2 of the audit-log lane). The worker stamps the fourteen
         # audit-log fields through the swept tree's own Set-AuditLogContextFields, from the tenant data an al* trait puts on its seat
-        # (the _Tenant keys M365-LOA-v08.ps1 hands the scenarios: AuditLogLoaded, AuditLogProfile keyed by Base.UPN, AuditLogFamilies,
+        # (the _Tenant keys Invoke-M365LOA.ps1 hands the scenarios: AuditLogLoaded, AuditLogProfile keyed by Base.UPN, AuditLogFamilies,
         # AuditLogIngestionEnabled, AuditLogCoverageConfirmed, the window and the days read; the token AuditLogData). Every block states
         # all three families loaded, complete and observed over the whole 90-day window, and the audit-log preflight on, unless the trait
         # says otherwise. Eighteen traits in three groups:

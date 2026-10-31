@@ -47,7 +47,7 @@ param(
 
 # This script's own scope only: the engine's functions and the scenario scriptblocks run in the
 # modules' session state, so this cannot make a scenario stricter than the audit runs it (the
-# orchestrator M365-LOA-v08.ps1 sets no strict mode). Version 2 is what the review prototypes ran.
+# orchestrator Invoke-M365LOA.ps1 sets no strict mode). Version 2 is what the review prototypes ran.
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 # The orchestrator reads this worker's stderr log back into its own error message. Rendered with
@@ -324,7 +324,7 @@ $tenantOpReservedTokens = @('PstnData')
 $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
 # The orchestrator stamps the fifteen audit-log fields of every user through Helpers' Set-AuditLogContextFields (PR #365), once, after
-# Build-UserContext and before the scenarios run (M365-LOA-v08.ps1, "Purview audit-log evidence"). The worker calls the SWEPT tree's own
+# Build-UserContext and before the scenarios run (Invoke-M365LOA.ps1, "Purview audit-log evidence"). The worker calls the SWEPT tree's own
 # copy for each seat, from the tenant data a trait put on the seat, so a change to the stamping is measured and a consumer of the fields
 # sees what the audit would hand it. A tree from before the function (a baseline from an older release) has none: the fields keep their
 # class default (unread, '') and the seat is the seat that tree built. A seat whose traits carry no audit-log tenant data has no
@@ -568,7 +568,7 @@ foreach ($family in $families) {
                     $tenantDataSeats++
                 }
                 # The audit-log fields, stamped by the swept tree's own Set-AuditLogContextFields exactly as the orchestrator calls it
-                # (M365-LOA-v08.ps1: the context, the account's UPN as the profile's lookup key, the TenantContext): after the tenant
+                # (Invoke-M365LOA.ps1: the context, the account's UPN as the profile's lookup key, the TenantContext): after the tenant
                 # data above, which carries a trait's AuditLogProfile / AuditLogFamilies / ..., and before the scenarios read the context.
                 if ($treeHasAuditLogStamp) { Set-AuditLogContextFields -Ctx $ctx -Upn $ctx.UPN -Tenant $tenant }
                 # The audit keeps a UserDisabledPlansMap entry only for a user with a plan off

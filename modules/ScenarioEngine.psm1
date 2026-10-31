@@ -8,7 +8,7 @@ using module .\Classes.psm1
 # counted them PER USER ($scenariosErrored) and logged each one at ERROR, but nothing
 # aggregated them across the run -- so a scenario throwing for every one of 3,000 users left
 # 3,000 scattered ERROR lines and no single statement that anything was wrong. The
-# orchestrator's own $userFailCount rollup (M365-LOA-v08.ps1, after the per-user loop) has had
+# orchestrator's own $userFailCount rollup (Invoke-M365LOA.ps1, after the per-user loop) has had
 # exactly that shape for per-user failures since it was added; this is its scenario-level twin.
 # Held as module state rather than a new return value or a [ref] out-param specifically so
 # Invoke-Scenarios' return contract stays an array of [Recommendation] and nothing about its

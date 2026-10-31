@@ -420,7 +420,7 @@ function Build-UserRow {
         'Assessment Confidence'            = $recConfidence
         'All Tags'                         = $allRecTags
         'Assessment Tier'                  = $primaryTier
-        'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (M365-LOA-v08.ps1's $ctx.CaPolicies assignment)
+        'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (Invoke-M365LOA.ps1's $ctx.CaPolicies assignment)
         'DLP User Scope'                   = $dlpUserScopeStr         # scoped DLP policies + workloads from tenant ComplianceData
         'Savings Breakdown'                = $savingsBreakdown        # per-rec TAG=amount pairs, Savings>0 only, All Tags order (raw, pre-cap/pre-Tier-1-override)
         # Where the mailbox lives: Cloud | OnPremises | None | Unknown (Helpers Get-LoaMailboxLocation).
@@ -431,7 +431,7 @@ function Build-UserRow {
         # unlike the empty-cell columns 96/97 which cannot express it.
         'Mailbox Location'                 = $ctx.MailboxLocation
         # Power BI activity evidence, columns 100-103 (PbiActivityCollection.psm1 ->
-        # M365-LOA-v08.ps1's per-user loop -> ctx). Emitted UNCONDITIONALLY for the same
+        # Invoke-M365LOA.ps1's per-user loop -> ctx). Emitted UNCONDITIONALLY for the same
         # reason as 'Mailbox Location' above: the header comes from row ZERO only, so a
         # conditional property would vanish from the whole CSV depending on which row sorted
         # first. Needs no Missing-Data token either -- the unmeasured state is carried IN the

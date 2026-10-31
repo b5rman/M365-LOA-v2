@@ -118,7 +118,7 @@ function Connect-LOA {
     }
 
     if (-not $ClientId -or -not $TenantId -or (-not $CertificateThumbprint -and -not $CertificatePath)) {
-        throw "LOA-Connection.json not found or incomplete. Place the file from the customer's audit package next to M365-LOA-v08.ps1. Interactive login is not permitted."
+        throw "LOA-Connection.json not found or incomplete. Place the file from the customer's audit package next to Invoke-M365LOA.ps1. Interactive login is not permitted."
     }
 
     # ── Import PFX if path provided instead of thumbprint ──

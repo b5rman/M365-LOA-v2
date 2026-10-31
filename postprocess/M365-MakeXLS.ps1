@@ -7,7 +7,7 @@
     Export-LicenseOptimizationXlsx (modules/ExcelWriter.psm1) to produce the XLSX.
 
     Use this script to regenerate the XLSX post-hoc without re-running the full audit.
-    During a live audit run, M365-LOA-v08.ps1 calls ExcelWriter.psm1 directly.
+    During a live audit run, Invoke-M365LOA.ps1 calls ExcelWriter.psm1 directly.
 
 .PARAMETER OutputFolder
     Path containing the LOA output CSV files. Defaults to the repository's output folder, from any working directory.

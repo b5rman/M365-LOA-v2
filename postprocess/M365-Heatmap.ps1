@@ -31,7 +31,7 @@
     Path for the generated HTML file.
 
 .PARAMETER ReportPeriod
-    The audit's Graph report window token (e.g. D30/D90/D180), matching M365-LOA-v08.ps1's own -ReportPeriod.
+    The audit's Graph report window token (e.g. D30/D90/D180), matching Invoke-M365LOA.ps1's own -ReportPeriod.
     Drives the Copilot Adoption tab's window labels (e.g. "Ever used (30d)") so they never claim 90d on a
     non-default run. Defaults to D90 (this script's historical implicit assumption).
 

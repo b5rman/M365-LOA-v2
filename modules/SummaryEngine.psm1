@@ -1103,7 +1103,7 @@ function Build-ExecutiveSummary {
 
     # -- Business 300-seat cap warning --
     # External-review money batch (2026-07-12): this list was an independent literal
-    # mirror of the orchestrator's old inline Business-family regex (M365-LOA-v08.ps1),
+    # mirror of the orchestrator's old inline Business-family regex (Invoke-M365LOA.ps1),
     # which was since widened via the new Get-TenantFamilyInfo (EEA no-Teams Business
     # variants, MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS, etc.) -- leaving this mirror
     # stale would have let the exec-summary's own "N/300" warning silently disagree with
@@ -1116,7 +1116,7 @@ function Build-ExecutiveSummary {
     # EX-06 (rulings F6/F10, 2026-08-29): MatchedBusinessSkus is TRIO-ONLY (Business
     # Basic/Standard/Premium) since the Get-TenantFamilyInfo split -- Apps for Business
     # has its own separate, commerce-blocked 300 cap and no longer inflates this count.
-    # -SkuData matches M365-LOA-v08.ps1's contract: without it $aliases is empty, so only the
+    # -SkuData matches Invoke-M365LOA.ps1's contract: without it $aliases is empty, so only the
     # HELD spelling is tested and a partnumber that matches only through PlanCapabilityAliases
     # would be counted by the orchestrator and missed here. Latent today (all 18 catalogue trio
     # spellings match on the held form) -- passed so the two copies cannot diverge later.

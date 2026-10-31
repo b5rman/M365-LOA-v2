@@ -3,7 +3,7 @@
 #
 # Exports: Export-LicenseOptimizationXlsx
 #
-# Called by M365-LOA-v08.ps1 (Stage 6) with in-memory UserRows and SummaryRows.
+# Called by Invoke-M365LOA.ps1 (Stage 6) with in-memory UserRows and SummaryRows.
 # Also callable standalone via M365-MakeXLS.ps1 which reads CSVs and calls here.
 
 Set-StrictMode -Version Latest

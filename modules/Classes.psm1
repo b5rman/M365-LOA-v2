@@ -34,7 +34,7 @@ class UserContext {
     # That says nothing about the mailbox being unused -- delivery, server-side forwarding
     # and an internal delegate need no such token -- so 125 drops the replacement plan only
     # where the mailbox is also idle, unheld, unarchived and forwarding nowhere.
-    # Registered in M365-LOA-v08.ps1's $_requiredCtxProps like every field since PR #125.
+    # Registered in Invoke-M365LOA.ps1's $_requiredCtxProps like every field since PR #125.
     [bool]$IsB2BInvitedGuest
     # The raw Graph externalUserState ('PendingAcceptance' / 'Accepted'), '' when absent --
     # carried for review, read by nothing that decides a figure.
@@ -245,7 +245,7 @@ class UserContext {
     [string]$CopilotActiveApps
 
     # -- Power BI activity (admin/activityevents) --
-    # Stamped by M365-LOA-v08.ps1's per-user loop from TenantContext.PbiActivityProfile,
+    # Stamped by Invoke-M365LOA.ps1's per-user loop from TenantContext.PbiActivityProfile,
     # never by Build-UserContext (which receives no Power BI data). Three states, and the
     # difference between the last two is load-bearing: UNMEASURED (the PbiActivityData token
     # is absent -- the Fabric admin setting is off, the tenant has no Power BI, or the
@@ -286,7 +286,7 @@ class UserContext {
     [string]$PbiEntitlement = 'Unknown'
 
     # -- Audit-log evidence (Purview unified audit log, Graph Audit Search) --
-    # Stamped by M365-LOA-v08.ps1's per-user loop through Helpers' Set-AuditLogContextFields from
+    # Stamped by Invoke-M365LOA.ps1's per-user loop through Helpers' Set-AuditLogContextFields from
     # TenantContext.AuditLogProfile, never by Build-UserContext (which receives no audit-log
     # data) -- the Power BI block's arrangement above. Every count is an [object] holding an
     # [int] or '' and is tested with [string]::IsNullOrWhiteSpace, never with `-ne ''` (PR #208's
