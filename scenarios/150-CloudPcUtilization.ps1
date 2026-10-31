@@ -38,7 +38,7 @@
         # this term reads. Keyed on the STAMP, not on Tier or Savings: the released seat is a
         # deliberate hand-off from the one scenario that could otherwise claim it, and no other
         # NO_ACTIVITY arm may opt into it by accident. Property-guarded exactly like
-        # Helpers.psm1:4729-4730 -- a prior rec from a hand-built fixture or a stand-in
+        # Helpers.psm1's Test-AnyFullRemovalClaimed -- a prior rec from a hand-built fixture or a stand-in
         # scenario need not carry a Metadata dictionary at all.
         $noActUnreleased150 = $false
         foreach ($naTag150 in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {

@@ -79,7 +79,7 @@ $script:TL_D2Tags = @('SUITE_INVERSION','E5_CONSOLIDATION','BUNDLE','BUNDLE_OPPO
 # not licences, and the cell is never left blank for such a user. So Build's empty-assigned guard
 # ("no licences at all -> out of the population") could not fire for them, and on the reference run
 # 2,335 of 3,392 rows shipped as NotAssessed records asserting 'no base suite detected', which is a
-# false reason for an account that holds nothing to detect a base in. SummaryEngine.psm1 (:101, :626)
+# false reason for an account that holds nothing to detect a base in. SummaryEngine.psm1's licensedRows
 # filters exactly this pair before counting licensed users; this mirrors that rule rather than
 # inventing a second one. Compared TRIMMED, since the split preserves whitespace at the cell's ends.
 $script:TL_UnlicensedSentinels = @('[UNLICENSED]','[NOT IN DIRECTORY]')

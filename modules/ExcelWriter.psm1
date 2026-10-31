@@ -31,7 +31,7 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
 # -Force is a NO-OP against an already-loaded module of the same name -- so on a session
 # holding an older TagDisplay the guard detected the miss and then silently failed to fix
 # it, and Stage 6 aborted at the pivot's Get-LoaPrimaryTag call. That state is reached by
-# ordinary use: M365-Heatmap.ps1 (:274) imports TagDisplay IN-PROCESS after Stage 6 and
+# ordinary use: M365-Heatmap.ps1 imports TagDisplay IN-PROCESS after Stage 6 and
 # leaves it loaded, so a long-lived session carries it into the next run.
 # -Force is safe HERE and not above because (a) this branch only runs once the function is
 # already proven absent, so it either loads a module nothing has yet or replaces one proven

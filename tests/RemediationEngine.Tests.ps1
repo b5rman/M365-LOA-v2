@@ -1817,8 +1817,8 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
 
     It 'both lanes build under a Set-StrictMode -Version Latest caller (child process)' {
         # End-to-end smoke test in the REAL invocation shape: both post-processors call the engine
-        # from a script running `Set-StrictMode -Version Latest` (M365-RemediationPlan.ps1:20,
-        # M365-RemediationDoc.ps1:27), and Pester does not, so no in-process test covers it.
+        # from a script running `Set-StrictMode -Version Latest` (M365-RemediationPlan.ps1,
+        # M365-RemediationDoc.ps1), and Pester does not, so no in-process test covers it.
         #
         # It does NOT pin the `-not $isCompliance` guard, and the reason is worth recording: that
         # guard looks like StrictMode protection for the UserTags/TagSavings reads, but

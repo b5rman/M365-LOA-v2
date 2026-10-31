@@ -126,12 +126,21 @@ Describe 'Purview Suite coverage 2026-10-13 -- the catalogue rows and the partia
         $stripped | Should -Not -Be $raw -Because 'non-vacuity: the line was there to strip'
         [System.IO.File]::WriteAllText((Join-Path $dir 'M365SkuData.json'), $stripped, [System.Text.UTF8Encoding]::new($false))
         $old = Initialize-SkuData -ScriptRoot $tree
+        # Leave the module-scope catalogue as the suite expects it, before any assertion: a failing one must not leave the stripped catalogue (or the
+        # inline fallback, when the stripped file was not read) under every Describe that follows.
+        $script:pscSkuData = Initialize-SkuData -ScriptRoot $script:pscRoot
+        # Control: the stripped catalogue WAS READ. A catalogue that is not read at all (the file in the wrong folder, a missing file) leaves the same
+        # empty PartialSuiteRows, so the assertions below could not tell "an older catalogue" from "no catalogue". SkuDataLoaded is set only once the
+        # JSON parsed; the rows of the five partial suites are the content proof, because only the file carries them (the inline fallback holds
+        # eight suites, none of them a Purview one -- and it DOES hold SPE_E5, so that row would not tell the two apart).
+        $old.SkuDataLoaded | Should -BeTrue -Because 'the stripped catalogue was read; a catalogue that was never read gives the same empty set'
+        foreach ($k in $script:pscPartial) {
+            $old.SuiteIncludes.ContainsKey($k) | Should -BeTrue -Because "the stripped catalogue still carries the $k row, so the only thing it lacks is the key"
+        }
         # Not piped: an empty HashSet on the pipeline is nothing, which -Not -BeNull would read as $null.
         ($null -ne $old.PartialSuiteRows) | Should -BeTrue -Because 'an older catalogue gives an empty set, never $null'
         $old.PartialSuiteRows.GetType().FullName | Should -Match 'HashSet'
         $old.PartialSuiteRows.Count | Should -Be 0
-        # Leave the module-scope catalogue as the suite expects it.
-        $script:pscSkuData = Initialize-SkuData -ScriptRoot $script:pscRoot
     }
 }
 

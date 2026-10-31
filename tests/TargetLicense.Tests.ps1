@@ -53,7 +53,7 @@ Describe 'TargetLicense module scaffold' {
         # Probe INSIDE TargetLicense's own session state, not the caller's: a nested import
         # without -Global is by design invisible to the caller, and that module scope is
         # exactly where the Get-SkuMonthlyPrice / Get-ComplianceNettingAddon call sites run.
-        # Child-script idiom (not -Command) mirrors tests/ExcelWriter.Tests.ps1:749 and keeps
+        # Child-script idiom (not -Command) mirrors the 'A STALE TagDisplay' It in tests/ExcelWriter.Tests.ps1 and keeps
         # the interpolated path out of the shell's hands.
         $modPath = (Resolve-Path "$PSScriptRoot\..\modules\TargetLicense.psm1").Path
         $childPath = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-tl-guard-{0}.ps1" -f [guid]::NewGuid().ToString('N').Substring(0, 8))

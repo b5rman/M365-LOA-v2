@@ -853,7 +853,7 @@ foreach ($upn in $allUPNs) {
 
         # -- MDO policy coverage (pre-computed; shared mailbox domain validation stays inline) --
         # BF-171 (run analysis 2026-08-28): $preMdo's domain-based fallback (see the block
-        # above at ~:581-586) credits `DomainScope:<domain>` coverage by UPN-domain match
+        # above) credits `DomainScope:<domain>` coverage by UPN-domain match
         # alone, with no check that the account has a mailbox at all. Assigning that to an
         # account whose MailboxLocation is 'None' produced a self-contradicting card --
         # "This account has no Exchange Online mailbox ... " beside "1 MDO policy ... MDO
@@ -1271,7 +1271,7 @@ Write-Host "`n[11/12] Generating executive summary ..." -ForegroundColor Cyan
 # the shortfall count above. Prepaid TOTALS are not: the reference tenant holds 299
 # MDO-bearing seats of which just 8 are free, so quoting the total beside a shortfall count
 # reads "comfortably compliant" on a tenant that is short. Uses this module's own
-# unassigned-seat idiom (SummaryEngine.psm1:280/:378/:522, the DR-007 rule): Enabled +
+# unassigned-seat idiom (SummaryEngine.psm1's unassigned-license loops, the DR-007 rule): Enabled +
 # Warning - Consumed, floored at 0 per subscription (a negative must never net away another
 # subscription's genuinely free seats), skipping any subscription whose CapabilityStatus is
 # present and not 'Enabled' -- a suspended/locked-out/expired subscription's seats cannot be

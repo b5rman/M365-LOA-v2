@@ -132,7 +132,7 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
         Import-Module (Join-Path $repoRoot 'modules\RemediationEngine.psm1') -Force
         $actionData = Import-RemediationActions -Path (Join-Path $repoRoot 'remediation\RemediationActions.json')
         $config     = Get-EngagementConfig -ScriptRoot $repoRoot
-        # ORDER IS LOAD-BEARING, same as M365-RemediationDoc.ps1:122 -- Initialize-SkuData must
+        # ORDER IS LOAD-BEARING, same as M365-RemediationDoc.ps1's Initialize-SkuData call -- it must
         # populate Helpers' price state before Build-RemediationPlan or every price reads 0.
         $skuData    = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue 6> $null
 

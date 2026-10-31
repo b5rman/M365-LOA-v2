@@ -92,7 +92,7 @@ Describe 'M365-LOA-v08.ps1 empty-tenant guard (Stage 4, source-shape assertions)
 }
 
 Describe 'Empty-tenant guard logic (inline-replicated, since the orchestrator cannot be invoked in a unit test)' {
-    # Exact replication of M365-LOA-v08.ps1's merge + guard block (lines ~177-191).
+    # Exact replication of M365-LOA-v08.ps1's merge + guard block (the empty-tenant guard).
     function script:Invoke-EmptyTenantGuardLogic {
         param(
             [string[]]$AllUpnsSource = @(),
@@ -313,7 +313,7 @@ Describe 'M365-LOA-v08.ps1 Stage 3-6 crash-safe privacy restore wrap (D8/D9, sou
 }
 
 Describe 'Catastrophic-failure guard logic (inline-replicated, since the orchestrator cannot be invoked in a unit test)' {
-    # Exact replication of M365-LOA-v08.ps1's post-loop guard (lines ~514-523). Distinct
+    # Exact replication of M365-LOA-v08.ps1's post-loop guard (the $userFailCount check). Distinct
     # from the empty-tenant guard above -- that one fires BEFORE the per-user loop ever
     # runs (zero UPNs to iterate); this one fires AFTER the loop, when every user that WAS
     # iterated threw (e.g. a renamed Build-UserContext param), which the per-user try/catch

@@ -93,15 +93,15 @@ const MAX_IDENTITY_TEXT = 200;
 /**
  * Parses the generator CLI: positional input/output paths plus the shared flags.
  * @param {string[]} argv Arguments after the script name.
- * @param {string} scriptDir Directory holding assets/ and LOA-Engagement.json by default.
+ * @param {string} rootDir The repository root (both CLIs pass path.resolve(__dirname, '..')); assets/ and LOA-Engagement.json default to it.
  * @returns {{inputPath: string, outputPath: string, assetsDir: string, engagementPath: string, overrides: Object<string,string>}}
  */
-function parseCli(argv, scriptDir) {
+function parseCli(argv, rootDir) {
   const out = {
     inputPath: argv[0],
     outputPath: argv[1],
-    assetsDir: path.join(scriptDir, 'assets'),
-    engagementPath: path.join(scriptDir, 'LOA-Engagement.json'),
+    assetsDir: path.join(rootDir, 'assets'),
+    engagementPath: path.join(rootDir, 'LOA-Engagement.json'),
     overrides: {}
   };
   for (let i = 2; i < argv.length; i++) {

@@ -153,7 +153,7 @@
         #
         # EX-32 (2026-08-29) -- WHY THE RESIDUAL IS NOT DISMISSED THROUGH PRICE.
         # The first version ignored a residual SKU whenever SkuData.FreeSkuSet contained it,
-        # and SkuInventory.psm1:135-138 / Helpers.psm1:2505 build FreeSkuSet from the
+        # and SkuInventory.psm1's Get-TenantSkuInventory / Helpers.psm1's Initialize-SkuData build FreeSkuSet from the
         # explicit 0.00 rows of M365SkuPricing.csv ALONE. That is a PRICE set, not a
         # "licenses nobody" set. DEVELOPERPACK -- "Office 365 E3 Developer", a full user
         # subscription -- carries a 0.00 row, so a developer holding the unattended SKU

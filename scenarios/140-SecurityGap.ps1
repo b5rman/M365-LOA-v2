@@ -101,8 +101,8 @@
                 $sgExposureNote = if ($sgExposureParts.Count -gt 0) { " Exposure for this user: $($sgExposureParts -join ', ')." } else { "" }
                 # Batch 3 Item 11b (inverted from the spec: 110 runs before 140, so the
                 # cross-reference must live HERE, looking back at 110's tag). Bundling claim
-                # verified against M365SkuData.json:679 (M365_DEFENDER_SUITE_BUSINESS SuiteIncludes
-                # contains AAD_PREMIUM_P2) and :960 (planCapabilities.EntraIdTier = "P2").
+                # verified against M365SkuData.json (M365_DEFENDER_SUITE_BUSINESS SuiteIncludes
+                # contains AAD_PREMIUM_P2) and its planCapabilities entry (EntraIdTier = "P2").
                 # Plan B item 4 (collapse): the standalone "Defender Suite requires Business
                 # Premium base / Option 1 is the prerequisite" Note that used to sit in
                 # $rec.Text unconditionally is folded into THIS cross-ref -- the Suite is only

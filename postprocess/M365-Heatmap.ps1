@@ -278,8 +278,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 # Route gate (PR A 2026-07-24, task A3, items 19a/23): bound here, ahead of the tile-build
-# loop at :713-728 that consumes it, next to the existing DisplayMap binding. A second
-# Get-LoaTagDisplay call exists later (:1156-area, feeds the JS route-choice badge) --
+# loop (its $route lookup) that consumes it, next to the existing DisplayMap binding. A second
+# Get-LoaTagDisplay call exists later (the $_td block, feeds the JS route-choice badge) --
 # that one runs AFTER the tile build and is left untouched.
 $_tagRouteMap = (Get-LoaTagDisplay).RouteMap
 
@@ -1075,7 +1075,7 @@ $kpiTotalUsers  = $rows.Count
 # Copilot-Active rows (savings=0, compliance=0 -- Copilot tab only), which is exactly the
 # "actionable findings" population. Deriving the KPI from it means the KPI and the by-user
 # tab count structurally cannot diverge again (the PR #118 label split this retires).
-# The `$userData = @($userData)` wrap upstream (~:356) is load-bearing for this line: under
+# The `$userData = @($userData)` wrap upstream is load-bearing for this line: under
 # Set-StrictMode -Version 2 a $null $userData (every row filtered out) would throw on .Count,
 # so the wrap must not be "simplified" away.
 $kpiWithRec     = $userData.Count

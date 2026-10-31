@@ -308,7 +308,7 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide FACT guard (EX-39: the guide may 
 
     BeforeAll {
         # Byte-for-byte the two bans tests/Scenarios.Tests.ps1 applies to rec.Text, plus the
-        # milder requirement-implying form the :4075/:4077 entries used to carry. Learn:
+        # milder requirement-implying form the Unattended Compliance entries used to carry. Learn:
         # "The account can be a regular user account, a system/service account, or a robot
         # account." The restriction is on USE -- a single OSE for RPA -- not on account type.
         #
