@@ -1767,7 +1767,7 @@
         # Microsoft 365 F1 beside Plan 1, the control: F1 carries no mailbox, so 205 stays on the purchase arm (a second Kiosk, 21.24).
         @('M365_F1', 'EXCHANGESTANDARD'),
         # Standalone Kiosk + Plan 1 + Microsoft 365 Apps for business (decision D-K6): 205 books the Plan 1 and 278's Path 1 (Kiosk + Apps to Business Standard) composes beside it.
-        # Apps for business, not Apps for enterprise (OFFICESUBSCRIPTION): 190's APPS_ARBITRAGE claims the enterprise Apps licence and 278 stands down on it, so only this licence reaches the composition.
+        # Apps for business, not Apps for enterprise (OFFICESUBSCRIPTION): in the Business family 190's APPS_ARBITRAGE claims the enterprise Apps licence and 278 stands down on it, so only this licence reaches the composition, and only there (278 returns for an Enterprise tenant, so its seats carry 205's 42.00 alone).
         @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD', 'O365_BUSINESS'),
         # Two providers beside Plan 1 (Microsoft 365 F3 and the standalone Kiosk): the held arm names the provider whichever is read.
         @('SPE_F1', 'EXCHANGEDESKLESS', 'EXCHANGESTANDARD'),
