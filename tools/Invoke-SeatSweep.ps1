@@ -94,17 +94,11 @@ Import-Module (Join-Path $PSScriptRoot 'SeatSweep.Compare.psm1') -Force
 
 function Test-SweepTree {
     param([string]$Path, [string]$What)
+    # The two catalogue files live in data\ (the root-folder move, PR #381). A tree from before that move keeps them at
+    # its root and is refused here by name: the sweep against such a tree was the first release's job, done once.
     $needed = @('modules\Classes.psm1', 'modules\Helpers.psm1', 'modules\ScenarioEngine.psm1', 'modules\OutputWriter.psm1',
-                'scenarios')
+                'scenarios', 'data\M365SkuData.json', 'data\M365SkuPricing.csv')
     $missing = @($needed | Where-Object { -not (Test-Path (Join-Path $Path $_)) })
-    # The two catalogue files live in data\ since the root-folder move. A tree from before that move (any git ref
-    # older than that PR, e.g. -BaselineRef master until it merges) keeps them at the tree root, so accept data\<name>
-    # first and the root copy second. Remove the root leg in the first release after that PR merges.
-    foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
-        if (Test-Path (Join-Path $Path "data\$n")) { continue }
-        if (Test-Path (Join-Path $Path $n)) { continue }
-        $missing += $n
-    }
     if ($missing.Count -gt 0) { throw "$What tree $Path is missing: $($missing -join ', ')" }
 }
 
