@@ -41,8 +41,8 @@
 #
 # 3. PR B. The orchestrator is Invoke-M365LOA.ps1. Its old name, M365-LOA-v08.ps1, was a forwarding stub for one release (v0.9.232) and is gone since v0.9.233.
 #    The orchestrator is known by its SHAPE, never by its name alone: the file the scan puts in the orchestrator group must open with the Classes using statement,
-#    carry one CmdletBinding attribute and require PowerShell 7.0. The old name may appear only in this file, whose guard and fixtures name it, and no file may carry it
-#    in its path: the drift guard reads every TRACKED text file that is not Markdown (a walk by hand where the root is no work tree) and fails on any other. Markdown is
+#    carry one CmdletBinding attribute and require PowerShell 7.0. The old name may appear only in this file, whose guard and fixtures name it, and no file that is not
+#    Markdown may carry it in its path: the drift guard reads every TRACKED text file that is not Markdown (a walk by hand where the root is no work tree) and fails on any other. Markdown is
 #    left out because CI skips the suite when a push changes Markdown only, so no test outcome may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that):
 #    the CHANGELOG and README entries that record the rename are history and outside the guard's sight. Not tested here: what the orchestrator does when it runs (the
 #    other containers own that).
@@ -774,11 +774,13 @@ BeforeAll {
 
     # The root-relative paths, among the files Get-LayoutRepositoryFile listed, that carry a string anywhere in their path, whatever its letter case (Windows resolves a
     # script path without regard to case, so a file whose name differs from the retired one only in case would run in its place), beside how many paths were read: the
-    # count is what shows that a check which found nothing did read something.
+    # count is what shows that a check which found nothing did read something. A Markdown path is left out before the match and is not counted, as
+    # Find-LayoutTextHolder leaves it out ($script:markdownSuffix): a Markdown-only push does not run the suite, so no outcome may depend on one.
     function script:Find-LayoutRetiredPath {
         param($Files, [string]$Needle)
-        $named = [string[]]@($Files | Where-Object { $_.Relative.Contains($Needle, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Relative })
-        return [pscustomobject]@{ Scanned = @($Files).Count; Named = $named }
+        $read = @($Files | Where-Object { $_.Relative -notmatch $script:markdownSuffix })
+        $named = [string[]]@($read | Where-Object { $_.Relative.Contains($Needle, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Relative })
+        return [pscustomobject]@{ Scanned = $read.Count; Named = $named }
     }
 }
 
@@ -1612,7 +1614,7 @@ ConvertTo-Json -InputObject @($results) -Depth 3 | Set-Content -LiteralPath $Out
 Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by its shape, and the retired name survives only in this file' {
     # R3. The scan finds the orchestrator by its file name (Get-LayoutScanGroup), which another script that took over the name would satisfy just as well; so the file in
     # the orchestrator group is also held to the orchestrator's SHAPE. R6. The old name, retired with the forwarding stub in v0.9.233, may be written in this file alone,
-    # whose guard and fixtures name it, and no file may carry it in its path: every text file of the repository that is not Markdown is searched for it
+    # whose guard and fixtures name it, and no file that is not Markdown may carry it in its path: every text file of the repository that is not Markdown is searched for it
     # (Get-LayoutRepositoryFile: the TRACKED files Git lists -- an untracked local note on a developer's checkout is not part of the repository and never ships -- and, for a
     # root that is no work tree, a walk by hand). Markdown is left out because CI skips the suite when a push changes Markdown only, so no test outcome may depend on a
     # Markdown file (tests/CiChangeScope.Tests.ps1 pins that over the whole test tree): the CHANGELOG and README entries that record the rename are history and outside
@@ -1697,14 +1699,16 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         $found.Named | Should -BeNullOrEmpty -Because "the stub was removed in v0.9.233 and a path that carries its name would run in its place; found: $($found.Named -join ', ')"
     }
 
-    It 'control: a path that carries the retired name in another letter case is found, and a path that does not is left alone' {
+    It 'control: a path that carries the retired name in another letter case is found, a path that does not is left alone, and a Markdown path is not read' {
         $tree = Join-Path $TestDrive 'retired-path'
         Write-LayoutFile -Path (Join-Path $tree 'm365-loa-V08.ps1') -Content "# a script under the retired name, in other letter cases`n"
         Write-LayoutFile -Path (Join-Path $tree 'tools/Invoke-M365LOA.ps1') -Content "# a script under the new name`n"
+        Write-LayoutFile -Path (Join-Path $tree 'notes/M365-LOA-v08-history.MD') -Content "# history of the retired name`n"
         $listed = Get-LayoutRepositoryFile -Root $tree -SkipTopLevel $script:driftSkip
+        @($listed).Count | Should -Be 3 -Because 'non-vacuity: the walk lists the Markdown file too, so leaving it out is the check at work'
         $found = Find-LayoutRetiredPath $listed $script:retiredName
-        $found.Scanned | Should -Be 2 -Because 'non-vacuity: the walk listed both fixture files and the check read them'
-        ($found.Named -join ';') | Should -BeExactly 'm365-loa-V08.ps1' -Because 'the retired name is found whatever its letter case, and only in the path that carries it'
+        $found.Scanned | Should -Be 2 -Because 'the check read the two files that are not Markdown, and not the Markdown one, whatever the letter case of its extension'
+        ($found.Named -join ';') | Should -BeExactly 'm365-loa-V08.ps1' -Because 'the retired name is found whatever its letter case, only in the path that carries it, and never in a Markdown path'
     }
 
     It 'control, a folder that is no Git work tree: the walk reads the text files below the folders it keeps (tests included) and leaves out the skipped folders, Markdown, a file with a NUL byte early and everything behind a link' -Skip:(-not $IsWindows) {

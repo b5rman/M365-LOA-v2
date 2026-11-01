@@ -3774,7 +3774,8 @@ function showTileModal(idx) {
   // counted under their OWN primary category's tile; summing every matched row here
   // silently double-booked the same euros across tiles (DR-006).
   const primaryMatched = matched.filter(isPrimaryMatch);
-  // Route gate (fix wave 1): mirrors the PS-side tile-card gate at :725-747 exactly --
+  // Route gate (fix wave 1): mirrors the PS-side tile-card gate exactly (the $route test
+  // in the tile-building loop's walk over $primaryMatched) --
   // a primary row whose FIRST tag (RawTags[0], scenario-priority order) routes
   // 'compliance'/'info' in TAG_ROUTE_MAP books no money of its own, so this modal total
   // can no longer contradict the card it was opened from (the Stale Sign-In
@@ -3782,7 +3783,7 @@ function showTileModal(idx) {
   // modal it opened claimed a nonzero total). COPILOT_WATCHLIST is the one carve-out --
   // its money is kept, matching the card's own advAmount handling.
   // Fix wave 2 FIX 1: TAG_ROUTE_MAP lookups here must be case-insensitive to match the
-  // PS-side gate at :743-745 (a plain PowerShell hashtable's ContainsKey/-eq are
+  // PS-side gate's $_tagRouteMap.ContainsKey($firstTag) (a plain PowerShell hashtable's ContainsKey/-eq are
   // case-insensitive by default) -- TAG_ROUTE_MAP is a plain JS object, so bracket lookup
   // and === are case-SENSITIVE, and a tag emitted in any casing other than the map's key
   // would gate on the card but not in this modal, reopening the card-vs-modal
