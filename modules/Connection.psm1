@@ -47,8 +47,9 @@ function Connect-LOA {
             foreach ($mod in $missingRequired) {
                 Write-Host "    Install-Module $mod -Scope CurrentUser" -ForegroundColor Yellow
             }
-            Write-Host "`nInstall the modules above, or re-run with -AutoInstallModules to install automatically.`n" -ForegroundColor Red
-            throw "Missing required modules: $($missingRequired -join ', '). Use -AutoInstallModules to install automatically."
+            Write-Host "`nInstall the modules above and run again.`n" -ForegroundColor Red
+            $installCommands = ($missingRequired | ForEach-Object { "Install-Module $_ -Scope CurrentUser" }) -join '; '
+            throw "Missing required modules: $($missingRequired -join ', '). Install them ($installCommands) and run again."
         }
     }
     foreach ($mod in $requiredModules) {
