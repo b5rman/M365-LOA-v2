@@ -161,3 +161,66 @@ Describe 'Connect-LOA report privacy update' {
         Assert-ConnectionGraphCallCount -Method PATCH -Expected 1
     }
 }
+
+Describe 'Connect-LOA missing-module message' {
+    BeforeEach {
+        InModuleScope Connection {
+            Mock Write-Log {}
+            Mock Import-Module {}
+            Mock Write-Host {}
+            # Two of the four required Graph modules are missing; the other two are installed.
+            Mock Get-Module {
+                if ($Name -in 'Microsoft.Graph.Users', 'Microsoft.Graph.Reports') { return }
+                [pscustomobject]@{ Name = $Name; Version = [version]'2.36.1' }
+            }
+        }
+        $script:missingModuleParams = @{
+            SkipEXO = $true; NoExcel = $true; AutoInstallModules = $false; KeepHashedUPNs = $false
+            ClientId = 'app-id'; TenantId = 'contoso-tenant'; CertificateThumbprint = 'thumbprint'
+            CertificatePath = $null; CertificatePassword = $null; ScriptRoot = $TestDrive
+        }
+    }
+
+    It 'names the missing modules and their Install-Module commands, and no parameter the orchestrator lacks' {
+        $err = { Connect-LOA -Params $script:missingModuleParams -Confirm:$false } | Should -Throw -PassThru
+        $message = $err.Exception.Message
+        $message | Should -Match 'Microsoft\.Graph\.Users, Microsoft\.Graph\.Reports'
+        $message | Should -Not -Match 'Microsoft\.Graph\.Authentication' -Because 'the control: the Get-Module mock answered, not the machine'
+        $message | Should -Match 'Install-Module Microsoft\.Graph\.Users -Scope CurrentUser'
+        $message | Should -Match 'Install-Module Microsoft\.Graph\.Reports -Scope CurrentUser'
+        $message | Should -Not -Match 'AutoInstallModules'
+
+        $hostText = @(InModuleScope Connection {
+            $script:capturedHost = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host { [void]$script:capturedHost.Add([string]$Object) }
+            try { Connect-LOA -Params $args[0] -Confirm:$false } catch { }
+            $script:capturedHost.ToArray()
+        } -ArgumentList $script:missingModuleParams) -join "`n"
+        $hostText | Should -Match 'Install-Module Microsoft\.Graph\.Users -Scope CurrentUser'
+        $hostText | Should -Match 'run again'
+        $hostText | Should -Not -Match 'AutoInstallModules'
+    }
+}
+
+Describe 'Production code names -AutoInstallModules only when the orchestrator declares it' {
+    It 'finds no -AutoInstallModules in production PowerShell unless Invoke-M365LOA.ps1 has that parameter' {
+        $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'Invoke-M365LOA.ps1'), [ref]$null, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+        $ast.ParamBlock | Should -Not -BeNullOrEmpty
+        $declared = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        $declared | Should -Contain 'SkipEXO' -Because 'the control: the param block was read'
+
+        $production = @(Get-ChildItem -Path $repoRoot -Recurse -File -Include '*.ps1', '*.psm1' |
+            Where-Object { $_.FullName.Substring($repoRoot.Length) -notmatch '^[\\/](tests|tools|\.claude|output)[\\/]' })
+        $production.Count | Should -BeGreaterThan 10
+        $production.FullName | Should -Contain (Join-Path $repoRoot 'modules\Connection.psm1')
+        $hits = @($production | Select-String -Pattern '-AutoInstallModules\b' |
+            ForEach-Object { '{0}:{1}' -f $_.Path.Substring($repoRoot.Length + 1), $_.LineNumber })
+
+        if ($declared -notcontains 'AutoInstallModules') {
+            $hits | Should -BeNullOrEmpty -Because 'a message must not tell the user to pass a parameter Invoke-M365LOA.ps1 does not have'
+        }
+    }
+}
