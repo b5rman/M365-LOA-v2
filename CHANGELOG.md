@@ -14,8 +14,8 @@ Pester test count the change was gated on. The current release is summarised in
   removing the standalone Exchange Online Plan 1 and books its whole list price, EUR 42.00/yr, instead
   of pricing a second Kiosk beside the one the account already pays for (EUR 21.24/yr before: Plan 1
   less a new Kiosk). Where that mailbox has an archive and no held licence keeps it, the card prices
-  the Exchange Online Archiving add-on beside the held Kiosk at EUR 10.80/yr at Medium confidence,
-  where before those seats booked nothing at Review. The card also says to switch the held licence's
+  the Exchange Online Archiving add-on (EUR 2.60/mo, EUR 31.20/yr) beside the held Kiosk and books
+  the net EUR 10.80/yr at Medium confidence, where before those seats booked nothing at Review. The card also says to switch the held licence's
   Kiosk plan back on where the per-licence data shows it off, since Microsoft does not allow a Kiosk
   beside Plan 1 on one mailbox, and asks to verify the plan is enabled where that data is absent; a
   licence an earlier card already books for removal does not count as a provider, and Microsoft 365
