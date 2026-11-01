@@ -772,11 +772,13 @@ BeforeAll {
         return [pscustomobject]@{ Scanned = $scanned.ToArray(); Holders = $holders.ToArray() }
     }
 
-    # The root-relative paths, among the files Get-LayoutRepositoryFile listed, that carry a string anywhere in their path, whatever its letter case: Windows resolves a
-    # script path without regard to case, so a file whose name differs from the retired one only in case would run in its place.
+    # The root-relative paths, among the files Get-LayoutRepositoryFile listed, that carry a string anywhere in their path, whatever its letter case (Windows resolves a
+    # script path without regard to case, so a file whose name differs from the retired one only in case would run in its place), beside how many paths were read: the
+    # count is what shows that a check which found nothing did read something.
     function script:Find-LayoutRetiredPath {
         param($Files, [string]$Needle)
-        return , [string[]]@($Files | Where-Object { $_.Relative.Contains($Needle, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Relative })
+        $named = [string[]]@($Files | Where-Object { $_.Relative.Contains($Needle, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Relative })
+        return [pscustomobject]@{ Scanned = @($Files).Count; Named = $named }
     }
 }
 
@@ -1689,10 +1691,10 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
 
     It 'finds no file whose path carries the retired name, whatever its letter case: the forwarding stub is gone and nothing takes its name' {
         $listed = Get-LayoutRepositoryFile -Root $script:repoRoot -SkipTopLevel $script:driftSkip
-        @($listed).Count | Should -BeGreaterOrEqual 50 -Because 'non-vacuity: the listing reads the repository, not a handful of files'
         @($listed | Where-Object { $_.Relative -eq 'Invoke-M365LOA.ps1' }).Count | Should -Be 1 -Because 'non-vacuity: the listing holds the files at the repository root'
-        $named = Find-LayoutRetiredPath $listed $script:retiredName
-        $named | Should -BeNullOrEmpty -Because "the stub was removed in v0.9.233 and a path that carries its name would run in its place; found: $($named -join ', ')"
+        $found = Find-LayoutRetiredPath $listed $script:retiredName
+        $found.Scanned | Should -BeGreaterOrEqual 50 -Because 'non-vacuity: the check read the repository listing, not a handful of paths'
+        $found.Named | Should -BeNullOrEmpty -Because "the stub was removed in v0.9.233 and a path that carries its name would run in its place; found: $($found.Named -join ', ')"
     }
 
     It 'control: a path that carries the retired name in another letter case is found, and a path that does not is left alone' {
@@ -1700,9 +1702,9 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         Write-LayoutFile -Path (Join-Path $tree 'm365-loa-V08.ps1') -Content "# a script under the retired name, in other letter cases`n"
         Write-LayoutFile -Path (Join-Path $tree 'tools/Invoke-M365LOA.ps1') -Content "# a script under the new name`n"
         $listed = Get-LayoutRepositoryFile -Root $tree -SkipTopLevel $script:driftSkip
-        @($listed).Count | Should -Be 2 -Because 'non-vacuity: the walk lists both fixture files'
-        $named = Find-LayoutRetiredPath $listed $script:retiredName
-        ($named -join ';') | Should -BeExactly 'm365-loa-V08.ps1' -Because 'the retired name is found whatever its letter case, and only in the path that carries it'
+        $found = Find-LayoutRetiredPath $listed $script:retiredName
+        $found.Scanned | Should -Be 2 -Because 'non-vacuity: the walk listed both fixture files and the check read them'
+        ($found.Named -join ';') | Should -BeExactly 'm365-loa-V08.ps1' -Because 'the retired name is found whatever its letter case, and only in the path that carries it'
     }
 
     It 'control, a folder that is no Git work tree: the walk reads the text files below the folders it keeps (tests included) and leaves out the skipped folders, Markdown, a file with a NUL byte early and everything behind a link' -Skip:(-not $IsWindows) {
