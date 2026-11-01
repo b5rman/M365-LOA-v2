@@ -1139,6 +1139,20 @@ Describe 'Kiosk already held -- the metadata of the held card, its Tier and its 
         $rec.Metadata.Count | Should -Be 0 -Because 'a zero Review claims no licence and names no target'
     }
 
+    It 'the arms that book nothing for want of a price or of a saving stamp nothing and are Tier 2 too' {
+        $zeroDelta = Use-KhPrice -Sku 'EXCHANGEARCHIVE_ADDON' -Value 3.50 -Run {
+            Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1 -Shape 'exMeasuredArchiveWeb' -Override $script:khArchive)
+        }
+        $missingPrice = Use-KhPrice -Sku 'EXCHANGESTANDARD' -Value $null -Run { Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) }
+        foreach ($rec in @($zeroDelta, $missingPrice)) {
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Metadata.Count | Should -Be 0
+        }
+    }
+
     It 'the row of a card that books nothing books nothing: a Tier 1 zero would be re-inflated to the full cost' -ForEach @(
         @{ Case = 'hold unverified';       Patch = @{ ExoConnected = $false }; Drop = @() }
         @{ Case = 'client use unmeasured'; Patch = @{};                        Drop = @('EmailAppUsageData') }
@@ -1148,7 +1162,6 @@ Describe 'Kiosk already held -- the metadata of the held card, its Tier and its 
         $kiosk = Get-KhRec $recs 'EXO_KIOSK'
         $kiosk.Count | Should -Be 1 -Because 'non-vacuity: the full set fires the zero card'
         $kiosk[0].Savings | Should -Be 0
-        $kiosk[0].Tier | Should -Be 2
         $row = Get-KhRow $seat $recs
         (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]0) -Because "a Tier 1 zero books the seat's full cost ($($seat.Ctx.AnnualCost))"
     }
