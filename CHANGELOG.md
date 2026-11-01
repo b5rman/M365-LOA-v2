@@ -1,10 +1,21 @@
 # Changelog
 
-Current: **v0.9.232**
+Current: **v0.9.233**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.233 -- The old script name is removed
+
+- **The old script name `M365-LOA-v08.ps1` is gone.** The command is `.\Invoke-M365LOA.ps1`, with the
+  same parameters as before. Running `.\M365-LOA-v08.ps1` now fails, because the file no longer exists.
+
+- **Nothing an assessment produces changed in this release.** No module, scenario, post-processor,
+  report generator or data file changed, so no row, card, figure or report text can move. Verified:
+  the full suite passed 14,286 tests across 82 files (zero failures, two skips). No seat sweep was
+  run: the sweep compares modules, scenarios and the two catalogue files, and none of them changed,
+  so it would compare identical code.
 
 ### v0.9.232 -- The new script name, usage reports downloading in parallel again, and the audit-log read reporting progress
 

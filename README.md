@@ -528,8 +528,19 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.232** -- latest change below; the full history (237 entries) is in
+Current: **v0.9.233** -- latest change below; the full history (238 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.233 -- The old script name is removed
+
+- **The old script name `M365-LOA-v08.ps1` is gone.** The command is `.\Invoke-M365LOA.ps1`, with the
+  same parameters as before. Running `.\M365-LOA-v08.ps1` now fails, because the file no longer exists.
+
+- **Nothing an assessment produces changed in this release.** No module, scenario, post-processor,
+  report generator or data file changed, so no row, card, figure or report text can move. Verified:
+  the full suite passed 14,286 tests across 82 files (zero failures, two skips). No seat sweep was
+  run: the sweep compares modules, scenarios and the two catalogue files, and none of them changed,
+  so it would compare identical code.
 
 ### v0.9.232 -- The new script name, usage reports downloading in parallel again, and the audit-log read reporting progress
 
@@ -1983,17 +1994,3 @@ Current: **v0.9.232** -- latest change below; the full history (237 entries) is 
   deliberate choice still to be made.
 - **Test coverage**: gated on 7,504 passing Pester tests (14 added, measured against the
   7,490 on v0.9.216).
-
-### v0.9.216 -- Frontline archive wording names the Exchange Online Archiving route
-
-- **The Frontline right-sizing cards no longer call Microsoft 365 F3's archive position
-  "zero archive rights."** F3 includes no archive natively, and the one card whose only
-  blocker is the archive plus compliance add-on cost now names the Exchange Online
-  Archiving add-on as an alternative to verify. Wording only; no figure, tier or
-  confidence changes anywhere.
-- **Test coverage**: gated on 7490 passing tests, 0 failures and 1 skipped (the opt-in
-  Word path) across 34 Pester containers, measured against the 7487 on v0.9.215. The
-  three new tests: one confirms the netting-negated card names the add-on route together
-  with its price, one confirms the same card with the add-on unpriced names the route
-  with no price attached, and one confirms the storage-blocked card never names the
-  add-on route.
