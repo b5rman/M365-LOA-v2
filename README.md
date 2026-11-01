@@ -440,7 +440,7 @@ scenarios/                               # 71 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 168,504 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 318,320 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -451,7 +451,7 @@ tools/
   Get-CiChangeScope.ps1                  # CI: a Markdown-only push skips the tests after a passing run, on a base that gained no code
   Invoke-AuditLogProbe.ps1               # First-run probe of the audit-log collector: one small collection against a tenant; prints counts and the operation and host labels Microsoft returns (exactly what: see the script's help)
 tests/                                   # Pester test suite
-  js/                                    # Node test suite for the two docx generators, 184 tests
+  js/                                    # Node test suite for the two docx generators, 207 tests
 postprocess/
   M365-Heatmap.ps1                       # Interactive HTML dashboard generator
   M365-SummaryXLS.ps1                    # Customer-facing XLSX post-processor
