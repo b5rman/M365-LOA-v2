@@ -98,7 +98,7 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 ### PowerShell 7
 
 **PowerShell 7.0 or later is required** -- run with `pwsh`, not Windows PowerShell 5.1
-(`powershell.exe` or right-click "Run with PowerShell"). The orchestrator and all post-processors
+(`powershell.exe` or right-click "Run with PowerShell"). The orchestrator and the five post-processors it runs
 carry `#Requires -Version 7.0` and stop at once with a clear message under 5.1.
 
 ```powershell
@@ -114,7 +114,7 @@ pwsh -File .\Invoke-M365LOA.ps1
 | Microsoft.Graph.Reports | Yes | Usage report downloads |
 | Microsoft.Graph.Identity.DirectoryManagement | Yes | SKU inventory, admin roles |
 | ExchangeOnlineManagement | Optional | Mailbox, archive, Defender for Office 365 and Purview data; without it those checks are skipped. Version 3.7.2 is recommended: 3.9.x has a known `Connect-IPPSSession` regression and the run warns about it |
-| ImportExcel | Optional | The Excel workbooks; without it the run writes the CSV and text files only |
+| ImportExcel | Optional | The two Excel workbooks; without it they are not written, and every other output still is |
 
 If a required module is missing, the run **stops with an error** listing the `Install-Module`
 commands to run; install them and run again.
@@ -218,7 +218,7 @@ ends with a banner that names any permission or role it could not grant or could
 | `-SkipAuditLog` | Off | Skip the Purview audit log (Power Apps, Power Automate and Copilot activity). No audit search is submitted and the audit-log columns stay blank (unread) |
 | `-AuditLogWaitMinutes` | 15 | Minutes the run may spend reading the audit searches back once the sign-in log stage has finished (1-180). No new request starts after that; a request already running can end later (the Graph SDK's own timeout per call is 5 minutes). What was read is kept; what was not read stays blank, never zero, and a warning names each area not read completely |
 | `-AuditLogMaxInFlight` | 40 | Most audit searches submitted at once (1-50). Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications |
-| `-PowerPlatformAuditCoverageConfirmed` | Off | The consultant's statement that the customer confirmed every relevant production environment logs to Purview for the audit window; get that confirmation before passing it. The run logs the statement. It is necessary, not sufficient, for an absence of activity to count as a measured zero: audit ingestion confirmed on, a complete read and an observed pipeline are needed too |
+| `-PowerPlatformAuditCoverageConfirmed` | Off | The consultant's statement that the customer confirmed every relevant production environment logs to Purview for the audit window; get that confirmation before passing it. The run logs the statement. It is necessary, not sufficient, for an absence of activity to count as a measured zero: audit ingestion confirmed on, a complete read, an observed pipeline and a confirmed area are needed too (an area is confirmed only once a probe run has proved its operation names) |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip the Security & Compliance stage (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | DEBUG-level logging per user and per scenario |
 | `-NoHeatmap` | Off | Skip the heatmap HTML |
@@ -233,9 +233,9 @@ Two notes on the audit-log switches:
 
 ## Output Files
 
-A full run writes up to 15 files with a timestamp suffix. The orchestrator runs every
-post-processor itself; each is wrapped in try/catch, so one that fails logs a warning and does not
-stop the run or the others.
+A full run writes up to 15 files with a timestamp suffix. The orchestrator builds the internal
+workbook and then runs the five post-processors itself. Each post-processor is wrapped in
+try/catch, so one that fails logs a warning and does not stop the others.
 
 | # | File | Description |
 |---|------|-------------|
@@ -300,10 +300,12 @@ Invoke-M365LOA.ps1  (orchestrator)
 │   ├── M365_CopilotTrend_<ts>.csv           (when trend rows exist)
 │   └── M365_OptimizationSummary_<ts>.txt
 │
-└── Stage 6     Post-processing -- all in the same PowerShell session, each wrapped in
-    │           try/catch (a failure logs a warning and the rest still run)
+└── Stage 6     Post-processing -- all in the same PowerShell session
     ├── modules/ExcelWriter.psm1              ← data already in memory
     │   └── M365_LicenseOptimization_<ts>.xlsx  (up to 18 sheets)
+    │
+    │   The five post-processors below are each wrapped in try/catch
+    │   (a failure logs a warning and the rest still run)
     │
     ├── postprocess/M365-Heatmap.ps1          ← reads the CSVs
     │   └── M365_OptimizationHeatmap_<ts>.html
