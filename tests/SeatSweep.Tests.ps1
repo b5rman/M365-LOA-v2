@@ -1575,7 +1575,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         # it. The worker refuses a plan its ServicePlans table does not list on a licence, so DESKLESSPACK's entry must carry the Kiosk plan beside SPE_F1's.
         $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
         $heldKioskStacks = @('SPE_F1+EXCHANGESTANDARD', 'DESKLESSPACK+EXCHANGESTANDARD', 'Microsoft_365_F3_EEA_(no_Teams)+EXCHANGESTANDARD', 'Office_365_F3_EEA_(no_Teams)+EXCHANGESTANDARD',
-            'EXCHANGEDESKLESS+EXCHANGESTANDARD', 'M365_F1+EXCHANGESTANDARD', 'EXCHANGEDESKLESS+EXCHANGESTANDARD+OFFICESUBSCRIPTION', 'SPE_F1+EXCHANGEDESKLESS+EXCHANGESTANDARD')
+            'EXCHANGEDESKLESS+EXCHANGESTANDARD', 'M365_F1+EXCHANGESTANDARD', 'EXCHANGEDESKLESS+EXCHANGESTANDARD+O365_BUSINESS', 'SPE_F1+EXCHANGEDESKLESS+EXCHANGESTANDARD')
         $heldKioskStacks.Count | Should -Be 8
         foreach ($k in $heldKioskStacks) { $keys | Should -Contain $k }
         $off = $script:skGrid.Traits['disF3Kiosk']._DisabledPlans

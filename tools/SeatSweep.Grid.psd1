@@ -27,7 +27,7 @@
 # (348 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-01 (the Kiosk the seat already holds: scenario 205 books removing the whole Exchange Online Plan 1
 # beside a licence that already provides an Exchange Online Kiosk mailbox, instead of pricing a second Kiosk) added one trait, two shapes and eight stacks: the stacks hold
 # Exchange Online Plan 1 beside each provider spelling (Microsoft 365 F3, Office 365 F3, the two EEA no-Teams F3 spellings and the standalone Kiosk), beside the standalone
-# Kiosk with Microsoft 365 Apps (278's Path 1 composing with 205), beside two providers, and beside Microsoft 365 F1, which has no mailbox and is the control that stays on
+# Kiosk with Microsoft 365 Apps for business (278's Path 1 composing with 205), beside two providers, and beside Microsoft 365 F1, which has no mailbox and is the control that stays on
 # the purchase path; the trait disF3Kiosk switches the Kiosk plan off on both F3 spellings, on the shapes exMeasuredWebDisF3Kiosk and exMeasuredArchiveWeb0DisF3Kiosk, each
 # beside its twin; the ServicePlans table gained the Kiosk plan on DESKLESSPACK (SPE_F1 listed it already); 2026-10-25, later (PR #371's review: the trait disPaFlow switches Power Apps
 # Premium's in-app Power Automate plan off, on the shape nonGuestActiveDisPaFlow, twin nonGuestActive); 2026-10-25 (the Power Automate part numbers: the stack SPE_E3 + POWER_AUTOMATE_PER_USER,
@@ -1766,8 +1766,9 @@
         @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD'),
         # Microsoft 365 F1 beside Plan 1, the control: F1 carries no mailbox, so 205 stays on the purchase arm (a second Kiosk, 21.24).
         @('M365_F1', 'EXCHANGESTANDARD'),
-        # Standalone Kiosk + Plan 1 + Microsoft 365 Apps (decision D-K6): 205 books the Plan 1 and 278's Path 1 (Kiosk + Apps to Business Standard) composes beside it.
-        @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD', 'OFFICESUBSCRIPTION'),
+        # Standalone Kiosk + Plan 1 + Microsoft 365 Apps for business (decision D-K6): 205 books the Plan 1 and 278's Path 1 (Kiosk + Apps to Business Standard) composes beside it.
+        # Apps for business, not Apps for enterprise (OFFICESUBSCRIPTION): 190's APPS_ARBITRAGE claims the enterprise Apps licence and 278 stands down on it, so only this licence reaches the composition.
+        @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD', 'O365_BUSINESS'),
         # Two providers beside Plan 1 (Microsoft 365 F3 and the standalone Kiosk): the held arm names the provider whichever is read.
         @('SPE_F1', 'EXCHANGEDESKLESS', 'EXCHANGESTANDARD'),
         # 2026-10-02: Office 365 E3 beside a standalone of each plan it carries through another
