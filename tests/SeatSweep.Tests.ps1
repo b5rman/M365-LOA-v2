@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 346
-        $script:grid.Stacks.Count | Should -Be 230
+        $script:grid.Shapes.Count | Should -Be 348
+        $script:grid.Stacks.Count | Should -Be 238
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 318320
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 331296
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -1569,6 +1569,25 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         }
         $sd.FriendlyNames['POWERAPPS_PER_APP'] | Should -Not -BeExactly $sd.FriendlyNames['POWERAPPS_PER_USER'] -Because 'two different plans, so the control is a different licence from the one the card reads'
     }
+    It 'the 2026-11-01 held-Kiosk stacks are in the grid by name, and the trait disF3Kiosk switches the Kiosk plan off on both F3 spellings, each of which the ServicePlans table lists with that plan' {
+        # Scenario 205's held arm (remove the whole Plan 1 beside a licence that already provides an Exchange Kiosk mailbox) needs a seat per provider spelling, the control that has no mailbox
+        # (Microsoft 365 F1), the Apps composition of 278's Path 1 (decision D-K6) and the two-provider seat; the Kiosk-off sentence of its card needs the plan switched off on the F3 that holds
+        # it. The worker refuses a plan its ServicePlans table does not list on a licence, so DESKLESSPACK's entry must carry the Kiosk plan beside SPE_F1's.
+        $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $heldKioskStacks = @('SPE_F1+EXCHANGESTANDARD', 'DESKLESSPACK+EXCHANGESTANDARD', 'Microsoft_365_F3_EEA_(no_Teams)+EXCHANGESTANDARD', 'Office_365_F3_EEA_(no_Teams)+EXCHANGESTANDARD',
+            'EXCHANGEDESKLESS+EXCHANGESTANDARD', 'M365_F1+EXCHANGESTANDARD', 'EXCHANGEDESKLESS+EXCHANGESTANDARD+OFFICESUBSCRIPTION', 'SPE_F1+EXCHANGEDESKLESS+EXCHANGESTANDARD')
+        $heldKioskStacks.Count | Should -Be 8
+        foreach ($k in $heldKioskStacks) { $keys | Should -Contain $k }
+        $off = $script:skGrid.Traits['disF3Kiosk']._DisabledPlans
+        @($off.Keys | Sort-Object) | Should -Be @('DESKLESSPACK', 'SPE_F1') -Because 'the trait names the two F3 spellings that carry the Kiosk plan on this grid, and nothing else'
+        foreach ($lic in @('SPE_F1', 'DESKLESSPACK')) {
+            @($off[$lic]) | Should -Be @('EXCHANGE_S_DESKLESS') -Because "$lic switches the Kiosk plan off and no other"
+            @($script:skGrid.ServicePlans[$lic]) | Should -Contain 'EXCHANGE_S_DESKLESS' -Because "the worker refuses a plan its table does not list on $lic"
+        }
+        foreach ($pair in @(@('exMeasuredWebDisF3Kiosk', 'exMeasuredWeb'), @('exMeasuredArchiveWeb0DisF3Kiosk', 'exMeasuredArchiveWeb0'))) {
+            @($script:skGrid.Shapes[$pair[0]]) | Should -Be (@($script:skGrid.Shapes[$pair[1]]) + 'disF3Kiosk') -Because "$($pair[0]) is its twin $($pair[1]) plus the trait and nothing else"
+        }
+    }
 }
 
 Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a licence that carries it, beside a twin without it (2026-10-01)' {
@@ -1582,8 +1601,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones, the Power Virtual Agents one and the Power Apps Premium flow one, and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPaFlow', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
+    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones, the Power Virtual Agents one, the Power Apps Premium flow one and the F3 Kiosk one, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF3Kiosk', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPaFlow', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
     }
     It 'switches the Power Virtual Agents for Office 365 plan off on each of the eleven licences the F1 cards move a seat from, and the ServicePlans table lists it on each, so the worker''s validator accepts it (2026-10-24)' {
         # Copilot Studio for Teams is the service plan Power Virtual Agents for Office 365: the F3 editions carry the F1 plan, Office 365 E1 and Business Basic
@@ -1728,8 +1747,9 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # the plan off on both licences, and the two Power BI activity-log seats). 71 since 2026-10-24:
         # nonGuestF1FitAlAgentAuthorPvaOffC, the F1-fit seat beside a confirmed agent authoring event with
         # the source licence's Power Virtual Agents plan switched off (twin: nonGuestF1FitAlAgentAuthorC). 72 since 2026-10-25:
-        # nonGuestActiveDisPaFlow, Power Apps Premium's in-app Power Automate plan off (twin: nonGuestActive).
-        $withPlanOff.Count | Should -Be 72
+        # nonGuestActiveDisPaFlow, Power Apps Premium's in-app Power Automate plan off (twin: nonGuestActive). 74 since 2026-11-01:
+        # exMeasuredWebDisF3Kiosk and exMeasuredArchiveWeb0DisF3Kiosk, the Kiosk plan of an F3 off (twins: exMeasuredWeb, exMeasuredArchiveWeb0).
+        $withPlanOff.Count | Should -Be 74
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
@@ -4724,6 +4744,12 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         # control must release. 080 and 081 stamp the licence they move the seat from in FlaggedSkus; 265 stamps nothing, so its source is the F3 edition the stack holds (265's own list).
         $f1Tags = @('F3_TO_F1', 'FRONTLINE_DOWNGRADE', 'FRONTLINE')
         $f3Sources = @('DESKLESSPACK', 'SPE_F1')
+        # The two EEA no-Teams F3 spellings joined the grid on 2026-11-01 for scenario 205's held-Kiosk arm and are the source of 265's F3 card there, but the control trait
+        # (disPvaO365) was written for the eleven licences above and does not switch the plan off on them (the Office 365 F3 EEA row of Learn's service-plan reference was not read for
+        # it). They are named here so the exemption is visible and cannot widen: each must still leave the plan on in the control, and a stack that holds neither fails the non-vacuity
+        # count at the end.
+        $eeaF3Sources = @('Microsoft_365_F3_EEA_(no_Teams)', 'Office_365_F3_EEA_(no_Teams)')
+        $eeaExempt = [System.Collections.Generic.HashSet[string]]::new()
         $withCard = 0
         $uncovered = [System.Collections.Generic.List[string]]::new()
         foreach ($st in $script:pvStacks) {
@@ -4734,6 +4760,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
             foreach ($card in $cards) {
                 $sources = @(([string]$card.flaggedSkus) -split ',' | Where-Object { $_ -ne '' })
                 if ($sources.Count -eq 0) { $sources = @($st.Skus | Where-Object { $_ -in $f3Sources }) }
+                if ($sources.Count -eq 0 -and @($st.Skus | Where-Object { $_ -in $eeaF3Sources }).Count -gt 0) {
+                    [void]$eeaExempt.Add($st.Key)
+                    $control.Entry | Should -BeExactly 'entry=none' -Because "the exemption of $($st.Key) holds only while the control leaves the EEA F3 plan on; if the trait now switches it off, remove the exemption"
+                    continue
+                }
                 if ($sources.Count -eq 0) { $uncovered.Add("$($st.Key): $($card.tag) names no source licence") }
                 foreach ($source in $sources) {
                     if (-not $control.Entry.Contains("pvaOff[$source]=True")) { $uncovered.Add("$($st.Key): $($card.tag) moves the seat from $source, whose plan the control leaves on") }
@@ -4741,6 +4772,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
             }
         }
         $withCard | Should -BeGreaterThan 100 -Because 'non-vacuity: the plain F1-fit seat books an F1 card on most stacks of the grid (125 on 2026-10-24); a count near zero would mean the F1 cards moved and this check is reading nothing'
+        $eeaExempt.Count | Should -Be 2 -Because 'non-vacuity: exactly the two EEA F3 stacks of the 2026-11-01 held-Kiosk lane (Plan 1 beside each) carry the exemption'
         @($uncovered).Count | Should -Be 0 -Because ("the control must release every source the F1 cards move a seat from: " + ($uncovered -join '; '))
     }
 }

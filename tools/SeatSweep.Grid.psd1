@@ -23,8 +23,13 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 318,320 seats
-# (346 shapes x 230 stacks x 2 families x 2 PstnData states) -- 2026-10-25, later (PR #371's review: the trait disPaFlow switches Power Apps
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 331,296 seats
+# (348 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-01 (the Kiosk the seat already holds: scenario 205 books removing the whole Exchange Online Plan 1
+# beside a licence that already provides an Exchange Online Kiosk mailbox, instead of pricing a second Kiosk) added one trait, two shapes and eight stacks: the stacks hold
+# Exchange Online Plan 1 beside each provider spelling (Microsoft 365 F3, Office 365 F3, the two EEA no-Teams F3 spellings and the standalone Kiosk), beside the standalone
+# Kiosk with Microsoft 365 Apps (278's Path 1 composing with 205), beside two providers, and beside Microsoft 365 F1, which has no mailbox and is the control that stays on
+# the purchase path; the trait disF3Kiosk switches the Kiosk plan off on both F3 spellings, on the shapes exMeasuredWebDisF3Kiosk and exMeasuredArchiveWeb0DisF3Kiosk, each
+# beside its twin; the ServicePlans table gained the Kiosk plan on DESKLESSPACK (SPE_F1 listed it already); 2026-10-25, later (PR #371's review: the trait disPaFlow switches Power Apps
 # Premium's in-app Power Automate plan off, on the shape nonGuestActiveDisPaFlow, twin nonGuestActive); 2026-10-25 (the Power Automate part numbers: the stack SPE_E3 + POWER_AUTOMATE_PER_USER,
 # a part number Microsoft does not list, became SPE_E3 + POWERAUTOMATE_ATTENDED_RPA, and SPE_E3 + POWERAPPS_PER_USER + FLOW_PER_USER joined, the seat
 # of 070's withdrawn Power Automate duplicate; no trait and no shape); 2026-10-24, the last change that day (the Power Apps review card, PR 4 of the audit-log lane: scenario 283 points
@@ -483,6 +488,9 @@
         # disAddonArchive -- whichever licence still has the archive on is the one to keep.
         # 2026-10-14: and on the Purview Suite FLW, Microsoft 365 F5 Compliance renamed.
         disF5Archive     = @{ _DisabledPlans = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'SPE_F5_SECCOMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'PURVIEW_SUITE_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+        # 2026-11-01: the Exchange Online Kiosk plan switched off on a frontline F3 -- Microsoft does not allow it beside Exchange Online Plan 1, so a seat that holds
+        # both has it off. 205 names this state on its held-Kiosk card (switch it back on in the same change that removes Plan 1). Both F3 spellings carry the plan.
+        disF3Kiosk       = @{ _DisabledPlans = @{ 'SPE_F1' = @('EXCHANGE_S_DESKLESS'); 'DESKLESSPACK' = @('EXCHANGE_S_DESKLESS') } }
         # 2026-10-03: the Exchange Online plan an archive add-on sits on, switched off on each licence that
         # carries one (Plan 1 on the standalone and on Office 365 E1, Kiosk on the standalone and on
         # Microsoft 365 F3) -- 160 keeps the add-on and that base, and says to switch the base back on.
@@ -1259,6 +1267,10 @@
         disabledSharedArchiveDisF5Archive        = @('disabled', 'sharedMbx', 'archive', 'disF5Archive')
         roomHoldDisF5Archive                     = @('room', 'hold', 'disF5Archive')
         nonGuestArchiveWarningNativeDisF5Archive = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disF5Archive')
+        # 2026-11-01: the Kiosk plan of an F3 switched off beside Plan 1, each beside its twin (exMeasuredWeb, exMeasuredArchiveWeb0): the measured browser-only
+        # mailbox that reaches 205, without and with a measured empty archive.
+        exMeasuredWebDisF3Kiosk                  = @('exchangeRows', 'webOnly', 'disF3Kiosk')
+        exMeasuredArchiveWeb0DisF3Kiosk          = @('exchangeRows', 'webOnly', 'archiveMeasured0', 'disF3Kiosk')
         # 2026-10-03, EffectiveSkuSet per licence. Office 365 E3 and Microsoft 365 E3/E5 with their
         # own Exchange plan off, beside each twin above, on every seat class that reads the
         # mailbox or archive tokens the suite carries through that plan: a disabled account under
@@ -1741,6 +1753,23 @@
         # disF5Archive and disAddonArchive shapes switch one copy's OWN archive plan off beside the
         # other's live copy -- the state the per-user set reads as on, and 205's Kiosk target keeps.
         @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON'),
+        # 2026-11-01: Exchange Online Plan 1 beside a licence that already provides an Exchange Kiosk mailbox -- scenario 205's held arm (remove the whole Plan 1) -- one stack
+        # per provider spelling. The F3 stacks above held Plan 1 only beside F5 Compliance.
+        # Microsoft 365 F3 beside Plan 1, with no compliance add-on: the plain held arm.
+        @('SPE_F1', 'EXCHANGESTANDARD'),
+        # Office 365 F3 (DESKLESSPACK) beside Plan 1: the held arm on the Office spelling.
+        @('DESKLESSPACK', 'EXCHANGESTANDARD'),
+        # The EEA no-Teams F3 spellings beside Plan 1: the held arm on a spelling the alias map folds onto the base SKU (Microsoft 365 F3 and Office 365 F3 EEA).
+        @('Microsoft_365_F3_EEA_(no_Teams)', 'EXCHANGESTANDARD'),
+        @('Office_365_F3_EEA_(no_Teams)', 'EXCHANGESTANDARD'),
+        # A standalone Exchange Online Kiosk beside Plan 1: the held arm on a provider that is the Kiosk plan itself.
+        @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD'),
+        # Microsoft 365 F1 beside Plan 1, the control: F1 carries no mailbox, so 205 stays on the purchase arm (a second Kiosk, 21.24).
+        @('M365_F1', 'EXCHANGESTANDARD'),
+        # Standalone Kiosk + Plan 1 + Microsoft 365 Apps (decision D-K6): 205 books the Plan 1 and 278's Path 1 (Kiosk + Apps to Business Standard) composes beside it.
+        @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD', 'OFFICESUBSCRIPTION'),
+        # Two providers beside Plan 1 (Microsoft 365 F3 and the standalone Kiosk): the held arm names the provider whichever is read.
+        @('SPE_F1', 'EXCHANGEDESKLESS', 'EXCHANGESTANDARD'),
         # 2026-10-02: Office 365 E3 beside a standalone of each plan it carries through another
         # (Exchange Online Plan 1, through its Plan 2 mailbox plan; SharePoint Plan 1, through its
         # Plan 2), beside a standalone Plan 2, and under Microsoft 365 E5 -- two suites that both
@@ -2094,7 +2123,7 @@
         'O365_BUSINESS_ESSENTIALS'                     = @('POWER_VIRTUAL_AGENTS_O365_P1')
         'EXCHANGEDESKLESS'                             = @('EXCHANGE_S_DESKLESS')
         'SPE_F1'                                       = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
-        'DESKLESSPACK'                                 = @('POWER_VIRTUAL_AGENTS_O365_F1')
+        'DESKLESSPACK'                                 = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
         'SPE_F5_COMP'                                  = @('EXCHANGE_S_ARCHIVE_ADDON')
         'SPE_F5_SECCOMP'                               = @('EXCHANGE_S_ARCHIVE_ADDON')
         'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
