@@ -53,12 +53,12 @@ $khControlCases = @(
 # The six seats whose other licence provides a Kiosk (Microsoft 365 F3 with its Kiosk plan live and switched off, Office 365 F3,
 # a standalone Kiosk, and the two EEA spellings): the whole Plan 1 is booked on each.
 $khHeldSeats = @(
-    @{ Case = 'Microsoft 365 F3, Kiosk plan live';        Skus = @('SPE_F1', 'EXCHANGESTANDARD');                         Off = @{};                                                Licence = 'Microsoft 365 F3';                       Sentence = '' }
-    @{ Case = 'Microsoft 365 F3, Kiosk plan switched off'; Skus = @('SPE_F1', 'EXCHANGESTANDARD');                         Off = @{ 'SPE_F1' = @('EXCHANGE_S_DESKLESS') };           Licence = 'Microsoft 365 F3';                       Sentence = 'off' }
-    @{ Case = 'Office 365 F3';                            Skus = @('DESKLESSPACK', 'EXCHANGESTANDARD');                   Off = @{};                                                Licence = 'Office 365 F3';                          Sentence = '' }
-    @{ Case = 'a standalone Kiosk';                       Skus = @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD');               Off = @{};                                                Licence = 'Exchange Online Kiosk';                  Sentence = '' }
-    @{ Case = 'Microsoft 365 F3 EEA (no Teams)';          Skus = @('Microsoft_365_F3_EEA_(no_Teams)', 'EXCHANGESTANDARD'); Off = @{};                                                Licence = 'Microsoft 365 F3 EEA (no Teams)';        Sentence = '' }
-    @{ Case = 'Office 365 F3 EEA (no Teams)';             Skus = @('Office_365_F3_EEA_(no_Teams)', 'EXCHANGESTANDARD');   Off = @{};                                                Licence = 'Office 365 F3 EEA (no Teams)';           Sentence = '' }
+    @{ Case = 'Microsoft 365 F3, Kiosk plan live';        Skus = @('SPE_F1', 'EXCHANGESTANDARD');                         Off = @{};                                                Licence = 'Microsoft 365 F3' }
+    @{ Case = 'Microsoft 365 F3, Kiosk plan switched off'; Skus = @('SPE_F1', 'EXCHANGESTANDARD');                         Off = @{ 'SPE_F1' = @('EXCHANGE_S_DESKLESS') };           Licence = 'Microsoft 365 F3' }
+    @{ Case = 'Office 365 F3';                            Skus = @('DESKLESSPACK', 'EXCHANGESTANDARD');                   Off = @{};                                                Licence = 'Office 365 F3' }
+    @{ Case = 'a standalone Kiosk';                       Skus = @('EXCHANGEDESKLESS', 'EXCHANGESTANDARD');               Off = @{};                                                Licence = 'Exchange Online Kiosk' }
+    @{ Case = 'Microsoft 365 F3 EEA (no Teams)';          Skus = @('Microsoft_365_F3_EEA_(no_Teams)', 'EXCHANGESTANDARD'); Off = @{};                                                Licence = 'Microsoft 365 F3 EEA (no Teams)' }
+    @{ Case = 'Office 365 F3 EEA (no Teams)';             Skus = @('Office_365_F3_EEA_(no_Teams)', 'EXCHANGESTANDARD');   Off = @{};                                                Licence = 'Office 365 F3 EEA (no Teams)' }
 )
 
 BeforeAll {
