@@ -1088,8 +1088,14 @@ Describe 'Kiosk already held -- every text arm says what the action is, and read
         @{ Case = 'F3 off beside a LIVE standalone Kiosk, both maps: the live one is named'; Skus = @('EXCHANGEDESKLESS', 'SPE_F1', 'EXCHANGESTANDARD'); Off = $true;  Maps = 'both';    Kind = 'none';   Licence = 'Exchange Online Kiosk' }
         @{ Case = 'the same seat without the per-licence map: a live plan is not called off';  Skus = @('EXCHANGEDESKLESS', 'SPE_F1', 'EXCHANGESTANDARD'); Off = $true;  Maps = 'perUser'; Kind = 'verify'; Licence = 'Exchange Online Kiosk' }
         @{ Case = 'the same seat, neither map';                                              Skus = @('EXCHANGEDESKLESS', 'SPE_F1', 'EXCHANGESTANDARD'); Off = $true;  Maps = 'neither'; Kind = 'verify'; Licence = 'Exchange Online Kiosk' }
+        @{ Case = 'F3 off and listed first, a LIVE standalone Kiosk second: the live one is named, in either order'; Skus = @('SPE_F1', 'EXCHANGEDESKLESS', 'EXCHANGESTANDARD'); Off = $true; Maps = 'both'; Kind = 'none'; Licence = 'Exchange Online Kiosk' }
+        @{ Case = 'both Kiosk plans off, both maps: the first provider is named and its plan is to be switched back on'; Skus = @('SPE_F1', 'EXCHANGEDESKLESS', 'EXCHANGESTANDARD'); Off = $true; Both = $true; Maps = 'both'; Kind = 'off'; Licence = 'Microsoft 365 F3' }
     ) {
-        $seat = New-KhOwaSeat -Skus $Skus -Off $(if ($Off) { $script:khF3Off } else { @{} })
+        # (Both is optional data: under strict mode a key a row lacks is read through the row's indexer.)
+        $offMap = @{}
+        if ($Off) { $offMap['SPE_F1'] = @('EXCHANGE_S_DESKLESS') }
+        if ($_['Both']) { $offMap['EXCHANGEDESKLESS'] = @('EXCHANGE_S_DESKLESS') }
+        $seat = New-KhOwaSeat -Skus $Skus -Off $offMap
         if ($Maps -ne 'both') { $seat.Tenant.Remove('UserLicenseOffTokensMap') }
         if ($Maps -eq 'neither') { $seat.Tenant.Remove('UserDisabledPlansMap') }
         $rec = Invoke-KhKiosk -Seat $seat
