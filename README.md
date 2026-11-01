@@ -547,9 +547,9 @@ Current: **v0.9.232** -- latest change below; the full history (237 entries) is 
 - **The banner, the log header and the completion line no longer carry a version number.** The
   banner at the start of a run and the header of the run's log file read
   `M365 License Optimization Audit`; the line at the end of a run reads
-  `M365 License Optimization Audit complete`. The script's help no longer says v0.8 or names the
-  old monolithic script, and its `-OutputFolder` help says the default is the output folder beside
-  the script, which it has always been.
+  `M365 License Optimization Audit complete`. The script's help no longer opens with a v0.8 title
+  or names the old monolithic script, and its `-OutputFolder` help says the default is the output
+  folder beside the script, which it has always been.
 
 - **Usage reports (stage 2) download in parallel again, up to six at a time.** Since April 2026
   every run had quietly fallen back to downloading them one after another: the token the parallel
