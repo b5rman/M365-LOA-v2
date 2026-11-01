@@ -2,11 +2,10 @@ using module .\modules\Classes.psm1
 
 <#
 .SYNOPSIS
-    M365-LOA v0.8 Orchestrator - modular license optimization audit.
+    Invoke-M365LOA.ps1 - the M365 License Optimization Audit orchestrator.
 
 .DESCRIPTION
     Thin orchestrator that imports modules and runs the audit pipeline.
-    This replaces the monolithic M365-LOA.ps1 while producing identical output.
 
     Pipeline stages:
       1. Parameters & Init         (this file)
@@ -22,7 +21,7 @@ using module .\modules\Classes.psm1
       9. Post-processors           (M365-Heatmap.ps1, M365-SummaryXLS.ps1 - optional)
 
 .PARAMETER OutputFolder
-    Directory for output files. Defaults to script directory.
+    Directory for output files. Defaults to the output folder beside this script.
 .PARAMETER ReportPeriod
     Graph usage report period: D7, D30, D90, D180. Default: D90.
 .PARAMETER InactiveSignInDays
@@ -271,7 +270,7 @@ $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile = Initialize-LogFile -OutputFolder $OutputFolder -VerboseLog:$VerboseLog
 Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, SkipPbiActivity=$SkipPbiActivity, VerboseLog=$VerboseLog"
 
-Write-Host "`nM365-LOA v0.8 - License Optimization Audit" -ForegroundColor Cyan
+Write-Host "`nM365 License Optimization Audit" -ForegroundColor Cyan
 Write-Host "===========================================" -ForegroundColor DarkGray
 
 # -- Load SKU reference data --
@@ -1528,7 +1527,7 @@ $totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings 
 $licensedCount = @($userRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
 
 Write-Host "`n===========================================" -ForegroundColor DarkGray
-Write-Host "  M365-LOA v0.8 Complete" -ForegroundColor Green
+Write-Host "  M365 License Optimization Audit complete" -ForegroundColor Green
 Write-Host "  Tenant: $tenantDisplayName" -ForegroundColor White
 Write-Host "  Users: $($userRows.Count) analyzed ($licensedCount licensed)" -ForegroundColor White
 Write-Host "  Potential savings: $([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))/yr" -ForegroundColor Yellow
