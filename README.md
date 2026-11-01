@@ -530,8 +530,47 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.231** -- latest change below; the full history (236 entries) is in
+Current: **v0.9.232** -- latest change below; the full history (237 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.232 -- The new script name, usage reports downloading in parallel again, and the audit-log read reporting progress
+
+- **The script that runs the audit is now `Invoke-M365LOA.ps1`, and the old name still works in
+  this release.** The command is `.\Invoke-M365LOA.ps1` with the same parameters as before. The old
+  name `M365-LOA-v08.ps1` prints a notice that it was renamed and starts `Invoke-M365LOA.ps1` with
+  the same parameters. The next release removes the old name.
+
+- **The repository is tidier.** The post-processors and the standalone workbook script live in
+  `postprocess/`, the Word generators in `report/`, and the licence catalogue, the price list and
+  the rule pack in `data/`. The audit's outputs are still written into `output/`.
+
+- **The banner, the log header and the completion line no longer carry a version number.** The
+  banner at the start of a run and the header of the run's log file read
+  `M365 License Optimization Audit`; the line at the end of a run reads
+  `M365 License Optimization Audit complete`. The script's help no longer says v0.8 or names the
+  old monolithic script, and its `-OutputFolder` help says the default is the output folder beside
+  the script, which it has always been.
+
+- **Usage reports (stage 2) download in parallel again, up to six at a time.** Since April 2026
+  every run had quietly fallen back to downloading them one after another: the token the parallel
+  downloads need was read from a request that had lost it on a redirect. The token is now taken
+  from a call Microsoft Graph answers itself, with a permission the app registration already has;
+  no new permission. When the parallel downloads cannot start, the console and the log now say why.
+
+- **The audit-log read at the end of stage 3 reports on the console.** One line comes before it
+  starts, saying how many searches are submitted and waiting and how many minutes it waits at most.
+  About once a minute one more line says it is still waiting, and a closing line says why it
+  stopped: nothing left to read, the time limit, submitting stopped, or an unexpected error. Before,
+  its only feedback was a progress bar, which many hosts do not show and no transcript carries; a
+  run could look hung for up to fifteen minutes.
+
+- **Maintainers' tooling reads the catalogue from `data/` only.** The seat sweep, the check that
+  a change moves no figure, no longer accepts a tree with the catalogue at the repository root. The
+  CodeRabbit configuration file is gone; CodeRabbit left the review pipeline on 2026-09-05.
+
+- **Nothing an assessment produces changed in this release.** Verified: the full suite passed
+  14,315 tests across 82 files (zero failures, two skips); the seat sweep over 318,320 synthetic
+  seats against v0.9.231 passed with no seat differing: no row, no card and no figure moved.
 
 ### v0.9.231 -- Power Automate and Copilot activity from the audit log, prices for licences that had none, and fewer savings counted twice
 
@@ -1960,13 +1999,3 @@ Current: **v0.9.231** -- latest change below; the full history (236 entries) is 
   with its price, one confirms the same card with the add-on unpriced names the route
   with no price attached, and one confirms the storage-blocked card never names the
   add-on route.
-
-### v0.9.215 -- No personal identifiers in tracked comments
-
-Chore: run-analysis comments across two scenario files and the scenario test suite now
-describe their reference-run seats neutrally, including two test descriptions and one
-fixture value. No behaviour change; test behaviour and assertions are unchanged.
-
-- **Test coverage**: gated on 7487 passing tests, 0 failures and 1 skipped (the opt-in
-  Word path) across 34 Pester containers, unchanged from the 7487 on v0.9.214
-  (comment-only change).
