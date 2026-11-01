@@ -260,13 +260,10 @@ $files = [ordered]@{}
 $hashOf = { param([string]$p) Get-SweepFileHash -Path $p }
 foreach ($f in (Get-ChildItem -Path (Join-Path $Root 'scenarios') -Filter '*.ps1' | Sort-Object Name)) { $files["scenarios/$($f.Name)"] = & $hashOf $f.FullName }
 foreach ($f in (Get-ChildItem -Path (Join-Path $Root 'modules') -Filter '*.psm1' | Sort-Object Name)) { $files["modules/$($f.Name)"] = & $hashOf $f.FullName }
-# The two catalogue files live in data\ since the root-folder move. A tree from before that move (any git ref older
-# than that PR, e.g. -BaselineRef master until it merges) keeps them at the tree root, so look in data\ first and at
-# the root second. The hash KEY stays the bare name in both layouts: the comparator must not read the move as a
-# removal plus an addition. Remove the root leg in the first release after that PR merges.
+# The two catalogue files live in data\ (the root-folder move, PR #381); Test-SweepTree in the launcher has already refused
+# a tree without them there. The hash KEY is the bare file name, the key the comparator has always read.
 foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
     $p = Join-Path $Root "data\$n"
-    if (-not (Test-Path $p)) { $p = Join-Path $Root $n }
     if (Test-Path $p) { $files[$n] = & $hashOf $p }
 }
 

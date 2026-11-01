@@ -22,10 +22,10 @@
 #        list (a variable holding the list counts), or a variable assigned the literal.
 #    A string with whitespace in it is prose (a message, help text), not a path; a name inside an array, an index or a comparison builds nothing.
 #    The site is a DATA site when the path component right before the name is 'data' (inside the string, or the previous Join-Path argument),
-#    otherwise a ROOT read. Reading the data files at the root is allowed in exactly TWO places, both of them the seat sweep's D2 shim for trees
-#    from before the move: the Test-SweepTree function in tools/Invoke-SeatSweep.ps1 and the foreach over the two catalogue names in
-#    tools/SeatSweep.Worker.ps1 (found by AST node, never by line number or by file).
-#    THE TWO ALLOW-LISTED BLOCKS ARE DELETED together with the D2 shim in the first release after this PR merges; the allow-list in this file goes with them.
+#    otherwise a ROOT read. A ROOT read is allowed NOWHERE. Until v0.9.232 exactly two were: the seat sweep's D2 shim for trees from before the
+#    move (the Test-SweepTree function in tools/Invoke-SeatSweep.ps1 and the worker's foreach over the two catalogue names looked in data\ first
+#    and at the tree root second, so a baseline exported from an older commit could still sweep); the first release after the move removed the
+#    shim and this file's allow-list with it, as both had said they would.
 #    Scanned: every *.ps1, *.psm1 and *.psd1 under the repository root that Git can see (tracked, or untracked and not ignored), found by hand (a junction
 #    or a symlink is never entered or read), except the top-level folders tests (the subject of other containers), node_modules, output, .git, .claude
 #    and docs. That is modules, postprocess, scenarios, tools, App registration, the orchestrator and the analyzer settings at the root; the scenarios get
@@ -434,26 +434,6 @@ BeforeAll {
         param($Node, $Container)
         for ($up = $Node; $null -ne $up; $up = $up.Parent) { if ([object]::ReferenceEquals($up, $Container)) { return $true } }
         return $false
-    }
-
-    # The allow-listed blocks, found by AST node: the function by its name, the loop by the literal list it iterates.
-    function script:Find-LayoutSweepTreeFunction {
-        param($Ast)
-        $all = Get-LayoutNode $Ast ([System.Management.Automation.Language.FunctionDefinitionAst])
-        return , @($all | Where-Object { $_.Name -ieq 'Test-SweepTree' })
-    }
-
-    function script:Find-LayoutCatalogueLoop {
-        param($Ast)
-        $index = New-LayoutIndex $Ast
-        $hits = [System.Collections.Generic.List[object]]::new()
-        foreach ($loop in (Get-LayoutNode $Ast ([System.Management.Automation.Language.ForEachStatementAst]))) {
-            $set = Get-LayoutLiteralSet $loop.Condition $index
-            $hasBoth = $true
-            foreach ($required in $script:catalogueNames) { if (@($set | Where-Object { $_ -ieq $required }).Count -eq 0) { $hasBoth = $false } }
-            if ($hasBoth) { $hits.Add($loop) }
-        }
-        return , $hits.ToArray()
     }
 
     # ---------------------------------------------------------------- a fresh pwsh with a hard timeout
@@ -1181,7 +1161,7 @@ Describe 'Repo layout (R4) -- the data-path detector sees every form it claims t
         @{ Form = 'a foreach variable over a literal list, joined bare (root reads)'; Source = 'foreach ($n in @(''M365SkuData.json'', ''M365SkuPricing.csv'')) { $path = Join-Path $Root $n }'; Expect = 'ROOT:M365SkuData.json ROOT:M365SkuPricing.csv' }
         @{ Form = 'a foreach variable inside "data\$n" (data reads)'; Source = 'foreach ($n in @(''M365SkuData.json'', ''M365SkuPricing.csv'')) { $path = Join-Path $Root "data\$n" }'; Expect = 'DATA:M365SkuData.json DATA:M365SkuPricing.csv' }
         @{ Form = 'a foreach variable in an interpolated root path'; Source = 'foreach ($n in @(''M365SkuData.json'')) { $path = "$Root\$n" }'; Expect = 'ROOT:M365SkuData.json' }
-        @{ Form = 'a foreach variable with data first and the root second (the shape of the two D2 blocks)'; Source = 'foreach ($n in @(''M365SkuData.json'', ''M365SkuPricing.csv'')) { $p = Join-Path $Root "data\$n"; if (-not (Test-Path $p)) { $p = Join-Path $Root $n } }'; Expect = 'DATA:M365SkuData.json DATA:M365SkuPricing.csv ROOT:M365SkuData.json ROOT:M365SkuPricing.csv' }
+        @{ Form = 'a foreach variable with data first and the root second (the shape the D2 shim had)'; Source = 'foreach ($n in @(''M365SkuData.json'', ''M365SkuPricing.csv'')) { $p = Join-Path $Root "data\$n"; if (-not (Test-Path $p)) { $p = Join-Path $Root $n } }'; Expect = 'DATA:M365SkuData.json DATA:M365SkuPricing.csv ROOT:M365SkuData.json ROOT:M365SkuPricing.csv' }
         @{ Form = '$_ in a pipeline fed by a literal list'; Source = '@(''M365SkuData.json'') | ForEach-Object { Join-Path $Root $_ }'; Expect = 'ROOT:M365SkuData.json' }
         @{ Form = '$_ inside "data\$_" in a pipeline fed by a literal list'; Source = '@(''M365SkuData.json'') | ForEach-Object { Join-Path $Root "data\$_" }'; Expect = 'DATA:M365SkuData.json' }
         @{ Form = '.ForEach() over a literal list'; Source = '@(''M365SkuPricing.csv'').ForEach({ Join-Path $Root $_ })'; Expect = 'ROOT:M365SkuPricing.csv' }
@@ -1214,28 +1194,9 @@ Describe 'Repo layout (R4) -- the data-path detector sees every form it claims t
     ) {
         (Get-LayoutFixtureSite $Source).Count | Should -Be 0 -Because "the detector reads paths, not mentions: $Form"
     }
-
-    It 'finds the Test-SweepTree function by name and the catalogue foreach by the list it iterates' {
-        $source = @'
-function Other-Function { foreach ($n in @('a.txt', 'b.txt')) { $x = $n } }
-function Test-SweepTree { foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) { $y = Join-Path $Path $n } }
-foreach ($decoy in @('M365SkuData.json')) { $z = $decoy }
-$names = @('M365SkuPricing.csv', 'M365SkuData.json')
-foreach ($item in $names) { $w = Join-Path $Root $item }
-'@
-        $ast = Get-LayoutAstFromText $source
-        (Find-LayoutSweepTreeFunction $ast).Count | Should -Be 1
-        $loops = Find-LayoutCatalogueLoop $ast
-        $loops.Count | Should -Be 2 -Because 'the loop in Test-SweepTree and the loop over $names both iterate both names; the one-name decoy does not'
-        $sites = Get-LayoutDataSite $ast 'fixture.ps1'
-        $inside = @($sites | Where-Object { Test-LayoutInside $_.Node (Find-LayoutSweepTreeFunction $ast)[0] })
-        $inside.Count | Should -Be 2 -Because 'two ROOT sites (one per name) sit inside Test-SweepTree'
-        $outside = @($sites | Where-Object { -not (Test-LayoutInside $_.Node (Find-LayoutSweepTreeFunction $ast)[0]) })
-        $outside.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the sites outside the block are not claimed by it'
-    }
 }
 
-Describe 'Repo layout (R4) -- production code reads the data files from data, and only the two D2 shim blocks fall back to the root' {
+Describe 'Repo layout (R4) -- production code reads the data files from data, and nothing reads them from the root' {
     BeforeAll {
         $script:scanFiles = [System.Collections.Generic.List[object]]::new()
         $scanPaths = Get-LayoutProductionFile -Root $script:repoRoot -SkipTopLevel $script:skipTopLevel
@@ -1247,26 +1208,6 @@ Describe 'Repo layout (R4) -- production code reads the data files from data, an
             $script:scanFiles.Add([pscustomobject]@{ Group = $group; Relative = $entry.Relative; Ast = $parsed.Ast; Errors = $parsed.Errors; Sites = $sites })
         }
         $script:allSites = @($script:scanFiles | ForEach-Object { $_.Sites } | ForEach-Object { $_ })
-
-        # The allow-list: exactly two entries, each found by AST node in its own file.
-        $script:allowList = @(
-            @{ Label = 'the Test-SweepTree function in tools/Invoke-SeatSweep.ps1'; File = 'tools/Invoke-SeatSweep.ps1'; Kind = 'function' }
-            @{ Label = 'the catalogue foreach in tools/SeatSweep.Worker.ps1'; File = 'tools/SeatSweep.Worker.ps1'; Kind = 'loop' }
-        )
-        $script:allowBlocks = @(foreach ($entry in $script:allowList) {
-                $scanned = @($script:scanFiles | Where-Object { $_.Relative -eq $entry.File })
-                $found = @()
-                if ($scanned.Count -eq 1) {
-                    if ($entry.Kind -eq 'function') { $found = Find-LayoutSweepTreeFunction $scanned[0].Ast } else { $found = Find-LayoutCatalogueLoop $scanned[0].Ast }
-                }
-                [pscustomobject]@{ Label = $entry.Label; File = $entry.File; Nodes = @($found) }
-            })
-        $script:outsideSites = @($script:allSites | Where-Object {
-                $site = $_
-                $inside = $false
-                foreach ($block in $script:allowBlocks) { foreach ($node in $block.Nodes) { if ($site.File -eq $block.File -and (Test-LayoutInside $site.Node $node)) { $inside = $true } } }
-                -not $inside
-            })
     }
 
     It 'scans every production PowerShell file it names, and every one of them parses' {
@@ -1483,52 +1424,23 @@ Describe 'Repo layout (R4) -- production code reads the data files from data, an
         }
     }
 
-    It 'finds <Label> exactly once, by AST node' -ForEach @(
-        @{ Label = 'the Test-SweepTree function'; Index = 0 }
-        @{ Label = 'the catalogue foreach in the worker'; Index = 1 }
+    It 'finds no ROOT read of a data file anywhere' {
+        $roots = @($script:allSites | Where-Object { $_.Kind -eq 'ROOT' } | ForEach-Object { "$($_.File):$($_.Line) reads $($_.Name) as '$($_.Candidate)'" })
+        $roots | Should -BeNullOrEmpty -Because 'the default discovery of the data files reads data/ only; the seat sweep''s root fallback (the D2 shim) went in v0.9.232'
+    }
+
+    It 'the former shim site <File> reads each catalogue name from data/ and never from the root' -ForEach @(
+        @{ File = 'tools/Invoke-SeatSweep.ps1' }
+        @{ File = 'tools/SeatSweep.Worker.ps1' }
     ) {
-        $block = $script:allowBlocks[$Index]
-        $block.Nodes.Count | Should -Be 1 -Because "$($block.Label) is found by its AST node, once"
-    }
-
-    It 'has exactly two allow-listed blocks, and exactly those two hold a ROOT read' {
-        $script:allowList.Count | Should -Be 2 -Because 'the D2 shim has two blocks; a third entry here needs the owner'
-        $holders = @($script:allowBlocks | Where-Object {
-                $block = $_
-                @($script:allSites | Where-Object { $_.Kind -eq 'ROOT' -and $_.File -eq $block.File -and $block.Nodes.Count -eq 1 -and (Test-LayoutInside $_.Node $block.Nodes[0]) }).Count -gt 0
-            })
-        $holders.Count | Should -Be 2 -Because 'non-vacuity: both blocks still read the root (the fallback for a tree from before the move); once one stops, its allow-list entry must go'
-    }
-
-    It 'finds no ROOT read of a data file outside the two allow-listed blocks' {
-        $roots = @($script:outsideSites | Where-Object { $_.Kind -eq 'ROOT' } | ForEach-Object { "$($_.File):$($_.Line) reads $($_.Name) as '$($_.Candidate)'" })
-        $roots | Should -BeNullOrEmpty -Because 'the default discovery of the data files reads data/ only'
-    }
-
-    It 'lets the allow-listed blocks read only the two catalogue names at the root' {
-        $rootInside = @($script:allSites | Where-Object { $_.Kind -eq 'ROOT' -and ($script:outsideSites -notcontains $_) })
-        $rootInside.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the allow-listed blocks do read the root'
-        $other = @($rootInside | Where-Object { $_.Name -notin $script:catalogueNames } | ForEach-Object { "$($_.File):$($_.Line) reads $($_.Name)" })
-        $other | Should -BeNullOrEmpty -Because 'the shim covers the catalogue and the price list, not the rule pack'
-    }
-
-    It 'tries data first in <Label>: a DATA site and then a ROOT site for each of the two catalogue names' -ForEach @(
-        @{ Label = 'Test-SweepTree'; Index = 0 }
-        @{ Label = 'the catalogue foreach in the worker'; Index = 1 }
-    ) {
-        $block = $script:allowBlocks[$Index]
-        $block.Nodes.Count | Should -Be 1 -Because "$($block.Label) exists"
-        $mine = @($script:allSites | Where-Object { $_.File -eq $block.File -and (Test-LayoutInside $_.Node $block.Nodes[0]) })
+        $mine = @($script:allSites | Where-Object { $_.File -eq $File })
         foreach ($name in $script:catalogueNames) {
-            $data = @($mine | Where-Object { $_.Name -eq $name -and $_.Kind -eq 'DATA' } | ForEach-Object { $_.Offset })
-            $root = @($mine | Where-Object { $_.Name -eq $name -and $_.Kind -eq 'ROOT' } | ForEach-Object { $_.Offset })
-            $data.Count | Should -BeGreaterThan 0 -Because "$($block.Label) looks in data/ for $name"
-            $root.Count | Should -BeGreaterThan 0 -Because "$($block.Label) falls back to the root for $name"
-            ($data | Measure-Object -Minimum).Minimum | Should -BeLessThan ($root | Measure-Object -Minimum).Minimum -Because "$($block.Label) tries data/ before the root for $name"
+            @($mine | Where-Object { $_.Name -eq $name -and $_.Kind -eq 'DATA' }).Count | Should -BeGreaterThan 0 -Because "$File looks in data/ for $name (non-vacuity: the detector still sees the site the shim left behind)"
+            @($mine | Where-Object { $_.Name -eq $name -and $_.Kind -eq 'ROOT' }).Count | Should -Be 0 -Because "$File no longer falls back to the root for $name"
         }
     }
 
-    It 'finds <File> reading <Name> from data/ at least <Min> time(s), outside the allow-list' -ForEach @(
+    It 'finds <File> reading <Name> from data/ at least <Min> time(s)' -ForEach @(
         @{ File = 'modules/Helpers.psm1'; Name = 'M365SkuPricing.csv'; Min = 1 }
         @{ File = 'modules/Helpers.psm1'; Name = 'M365SkuData.json'; Min = 1 }
         @{ File = 'modules/SummaryEngine.psm1'; Name = 'LOA_RulePack_M365.json'; Min = 2 }
@@ -1537,27 +1449,12 @@ Describe 'Repo layout (R4) -- production code reads the data files from data, an
         @{ File = 'tools/Update-SkuFriendlyNames.ps1'; Name = 'M365SkuData.json'; Min = 1 }
         @{ File = 'tools/Update-SkuFriendlyNames.ps1'; Name = 'M365SkuPricing.csv'; Min = 1 }
     ) {
-        $hits = @($script:outsideSites | Where-Object { $_.Kind -eq 'DATA' -and $_.File -eq $File -and $_.Name -eq $Name })
+        $hits = @($script:allSites | Where-Object { $_.Kind -eq 'DATA' -and $_.File -eq $File -and $_.Name -eq $Name })
         $hits.Count | Should -BeGreaterOrEqual $Min -Because "$File reads $Name from the data folder (Initialize-SkuData x2, the rule pack x2, Heatmap x5, Update-SkuFriendlyNames x2)"
     }
 
-    It 'finds at least six DATA sites outside the allow-list' {
-        @($script:outsideSites | Where-Object { $_.Kind -eq 'DATA' }).Count | Should -BeGreaterOrEqual 6 -Because 'non-vacuity: the detector resolves the default readers of the data folder'
-    }
-
-    It 'says in its header comment that the two allow-list entries are deleted together with the D2 shim' {
-        $tokens = $null
-        $errors = $null
-        [void][System.Management.Automation.Language.Parser]::ParseFile($script:thisFile, [ref]$tokens, [ref]$errors)
-        @($errors).Count | Should -Be 0
-        $header = [System.Collections.Generic.List[string]]::new()
-        foreach ($token in $tokens) {
-            if ($token.Kind -eq [System.Management.Automation.Language.TokenKind]::NewLine) { continue }
-            if ($token.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment) { break }
-            $header.Add($token.Text)
-        }
-        $header.Count | Should -BeGreaterThan 10 -Because 'the header is the comment block above the first statement'
-        ($header -join "`n") | Should -Match 'DELETED together with the D2 shim in the first release after this PR merges'
+    It 'finds at least six DATA sites' {
+        @($script:allSites | Where-Object { $_.Kind -eq 'DATA' }).Count | Should -BeGreaterOrEqual 6 -Because 'non-vacuity: the detector resolves the default readers of the data folder'
     }
 }
 

@@ -184,7 +184,7 @@ function Initialize-LogFile {
 
     # Write header
     Write-Log "==============================================================="
-    Write-Log "M365-LOA v0.8 - License Optimization Audit"
+    Write-Log "M365 License Optimization Audit"
     Write-Log "==============================================================="
     Write-Log "Run started: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
     Write-Log "PowerShell: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"

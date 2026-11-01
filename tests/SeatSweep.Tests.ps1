@@ -127,25 +127,17 @@ BeforeAll {
         return $definitions[0].Body.GetScriptBlock()
     }
     function script:New-LayoutTree {
-        # A tree for the layout Describes: the repository's own modules and scenarios, with the two catalogue files where the layout under test puts them.
-        # -DataDir puts them under data\, -RootCopy at the tree root; -RootCopyDiffers appends one line feed to each ROOT copy, so the two places then hold
-        # different bytes (a folded hash tells them apart, as Get-SweepFileHash folds only a CR LF pair).
-        param([Parameter(Mandatory)][string]$Path, [switch]$DataDir, [switch]$RootCopy, [switch]$RootCopyDiffers)
+        # A tree for the layout Describes: the repository's own modules and scenarios, and -- with -DataDir -- the two catalogue files under data\.
+        # Without the switch the tree holds the catalogue nowhere. (A -RootCopy switch put them at the tree root while the seat sweep's D2 shim accepted
+        # that layout; the shim went in v0.9.232 and the switch with it.)
+        param([Parameter(Mandatory)][string]$Path, [switch]$DataDir)
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
         Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $Path 'modules') -Recurse
         Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $Path 'scenarios') -Recurse
-        foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
-            $source = Join-Path $script:repoRoot "data\$n"
-            if ($DataDir) {
-                New-Item -ItemType Directory -Path (Join-Path $Path 'data') -Force | Out-Null
-                Copy-Item -LiteralPath $source -Destination (Join-Path $Path 'data')
-            }
-            if ($RootCopy) {
-                Copy-Item -LiteralPath $source -Destination $Path
-                if ($RootCopyDiffers) {
-                    $bytes = [System.IO.File]::ReadAllBytes($source)
-                    [System.IO.File]::WriteAllBytes((Join-Path $Path $n), [byte[]]($bytes + [byte]10))
-                }
+        if ($DataDir) {
+            New-Item -ItemType Directory -Path (Join-Path $Path 'data') -Force | Out-Null
+            foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
+                Copy-Item -LiteralPath (Join-Path $script:repoRoot "data\$n") -Destination (Join-Path $Path 'data')
             }
         }
         return $Path
@@ -3887,15 +3879,13 @@ Describe 'Invoke-SeatSweep.ps1 -- a baseline copy that differs only in line endi
 }
 
 # ============================================================================================
-# THE ROOT-FOLDER MOVE (decision D2): the two catalogue files moved from the repository root into data/. The first sweep after it compares a baseline
-# exported from a commit BEFORE the move (the catalogue at the tree root) with a candidate AFTER it (the catalogue in data/). Both trees must sweep, and
-# the move must not read as a catalogue removed plus a catalogue added -- that would set sharedCodeChanged and weaken the outside-touched gate for a
-# change that touched no catalogue. Test-SweepTree accepts data/<name> first and <name> at the root second, per file; the worker looks in the same
-# order and records the hash under the BARE name in both layouts.
-# The root leg is a shim for trees from before the move and goes in the first release after it (the tool's own comments say so): the old-layout Describe
-# and the root-only, split and both-places cases below go with it; what stays is the data/ cases and the cases for a tree that holds the files nowhere.
+# THE ROOT-FOLDER MOVE (decision D2): the two catalogue files moved from the repository root into data/ (PR #381). The first sweep after it compared a
+# baseline from BEFORE the move with a candidate after it through a shim that accepted the catalogue at the tree root as well: Test-SweepTree and the
+# worker looked in data/ first and at the root second. The shim went in v0.9.232, the first release after the move, as the tool's own comments said it
+# would: Test-SweepTree now names data\<file> among what a tree needs, so a tree from before the move is REFUSED by name, and the worker hashes the
+# catalogue from data/ alone, still under the BARE file name (the key the comparator reads).
 # ============================================================================================
-Describe 'Invoke-SeatSweep.ps1 -- Test-SweepTree takes the catalogue files from data/ first and from the tree root second, and names what a tree lacks' {
+Describe 'Invoke-SeatSweep.ps1 -- Test-SweepTree takes the catalogue files from data/ only, refuses a tree that keeps them at its root, and names what a tree lacks' {
     # The function under test is the tool's own, lifted off its AST (Get-SweepTreeCheck). The trees are stubs: the function only asks whether the four
     # modules, the scenarios folder and the two catalogue files exist, so empty files are enough to say which layout a tree is in.
     BeforeAll {
@@ -3919,7 +3909,6 @@ Describe 'Invoke-SeatSweep.ps1 -- Test-SweepTree takes the catalogue files from 
         $both = @('M365SkuData.json', 'M365SkuPricing.csv')
         $script:ltDataOnly = New-LtStubTree -Name 'data-only' -DataFiles $both
         $script:ltRootOnly = New-LtStubTree -Name 'root-only' -RootFiles $both
-        $script:ltBoth = New-LtStubTree -Name 'both' -DataFiles $both -RootFiles $both
         $script:ltSplit = New-LtStubTree -Name 'split' -DataFiles @('M365SkuData.json') -RootFiles @('M365SkuPricing.csv')
         $script:ltNeither = New-LtStubTree -Name 'neither'
         $script:ltOnlyPricing = New-LtStubTree -Name 'only-pricing' -DataFiles @('M365SkuPricing.csv')
@@ -3928,186 +3917,86 @@ Describe 'Invoke-SeatSweep.ps1 -- Test-SweepTree takes the catalogue files from 
     It 'accepts a tree whose catalogue files are in data/ only (the moved layout)' {
         Get-LtVerdict $script:ltDataOnly | Should -BeNullOrEmpty
     }
-    It 'accepts a tree whose catalogue files are at the tree root only (a tree from before the move)' {
-        Get-LtVerdict $script:ltRootOnly | Should -BeNullOrEmpty
+    It 'refuses a tree whose catalogue files sit at the tree root only (a tree from before the move) and names both files where it looked' {
+        Test-Path -LiteralPath (Join-Path $script:ltRootOnly 'M365SkuData.json') | Should -BeTrue -Because 'non-vacuity: the root copy is there, and is not what the check asks for'
+        Get-LtVerdict $script:ltRootOnly 'Baseline' | Should -Be "Baseline tree $($script:ltRootOnly) is missing: data\M365SkuData.json, data\M365SkuPricing.csv"
     }
-    It 'accepts a tree that holds the files in both places' {
-        Get-LtVerdict $script:ltBoth | Should -BeNullOrEmpty
-    }
-    It 'resolves each file on its own: one in data/ and the other at the root is accepted' {
-        Get-LtVerdict $script:ltSplit | Should -BeNullOrEmpty
+    It 'resolves each file on its own: one in data/ and the other at the root names only the one at the root' {
+        Get-LtVerdict $script:ltSplit 'Candidate' | Should -Be "Candidate tree $($script:ltSplit) is missing: data\M365SkuPricing.csv"
     }
     It 'names both catalogue files when a tree holds neither of them anywhere' {
-        Get-LtVerdict $script:ltNeither 'Baseline' | Should -Be "Baseline tree $($script:ltNeither) is missing: M365SkuData.json, M365SkuPricing.csv"
+        Get-LtVerdict $script:ltNeither 'Baseline' | Should -Be "Baseline tree $($script:ltNeither) is missing: data\M365SkuData.json, data\M365SkuPricing.csv"
     }
     It 'names only the file that is nowhere' {
-        Get-LtVerdict $script:ltOnlyPricing 'Candidate' | Should -Be "Candidate tree $($script:ltOnlyPricing) is missing: M365SkuData.json"
+        Get-LtVerdict $script:ltOnlyPricing 'Candidate' | Should -Be "Candidate tree $($script:ltOnlyPricing) is missing: data\M365SkuData.json"
     }
     It 'still names what else a tree lacks (control: the check is not only about the catalogue)' {
         Get-LtVerdict $script:ltNoScenarios 'Candidate' | Should -Be "Candidate tree $($script:ltNoScenarios) is missing: scenarios"
     }
 }
 
-Describe 'Invoke-SeatSweep.ps1 -- a baseline from before the move (catalogue at the tree root) sweeps against the moved layout, and the worker keeps one hash key for the catalogue in both layouts' {
-    # THE OLD-LAYOUT TREE IS SYNTHETIC -- a compatibility fixture, not historical evidence (the sweep against the real pinned pre-move commit is that proof).
-    # It is a PATCHED COPY of this tree's own modules and scenarios, never an export of an old commit: the two catalogue files sit at the tree root only,
-    # and in the copied modules/Helpers.psm1 exactly Initialize-SkuData's two default joins are put back to the root form. An unmodified Helpers beside a
-    # root-only catalogue would be an INVALID fixture: it reads data/, finds nothing and prices every licence at zero.
-    BeforeAll {
-        $script:rlSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
-        $script:rlCheck = Get-SweepTreeCheck
-        $script:rlOld = New-LayoutTree -Path (Join-Path $TestDrive 'layout-old') -RootCopy
-        $helpers = Join-Path $script:rlOld 'modules\Helpers.psm1'
-        $source = [System.IO.File]::ReadAllText($helpers)
-        foreach ($swap in @(
-            @{ Old = "Join-Path `$ScriptRoot 'data\M365SkuPricing.csv'"; New = 'Join-Path $ScriptRoot "M365SkuPricing.csv"' },
-            @{ Old = "Join-Path `$ScriptRoot 'data\M365SkuData.json'"; New = 'Join-Path $ScriptRoot "M365SkuData.json"' }
-        )) {
-            [regex]::Matches($source, [regex]::Escape($swap.Old)).Count | Should -Be 1 -Because "the copied Helpers holds $($swap.Old) exactly once"
-            $source = $source.Replace($swap.Old, $swap.New)
-        }
-        [System.IO.File]::WriteAllText($helpers, $source, [System.Text.UTF8Encoding]::new($false))
-        $script:rlOldSource = $source
-        $parseTokens = $null
-        $parseErrors = $null
-        [void][System.Management.Automation.Language.Parser]::ParseFile($helpers, [ref]$parseTokens, [ref]$parseErrors)
-        $script:rlOldParseErrors = @($parseErrors).Count
-
-        # The real shape of the first sweep after the move: the pre-move tree is the BASELINE, this repository the CANDIDATE.
-        $script:rlOut = Join-Path $TestDrive 'layout-old-vs-repo'
-        $script:rlError = $null
-        $script:rlDiff = $null
-        try {
-            $script:rlDiff = & $script:rlSweep -BaselinePath $script:rlOld -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
-                -Shapes @('gMbx') -Stacks @('SPE_E3') -OutputDirectory $script:rlOut -BaselineLabel 'pre-move' -CandidateLabel 'repo' -TimeoutSeconds 900 -PassThru
-        } catch { $script:rlError = "$($_.Exception.Message)" }
-        $script:rlBase = $null
-        $script:rlCand = $null
-        if (Test-Path -LiteralPath (Join-Path $script:rlOut 'run-baseline.json')) { $script:rlBase = Get-Content -LiteralPath (Join-Path $script:rlOut 'run-baseline.json') -Raw | ConvertFrom-Json }
-        if (Test-Path -LiteralPath (Join-Path $script:rlOut 'run-candidate.json')) { $script:rlCand = Get-Content -LiteralPath (Join-Path $script:rlOut 'run-candidate.json') -Raw | ConvertFrom-Json }
-    }
-    It 'is a patched copy of this tree: the catalogue at the tree root only, no data/ folder, Initialize-SkuData''s two joins in the root form, and a module that still parses' {
-        foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
-            Test-Path -LiteralPath (Join-Path $script:rlOld $n) | Should -BeTrue
-            Test-Path -LiteralPath (Join-Path $script:rlOld "data\$n") | Should -BeFalse
-        }
-        Test-Path -LiteralPath (Join-Path $script:rlOld 'data') | Should -BeFalse
-        $script:rlOldSource.Contains('Join-Path $ScriptRoot "M365SkuPricing.csv"') | Should -BeTrue
-        $script:rlOldSource.Contains('Join-Path $ScriptRoot "M365SkuData.json"') | Should -BeTrue
-        $script:rlOldSource.Contains("Join-Path `$ScriptRoot 'data\") | Should -BeFalse -Because 'no data/ join is left in the copied Helpers'
-        $script:rlOldParseErrors | Should -Be 0
-        # Control: this tree's own Helpers reads data/, so the patch is a real difference -- and exactly the two joins: put back, the copy is this tree's file.
-        $own = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'modules\Helpers.psm1'))
-        $own.Contains("Join-Path `$ScriptRoot 'data\M365SkuPricing.csv'") | Should -BeTrue
-        $restored = $script:rlOldSource.Replace('Join-Path $ScriptRoot "M365SkuPricing.csv"', "Join-Path `$ScriptRoot 'data\M365SkuPricing.csv'").Replace('Join-Path $ScriptRoot "M365SkuData.json"', "Join-Path `$ScriptRoot 'data\M365SkuData.json'")
-        ($restored -ceq $own) | Should -BeTrue -Because 'the copied Helpers differs from this tree''s only in Initialize-SkuData''s two default joins'
-    }
-    It 'passes the tool''s own tree check as a baseline, and so does this repository as the candidate' {
-        { & $script:rlCheck -Path $script:rlOld -What 'Baseline' } | Should -Not -Throw
-        { & $script:rlCheck -Path $script:repoRoot -What 'Candidate' } | Should -Not -Throw
-    }
-    It 'sweeps with the old-layout tree as the baseline and this repository as the candidate, compares a seat and PASSES' {
-        $script:rlError | Should -BeNullOrEmpty
-        $script:rlDiff | Should -Not -BeNullOrEmpty
-        $script:rlDiff.seatsCompared | Should -BeGreaterThan 0
-        # Same modules, same scenarios, same catalogue, only the layout differs: nothing may differ, so the old side really loaded both files from the root.
-        $script:rlDiff.seatsDiffering | Should -Be 0
-        $script:rlDiff.invariants.scenarioErrors.baseline | Should -Be 0
-        $script:rlDiff.invariants.scenarioErrors.candidate | Should -Be 0
-        $script:rlDiff.invariants.verdict | Should -Be 'PASS'
-    }
-    It 'prices the seat from the catalogue on both sides: the same annual cost, above zero' {
-        $script:rlBase | Should -Not -BeNullOrEmpty -Because $script:rlError
-        $script:rlCand | Should -Not -BeNullOrEmpty -Because $script:rlError
-        $baseSeat = @($script:rlBase.seats)[0]
-        $candSeat = @($script:rlCand.seats)[0]
-        $baseSeat.seat | Should -Be 'Enterprise/pstn=False/gMbx/SPE_E3'
-        $candSeat.seat | Should -Be $baseSeat.seat
-        [decimal]$baseSeat.annual | Should -BeGreaterThan 0 -Because 'the old side loaded its prices from the catalogue at the tree root'
-        [decimal]$candSeat.annual | Should -Be ([decimal]$baseSeat.annual)
-    }
-    It 'records the two catalogue files under their bare names on both sides, and no other file outside scenarios/ and modules/' {
-        $script:rlBase | Should -Not -BeNullOrEmpty -Because $script:rlError
-        $script:rlCand | Should -Not -BeNullOrEmpty -Because $script:rlError
-        foreach ($run in @($script:rlBase, $script:rlCand)) {
-            $names = @($run.files.PSObject.Properties.Name | Where-Object { $_ -notmatch '^(scenarios|modules)/' } | Sort-Object)
-            $names | Should -Be @('M365SkuData.json', 'M365SkuPricing.csv')
-        }
-    }
-    It 'hashes the old side''s catalogue files from the tree root and the current side''s from data/' {
-        $script:rlBase | Should -Not -BeNullOrEmpty -Because $script:rlError
-        $script:rlCand | Should -Not -BeNullOrEmpty -Because $script:rlError
-        foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
-            Test-Path -LiteralPath (Join-Path $script:repoRoot $n) | Should -BeFalse -Because 'this repository keeps the catalogue in data/ only, so the current side can only be hashed from there'
-            $script:rlBase.files.$n | Should -Be (Get-SweepFileHash -Path (Join-Path $script:rlOld $n))
-            $script:rlCand.files.$n | Should -Be (Get-SweepFileHash -Path (Join-Path $script:repoRoot "data\$n"))
-        }
-    }
-    It 'reports no catalogue file added, removed or modified across the move: the keys match and the content is the same' {
-        $script:rlDiff | Should -Not -BeNullOrEmpty -Because $script:rlError
-        @($script:rlDiff.touched.data.added).Count | Should -Be 0
-        @($script:rlDiff.touched.data.removed).Count | Should -Be 0
-        @($script:rlDiff.touched.data.modified).Count | Should -Be 0
-    }
-}
-
-Describe 'Invoke-SeatSweep.ps1 -- a candidate copy with the catalogue in data/ alone is hashed from data/, and so is a tree that holds it in both places (data/ wins)' {
-    # The second half is a RESOLVER test: the worker looks in data/ first, so where both places hold a file, data/ wins. It does NOT claim that a legacy
-    # Helpers would load the data/ files (it would not; the old-layout tree above is the one that models a legacy Helpers). It pins which of the two
-    # copies the sweep identifies a tree by -- the root copy here differs from the data/ copy by one line feed, so a worker that read the root first
-    # records another hash. The baseline is the both-places tree, the candidate a copy with data/ alone.
+Describe 'Invoke-SeatSweep.ps1 -- a candidate copy with the catalogue in data/ is hashed from data/ under the bare names, and sweeps identical to this repository' {
+    # The worker records the two catalogue hashes under the BARE file names (the key the comparator reads). This pins where it reads them from and under
+    # which key, on a copy of this tree whose catalogue sits in data/ alone, swept as the CANDIDATE against this repository as the baseline.
     BeforeAll {
         $script:bhSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
         $script:bhCheck = Get-SweepTreeCheck
-        $script:bhBoth = New-LayoutTree -Path (Join-Path $TestDrive 'layout-both') -DataDir -RootCopy -RootCopyDiffers
         $script:bhNew = New-LayoutTree -Path (Join-Path $TestDrive 'layout-data-only') -DataDir
-        $script:bhOut = Join-Path $TestDrive 'layout-both-vs-data'
+        $script:bhOut = Join-Path $TestDrive 'layout-repo-vs-data'
         $script:bhError = $null
         $script:bhDiff = $null
         try {
-            $script:bhDiff = & $script:bhSweep -BaselinePath $script:bhBoth -CandidatePath $script:bhNew -Families 'Enterprise' -PstnData $false `
-                -Shapes @('gMbx') -Stacks @('SPE_E3') -OutputDirectory $script:bhOut -BaselineLabel 'both-places' -CandidateLabel 'data-only' -TimeoutSeconds 900 -PassThru
+            $script:bhDiff = & $script:bhSweep -BaselinePath $script:repoRoot -CandidatePath $script:bhNew -Families 'Enterprise' -PstnData $false `
+                -Shapes @('gMbx') -Stacks @('SPE_E3') -OutputDirectory $script:bhOut -BaselineLabel 'repo' -CandidateLabel 'data-only' -TimeoutSeconds 900 -PassThru
         } catch { $script:bhError = "$($_.Exception.Message)" }
         $script:bhBase = $null
         $script:bhCand = $null
         if (Test-Path -LiteralPath (Join-Path $script:bhOut 'run-baseline.json')) { $script:bhBase = Get-Content -LiteralPath (Join-Path $script:bhOut 'run-baseline.json') -Raw | ConvertFrom-Json }
         if (Test-Path -LiteralPath (Join-Path $script:bhOut 'run-candidate.json')) { $script:bhCand = Get-Content -LiteralPath (Join-Path $script:bhOut 'run-candidate.json') -Raw | ConvertFrom-Json }
     }
-    It 'accepts a candidate copy whose catalogue is in data/ only and hashes both files from there' {
-        { & $script:bhCheck -Path $script:bhNew -What 'Candidate' } | Should -Not -Throw
+    It 'is a copy whose catalogue is in data/ only, and that copy is this repository''s own file (non-vacuity)' {
         foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
             Test-Path -LiteralPath (Join-Path $script:bhNew $n) | Should -BeFalse -Because 'the candidate copy keeps the files in data/ only'
             Test-Path -LiteralPath (Join-Path $script:bhNew "data\$n") | Should -BeTrue
-        }
-        $script:bhCand | Should -Not -BeNullOrEmpty -Because $script:bhError
-        foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
-            $script:bhCand.files.$n | Should -Be (Get-SweepFileHash -Path (Join-Path $script:bhNew "data\$n"))
+            Get-SweepFileHash -Path (Join-Path $script:bhNew "data\$n") | Should -Be (Get-SweepFileHash -Path (Join-Path $script:repoRoot "data\$n"))
         }
     }
-    It 'holds different bytes in the two places, and the data/ copy is this repository''s own file (non-vacuity)' {
-        foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
-            $rootHash = Get-SweepFileHash -Path (Join-Path $script:bhBoth $n)
-            $dataHash = Get-SweepFileHash -Path (Join-Path $script:bhBoth "data\$n")
-            $rootHash | Should -Not -Be $dataHash
-            $dataHash | Should -Be (Get-SweepFileHash -Path (Join-Path $script:repoRoot "data\$n"))
-        }
+    It 'passes the tool''s own tree check as the candidate, and so does this repository as the baseline' {
+        { & $script:bhCheck -Path $script:bhNew -What 'Candidate' } | Should -Not -Throw
+        { & $script:bhCheck -Path $script:repoRoot -What 'Baseline' } | Should -Not -Throw
     }
-    It 'passes the tool''s own tree check and sweeps' {
-        { & $script:bhCheck -Path $script:bhBoth -What 'Baseline' } | Should -Not -Throw
+    It 'sweeps, compares a seat and PASSES with nothing differing (same modules, scenarios and catalogue on both sides)' {
         $script:bhError | Should -BeNullOrEmpty
         $script:bhDiff | Should -Not -BeNullOrEmpty
         $script:bhDiff.seatsCompared | Should -BeGreaterThan 0
         $script:bhDiff.seatsDiffering | Should -Be 0
+        $script:bhDiff.invariants.scenarioErrors.baseline | Should -Be 0
+        $script:bhDiff.invariants.scenarioErrors.candidate | Should -Be 0
         $script:bhDiff.invariants.verdict | Should -Be 'PASS'
     }
-    It 'records the data/ copy''s hash and not the root copy''s, under the bare names' {
+    It 'prices the seat from the catalogue on both sides: the same annual cost, above zero' {
         $script:bhBase | Should -Not -BeNullOrEmpty -Because $script:bhError
+        $script:bhCand | Should -Not -BeNullOrEmpty -Because $script:bhError
+        $baseSeat = @($script:bhBase.seats)[0]
+        $candSeat = @($script:bhCand.seats)[0]
+        $baseSeat.seat | Should -Be 'Enterprise/pstn=False/gMbx/SPE_E3'
+        $candSeat.seat | Should -Be $baseSeat.seat
+        [decimal]$candSeat.annual | Should -BeGreaterThan 0 -Because 'the candidate copy loaded its prices from data/'
+        [decimal]$candSeat.annual | Should -Be ([decimal]$baseSeat.annual)
+    }
+    It 'records the two catalogue files under their bare names on both sides, hashed from data/, and no other file outside scenarios/ and modules/' {
+        $script:bhBase | Should -Not -BeNullOrEmpty -Because $script:bhError
+        $script:bhCand | Should -Not -BeNullOrEmpty -Because $script:bhError
+        foreach ($run in @($script:bhBase, $script:bhCand)) {
+            $names = @($run.files.PSObject.Properties.Name | Where-Object { $_ -notmatch '^(scenarios|modules)/' } | Sort-Object)
+            $names | Should -Be @('M365SkuData.json', 'M365SkuPricing.csv')
+        }
         foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) {
-            $script:bhBase.files.$n | Should -Be (Get-SweepFileHash -Path (Join-Path $script:bhBoth "data\$n"))
-            $script:bhBase.files.$n | Should -Not -Be (Get-SweepFileHash -Path (Join-Path $script:bhBoth $n))
+            $script:bhCand.files.$n | Should -Be (Get-SweepFileHash -Path (Join-Path $script:bhNew "data\$n"))
+            $script:bhBase.files.$n | Should -Be (Get-SweepFileHash -Path (Join-Path $script:repoRoot "data\$n"))
         }
     }
-    It 'therefore reports the catalogue unmodified beside a tree that holds data/ alone' {
+    It 'reports no catalogue file added, removed or modified' {
         $script:bhDiff | Should -Not -BeNullOrEmpty -Because $script:bhError
         @($script:bhDiff.touched.data.added).Count | Should -Be 0
         @($script:bhDiff.touched.data.removed).Count | Should -Be 0
@@ -4154,7 +4043,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a tree that holds the catalogue nowhere is ref
     It 'exits with code 1 and names both missing files when the BASELINE holds no catalogue' {
         $script:nvAsBaseline.ExitCode | Should -Be 1 -Because $script:nvAsBaseline.StdErr
         $script:nvAsBaseline.Flat | Should -Match 'Baselinetree'
-        $script:nvAsBaseline.Flat | Should -Match 'ismissing:M365SkuData\.json,M365SkuPricing\.csv'
+        $script:nvAsBaseline.Flat | Should -Match 'ismissing:data\\M365SkuData\.json,data\\M365SkuPricing\.csv'
     }
     It 'starts no worker for it: the output directory holds no job, wrapper, pid or run file' {
         Test-Path -LiteralPath $script:nvOutBaseline | Should -BeTrue -Because 'the baseline is checked after the output directory is created'
@@ -4163,7 +4052,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a tree that holds the catalogue nowhere is ref
     It 'refuses a CANDIDATE that holds no catalogue just as hard, and before it creates the output directory' {
         $script:nvAsCandidate.ExitCode | Should -Be 1 -Because $script:nvAsCandidate.StdErr
         $script:nvAsCandidate.Flat | Should -Match 'Candidatetree'
-        $script:nvAsCandidate.Flat | Should -Match 'ismissing:M365SkuData\.json,M365SkuPricing\.csv'
+        $script:nvAsCandidate.Flat | Should -Match 'ismissing:data\\M365SkuData\.json,data\\M365SkuPricing\.csv'
         Test-Path -LiteralPath $script:nvOutCandidate | Should -BeFalse
     }
 }
