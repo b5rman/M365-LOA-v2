@@ -1,4 +1,4 @@
-# M365 License Optimization Report
+# M365 License Optimization Assessment
 
 A PowerShell script that audits Microsoft 365 license usage across a tenant and produces
 actionable optimization assessments. Designed for consultants and IT admins running
