@@ -416,8 +416,8 @@ BeforeAll {
         if ($bullets.Count -lt 2) { throw "$Name : the card renders as a bullet list (found $($bullets.Count))" }
         $longest = 0
         foreach ($b in $bullets) {
-            if ($b -cnotmatch '^[A-Z0-9]') { throw "$Name : a bullet opens on a capital: $b" }
-            if ($b -notmatch '[.!?]$') { throw "$Name : a bullet is a whole sentence: $b" }
+            if ($b -cnotmatch '^[A-Z0-9]') { throw "$Name : a bullet does not open on a capital or a digit: $b" }
+            if ($b -notmatch '[.!?]$') { throw "$Name : a bullet is not a whole sentence, it does not end in . ! or ?: $b" }
             $words = @($b -split '\s+' | Where-Object { $_ }).Count
             if ($words -gt 40) { throw "$Name : rendered bullet over 40 words ($words): $b" }
             if ($words -gt $longest) { $longest = $words }
@@ -1218,7 +1218,7 @@ Describe 'Kiosk already held -- the cards that read 205''s claim' {
         $expected | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
     }
 
-    It '275 owns the zero-email F3 + Plan 1 mailbox: 205 stays silent, the Plan 1 is claimed once, and the row stays below the seat''s cost' {
+    It '275 owns the zero-email F3 + Plan 1 mailbox: 205 stays silent, the Plan 1 is booked once by 275 beside the F3 to F1 card, and the row stays below the seat''s cost' {
         $silent = @{ EmailSend = 0; EmailReceive = 0; EmailTotal = 0; EmailRead = 0 }
         $seat = New-KhOwaSeat -Skus $script:khF3P1 -Override $silent
         $recs = Invoke-KhSet -Seat $seat
@@ -1227,6 +1227,8 @@ Describe 'Kiosk already held -- the cards that read 205''s claim' {
         $shelf.Count | Should -Be 1 -Because 'non-vacuity: 275 fires on the zero-email seat'
         $shelf[0].Savings | Should -Be ([decimal]42.00)
         @($shelf[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGESTANDARD')
+        $bookedTags = @($recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag } | Sort-Object -Unique) -join ','
+        $bookedTags | Should -BeExactly 'EXO_SHELFWARE,F3_TO_F1' -Because '275 books the Plan 1 and 265 books the F3 to F1 move, each on its own license; a third booked card, 205 above all, would count the Plan 1 again'
         (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
     }
 

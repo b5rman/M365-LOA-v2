@@ -7888,7 +7888,6 @@ function Get-SwitchedOffKioskLicenses {
     .PARAMETER SkuData
         Optional catalogue; the tenant's, then the module-scope one otherwise.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The noun mirrors Get-SwitchedOffArchiveLicenses: it names the held licenses it returns.')]
     param(
         [Parameter(Mandatory)][AllowNull()] $Ctx,
         [Parameter(Mandatory)][AllowNull()] $Tenant,
