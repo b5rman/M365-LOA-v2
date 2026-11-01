@@ -551,18 +551,18 @@ Current: **v0.9.232** -- latest change below; the full history (237 entries) is 
   or names the old monolithic script, and its `-OutputFolder` help says the default is the output
   folder beside the script, which it has always been.
 
-- **Usage reports (stage 2) download in parallel again, up to six at a time.** Since April 2026
+- **Usage reports download in parallel again, up to six at a time.** Since April 2026
   every run had quietly fallen back to downloading them one after another: the token the parallel
   downloads need was read from a request that had lost it on a redirect. The token is now taken
   from a call Microsoft Graph answers itself, with a permission the app registration already has;
   no new permission. When the parallel downloads cannot start, the console and the log now say why.
 
-- **The audit-log read at the end of stage 3 reports on the console.** One line comes before it
-  starts, saying how many searches are submitted and waiting and how many minutes it waits at most.
-  About once a minute one more line says it is still waiting, and a closing line says why it
-  stopped: nothing left to read, the time limit, submitting stopped, or an unexpected error. Before,
-  its only feedback was a progress bar, which many hosts do not show and no transcript carries; a
-  run could look hung for up to fifteen minutes.
+- **The audit-log read at the end of the data collection reports on the console.** One line comes
+  before it starts, saying how many searches are submitted and waiting and how many minutes it
+  waits at most. About once a minute one more line says it is still waiting, and a closing line
+  says why it stopped: nothing left to read, the time limit, submitting stopped, or an unexpected
+  error. Before, its only feedback was a progress bar, which many hosts do not show and no
+  transcript carries; a run could look hung for up to fifteen minutes.
 
 - **Maintainers' tooling reads the catalogue from `data/` only.** The seat sweep, the check that
   a change moves no figure, no longer accepts a tree with the catalogue at the repository root. The
