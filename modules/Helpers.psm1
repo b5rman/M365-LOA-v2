@@ -7782,6 +7782,166 @@ function Get-SwitchedOffArchiveClause {
     return "The held $list have their archive plans switched off for this account"
 }
 
+function Test-SkuProvidesExchangeKiosk {
+    <#
+    .SYNOPSIS
+        Returns $true when holding this licence gives the account an Exchange Online Kiosk mailbox:
+        the Exchange Online Kiosk licence itself, or a mailbox licence whose own catalogue row
+        carries the Kiosk plan.
+    .DESCRIPTION
+        2026-11-01 (owner decision of 2026-10-03). 205-ExchangeKiosk proposed buying Exchange Online
+        Kiosk for a standalone Exchange Online (Plan 1) mailbox on a seat whose other licence already
+        includes it -- Microsoft 365 F3 (SPE_F1), Office 365 F3 (DESKLESSPACK) and their EEA (no Teams)
+        editions, whose rows carry EXCHANGEDESKLESS, or a standalone Kiosk licence -- and booked the
+        Plan 1 to Kiosk difference where removing the Plan 1 saves its whole price. This is the
+        predicate it asks instead of naming part numbers.
+
+        THE ANSWER RAISES A FIGURE (21.24 a year becomes 42.00), so it is a determined yes or nothing.
+        A holder is a provider when (a) the part number IS EXCHANGEDESKLESS, or (b) the HELD spelling's
+        own suiteIncludes row carries EXCHANGEDESKLESS (no hop to a canonical spelling, as
+        Test-SkuIsArchiveAddOn and Build-UserContext read it) AND Get-SkuMailboxGrant answers its
+        determined 'Yes'. The three-state reader is asked, never the boolean Test-SkuGrantsMailbox:
+        its 'Yes' is the one determined positive, 'No' (Microsoft 365 F1's 'CalendarOnly' profile,
+        which overrides a Kiosk token should a row ever gain one) and 'Unknown' stay apart, and the
+        boolean's documented default leans toward ASSUMING a mailbox -- the safe direction for the hold
+        hedges that read it and the wrong one for a predicate that raises a saving. On today's
+        catalogue the two readers agree and exactly five spellings answer yes; asking the three-state
+        reader keeps this predicate on the determined answer should they ever part. Anything but a
+        determined yes leaves the seat on the purchase-Kiosk path, which understates and never
+        overstates.
+
+        Any other EXCHANGE* part number is another plan (Plan 1, Plan 2, an archive, POP) and never
+        answers yes, whatever a row says. A spelling with no row of its own answers no -- the standalone
+        Teams licence the catalogue names without a row makes no statement about its plans here.
+        FAILS CLOSED to $false on a blank spelling, on an absent catalogue and on one without a
+        SuiteIncludes table, except the Kiosk licence's own part number, which needs no row. Whether
+        the plan is switched off for a user is a separate question (Get-SwitchedOffKioskLicenses): a
+        switched-off plan is still held and paid for.
+    .PARAMETER Sku
+        The part number, in the spelling actually held.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = (($Sku -replace '[\u200B\uFEFF]', '').Trim())
+    if ($clean -ieq 'EXCHANGEDESKLESS') { return $true }
+    if ($clean.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $catalogue = if ($null -ne $SkuData) { $SkuData } else { $script:SkuData }
+    if (-not ($catalogue -is [System.Collections.IDictionary]) -or -not $catalogue.Contains('SuiteIncludes')) { return $false }
+    $rows = $catalogue['SuiteIncludes']
+    if (-not ($rows -is [System.Collections.IDictionary]) -or -not $rows.Contains($clean)) { return $false }
+    $carriesKiosk = @(@($rows[$clean]) | Where-Object { "$_".Trim() -ieq 'EXCHANGEDESKLESS' }).Count -gt 0
+    if (-not $carriesKiosk) { return $false }
+    return ((Get-SkuMailboxGrant -Sku $clean -SkuData $catalogue) -eq 'Yes')
+}
+
+function Get-SwitchedOffKioskLicenses {
+    <#
+    .SYNOPSIS
+        The held licences that provide Exchange Online Kiosk and have the Kiosk plan switched off for this
+        user, and WHICH source of the inventory said so -- as ONE object, @{ Licenses; Evidence }.
+    .DESCRIPTION
+        2026-11-01. Microsoft does not let Exchange Online Kiosk (EXCHANGE_S_DESKLESS) and Exchange Online
+        (Plan 1) (EXCHANGE_S_STANDARD) be assigned to one user at the same time (Microsoft Learn, "Product
+        names and service plan identifiers for licensing", "Service plans that cannot be assigned at the same
+        time", read 2026-11-01), so a Microsoft 365 F3 holder given a standalone Plan 1 normally has F3's
+        Kiosk plan switched off. 205-ExchangeKiosk reads this to say that plan goes back on in the same change
+        that removes the Plan 1 -- but only where the evidence supports saying so, which is why the answer is
+        one object with two fields and not a list of names.
+
+        Licenses  the part numbers, in SkuList order, as a [string[]] that is empty and never $null.
+        Evidence  which source answered:
+          'PerLicence'  SkuInventory's UserLicenseOffTokensMap (PR #326: UPN -> part number -> that
+                        licence's own switched-off plan names and tokens) is a table and names a licence that
+                        carries the Kiosk plan (its row, or the part number itself) with it off. It is
+                        AUTHORITATIVE: it says which licence, and a Kiosk licence whose own plan is live
+                        beside a switched-off F3 is not named.
+          'PerUser'     that map is NOT a table (an inventory from before PR #326, or a hand-built tenant), the
+                        per-user set (UserDisabledPlansMap) is, and its entry for the user carries the Kiosk
+                        token or Microsoft's plan name. The set cannot say which licence: SkuInventory's
+                        Get-LoaUserDisabledPlanSet runs its "still provided live by another held licence" check
+                        only for the tokens of $script:LoaExplicitPlanAliases (the archive and Power BI Pro),
+                        so the Kiosk token joins the set on ANY held licence's disabled plan, and with an F3
+                        off beside a live standalone Kiosk the set carries it for both. Every held provider is
+                        named, and the evidence says the names over-read.
+          'None'        a table answered and nothing is off: no licence carries the plan with it off, or the
+                        per-user entry holds no Kiosk spelling. The MAP's presence decides, not the user's
+                        entry -- the inventory builds both maps from the same assignments, so a user with no
+                        entry in a present map has nothing off, and the per-user set is NOT consulted.
+          'Unknown'     neither map is a table, or the user cannot be identified: nothing establishes either
+                        state.
+
+        EVIDENCE DECIDES WORDING ONLY. The figure a card books follows the entitlement (the Kiosk is held and
+        paid for either way); a card says the plan IS switched off only on 'PerLicence' evidence naming the
+        provider it chose, and asks the reader to verify it on 'PerUser' and 'Unknown'.
+
+        Null-safe on every input (ScenarioEngine swallows a throw inside an Evaluate block, which would drop
+        the user's whole assessment): a null context or tenant, a context with no UPN or SkuList, a map that is
+        no table. Read from a table or an object, as Get-LoaUserLicenseOffEntry reads them.
+    .OUTPUTS
+        System.Management.Automation.PSCustomObject -- one object; read .Licenses (wrap it in @(...) to count)
+        and .Evidence.
+    .PARAMETER SkuData
+        Optional catalogue; the tenant's, then the module-scope one otherwise.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The noun mirrors Get-SwitchedOffArchiveLicenses: it names the held licenses it returns.')]
+    param(
+        [Parameter(Mandatory)][AllowNull()] $Ctx,
+        [Parameter(Mandatory)][AllowNull()] $Tenant,
+        $SkuData
+    )
+    $licenses = [string[]]@()
+    $evidence = 'Unknown'
+    if ($null -ne $Ctx -and $null -ne $Tenant) {
+        $upn = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('UPN')) {
+            "$($Ctx['UPN'])".Trim()
+        } elseif ($Ctx.PSObject.Properties['UPN']) { "$($Ctx.UPN)".Trim() } else { '' }
+        $byLicenceMap = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserLicenseOffTokensMap')) {
+            $Tenant['UserLicenseOffTokensMap']
+        } elseif ($Tenant.PSObject.Properties['UserLicenseOffTokensMap']) {
+            $Tenant.UserLicenseOffTokensMap
+        } else { $null }
+        $perUserMap = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserDisabledPlansMap')) {
+            $Tenant['UserDisabledPlansMap']
+        } elseif ($Tenant.PSObject.Properties['UserDisabledPlansMap']) {
+            $Tenant.UserDisabledPlansMap
+        } else { $null }
+        if (-not $upn) {
+            # A user who cannot be identified cannot be looked up in either map.
+        } elseif ($byLicenceMap -is [System.Collections.IDictionary]) {
+            $named = @(Get-LicensesWithPlanSwitchedOff -Ctx $Ctx -Tenant $Tenant -Token 'EXCHANGEDESKLESS' -SkuData $SkuData)
+            $licenses = [string[]]$named
+            $evidence = if ($named.Count -gt 0) { 'PerLicence' } else { 'None' }
+        } elseif ($perUserMap -is [System.Collections.IDictionary]) {
+            $entry = if ($perUserMap.Contains($upn)) { $perUserMap[$upn] } else { $null }
+            $kioskOff = $null -ne $entry -and
+                @(@($entry) | Where-Object { "$_".Trim() -in @('EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS') }).Count -gt 0
+            $evidence = 'None'
+            if ($kioskOff) {
+                $catalogue = if ($null -ne $SkuData) { $SkuData }
+                             elseif ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] }
+                             elseif ($Tenant.PSObject.Properties['SkuData']) { $Tenant.SkuData }
+                             else { $script:SkuData }
+                $skus = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('SkuList')) { @($Ctx['SkuList']) }
+                        elseif ($Ctx.PSObject.Properties['SkuList']) { @($Ctx.SkuList) } else { @() }
+                $found = [System.Collections.Generic.List[string]]::new()
+                foreach ($sku in $skus) {
+                    if ([string]::IsNullOrWhiteSpace([string]$sku)) { continue }
+                    $clean = (("$sku" -replace '[\u200B\uFEFF]', '').Trim())
+                    if ((Test-SkuProvidesExchangeKiosk -Sku $clean -SkuData $catalogue) -and -not $found.Contains($clean)) { $found.Add($clean) }
+                }
+                $licenses = [string[]]$found.ToArray()
+                $evidence = 'PerUser'
+            }
+        }
+    }
+    return [pscustomobject]@{ Licenses = $licenses; Evidence = $evidence }
+}
+
 function Get-LicensesWithPlanSwitchedOff {
     <#
     .SYNOPSIS
@@ -9838,6 +9998,8 @@ Export-ModuleMember -Function @(
     'Get-SwitchedOffArchiveLicenses',
     'Test-LicenseArchivePlanOff',
     'Get-SwitchedOffArchiveClause',
+    'Test-SkuProvidesExchangeKiosk',
+    'Get-SwitchedOffKioskLicenses',
     'Get-LicensesWithPlanSwitchedOff',
     'Get-SwitchedOffPlanClause',
     'Get-LoaCarriedRowTokens',
