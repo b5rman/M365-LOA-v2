@@ -7819,8 +7819,9 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
         $root = Split-Path $PSCommandPath -Parent | Split-Path -Parent
         # The post-processors live in postprocess/ since the root-folder move, so a root enumeration alone covers only the orchestrator
         # and the Count check below would still pass on the modules: the guard would stop covering the scripts it was written for.
-        # The orchestrator is enumerated by its ONE name, never by a glob: M365-*.ps1 would now match the forwarding stub (which imports nothing) in its place, and a *.ps1 glob
-        # would read the gitignored local scripts that .gitignore reserves for the owner's checkout. Get-Item throws when the file is missing, so a rename fails here.
+        # The orchestrator is enumerated by its ONE name, never by a glob: since the rename M365-*.ps1 matches no script at the root (and while the forwarding stub lived, it
+        # matched the stub, which imports nothing), and a *.ps1 glob would read the gitignored local scripts that .gitignore reserves for the owner's checkout. Get-Item throws
+        # when the file is missing, so a rename fails here.
         $files = @(Get-Item -LiteralPath (Join-Path $root 'Invoke-M365LOA.ps1') -ErrorAction Stop) +
                  @(Get-ChildItem (Join-Path $root 'postprocess') -Filter '*.ps1' -File) +
                  @(Get-ChildItem (Join-Path $root 'modules') -Filter '*.psm1' -File)
