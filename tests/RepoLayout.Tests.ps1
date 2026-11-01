@@ -39,16 +39,13 @@
 #    (the safe direction); and a variable standing for the bare name counts only as a Join-Path argument (handed to Test-Path, Get-Content or
 #    [IO.Path]::Combine it builds no path the rule can place). None of these spellings occurs in the scanned files.
 #
-# 3. PR B. The orchestrator is Invoke-M365LOA.ps1; its old name, M365-LOA-v08.ps1, is a forwarding stub for ONE release (the release after it deletes the stub, its
-#    Describe at the end of this file, the Its that name it and its allow-list entry). The stub is shown BEHAVIOURALLY (a byte-for-byte copy of the real stub runs beside a fake
-#    target whose parameter block is cut from the real orchestrator: every parameter form of the old command line binds, forwards and exits as the new one does) and from
-#    its AST (its parameter block is the orchestrator's, character for character; it forwards with one call operator and a splat, imports and defines nothing, requires
-#    PowerShell 7.0 and holds only ASCII). The orchestrator is known by its SHAPE, never by its name alone: the file the scan puts in the orchestrator group must open with
-#    the Classes using statement, which no stub does. And the old name may appear only in the two files the stub is written in and pinned by, the stub itself and this file: the
-#    drift guard reads every TRACKED text file that is not Markdown (a walk by hand where the root is no work tree) and fails on any other. Markdown is left out because CI skips
-#    the suite when a push changes Markdown only, so no test outcome may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that): the README sentence and the CHANGELOG
-#    entry about the stub are outside the guard's sight, and the README sentence is checked when the pull request is made. Not tested here: what the orchestrator does when it runs
-#    (the other containers own that).
+# 3. PR B. The orchestrator is Invoke-M365LOA.ps1. Its old name, M365-LOA-v08.ps1, was a forwarding stub for one release (v0.9.232) and is gone since v0.9.233.
+#    The orchestrator is known by its SHAPE, never by its name alone: the file the scan puts in the orchestrator group must open with the Classes using statement,
+#    carry one CmdletBinding attribute and require PowerShell 7.0. The old name may appear only in this file, whose guard and fixtures name it, and no file may carry it
+#    in its path: the drift guard reads every TRACKED text file that is not Markdown (a walk by hand where the root is no work tree) and fails on any other. Markdown is
+#    left out because CI skips the suite when a push changes Markdown only, so no test outcome may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that):
+#    the CHANGELOG and README entries that record the rename are history and outside the guard's sight. Not tested here: what the orchestrator does when it runs (the
+#    other containers own that).
 
 BeforeAll {
     Set-StrictMode -Version Latest
@@ -437,14 +434,9 @@ BeforeAll {
     }
 
     # ---------------------------------------------------------------- a fresh pwsh with a hard timeout
-    # The script is launched with -File unless -FromSession is given. -FromSession launches it the way a consultant types it, from a session: the child runs -Command with the text
-    # & '<script>' followed by the arguments. The two launches differ in the one scope fact that tells $PSScriptRoot from $global:PSScriptRoot: under -File the script is the top-level
-    # script, so its script scope IS the global scope and both variables hold its folder; called with & from a session, $PSScriptRoot holds the folder of the script and
-    # $global:PSScriptRoot is the session's own, an empty string. The text is built by one rule: an argument that starts like a parameter (a letter after the dash: -SkipEXO:$false,
-    # -ReportPeriod) is written as it is, so that the session parses it as a parameter token and reads $false as the value; any other argument is a value and is single-quoted with
-    # each ' doubled, so that a space, a $ or a quote in it stays text.
+    # The script is launched with -File, from the working directory given.
     function script:Invoke-LayoutChild {
-        param([string]$ScriptPath, [string[]]$ScriptArguments = @(), [string]$WorkingDirectory, [int]$TimeoutSeconds = 60, [switch]$FromSession)
+        param([string]$ScriptPath, [string[]]$ScriptArguments = @(), [string]$WorkingDirectory, [int]$TimeoutSeconds = 60)
         $start = [System.Diagnostics.ProcessStartInfo]::new()
         $start.FileName = $script:pwshPath
         $start.WorkingDirectory = $WorkingDirectory
@@ -452,14 +444,6 @@ BeforeAll {
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
         $launch = @('-File', $ScriptPath) + @($ScriptArguments)
-        if ($FromSession) {
-            $commandText = "& '" + $ScriptPath.Replace("'", "''") + "'"
-            foreach ($argument in $ScriptArguments) {
-                if ($argument -match '^-[A-Za-z]') { $commandText += ' ' + $argument }
-                else { $commandText += " '" + $argument.Replace("'", "''") + "'" }
-            }
-            $launch = @('-Command', $commandText)
-        }
         foreach ($argument in (@('-NoProfile', '-NonInteractive') + $launch)) { [void]$start.ArgumentList.Add($argument) }
         $process = [System.Diagnostics.Process]::Start($start)
         $stdout = $process.StandardOutput.ReadToEndAsync()
@@ -653,9 +637,9 @@ BeforeAll {
         return $script:pp[$Name].Ast
     }
 
-    # ---------------------------------------------------------------- PR B: the orchestrator is Invoke-M365LOA.ps1, and M365-LOA-v08.ps1 is its forwarding stub
+    # ---------------------------------------------------------------- PR B: the orchestrator is Invoke-M365LOA.ps1 (its old name, M365-LOA-v08.ps1, was a forwarding stub until v0.9.233)
     # The group a scanned file reports under: its top-level folder, 'root' for a file at the root, and 'orchestrator' for THE orchestrator. The orchestrator is found
-    # by its file name here and nowhere else; that the file under that name really is the orchestrator, and not a stub that took over a name, is the shape pin
+    # by its file name here and nowhere else; that the file under that name really is the orchestrator, and not another script that took over the name, is the shape pin
     # (Get-LayoutOrchestratorShapeFault) of the identity Describe at the end of this file.
     function script:Get-LayoutScanGroup {
         param($Entry)
@@ -663,9 +647,9 @@ BeforeAll {
         return [string]$Entry.Group
     }
 
-    # What makes a script the orchestrator and not a forwarding stub, as the facts that do NOT hold (an empty list when all of them do): it opens with the Classes
-    # using statement (the one fact the stub does not share: it imports nothing, so it has no use for the module), its parameter block carries exactly one attribute,
-    # CmdletBinding, and it requires PowerShell 7.0 (the two facts the stub copies on purpose).
+    # What makes a script the orchestrator, as the facts that do NOT hold (an empty list when all of them do): it opens with the Classes using statement (the one fact
+    # the forwarding stub of v0.9.232 did not share: it imported nothing), its parameter block carries exactly one attribute, CmdletBinding, and it requires
+    # PowerShell 7.0 (the two facts that stub copied on purpose).
     function script:Get-LayoutOrchestratorShapeFault {
         param($Ast)
         $faults = [System.Collections.Generic.List[string]]::new()
@@ -681,28 +665,6 @@ BeforeAll {
         }
         if ($null -eq $Ast.ScriptRequirements -or $null -eq $Ast.ScriptRequirements.RequiredPSVersion -or $Ast.ScriptRequirements.RequiredPSVersion.ToString() -ne '7.0') { $faults.Add('it does not require PowerShell 7.0') }
         return , $faults.ToArray()
-    }
-
-    # The orchestrator's parameter block as text, cut with the two marker lines the stub was built with: the line that is exactly [CmdletBinding()] and the first line
-    # after it that is exactly a closing parenthesis. The line right after the first marker must be exactly param( ; line endings are folded to LF.
-    function script:Get-LayoutParamBlockText {
-        param([string]$Path)
-        $lines = @(([System.IO.File]::ReadAllText($Path) -replace "`r`n", "`n") -split "`n")
-        $first = [array]::IndexOf($lines, '[CmdletBinding()]')
-        if ($first -lt 0) { throw "$Path has no line that is exactly [CmdletBinding()]" }
-        if ($lines[$first + 1] -cne 'param(') { throw "in $Path the line after [CmdletBinding()] is not exactly param(" }
-        $last = -1
-        for ($i = $first + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -ceq ')') { $last = $i; break } }
-        if ($last -lt 0) { throw "$Path has no line that is exactly ) after [CmdletBinding()]" }
-        return ($lines[$first..$last] -join "`n")
-    }
-
-    # What a child process printed, as lines (CRLF or LF, no trailing empty line); an empty output is an empty list.
-    function script:Split-LayoutOutputLine {
-        param([string]$Text)
-        $folded = ($Text -replace "`r`n", "`n").TrimEnd("`n")
-        if ($folded -eq '') { return , [string[]]@() }
-        return , [string[]]($folded -split "`n")
     }
 
     # The file name the missing-connection-file message sends the operator to: the one string of the module that contains 'LOA-Connection.json not found', read as
@@ -794,7 +756,7 @@ BeforeAll {
 
     # The root-relative paths of the text files under a root that contain a string, whatever its letter case, beside every text file that was read: the second list is what shows that a
     # scan that found nothing did read something. The match ignores case because Windows resolves a script path without regard to case: a file that writes the retired name in another
-    # case still runs the stub today and breaks the release after, so it is a live dependency this guard has to find. A Markdown file is left out BEFORE the text test, whichever arm of
+    # case names a script that no longer exists, so it is a stale dependency this guard has to find. A Markdown file is left out BEFORE the text test, whichever arm of
     # Get-LayoutRepositoryFile listed it ($script:markdownSuffix).
     function script:Find-LayoutTextHolder {
         param([string]$Root, [string[]]$SkipTopLevel, [string]$Needle)
@@ -808,6 +770,13 @@ BeforeAll {
             if ($text.Contains($Needle, [System.StringComparison]::OrdinalIgnoreCase)) { $holders.Add($file.Relative) }
         }
         return [pscustomobject]@{ Scanned = $scanned.ToArray(); Holders = $holders.ToArray() }
+    }
+
+    # The root-relative paths, among the files Get-LayoutRepositoryFile listed, that carry a string anywhere in their path, whatever its letter case: Windows resolves a
+    # script path without regard to case, so a file whose name differs from the retired one only in case would run in its place.
+    function script:Find-LayoutRetiredPath {
+        param($Files, [string]$Needle)
+        return , [string[]]@($Files | Where-Object { $_.Relative.Contains($Needle, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Relative })
     }
 }
 
@@ -1638,268 +1607,22 @@ ConvertTo-Json -InputObject @($results) -Depth 3 | Set-Content -LiteralPath $Out
     }
 }
 
-Describe 'Orchestrator rename (PR B, R2) -- the old script name is a forwarding stub: the old command line binds, forwards and exits as the new one does' {
-    # The REAL stub is copied, as bytes, beside a FAKE Invoke-M365LOA.ps1 under $TestDrive; the real orchestrator is never started. The fake's parameter block is cut from
-    # the REAL orchestrator at test time (Get-LayoutParamBlockText), so the stub is held to the parameters the orchestrator declares today, and its body prints what it was
-    # bound with: one Name=Value line per bound key, sorted, a switch as its IsPresent value, then $VerbosePreference. Every case runs twice, through the stub and directly
-    # against the fake, from a working directory that is neither folder, and the two runs must bind the same text. A second fixture holds a fake that throws after binding.
-    # Not tested, on purpose: what the real orchestrator does with the values (the other containers own that).
-    BeforeAll {
-        $script:fwdStubPath = Join-Path $script:repoRoot 'M365-LOA-v08.ps1'
-        $script:fwdOrchestratorPath = Join-Path $script:repoRoot 'Invoke-M365LOA.ps1'
-        $script:fwdPrintFolder = Join-Path $TestDrive 'forward-prints'
-        $script:fwdThrowFolder = Join-Path $TestDrive 'forward-throws'
-        $script:fwdUnrelatedFolder = Join-Path $TestDrive 'forward-unrelated-cwd'
-        $script:fwdParamText = Get-LayoutParamBlockText -Path $script:fwdOrchestratorPath
-        $printBody = @'
-foreach ($key in ($PSBoundParameters.Keys | Sort-Object)) {
-    $value = $PSBoundParameters[$key]
-    if ($value -is [System.Management.Automation.SwitchParameter]) { $value = $value.IsPresent }
-    Write-Output ('{0}={1}' -f $key, $value)
-}
-Write-Output ('VerbosePreference=' + $VerbosePreference)
-'@
-        $stubBytes = [System.IO.File]::ReadAllBytes($script:fwdStubPath)
-        [void](New-Item -ItemType Directory -Path $script:fwdUnrelatedFolder -Force)
-        foreach ($folder in @($script:fwdPrintFolder, $script:fwdThrowFolder)) {
-            [void](New-Item -ItemType Directory -Path $folder -Force)
-            [System.IO.File]::WriteAllBytes((Join-Path $folder 'M365-LOA-v08.ps1'), $stubBytes)
-        }
-        Write-LayoutFile -Path (Join-Path $script:fwdPrintFolder 'Invoke-M365LOA.ps1') -Content ($script:fwdParamText + "`n`n" + $printBody + "`n")
-        Write-LayoutFile -Path (Join-Path $script:fwdThrowFolder 'Invoke-M365LOA.ps1') -Content ($script:fwdParamText + "`n`nthrow 'the fake target failed after binding'`n")
-    }
-
-    It 'builds its fixtures from the real files: byte-for-byte copies of the stub, fakes that parse, and the orchestrator''s own parameter block' {
-        $realHash = (Get-FileHash -LiteralPath $script:fwdStubPath -Algorithm SHA256).Hash
-        $realHash | Should -Not -BeNullOrEmpty
-        $orchestrator = Get-LayoutAstFromFile $script:fwdOrchestratorPath
-        $orchestrator.Errors | Should -BeNullOrEmpty -Because 'the orchestrator must parse for its parameter block to be compared'
-        foreach ($folder in @($script:fwdPrintFolder, $script:fwdThrowFolder)) {
-            (Get-FileHash -LiteralPath (Join-Path $folder 'M365-LOA-v08.ps1') -Algorithm SHA256).Hash | Should -BeExactly $realHash -Because 'the fixture holds the real stub, not a retyped one'
-            $fake = Get-LayoutAstFromFile (Join-Path $folder 'Invoke-M365LOA.ps1')
-            $fake.Errors | Should -BeNullOrEmpty -Because "the fake target in $folder must parse for the runs below to mean anything"
-            ($fake.Ast.ParamBlock.Extent.Text -replace "`r`n", "`n") | Should -BeExactly ($orchestrator.Ast.ParamBlock.Extent.Text -replace "`r`n", "`n") -Because 'the block cut by the two marker lines is the block the parser sees'
-        }
-    }
-
-    It '<Case>: the stub prints the banner first, the target is bound exactly as in a direct run, and both exit 0' -ForEach @(
-        @{ Case = 'no arguments'; Arguments = @(); Expected = @('VerbosePreference=SilentlyContinue') }
-        @{ Case = '-SkipEXO'; Arguments = @('-SkipEXO'); Expected = @('SkipEXO=True', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = '-SkipEXO:$false'; Arguments = @('-SkipEXO:$false'); Expected = @('SkipEXO=False', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = '-ReportPeriod:D30'; Arguments = @('-ReportPeriod:D30'); Expected = @('ReportPeriod=D30', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = '-InactiveSignInDays 45'; Arguments = @('-InactiveSignInDays', '45'); Expected = @('InactiveSignInDays=45', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = 'a positional folder'; Arguments = @('{TD}\forward-out'); Expected = @('OutputFolder={TD}\forward-out', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = 'a folder with a space in its name'; Arguments = @('{TD}\forward out'); Expected = @('OutputFolder={TD}\forward out', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = 'a relative folder'; Arguments = @('.\out'); Expected = @('OutputFolder=.\out', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = '-Verbose'; Arguments = @('-Verbose'); Expected = @('Verbose=True', 'VerbosePreference=Continue') }
-        @{ Case = 'several parameters and a folder together'; Arguments = @('-SkipEXO', '-ReportPeriod', 'D7', '-InactiveSignInDays', '10', '{TD}\forward-combined'); Expected = @('InactiveSignInDays=10', 'OutputFolder={TD}\forward-combined', 'ReportPeriod=D7', 'SkipEXO=True', 'VerbosePreference=SilentlyContinue') }
-    ) {
-        # {TD} stands for $TestDrive, which does not exist yet when the cases are read.
-        $arguments = @($Arguments | ForEach-Object { ([string]$_).Replace('{TD}', $TestDrive) })
-        $expected = @($Expected | ForEach-Object { ([string]$_).Replace('{TD}', $TestDrive) })
-        $viaStub = Invoke-LayoutChild -ScriptPath (Join-Path $script:fwdPrintFolder 'M365-LOA-v08.ps1') -ScriptArguments $arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $direct = Invoke-LayoutChild -ScriptPath (Join-Path $script:fwdPrintFolder 'Invoke-M365LOA.ps1') -ScriptArguments $arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $viaStub.ExitCode | Should -Be 0 -Because "the run through the stub printed: $($viaStub.Error)"
-        $direct.ExitCode | Should -Be 0 -Because "the direct run printed: $($direct.Error)"
-        $viaStub.Error | Should -BeNullOrEmpty -Because 'nothing reached the error stream of the run through the stub'
-        $stubLines = Split-LayoutOutputLine $viaStub.Output
-        $directLines = Split-LayoutOutputLine $direct.Output
-        $stubLines.Count | Should -BeGreaterThan 0 -Because 'the stub printed something'
-        $directLines.Count | Should -BeGreaterThan 0 -Because 'the fake target printed something'
-        $stubLines[0] | Should -BeLike '*has been renamed to Invoke-M365LOA.ps1*' -Because 'the first line the operator sees is the banner'
-        $directLines[0] | Should -Not -BeLike '*has been renamed to Invoke-M365LOA.ps1*' -Because 'non-vacuity: the target prints no banner, so a banner in the other run is the stub''s'
-        ($directLines -join "`n") | Should -BeExactly ($expected -join "`n") -Because 'the fake target prints what it was bound with: this is the bound text the case stands for'
-        (@($stubLines | Select-Object -Skip 1) -join "`n") | Should -BeExactly ($directLines -join "`n") -Because 'the stub hands the target exactly the parameters the operator typed'
-    }
-
-    # The same shapes, launched the way a consultant types the old command line: & '<stub>' <arguments> in a child pwsh, not -File (Invoke-LayoutChild -FromSession). It is the one launch that
-    # tells $PSScriptRoot from $global:PSScriptRoot: under -File the stub is the top-level script and both variables hold its folder, so a stub that forwarded through $global:PSScriptRoot passes
-    # every case above; called from a session, $global:PSScriptRoot is empty, Join-Path throws on it and the target never runs. The three cases are the shapes that differ in kind (no argument at
-    # all, a switch handed $false, a value with a space); the assertions are the ones of the It above.
-    It 'called from a session (& in a child pwsh, not -File) <Case>: the stub still finds its target beside itself and binds it as a direct call does' -ForEach @(
-        @{ Case = 'no arguments'; Arguments = @(); Expected = @('VerbosePreference=SilentlyContinue') }
-        @{ Case = '-SkipEXO:$false'; Arguments = @('-SkipEXO:$false'); Expected = @('SkipEXO=False', 'VerbosePreference=SilentlyContinue') }
-        @{ Case = 'a folder with a space in its name'; Arguments = @('{TD}\forward out'); Expected = @('OutputFolder={TD}\forward out', 'VerbosePreference=SilentlyContinue') }
-    ) {
-        # {TD} stands for $TestDrive, which does not exist yet when the cases are read.
-        $arguments = @($Arguments | ForEach-Object { ([string]$_).Replace('{TD}', $TestDrive) })
-        $expected = @($Expected | ForEach-Object { ([string]$_).Replace('{TD}', $TestDrive) })
-        $viaStub = Invoke-LayoutChild -FromSession -ScriptPath (Join-Path $script:fwdPrintFolder 'M365-LOA-v08.ps1') -ScriptArguments $arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $direct = Invoke-LayoutChild -FromSession -ScriptPath (Join-Path $script:fwdPrintFolder 'Invoke-M365LOA.ps1') -ScriptArguments $arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $viaStub.ExitCode | Should -Be 0 -Because "the run through the stub printed: $($viaStub.Error)"
-        $direct.ExitCode | Should -Be 0 -Because "the direct run printed: $($direct.Error)"
-        $viaStub.Error | Should -BeNullOrEmpty -Because 'nothing reached the error stream of the run through the stub'
-        $stubLines = Split-LayoutOutputLine $viaStub.Output
-        $directLines = Split-LayoutOutputLine $direct.Output
-        $stubLines.Count | Should -BeGreaterThan 0 -Because 'the stub printed something'
-        $directLines.Count | Should -BeGreaterThan 0 -Because 'the fake target printed something'
-        $stubLines[0] | Should -BeLike '*has been renamed to Invoke-M365LOA.ps1*' -Because 'the first line the operator sees is the banner'
-        $directLines[0] | Should -Not -BeLike '*has been renamed to Invoke-M365LOA.ps1*' -Because 'non-vacuity: the target prints no banner, so a banner in the other run is the stub''s'
-        ($directLines -join "`n") | Should -BeExactly ($expected -join "`n") -Because 'the fake target prints what it was bound with: this is the bound text the case stands for'
-        (@($stubLines | Select-Object -Skip 1) -join "`n") | Should -BeExactly ($directLines -join "`n") -Because 'the stub hands the target exactly the parameters the operator typed, from a session as from -File'
-    }
-
-    It 'refuses <Case> as the orchestrator does: exit 1, the same message under the name the operator typed, and no banner' -ForEach @(
-        @{ Case = '-InactiveSignInDays 0 (below the range)'; Arguments = @('-InactiveSignInDays', '0'); Fragment = "parameter 'InactiveSignInDays'" }
-        @{ Case = '-ReportPeriod D45 (outside the set)'; Arguments = @('-ReportPeriod', 'D45'); Fragment = "parameter 'ReportPeriod'" }
-        @{ Case = '-Bogus (no such parameter)'; Arguments = @('-Bogus'); Fragment = "'Bogus'" }
-    ) {
-        $viaStub = Invoke-LayoutChild -ScriptPath (Join-Path $script:fwdPrintFolder 'M365-LOA-v08.ps1') -ScriptArguments $Arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $direct = Invoke-LayoutChild -ScriptPath (Join-Path $script:fwdPrintFolder 'Invoke-M365LOA.ps1') -ScriptArguments $Arguments -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $direct.ExitCode | Should -Be 1 -Because 'non-vacuity: the target itself refuses this command line'
-        $viaStub.ExitCode | Should -Be 1 -Because 'the stub refuses it with the exit code the target gives'
-        $viaStub.Output | Should -Not -BeLike '*has been renamed*' -Because 'binding failed before the body of the stub ran, so no banner was printed'
-        $viaStub.Error | Should -BeLike '*M365-LOA-v08.ps1*' -Because 'the message names the file the operator typed'
-        $viaStub.Error | Should -BeLike "*$Fragment*" -Because 'the message names what was refused'
-        $direct.Error | Should -BeLike '*Invoke-M365LOA.ps1*' -Because 'non-vacuity: a direct run names the orchestrator, so the stub''s message is its own'
-        $viaStub.Error.Replace('M365-LOA-v08.ps1', '<script>').Trim() | Should -BeExactly $direct.Error.Replace('Invoke-M365LOA.ps1', '<script>').Trim() -Because 'the stub validates with the same attributes, so it says the same'
-    }
-
-    It 'leaves a failing target failing: the banner comes first, the target''s own error reaches stderr and the exit code is the one a direct run gives' {
-        $viaStub = Invoke-LayoutChild -ScriptPath (Join-Path $script:fwdThrowFolder 'M365-LOA-v08.ps1') -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $direct = Invoke-LayoutChild -ScriptPath (Join-Path $script:fwdThrowFolder 'Invoke-M365LOA.ps1') -WorkingDirectory $script:fwdUnrelatedFolder -TimeoutSeconds 120
-        $direct.ExitCode | Should -Be 1 -Because 'non-vacuity: the fake target throws after binding'
-        $viaStub.ExitCode | Should -Be 1 -Because 'a failure of the target is a failure of the old command line'
-        $stubLines = Split-LayoutOutputLine $viaStub.Output
-        $stubLines.Count | Should -BeGreaterThan 0 -Because 'the stub printed its banner'
-        $stubLines[0] | Should -BeLike '*has been renamed to Invoke-M365LOA.ps1*' -Because 'binding succeeded, so the forward ran and announced itself first'
-        $viaStub.Error | Should -BeLike '*the fake target failed after binding*' -Because 'the target''s own error is neither swallowed nor rewritten by the stub'
-    }
-
-    Context 'the real stub, read off its AST beside the real orchestrator' {
-        BeforeAll {
-            $script:fwdStub = Get-LayoutAstFromFile $script:fwdStubPath
-            $script:fwdOrch = Get-LayoutAstFromFile $script:fwdOrchestratorPath
-        }
-
-        BeforeEach {
-            $script:fwdStub.Errors | Should -BeNullOrEmpty -Because 'the stub must parse for its AST to mean anything'
-            $script:fwdOrch.Errors | Should -BeNullOrEmpty -Because 'the orchestrator must parse for its AST to mean anything'
-        }
-
-        It 'declares the orchestrator''s parameter block character for character: the same parameters, types, defaults, validation and comments (the lockstep pin)' {
-            $stubText = $script:fwdStub.Ast.ParamBlock.Extent.Text -replace "`r`n", "`n"
-            $orchestratorText = $script:fwdOrch.Ast.ParamBlock.Extent.Text -replace "`r`n", "`n"
-            $orchestratorText.Length | Should -BeGreaterThan 1000 -Because 'non-vacuity: a real parameter block is compared, not an empty one'
-            $stubText | Should -BeExactly $orchestratorText -Because 'the stub binds and validates the old command line as the orchestrator does only while the two blocks are the same: change both together'
-        }
-
-        It 'control: the lockstep comparison fails when <Change> in a copy of the stub' -ForEach @(
-            @{ Change = 'one ValidateRange bound is changed'; Old = '[ValidateRange(1, 365)]'; New = '[ValidateRange(0, 365)]' }
-            @{ Change = 'a default value is changed'; Old = '[int]$InactiveSignInDays = 30,'; New = '[int]$InactiveSignInDays = 31,' }
-            @{ Change = 'a switch is dropped'; Old = '    [switch]$KeepHashedUPNs,'; New = '' }
-        ) {
-            $stubSource = [System.IO.File]::ReadAllText($script:fwdStubPath) -replace "`r`n", "`n"
-            ([regex]::Matches($stubSource, [regex]::Escape($Old))).Count | Should -Be 1 -Because 'non-vacuity: the text to change occurs exactly once in the real stub'
-            $orchestratorText = $script:fwdOrch.Ast.ParamBlock.Extent.Text -replace "`r`n", "`n"
-            ((Get-LayoutAstFromText $stubSource).ParamBlock.Extent.Text -replace "`r`n", "`n") | Should -BeExactly $orchestratorText -Because 'non-vacuity: the unchanged copy passes the comparison, so only the change can make it fail'
-            $changed = $stubSource.Replace($Old, $New)
-            $changed | Should -Not -BeExactly $stubSource
-            ((Get-LayoutAstFromText $changed).ParamBlock.Extent.Text -replace "`r`n", "`n") | Should -Not -BeExactly $orchestratorText -Because 'the comparison tells a stub that no longer matches the orchestrator'
-        }
-
-        It 'carries exactly one attribute on its parameter block, CmdletBinding, and so does the orchestrator' {
-            $attributes = @{ stub = @($script:fwdStub.Ast.ParamBlock.Attributes); orchestrator = @($script:fwdOrch.Ast.ParamBlock.Attributes) }
-            foreach ($name in 'stub', 'orchestrator') {
-                $attributes[$name].Count | Should -Be 1 -Because "the $name has exactly one attribute on its parameter block"
-                $attributes[$name][0].TypeName.Name | Should -BeExactly 'CmdletBinding' -Because "the $name binds as an advanced script"
-            }
-            $attributes['stub'][0].Extent.Text | Should -BeExactly $attributes['orchestrator'][0].Extent.Text -Because 'the same binding behaviour: a change of the attribute on one of them has to reach the other'
-        }
-
-        It 'has exactly two statements, the banner and the forward, in that order' {
-            $statements = @($script:fwdStub.Ast.EndBlock.Statements)
-            $statements.Count | Should -Be 2 -Because 'a third statement (an import, a check, a second call) is behaviour the stub is not meant to have'
-            foreach ($statement in $statements) {
-                $statement | Should -BeOfType ([System.Management.Automation.Language.PipelineAst])
-                $statement.PipelineElements.Count | Should -Be 1
-                $statement.PipelineElements[0] | Should -BeOfType ([System.Management.Automation.Language.CommandAst])
-            }
-            $statements[0].PipelineElements[0].GetCommandName() | Should -BeExactly 'Write-Host' -Because 'the banner comes first'
-            $statements[1].PipelineElements[0].InvocationOperator | Should -Be ([System.Management.Automation.Language.TokenKind]::Ampersand) -Because 'the forward comes last'
-        }
-
-        It 'forwards with exactly one call operator: & (Join-Path $PSScriptRoot ''Invoke-M365LOA.ps1'') @PSBoundParameters' {
-            $commands = Get-LayoutNode $script:fwdStub.Ast ([System.Management.Automation.Language.CommandAst])
-            $calls = @($commands | Where-Object { $_.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand })
-            $calls.Count | Should -Be 1
-            $call = $calls[0]
-            $call.CommandElements.Count | Should -Be 2 -Because 'the target and the splat, nothing else'
-            $call.CommandElements[0] | Should -BeOfType ([System.Management.Automation.Language.ParenExpressionAst])
-            $inner = @($call.CommandElements[0].Pipeline.PipelineElements)
-            $inner.Count | Should -Be 1
-            $inner[0] | Should -BeOfType ([System.Management.Automation.Language.CommandAst])
-            $inner[0].GetCommandName() | Should -BeExactly 'Join-Path'
-            $inner[0].CommandElements.Count | Should -Be 3 -Because 'Join-Path, the folder and the file name'
-            $inner[0].CommandElements[1] | Should -BeOfType ([System.Management.Automation.Language.VariableExpressionAst])
-            $inner[0].CommandElements[1].VariablePath.UserPath | Should -BeExactly 'PSScriptRoot' -Because 'the target is looked up beside the stub, whatever the working directory is, through the UNQUALIFIED automatic variable: $global:PSScriptRoot is empty when the stub is called from a session, and a -File launch cannot tell the two apart because there the stub''s script scope is the global scope'
-            $inner[0].CommandElements[2] | Should -BeOfType ([System.Management.Automation.Language.StringConstantExpressionAst])
-            $inner[0].CommandElements[2].Value | Should -BeExactly 'Invoke-M365LOA.ps1'
-            $call.CommandElements[1] | Should -BeOfType ([System.Management.Automation.Language.VariableExpressionAst])
-            $call.CommandElements[1].Splatted | Should -BeTrue -Because 'the bound parameters are splatted, so a switch given $false stays $false'
-            $call.CommandElements[1].VariablePath.UserPath | Should -BeExactly 'PSBoundParameters'
-        }
-
-        It 'prints one banner that names the old file and the new one and says the stub is removed in the next release' {
-            $writes = Get-LayoutCommandNode $script:fwdStub.Ast 'Write-Host'
-            $writes.Count | Should -Be 1
-            $writes[0].CommandElements.Count | Should -Be 2 -Because 'Write-Host and its one string'
-            $writes[0].CommandElements[1] | Should -BeOfType ([System.Management.Automation.Language.StringConstantExpressionAst])
-            $banner = [string]$writes[0].CommandElements[1].Value
-            foreach ($expected in 'M365-LOA-v08.ps1', 'Invoke-M365LOA.ps1', 'removed in the next release') {
-                $banner | Should -BeLike "*$expected*" -Because "the banner says $expected"
-            }
-        }
-
-        It 'imports nothing, defines no function and has no using statement: it only forwards' {
-            (Get-LayoutCommandNode $script:fwdStub.Ast 'Import-Module').Count | Should -Be 0
-            (Get-LayoutNode $script:fwdStub.Ast ([System.Management.Automation.Language.FunctionDefinitionAst])).Count | Should -Be 0
-            @($script:fwdStub.Ast.UsingStatements).Count | Should -Be 0
-        }
-
-        It 'requires PowerShell 7.0' {
-            $requirements = $script:fwdStub.Ast.ScriptRequirements
-            ($null -ne $requirements) | Should -BeTrue -Because 'the stub opens with a #Requires line'
-            $requirements.RequiredPSVersion.ToString() | Should -BeExactly '7.0'
-        }
-
-        It 'holds only ASCII bytes and no byte-order mark, as the repository''s rule for a script without a BOM asks (Windows PowerShell 5.1 reads such a file as ANSI)' {
-            $bytes = [System.IO.File]::ReadAllBytes($script:fwdStubPath)
-            $bytes.Length | Should -BeGreaterThan 100 -Because 'non-vacuity: a real file is read'
-            ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) | Should -BeFalse -Because 'the first three bytes are not a UTF-8 byte-order mark'
-            @($bytes | Where-Object { $_ -ge 0x80 }).Count | Should -Be 0 -Because 'every byte is below 0x80'
-        }
-    }
-}
-
-Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by its shape, and the retired name survives only where the stub is documented' {
-    # R3. The scan finds the orchestrator by its file name (Get-LayoutScanGroup), which a stub that took over the old name would satisfy just as well; so the file in the
-    # orchestrator group is also held to the orchestrator's SHAPE (it opens with the Classes using statement, which no stub does). R6. The old name may be written in the
-    # two files the stub is written in and pinned by, and nowhere else: every text file of the repository that is not Markdown is searched for it (Get-LayoutRepositoryFile:
-    # the TRACKED files Git lists -- an untracked local note on a developer's checkout is not part of the repository and never ships -- and, for a root that is no work tree,
-    # a walk by hand), and the two files below are the closed list of those that may hold it, each of which must. Markdown is left out because CI skips the suite when a push
-    # changes Markdown only, so no test outcome may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that over the whole test tree): the README sentence about
-    # the stub and the CHANGELOG entry are outside this guard's sight, and the README sentence is checked when the pull request is made, with git grep -cF 'M365-LOA-v08' --
-    # README.md printing 1, never by the suite.
+Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by its shape, and the retired name survives only in this file' {
+    # R3. The scan finds the orchestrator by its file name (Get-LayoutScanGroup), which another script that took over the name would satisfy just as well; so the file in
+    # the orchestrator group is also held to the orchestrator's SHAPE. R6. The old name, retired with the forwarding stub in v0.9.233, may be written in this file alone,
+    # whose guard and fixtures name it, and no file may carry it in its path: every text file of the repository that is not Markdown is searched for it
+    # (Get-LayoutRepositoryFile: the TRACKED files Git lists -- an untracked local note on a developer's checkout is not part of the repository and never ships -- and, for a
+    # root that is no work tree, a walk by hand). Markdown is left out because CI skips the suite when a push changes Markdown only, so no test outcome may depend on a
+    # Markdown file (tests/CiChangeScope.Tests.ps1 pins that over the whole test tree): the CHANGELOG and README entries that record the rename are history and outside
+    # this guard's sight.
     BeforeAll {
         $script:identityFiles = Get-LayoutProductionFile -Root $script:repoRoot -SkipTopLevel $script:skipTopLevel
         # The top-level folders left out of the walk are the scan's, MINUS tests: a stale name in a test is what this guard exists to find.
         $script:driftSkip = @($script:skipTopLevel | Where-Object { $_ -ne 'tests' })
         $script:driftScan = Find-LayoutTextHolder -Root $script:repoRoot -SkipTopLevel $script:driftSkip -Needle $script:retiredName
-        # The closed list of the scanned files that may hold the old name, each of which must: the stub that bears it, and this file, whose pins and guard name it. When the
-        # stub is removed (the release after the next) the list becomes this file alone.
-        $script:driftAllowList = @('M365-LOA-v08.ps1', 'tests/RepoLayout.Tests.ps1')
-    }
-
-    It 'lists the forwarding stub at the root of the scan, in the group root, and the data-path detector finds no data site in it' {
-        $stub = @($script:identityFiles | Where-Object { $_.Relative -eq 'M365-LOA-v08.ps1' })
-        $stub.Count | Should -Be 1 -Because 'the stub is a production PowerShell file at the root, so the scan lists it once'
-        $stub[0].Group | Should -BeExactly 'root'
-        (Get-LayoutScanGroup $stub[0]) | Should -BeExactly 'root' -Because 'the orchestrator group is for the orchestrator, not for the file that bears its old name'
-        $parsed = Get-LayoutAstFromFile $stub[0].Path
-        $parsed.Errors | Should -BeNullOrEmpty
-        $sites = Get-LayoutDataSite $parsed.Ast 'M365-LOA-v08.ps1'
-        $sites.Count | Should -Be 0 -Because 'the stub only forwards; it reads no data file'
+        # The closed list of the scanned files that may hold the old name, each of which must: this file, whose guard and fixtures name it (the forwarding stub left the
+        # list when it was removed, in v0.9.233).
+        $script:driftAllowList = @('tests/RepoLayout.Tests.ps1')
     }
 
     It 'puts exactly one file in the orchestrator group, and it is Invoke-M365LOA.ps1' {
@@ -1915,14 +1638,6 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         $parsed.Errors | Should -BeNullOrEmpty
         $faults = Get-LayoutOrchestratorShapeFault $parsed.Ast
         $faults | Should -BeNullOrEmpty -Because "$($members[0].Relative) is in the orchestrator group, and these facts of the orchestrator do not hold for it: $($faults -join '; ')"
-    }
-
-    It 'control: the shape test refuses the forwarding stub, for the one fact the stub cannot have, the Classes using statement' {
-        $parsed = Get-LayoutAstFromFile (Join-Path $script:repoRoot 'M365-LOA-v08.ps1')
-        $parsed.Errors | Should -BeNullOrEmpty
-        $faults = Get-LayoutOrchestratorShapeFault $parsed.Ast
-        $faults.Count | Should -Be 1 -Because 'the stub has the CmdletBinding attribute and the #Requires line of the orchestrator; only the using statement tells the two apart'
-        $faults[0] | Should -BeLike '*using statement*'
     }
 
     It 'control: the shape test refuses a copy of the orchestrator that has lost <Fact>, and reports that fact only' -ForEach @(
@@ -1960,16 +1675,34 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         @($script:driftScan.Scanned | Where-Object { $_ -match '\.md\z' }) | Should -BeNullOrEmpty -Because 'a Markdown file read by this guard would let a Markdown-only edit turn the suite red, and CI would not run the suite to see it'
     }
 
-    It 'finds the retired name only in the two files the stub is written in and pinned by' {
+    It 'finds the retired name only in this file, whose guard and fixtures name it' {
         $offenders = @($script:driftScan.Holders | Where-Object { $_ -notin $script:driftAllowList })
-        $offenders | Should -BeNullOrEmpty -Because "the old name belongs in the stub and in this file's pins, and nowhere else the guard reads; found in: $($offenders -join ', ')"
+        $offenders | Should -BeNullOrEmpty -Because "the old name was retired with the stub in v0.9.233 and belongs only in this file's guard and fixtures; found in: $($offenders -join ', ')"
     }
 
-    It 'still finds the retired name in both listed files: the list is load-bearing, a stale entry is a hole' {
+    It 'still finds the retired name in every listed file: the list is load-bearing, a stale entry is a hole' {
         $script:driftAllowList.Count | Should -BeGreaterThan 0
         foreach ($file in $script:driftAllowList) {
-            $script:driftScan.Holders | Should -Contain $file -Because "$file is written in or pinned by the stub, so it holds the retired name; an entry that holds it nowhere is a hole in the guard"
+            $script:driftScan.Holders | Should -Contain $file -Because "$file names the retired name in its guard and fixtures; an entry that holds it nowhere is a hole in the guard"
         }
+    }
+
+    It 'finds no file whose path carries the retired name, whatever its letter case: the forwarding stub is gone and nothing takes its name' {
+        $listed = Get-LayoutRepositoryFile -Root $script:repoRoot -SkipTopLevel $script:driftSkip
+        @($listed).Count | Should -BeGreaterOrEqual 50 -Because 'non-vacuity: the listing reads the repository, not a handful of files'
+        @($listed | Where-Object { $_.Relative -eq 'Invoke-M365LOA.ps1' }).Count | Should -Be 1 -Because 'non-vacuity: the listing holds the files at the repository root'
+        $named = Find-LayoutRetiredPath $listed $script:retiredName
+        $named | Should -BeNullOrEmpty -Because "the stub was removed in v0.9.233 and a path that carries its name would run in its place; found: $($named -join ', ')"
+    }
+
+    It 'control: a path that carries the retired name in another letter case is found, and a path that does not is left alone' {
+        $tree = Join-Path $TestDrive 'retired-path'
+        Write-LayoutFile -Path (Join-Path $tree 'm365-loa-V08.ps1') -Content "# a script under the retired name, in other letter cases`n"
+        Write-LayoutFile -Path (Join-Path $tree 'tools/Invoke-M365LOA.ps1') -Content "# a script under the new name`n"
+        $listed = Get-LayoutRepositoryFile -Root $tree -SkipTopLevel $script:driftSkip
+        @($listed).Count | Should -Be 2 -Because 'non-vacuity: the walk lists both fixture files'
+        $named = Find-LayoutRetiredPath $listed $script:retiredName
+        ($named -join ';') | Should -BeExactly 'm365-loa-V08.ps1' -Because 'the retired name is found whatever its letter case, and only in the path that carries it'
     }
 
     It 'control, a folder that is no Git work tree: the walk reads the text files below the folders it keeps (tests included) and leaves out the skipped folders, Markdown, a file with a NUL byte early and everything behind a link' -Skip:(-not $IsWindows) {

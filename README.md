@@ -205,8 +205,6 @@ CLI override.
 .\Invoke-M365LOA.ps1 -RestorePrivacySetting
 ```
 
-The old command `.\M365-LOA-v08.ps1` still works in this release: it is a forwarding stub that starts `Invoke-M365LOA.ps1` with the same parameters, and it is removed in the next release.
-
 ### Parameters
 
 | Parameter | Default | Description |
