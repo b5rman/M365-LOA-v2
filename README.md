@@ -1,8 +1,10 @@
 # M365 License Optimization Assessment
 
-A PowerShell script that audits Microsoft 365 license usage across a tenant and produces
-actionable optimization assessments. Designed for consultants and IT admins running
-license reviews on tenants from 100 to 100,000+ users.
+A consultant-led assessment of Microsoft 365 licence use. A read-only run collects usage, sign-in,
+licence, mailbox, security and compliance data from a customer's tenant, assesses every licensed
+account against 168 checks, and produces the per-user assessments, the executive summary and the
+Word and HTML deliverables a consultant reviews with the customer. Every assessment is advisory: it
+names the option and the evidence, and the decision stays with the customer.
 
 ## Contents
 
@@ -15,7 +17,6 @@ license reviews on tenants from 100 to 100,000+ users.
 - [Output Pipeline](#output-pipeline)
 - [Performance](#performance)
 - [Updating SKU Data](#updating-sku-data)
-- [Development checks](#development-checks)
 - [Project Structure](#project-structure)
 - [Notes](#notes)
 - [Version](#version)
@@ -25,53 +26,53 @@ license reviews on tenants from 100 to 100,000+ users.
 ## Quick Start
 
 ```powershell
-# One-time setup (requires Global Admin) -- creates the app registration + LOA-Connection.json
-.\App registration\LOA-App-Registration-Setup.ps1
+# One-time setup in the customer's tenant (Global Administrator) -- creates the app registration and LOA-Connection.json
+& '.\App registration\LOA-App-Registration-Setup.ps1'
 
 # Run the assessment (PowerShell 7; output in <script folder>\output)
 .\Invoke-M365LOA.ps1
 
-# Custom dormancy threshold and output folder
-.\Invoke-M365LOA.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
+# A 30-day usage window and a different output folder
+.\Invoke-M365LOA.ps1 -ReportPeriod D30 -OutputFolder "C:\Assessments"
 ```
 
-Everything the run needs (modules, permissions, RBAC roles) is listed under
+Everything the run needs (modules, permissions, roles) is listed under
 [Requirements](#requirements); every parameter under [Usage](#usage).
 
 ## What It Does
 
-Pulls data from 13 Graph usage-report endpoints (including Cloud PC), PSTN call records,
-sign-in activity, license assignments, mailbox types, and admin roles — merges everything
-by UPN and generates per-user assessments.
+The run reads Microsoft 365 usage reports, sign-in activity, licence assignments, subscriptions,
+mailbox and archive data, admin roles, Conditional Access, Defender for Office 365 and Purview
+configuration, call records, Power BI activity and the Purview audit log. It joins everything per
+account, evaluates each account against the scenario checks, and writes the results. Nothing in the
+tenant is changed, apart from the usage-report privacy setting described under [Notes](#notes).
 
 ### Data Sources
 
 | Source | API | Purpose |
 |--------|-----|---------|
-| Office 365 Active User Detail | Graph Reports v1.0 | Last-activity dates per service |
-| M365 App User Detail | Graph Reports v1.0 | Desktop/web/mobile app usage per app |
-| Office 365 Activations | Graph Reports v1.0 | Platform activation counts |
-| Email Activity | Graph Reports v1.0 | Send/receive/read counts |
-| Teams User Activity | Graph Reports v1.0 | Chat/call/meeting counts |
-| OneDrive Activity | Graph Reports v1.0 | File view/modify/sync/share counts |
-| SharePoint Activity | Graph Reports v1.0 | File and page activity |
-| Mailbox Usage | Graph Reports v1.0 | Mailbox size, item count, quota |
-| Email App Usage | Graph Reports v1.0 | Which email clients per user |
-| OneDrive Usage | Graph Reports v1.0 | Per-user storage and file count |
-| Teams Device Usage | Graph Reports v1.0 | Which platforms for Teams |
-| Sign-in Activity | Graph Beta | Last interactive/non-interactive sign-in |
-| License Assignment States | Graph Beta | Direct vs group-based assignment |
-| Subscription Lifecycle | Graph v1.0 | Expiry dates and SKU status |
-| Admin Roles | Graph v1.0 | Directory role assignments |
-| Mailbox Types + Holds | Exchange Online | User/Shared/Room/Equipment, Litigation Hold, Archive Status, Auto-Expanding Archive, Forwarding rules |
-| Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
-| PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
-| Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer classification of Power BI Pro holders over the configured reporting period, capped at 27 days (one day inside Microsoft's 28-day retention), plus workspace-to-capacity mapping and each viewed report's semantic-model placement for the Free-viewer rule, the per-user role, event count, last-activity date and client list carried on the report, shared-capacity activity by accounts holding no Power BI license, and whether a Premium Per User holder's recorded activity touched a Premium Per User workspace, for Premium Per User right-sizing |
-| Purview audit log (Graph Audit Search) | Graph v1.0 (`security/auditLog/queries`) | Per-user counts of canvas-app launches, flow authoring events, Copilot Studio agent activity and Microsoft 365 Copilot interactions over the reporting period (capped at 180 days), read in weekly searches and carried to thirteen CSV columns after `Unassessed Licence Claimed (EUR)`: counts, dates and Copilot host names only, never file names, URLs or message content, and the Copilot columns only for accounts that hold a Copilot licence. No assessment reads these columns yet, and the customer-facing workbook leaves them out |
-| Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
-| Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
-| Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
-| Subscribed SKUs | Graph v1.0 | Tenant license inventory |
+| Usage reports (11) | Graph v1.0 Reports | Office 365 active users, Microsoft 365 apps, activations, email activity and apps, mailbox usage, Teams activity and devices, OneDrive activity and usage, SharePoint activity: last activity and volumes per service |
+| Copilot usage | Graph v1.0 (`copilot/reports`) | Per-user Copilot activity across apps, and the tenant's Copilot user-count trend |
+| Users, sign-in activity and licence assignment states | Graph v1.0 | Last interactive and non-interactive sign-in, direct vs group-based assignment |
+| Non-interactive sign-in log | Graph beta (`auditLogs/signIns`) | 7-day profile of up to 300 candidate accounts: automation vs a person's device |
+| Subscribed SKUs, subscriptions | Graph v1.0 | Tenant licence inventory, expiry dates, trial state |
+| Cloud Licensing | Graph beta (`admin/cloudLicensing`) | Allotments, waiting members, assignment errors |
+| Groups | Graph v1.0 | Licensing groups and their members |
+| Admin and PIM roles | Graph v1.0 | Directory role assignments, eligible and active PIM roles |
+| Conditional Access | Graph v1.0 | Which policies cover which accounts, including guests |
+| Intune managed devices | Graph v1.0 | Enrolled and stale devices per user |
+| Cloud PC | Graph v1.0 and beta | Provisioned Windows 365 Cloud PCs; remote connection hours over the report's own recent window (not scoped by `-ReportPeriod`) |
+| PSTN and Direct Routing calls | Graph v1.0 (`getPstnCalls`, `getDirectRoutingCalls`) | Domestic vs international call volume for calling-plan right-sizing |
+| Mailboxes, recipients, archives | Exchange Online | Mailbox type, litigation hold, archive status and size, auto-expanding archive, forwarding |
+| Defender for Office 365 policies | Exchange Online | Safe Links, Safe Attachments, anti-phishing and preset-policy coverage per mailbox |
+| DLP, sensitivity labels, retention | Security & Compliance PowerShell | Purview capability in use |
+| Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer per Power BI licence holder, capacity placement, Premium Per User workspace use; capped at 27 days (Microsoft keeps 28) |
+| Purview audit log | Graph v1.0 (`security/auditLog/queries`) | Per-user Power Apps launches, flow and agent authoring, Copilot interactions; counts, dates and Copilot host names only |
+
+The audit-log evidence lands in fourteen CSV columns after `Unassessed Licence Claimed (EUR)`.
+Several assessments use it as evidence that a person is at work; the customer-facing workbook leaves
+the columns out, and the seven `Copilot ...` columns are filled only for accounts that hold a Copilot
+licence (`Microsoft First-Party Agent Interactions` is filled for every account).
 
 ### Optimization Checks
 
@@ -96,13 +97,12 @@ by UPN and generates per-user assessments.
 
 ### PowerShell 7
 
-**PowerShell 7.0 or later is required** — run the audit with `pwsh`, not Windows
-PowerShell 5.1 (`powershell.exe` / right-click "Run with PowerShell"). The orchestrator
-and all post-processors carry `#Requires -Version 7.0` and fail immediately with a clear
-message under 5.1.
+**PowerShell 7.0 or later is required** -- run with `pwsh`, not Windows PowerShell 5.1
+(`powershell.exe` or right-click "Run with PowerShell"). The orchestrator and the five post-processors it runs
+carry `#Requires -Version 7.0` and stop at once with a clear message under 5.1.
 
 ```powershell
-pwsh -File Invoke-M365LOA.ps1
+pwsh -File .\Invoke-M365LOA.ps1
 ```
 
 ### PowerShell Modules
@@ -110,98 +110,96 @@ pwsh -File Invoke-M365LOA.ps1
 | Module | Required | Purpose |
 |--------|----------|---------|
 | Microsoft.Graph.Authentication | Yes | Graph connection |
-| Microsoft.Graph.Users | Yes | User and license data |
+| Microsoft.Graph.Users | Yes | User and licence data |
 | Microsoft.Graph.Reports | Yes | Usage report downloads |
 | Microsoft.Graph.Identity.DirectoryManagement | Yes | SKU inventory, admin roles |
-| ExchangeOnlineManagement | Optional | Mailbox type, shared mailbox, and MDO policy detection — without it the script skips mailbox type checks and MDO evaluation |
-| ImportExcel | Optional | Excel workbook output (.xlsx) — without it the script produces CSV/TXT only |
+| ExchangeOnlineManagement | Optional | Mailbox, archive, Defender for Office 365 and Purview data; without it those checks are skipped. Version 3.7.2 is recommended: 3.9.x has a known `Connect-IPPSSession` regression and the run warns about it |
+| ImportExcel | Optional | The two Excel workbooks; without it they are not written, and every other output still is |
 
-If any required module is missing, the script **stops with a clear error** listing the exact
-`Install-Module` commands needed — there is no auto-install path; install the listed modules
-and re-run.
+If a required module is missing, the run **stops with an error** listing the `Install-Module`
+commands to run; install them and run again.
+
+### Node.js and Word
+
+The two Word deliverables are built with Node.js and the `docx` package. Node.js must be on the
+path; the first run installs `docx` (major version 9) into the repository's `node_modules` folder
+if it is missing. Microsoft Word is optional: when it is installed, it refreshes each document's
+Table of Contents after generation (see [Notes](#notes)).
 
 ### Graph API Permissions
 
+The setup script grants these application permissions; all are read-only except
+`ReportSettings.ReadWrite.All`.
+
 | Permission | Required For |
 |------------|-------------|
-| User.Read.All | User properties and assigned licenses |
-| Reports.Read.All | All 11 usage reports |
-| Organization.Read.All | Subscribed SKUs, subscription lifecycle |
-| AuditLog.Read.All | Sign-in activity (beta) |
-| Directory.Read.All | Required alongside `AuditLog.Read.All` for `auditLogs/signIns` non-interactive sign-in log queries -- Graph checks tenant licensing on this call and returns an intermittent 403 without it. **New in this release; existing app registrations must re-run the setup script and re-consent before this data is collected.** Requires Entra ID P1/P2 on the tenant; without the license (or without consent) the sign-in log profiling soft-fails and the 030/040 assessments simply keep their pre-existing hedged wording -- no scenario is skipped |
-| RoleManagement.Read.Directory | Admin role assignments |
-| Group.Read.All | Resolving license group names |
-| Policy.Read.All | Conditional Access policies (risk-based CA detection) |
-| DeviceManagementManagedDevices.Read.All | Enrolled device count (Intune shelfware detection) |
-| CloudPC.Read.All | Windows 365 Cloud PC provisioning and usage reports |
-| CloudLicensing.Read.All | Subscription trial state, assignment errors, capacity queue. This is a beta-only preview API -- a 403 on every run does not necessarily mean this scope's consent failed. Directory.Read.All (already requested above) is a valid Graph-accepted fallback credential for the same endpoint, so a customer who re-consents for that permission may see this warning disappear as a side effect. Degrades gracefully either way |
-| CallRecords.Read.All | PSTN call log (`getPstnCalls`) for calling-plan right-sizing — domestic vs. international call volume. **New in this release; existing app registrations must re-run the setup script and re-consent before this data is collected.** Calling-plan scenarios degrade gracefully (skip / fall back) without it |
-| AuditLogsQuery.Read.All | Purview audit log (Graph Audit Search): per-user Power Apps launches, flow and agent authoring events and Copilot interactions. Reads audit records to count activity and does not retain, log or export file names, URLs, message content or any raw audit content. Existing app registrations must re-run the setup script and re-consent before this data is collected; without it the collection is skipped with a warning and the audit-log columns stay blank. Microsoft's page for reading a search's status names `ThreatIntelligence.Read.All` instead, which this audit does not request: the first live run settles the route, and a refused status read shows as a warning naming the permission, never as a zero |
-| Fabric tenant setting "Service principals can access read-only admin APIs" (scoped to the `M365-LOA Fabric Admin API` security group) | Power BI activity events and capacity inventory. Enabled by a Fabric administrator in the admin portal — the setup script creates the group and prints the steps. Without it the Power BI activity scenario is skipped and the SKU-only Power BI checks remain |
-| ReportSettings.ReadWrite.All | Microsoft 365 usage reports hash UPNs by default; this permission flips the tenant setting to show real UPNs so the script can match usage to users. The customer must manually re-enable hashing after the assessment if desired |
+| User.Read.All | User properties and assigned licences |
+| Group.Read.All | Licensing group names and members |
+| Organization.Read.All | Subscribed SKUs, subscriptions |
+| ReportSettings.ReadWrite.All | Microsoft 365 usage reports hide user names by default; this permission lets the run show real names so usage can be matched to accounts (see [Notes](#notes)) |
+| Reports.Read.All | The usage and Copilot reports |
+| AuditLog.Read.All | Sign-in activity and the non-interactive sign-in log |
+| Directory.Read.All | Required alongside `AuditLog.Read.All` for the non-interactive sign-in log (Graph checks tenant licensing on that call). The sign-in log needs Entra ID P1/P2; without it, or without consent, profiling is skipped and the dormancy and automation assessments keep their hedged wording |
+| Policy.Read.All | Conditional Access policies |
+| RoleManagement.Read.Directory | Admin and PIM role assignments |
+| CloudLicensing.Read.All | Trial state, assignment errors, waiting members. A beta preview API: a 403 here does not by itself mean consent failed, and the run continues without it |
+| DeviceManagementManagedDevices.Read.All | Intune managed devices |
+| CloudPC.Read.All | Windows 365 Cloud PCs and their usage |
+| CallRecords.Read.All | PSTN and Direct Routing call records; the calling-plan checks fall back without it |
+| AuditLogsQuery.Read.All | The Purview audit log searches. Counts activity only and keeps no file names, URLs, message content or raw audit records. Without it the collection is skipped with a warning and the audit-log columns stay blank. Microsoft's page for reading a search's status names `ThreatIntelligence.Read.All` instead, which is not requested: a refused status read shows as a warning naming the permission, never as a zero |
+| Exchange.ManageAsApp (Office 365 Exchange Online) | Signing in to Exchange Online and Security & Compliance PowerShell as the app |
 
-### Exchange Online & Purview RBAC roles
+Existing app registrations pick up a permission added in a later release by running the setup
+script again and granting consent.
 
-Alongside the Graph API permissions, the setup script grants read-only Exchange Online and
-Microsoft Purview management roles to the app's service principal. These are RBAC role
-assignments (least-privilege, read-only) — they are **not** OAuth scopes, so they do not
-trigger a Graph admin-consent prompt. The two Exchange Online roles are assigned with
-`New-ManagementRoleAssignment` in the Exchange Online session; the retention role is granted
-via a **Security & Compliance role group** (see the note under its table row) because that
-role exists only in the Security & Compliance role store.
+### Roles and the Fabric setting
 
-| Role | Required For |
-|------|-------------|
-| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage — and the organization archive auto-expansion preflight via `Get-OrganizationConfig`. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
-| View-Only Recipients | `Get-EXOMailbox` — mailbox type (User/Shared/Room/Equipment), Litigation Hold, and archive status. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
-| View-Only Retention Management | `Get-RetentionCompliancePolicy` — Microsoft Purview retention-policy visibility. Retention is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium Purview reclaim assessment and the E5 compliance-utilization summary. This role exists **only in the Security & Compliance role store**, not Exchange Online's, so the setup script grants it through a Security & Compliance PowerShell (`Connect-IPPSSession`) session: it ensures the app has a service principal in that store, then creates a role group (`M365-LOA Retention Readers`) carrying the role with the app as a member. **Existing app registrations must re-run the setup script to add this role.** Like the Exchange roles, this needs **no OAuth re-consent** — it is an RBAC role-group assignment, and the re-run stays idempotent (an already-granted role group is left in place, only a missing one is created). Without it, the retention fetch fails, retention reads as permanently unmeasured, and the retention-dependent assessments simply keep their existing hedged "could not be measured" wording — no scenario is skipped |
+Alongside the permissions, the setup script assigns read-only roles. These are role assignments,
+not OAuth scopes, so they need no new consent; a re-run leaves existing assignments in place.
+
+| Role or setting | Required For |
+|-----------------|-------------|
+| View-Only Configuration (Exchange Online) | Defender for Office 365 policy rules and the organisation's archive auto-expansion setting |
+| View-Only Recipients (Exchange Online) | Mailbox type, litigation hold and archive status |
+| View-Only Retention Management (Security & Compliance) | Purview retention policies. This role exists only in the Security & Compliance role store, so the script grants it through a role group, `M365-LOA Retention Readers`, with the app as a member. Without it retention reads as not measured and the assessments that depend on it keep their hedged wording |
+| Security Reader (Entra ID) | Read access to security data |
+| Fabric tenant setting "Service principals can access read-only admin APIs", scoped to the `M365-LOA Fabric Admin API` security group | The Power BI activity log. A Fabric administrator enables it in the admin portal; the setup script creates the group and prints the steps. Without it the Power BI activity check is skipped and the SKU-only Power BI checks remain |
 
 ## Setup
 
-Authentication is certificate-based only — there is no interactive/browser login path, and
-no CLI parameters for the app registration identity or certificate. `Connection.psm1` throws
-immediately if it can't find a valid app registration + certificate in `LOA-Connection.json`.
-
-Run `LOA-App-Registration-Setup.ps1` to create a dedicated app registration with
-certificate-based auth. This creates a `LOA-Connection.json` file that the main
-script auto-detects from one of 4 candidate paths — no parameters needed on every run.
+Authentication is certificate-based only: there is no interactive sign-in and no parameter for
+the app identity or certificate. The setup script creates a dedicated app registration with a
+certificate and writes `LOA-Connection.json`, which the run finds on its own in one of four places:
+the script folder, the current folder, or an `M365-LOA-Audit-Package` folder under either.
+`Connection.psm1` stops the run if the file is missing or lacks `ClientId`, `TenantId` or
+`CertificateThumbprint`. To use a different app registration or certificate, edit those three
+values in the file.
 
 Each setup run writes a timestamped log to a `Logs` folder next to the script; if that folder
 cannot be written, the run says so and carries on without a log. The log holds the tenant's own
-ids, so it stays on the machine that ran the setup and is not part of the auditor package. The run ends with a banner that names any permission or role it could not grant or could
-not confirm; `App-Registration-Details.txt` in the package has the line for each.
-
-```powershell
-# One-time setup (requires Global Admin)
-.\App registration\LOA-App-Registration-Setup.ps1
-
-# Then just run the report — connection config is auto-detected
-.\Invoke-M365LOA.ps1
-```
-
-To point the tool at a different app registration or certificate, edit `LOA-Connection.json`
-directly (`ClientId`, `TenantId`, `CertificateThumbprint`) — there is currently no per-run
-CLI override.
+ids, so it stays on the machine that ran the setup and is not part of the auditor package. The run
+ends with a banner that names any permission or role it could not grant or could not confirm;
+`App-Registration-Details.txt` in the package has the line for each.
 
 ## Usage
 
 ```powershell
-# Basic run (30-day lookback, output in <script folder>\output)
+# Default run: 90-day usage window, dormancy after 30 days without sign-in, output in <script folder>\output
 .\Invoke-M365LOA.ps1
 
-# Custom lookback and output folder
-.\Invoke-M365LOA.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
+# Treat accounts as dormant after 60 days without sign-in, and write to another folder
+.\Invoke-M365LOA.ps1 -InactiveSignInDays 60 -OutputFolder "C:\Assessments"
 
-# Run without Exchange Online (Graph-only mode) -- also skips Compliance by default
+# Without Exchange Online (Graph only) -- also skips Security & Compliance unless -SkipCompliance:$false is passed
 .\Invoke-M365LOA.ps1 -SkipEXO
 
-# Delta report comparing against a previous run
-.\Invoke-M365LOA.ps1 -PriorReportPath "C:\Reports\M365_LicenseOptimization_20260201.csv"
+# Compare with a previous run
+.\Invoke-M365LOA.ps1 -PriorReportPath "C:\Assessments\M365_LicenseOptimization_20260201.csv"
 
-# Verbose per-user/per-scenario debug logging, skip heatmap generation
+# Per-user debug logging, no heatmap
 .\Invoke-M365LOA.ps1 -VerboseLog -NoHeatmap
 
-# Engagement's final run: restore the tenant privacy setting on completion
+# The engagement's final run: restore the tenant privacy setting at the end
 .\Invoke-M365LOA.ps1 -RestorePrivacySetting
 ```
 
@@ -209,159 +207,148 @@ CLI override.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `-ReportPeriod` | D90 | Lookback window: D7, D30, D90, D180 |
-| `-OutputFolder` | `<script folder>\output` | Folder for output files (auto-created if missing) |
-| `-InactiveSignInDays` | 30 | Days without sign-in to flag as dormant (1-365) |
-| `-SignInMaxConcurrency` | 4 | Simultaneous non-interactive sign-in log queries (1-8). 1 runs them one at a time; only lower this if a tenant starts returning throttling errors on that endpoint. Raising it does not help -- Microsoft's published rate limit for this data, not the number of queries in flight, sets the ceiling |
-| `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
-| `-SkipArchiveSize` | Off | Skip the bounded Exchange Online archive-size collection stage. Existing or unknown archives remain blank and marked unmeasured; independently proven absence remains unmarked |
-| `-MaxArchiveMailboxes` | 2000 | Positive cap on the number of archive mailboxes selected for measurement. If the selected population exceeds the cap, the whole archive-size stage is skipped before mailbox statistics calls |
-| `-SkipAuditLog` | Off | Skip the Purview audit log collection (Power Apps, Power Automate and Copilot activity, read through Graph audit search). With the switch no audit search is submitted and the audit-log CSV columns stay blank (unread) |
-| `-AuditLogWaitMinutes` | 15 | Minutes the run may spend reading the submitted audit log searches back once the sign-in log stage has finished (1-180). No new request starts after that limit; a request already running can end later (the Graph SDK's own timeout per call is 5 minutes). What was read is kept; what was not read stays unread (a blank cell), never zero, and a warning names each area that was not read completely |
-| `-AuditLogMaxInFlight` | 40 | Most audit log searches submitted at once (1-50). Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it |
-| `-PowerPlatformAuditCoverageConfirmed` | Off | The operator's statement that the customer confirmed that every relevant production environment logs to Purview for the audit window; obtain that confirmation from the customer before passing the switch. The run writes the statement to its log. It is necessary, not sufficient, for an absence of activity to be read as a measured zero: audit ingestion confirmed on, a complete read and an observed pipeline are needed too. Without it only observed activity is reported |
-| `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
-| `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
-| `-NoHeatmap` | Off | Skip automatic heatmap HTML generation after CSV export |
-| `-RestorePrivacySetting` | Off | Restore the tenant report privacy setting (`displayConcealedNames = true`) at run completion. Leave off for every run except the engagement's last — `displayConcealedNames` changes take time to propagate into Graph usage reports, so restoring after every run would return hashed UPNs on the *next* run. Pass this switch only on the final run of an engagement (GDPR: the unhidden state should not outlive the engagement) |
-| `-KeepHashedUPNs` | Off | Skip unhiding user data in Graph usage reports (leave `displayConcealedNames` as-is). By default the setting is unhidden automatically, same as v0.7.1. Pass this switch to opt OUT on a run where hashed/pseudonymized UPNs are acceptable or required |
-| `-PriorReportPath` | (none) | Previous run's main CSV for delta analysis |
+| `-ReportPeriod` | D90 | Usage window: D7, D30, D90, D180 |
+| `-OutputFolder` | `<script folder>\output` | Folder for output files (created if missing) |
+| `-InactiveSignInDays` | 30 | Days without sign-in before an account counts as dormant (1-365) |
+| `-SignInMaxConcurrency` | 4 | Simultaneous non-interactive sign-in log queries (1-8). Lower it only if a tenant returns throttling errors on that endpoint; raising it does not help, because Microsoft's rate limit for this data sets the ceiling |
+| `-SkipEXO` | Off | Run without Exchange Online (no mailbox type, litigation hold or Defender for Office 365 data) |
+| `-SkipArchiveSize` | Off | Skip the archive-size stage. Existing or unknown archives stay blank and marked unmeasured; an archive proven absent stays unmarked |
+| `-MaxArchiveMailboxes` | 2000 | Cap on the archive mailboxes to measure. If more are selected, the whole archive-size stage is skipped before any mailbox statistics call |
+| `-SkipPbiActivity` | Off | Skip the Power BI activity log. The Power BI activity check is skipped; the SKU-only Power BI checks remain |
+| `-SkipAuditLog` | Off | Skip the Purview audit log (Power Apps, Power Automate and Copilot activity). No audit search is submitted and the audit-log columns stay blank (unread) |
+| `-AuditLogWaitMinutes` | 15 | Minutes the run may spend reading the audit searches back once the sign-in log stage has finished (1-180). No new request starts after that; a request already running can end later (the Graph SDK's own timeout per call is 5 minutes). What was read is kept; what was not read stays blank, never zero, and a warning names each area not read completely |
+| `-AuditLogMaxInFlight` | 40 | Most audit searches submitted at once (1-50). Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications |
+| `-PowerPlatformAuditCoverageConfirmed` | Off | The consultant's statement that the customer confirmed every relevant production environment logs to Purview for the audit window; get that confirmation before passing it. The run logs the statement. It is necessary, not sufficient, for an absence of activity to count as a measured zero: audit ingestion confirmed on, a complete read, an observed pipeline and a confirmed area are needed too (an area is confirmed only once a probe run has proved its operation names) |
+| `-SkipCompliance` | Value of `-SkipEXO` | Skip the Security & Compliance stage (DLP, sensitivity labels, retention) |
+| `-VerboseLog` | Off | DEBUG-level logging per user and per scenario |
+| `-NoHeatmap` | Off | Skip the heatmap HTML |
+| `-RestorePrivacySetting` | Off | Restore the usage-report privacy setting (`displayConcealedNames = true`) at the end of the run. Use it only on the engagement's final run (see [Notes](#notes)) |
+| `-KeepHashedUPNs` | Off | Leave the usage-report privacy setting as it is, for a run where hidden user names are acceptable or required |
+| `-PriorReportPath` | (none) | A previous run's main CSV, for the delta file |
 
-Two notes on the audit log switches:
+Two notes on the audit-log switches:
 
 - Each run submits one audit search per week of the window for each of the three areas (Power Apps, Power Automate, Copilot): 39 searches for D90, 78 for D180, against the tenant's daily allocation of at least 200 searches in a rolling 24 hours, which every other audit search in the tenant shares. A run that reaches it reads the weeks it could not search as unread, never as zero.
 - Do not pass `-PowerPlatformAuditCoverageConfirmed` on a tenant before the probe (`tools/Invoke-AuditLogProbe.ps1`) has confirmed the operation names there. Without the switch no absence can count as a measured zero; with it an absence can (the switch is necessary, not sufficient), and an operation name that is wrong would then show as a measured zero.
 
 ## Output Files
 
-The full pipeline generates up to 13 files with a timestamp suffix — all generated
-automatically by the orchestrator; each post-processor is wrapped in try/catch so one
-failing does not stop the audit or the others:
+A full run writes up to 15 files with a timestamp suffix. The orchestrator builds the internal
+workbook and then runs the five post-processors itself. Each post-processor is wrapped in
+try/catch, so one that fails logs a warning and does not stop the others.
 
 | # | File | Description |
 |---|------|-------------|
-| 1 | **M365_LicenseOptimization_{ts}.csv** | Main per-user report: usage data, platform flags, intensity scores, capability levels, cost, assessment text, pre-computed `Estimated Annual Savings (EUR)` and `Estimated Compliance Cost (EUR)` columns, plus the unconditional `Archive Size (MB)` field after `Guest Invitation` |
-| 2 | **M365_ServicePlanDetail_{ts}.csv** | Granular SKU and service plan breakdown per user with provisioning status |
-| 3 | **M365_SkuInventory_{ts}.csv** | Tenant-level license inventory with friendly names, consumed/available counts, pricing, subscription status, and expiry dates, and the month a license was withdrawn from sale (`Retired`) |
-| 4 | **M365_OptimizationSummary_{ts}.txt** | Human-readable summary: executive summary with tiered savings model, cost analysis, assessment distribution, Copilot reclaim pipeline breakdown, data collection warnings, manual audit checklist (from LOA rule pack) |
-| 5 | **M365_ExecutiveSummary_{ts}.csv** | 9-tier executive summary: Tier 1 quick wins, Tier 2 right-sizing, Tenant optimization, Product flags, Copilot pipeline, Operational Review, Licensing Compliance (CA/MDO/PIM breakdown), Security & Compliance coverage, and Security Posture distribution |
-| 6 | **M365_LicenseOptimization_{ts}.xlsx** | Excel workbook with up to 15 worksheets (see below) |
-| 7 | **M365_LicenseDelta_{ts}.csv** | *(if `-PriorReportPath` provided)* Delta analysis: user changes, cost trends, assessment shifts, dormancy/Copilot adoption tracking |
-| 8 | **M365_LicenseGroups_{ts}.csv** | Entra ID licensing groups with membership type, member count, and assigned SKUs |
-| 9 | **M365_OptimizationHeatmap_{ts}.html** | *(generated by M365-Heatmap.ps1)* Interactive HTML dashboard with up to 8 tabs: Overview tiles, Assessments by Category, Assessments by User, Assessments by SKU, License Groups, Workload Usage Matrix, Licenses & Subscriptions (conditional — subscription alerts plus a complete License Inventory of every owned SKU), Copilot Adoption (conditional). Includes a Decision Framework overlay, a Tile Reference Legend with all categories grouped by priority tier, and tenant display name in the header. |
-| 10 | **M365_AssessmentReport_{ts}.docx** | *(generated by M365-AssessmentDoc.ps1 + generate-report.js)* Word assessment report in the house document template (cover, Table of Contents, numbered sections) with executive financial summary, tiered findings, compliance cost callout, and disclaimers |
-| 11 | **M365_LicenseAssessment_{ts}.xlsx** | *(generated by M365-SummaryXLS.ps1)* Customer-facing Excel workbook — post-processed copy with assessment language, category coloring, rebuilt tabs by primary category, and zero-cost/informational rows removed from summary |
-| 12 | **M365_RemediationPlan_{ts}.html** | *(generated by M365-RemediationPlan.ps1)* Interactive remediation dashboard — phased work plan (Phase 1 quick wins, Phase 2 verification-gated right-sizing, Phase 3 structural projects) plus an independent compliance-investment lane, package cards with savings/risk/renewal-deadline chips, per-user drill-down with the assessment text rendered in the heatmap's tag-bubble format, client-side progress tracking (checkmarks auto-saved to localStorage per report, Export/Import/Reset), cross-tile indicators for users appearing in more than one package, and `?demo=1` anonymization for sales decks |
-| 13 | **M365_RemediationProposal_{ts}.docx** | *(generated by M365-RemediationDoc.ps1 + remediation-doc.js)* Printable remediation proposal in the same house document template — executive payback summary, a page per phase with package tables (recoverable spend, affected users, renewal deadlines) and per-package steps/prerequisites/verification questions, a compliance-investment section, an "unplanned findings" appendix for any savings-bearing tag not yet mapped to a package, and an editable closing page for the account manager's next-step quotation |
+| 1 | **M365_LicenseOptimization_{ts}.csv** | The per-user assessment data: usage, platform flags, intensity, capability levels, cost, assessment text, `Estimated Annual Savings (EUR)`, `Estimated Compliance Cost (EUR)`, archive size and the audit-log evidence (122 columns) |
+| 2 | **M365_ServicePlanDetail_{ts}.csv** | SKU and service plan per user, with provisioning status |
+| 3 | **M365_SkuInventory_{ts}.csv** | Tenant licence inventory: friendly names, consumed and available counts, prices, subscription status, expiry dates, and the month a licence was withdrawn from sale (`Retired`) |
+| 4 | **M365_OptimizationSummary_{ts}.txt** | Readable summary: tiered savings, cost analysis, assessment distribution, Copilot reclaim pipeline, data collection warnings, and the manual checklist from the rule pack |
+| 5 | **M365_ExecutiveSummary_{ts}.csv** | Executive summary rows: Tier 1 and Tier 2 savings with subtotals, pool and tenant-level savings, and product, Copilot, admin, risk, security posture, spend and Cloud PC rows |
+| 6 | **M365_LicenseGroups_{ts}.csv** | Entra ID licensing groups with membership type, member count and assigned SKUs |
+| 7 | **M365_CopilotTrend_{ts}.csv** | *(when the tenant's Copilot trend report returns rows)* Copilot user-count trend, read by the heatmap |
+| 8 | **M365_OptimizationLog_{ts}.log** | The run log |
+| 9 | **M365_LicenseOptimization_{ts}.xlsx** | Internal Excel workbook with up to 18 worksheets (see below) |
+| 10 | **M365_LicenseDelta_{ts}.csv** | *(with `-PriorReportPath`)* Changes since the previous run: users, cost, assessments, dormancy and Copilot adoption |
+| 11 | **M365_OptimizationHeatmap_{ts}.html** | Interactive dashboard with up to 8 tabs: Overview, Assessments by Category, by SKU and by User, License Groups, Workload Usage Matrix, Licenses & Subscriptions (when there is something to show) and Copilot Adoption (when Copilot is present); with a decision framework overlay and a tile legend |
+| 12 | **M365_LicenseAssessment_{ts}.xlsx** | Customer-facing Excel workbook: a copy of file 9 in assessment language, with category colours, tabs rebuilt by primary category, zero-cost and informational rows left out of the summary, and the audit-log columns left out |
+| 13 | **M365_AssessmentReport_{ts}.docx** | The Word assessment in the house document template (cover, Table of Contents, numbered sections): executive financial summary, tiered findings, compliance cost callout and disclaimers |
+| 14 | **M365_RemediationPlan_{ts}.html** | Interactive remediation dashboard: a phased work plan (Phase 1 quick wins, Phase 2 verification-gated right-sizing, Phase 3 structural projects) plus a compliance-investment lane, package cards with savings, risk and renewal-deadline chips, per-user drill-down, progress tracking saved in the browser (with export, import and reset), and markers for users in more than one package |
+| 15 | **M365_RemediationProposal_{ts}.docx** | Printable remediation proposal in the same template: payback summary, a page per phase with package tables and per-package steps, prerequisites and verification questions, a compliance-investment section, an appendix for savings-bearing findings not yet mapped to a package, and an editable closing page for the next-step quotation |
 
-Both remediation deliverables are pure transforms over the CSVs already produced in Stage 5
-(built by `modules/RemediationEngine.psm1` + `remediation/RemediationActions.json`) — they
-regenerate from any past output folder without re-connecting to the tenant, and carry no
-effort-hours or payback pricing (that is scoped separately as a fixed-price engagement quote).
+Both remediation deliverables are pure transforms over the CSVs (built by
+`modules/RemediationEngine.psm1` and `remediation/RemediationActions.json`): they regenerate from
+any past output folder without connecting to the tenant, and carry no effort-hours or payback
+pricing (that is quoted separately as a fixed-price engagement).
 
 ### Sharing Deliverables Outside the Engagement
 
-The HTML heatmap (file 9 above) embeds real display names, UPNs, and per-user assessment
-text directly in the page and has no demo or anonymized variant — do not send it, or a
-screenshot of it, outside the engagement team. The remediation plan HTML (file 12) is
-similar: its default output also embeds real data, and the in-browser `?demo=1` view only
-masks names on screen (the underlying page source is unchanged, so it is not safe to hand
-over as a file). Generating `postprocess/M365-RemediationPlan.ps1` with the `-DemoOutput` switch writes
-a second, separate file with every identifier replaced server-side before the page is
-written — that file is the only deliverable in this pipeline that is safe to share outside
-the engagement.
+The HTML heatmap (file 11) embeds real display names, UPNs and per-user assessment text and has
+no anonymised variant -- do not send it, or a screenshot of it, outside the engagement team. The
+remediation plan HTML (file 14) also embeds real data by default, and its in-browser `?demo=1`
+view only masks names on screen (the page source is unchanged, so it is not safe to hand over as a
+file). Running `postprocess/M365-RemediationPlan.ps1` with `-DemoOutput` writes a second, separate
+file with every identifier replaced before the page is written -- that file is the only
+deliverable in this pipeline that is safe to share outside the engagement.
 
-#### Excel Worksheets
+#### Excel Worksheets (file 9)
 
-| # | Sheet | Content |
-|---|-------|---------|
-| 1 | Executive Summary | Tiered savings model, key metrics, unassigned license inventory |
-| 2 | User Report | Full per-user data with conditional formatting |
-| 3 | Admin Review | *(if matching users)* Users flagged for admin review — color-coded blue tab |
-| 4 | Dormant | *(if matching users)* Dormant accounts with no sign-in — red tab |
-| 5 | Disabled Account | *(if matching users)* Disabled accounts with paid licenses — red tab |
-| 6 | Guest Account Waste | *(if matching users)* Guest users with paid licenses — yellow tab |
-| 7 | Shared Mailbox | *(if matching users)* Shared mailboxes with license assessments — green tab |
-| 8 | Automation Account | *(if matching users)* Service/sync accounts — grey tab |
-| 9 | Never Signed In | *(if matching users)* Accounts that have never signed in — red tab |
-| 10 | Service Plans | Granular SKU/service plan per user |
-| 11 | SKU Inventory | Tenant license inventory with pricing and expiry highlighting |
-| 12 | Group Licensing | *(if group-based licensing detected)* Entra ID groups with assigned licenses, member counts, disabled plans |
-| 13 | Cost by Department | Department-level cost aggregation with bar chart |
-| 14 | Assessments | Category-level summary with costs and pie chart |
-| 15 | Intensity Analysis | *(if usage data available)* Per-user workload intensity cross-tab (Exchange, Teams, OneDrive, SharePoint) |
+| Sheet | Content |
+|-------|---------|
+| Executive Summary | Tiered savings, key metrics, unassigned licence inventory |
+| User Report | Every account, with conditional formatting |
+| Admin Review, Dormant, Stale Sign-In, Disabled Account, Guest Account Review, Shared Mailbox, Automation Account, Never Signed In, Compliance Gap, Unlicensed CA Scope | *(each only when accounts match)* One tab per category, colour-coded |
+| Service Plans | SKU and service plan per user |
+| SKU Inventory | Tenant licence inventory with prices and expiry highlighting |
+| Group Licensing | *(when group-based licensing is in use)* Groups with assigned licences, member counts, disabled plans |
+| Cost by Department | Cost per department with a bar chart |
+| Assessments | Summary per category with costs and a pie chart |
+| Intensity Analysis | *(when usage data is available)* Workload intensity per user (Exchange, Teams, OneDrive, SharePoint) |
 
 ## Output Pipeline
 
 ```
 Invoke-M365LOA.ps1  (orchestrator)
 │
-├── Stage 1-4  Auth, Graph download, data collection
+├── Stages 1-4  Connection, usage reports, data collection
 │
-├── Stage 5    CSV output  (OutputWriter.psm1 + SummaryEngine.psm1)
+├── Stage 5     CSV and text output  (OutputWriter.psm1 + SummaryEngine.psm1)
 │   ├── M365_LicenseOptimization_<ts>.csv
 │   ├── M365_SkuInventory_<ts>.csv
 │   ├── M365_LicenseGroups_<ts>.csv
 │   ├── M365_ServicePlanDetail_<ts>.csv
 │   ├── M365_ExecutiveSummary_<ts>.csv
+│   ├── M365_CopilotTrend_<ts>.csv           (when trend rows exist)
 │   └── M365_OptimizationSummary_<ts>.txt
 │
-└── Stage 6    Post-processors — all run automatically by the orchestrator (each
-    │          wrapped in try/catch; a failure logs a warning and does not stop
-    │          the audit or the remaining post-processors)
-    ├── modules/ExcelWriter.psm1              ← runs in-process (data already in memory)
-    │   └── M365_LicenseOptimization_<ts>.xlsx  (9 sheets)
+└── Stage 6     Post-processing -- all in the same PowerShell session
+    ├── modules/ExcelWriter.psm1              ← data already in memory
+    │   └── M365_LicenseOptimization_<ts>.xlsx  (up to 18 sheets)
     │
-    ├── postprocess/M365-Heatmap.ps1          ← spawned as child process, reads CSVs
+    │   The five post-processors below are each wrapped in try/catch
+    │   (a failure logs a warning and the rest still run)
+    │
+    ├── postprocess/M365-Heatmap.ps1          ← reads the CSVs
     │   └── M365_OptimizationHeatmap_<ts>.html
     │
-    ├── postprocess/M365-SummaryXLS.ps1       ← reads XLSX → customer-facing copy
+    ├── postprocess/M365-SummaryXLS.ps1       ← reads the XLSX → customer-facing copy
     │   └── M365_LicenseAssessment_<ts>.xlsx
     │
-    ├── postprocess/M365-AssessmentDoc.ps1    ← reads .txt + XLSX → Word report
+    ├── postprocess/M365-AssessmentDoc.ps1    ← reads the .txt, the heatmap and the SKU inventory (calls report/generate-report.js)
     │   └── M365_AssessmentReport_<ts>.docx
     │
-    ├── postprocess/M365-RemediationPlan.ps1  ← reads CSVs → phased remediation dashboard
+    ├── postprocess/M365-RemediationPlan.ps1  ← reads the CSVs → phased remediation dashboard
     │   └── M365_RemediationPlan_<ts>.html
     │
-    └── postprocess/M365-RemediationDoc.ps1   ← reads CSVs → remediation proposal (calls report/remediation-doc.js)
+    └── postprocess/M365-RemediationDoc.ps1   ← reads the CSVs (calls report/remediation-doc.js)
         └── M365_RemediationProposal_<ts>.docx
 
-─── Standalone — not run by the orchestrator, invoke manually ───────────────
+─── Standalone, run by hand ─────────────────────────────────────────────────
 
-postprocess/M365-MakeXLS.ps1 (reads CSVs → regenerate XLSX without re-running audit)
+postprocess/M365-MakeXLS.ps1 (reads the CSVs → rebuilds the XLSX without a new run)
 └── M365_LicenseOptimization_<ts>.xlsx
 ```
 
 ## Performance
 
-| Tenant Size | Approximate Runtime |
-|-------------|-------------------|
-| 1,000 users | ~2 minutes |
-| 10,000 users | ~5 minutes |
-| 100,000 users | ~15 minutes |
+License processing happens in memory, with no Graph call per user. The run time depends on:
 
-Runtime is dominated by Graph report downloads and Exchange Online queries. License
-processing is done entirely in-memory with no per-user API calls.
-
-Non-interactive sign-in log profiling (for the Automation Account and Dormant assessments)
-adds a per-candidate Graph query -- up to 300 candidate accounts, up to 3 pages each -- so
-added time scales with the candidate count up to that cap: a handful of
-stale-but-token-refreshing candidates adds little to no time, while a large qualifying
-population (approaching the 300-account cap) adds a few minutes to the run, even if the
-tenant is well under its total user-count cap. Queries run four at a time, held to
-Microsoft's documented request-rate limit for this endpoint on average, which is the
-practical floor for this stage: roughly 100 candidates takes about 4-5 minutes rather than
-the 16+ minutes the same work took when each query waited for the previous one to finish.
-Tenants without Entra ID P1/P2, or without the required Graph consent, see no added time at
-all, because profiling is skipped entirely rather than run and fail.
+- **Usage report downloads and Exchange Online** -- these grow with tenant size.
+- **Non-interactive sign-in profiling** -- one Graph query per candidate account, up to 300
+  candidates and 3 pages each. Microsoft limits this resource to 5 requests per 10 seconds per app
+  per tenant; the run sends four at a time paced to that average, so about 100 candidates take
+  4-5 minutes. Tenants without Entra ID P1/P2, or without consent, skip the stage and add no time.
+- **The Purview audit log** -- the searches run in the background during collection; once the
+  sign-in stage has finished the run waits at most `-AuditLogWaitMinutes` (15 by default) to read
+  them back.
+- **Archive sizes** -- one statistics call per selected archive mailbox, capped by
+  `-MaxArchiveMailboxes`.
 
 ## Updating SKU Data
 
-`data/M365SkuData.json` is the single source of truth for SKU reference data: friendly names,
-suite-to-service-plan mappings, plan capabilities, capability aliases, add-on bundles,
-premium suite lists, and coverage aliases. The main script warns if the file is older
-than 90 days. To refresh SKU friendly names:
+`data/M365SkuData.json` is the single source of SKU reference data: friendly names,
+suite-to-service-plan mappings, plan capabilities, capability aliases, add-on bundles, premium
+suite lists and coverage aliases. The run warns when the file is older than 90 days. To refresh
+the friendly names:
 
 1. Download Microsoft's CSV from the [Product names and service plan identifiers for licensing](https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference)
    page. The file can have any name and sit in any folder.
@@ -369,10 +356,9 @@ than 90 days. To refresh SKU friendly names:
    This run only reports what it would change. Add `-ReportPath <file.md>` to save the report.
 3. Review the report, then run the same command again with `-Apply`.
 4. Once the names are in and the prices reviewed, update the `Last updated` date in the `_meta`
-   line of `data/M365SkuData.json`. The 90-day staleness warning reads that date; the tool leaves it
-   alone.
+   line of `data/M365SkuData.json`. The 90-day warning reads that date; the script leaves it alone.
 
-What the tool does:
+What the script does:
 
 - It adds part numbers that are missing from the catalogue's product names.
 - It never renames or removes an entry. Microsoft's CSV can lag the Learn page, so a name that
@@ -391,140 +377,118 @@ Add each new part number's price row to `data/M365SkuPricing.csv` in the same ch
 excluding VAT, list price, annual commitment billed annually; `0.00` only for a genuinely free
 licence). A licence without a price row is read as paid at an unknown price, unless its part number
 or product name marks it as a trial or free licence: either way it adds nothing to the cost or the
-savings the audit reports, so the tool warns about every addition that has none.
-
-## Development checks
-
-PowerShell static analysis is pinned to PSScriptAnalyzer 1.25.0. After installing that
-version, run `pwsh -NoProfile -File ./tools/Invoke-LoaScriptAnalysis.ps1`. The default
-scan covers Git-visible `.ps1`, `.psm1`, and `.psd1` files, including untracked additions,
-while excluding tests, ignored content, deleted files, and the frozen `M365-LOA.ps1`
-legacy baseline. Reports are written to `output/script-analysis/`.
-
-Each safe run replaces its prior report. An output path through a junction or symbolic link
-is rejected before the runner touches an existing report. Errors and parse errors fail the
-command. Warnings are reported for review and fail only
-when `-FailOnWarning` is supplied. Use `-Path <file-or-directory>` for a focused scan;
-explicit directory scans refuse junctions and symbolic links rather than entering shared
-targets. The analyzer inspects source and never runs the target scripts.
+savings the assessment reports, so the script warns about every addition that has none.
 
 ## Project Structure
 
 ```
-Invoke-M365LOA.ps1                       # the orchestrator -- imports modules, runs the
-                                          # per-user scenario engine, invokes post-processors
+Invoke-M365LOA.ps1                       # The orchestrator: imports modules, runs the per-user
+                                          # scenario engine, runs the post-processors
 modules/
   Classes.psm1                           # Core types: UserContext, Recommendation
-  ScenarioEngine.psm1                    # Scenario loader/runner (Import-Scenarios, Invoke-Scenarios)
+  ScenarioEngine.psm1                    # Scenario loader and runner (Import-Scenarios, Invoke-Scenarios)
   Helpers.psm1                           # Logging, Graph retry, SKU resolution, CSV-injection guards
-  Connection.psm1                        # Microsoft Graph + Exchange Online authentication
-  GraphCollection.psm1                   # Parallel usage-report + Copilot report download
-  PstnCollection.psm1                    # Per-user PSTN call profile (getPstnCalls) for calling-plan right-sizing
-  PbiActivityCollection.psm1             # Power BI Admin activity log + capacity inventory for Pro right-sizing (scenario 176)
-  SignInLogCollection.psm1               # Non-interactive sign-in log profiling (beta, 7-day window) -- automation vs. user-device signature
-  AuditLogCollection.psm1                # Purview unified audit log (Graph Audit Search): per-user Power Apps, Power Automate and Copilot activity counts
-  SkuInventory.psm1                      # SKU maps, Cloud PC usage, pricing, license assignment states
-  ExoCollection.psm1                     # Exchange Online mailbox types, MDO policy coverage
-  EntraCollection.psm1                   # PIM roles, admin roles, CA policies, Intune device data
+  Connection.psm1                        # Microsoft Graph and Exchange Online authentication
+  GraphCollection.psm1                   # Parallel usage-report and Copilot report download
+  PstnCollection.psm1                    # Per-user PSTN and Direct Routing call profile
+  PbiActivityCollection.psm1             # Power BI activity log and capacity inventory
+  SignInLogCollection.psm1               # Non-interactive sign-in log profiling (beta, 7-day window)
+  AuditLogCollection.psm1                # Purview audit log (Graph Audit Search): Power Apps, Power Automate and Copilot activity counts
+  SkuInventory.psm1                      # SKU maps, mailboxes and archives, Cloud PC usage, prices, licence assignment states
+  ExoCollection.psm1                     # Defender for Office 365 policy coverage
+  EntraCollection.psm1                   # PIM and admin roles, Conditional Access, Intune devices
   ComplianceCollection.psm1              # Purview: DLP policies, sensitivity labels, retention
-  UserContext.psm1                       # Builds the per-user UserContext from all lookups
-  ExcelWriter.psm1                       # 9-sheet XLSX workbook
-  OutputWriter.psm1                      # CSV row builder + export (formula-injection-safe)
-  SummaryEngine.psm1                     # Executive summary CSV + .txt report
-  TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
-  RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
+  UserContext.psm1                       # Builds each account's UserContext from all lookups
+  ExcelWriter.psm1                       # Internal XLSX workbook (up to 18 sheets)
+  OutputWriter.psm1                      # CSV row builder and export (formula-injection-safe)
+  SummaryEngine.psm1                     # Executive summary CSV and .txt summary
+  TagDisplay.psm1                        # Shared tag labels and colours (heatmap and remediation dashboard)
+  RemediationEngine.psm1                 # Phased remediation plan (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
-  DocxFinalize.psm1                      # Word refresh of the two docx deliverables (Table of Contents, document properties), watchdog-guarded
-scenarios/                               # 71 per-scenario .ps1 files, each returns a hashtable
+  DocxFinalize.psm1                      # Word refresh of the two Word deliverables (Table of Contents, document properties)
+scenarios/                               # 71 scenario files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
+postprocess/
+  M365-Heatmap.ps1                       # Interactive HTML dashboard
+  M365-SummaryXLS.ps1                    # Customer-facing XLSX
+  M365-AssessmentDoc.ps1                 # Word assessment (calls report/generate-report.js)
+  M365-RemediationPlan.ps1               # Remediation dashboard HTML
+  M365-RemediationDoc.ps1                # Remediation proposal (calls report/remediation-doc.js)
+  M365-MakeXLS.ps1                       # Standalone: rebuild the XLSX from CSVs without a new run
+report/
+  docx-brand.js                          # The house Word template as code, shared by both Word builders
+  generate-report.js                     # Word builder for the assessment (Node.js, docx 9)
+  remediation-doc.js                     # Word builder for the remediation proposal
+data/
+  M365SkuData.json                       # SKU reference data (names, suite maps, capabilities, aliases)
+  M365SkuPricing.csv                     # SKU monthly prices (EUR), editable CSV
+  LOA_RulePack_M365.json                 # Manual checklist rules and documentation references
 remediation/
-  RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
+  RemediationActions.json                # Action metadata per savings and compliance tag
+App registration/
+  LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
   Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 318,320 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
-  SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
-  Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
+  SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes
   Invoke-LoaSuite.ps1                    # Runs the Pester suite in parallel shards (default 3); fails on any file that does not pass
   LoaSuite.psm1, LoaSuite.Worker.ps1     # Its planning and judging logic, and the per-shard worker
   LoaSuite.Timings.psd1                  # Per-file seconds the shards are balanced on (refresh with -UpdateTimings)
+  Invoke-LoaScriptAnalysis.ps1           # PSScriptAnalyzer 1.25.0 gate (errors fail; warnings fail only with -FailOnWarning)
+  Update-SkuFriendlyNames.ps1            # Adds missing SKU friendly names from Microsoft's CSV (see Updating SKU Data)
+  Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
+  Invoke-AuditLogProbe.ps1               # First-run probe of the audit-log collector: one small collection against a tenant; prints counts and the operation and host labels Microsoft returns
   Get-CiChangeScope.ps1                  # CI: a Markdown-only push skips the tests after a passing run, on a base that gained no code
-  Invoke-AuditLogProbe.ps1               # First-run probe of the audit-log collector: one small collection against a tenant; prints counts and the operation and host labels Microsoft returns (exactly what: see the script's help)
+  Watch-PrComments.ps1                   # Development: reports new pull request comments
 tests/                                   # Pester test suite
-  js/                                    # Node test suite for the two docx generators, 207 tests
-postprocess/
-  M365-Heatmap.ps1                       # Interactive HTML dashboard generator
-  M365-SummaryXLS.ps1                    # Customer-facing XLSX post-processor
-  M365-AssessmentDoc.ps1                 # Word assessment report generator (calls report/generate-report.js)
-  M365-RemediationPlan.ps1               # Remediation dashboard HTML generator
-  M365-RemediationDoc.ps1                # Remediation proposal docx generator (calls report/remediation-doc.js)
-  M365-MakeXLS.ps1                       # Standalone: regenerate XLSX from CSVs without re-running the audit
-report/
-  docx-brand.js                          # The house Word template as code (page geometry, styles, numbering, artwork, cover, TOC) shared by both docx builders
-  generate-report.js                     # Node.js docx builder for the assessment report (requires: npm install docx)
-  remediation-doc.js                     # Node.js docx builder for the remediation proposal
-data/
-  M365SkuData.json                       # SKU reference data (names, suite maps, capabilities, aliases)
-  M365SkuPricing.csv                     # SKU monthly prices (EUR) — editable CSV
-  LOA_RulePack_M365.json                 # Manual audit checklist rules and documentation refs
-assets/                                  # Word-document artwork (header-allpages.jpg, header-frontpage.jpg, footer-frontpage.jpg; not tracked in git, a missing file is reported at generation time)
-App registration\
-  LOA-App-Registration-Setup.ps1         # App registration + certificate setup
+  js/                                    # Node test suite for the two Word builders, 207 tests
+.github/                                 # CI workflows (Pester suite, script analysis) and review guidelines
+assets/                                  # Word artwork (header-allpages.jpg, header-frontpage.jpg, footer-frontpage.jpg); not tracked in git
+PSScriptAnalyzerSettings.psd1            # Script analysis settings
 README.md                                # This file: overview, setup, usage, outputs, current release
-SCENARIOS.md                             # Full catalogue of the 167 optimization checks
+SCENARIOS.md                             # Full catalogue of the 168 checks
 CHANGELOG.md                             # Full version history (newest first)
+LICENSE                                  # Licence terms
 ```
 
 ## Notes
 
-- Usage data has ~48 hour reporting latency from Microsoft
-- UPNs are unhidden automatically for the run (this is a tenant-wide setting; pass
-  `-KeepHashedUPNs` to opt out and leave it as-is) — pass `-RestorePrivacySetting` on the
-  engagement's *final* run to restore hashing, or restore it manually in M365 Admin
-  Center. Leave `-RestorePrivacySetting` off on every earlier run: `displayConcealedNames`
-  changes take time to propagate into Graph usage reports, so restoring after every run
-  would return hashed UPNs on the next one
-- **Closing out an engagement — privacy and data-handling checklist.** The `output` folder
-  produced by a run (CSVs, XLSX workbooks, the heatmap/remediation HTML, the assessment and
-  remediation Word documents) is customer data, and so is the log file the run writes
-  alongside it — both name real users, mailboxes, and license assignments. Before handing
-  the engagement off as complete:
-  - Run the final audit with `-RestorePrivacySetting` so `displayConcealedNames` is restored
-    (GDPR: the unhidden state should not outlive the engagement) — see the parameter table
-    above; verify in M365 Admin Center > Settings > Org settings > Reports if the run
-    reported a restore failure
-  - Move or archive the `output` folder (CSVs, XLSX, HTML, Word documents, the run log) to
-    wherever the engagement's customer data is retained, and remove it from any local/shared
-    location it isn't meant to persist in
-  - Never send a standard-output deliverable, a screenshot of one, or the log file outside
-    the engagement team — see "Sharing Deliverables Outside the Engagement" above for which
-    deliverable (only the remediation plan's `-DemoOutput` file) is safe to hand over as-is,
-    and which (the HTML heatmap) has no safe variant at all
-- Sign-in activity uses the beta Graph API and requires `AuditLog.Read.All`
-- Non-interactive sign-in log profiling (for the 030/040 automation-vs-user-device evidence)
-  uses the beta `auditLogs/signIns` endpoint over a 7-day window, capped per user, and requires
-  `Directory.Read.All` alongside `AuditLog.Read.All` plus Entra ID P1/P2 on the tenant. It
-  soft-fails on missing license, missing consent, or a collection error -- 030/040 keep their
-  pre-existing hedged wording with no scenario skipped. Microsoft Graph enforces a strict
-  5-requests-per-10-seconds-per-app-per-tenant limit on this resource, so a run profiling
-  100+ candidates still takes a few minutes. Requests run four at a time and are paced so
-  that the *average* rate stays under that documented ceiling (proactive delay, not reactive
-  429 retries), which is what keeps the stage close to the fastest Microsoft actually
-  permits; a live `Write-Progress` status bar reports "N / Total candidates" with an ETA so
-  the wait doesn't read as hung. The first candidate is always queried on its own first, so a
-  tenant that cannot use this endpoint at all fails after a single request rather than a wave
-- Mailbox type detection requires `ExchangeOnlineManagement` module (optional)
-- The two Word deliverables read their artwork from `assets/` by the template's own file
-  names (`header-allpages.jpg`, `header-frontpage.jpg`, `footer-frontpage.jpg`); the folder is
-  not tracked in git, and a missing file is reported on the console at generation time while
-  the document still renders. The cover's identity block names the consultant when the
-  optional `LOA-Engagement.json` (also untracked) carries `ConsultantName` and
-  `ConsultantRole`; otherwise it names the organisation alone. Where Word is installed on
-  the machine running the report, Word refreshes and re-saves each document after it is
-  written (`modules/DocxFinalize.psm1`), filling the Table of Contents so no update prompt
-  shows on first open; without Word, Word fills it when the document is first opened and
-  asks once whether to update the document's fields -- answer Yes
-- The script uses `Set-StrictMode -Version Latest` for reliability
+- Microsoft's usage data runs about 48 hours behind.
+- **Usage-report privacy setting.** Microsoft 365 usage reports hide user names by default
+  (`displayConcealedNames`, a tenant-wide setting). The run turns that off so usage can be matched
+  to accounts; pass `-KeepHashedUPNs` to leave it as it is. Pass `-RestorePrivacySetting` on the
+  engagement's *final* run to turn hiding back on, or restore it in the Microsoft 365 admin center.
+  Leave `-RestorePrivacySetting` off on earlier runs: the change takes time to reach the usage
+  reports, so restoring after every run would give hidden names on the next one.
+- **Closing out an engagement -- privacy and data-handling checklist.** The `output` folder of a
+  run (CSVs, workbooks, the heatmap and remediation HTML, the two Word documents) is customer data,
+  and so is the run log beside it -- both name real users, mailboxes and licence assignments.
+  Before the engagement is handed off as complete:
+  - Run the final assessment with `-RestorePrivacySetting` so `displayConcealedNames` is restored
+    (GDPR: the unhidden state should not outlive the engagement); if the run reports a restore
+    failure, check Microsoft 365 admin center > Settings > Org settings > Reports
+  - Move or archive the `output` folder (CSVs, XLSX, HTML, Word documents, the run log) to wherever
+    the engagement's customer data is kept, and remove it from any local or shared location it is
+    not meant to stay in
+  - Never send a standard deliverable, a screenshot of one, or the log file outside the engagement
+    team -- see [Sharing Deliverables Outside the Engagement](#sharing-deliverables-outside-the-engagement)
+    for the one file that is safe to hand over (the remediation plan's `-DemoOutput` file) and the
+    one with no safe variant (the HTML heatmap)
+- The non-interactive sign-in log feeds the evidence in the dormancy and automation assessments
+  (030 and 040). It needs Entra ID P1/P2 and the consent above; without them those assessments
+  keep their hedged wording and no scenario is skipped. The first candidate is queried on its own,
+  so a tenant that cannot use the endpoint fails after one request; a progress bar shows
+  "N / Total candidates" with an estimate of the time left.
+- The two Word deliverables read their artwork from `assets/` by the template's file names
+  (`header-allpages.jpg`, `header-frontpage.jpg`, `footer-frontpage.jpg`); the folder is not
+  tracked in git, and a missing file is reported on the console while the document still renders.
+  The cover names the consultant when the optional `LOA-Engagement.json` (also untracked) carries
+  `ConsultantName` and `ConsultantRole`; otherwise it names the organisation alone. Where Word is
+  installed, Word refreshes and re-saves each document after it is written
+  (`modules/DocxFinalize.psm1`), filling the Table of Contents so no update prompt shows on first
+  open; without Word, Word fills it when the document is first opened and asks once whether to
+  update the document's fields -- answer Yes.
 
 ## Version
 
@@ -1994,3 +1958,7 @@ Current: **v0.9.233** -- latest change below; the full history (238 entries) is 
   deliberate choice still to be made.
 - **Test coverage**: gated on 7,504 passing Pester tests (14 added, measured against the
   7,490 on v0.9.216).
+
+## License
+
+Copyright (c) 2024-2026 B5rman. All rights reserved. See [LICENSE](LICENSE) for details.
