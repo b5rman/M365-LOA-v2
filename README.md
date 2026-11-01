@@ -71,7 +71,8 @@ tenant is changed, apart from the usage-report privacy setting described under [
 
 The audit-log evidence lands in fourteen CSV columns after `Unassessed Licence Claimed (EUR)`.
 Several assessments use it as evidence that a person is at work; the customer-facing workbook leaves
-the columns out, and the Copilot columns are filled only for accounts that hold a Copilot licence.
+the columns out, and the seven `Copilot ...` columns are filled only for accounts that hold a Copilot
+licence (`Microsoft First-Party Agent Interactions` is filled for every account).
 
 ### Optimization Checks
 
