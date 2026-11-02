@@ -884,6 +884,15 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         Get-KhPlanKind (Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1 -Off $script:khF3Off)).Text | Should -Be 'off'
     }
 
+    It 'with a second live provider the swapped F3 is not the one named: the standalone Kiosk is, as held, and the plan sentence follows that licence' {
+        $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $script:khSwapTarget }
+        $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus @('SPE_F1', 'EXCHANGEDESKLESS', 'EXCHANGESTANDARD') -Off $script:khF3Off) -Prior @($swap)
+        $rec.Savings | Should -Be ([decimal]42.00)
+        $rec.Text | Should -Match 'already has Exchange Kiosk through its Exchange Online Kiosk license:'
+        $rec.Text | Should -Not -Match 'proposed in place of'
+        Get-KhPlanKind $rec.Text | Should -Be 'none' -Because 'the standalone Kiosk plan reads live, and the swap of the other licence does not change what is said about it'
+    }
+
     It 'the real chain on Office 365 F3 + Plan 1: 090 books nothing (its EEA edition is not priced lower), so the held F3 is named and its stamp is no claim' {
         $seat = New-KhOwaSeat -Skus @('DESKLESSPACK', 'EXCHANGESTANDARD') -Override @{ HasTeamsEntitlement = $true; TeamsTotal = 0 }
         $recs = Invoke-KhSet -Seat $seat

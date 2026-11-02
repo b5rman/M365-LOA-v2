@@ -41607,7 +41607,7 @@ Describe 'cubic PR #165 -- 085 names its base and 090 defers SKU-precisely' {
     }
 }
 
-Describe 'PR #392 follow-up (D-K3) -- 090 stamps the replacement it proposes (Metadata.SwapTargetSku) beside FlaggedSkus' {
+Describe 'PR #392 follow-up (D-K3) -- 090 stamps the replacement it proposes (the SwapTargetSku stamp) beside FlaggedSkus' {
     # 205-ExchangeKiosk reads this stamp through Helpers' Get-KioskKeepingSwapTarget: a booked swap of a Kiosk-providing suite
     # for a no-Teams edition that still provides the Kiosk keeps that seat on the held-Kiosk path (tests/KioskAlreadyHeld.Tests.ps1
     # pins the money). The stamp is ONE string, the same $tuNoTeamsSku the card's text and price read, written once beside
