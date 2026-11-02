@@ -21,8 +21,8 @@ Pester test count the change was gated on. The current release is summarised in
   licence an earlier card already books for removal does not count as a provider, and Microsoft 365
   F1, which includes no mailbox, stays on the purchase path as before.
 
-- **Verified at scale.** Full Pester suite on the head: 14,555 passed / 0 failed / 2 skipped of
-  14,557 tests across 83 files. Seat sweep
+- **Verified at scale.** Full Pester suite on the head: 14,558 passed / 0 failed / 2 skipped of
+  14,560 tests across 83 files. Seat sweep
   against master over 331,296 synthetic seats for the Kiosk-already-held change: Verdict PASS; 3,644
   cards changed, every one `EXO_KIOSK`; rows higher 3,608 (+EUR 66,655.20 in total), rows lower 0; no
   card added or removed, and no other card's figure moved. A second seat sweep against master for the
@@ -53,19 +53,21 @@ Pester test count the change was gated on. The current release is summarised in
   appears unused" (EMS cards). Both cards now add: "No Intune device management (MDM) was found,
   and Intune app protection without enrollment (MAM) was not assessed." The standalone card now
   ends with: "Removing the standalone license or enrolling devices may be worth considering once
-  app protection use is reviewed." The per-device Intune licence card is unchanged. These cards
-  book no saving, before and after, and their confidence is unchanged. On the E3 to E1 downgrade
-  card (`E3_TO_E1`), on an account with zero Intune-enrolled devices, "No Intune-enrolled devices
-  were found for this account, so no device-management dependency was detected." now reads "No
-  Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was
-  detected, but Intune app protection without enrollment (MAM) was not assessed." The card's
-  figure, confidence and the number of bullets on the dashboard are unchanged. On the Entra ID P2
-  to P1 downgrade card (`ENTRA_P2_DOWNGRADE`), "is not an admin (no PIM)" now reads "is not an
-  admin (no directory-role PIM eligibility)". On the card shown when one of the Graph reads for
-  admin roles, PIM or Conditional Access failed, "This account no PIM eligibility ..." now reads
-  "This account has no directory-role PIM eligibility ...". On that same card, the sentence naming
-  the checks that could not be verified now starts with a capital letter, so the dashboard shows it
-  as a bullet of its own. The card's figure, confidence and the licence it names are unchanged.
+  app protection use is reviewed." The EMS cards' reclaim sentence now reads: "If none of them are
+  needed either, the suite may be a candidate for reclaim once app protection use is reviewed." The
+  per-device Intune licence card is unchanged. These cards book no saving, before and after, and
+  their confidence is unchanged. On the E3 to E1 downgrade card (`E3_TO_E1`), on an account with
+  zero Intune-enrolled devices, "No Intune-enrolled devices were found for this account, so no
+  device-management dependency was detected." now reads "No Intune-enrolled devices were found for
+  this account, so no device-management (MDM) dependency was detected, but Intune app protection
+  without enrollment (MAM) was not assessed." The card's figure, confidence and the number of
+  bullets on the dashboard are unchanged. On the Entra ID P2 to P1 downgrade card
+  (`ENTRA_P2_DOWNGRADE`), "is not an admin (no PIM)" now reads "is not an admin (no directory-role
+  PIM eligibility)". On the card shown when one of the Graph reads for admin roles, PIM or
+  Conditional Access failed, "This account no PIM eligibility ..." now reads "This account has no
+  directory-role PIM eligibility ...". On that same card, the sentence naming the checks that could
+  not be verified now starts with a capital letter, so the dashboard shows it as a bullet of its
+  own. The card's figure, confidence and the licence it names are unchanged.
 
 ### v0.9.233 -- The old script name is removed
 
