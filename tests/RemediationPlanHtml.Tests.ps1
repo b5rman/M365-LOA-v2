@@ -1692,10 +1692,10 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
         # alone" snapshot) saw it and failed, and on a checkout without assets/ the test left an
         # empty assets/ behind. So it runs a copy of the generator from a repository root of its own
         # under $TestDrive -- the script, the modules, the data and the actions file it loads, copied
-        # from the tree under test -- and writes its font files there. No test writes the tracked tree.
+        # from the tree under test -- and writes its font files there (HeatmapHtml's font test does the same).
         # The copy runs in a CHILD pwsh: in this process its modules would load a second TargetLicense
-        # (RemediationEngine imports it from its own folder) beside the repository's, and a later test
-        # file in the same shard that enters the module's scope fails on the duplicate name.
+        # (RemediationEngine imports it from its own folder) beside the repository's, and any later test
+        # file in the same shard process that enters the module's scope fails on the duplicate name.
         $script:fontRoot = Join-Path $TestDrive 'font-root'
         New-Item -ItemType Directory -Path (Join-Path $script:fontRoot 'postprocess') -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $script:fontRoot 'remediation') -Force | Out-Null
