@@ -282,16 +282,24 @@ Describe 'Retained archive add-on -- Get-RetainedArchiveEntitlement counts the a
     }
 }
 
-Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk target' {
+# Rebaselined 2026-11-01 (Kiosk already held, tests/KioskAlreadyHeld.Tests.ps1): Microsoft 365 F3 (SPE_F1) carries an
+# Exchange Online Kiosk, so on every SPE_F1 + Plan 1 seat below 205 removes the Plan 1 and books its whole price (42.00)
+# -- less an archiving add-on bought to keep an archive -- instead of pricing a second Kiosk (21.24). Microsoft 365 F1
+# (M365_F1) carries no Kiosk, so its seats keep the purchase path and are the controls.
+Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk target (a held Kiosk provider since 2026-11-01)' {
     BeforeAll {
         $script:ra205 = @{}
         foreach ($addOn in @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW')) {
             $script:ra205[$addOn] = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', $addOn) -Traits $script:raKioskArchive) 'EXO_KIOSK'
         }
+        # The purchase-path control: Microsoft 365 F1 carries no Kiosk (and no mailbox), so a Kiosk is still priced.
         $script:ra205F1 = Get-RaRec (Invoke-RaSeat -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raKioskArchive) 'EXO_KIOSK'
         $script:ra205Off = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Off $script:raOff -Traits $script:raKioskArchive) 'EXO_KIOSK'
         $script:ra205Sec = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:raKioskArchive) 'EXO_KIOSK'
-        $script:ra205AddOnStack = Get-RaRec (Invoke-RaSeat -Skus @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive) 'EXO_KIOSK'
+        # The same security-only add-on beside Microsoft 365 F1: no Kiosk is held, so the old target stands.
+        $script:ra205SecF1 = Get-RaRec (Invoke-RaSeat -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:raKioskArchive) 'EXO_KIOSK'
+        # On Microsoft 365 F3, as the F5 add-on seats are: F3 provides the Kiosk on both, so the two read the same branch.
+        $script:ra205AddOnStack = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive) 'EXO_KIOSK'
         $script:ra205NoArchive = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raExchangeWeb) 'EXO_KIOSK'
         # F5 Compliance's OWN archive plan off beside a live archiving add-on (the adversarial
         # review's shape): 070 puts the add-on forward, so F5 Compliance is the archive the Kiosk
@@ -309,7 +317,7 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
         $dup[0].Savings | Should -BeGreaterThan 0
         $kiosk = Get-RaRec $script:ra205OwnOff 'EXO_KIOSK'
         $kiosk.Count | Should -Be 1
-        $kiosk[0].Savings | Should -Be ([decimal]21.24)
+        $kiosk[0].Savings | Should -Be ([decimal]42.00) -Because 'F3 provides the Kiosk, so the whole Plan 1 is booked (was 21.24 before 2026-11-01)'
         $kiosk[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed\. Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
         $kiosk[0].Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
     }
@@ -317,7 +325,7 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
     It 'the mirror -- the archiving add-on''s own plan off beside a live F5 Compliance: F5 Compliance is kept, live, with nothing to switch on' {
         $kiosk = Get-RaRec $script:ra205AddOnOff 'EXO_KIOSK'
         $kiosk.Count | Should -Be 1
-        $kiosk[0].Savings | Should -Be ([decimal]21.24)
+        $kiosk[0].Savings | Should -Be ([decimal]42.00) -Because 'was 21.24 before 2026-11-01'
         $kiosk[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed\. Savings: '
         $kiosk[0].Text | Should -Not -Match 'switched off'
     }
@@ -328,11 +336,12 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
         $seat.Tenant.Remove('UserLicenseOffTokensMap')
         $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
         $rec = & $script:raKioskDef.Evaluate $seat.Ctx $prior $seat.Tenant
-        $rec.Savings | Should -Be ([decimal]21.24)
+        $rec.Savings | Should -Be ([decimal]42.00) -Because 'was 21.24 before 2026-11-01: F3 provides the Kiosk'
         $rec.Text | Should -Match 'Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
     }
 
     It 'the archiving add-on''s own plan off, the live F5 Compliance removed by an earlier card: the add-on is kept, and the card says to switch it on' {
+        # No Microsoft 365 F3 on this stack, so the target still buys a Kiosk: EUR 21.24/yr.
         $claim = [Recommendation]::new()
         $claim.Tag = 'DUPLICATE'; $claim.Savings = 88.80; $claim.Tier = 2; $claim.Confidence = 'High'
         $claim.Metadata = @{ FlaggedSkus = [string[]]@('SPE_F5_COMP') }
@@ -354,13 +363,15 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
         $addOnOff.Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
     }
 
-    It '<_> beside Plan 1 on Microsoft 365 F3, archive provisioned: Kiosk alone is the target and the Plan 1 to Kiosk saving is booked' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
+    It '<_> beside Plan 1 on Microsoft 365 F3, archive provisioned: F3''s own Kiosk is the target, no archiving add-on is bought and the whole Plan 1 is booked' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
         $r = $script:ra205[$_]
         $r.Count | Should -Be 1
-        $r[0].Savings | Should -Be ([decimal]21.24)
+        $r[0].Savings | Should -Be ([decimal]42.00) -Because 'was 21.24 (Plan 1 less a second Kiosk) before 2026-11-01'
         $r[0].Confidence | Should -BeExactly 'Medium'
         $r[0].Text | Should -Not -Match 'paired with Exchange Online Archiving'
-        $r[0].Text | Should -Match 'Exchange Kiosk costs .{1,12}/mo as the replacement license'
+        $r[0].Text | Should -Not -Match 'with Exchange Online Archiving at'
+        $r[0].Text | Should -Not -Match 'Exchange Kiosk costs' -Because 'no Kiosk is priced where one is held'
+        $r[0].Text | Should -Match 'This account already has Exchange Kiosk through its Microsoft 365 F3 license: moving the mailbox onto it and removing Exchange Plan 1 may be a better fit\.'
     }
 
     It 'the card names the held add-on and that it includes the archive -- not its price, not the archiving add-on' -ForEach @(
@@ -381,15 +392,18 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
         $m.ArchiveCapacityBasis | Should -BeExactly 'RetainedModernEoa'
     }
 
-    It 'on Microsoft 365 F1, which carries no mailbox, the same target and saving' {
+    It 'CONTROL (the purchase path): on Microsoft 365 F1, which carries no mailbox and no Kiosk, a Kiosk is still bought -- the Plan 1 to Kiosk saving' {
         $script:ra205F1.Count | Should -Be 1
         $script:ra205F1[0].Savings | Should -Be ([decimal]21.24)
+        $script:ra205F1[0].Text | Should -Match 'Exchange Kiosk costs .{1,12}/mo as the replacement license'
+        $script:ra205F1[0].Text | Should -Not -Match 'already has Exchange Kiosk'
         $script:ra205F1[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving'
     }
 
     It 'reads exactly like the archiving add-on stack, apart from the sentence naming the licence kept' {
         $script:ra205AddOnStack.Count | Should -Be 1
         $f5 = $script:ra205['SPE_F5_COMP'][0]
+        $f5.Savings | Should -Be ([decimal]42.00)
         $f5.Savings | Should -Be $script:ra205AddOnStack[0].Savings
         $f5.Confidence | Should -Be $script:ra205AddOnStack[0].Confidence
         $script:ra205AddOnStack[0].Text | Should -Match 'The retained Exchange Online Archiving add-on remains separately licensed at .{1,12}/mo\.' -Because 'CONTROL: the add-on keeps its own wording and price'
@@ -397,44 +411,56 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
 
     It 'with the add-on''s archive plan switched off the saving stands, and the card says to switch it back on' {
         $script:ra205Off.Count | Should -Be 1
-        $script:ra205Off[0].Savings | Should -Be ([decimal]21.24)
+        $script:ra205Off[0].Savings | Should -Be ([decimal]42.00) -Because 'was 21.24 before 2026-11-01'
         $script:ra205Off[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed\. Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
         $script:ra205Off[0].Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
         $script:ra205['SPE_F5_COMP'][0].Text | Should -Not -Match 'switched off' -Because 'CONTROL: with the plan on, nothing is switched off'
     }
 
-    It 'CONTROL: the security-only F5 add-on keeps no archive -- the target still prices a new archiving add-on and books nothing' {
+    It 'CONTROL: the security-only F5 add-on keeps no archive -- a new archiving add-on is priced beside F3''s Kiosk, and the Plan 1 less that add-on is booked' {
+        # Plan 1 EUR 3.50/mo less Exchange Online Archiving EUR 2.60/mo = EUR 0.90/mo, 10.80/yr (was 0, a Review, before 2026-11-01).
         $script:ra205Sec.Count | Should -Be 1
-        $script:ra205Sec[0].Savings | Should -Be 0
-        $script:ra205Sec[0].Confidence | Should -BeExactly 'Review'
-        $script:ra205Sec[0].Text | Should -Match 'Exchange Kiosk paired with Exchange Online Archiving costs .{1,12}/mo as a complete archive-safe target'
+        $script:ra205Sec[0].Savings | Should -Be ([decimal]10.80)
+        $script:ra205Sec[0].Confidence | Should -BeExactly 'Medium'
+        $script:ra205Sec[0].Text | Should -Match 'moving the mailbox onto it with Exchange Online Archiving at .{1,12}/mo and removing Exchange Plan 1 may be a better fit\.'
+        $script:ra205Sec[0].Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $script:ra205Sec[0].Metadata.ArchiveCapacityBasis | Should -BeExactly 'PurchasedModernEoa'
+        # Without a held Kiosk (Microsoft 365 F1) Kiosk plus a new archiving add-on costs more than the Plan 1, so nothing is booked -- as before.
+        $script:ra205SecF1.Count | Should -Be 1
+        $script:ra205SecF1[0].Savings | Should -Be 0
+        $script:ra205SecF1[0].Confidence | Should -BeExactly 'Review'
+        $script:ra205SecF1[0].Text | Should -Match 'Exchange Kiosk paired with Exchange Online Archiving costs .{1,12}/mo as a complete archive-safe target'
     }
 
-    It 'CONTROL: with no archive on the mailbox the add-on changes nothing -- bare Kiosk, booked' {
+    It 'CONTROL: with no archive on the mailbox the add-on changes nothing -- F3''s Kiosk, the whole Plan 1 booked' {
         $script:ra205NoArchive.Count | Should -Be 1
-        $script:ra205NoArchive[0].Savings | Should -Be ([decimal]21.24)
-        $script:ra205NoArchive[0].Text | Should -Match 'Exchange Kiosk without the Exchange Online Archiving add-on costs'
+        $script:ra205NoArchive[0].Savings | Should -Be ([decimal]42.00) -Because 'was 21.24 before 2026-11-01'
+        $script:ra205NoArchive[0].Text | Should -Match 'moving the mailbox onto it and removing Exchange Plan 1 may be a better fit\. Savings: '
         $script:ra205NoArchive[0].Text | Should -Not -Match 'retained'
     }
 
-    It 'an earlier card that books removing the add-on takes it out of the target: a new archiving add-on is priced and nothing is booked' {
+    It 'an earlier card that books removing the add-on takes it out of the target: a new archiving add-on is priced beside F3''s Kiosk' {
         $claim = [Recommendation]::new()
         $claim.Tag = 'DUPLICATE'; $claim.Savings = 88.80; $claim.Tier = 2; $claim.Confidence = 'High'
         $claim.Metadata = @{ FlaggedSkus = [string[]]@('SPE_F5_COMP') }
         $claimed = Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raKioskArchive -Prior @($claim)
-        $claimed.Savings | Should -Be 0
-        $claimed.Text | Should -Match 'Exchange Kiosk paired with Exchange Online Archiving'
+        $claimed.Savings | Should -Be ([decimal]10.80) -Because 'was 0 (Kiosk plus a new add-on) before 2026-11-01'
+        $claimed.Text | Should -Match 'with Exchange Online Archiving at .{1,12}/mo and removing Exchange Plan 1'
+        # Without a held Kiosk the same claim leaves Kiosk plus a new add-on, which books nothing.
+        $claimedF1 = Invoke-RaKiosk -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raKioskArchive -Prior @($claim)
+        $claimedF1.Savings | Should -Be 0
+        $claimedF1.Text | Should -Match 'Exchange Kiosk paired with Exchange Online Archiving'
         # CONTROL: the same claim at zero is no claim, so the add-on stays the archive.
         $zero = [Recommendation]::new()
         $zero.Tag = 'DUPLICATE'; $zero.Savings = 0; $zero.Tier = 2; $zero.Confidence = 'Review'
         $zero.Metadata = @{ FlaggedSkus = [string[]]@('SPE_F5_COMP') }
         (Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raKioskArchive -Prior @($zero)).Savings |
-            Should -Be ([decimal]21.24)
+            Should -Be ([decimal]42.00)
     }
 
     It 'with both the archiving add-on and an F5 add-on kept, the archiving add-on is the one named, as before' {
         $both = Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive
-        $both.Savings | Should -Be ([decimal]21.24)
+        $both.Savings | Should -Be ([decimal]42.00) -Because 'was 21.24 before 2026-11-01'
         $both.Text | Should -Match 'The retained Exchange Online Archiving add-on remains separately licensed at .{1,12}/mo\.'
         $both.Text | Should -Not -Match 'F5 Compliance'
         $both.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
@@ -443,7 +469,7 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
         $claim.Tag = 'DUPLICATE'; $claim.Savings = 31.20; $claim.Tier = 2; $claim.Confidence = 'High'
         $claim.Metadata = @{ FlaggedSkus = [string[]]@('EXCHANGEARCHIVE_ADDON') }
         $f5Kept = Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive -Prior @($claim)
-        $f5Kept.Savings | Should -Be ([decimal]21.24)
+        $f5Kept.Savings | Should -Be ([decimal]42.00)
         $f5Kept.Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
         $f5Kept.Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving'
     }

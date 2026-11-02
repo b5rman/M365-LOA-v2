@@ -2068,7 +2068,13 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # v0.9.206 bugfix run's B6 item, which rewords ONBOARDING_WATCH's Steps text (the card
         # no longer names an option "that can be acted on now" -- no in-band card offers one).
         # ONBOARDING_WATCH's Prerequisites are untouched by that fix, so only Steps is excused.
-        $stackMateSteps = @('ONBOARDING_WATCH')
+        #
+        # A third, same shape (Kiosk already held, 2026-11-01, owner decision): EXO_KIOSK's Steps now say that
+        # where another retained license already includes Exchange Kiosk the Plan 1 is removed and that Kiosk plan
+        # enabled if it is disabled, in the same change (205 books the whole Plan 1 there). Its Action, Prerequisites
+        # and VerificationQuestion are untouched, so only Steps is excused, and the companion non-vacuity It below
+        # pins the new wording whole.
+        $stackMateSteps = @('ONBOARDING_WATCH', 'EXO_KIOSK')
         # ADDITIONS ARE INVISIBLE TO THE LOOP BELOW, which walks MASTER's keys: a brand-new
         # entry in the live JSON is never visited, so it slips past a gate whose name promises
         # "every other Actions entry". Compare the key sets first.
@@ -2142,6 +2148,20 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         $baseWatchPrereq = @($script:sweepMasterRaw.Actions.ONBOARDING_WATCH.Prerequisites) -join '|'
         $liveWatchPrereq | Should -Be $baseWatchPrereq `
             -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
+    }
+
+    It 'GATE NON-VACUITY: the EXO_KIOSK Steps exclusion is load-bearing, correctly scoped, and the new wording is pinned whole' {
+        # Kiosk already held (2026-11-01): the exclusion is only defensible if all three hold.
+        $kiosk = $script:sweepRaw.Actions.EXO_KIOSK
+        $baseKiosk = $script:sweepMasterRaw.Actions.EXO_KIOSK
+        $kiosk | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
+        $baseKiosk.Steps | Should -Be 'Confirm OWA-only; swap to Kiosk; verify 2 GB headroom' -Because 'non-vacuity: the immutable baseline carries the wording this change replaces'
+        $kiosk.Steps | Should -BeExactly 'Confirm OWA-only use, 2 GB headroom and required archive coverage; where another retained license includes Exchange Kiosk, remove Exchange Plan 1 and enable that Kiosk plan if disabled as part of the same change; otherwise assess a switch to Kiosk'
+        # The rest of the entry is the baseline's, so the exclusion cannot widen into the other fields.
+        (@($kiosk.Prerequisites) -join '|') | Should -Be (@($baseKiosk.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
+        foreach ($field in @('Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass', 'VerificationQuestion')) {
+            [string]$kiosk.$field | Should -BeExactly ([string]$baseKiosk.$field) -Because "EXO_KIOSK $field is untouched by the Kiosk-already-held change"
+        }
     }
 
     It 'the edited JSON keeps single-line array formatting (no whole-file reformat)' {

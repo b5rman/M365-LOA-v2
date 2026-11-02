@@ -6,6 +6,31 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds
+
+- **Kiosk already held.** Where another held licence already includes an Exchange Online Kiosk
+  mailbox (Microsoft 365 F3, Office 365 F3, their EEA editions without Teams, or a standalone
+  Exchange Online Kiosk licence), the Exchange Online Plan 1 to Kiosk card (`EXO_KIOSK`) now proposes
+  removing the standalone Exchange Online Plan 1 and books its whole list price, EUR 42.00/yr, instead
+  of pricing a second Kiosk beside the one the account already pays for (EUR 21.24/yr before: Plan 1
+  less a new Kiosk). Where that mailbox has an archive and no held licence keeps it, the card prices
+  the Exchange Online Archiving add-on (EUR 2.60/mo, EUR 31.20/yr) beside the held Kiosk and books
+  the net EUR 10.80/yr at Medium confidence, where before those seats booked nothing at Review. The card also says to switch the held licence's
+  Kiosk plan back on where the per-licence data shows it off, since Microsoft does not allow a Kiosk
+  beside Plan 1 on one mailbox, and asks to verify the plan is enabled where that data is absent; a
+  licence an earlier card already books for removal does not count as a provider, and Microsoft 365
+  F1, which includes no mailbox, stays on the purchase path as before.
+
+- **Verified at scale.** Full Pester suite on the head: 14,426 passed / 0 failed / 2 skipped of
+  14,428 tests across 83 files. Seat sweep against master over 331,296 synthetic seats: Verdict PASS;
+  3,644 cards changed, every one `EXO_KIOSK`; rows higher 3,608 (+EUR 66,655.20 in total), rows lower
+  0; no card added or removed, and no other card's figure moved.
+
+- **Known limit.** Where a booked Teams-unbundling swap (the TEAMS_UNBUNDLING card) replaces the
+  provider licence with its no-Teams edition on the same account, the Kiosk card still treats that
+  licence as claimed and keeps the purchase path, although the no-Teams edition also includes the
+  Kiosk; that seat understates by EUR 20.76/yr. Reading the swap's target is a follow-up.
+
 ### v0.9.233 -- The old script name is removed
 
 - **The old script name `M365-LOA-v08.ps1` is gone.** The command is `.\Invoke-M365LOA.ps1`, with the
