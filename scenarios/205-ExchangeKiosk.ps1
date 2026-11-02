@@ -203,9 +203,17 @@
         # (Get-PriorClaimedSkus, which names the whole paid stack of a Tier-1 removal) and 130's booked whole-stack
         # replacement, which keeps one Exchange plan and removes the rest of the stack (WholeStackRemovedSkus).
         # On an F3 + Plan 1 POP3 account 130 books F3's whole price, so F3's Kiosk is gone and the purchase-Kiosk
-        # downgrade below stays the alternative that sums with that card. DISCLOSED LIMIT: a booked 090 swaps the
-        # provider for its no-Teams twin, which still provides Kiosk, but its stamp claims the provider, so that
-        # seat keeps the purchase path and understates (EUR 20.76/yr).
+        # downgrade below stays the alternative that sums with that card.
+        #
+        # 2026-11-02 (owner decision D-K3 of PR #392): the one booked claim that does NOT take the Kiosk away is a 090
+        # swap of the provider for a no-Teams edition that still provides it (Microsoft 365 F3 -> Microsoft 365 F3 EEA
+        # (no Teams)): the Kiosk mailbox moves with the seat, so the whole Plan 1 still goes. 090 stamps the replacement
+        # (Metadata.SwapTargetSku) and Helpers' Get-KioskKeepingSwapTarget answers it only when every booked card naming
+        # the provider is such a swap and the replacement's row carries the Kiosk with the determined mailbox grant;
+        # anything less (no stamp, a replacement without the Kiosk, a second claim) leaves the provider claimed, as
+        # before. The card then names the replacement as where the Kiosk comes from, and asks to verify its Kiosk plan:
+        # the switched-off reading below is about the licence being swapped away, not the one the seat moves to. 090's
+        # own figure (the swap delta on its licence) stands beside this card's (the Plan 1): two licences, two claims.
         #
         # Microsoft does not allow Kiosk beside Plan 1, so the provider's own Kiosk plan is usually switched off
         # (Get-SwitchedOffKioskLicenses). The card says so only on PER-LICENCE evidence naming the provider it
@@ -213,7 +221,16 @@
         # map answers, it asks the reader to verify instead. Evidence decides WORDING only: the entitlement, not
         # the activation, decides the figure. A provider whose plan is live is named first.
         $kioskRemovedByPrior205 = [System.Collections.Generic.List[string]]::new()
-        foreach ($claimed205 in $priorClaimed205) { [void]$kioskRemovedByPrior205.Add($claimed205) }
+        # provider -> the Kiosk-providing replacement a booked 090 moves it to (empty where no claim is such a swap)
+        $kioskSwapTargets205 = @{}
+        foreach ($claimed205 in $priorClaimed205) {
+            $swapTarget205 = Get-KioskKeepingSwapTarget -PriorResults $priorResults -Sku $claimed205 -SkuData $archiveSkuData205
+            if ([string]::IsNullOrWhiteSpace($swapTarget205)) {
+                [void]$kioskRemovedByPrior205.Add($claimed205)
+            } else {
+                $kioskSwapTargets205[$claimed205] = [string]$swapTarget205
+            }
+        }
         if ($priorResults.ContainsKey('LEGACY_SERVICE')) {
             foreach ($legacyStackRec205 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
                 if ($legacyStackRec205.Metadata -and $legacyStackRec205.Metadata.ContainsKey('WholeStackRemovedSkus')) {
@@ -226,6 +243,7 @@
             (Test-SkuProvidesExchangeKiosk -Sku $_ -SkuData $archiveSkuData205)
         })
         $heldKioskSku205 = $null
+        $heldKioskSwapTarget205 = $null
         $heldKioskOff205 = $false
         $heldKioskVerify205 = $false
         if ($heldKioskSkus205.Count -gt 0) {
@@ -234,6 +252,13 @@
             $heldKioskSku205 = if ($liveKioskSkus205.Count -gt 0) { [string]$liveKioskSkus205[0] } else { [string]$heldKioskSkus205[0] }
             $heldKioskOff205 = ($kioskOff205.Evidence -eq 'PerLicence' -and $heldKioskSku205 -in $kioskOff205.Licenses)
             $heldKioskVerify205 = ($kioskOff205.Evidence -in @('PerUser', 'Unknown'))
+            if ($kioskSwapTargets205.ContainsKey($heldKioskSku205)) {
+                # The provider is being swapped for the replacement that keeps the Kiosk: the card names the replacement,
+                # and the plan sentence asks to verify it -- an off reading belongs to the licence that leaves the seat.
+                $heldKioskSwapTarget205 = [string]$kioskSwapTargets205[$heldKioskSku205]
+                $heldKioskOff205 = $false
+                $heldKioskVerify205 = $true
+            }
         }
 
         $targetPriceKnown205 = if ($heldKioskSku205) {
@@ -400,11 +425,17 @@
         $heldKioskMove205 = ''
         $heldKioskOffNote205 = ''
         if ($heldKioskSku205) {
-            $heldKioskSource205 = "its $(Resolve-SkuFriendlyName $heldKioskSku205) license"
+            if ($heldKioskSwapTarget205) {
+                # The Kiosk comes with the no-Teams edition the Teams-unbundling card proposes (2026-11-02, above).
+                $heldKioskSource205 = "the $(Resolve-SkuFriendlyName $heldKioskSwapTarget205) license proposed in place of its $(Resolve-SkuFriendlyName $heldKioskSku205)"
+                $heldKioskHas205 = "This account would keep Exchange Kiosk through $heldKioskSource205"
+            } else {
+                $heldKioskSource205 = "its $(Resolve-SkuFriendlyName $heldKioskSku205) license"
+                $heldKioskHas205 = "This account already has Exchange Kiosk through $heldKioskSource205"
+            }
             if ($purchaseEoa205) {
                 $heldEoaWith205 = if ($eoaPriceKnown205) { " with Exchange Online Archiving at $([char]0x20AC)$($eoaPrice205.ToString('N2'))/mo" } else { ' with Exchange Online Archiving' }
             }
-            $heldKioskHas205 = "This account already has Exchange Kiosk through $heldKioskSource205"
             $heldKioskMove205 = "${heldKioskHas205}: moving the mailbox onto it$heldEoaWith205 and removing Exchange Plan 1"
             # One sentence about the Kiosk plan, by what the inventory can say (Get-SwitchedOffKioskLicenses): that
             # it IS switched off only on per-licence evidence naming the chosen licence; a request to verify where

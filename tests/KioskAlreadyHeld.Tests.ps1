@@ -206,6 +206,11 @@ BeforeAll {
     # (Microsoft 365 F1 in its place), with the card's own euro rendering.
     $script:khHas = 'This account already has Exchange Kiosk through its Microsoft 365 F3 license'
     $script:khMove = "$($script:khHas): moving the mailbox onto it and removing Exchange Plan 1"
+    # The sentences of the card where a booked Teams-unbundling swap (090) moves the provider to a no-Teams edition that still
+    # provides the Kiosk (the D-K3 follow-up of PR #392): the replacement is named, and its Kiosk plan is one to verify.
+    $script:khSwapHas = 'This account would keep Exchange Kiosk through the Microsoft 365 F3 EEA (no Teams) license proposed in place of its Microsoft 365 F3'
+    $script:khSwapMove = "$($script:khSwapHas): moving the mailbox onto it and removing Exchange Plan 1"
+    $script:khSwapTarget = 'Microsoft_365_F3_EEA_(no_Teams)'
     $script:khPurchaseBooked = "Exchange Kiosk without the Exchange Online Archiving add-on costs $(Get-KhEur 1.73)/mo and may be a better fit. Savings: $(Get-KhEur 1.77)/mo ($(Get-KhEur 21.24)/yr)."
     $script:khHeldSavings = "Savings: $(Get-KhEur 3.50)/mo ($(Get-KhEur 42.00)/yr)."
     $script:khPurchaseFuture = "Exchange Kiosk without the Exchange Online Archiving add-on at $(Get-KhEur 1.73)/mo would free approximately $(Get-KhEur 1.77)/mo ($(Get-KhEur 21.24)/yr)."
@@ -797,18 +802,124 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $kiosk[0].Text | Should -Match 'through its Microsoft 365 F3 license:'
     }
 
-    It 'DISCLOSED LIMIT: a booked 090 swap of the provider claims it, so the seat keeps the purchase path (21.24 where 42.00 would be right)' {
+    It 'a booked 090 swap of the provider for a no-Teams edition that still provides the Kiosk keeps the held path: 42.00, and the card names the replacement' {
+        # PR #392 disclosed this seat as a limit (21.24 where 42.00 is right). The D-K3 follow-up closes it: 090 stamps the
+        # replacement it proposes (Metadata.SwapTargetSku) and 205 keeps a provider whose only booked claim is such a swap.
         $seat = New-KhOwaSeat -Skus $script:khF3P1 -Override @{ HasTeamsEntitlement = $true; TeamsTotal = 0 }
         $recs = Invoke-KhSet -Seat $seat
         $unbundling = Get-KhRec $recs 'TEAMS_UNBUNDLING'
         $unbundling.Count | Should -Be 1 -Because 'non-vacuity: 090 books its swap of F3 for its no-Teams twin, which still provides a Kiosk'
-        $unbundling[0].Savings | Should -BeGreaterThan 0
-        @($unbundling[0].Metadata.FlaggedSkus) | Should -Contain 'SPE_F1'
+        $unbundling[0].Savings | Should -Be ([decimal]11.64) -Because 'derived: (9.09 - 8.12) x 12, the swap delta 090 books on its own licence'
+        @($unbundling[0].Metadata.FlaggedSkus) | Should -Be @('SPE_F1')
+        $unbundling[0].Metadata.ContainsKey('SwapTargetSku') | Should -BeTrue -Because '090 stamps the replacement it proposes; 205 reads it'
+        $unbundling[0].Metadata.SwapTargetSku | Should -Be $script:khSwapTarget
         $kiosk = Get-KhRec $recs 'EXO_KIOSK'
         $kiosk.Count | Should -Be 1
-        $kiosk[0].Savings | Should -Be ([decimal]21.24) -Because 'a known limit, not a defect fixed here: the seat understates by 20.76 a year and never overstates'
+        $kiosk[0].Savings | Should -Be ([decimal]42.00) -Because 'the Kiosk mailbox stays on the seat inside the replacement, so the whole Plan 1 goes'
+        $kiosk[0].Confidence | Should -Be 'Medium'
+        $kiosk[0].Text | Should -Match ([regex]::Escape($script:khSwapMove))
         $kiosk[0].Text | Should -Not -Match 'already has Exchange Kiosk'
-        (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
+        $kiosk[0].Text | Should -Match ([regex]::Escape($script:khHeldSavings))
+        Get-KhPlanKind $kiosk[0].Text | Should -Be 'verify' -Because 'the replacement is not assigned yet, so its Kiosk plan cannot be read off the inventory: the card asks to verify it'
+        @($kiosk[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGESTANDARD')
+        @($kiosk[0].Metadata.ExchangeTargetSkus) | Should -Be @('EXCHANGEDESKLESS')
+        $row = Get-KhRow $seat $recs
+        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]53.64) -Because 'two cards on two licences: the swap delta (11.64) and the whole Plan 1 (42.00)'
+        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
+    }
+
+    It 'CONTROL: a booked 090 swap to a replacement without the Kiosk claims the provider as before (21.24): <Why>' -ForEach @(
+        @{ Target = 'Microsoft_365_F1_EEA_(no_Teams)'; Why = 'Microsoft 365 F1 EEA (no Teams) has no mailbox' }
+        @{ Target = 'Microsoft_365_E3_(no_Teams)';     Why = 'Microsoft 365 E3 (no Teams) has a mailbox but not the Kiosk plan' }
+        @{ Target = 'NOT_A_CATALOGUE_ROW';             Why = 'a spelling with no row has an Unknown grant, which never keeps a provider' }
+    ) {
+        $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $Target }
+        $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap)
+        $rec.Savings | Should -Be ([decimal]21.24) -Because $Why
+        $rec.Text | Should -Not -Match 'Exchange Kiosk through'
+        $rec.Text | Should -Match 'Exchange Kiosk without the Exchange Online Archiving add-on costs'
+    }
+
+    It 'CONTROL: a booked 090 rec without the replacement stamp, or with one that is not one string, claims the provider (fail closed)' {
+        foreach ($meta in @(
+            @{ FlaggedSkus = [string[]]@('SPE_F1') },
+            @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = '' },
+            @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $null },
+            @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = [string[]]@($script:khSwapTarget) }
+        )) {
+            $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata $meta
+            $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap)
+            $rec.Savings | Should -Be ([decimal]21.24) -Because "keys: $(@($meta.Keys | Sort-Object) -join ',')"
+            $rec.Text | Should -Not -Match 'Exchange Kiosk through'
+        }
+    }
+
+    It 'CONTROL: a second booked card naming the provider beside the swap takes the Kiosk away (21.24); the swap alone keeps it' {
+        $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $script:khSwapTarget }
+        $claim = New-KhPrior -Tag 'DUPLICATE' -Savings 109.08 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1') }
+        $both = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap, $claim)
+        $both.Savings | Should -Be ([decimal]21.24)
+        $both.Text | Should -Not -Match 'Exchange Kiosk through'
+        $alone = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap)
+        $alone.Savings | Should -Be ([decimal]42.00)
+        $alone.Text | Should -Match ([regex]::Escape($script:khSwapMove))
+    }
+
+    It 'CONTROL: a 090 rec booking nothing is no claim, stamp or not: F3 itself stays the provider (42.00) and is named as held' {
+        $zero = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 0 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $script:khSwapTarget }
+        $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($zero)
+        $rec.Savings | Should -Be ([decimal]42.00)
+        $rec.Text | Should -Match ([regex]::Escape($script:khMove))
+        $rec.Text | Should -Not -Match 'proposed in place of'
+        Get-KhPlanKind $rec.Text | Should -Be 'none' -Because 'F3 stays, and its Kiosk plan reads live on this seat'
+    }
+
+    It 'the swap-named card asks to verify the replacement''s Kiosk plan even where the held F3''s plan reads switched off: the off reading is about the licence being swapped away' {
+        $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $script:khSwapTarget }
+        $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1 -Off $script:khF3Off) -Prior @($swap)
+        $rec.Savings | Should -Be ([decimal]42.00)
+        Get-KhPlanKind $rec.Text | Should -Be 'verify'
+        $rec.Text | Should -Not -Match 'switched off'
+        # the control: without the swap, the same seat says the plan is off
+        Get-KhPlanKind (Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1 -Off $script:khF3Off)).Text | Should -Be 'off'
+    }
+
+    It 'with a second live provider the swapped F3 is not the one named: the standalone Kiosk is, as held, and the plan sentence follows that licence' {
+        $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $script:khSwapTarget }
+        $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus @('SPE_F1', 'EXCHANGEDESKLESS', 'EXCHANGESTANDARD') -Off $script:khF3Off) -Prior @($swap)
+        $rec.Savings | Should -Be ([decimal]42.00)
+        $rec.Text | Should -Match 'already has Exchange Kiosk through its Exchange Online Kiosk license:'
+        $rec.Text | Should -Not -Match 'proposed in place of'
+        Get-KhPlanKind $rec.Text | Should -Be 'none' -Because 'the standalone Kiosk plan reads live, and the swap of the other licence does not change what is said about it'
+    }
+
+    It 'the real chain on Office 365 F3 + Plan 1: 090 books nothing (its EEA edition is not priced lower), so the held F3 is named and its stamp is no claim' {
+        $seat = New-KhOwaSeat -Skus @('DESKLESSPACK', 'EXCHANGESTANDARD') -Override @{ HasTeamsEntitlement = $true; TeamsTotal = 0 }
+        $recs = Invoke-KhSet -Seat $seat
+        $unbundling = Get-KhRec $recs 'TEAMS_UNBUNDLING'
+        $unbundling.Count | Should -Be 1 -Because 'non-vacuity: 090 writes its zero card on this seat'
+        $unbundling[0].Savings | Should -Be 0
+        $unbundling[0].Metadata.ContainsKey('SwapTargetSku') | Should -BeTrue -Because 'the stamp rides on every arm that has a target; the reader is savings-aware'
+        $unbundling[0].Metadata.SwapTargetSku | Should -Be 'Office_365_F3_EEA_(no_Teams)'
+        $kiosk = Get-KhRec $recs 'EXO_KIOSK'
+        $kiosk.Count | Should -Be 1
+        $kiosk[0].Savings | Should -Be ([decimal]42.00)
+        $kiosk[0].Text | Should -Match 'already has Exchange Kiosk through its Office 365 F3 license:'
+        $kiosk[0].Text | Should -Not -Match 'proposed in place of'
+    }
+
+    It 'the real chain on E3 + Plan 1 stays on today''s path: 070 claims the Plan 1 and 080 the E3, so neither 090 nor 205 writes a card' {
+        $seat = New-KhOwaSeat -Skus @('SPE_E3', 'EXCHANGESTANDARD') -Override @{ HasTeamsEntitlement = $true; TeamsTotal = 0 }
+        $recs = Invoke-KhSet -Seat $seat
+        $dup = Get-KhRec $recs 'DUPLICATE'
+        $dup.Count | Should -Be 1 -Because 'non-vacuity: E3 carries an Exchange plan, so the standalone Plan 1 is a duplicate'
+        $dup[0].Savings | Should -Be ([decimal]42.00)
+        @($dup[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGESTANDARD')
+        $front = Get-KhRec $recs 'FRONTLINE'
+        $front.Count | Should -Be 1 -Because 'non-vacuity: 080 books the E3 step-down on this web-only, zero-Teams seat'
+        $front[0].Savings | Should -BeGreaterThan 0
+        (Get-KhRec $recs 'TEAMS_UNBUNDLING').Count | Should -Be 0 -Because '090 stands down beside a booked 080'
+        (Get-KhRec $recs 'EXO_KIOSK').Count | Should -Be 0 -Because '070 claimed the Plan 1 before the provider read'
     }
 
     It 'chained: 070 puts the standalone Kiosk forward behind F3''s switched-off plan, and 205 names F3 and the same switch, so the two cards agree' {
@@ -825,6 +936,112 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $kiosk[0].Text | Should -Match 'Its Exchange Kiosk plan is switched off for this account'
         ([decimal]$dup[0].Savings + [decimal]$kiosk[0].Savings) | Should -Be ([decimal]62.76) -Because 'F3 kept with its Kiosk plan on: the standalone Kiosk (20.76) and the Plan 1 (42.00) go'
         (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]62.76)
+    }
+}
+
+Describe 'Kiosk already held -- Get-KioskKeepingSwapTarget reads the replacement a booked Teams-unbundling swap moves a provider to' {
+    # The one reader of 090's Metadata.SwapTargetSku (the D-K3 follow-up of PR #392). It answers the replacement only when EVERY
+    # booked card naming the licence is a TEAMS_UNBUNDLING card whose replacement provides the Kiosk; everything else is $null,
+    # which leaves the licence claimed -- the behaviour before the stamp existed.
+    BeforeAll {
+        function script:Get-KhSwap {
+            param([object[]]$Prior, [string]$Sku = 'SPE_F1')
+            return (Get-KioskKeepingSwapTarget -PriorResults (New-KhPriorMap $Prior) -Sku $Sku -SkuData $script:khSkuData)
+        }
+        function script:New-KhSwapRec {
+            param([decimal]$Savings = 11.64, [hashtable]$Metadata = @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = 'Microsoft_365_F3_EEA_(no_Teams)' })
+            return (New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings $Savings -Metadata $Metadata)
+        }
+    }
+
+    It 'is exported by Helpers (205 imports Helpers as a module, so a private function would be invisible inside Evaluate)' {
+        Get-Command -Module Helpers -Name Get-KioskKeepingSwapTarget -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+    }
+
+    It 'answers the replacement, as one string, for a booked swap whose replacement provides the Kiosk' {
+        $r = Get-KhSwap @((New-KhSwapRec))
+        $r | Should -BeOfType ([string])
+        $r | Should -Be $script:khSwapTarget
+    }
+
+    It 'matches the licence case-insensitively, as FlaggedSkus are read everywhere' {
+        Get-KhSwap @((New-KhSwapRec)) -Sku 'spe_f1' | Should -Be $script:khSwapTarget
+    }
+
+    It 'answers nothing for a null or empty prior map, and for a blank licence' {
+        Get-KioskKeepingSwapTarget -PriorResults $null -Sku 'SPE_F1' -SkuData $script:khSkuData | Should -BeNullOrEmpty
+        Get-KhSwap @() | Should -BeNullOrEmpty
+        Get-KhSwap @((New-KhSwapRec)) -Sku '' | Should -BeNullOrEmpty
+        Get-KioskKeepingSwapTarget -PriorResults (New-KhPriorMap @((New-KhSwapRec))) -Sku $null -SkuData $script:khSkuData | Should -BeNullOrEmpty
+    }
+
+    It 'answers nothing where the swap books nothing: no claim, so nothing to keep (Savings -gt 0 is the claim test, as in Get-PriorClaimedSkus)' {
+        Get-KhSwap @((New-KhSwapRec -Savings 0)) | Should -BeNullOrEmpty
+    }
+
+    It 'FAILS CLOSED on the rec: no Metadata, no FlaggedSkus, no key, a null, blank, array or numeric value' {
+        $swapTarget = $script:khSwapTarget
+        $bare = @{ TEAMS_UNBUNDLING = @([PSCustomObject]@{ Savings = [decimal]11.64 }) }
+        Get-KioskKeepingSwapTarget -PriorResults $bare -Sku 'SPE_F1' -SkuData $script:khSkuData | Should -BeNullOrEmpty
+        $nullMeta = @{ TEAMS_UNBUNDLING = @([PSCustomObject]@{ Savings = [decimal]11.64; Metadata = $null }) }
+        Get-KioskKeepingSwapTarget -PriorResults $nullMeta -Sku 'SPE_F1' -SkuData $script:khSkuData | Should -BeNullOrEmpty
+        foreach ($meta in @(
+            @{ SwapTargetSku = $swapTarget },
+            @{ FlaggedSkus = [string[]]@('SPE_F1') },
+            @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $null },
+            @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = '   ' },
+            @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = [string[]]@($swapTarget) },
+            @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = 42 }
+        )) {
+            Get-KhSwap @((New-KhSwapRec -Metadata $meta)) | Should -BeNullOrEmpty -Because "keys: $(@($meta.Keys | Sort-Object) -join ',')"
+        }
+    }
+
+    It 'FAILS CLOSED on the replacement: a licence without the Kiosk plan, one without a mailbox, one with no catalogue row' {
+        foreach ($target in @('Microsoft_365_E3_(no_Teams)', 'Microsoft_365_F1_EEA_(no_Teams)', 'NOT_A_CATALOGUE_ROW', 'EXCHANGESTANDARD')) {
+            Get-KhSwap @((New-KhSwapRec -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $target })) | Should -BeNullOrEmpty -Because $target
+        }
+    }
+
+    It 'every provider spelling the replacement can be is answered, and nothing else is' {
+        foreach ($target in @('Microsoft_365_F3_EEA_(no_Teams)', 'Office_365_F3_EEA_(no_Teams)', 'SPE_F1', 'DESKLESSPACK', 'EXCHANGEDESKLESS')) {
+            Get-KhSwap @((New-KhSwapRec -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $target })) | Should -Be $target
+        }
+    }
+
+    It 'FAILS CLOSED on the tag: the stamp on any other card is not a swap' {
+        $spoofed = New-KhPrior -Tag 'DUPLICATE' -Savings 109.08 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $script:khSwapTarget }
+        Get-KhSwap @($spoofed) | Should -BeNullOrEmpty
+    }
+
+    It 'FAILS CLOSED on a second booked claim of any tag, in either order; one booking nothing does not count' {
+        $swap = New-KhSwapRec
+        $claim = New-KhPrior -Tag 'DUPLICATE' -Savings 109.08 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1') }
+        Get-KhSwap @($swap, $claim) | Should -BeNullOrEmpty
+        Get-KhSwap @($claim, $swap) | Should -BeNullOrEmpty
+        $zeroClaim = New-KhPrior -Tag 'DUPLICATE' -Savings 0 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1') }
+        Get-KhSwap @($swap, $zeroClaim) | Should -Be $script:khSwapTarget
+    }
+
+    It 'a booked card naming another licence does not touch the answer' {
+        $other = New-KhPrior -Tag 'DUPLICATE' -Savings 20.76 -Metadata @{ FlaggedSkus = [string[]]@('EXCHANGEDESKLESS') }
+        Get-KhSwap @((New-KhSwapRec), $other) | Should -Be $script:khSwapTarget
+    }
+
+    It 'two booked swaps naming the same licence with different replacements are not one route' {
+        $a = New-KhSwapRec
+        $b = New-KhSwapRec -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = 'Office_365_F3_EEA_(no_Teams)' }
+        Get-KhSwap @($a, $b) | Should -BeNullOrEmpty
+        Get-KhSwap @($a, (New-KhSwapRec)) | Should -Be $script:khSwapTarget -Because 'the same replacement twice is one route'
+    }
+
+    It 'a second booked swap naming the licence WITHOUT the stamp closes the answer, in either order (every claiming card must be a stamped swap)' {
+        # 090 writes one card per seat, so this shape is the reader''s contract rather than a chain the engine produces:
+        # a card that names the licence and does not say where it goes is a claim the reader cannot see through.
+        $stamped = New-KhSwapRec
+        $bare = New-KhSwapRec -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1') }
+        Get-KhSwap @($stamped, $bare) | Should -BeNullOrEmpty
+        Get-KhSwap @($bare, $stamped) | Should -BeNullOrEmpty
     }
 }
 

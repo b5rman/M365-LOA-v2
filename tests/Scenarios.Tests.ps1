@@ -41607,6 +41607,99 @@ Describe 'cubic PR #165 -- 085 names its base and 090 defers SKU-precisely' {
     }
 }
 
+Describe 'PR #392 follow-up (D-K3) -- 090 stamps the replacement it proposes (the SwapTargetSku stamp) beside FlaggedSkus' {
+    # 205-ExchangeKiosk reads this stamp through Helpers' Get-KioskKeepingSwapTarget: a booked swap of a Kiosk-providing suite
+    # for a no-Teams edition that still provides the Kiosk keeps that seat on the held-Kiosk path (tests/KioskAlreadyHeld.Tests.ps1
+    # pins the money). The stamp is ONE string, the same $tuNoTeamsSku the card's text and price read, written once beside
+    # FlaggedSkus and absent where the map names no target. The trigger list and the map are read off 090's own AST, so the
+    # closed class here is 090's, never a copy that could drift.
+    BeforeAll {
+        $script:dk3S090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:dk3Path = Join-Path $script:scenarioDir '090-TeamsUnbundling.ps1'
+        $dk3Errs = $null
+        $script:dk3Ast = [System.Management.Automation.Language.Parser]::ParseFile($script:dk3Path, [ref]$null, [ref]$dk3Errs)
+        $script:dk3ParseErrors = @($dk3Errs)
+        $dk3Assign = { param([string]$Name) @($script:dk3Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $Name }, $true)) }
+        $dk3Strings = { param($Node) @($Node.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value }) }
+        $script:dk3Sources = @(& $dk3Strings (& $dk3Assign '$teamsBundledSkus')[0].Right)
+        $script:dk3Map = @{}
+        foreach ($pair in @((& $dk3Assign '$teamsUnbundlingMap')[0].Right.Expression.KeyValuePairs)) {
+            $script:dk3Map[$pair.Item1.Value] = @(& $dk3Strings $pair.Item2)[0]
+        }
+        function script:Invoke-Dk3 {
+            param([string]$Sku)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.HasTeamsEntitlement = $true
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.EmailTotal = 200
+            return , @(Invoke-Scenarios -Scenarios @($script:dk3S090) -Context $c -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        }
+    }
+
+    It 'the scenario parses and its trigger list and map were read (non-vacuity)' {
+        $script:dk3ParseErrors.Count | Should -Be 0
+        $script:dk3Sources.Count | Should -Be 20
+        $script:dk3Map.Count | Should -Be 19
+        $script:dk3Map['SPE_F1'] | Should -Be 'Microsoft_365_F3_EEA_(no_Teams)'
+        @($script:dk3Sources | Where-Object { -not $script:dk3Map.ContainsKey($_) }) | Should -Be @('SPE_E5_CALLINGMINUTES') -Because 'the one suite without a no-Teams target'
+    }
+
+    It 'BOOKED: the Microsoft 365 F3 seat carries the no-Teams F3 the map names, as one string beside FlaggedSkus' {
+        $recs = Invoke-Dk3 -Sku 'SPE_F1'
+        $recs.Count | Should -Be 1
+        $recs[0].Savings | Should -BeGreaterThan 0
+        @($recs[0].Metadata['FlaggedSkus']) | Should -Be @('SPE_F1')
+        $recs[0].Metadata.ContainsKey('SwapTargetSku') | Should -BeTrue
+        $recs[0].Metadata['SwapTargetSku'] | Should -BeOfType ([string])
+        $recs[0].Metadata['SwapTargetSku'] | Should -Be 'Microsoft_365_F3_EEA_(no_Teams)'
+    }
+
+    It 'EVERY SOURCE: each suite in the trigger list stamps exactly its map target, booked or at zero; the one without a map entry carries no key' {
+        $seen = 0
+        foreach ($sku in $script:dk3Sources) {
+            $recs = Invoke-Dk3 -Sku $sku
+            $recs.Count | Should -Be 1 -Because "non-vacuity: 090 must write a card for $sku on this fixture"
+            @($recs[0].Metadata['FlaggedSkus']) | Should -Be @($sku)
+            if ($script:dk3Map.ContainsKey($sku)) {
+                $recs[0].Metadata.ContainsKey('SwapTargetSku') | Should -BeTrue -Because "$sku has a no-Teams target"
+                $recs[0].Metadata['SwapTargetSku'] | Should -Be $script:dk3Map[$sku] -Because "$sku's stamp is the map's target"
+            } else {
+                $recs[0].Savings | Should -Be 0 -Because "$sku has no no-Teams target, so the card books nothing"
+                $recs[0].Metadata.ContainsKey('SwapTargetSku') | Should -BeFalse -Because 'no target, no key: a reader finds nothing rather than an empty string'
+            }
+            $seen++
+        }
+        $seen | Should -Be 20
+    }
+
+    It 'AST: the stamp is written exactly once, from $tuNoTeamsSku and guarded on it alone, in the block that stamps FlaggedSkus; nothing removes it' {
+        $assigns = @($script:dk3Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+        $stampsOf = { param([string]$Member) @($assigns | Where-Object {
+            $_.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and
+            $_.Left.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+            $_.Left.Member.Value -eq $Member -and $_.Left.Expression.Extent.Text -eq '$rec.Metadata' }) }
+        $swap = & $stampsOf 'SwapTargetSku'
+        $flag = & $stampsOf 'FlaggedSkus'
+        $swap.Count | Should -Be 1
+        $flag.Count | Should -Be 1
+        $stripScope = { param($Node) @($Node.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) |
+            ForEach-Object { $_.VariablePath.UserPath -replace '^(script|global|local|private|variable):', '' }) }
+        # written from the variable the text and the price read (and nothing else)
+        (& $stripScope $swap[0].Right) | Should -Be @('tuNoTeamsSku')
+        # guarded on that variable alone: the enclosing if has one clause, no else, and sits in FlaggedSkus' own block
+        $guard = $swap[0].Parent.Parent
+        $guard | Should -BeOfType ([System.Management.Automation.Language.IfStatementAst])
+        @($guard.Clauses).Count | Should -Be 1
+        $guard.ElseClause | Should -BeNullOrEmpty
+        (& $stripScope $guard.Clauses[0].Item1) | Should -Be @('tuNoTeamsSku')
+        $guard.Parent.Extent.StartOffset | Should -Be $flag[0].Parent.Extent.StartOffset -Because 'the two stamps share one block: whatever arm carries FlaggedSkus carries the target'
+        # no second spelling of the key anywhere in the code, and no removal
+        @($script:dk3Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -eq 'SwapTargetSku' }, $true)).Count | Should -Be 1
+        (Get-Content -LiteralPath $script:dk3Path -Raw) | Should -Not -Match 'Metadata\.Remove\('
+    }
+}
+
 Describe 'cubic PR #165 -- 195 zero-and-demote keys on the suite 090 actually claimed' {
     BeforeAll {
         $script:c165S195 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }

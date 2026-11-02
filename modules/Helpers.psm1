@@ -7941,6 +7941,68 @@ function Get-SwitchedOffKioskLicenses {
     return [pscustomobject]@{ Licenses = $licenses; Evidence = $evidence }
 }
 
+function Get-KioskKeepingSwapTarget {
+    <#
+    .SYNOPSIS
+        The no-Teams edition a booked Teams-unbundling swap (090, TEAMS_UNBUNDLING) moves a held licence to, when that
+        edition still provides an Exchange Online Kiosk mailbox and no other booked card claims the licence; $null
+        otherwise.
+    .DESCRIPTION
+        2026-11-02 (owner decision D-K3 of PR #392). 205-ExchangeKiosk drops a Kiosk provider that an earlier booked card
+        claims (Get-PriorClaimedSkus names the SKU, not the card), and a booked 090 swap of Microsoft 365 F3 for
+        Microsoft 365 F3 EEA (no Teams) is such a claim -- although the replacement carries the same Kiosk mailbox, so the
+        Kiosk never leaves the seat and the whole Plan 1 still goes. 090 stamps the replacement it proposes as
+        Metadata.SwapTargetSku (ONE string, beside its FlaggedSkus, on every arm where its map names a target); this is
+        the one reader of that stamp.
+
+        THE ANSWER KEEPS A PROVIDER AND RAISES A FIGURE (21.24 a year becomes 42.00), so it is given only when EVERY
+        booked card naming the licence is a TEAMS_UNBUNDLING card whose SwapTargetSku Test-SkuProvidesExchangeKiosk
+        answers yes for (the determined mailbox grant on the replacement's own row), and every such card names the same
+        replacement. FAILS CLOSED to $null -- the licence stays claimed, today's behaviour -- on a null or empty prior
+        map, a blank licence, a rec without Metadata, without FlaggedSkus naming the licence, without the key, with a
+        null, blank or non-string value, a replacement that is not a provider (Microsoft 365 E3 (no Teams) has a mailbox
+        without the Kiosk plan; Microsoft 365 F1 EEA (no Teams) has no mailbox; a spelling with no catalogue row has an
+        Unknown grant), the stamp on any other tag, two swaps naming different replacements, and a second booked card of
+        any tag naming the licence. A card that books nothing is no claim (Savings -gt 0 is the claim test, as in
+        Get-PriorClaimedSkus) and is skipped, so a zero 090 beside a booked DUPLICATE still answers $null for the
+        DUPLICATE. A rec is read by the tag it is filed under; the licence is matched case-insensitively, as FlaggedSkus
+        are read everywhere. Null-safe inside Evaluate: nothing here throws on a shape it does not recognise.
+    .PARAMETER PriorResults
+        The scenario engine's prior results (tag -> recommendations); $null reads as nothing claimed.
+    .PARAMETER Sku
+        The held licence 205 would read as the Kiosk provider, in the spelling held.
+    .PARAMETER SkuData
+        Optional catalogue for the provider test; the module-scope one otherwise.
+    .OUTPUTS
+        System.String -- the replacement's part number, or $null.
+    #>
+    param(
+        [AllowNull()] $PriorResults,
+        [AllowNull()][AllowEmptyString()][string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku) -or -not $PriorResults) { return $null }
+    $target = $null
+    foreach ($tag in @($PriorResults.Keys)) {
+        foreach ($rec in @($PriorResults[$tag])) {
+            if ($null -eq $rec) { continue }
+            if (-not ($rec.Savings -gt 0)) { continue }
+            $meta = $rec.PSObject.Properties['Metadata']
+            if (-not ($meta -and ($meta.Value -is [System.Collections.IDictionary]) -and $meta.Value.ContainsKey('FlaggedSkus'))) { continue }
+            if (-not (([string[]]@($meta.Value['FlaggedSkus'] | Where-Object { $null -ne $_ })) -contains $Sku)) { continue }
+            # From here the card claims the licence. Only a Teams-unbundling swap to a Kiosk-providing edition keeps it.
+            if ([string]$tag -ine 'TEAMS_UNBUNDLING') { return $null }
+            if (-not $meta.Value.ContainsKey('SwapTargetSku')) { return $null }
+            $swap = $meta.Value['SwapTargetSku']
+            if (-not ($swap -is [string]) -or [string]::IsNullOrWhiteSpace($swap)) { return $null }
+            if (-not (Test-SkuProvidesExchangeKiosk -Sku $swap -SkuData $SkuData)) { return $null }
+            if ($null -ne $target -and $target -ine $swap) { return $null }
+            $target = [string]$swap
+        }
+    }
+    return $target
+}
+
 function Get-LicensesWithPlanSwitchedOff {
     <#
     .SYNOPSIS
@@ -9999,6 +10061,7 @@ Export-ModuleMember -Function @(
     'Get-SwitchedOffArchiveClause',
     'Test-SkuProvidesExchangeKiosk',
     'Get-SwitchedOffKioskLicenses',
+    'Get-KioskKeepingSwapTarget',
     'Get-LicensesWithPlanSwitchedOff',
     'Get-SwitchedOffPlanClause',
     'Get-LoaCarriedRowTokens',

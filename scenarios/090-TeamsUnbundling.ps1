@@ -311,7 +311,15 @@
         # fired -- a user holding two different Teams-bundled suites could otherwise have
         # an unrelated seat's savings wrongly suppress a different scenario's finding.
         $rec.Metadata.FlaggedSkus = [string[]]@($tuSku)
-        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+        # 2026-11-02 (owner decision D-K3 of PR #392): the replacement this card proposes, for the one later card that
+        # reads it -- 205-ExchangeKiosk, which otherwise reads the FlaggedSkus claim on a Kiosk-providing suite
+        # (Microsoft 365 F3, Office 365 F3) as that Kiosk leaving the seat, although the no-Teams edition carries the same
+        # Kiosk mailbox (Helpers' Get-KioskKeepingSwapTarget). ONE string, the same $tuNoTeamsSku the text and the price
+        # read; absent where the map names no target (the SPE_E5_CALLINGMINUTES arm), so a reader finds no key rather
+        # than an empty one. It rides beside FlaggedSkus on every arm, booked or at zero: the readers of both stamps are
+        # savings-aware, so a card at 0 claims nothing with either.
+        if ($tuNoTeamsSku) { $rec.Metadata.SwapTargetSku = [string]$tuNoTeamsSku }
+        $rpDays =if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
         # Activity contrast: what the user IS doing (validates the "0 Teams" finding)
         $contrastParts = [System.Collections.Generic.List[string]]::new()
