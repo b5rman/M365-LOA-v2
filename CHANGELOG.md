@@ -39,9 +39,8 @@ Pester test count the change was gated on. The current release is summarised in
   licence the Kiosk comes with, and asks to verify that licence's Exchange Kiosk plan is enabled as
   part of removing Exchange Plan 1. The Teams-unbundling card's own figure is unchanged; the two cards
   book on different licences. A swap whose replacement does not include an Exchange Online Kiosk
-  mailbox (for example Microsoft 365 E3 to Microsoft 365 E3 (no Teams), or Microsoft 365 F1 to its EEA
-  edition), or any other earlier card that books removing the licence, leaves the Kiosk card on the
-  Kiosk purchase path as before.
+  mailbox (for example Microsoft 365 F1 to its EEA edition), or any other earlier card that books
+  removing the licence, leaves the Kiosk card on the Kiosk purchase path as before.
 
 ### v0.9.233 -- The old script name is removed
 
