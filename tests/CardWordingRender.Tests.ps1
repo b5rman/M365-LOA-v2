@@ -380,6 +380,8 @@ BeforeAll {
         $stubTags = @($Stubs | ForEach-Object { $_.Tag })
         $recs = @(Invoke-Scenarios -Scenarios (@($Stubs) + $defs) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -notin $stubTags })
         if ($recs.Count -eq 0) { throw "case $Name : the scenario produced no assessment" }
+        # The assessments the row was built from, for a case that asserts the rec's own claim fields (tier, confidence, priority, stamp).
+        $script:cwRecs[$Name] = $recs
         $row = Build-UserRow -Context $Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
         $row.'User Principal Name' = "$Name@contoso.com"
         return $row
@@ -414,20 +416,22 @@ BeforeAll {
 
     # The cases. Each is one real scenario file on one real seat; New-CwCase adds its row.
     $script:cwRows = [ordered]@{}
+    $script:cwRecs = @{}
     function script:New-CwCase {
         param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant, [object[]]$Stubs = @())
         $script:cwRows[$Name] = New-CwRow $Name $ScenarioFile $Ctx $Tenant -Stubs $Stubs
     }
     # A prior card that claims one licence at a booked saving (the FlaggedSkus convention), as an earlier scenario would leave it. Tier 1 = a
     # whole-stack removal at full cost, which is what 125's already-claimed card reads (any prior with Tier 1 and Savings above 0).
+    # -Tag names the claim a scenario reads by tag (225 sees a claim on a licence only under DUPLICATE or DUPLICATE_REVIEW); the default is the stub tag every other case uses.
     function script:New-CwClaim {
-        param([string]$Sku, [decimal]$Savings = 100, [int]$Tier = 2)
+        param([string]$Sku, [decimal]$Savings = 100, [int]$Tier = 2, [string]$Tag = 'ZZ_CLAIM')
         @{
-            Tag = 'ZZ_CLAIM'; Category = 'Stub'; Tier = $Tier; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Tag = $Tag; Category = 'Stub'; Tier = $Tier; Confidence = 'Medium'; Priority = 1; DependsOn = @()
             Evaluate = {
                 param($ctx, $pr, $tenant)
                 $r = [Recommendation]::new()
-                $r.Tag = 'ZZ_CLAIM'; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = $Tier; $r.Confidence = 'Medium'
+                $r.Tag = $Tag; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = $Tier; $r.Confidence = 'Medium'
                 $r.Metadata.FlaggedSkus = [string[]]@($Sku)
                 return $r
             }.GetNewClosure()
@@ -1150,6 +1154,91 @@ BeforeAll {
         New-CwAuditCase "a1-$($addOn.Key)-five" '095-Shelfware.ps1' (New-CwAddOnSeat $addOn.Skus $addOn.Set) (New-CwAuditTenant -AuditProfile $alFive)
         New-CwAuditCase "a1-$($addOn.Key)-five-p" '095-Shelfware.ps1' (New-CwAddOnSeat $addOn.Skus $addOn.Set) (New-CwAuditTenant -AuditProfile $alFive -Partial)
     }
+
+    # -- Lane A (2026-11-02): three assessment texts say only what the audit measured. Every case is the REAL Evaluate output through Build-UserRow, rendered with the others (the last Describe asserts them).
+    #    225 (zero enrolled devices proves no device management, MDM, and says nothing about Intune app protection without enrollment, MAM, which the audit never collects): the zero-device card on each arm of its
+    #    three-way text -- standalone (la-225-std), per-device (-perdevice, the control that keeps its text), EMS E3 (-ems3) and EMS E5 (-ems5) -- and on the two EMS E5 shapes that carry the most callouts (-ems5-mixed: two) and the most
+    #    bullets (-ems5-claimedout), both beside a duplicate card that claims the Azure Information Protection P1 licence the suite bundles (the stub is tagged DUPLICATE, the tag 225 reads a claim under).
+    #    200 ("(no PIM)" claimed more than the directory-role checks made): the normal arm, the seven fetch-failed combinations (P = the PIM fetch failed, A = the admin-role fetch, C = the Conditional Access fetch)
+    #    and the arm with no Entra ID P1 price on file (the control that keeps its text).
+    #    255 (the same app-protection clause inside its Intune dependency sentence): a Microsoft 365 E3 seat with 0 and with 3 enrolled devices on the plain shape (la-255-nodev / -dev), on the shape in Conditional Access and
+    #    Defender for Office 365 scope with sensitivity labels configured (-scoped) and on the shape whose Conditional Access fetch failed (-caunk), plus the seat whose device inventory never loaded (-unloaded, the control).
+    function script:New-La225Ctx {
+        param([string[]]$Skus)
+        $c = New-CwCtx $Skus
+        $c.ManagedDeviceCount = 0
+        $c.Capabilities = @{ IntunePlan1 = $true }
+        return $c
+    }
+    function script:New-La225Tenant {
+        $t = New-CwTenant
+        $t.ManagedDevicesLoaded = $true
+        return $t
+    }
+    $laDuplicateClaim = New-CwClaim -Sku 'RIGHTSMANAGEMENT' -Tag 'DUPLICATE'
+    New-CwCase 'la-225-std' '225-IntuneShelfware.ps1' (New-La225Ctx @('INTUNE_A')) (New-La225Tenant)
+    New-CwCase 'la-225-perdevice' '225-IntuneShelfware.ps1' (New-La225Ctx @('INTUNE_A_D')) (New-La225Tenant)
+    New-CwCase 'la-225-ems3' '225-IntuneShelfware.ps1' (New-La225Ctx @('EMS')) (New-La225Tenant)
+    New-CwCase 'la-225-ems5' '225-IntuneShelfware.ps1' (New-La225Ctx @('EMSPREMIUM')) (New-La225Tenant)
+    New-CwCase 'la-225-ems5-mixed' '225-IntuneShelfware.ps1' (New-La225Ctx @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'RIGHTSMANAGEMENT')) (New-La225Tenant) -Stubs @($laDuplicateClaim)
+    New-CwCase 'la-225-ems5-claimedout' '225-IntuneShelfware.ps1' (New-La225Ctx @('EMSPREMIUM', 'RIGHTSMANAGEMENT')) (New-La225Tenant) -Stubs @($laDuplicateClaim)
+
+    function script:New-La200Tenant {
+        param([bool]$Pim = $true, [bool]$Admin = $true, [bool]$Ca = $true)
+        $t = New-CwTenant
+        $t.PimDataLoaded = $Pim; $t.AdminRolesLoaded = $Admin; $t.CaDataLoaded = $Ca
+        return $t
+    }
+    New-CwCase 'la-200-normal' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-La200Tenant)
+    foreach ($laFetch in @(
+            @{ K = 'P';   Pim = $false; Admin = $true;  Ca = $true }
+            @{ K = 'A';   Pim = $true;  Admin = $false; Ca = $true }
+            @{ K = 'C';   Pim = $true;  Admin = $true;  Ca = $false }
+            @{ K = 'PA';  Pim = $false; Admin = $false; Ca = $true }
+            @{ K = 'PC';  Pim = $false; Admin = $true;  Ca = $false }
+            @{ K = 'AC';  Pim = $true;  Admin = $false; Ca = $false }
+            @{ K = 'PAC'; Pim = $false; Admin = $false; Ca = $false })) {
+        New-CwCase "la-200-ff-$($laFetch.K)" '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-La200Tenant -Pim $laFetch.Pim -Admin $laFetch.Admin -Ca $laFetch.Ca)
+    }
+    # The arm with no Entra ID P1 price: its gate is the loaded price map, so the tenant carries a copy of the catalogue without that one row.
+    $laNoP1Prices = @{}
+    foreach ($laPriceKey in $script:cwSku.MonthlyPrices.Keys) { if ($laPriceKey -ne 'AAD_PREMIUM') { $laNoP1Prices[$laPriceKey] = $script:cwSku.MonthlyPrices[$laPriceKey] } }
+    $laNoP1Sku = $script:cwSku.Clone()
+    $laNoP1Sku.MonthlyPrices = $laNoP1Prices
+    $laNoP1Tenant = New-La200Tenant
+    $laNoP1Tenant.SkuData = $laNoP1Sku
+    New-CwCase 'la-200-nop1' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) $laNoP1Tenant
+
+    function script:New-La255Ctx {
+        param([int]$Devices, [switch]$Scoped)
+        $c = New-CwCtx @('SPE_E3')
+        $c.ManagedDeviceCount = $Devices
+        $c.UsesWeb = $true; $c.UsesDesktop = $false
+        $c.EmailTotal = 40; $c.TeamsTotal = 10; $c.HasAnyActivity = $true
+        $c.Capabilities = (Merge-UserCapabilities -SkuList @('SPE_E3'))
+        if ($Scoped) { $c.CaPolicies = 'Require MFA'; $c.MatchedScopedCaPolicy = $true; $c.MdoPolicyCoverage = 'SafeLinks-Custom'; $c.MdoCoverageNonBuiltIn = $true }
+        return $c
+    }
+    function script:New-La255Tenant {
+        param([switch]$Labels, [switch]$CaUnloaded, [switch]$DevicesUnloaded)
+        $t = New-CwTenant
+        $t.ManagedDevicesLoaded = (-not $DevicesUnloaded)
+        if ($CaUnloaded) { $t.CaDataLoaded = $false }
+        if ($Labels) {
+            $t.ComplianceData = @{
+                Loaded = $true; SensitivityLabelsLoaded = $true; SensitivityLabelCount = 4
+                SensitivityLabels = @(@{ DisplayName = 'Public' }, @{ DisplayName = 'Internal' }, @{ DisplayName = 'Confidential' }, @{ DisplayName = 'Highly Confidential' })
+            }
+        }
+        return $t
+    }
+    New-CwCase 'la-255-nodev' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) (New-La255Tenant)
+    New-CwCase 'la-255-dev' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3) (New-La255Tenant)
+    New-CwCase 'la-255-nodev-scoped' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0 -Scoped) (New-La255Tenant -Labels)
+    New-CwCase 'la-255-dev-scoped' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3 -Scoped) (New-La255Tenant -Labels)
+    New-CwCase 'la-255-nodev-caunk' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) (New-La255Tenant -Labels -CaUnloaded)
+    New-CwCase 'la-255-dev-caunk' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3) (New-La255Tenant -Labels -CaUnloaded)
+    New-CwCase 'la-255-unloaded' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) (New-La255Tenant -DevicesUnloaded)
 
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
@@ -2833,5 +2922,336 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         else { $wholeBullets | Should -Not -Throw }
         @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the comparison figure is prose and never a chip"
         [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------
+# Lane A (2026-11-02): three assessment texts say only what the audit measured. WORDING ONLY -- no euro figure, tag, tier, confidence, priority or stamp moves.
+#   * 225 (Intune shelfware, zero enrolled devices): the audit reads Intune ENROLLED devices (Graph managedDevices); Intune app protection without enrollment (MAM)
+#     is never collected, so "0 enrolled devices" proves that no device management (MDM) is in use and says nothing about app protection. The standalone arm and
+#     both EMS arms say so in ONE sentence, a bullet of its own right after the lead; the per-device arm (control) keeps its text.
+#   * 255 (Microsoft 365 E3 to Office 365 E1): Get-IntuneDependencyFinding's zero-device sentence carries the same clause. It stays ONE sentence ON PURPOSE: 255
+#     appends it to a card that already renders 7, 8 or 9 bullets, so a second sentence would be an eighth, ninth or tenth. The positive-device and failed-inventory
+#     sentences (controls) are untouched.
+#   * 200 (Entra ID P2 to P1): "(no PIM)" claimed more than was checked. The card checks admin roles, directory-role PIM eligibility and risk-based Conditional
+#     Access; PIM for Groups, activation approvers, access reviews and access packages are never read. The normal arm now says "(no directory-role PIM eligibility)",
+#     the fetch-failed arm says "has no directory-role PIM eligibility" (the old words also rendered the verbless "This account no PIM eligibility ..."), and the
+#     failed-check list -- which starts a sentence -- starts with a capital: the dashboards split a body on a stop followed by a capital, and a lowercase start
+#     ("admin role assignments could not be verified") was glued onto the previous bullet (a defect of master's, measured on this chain).
+# Each case is the REAL Evaluate output through Build-UserRow, rendered through the heatmap's EMITTED JavaScript in node (the cases are built in the file-level BeforeAll,
+# all named la-*). Prices are never pasted: 200's are built the way the scenario builds them, 255's are compared with the 3-device twin of the same seat.
+# THE ONE DISCLOSED LIMIT: the EMS E5 suite sentence ("Enterprise Mobility + Security E5 is a suite, Intune is only one of its workloads, it also bundles ...") is 44 words
+# on master and untouched by this lane. It is asserted to be EXACTLY that bullet and EXACTLY 44 words (the pattern of the sixth-audit-log-leg Describe above); every
+# other bullet of every card is held to 40.
+# Needs node, like the other rendered-chain tests; without it the cases are skipped.
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------
+$la225Mam = 'No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.'
+$la225LeadStd = 'User holds a standalone Intune license but has 0 enrolled devices.'
+$la225LeadE3 = 'User holds Enterprise Mobility + Security E3 but has 0 enrolled devices.'
+$la225LeadE5 = 'User holds Enterprise Mobility + Security E5 but has 0 enrolled devices.'
+$la225SuiteE3 = 'Enterprise Mobility + Security E3 is a suite, Intune is only one of its workloads, it also bundles Entra ID P1 (Conditional Access) and Azure Information Protection P1.'
+$la225SuiteE5 = 'Enterprise Mobility + Security E5 is a suite, Intune is only one of its workloads, it also bundles Entra ID P1 and P2 (Conditional Access, Privileged Identity Management, Identity Protection), Azure Information Protection P1, Microsoft Defender for Identity, and Microsoft Defender for Cloud Apps.'
+$la225Strip = 'Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first.'
+$la225StripPartial = 'Reclaiming the unused device-management value by removing the suite would strip the parts of that coverage not supplied by other held licenses, so review whether those workloads are relied on first.'
+$la225StripFrom = 'Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage from this suite, so review whether those workloads are relied on first.'
+$la225Reclaim = 'If none of them are needed either, the suite may be a candidate for reclaim.'
+$la225Beyond = 'The other bundled workloads named above, beyond the two checked here, were not individually checked for independent coverage and may still be affected.'
+$la225SurviveNote = 'Note: not all of that coverage would be lost, Entra ID P1 and P2 (supplied by: Microsoft Entra ID P2) would survive removal of the suite, as other held licenses supply that workload independently, the other bundled workloads named above, beyond the two checked here, were not individually checked for independent coverage and may still be affected.'
+$la225AipNote = 'Note: Azure Information Protection P1 is also supplied by another license on this account, but that license is itself flagged as redundant elsewhere in this report, acting on both findings would leave that workload uncovered, so treat them as one decision rather than two.'
+# The five 225 cards whose text this lane changes, with the bullets the card must render (the master bullets with the lead cut at the stop and the sentence inserted as bullet 2).
+$la225Rows = @(
+    @{ Case = 'la-225-std';             Confidence = 'Medium'; Mam = $la225Mam; OverBar = '';             Callouts = @();                                    Bullets = @($la225LeadStd, $la225Mam, 'Removing the standalone license or enrolling devices may be worth considering once app protection use is reviewed.') }
+    @{ Case = 'la-225-ems3';            Confidence = 'Review'; Mam = $la225Mam; OverBar = '';             Callouts = @();                                    Bullets = @($la225LeadE3, $la225Mam, $la225SuiteE3, $la225Strip, $la225Reclaim) }
+    @{ Case = 'la-225-ems5';            Confidence = 'Review'; Mam = $la225Mam; OverBar = $la225SuiteE5;  Callouts = @();                                    Bullets = @($la225LeadE5, $la225Mam, $la225SuiteE5, $la225Strip, $la225Reclaim) }
+    @{ Case = 'la-225-ems5-mixed';      Confidence = 'Review'; Mam = $la225Mam; OverBar = $la225SuiteE5;  Callouts = @($la225SurviveNote, $la225AipNote); Bullets = @($la225LeadE5, $la225Mam, $la225SuiteE5, $la225StripPartial, $la225Reclaim) }
+    @{ Case = 'la-225-ems5-claimedout'; Confidence = 'Review'; Mam = $la225Mam; OverBar = $la225SuiteE5;  Callouts = @($la225AipNote);                     Bullets = @($la225LeadE5, $la225Mam, $la225SuiteE5, $la225StripFrom, $la225Reclaim, $la225Beyond) }
+)
+# The control: the per-device arm keeps its master text, so it renders its master bullets and never mentions app protection.
+$la225PerDevice = @(
+    @{ Case = 'la-225-perdevice'; Confidence = 'Medium'; Bullets = @('User holds a per-device Intune license but has 0 enrolled devices.', 'The device account or shared/kiosk terminal may have been retired, review whether the license can be released.') }
+)
+$la225AllRows = @($la225Rows) + @($la225PerDevice)
+
+# 200: the bullets are templates ({E} the euro sign, {P2} / {P1} the monthly prices as the scenario formats them); the failed-check sentence closes with the shared tail.
+$la200Lead = 'Has standalone Entra ID P2 ({E}{P2}/mo).'
+$la200Tail = 'If clear, Entra ID P1 ({E}{P1}/mo) may be worth considering.'
+$la200Verify = ' could not be verified this run (Graph fetch failed), confirm before downgrading.'
+$la200Rows = @(
+    @{ Case = 'la-200-normal'; Confidence = 'Medium'; PronounLed = 0; Bullets = @('Has standalone Entra ID P2 ({E}{P2}/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA.', 'A downgrade to Entra ID P1 ({E}{P1}/mo) may be worth considering.') }
+    @{ Case = 'la-200-ff-P';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not an admin and is not in scope for Risk-Based CA.', ('PIM role eligibility' + $la200Verify), $la200Tail) }
+    @{ Case = 'la-200-ff-A';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility and is not in scope for Risk-Based CA.', ('Admin role assignments' + $la200Verify), $la200Tail) }
+    @{ Case = 'la-200-ff-C';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility and is not an admin.', ('Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
+    @{ Case = 'la-200-ff-PA';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not in scope for Risk-Based CA.', ('PIM role eligibility and admin role assignments' + $la200Verify), $la200Tail) }
+    @{ Case = 'la-200-ff-PC';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not an admin.', ('PIM role eligibility and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
+    @{ Case = 'la-200-ff-AC';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility.', ('Admin role assignments and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
+    @{ Case = 'la-200-ff-PAC'; Confidence = 'Review'; PronounLed = 0; Bullets = @($la200Lead, ('PIM role eligibility and admin role assignments and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
+)
+
+# 255: the zero-device card against its 3-device twin on three shapes; the bullet counts are the ones master renders (plain 7, scoped 8, Conditional Access unread 9).
+$la255New = 'No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed.'
+$la255Positive = 'Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
+$la255Failed = 'The Intune device inventory could not be collected this run, so device-management dependency could not be checked, review whether this account manages devices through Intune before downgrading.'
+$la255Callout = 'Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1, none of which are in Office 365 E1.'
+$la255Rows = @(
+    @{ Name = 'plain';  Case = 'la-255-nodev';        Twin = 'la-255-dev';        Count = 7; New = $la255New; Positive = $la255Positive; Callout = $la255Callout; PronounStart = '' }
+    @{ Name = 'scoped'; Case = 'la-255-nodev-scoped'; Twin = 'la-255-dev-scoped'; Count = 8; New = $la255New; Positive = $la255Positive; Callout = $la255Callout; PronounStart = 'This user appears to depend on Conditional Access' }
+    @{ Name = 'caunk';  Case = 'la-255-nodev-caunk';  Twin = 'la-255-dev-caunk';  Count = 9; New = $la255New; Positive = $la255Positive; Callout = $la255Callout; PronounStart = '' }
+)
+
+Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit measured (225, 255, 200)' {
+    BeforeAll {
+        # Names of their own: a helper parked in a sibling block is invisible when a filter runs this Describe alone.
+        function script:Measure-LaWords { param([string]$Text) return @($Text -split '\s+' | Where-Object { $_ }).Count }
+        # Every bullet of one rendered card is a whole sentence: a capital start, a stop at the end, 40 words at most. -OverBar names the ONE bullet the card already rendered over the
+        # bar before this lane (the EMS E5 suite sentence): it must be on the card exactly once and exactly -OverBarWords long, and every other bullet is held to 40. A pronoun-led bullet
+        # (a sentence cut loose from the one that names its subject) is allowed only where the card already had it: -PronounLed is how many, -PronounStart how they begin.
+        function script:Assert-LaWholeBullets {
+            param([string]$Case, [string]$OverBar = '', [int]$OverBarWords = 0, [int]$PronounLed = 0, [string]$PronounStart = '')
+            $all = @(Get-CwBullets $script:cwCards[$Case])
+            $all.Count | Should -BeGreaterThan 1 -Because "$Case : the card renders as a bullet list"
+            if ($OverBar) { @($all | Where-Object { $_ -ceq $OverBar }).Count | Should -Be 1 -Because "$Case : the disclosed over-bar bullet is on the card exactly once" }
+            foreach ($b in $all) {
+                $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Case : a bullet opens on a capital: $b"
+                $b | Should -Match '[.!?]$' -Because "$Case : a bullet is a whole sentence: $b"
+                $words = Measure-LaWords $b
+                if ($OverBar -and $b -ceq $OverBar) { $words | Should -Be $OverBarWords -Because "$Case : the pre-existing over-bar bullet is exactly $OverBarWords words: $b" }
+                else { $words | Should -BeLessOrEqual 40 -Because "$Case : rendered bullet over 40 words: $b" }
+            }
+            $led = @($all | Where-Object { $_ -match '^(It|Its|They|Their|This|That|These|Those)\b' })
+            $led.Count | Should -Be $PronounLed -Because "$Case : the pronoun-led bullets are the ones the card already had ($PronounLed): $($led -join ' | ')"
+            foreach ($b in $led) { $b | Should -BeLike "$PronounStart*" -Because "$Case : and each is the known one" }
+        }
+        # 200's templates: {E} the euro sign, {P2} and {P1} the monthly prices, {D} the monthly difference, {A} the booked annual figure -- all built the way the scenario builds them (N2, the host's culture).
+        function script:Expand-LaPrice {
+            param([string]$Template)
+            $p2 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2'); $p1 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')
+            $monthly = [math]::Round($p2 - $p1, 2); $annual = [math]::Round($monthly * 12, 2)
+            return $Template.Replace('{E}', [string]$script:cwEur).Replace('{P2}', $p2.ToString('N2')).Replace('{P1}', $p1.ToString('N2')).Replace('{D}', $monthly.ToString('N2')).Replace('{A}', $annual.ToString('N2'))
+        }
+    }
+
+    It 'the data of this Describe is all there and its checks can FAIL: a 45-word bullet and a pronoun-led bullet are both refused, and the over-bar exception holds only for the exact text at the exact length' -Skip:(-not $script:cwHasNode) -ForEach @(@{ OverBar = $la225SuiteE5; Rows225 = @($la225Rows).Count; Rows200 = @($la200Rows).Count; Rows255 = @($la255Rows).Count }) {
+        # The rows are read at DISCOVERY: a renamed or emptied row list would generate no test at all, silently. 225: the five cards whose text changes; 200: the normal arm and the seven fetch-failed combinations; 255: the three shapes.
+        $Rows225 | Should -Be 5
+        $Rows200 | Should -Be 8
+        $Rows255 | Should -Be 3
+        { Assert-LaWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'
+        { Assert-LaWholeBullets 'syn-pronoun' } | Should -Throw -Because 'a bullet opening on "It" is a sentence cut loose from its subject'
+        { Assert-LaWholeBullets 'la-225-ems5' -OverBar $OverBar -OverBarWords 44 } | Should -Not -Throw
+        { Assert-LaWholeBullets 'la-225-ems5' -OverBar $OverBar -OverBarWords 40 } | Should -Throw -Because 'the disclosed bullet is measured, not waved through: a different length fails'
+        { Assert-LaWholeBullets 'la-225-ems5' } | Should -Throw -Because 'without the disclosure the 44-word bullet is over the bar'
+        { Assert-LaWholeBullets 'la-225-ems3' -OverBar $OverBar -OverBarWords 44 } | Should -Throw -Because 'the exception names a bullet the E3 card does not carry'
+    }
+
+    Context '225 -- the zero-enrolled-devices card says what was measured (no device management, MDM) and that app protection without enrollment (MAM) was not assessed' {
+        It '225 <Case>: the card renders exactly these bullets, and the app-protection sentence is bullet 2, a whole sentence of its own (kills the old "MDM/MAM ... entirely unused" wording, a lowercase sentence glued onto bullet 1, and a sentence grown past the 40-word bar)' -Skip:(-not $script:cwHasNode) -ForEach $la225Rows {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $card.Count | Should -Be $Bullets.Count -Because "$Case renders: $($card -join ' | ')"
+            for ($i = 0; $i -lt $Bullets.Count; $i++) { $card[$i] | Should -BeExactly $Bullets[$i] -Because "$Case : bullet $($i + 1) of $($Bullets.Count)" }
+            $card[1] | Should -BeExactly $Mam -Because "$Case : bullet 2 is the sentence itself"
+        }
+
+        It '225 <Case>: the text and the rendered card never say "MDM/MAM", "entirely unused" or "appears unused" (kills the old wording coming back on any arm)' -Skip:(-not $script:cwHasNode) -ForEach $la225AllRows {
+            foreach ($words in @('MDM/MAM', 'entirely unused', 'appears unused')) {
+                $script:cwTexts[$Case] | Should -Not -BeLike "*$words*" -Because "$Case : a zero enrolled-device count proves no MDM and says nothing about app protection"
+                $script:cwCards[$Case] | Should -Not -BeLike "*$words*" -Because "$Case : and neither does the rendered card"
+            }
+        }
+
+        It '225 <Case>: every bullet is a whole sentence (capital, stop, 40 words at most), none opens on a pronoun, and the one pre-existing over-bar bullet is exactly itself and exactly 44 words (kills a sentence grown past the bar)' -Skip:(-not $script:cwHasNode) -ForEach $la225Rows {
+            Assert-LaWholeBullets $Case -OverBar $OverBar -OverBarWords 44 -PronounLed 0
+        }
+
+        It '225 <Case>: the callouts are master''s, word for word, and no chip is lifted out of the card (kills a callout lost or reworded, and a figure lifted out of the new sentence)' -Skip:(-not $script:cwHasNode) -ForEach $la225Rows {
+            $got = @(Get-CwCallouts $script:cwCards[$Case])
+            $got.Count | Should -Be $Callouts.Count -Because "$Case callouts: $($got -join ' | ')"
+            for ($i = 0; $i -lt $Callouts.Count; $i++) { $got[$i] | Should -BeExactly $Callouts[$i] -Because "$Case : callout $($i + 1)" }
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the card books nothing, so it has no euro badge"
+        }
+
+        It '225 <Case>: nothing is booked and nothing is claimed -- Savings 0, Tier 2, <Confidence>, Priority 225, no stamp -- and the card is inside the 7-bullet budget' -Skip:(-not $script:cwHasNode) -ForEach $la225Rows {
+            $row = $script:cwRows[$Case]
+            $cell = $row.'Estimated Annual Savings (EUR)'
+            $cell | Should -BeOfType ([decimal]) -Because "$Case : the row's savings cell is present and typed"
+            $cell | Should -Be 0
+            $row.'Assessment Category' | Should -BeExactly 'Intune Shelfware'
+            $row.'Assessment Tier' | Should -Be 2
+            $row.'Assessment Confidence' | Should -BeExactly $Confidence
+            $recs = @($script:cwRecs[$Case])
+            $recs.Count | Should -Be 1 -Because "$Case : one assessment"
+            $rec = $recs[0]
+            $rec.Tag | Should -BeExactly 'INTUNE_SHELFWARE'
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -BeExactly $Confidence
+            $rec.Priority | Should -Be 225
+            @($rec.Metadata.Keys).Count | Should -Be 0 -Because "$Case : 225 stamps nothing, as on master (no FlaggedSkus, no other key)"
+            Assert-CwBulletBudget -Case $Case -Limit 7
+        }
+
+        It '225 per-device control (<Case>): the card renders exactly its master bullets, says nothing about app protection, and books and claims nothing (kills the sentence leaking into the per-device arm)' -Skip:(-not $script:cwHasNode) -ForEach $la225PerDevice {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $card.Count | Should -Be $Bullets.Count -Because "$Case renders: $($card -join ' | ')"
+            for ($i = 0; $i -lt $Bullets.Count; $i++) { $card[$i] | Should -BeExactly $Bullets[$i] -Because "$Case : bullet $($i + 1) of $($Bullets.Count)" }
+            $script:cwTexts[$Case] | Should -Not -MatchExactly 'MAM' -Because 'a per-device licence makes no per-user app-protection claim'
+            $script:cwTexts[$Case] | Should -Not -Match 'app protection'
+            Assert-LaWholeBullets $Case
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            $row = $script:cwRows[$Case]
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+            $rec = @($script:cwRecs[$Case])[0]
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -BeExactly $Confidence
+            $rec.Priority | Should -Be 225
+            @($rec.Metadata.Keys).Count | Should -Be 0
+            Assert-CwBulletBudget -Case $Case -Limit 7
+        }
+    }
+
+    Context '200 -- the Entra ID P2 downgrade card names the check it made (directory-role PIM eligibility), and the failed-check sentence splits off its own bullet' {
+        It '200 <Case>: the full ordered bullets, prices built the way the scenario builds them (kills "(no PIM)", the old confirmed clause, and a failed-check list that starts lowercase and glues onto the previous bullet)' -Skip:(-not $script:cwHasNode) -ForEach $la200Rows {
+            $card = @(Get-CwBullets $script:cwCards[$Case])
+            $expected = @($Bullets | ForEach-Object { Expand-LaPrice $_ })
+            $card.Count | Should -Be $expected.Count -Because "$Case renders: $($card -join ' | ')"
+            for ($i = 0; $i -lt $expected.Count; $i++) { $card[$i] | Should -BeExactly $expected[$i] -Because "$Case : bullet $($i + 1) of $($expected.Count)" }
+        }
+
+        It '200 <Case>: the card never says "(no PIM)" or "no PIM eligibility" -- not in the text, not in the rendered card (kills either old phrase coming back)' -Skip:(-not $script:cwHasNode) -ForEach $la200Rows {
+            $script:cwTexts[$Case] | Should -Not -MatchExactly '\(no PIM\)' -Because 'PIM for Groups, approvers, access reviews and access packages are not read, so a bare "no PIM" over-claims'
+            $script:cwTexts[$Case] | Should -Not -MatchExactly '\bno PIM eligibility' -Because 'the old confirmed clause, which also rendered the verbless "This account no PIM eligibility"'
+            $script:cwCards[$Case] | Should -Not -MatchExactly '\(no PIM\)'
+            $script:cwCards[$Case] | Should -Not -MatchExactly '\bno PIM eligibility'
+        }
+
+        It '200 <Case>: every bullet is a whole sentence (capital, stop, 40 words at most), and the pronoun-led bullets are the "This account ..." ones the card already had (<PronounLed>)' -Skip:(-not $script:cwHasNode) -ForEach $la200Rows {
+            Assert-LaWholeBullets $Case -PronounLed $PronounLed -PronounStart 'This account '
+        }
+
+        It '200 <Case>: exactly one chip, the booked saving built the way the scenario builds it, and no callout' -Skip:(-not $script:cwHasNode) -ForEach $la200Rows {
+            $chips = @(Get-CwChips $script:cwCards[$Case])
+            $chips.Count | Should -Be 1 -Because "$Case chips: $($chips -join ' | ')"
+            $chips[0] | Should -BeLikeExactly 'Savings: *'
+            $chips[0] | Should -BeExactly (Expand-LaPrice 'Savings: {E}{D}/mo ({E}{A}/yr)')
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
+        }
+
+        It '200 <Case>: the booked 32.76 at Tier 2, Priority 200, <Confidence>, stamped on AAD_PREMIUM_P2 alone, inside the 7-bullet budget (kills a figure, tier, confidence, priority or stamp moving with the wording)' -Skip:(-not $script:cwHasNode) -ForEach $la200Rows {
+            $row = $script:cwRows[$Case]
+            $cell = $row.'Estimated Annual Savings (EUR)'
+            $cell | Should -BeOfType ([decimal])
+            $cell | Should -Be 32.76
+            $annualDifference = [math]::Round([math]::Round(([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2')) - ([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')), 2) * 12, 2)
+            $annualDifference | Should -Be 32.76 -Because 'non-vacuity: the literal is the P2 to P1 difference x 12 on this catalogue'
+            $row.'Assessment Category' | Should -BeExactly 'Entra P2 Downgrade'
+            $row.'Assessment Tier' | Should -Be 2
+            $row.'Assessment Confidence' | Should -BeExactly $Confidence
+            $recs = @($script:cwRecs[$Case])
+            $recs.Count | Should -Be 1
+            $rec = $recs[0]
+            $rec.Tag | Should -BeExactly 'ENTRA_P2_DOWNGRADE'
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 32.76
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -BeExactly $Confidence
+            $rec.Priority | Should -Be 200
+            (@($rec.Metadata.Keys) -join '|') | Should -BeExactly 'FlaggedSkus' -Because "$Case : the stamp is the only key, as on master"
+            @($rec.Metadata.FlaggedSkus).Count | Should -Be 1
+            (@($rec.Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'AAD_PREMIUM_P2'
+            Assert-CwBulletBudget -Case $Case -Limit 7
+        }
+
+        It '200 no-P1-price control (la-200-nop1): the arm that asks the reader to confirm keeps its words byte for byte, books nothing and stamps nothing' -Skip:(-not $script:cwHasNode) {
+            $card = @(Get-CwBullets $script:cwCards['la-200-nop1'])
+            $card.Count | Should -Be 2 -Because ($card -join ' | ')
+            $card[0] | Should -BeExactly 'Has standalone Entra ID P2 and Entra ID P1 is the downgrade target, but the Entra ID P1 price is missing from the loaded pricing data.'
+            $card[1] | Should -BeExactly 'Savings cannot be calculated, verify the target price and confirm admin role, PIM eligibility, and Risk-Based Conditional Access requirements before downgrading.'
+            @(Get-CwChips $script:cwCards['la-200-nop1']).Count | Should -Be 0
+            @(Get-CwCallouts $script:cwCards['la-200-nop1']).Count | Should -Be 0
+            $row = $script:cwRows['la-200-nop1']
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+            $rec = @($script:cwRecs['la-200-nop1'])[0]
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Priority | Should -Be 200
+            @($rec.Metadata.Keys).Count | Should -Be 0 -Because 'the missing-price card stamps no P2 claim'
+            Assert-LaWholeBullets 'la-200-nop1'
+        }
+    }
+
+    Context '255 -- the Intune dependency sentence of the E3 to E1 card says what was measured and what was not assessed, as one sentence, and adds no bullet' {
+        It '255 <Name>: the 0-device card is its 3-device twin but for the ONE Intune bullet, which is exactly the new sentence; the same <Count> bullets, so the sentence adds none (kills the old sentence, a second sentence, and a sentence past the 40-word bar)' -Skip:(-not $script:cwHasNode) -ForEach $la255Rows {
+            # (PowerShell variables are case-insensitive: the row's $Twin is the case name, so the twin's bullets get another name.)
+            $script:cwTexts[$Case] | Should -BeLike '*also includes Entra ID P1, Intune*' -Because "$Case : the case reached the E3 compliance branch"
+            $zeroBullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $zeroBullets.Count | Should -Be $Count -Because "$Case renders: $($zeroBullets -join ' | ')"
+            $twinBullets.Count | Should -Be $Count -Because "$Twin renders: $($twinBullets -join ' | ')"
+            $zeroIntune = @($zeroBullets | Where-Object { $_ -clike 'No Intune-enrolled devices were found for this account*' })
+            $zeroIntune.Count | Should -Be 1 -Because "$Case : one Intune bullet"
+            $zeroIntune[0] | Should -BeExactly $New
+            $twinIntune = @($twinBullets | Where-Object { $_ -clike '*Intune-enrolled devices were found for this account*' })
+            $twinIntune.Count | Should -Be 1 -Because "$Twin : one Intune bullet"
+            $twinIntune[0] | Should -BeExactly $Positive
+            [array]::IndexOf($zeroBullets, $zeroIntune[0]) | Should -Be ([array]::IndexOf($twinBullets, $twinIntune[0])) -Because 'the sentence stands where the positive sentence stands'
+            (@($zeroBullets | Where-Object { $_ -cne $zeroIntune[0] }) -join "`n") | Should -BeExactly (@($twinBullets | Where-Object { $_ -cne $twinIntune[0] }) -join "`n") -Because "$Case : every other bullet is the twin's, word for word"
+        }
+
+        It '255 <Name>: every bullet is a whole sentence (capital, stop, 40 words at most), the new sentence is within the bar, and the old "so no device-management dependency was detected." is gone' -Skip:(-not $script:cwHasNode) -ForEach $la255Rows {
+            Assert-LaWholeBullets $Case -PronounLed $(if ($PronounStart) { 1 } else { 0 }) -PronounStart $PronounStart
+            Assert-LaWholeBullets $Twin -PronounLed $(if ($PronounStart) { 1 } else { 0 }) -PronounStart $PronounStart
+            (Measure-LaWords $New) | Should -BeLessOrEqual 40 -Because 'the sentence is ONE sentence inside the bar'
+            $script:cwTexts[$Case] | Should -Not -BeLike '*so no device-management dependency was detected.*' -Because "$Case : the old sentence"
+            $script:cwCards[$Case] | Should -Not -BeLike '*so no device-management dependency was detected.*' -Because "$Case : the old sentence, rendered"
+            $script:cwTexts[$Twin] | Should -Not -BeLike '*app protection*' -Because "$Twin : an enrolled device is a dependency whatever app protection does, so the twin has no clause"
+        }
+
+        It '255 <Name>: the callout, the chip and the money and claim fields are the twin''s -- nothing is booked, re-figured or re-claimed (kills a figure, tier, confidence, priority or stamp moving with the sentence, and a second sentence that adds a bullet)' -Skip:(-not $script:cwHasNode) -ForEach $la255Rows {
+            foreach ($cardName in @($Case, $Twin)) {
+                $got = @(Get-CwCallouts $script:cwCards[$cardName])
+                $got.Count | Should -Be 1 -Because "$cardName callouts: $($got -join ' | ')"
+                $got[0] | Should -BeExactly $Callout
+            }
+            $zeroChips = @(Get-CwChips $script:cwCards[$Case])
+            $twinChips = @(Get-CwChips $script:cwCards[$Twin])
+            $zeroChips.Count | Should -Be 1 -Because "$Case chips: $($zeroChips -join ' | ')"
+            $zeroChips[0] | Should -BeExactly $twinChips[0] -Because "$Case : the chip is the twin's"
+            $zeroRow = $script:cwRows[$Case]
+            $twinRow = $script:cwRows[$Twin]
+            $zeroRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $zeroRow.'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because 'non-vacuity: the E3 to E1 card books a saving on this seat'
+            $zeroRow.'Estimated Annual Savings (EUR)' | Should -Be $twinRow.'Estimated Annual Savings (EUR)'
+            $zeroRow.'Assessment Tier' | Should -Be $twinRow.'Assessment Tier'
+            $zeroRow.'Assessment Confidence' | Should -BeExactly $twinRow.'Assessment Confidence'
+            $zeroRow.'Assessment Category' | Should -BeExactly 'E3 to E1 Review'
+            $a = @($script:cwRecs[$Case])
+            $b = @($script:cwRecs[$Twin])
+            $a.Count | Should -Be 1
+            $b.Count | Should -Be 1
+            $a[0].Tag | Should -BeExactly 'E3_TO_E1'
+            $a[0].Savings | Should -Be $b[0].Savings
+            $a[0].Tier | Should -Be $b[0].Tier
+            $a[0].Confidence | Should -BeExactly $b[0].Confidence
+            $a[0].Priority | Should -Be 255
+            $a[0].Priority | Should -Be $b[0].Priority
+            (@($a[0].Metadata.Keys) -join '|') | Should -BeExactly (@($b[0].Metadata.Keys) -join '|')
+            (@($a[0].Metadata.FlaggedSkus) -join '|') | Should -BeExactly (@($b[0].Metadata.FlaggedSkus) -join '|')
+            (@($a[0].Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'SPE_E3'
+            Assert-CwBulletBudget -Case $Case -Limit $Count
+        }
+
+        It '255 unloaded-inventory control (la-255-unloaded): the failed-inventory sentence is the only Intune bullet, with no app-protection clause, and the card is the plain 3-device card but for it' -Skip:(-not $script:cwHasNode) -ForEach @(@{ Failed = $la255Failed; Positive = $la255Positive }) {
+            $card = @(Get-CwBullets $script:cwCards['la-255-unloaded'])
+            $plain = @(Get-CwBullets $script:cwCards['la-255-dev'])
+            $card.Count | Should -Be 7 -Because ($card -join ' | ')
+            @($card | Where-Object { $_ -ceq $Failed }).Count | Should -Be 1 -Because 'the sentence master renders when the inventory could not be collected'
+            $script:cwTexts['la-255-unloaded'] | Should -Not -BeLike '*app protection*'
+            $script:cwTexts['la-255-unloaded'] | Should -Not -BeLike '*Intune-enrolled devices were found*'
+            (@($card | Where-Object { $_ -cne $Failed }) -join "`n") | Should -BeExactly (@($plain | Where-Object { $_ -cne $Positive }) -join "`n") -Because 'only the Intune bullet differs from the plain card of the seat with enrolled devices'
+            Assert-LaWholeBullets 'la-255-unloaded'
+        }
     }
 }

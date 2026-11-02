@@ -46,8 +46,9 @@ Describe 'Get-EntraData -- PimDataLoaded/AdminRolesLoaded/CaDataLoaded (RC2 find
     <#
     A failed PIM/admin-role/CA fetch is caught and logged WARN/ERROR, leaving the
     corresponding lookup empty -- indistinguishable from "tenant genuinely has none of
-    this." 200-EntraP2Downgrade asserts "is not an admin (no PIM) and not in scope for
-    Risk-Based CA" as measured fact from these empty lookups with no availability gate.
+    this." 200-EntraP2Downgrade asserts "is not an admin (no directory-role PIM eligibility)
+    and not in scope for Risk-Based CA" as measured fact from these empty lookups with no
+    availability gate.
     These three flags let a consumer tell a real empty result apart from a failed one.
     Each of the three underlying fetches fails independently (different Graph
     endpoints/cmdlets), so each flag must flip independently of the other two.

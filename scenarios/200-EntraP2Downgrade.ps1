@@ -196,7 +196,10 @@
         $annSavings = [math]::Round($savings * 12, 2)
         $rec = [Recommendation]::new()
         if ($entraFeatureDataAvailable) {
-            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no PIM) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            # "(no directory-role PIM eligibility)", not "(no PIM)": this card reads admin roles, directory-role PIM eligibility and activation, and
+            # risk-based CA. PIM for Groups, activation approvers, access reviews and access packages are never read, so a bare "no PIM" claimed more
+            # than was checked. TEXT ONLY: the figure, the confidence and the stamp below are untouched.
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Confidence = 'Medium'
         } else {
             # Self-review fix: only name a check as a confirmed negative when its OWN fetch
@@ -205,7 +208,9 @@
             # case, then separately said the failed subset "could not be verified," directly
             # contradicting itself on whichever signal actually failed.
             $confirmedParts = [System.Collections.Generic.List[string]]::new()
-            if ($pimLoaded200) { [void]$confirmedParts.Add('no PIM eligibility') }
+            # Directory-role eligibility is what this card reads (see the normal arm above), and "has" gives the clause its verb: the old
+            # "no PIM eligibility" also rendered "This account no PIM eligibility ...".
+            if ($pimLoaded200) { [void]$confirmedParts.Add('has no directory-role PIM eligibility') }
             if ($adminLoaded200) { [void]$confirmedParts.Add('is not an admin') }
             if ($caLoaded200) { [void]$confirmedParts.Add('is not in scope for Risk-Based CA') }
             $confirmedNote = if ($confirmedParts.Count -gt 0) { "This account $($confirmedParts -join ' and '). " } else { "" }
@@ -213,7 +218,13 @@
             if (-not $pimLoaded200) { [void]$failedChecks.Add('PIM role eligibility') }
             if (-not $adminLoaded200) { [void]$failedChecks.Add('admin role assignments') }
             if (-not $caLoaded200) { [void]$failedChecks.Add('Risk-Based Conditional Access scope') }
-            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). $($confirmedNote)$($failedChecks -join ' and ') could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            # The failed-check list starts a sentence, so it starts with a capital: both dashboards split a body on a stop followed by a capital
+            # ((?<=[.!?])\s+(?=[A-Z0-9])), and a lowercase "admin role assignments could not be verified" was glued onto the previous bullet
+            # (the PR #107 class; 255's $negFinding capitalises the same way). The items themselves stay as they are. Never empty here: this arm
+            # runs only when at least one of the three fetches did not load.
+            $failedJoined200 = $failedChecks -join ' and '
+            $failedList200 = "$($failedJoined200.Substring(0,1).ToUpperInvariant())$($failedJoined200.Substring(1))"
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). $($confirmedNote)$failedList200 could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Confidence = 'Review'
         }
         # BF-016 single-claimant plumbing: name the standalone P2 this rec's euros are

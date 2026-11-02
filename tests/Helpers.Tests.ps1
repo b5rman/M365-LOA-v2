@@ -5459,6 +5459,39 @@ Describe 'Get-IntuneDependencyFinding' {
         { Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true } } | Should -Not -Throw
         (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true }) | Should -Match 'No Intune-enrolled devices were found'
     }
+
+    # Lane A (2026-11-02): "0 enrolled devices" is a statement about device management (MDM) only. The audit reads Intune ENROLLED
+    # devices (Graph managedDevices); Intune app protection without enrollment (MAM-WE) is never collected (the app has no
+    # DeviceManagementApps.Read.All), so a zero count proves that no MDM dependency exists and says nothing about app protection.
+    # The sentence says both, and stays ONE sentence ON PURPOSE: scenario 255 appends it to a card that already renders 7, 8 or 9
+    # bullets, so a second sentence would add a bullet to a card with none to spare. The wording is pinned whole, and the sentence
+    # count and the 40-word bar are asserted beside it so that growing it fails here, not on the dashboard.
+    It 'States what the zero-device finding measured (no MDM dependency) and what it did not assess (app protection without enrollment, MAM), as ONE sentence of exactly this text' {
+        $zero = ' No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed.'
+        $t = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $t | Should -BeExactly $zero
+        $t | Should -Match 'Intune app protection without enrollment \(MAM\) was not assessed' -Because 'the zero count says nothing about app protection, and the sentence must say so'
+        $t | Should -Not -Match 'so no device-management dependency was detected' -Because 'the old sentence read as a clean bill for everything Intune does'
+        @($t.Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1 -Because 'a second sentence is a seventh, eighth or tenth bullet on the E3 to E1 card'
+        @($t -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because 'the 40-word bar of the dashboards'
+        # A null count is zero devices (TryParse leaves 0), so it reads the same sentence, the app-protection clause included.
+        (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true }) | Should -BeExactly $zero
+        # ... and an absent flag reads as loaded (the back-compat rule), so a zero count there says it too.
+        (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{}) | Should -BeExactly $zero
+    }
+
+    It 'Leaves the positive-device and failed-inventory sentences exactly as they were, and neither of them speaks of app protection' {
+        $three = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 3 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $three | Should -BeExactly ' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
+        $one = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 1 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $one | Should -BeExactly ' Office 365 E1 includes no Intune: 1 Intune-enrolled device was found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
+        $failed = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $false }
+        $failed | Should -BeExactly ' The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading.'
+        foreach ($sentence in @($three, $one, $failed)) {
+            $sentence | Should -Not -MatchExactly 'MAM' -Because 'only the zero-device sentence needs the app-protection clause: an enrolled device is a dependency whatever app protection does, and a failed inventory asks the reader to check'
+            $sentence | Should -Not -Match 'app protection'
+        }
+    }
 }
 
 Describe 'Get-AipDependencyFinding' {
