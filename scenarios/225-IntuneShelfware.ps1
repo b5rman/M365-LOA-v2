@@ -249,7 +249,9 @@
                     # which contradicts the disclosure sentence two clauses later.
                     'would strip that identity and information-protection coverage from this suite'
                 } else { 'would strip that identity and information-protection coverage too' }
-                $rec.Text = "User holds $emsName but has 0 enrolled devices. $mamNote225 $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote$isClaimedOutNote$isE5NoSurvivorCaveat"
+                # The reclaim offer waits for the app-protection review, like the standalone arm below: $mamNote225 says
+                # app protection was not assessed, so the bundled-workload review alone cannot clear the suite (cubic, PR #395).
+                $rec.Text = "User holds $emsName but has 0 enrolled devices. $mamNote225 $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim once app protection use is reviewed.$isSurvivesNote$isClaimedOutNote$isE5NoSurvivorCaveat"
             } else {
                 $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. $mamNote225 Removing the standalone license or enrolling devices may be worth considering once app protection use is reviewed."
             }

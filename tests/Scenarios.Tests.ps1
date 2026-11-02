@@ -12257,12 +12257,24 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
                Rest = 'Removing the standalone license or enrolling devices may be worth considering once app protection use is reviewed.' }
             @{ Name = 'EMS E3 (EMS)'; Sku = 'EMS'
                Lead = 'User holds Enterprise Mobility + Security E3 but has 0 enrolled devices.'
-               Rest = 'Enterprise Mobility + Security E3 is a suite -- Intune is only one of its workloads; it also bundles Entra ID P1 (Conditional Access) and Azure Information Protection P1. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.' }
+               Rest = 'Enterprise Mobility + Security E3 is a suite -- Intune is only one of its workloads; it also bundles Entra ID P1 (Conditional Access) and Azure Information Protection P1. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim once app protection use is reviewed.' }
             @{ Name = 'EMS E5 (EMSPREMIUM)'; Sku = 'EMSPREMIUM'
                Lead = 'User holds Enterprise Mobility + Security E5 but has 0 enrolled devices.'
-               Rest = 'Enterprise Mobility + Security E5 is a suite -- Intune is only one of its workloads; it also bundles Entra ID P1 and P2 (Conditional Access, Privileged Identity Management, Identity Protection), Azure Information Protection P1, Microsoft Defender for Identity, and Microsoft Defender for Cloud Apps. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.' }
+               Rest = 'Enterprise Mobility + Security E5 is a suite -- Intune is only one of its workloads; it also bundles Entra ID P1 and P2 (Conditional Access, Privileged Identity Management, Identity Protection), Azure Information Protection P1, Microsoft Defender for Identity, and Microsoft Defender for Cloud Apps. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim once app protection use is reviewed.' }
         ) {
             (Get-La225Rec $Sku).Text | Should -BeExactly "$Lead $script:laMam225 $Rest"
+        }
+
+        # cubic on PR #395: the card says app protection was not assessed, so every removal it offers must wait for that review --
+        # the standalone arm already did; the EMS arms offered the suite for reclaim once only its other workloads were reviewed.
+        It '<Name>: the removal it offers waits for an app-protection review, since app protection was not assessed' -ForEach @(
+            @{ Name = 'standalone INTUNE_A'; Sku = 'INTUNE_A'; Offer = 'may be worth considering' }
+            @{ Name = 'EMS E3 (EMS)'; Sku = 'EMS'; Offer = 'may be a candidate for reclaim' }
+            @{ Name = 'EMS E5 (EMSPREMIUM)'; Sku = 'EMSPREMIUM'; Offer = 'may be a candidate for reclaim' }
+        ) {
+            $text = (Get-La225Rec $Sku).Text
+            @([regex]::Matches($text, [regex]::Escape($Offer))).Count | Should -Be 1 -Because 'the card makes exactly one removal offer'
+            $text | Should -Match ([regex]::Escape("$Offer once app protection use is reviewed.")) -Because 'the offer is conditioned on the app-protection review the card says was not done'
         }
 
         It '<Name>: the MAM sentence stands exactly once, and the old claims -- "MDM/MAM", "entirely unused", "appears unused" -- are gone' -ForEach @(
