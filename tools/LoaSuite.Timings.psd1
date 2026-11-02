@@ -4,6 +4,8 @@
 # Measured on 2026-10-31 by Invoke-LoaSuite.ps1 -UpdateTimings: 82 test files in 3 shard(s),
 # every check passed. Machine: 12 logical CPUs. Each value is the duration Pester reported for the file,
 # in seconds, while the shards ran side by side, so it includes the slowdown from that.
+# 2026-11-02: KioskAlreadyHeld.Tests.ps1 (the 83rd file, PR #392) added by hand from one passing three-shard run
+# of the whole suite on this machine (5.21 s), so the split no longer estimates it from its size; no other value changed.
 #
 # A file that is not listed is estimated from its size: EstimateSecondsPerKilobyte per KB (1024 bytes),
 # never below MinimumSeconds; both are kept from the file this one replaces.
@@ -59,6 +61,7 @@
         'HoldWaitingRemovalStandDown.Tests.ps1' = 6.7
         'InformationalBesideRoute.Tests.ps1' = 5.1
         'JsSuite.Tests.ps1' = 23.5
+        'KioskAlreadyHeld.Tests.ps1' = 5.2
         'KioskClientWording.Tests.ps1' = 3.0
         'LoaSuite.Tests.ps1' = 19.7
         'NamesAndPrices.Tests.ps1' = 3.4
