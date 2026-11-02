@@ -21,15 +21,27 @@ Pester test count the change was gated on. The current release is summarised in
   licence an earlier card already books for removal does not count as a provider, and Microsoft 365
   F1, which includes no mailbox, stays on the purchase path as before.
 
-- **Verified at scale.** Full Pester suite on the head: 14,426 passed / 0 failed / 2 skipped of
-  14,428 tests across 83 files. Seat sweep against master over 331,296 synthetic seats: Verdict PASS;
-  3,644 cards changed, every one `EXO_KIOSK`; rows higher 3,608 (+EUR 66,655.20 in total), rows lower
-  0; no card added or removed, and no other card's figure moved.
+- **Verified at scale.** Full Pester suite on the head: 14,453 passed / 0 failed / 2 skipped of
+  14,455 tests across 83 files. Seat sweep
+  against master over 331,296 synthetic seats for the Kiosk-already-held change: Verdict PASS; 3,644
+  cards changed, every one `EXO_KIOSK`; rows higher 3,608 (+EUR 66,655.20 in total), rows lower 0; no
+  card added or removed, and no other card's figure moved. A second seat sweep against master for the
+  Teams-unbundling follow-up: Verdict PASS; 80 cards changed, every one `EXO_KIOSK`, each from
+  EUR 21.24/yr to EUR 42.00/yr; rows higher 80 (+EUR 1,660.80 in total), rows lower 0; no card added
+  or removed, and no other card's figure moved.
 
-- **Known limit.** Where a booked Teams-unbundling swap (the TEAMS_UNBUNDLING card) replaces the
-  provider licence with its no-Teams edition on the same account, the Kiosk card still treats that
-  licence as claimed and keeps the purchase path, although the no-Teams edition also includes the
-  Kiosk; that seat understates by EUR 20.76/yr. Reading the swap's target is a follow-up.
+- **A Teams-unbundling swap keeps the Kiosk.** Where a booked Teams-unbundling swap (the
+  TEAMS_UNBUNDLING card) replaces the Kiosk-providing licence (Microsoft 365 F3 or Office 365 F3) with
+  its EEA (no Teams) edition on the same account, the Exchange Online Plan 1 to Kiosk card
+  (`EXO_KIOSK`) now treats the Kiosk as staying with the account, proposes removing Exchange Online
+  Plan 1 and books its whole price, EUR 42.00/yr; before, the card kept the purchase path and booked
+  EUR 21.24/yr for a new Kiosk. The card names the no-Teams edition the account would move to as the
+  licence the Kiosk comes with, and asks to verify that licence's Exchange Kiosk plan is enabled as
+  part of removing Exchange Plan 1. The Teams-unbundling card's own figure is unchanged; the two cards
+  book on different licences. A swap whose replacement does not include an Exchange Online Kiosk
+  mailbox (for example Microsoft 365 E3 to Microsoft 365 E3 (no Teams), or Microsoft 365 F1 to its EEA
+  edition), or any other earlier card that books removing the licence, leaves the Kiosk card on the
+  Kiosk purchase path as before.
 
 ### v0.9.233 -- The old script name is removed
 
