@@ -1034,6 +1034,15 @@ Describe 'Kiosk already held -- Get-KioskKeepingSwapTarget reads the replacement
         Get-KhSwap @($a, $b) | Should -BeNullOrEmpty
         Get-KhSwap @($a, (New-KhSwapRec)) | Should -Be $script:khSwapTarget -Because 'the same replacement twice is one route'
     }
+
+    It 'a second booked swap naming the licence WITHOUT the stamp closes the answer, in either order (every claiming card must be a stamped swap)' {
+        # 090 writes one card per seat, so this shape is the reader''s contract rather than a chain the engine produces:
+        # a card that names the licence and does not say where it goes is a claim the reader cannot see through.
+        $stamped = New-KhSwapRec
+        $bare = New-KhSwapRec -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1') }
+        Get-KhSwap @($stamped, $bare) | Should -BeNullOrEmpty
+        Get-KhSwap @($bare, $stamped) | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Kiosk already held -- the archive rules stay: bare Kiosk has none' {
