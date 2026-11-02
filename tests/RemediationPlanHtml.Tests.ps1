@@ -1681,12 +1681,30 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
         # $PSScriptRoot inside the INVOKED M365-RemediationPlan.ps1 resolves to the script's own
         # directory (postprocess/) -- not this test file's directory -- since the generator
         # is dot-run via `& $script:scriptPath`, and it takes the repo root from the parent of
-        # that directory. So the font source dir it reads from is the
-        # real repo-adjacent assets/fonts, never anything under $TestDrive. The embed test
-        # below must create it there and remove it in a `finally` so it never leaks into
-        # the working tree (PR B does not ship font binaries -- see pr-b-constraints.md).
+        # that directory: modules, data, remediation\RemediationActions.json and assets/fonts all
+        # come from there. The fallback test reads the shipped state of the repository's own
+        # assets/fonts (absent) and writes nothing.
         $script:repoRoot    = Split-Path (Split-Path $script:scriptPath -Parent) -Parent
         $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
+        # The embed test needs font files in assets/fonts. It used to create them in the REPOSITORY's
+        # assets/fonts and remove them in a `finally`; while that directory existed, a test running in
+        # another shard process that lists assets/ (DocxBrand's "leaves the owner's configuration
+        # alone" snapshot) saw it and failed, and on a checkout without assets/ the test left an
+        # empty assets/ behind. So it runs a copy of the generator from a repository root of its own
+        # under $TestDrive -- the script, the modules, the data and the actions file it loads, copied
+        # from the tree under test -- and writes its font files there (HeatmapHtml's font test does the same).
+        # The copy runs in a CHILD pwsh: in this process its modules would load a second TargetLicense
+        # (RemediationEngine imports it from its own folder) beside the repository's, and any later test
+        # file in the same shard process that enters the module's scope fails on the duplicate name.
+        $script:fontRoot = Join-Path $TestDrive 'font-root'
+        New-Item -ItemType Directory -Path (Join-Path $script:fontRoot 'postprocess') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $script:fontRoot 'remediation') -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:fontRoot 'modules') -Recurse -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path $script:repoRoot 'data') -Destination (Join-Path $script:fontRoot 'data') -Recurse -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path $script:repoRoot 'remediation\RemediationActions.json') -Destination (Join-Path $script:fontRoot 'remediation') -ErrorAction Stop
+        Copy-Item -LiteralPath $script:scriptPath -Destination (Join-Path $script:fontRoot 'postprocess') -ErrorAction Stop
+        $script:fontRootScript  = Join-Path $script:fontRoot 'postprocess\M365-RemediationPlan.ps1'
+        $script:fontRootFontDir = Join-Path $script:fontRoot 'assets' 'fonts'
     }
 
     It 'Ships today''s CDN fallback -- Google Fonts `<link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
@@ -1700,25 +1718,33 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
     }
 
     It 'Embeds @font-face data: URIs and tightens the CSP once matching files exist in assets/fonts (dormant mechanism activating)' {
-        New-Item -ItemType Directory -Path $script:repoFontDir -Force | Out-Null
+        # The copy is the generator under test, byte for byte, and its root is the scratch one.
+        (Get-FileHash -LiteralPath $script:fontRootScript -Algorithm SHA256).Hash | Should -BeExactly (Get-FileHash -LiteralPath $script:scriptPath -Algorithm SHA256).Hash
+        $script:fontRootFontDir.StartsWith($TestDrive, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue -Because 'the font files go under $TestDrive, never into the repository'
+        New-Item -ItemType Directory -Path $script:fontRootFontDir -Force | Out-Null
         try {
             $bytesA = [byte[]](1..16)
             $bytesB = [byte[]](200..215)
             # Two candidates for the SAME slot (Sora weight 400) prove the -First 1 pick is
             # deterministic (alphabetically-first "v13" wins over "v27"), not filesystem-order
             # dependent.
-            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v27-latin-regular.woff2'), $bytesA)
-            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v13-latin-regular.woff2'), $bytesB)
+            [IO.File]::WriteAllBytes((Join-Path $script:fontRootFontDir 'sora-v27-latin-regular.woff2'), $bytesA)
+            [IO.File]::WriteAllBytes((Join-Path $script:fontRootFontDir 'sora-v13-latin-regular.woff2'), $bytesB)
             foreach ($f in @(
                 'sora-v27-latin-600.woff2', 'sora-v27-latin-700.woff2', 'sora-v27-latin-800.woff2',
                 'jetbrains-mono-v13-latin-regular.woff2', 'jetbrains-mono-v13-latin-500.woff2',
                 'jetbrains-mono-v13-latin-600.woff2', 'jetbrains-mono-v13-latin-700.woff2'
             )) {
-                [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir $f), $bytesA)
+                [IO.File]::WriteAllBytes((Join-Path $script:fontRootFontDir $f), $bytesA)
             }
 
             $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'font-embed')
-            $html = Invoke-Renderer -Folder $folder
+            & pwsh -NoProfile -NonInteractive -File $script:fontRootScript -OutputFolder $folder -TenantName 'Contoso & Co' *> $null
+            $LASTEXITCODE | Should -Be 0 -Because 'the generator copy ran to the end in its child process'
+            @(Get-Module | Where-Object { $_.Path -and $_.Path.StartsWith($script:fontRoot, [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -Be 0 -Because 'no module of the scratch root is loaded in this test session'
+            $htmlFile = Get-ChildItem $folder -Filter 'M365_RemediationPlan_*.html' | Where-Object { $_.Name -notlike '*_DEMO.html' } | Select-Object -First 1
+            $htmlFile | Should -Not -BeNullOrEmpty -Because 'the generator copy wrote its HTML'
+            $html = Get-Content $htmlFile.FullName -Raw
 
             $html | Should -Not -Match 'fonts\.googleapis\.com' -Because 'the CDN link must be replaced entirely once fonts are embedded'
             $html | Should -Not -Match 'fonts\.gstatic\.com'     -Because 'the font-src CDN origin must be dropped once fonts are embedded'
@@ -1732,9 +1758,9 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
             $html | Should -Match ([regex]::Escape("style-src 'unsafe-inline' data:"))
             $html | Should -Match ([regex]::Escape("font-src 'self' data:"))
         } finally {
-            Remove-Item -Path $script:repoFontDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $script:fontRootFontDir -Recurse -Force -ErrorAction SilentlyContinue
         }
-        Test-Path $script:repoFontDir | Should -BeFalse -Because 'the temporary fixture directory must never leak into the working tree'
+        Test-Path $script:repoFontDir | Should -BeFalse -Because 'the repository''s assets/fonts is never created: the font files lived in the scratch root'
     }
 }
 

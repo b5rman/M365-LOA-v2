@@ -24,7 +24,10 @@
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
 # setting 5 GB), and has been extended since. CURRENT TOTAL: 331,296 seats
-# (348 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-01 (the Kiosk the seat already holds: scenario 205 books removing the whole Exchange Online Plan 1
+# (348 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-02 (the EEA F3 spellings join the plan-off traits: Learn's service-plan reference lists
+# EXCHANGE_S_DESKLESS and POWER_VIRTUAL_AGENTS_O365_F1 on Microsoft 365 F3 EEA (no Teams) and Office 365 F3 EEA (no Teams) under the same plan ids as on their
+# with-Teams twins, so disF3Kiosk and disPvaO365 switch them off there too and the ServicePlans table lists both plans on both spellings; no trait, shape or
+# stack was added) -- 2026-11-01 (the Kiosk the seat already holds: scenario 205 books removing the whole Exchange Online Plan 1
 # beside a licence that already provides an Exchange Online Kiosk mailbox, instead of pricing a second Kiosk) added one trait, two shapes and eight stacks: the stacks hold
 # Exchange Online Plan 1 beside each provider spelling (Microsoft 365 F3, Office 365 F3, the two EEA no-Teams F3 spellings and the standalone Kiosk), beside the standalone
 # Kiosk with Microsoft 365 Apps for business (278's Path 1 composing with 205), beside two providers, and beside Microsoft 365 F1, which has no mailbox and is the control that stays on
@@ -490,7 +493,10 @@
         disF5Archive     = @{ _DisabledPlans = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'SPE_F5_SECCOMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'PURVIEW_SUITE_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
         # 2026-11-01: the Exchange Online Kiosk plan switched off on a frontline F3 -- Microsoft does not allow it beside Exchange Online Plan 1, so a seat that holds
         # both has it off. 205 names this state on its held-Kiosk card (switch it back on in the same change that removes Plan 1). Both F3 spellings carry the plan.
-        disF3Kiosk       = @{ _DisabledPlans = @{ 'SPE_F1' = @('EXCHANGE_S_DESKLESS'); 'DESKLESSPACK' = @('EXCHANGE_S_DESKLESS') } }
+        # 2026-11-02: and both EEA no-Teams F3 spellings, which carry the same plan (Learn's service-plan reference, read that day).
+        disF3Kiosk       = @{ _DisabledPlans = @{
+            'SPE_F1' = @('EXCHANGE_S_DESKLESS'); 'DESKLESSPACK' = @('EXCHANGE_S_DESKLESS')
+            'Microsoft_365_F3_EEA_(no_Teams)' = @('EXCHANGE_S_DESKLESS'); 'Office_365_F3_EEA_(no_Teams)' = @('EXCHANGE_S_DESKLESS') } }
         # 2026-10-03: the Exchange Online plan an archive add-on sits on, switched off on each licence that
         # carries one (Plan 1 on the standalone and on Office 365 E1, Kiosk on the standalone and on
         # Microsoft 365 F3) -- 160 keeps the add-on and that base, and says to switch the base back on.
@@ -539,18 +545,19 @@
         disPaFlow        = @{ _DisabledPlans = @{ 'POWERAPPS_PER_USER' = @('Flow_PowerApps_PerUser') } }
         # 2026-10-24, the Copilot intensity (PR 3 of the audit-log lane), decision D1: Copilot Studio for Teams is the service plan Power Virtual
         # Agents for Office 365, which every licence 080, 081 and 265 move a seat from carries and Microsoft 365 F1, which they move to, does not
-        # (Learn lists it on ten of the eleven below; see ServicePlans for Business Basic). Here it is switched off on the licence each card moves
-        # from on this grid -- the F3 editions (F1 plan), Office 365 E1 and Business Basic (P1 plan), Office 365 E3, its no-Teams edition and
+        # (Learn lists it on twelve of the thirteen below; see ServicePlans for Business Basic). Here it is switched off on the licence each card moves
+        # from on this grid -- the F3 editions and, since 2026-11-02, their two EEA no-Teams spellings (F1 plan), Office 365 E1 and Business Basic (P1 plan), Office 365 E3, its no-Teams edition and
         # Microsoft 365 E3 (P2 plan), Microsoft 365 E5, Business Premium and its two no-Teams editions (P3 plan) -- the control beside a confirmed
         # agent authoring event: with the SOURCE's plan off the F1 move removes no Copilot Studio for Teams right the seat has today. The catalogue
         # has no token for the plan, so the tree puts the plan's own name in the licence's entry of the per-licence map (the entry the F1 rule reads)
-        # and EffectiveSkuSet does not move. A stack that holds none of the eleven licences takes no plan off and sweeps as its twin; a stack that
+        # and EffectiveSkuSet does not move. A stack that holds none of the thirteen licences (eleven, and since 2026-11-02 the two EEA F3 spellings) takes no plan off and sweeps as its twin; a stack that
         # holds several (Business Premium beside Office 365 E3, say) has the plan off on each of them. One flag does move, on the stacks whose
         # licences carry no Teams plan (the no-Teams spellings): the worker makes both entitlement flags of a seat with a plan off follow
         # EffectiveSkuSet, so the control's HasTeamsEntitlement reads false there where its twin keeps the Base's true. 080, 081 and 265 do not
         # read it, and on master every card, text and row of the control equals its twin's on every stack (measured 2026-10-24).
         disPvaO365 = @{ _DisabledPlans = @{
             'SPE_F1' = @('POWER_VIRTUAL_AGENTS_O365_F1'); 'DESKLESSPACK' = @('POWER_VIRTUAL_AGENTS_O365_F1')
+            'Microsoft_365_F3_EEA_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_F1'); 'Office_365_F3_EEA_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_F1')
             'STANDARDPACK' = @('POWER_VIRTUAL_AGENTS_O365_P1'); 'O365_BUSINESS_ESSENTIALS' = @('POWER_VIRTUAL_AGENTS_O365_P1')
             'SPE_E3' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'ENTERPRISEPACK' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'Office_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
             'SPE_E5' = @('POWER_VIRTUAL_AGENTS_O365_P3'); 'SPB' = @('POWER_VIRTUAL_AGENTS_O365_P3')
@@ -1456,7 +1463,7 @@
         # card moves), and beside the confirmed one with the SOURCE licence's Power Virtual Agents plan switched off (disPvaO365). On master agent use stays out
         # of the F1 rule, so the seat books an F1 card on every stack whose licence one of the three cards moves from (measured 2026-10-24: 265 on the two F3
         # editions, 081 on Office 365 E1 and Business Basic, 080 on Microsoft 365 E3 and E5, Office 365 E3, Business Premium and the no-Teams spellings of
-        # Office 365 E3 and Business Premium -- the eleven licences disPvaO365 lists); the shapes are where a change that keeps a seat off F1 on authoring
+        # Office 365 E3 and Business Premium -- the eleven licences disPvaO365 listed then, and since 2026-11-02 the two EEA F3 spellings 265 moves from); the shapes are where a change that keeps a seat off F1 on authoring
         # moves a row. nonGuestNoActAlAgentAuthor and nonGuestNoActAlAgentAuthorC, the no-activity seat beside the same event, are the other side of it: on
         # master only the CONFIRMED one reaches 265's F1 arm (at Review, on 25 stacks); the unconfirmed one gets 050's NO_ACTIVITY and no F1 card (measured
         # 2026-10-24).
@@ -2112,6 +2119,9 @@
     # (the row of its EEA no-Teams spelling names P1). These are the eleven licences the F1 cards of 080, 081 and 265 move a seat from on this grid
     # (Microsoft 365 F1 carries none). disPvaO365 switches the plan off on each, and the worker refuses a plan this table does not list on the licence,
     # so all eleven list it (Office 365 F3, Business Basic and the Office 365 E3 no-Teams edition had no entry).
+    # 2026-11-02 (Learn's service-plan reference, read that day): the two EEA no-Teams F3 spellings, which 265 resolves onto the F3 editions and moves to F1 on
+    # the held-Kiosk stacks, carry EXCHANGE_S_DESKLESS (4a82b400-a79f-41a4-b4e2-e94f5787b113) and POWER_VIRTUAL_AGENTS_O365_F1
+    # (ba2fdb48-290b-4632-b46a-e4ecc58ac11a), the plan ids of their with-Teams twins; disF3Kiosk and disPvaO365 switch them off there, so thirteen sources list it.
     ServicePlans = @{
         'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EMS'                                          = @('AAD_PREMIUM')
@@ -2125,6 +2135,8 @@
         'EXCHANGEDESKLESS'                             = @('EXCHANGE_S_DESKLESS')
         'SPE_F1'                                       = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
         'DESKLESSPACK'                                 = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
+        'Microsoft_365_F3_EEA_(no_Teams)'              = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
+        'Office_365_F3_EEA_(no_Teams)'                 = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
         'SPE_F5_COMP'                                  = @('EXCHANGE_S_ARCHIVE_ADDON')
         'SPE_F5_SECCOMP'                               = @('EXCHANGE_S_ARCHIVE_ADDON')
         'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
