@@ -128,8 +128,9 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         # app management policies, who they reach and the app registrations that carry them. Everything below runs offline.
         #
         # The mocks run in module scope, where a $script: variable of this file is not what they see: their fixtures are GLOBAL variables with
-        # a unique prefix, removed in AfterAll. Invoke-GraphWithRetry is mocked in Helpers because Read-GraphListComplete, which makes every
-        # list read, lives there; Resolve-GroupMembersWithCache is mocked in EntraCollection, where the collector calls it.
+        # a unique prefix, removed in AfterAll. Invoke-GraphWithRetry is mocked in Helpers because Read-GraphListComplete lives there, and it
+        # makes every read the collector does: the policy lists, the registrations AND each group's members. A group read is recorded apart
+        # from the other reads, so the order of the policy and registration reads stays a plain list.
         $script:mamUnion = 'v1.0/deviceAppManagement/managedAppPolicies'
         $script:mamWindows = 'beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'
         $script:mamRegistrations = 'v1.0/deviceAppManagement/managedAppRegistrations?$expand=appliedPolicies'
@@ -139,8 +140,12 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             targetedManagedAppConfiguration       = 'v1.0/deviceAppManagement/targetedManagedAppConfigurations?$expand=assignments'
             windowsInformationProtectionPolicy    = 'v1.0/deviceAppManagement/windowsInformationProtectionPolicies?$expand=assignments'
             mdmWindowsInformationProtectionPolicy = 'v1.0/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
+            defaultManagedAppProtection           = 'v1.0/deviceAppManagement/defaultManagedAppProtections'
+            windowsManagedAppProtection           = $script:mamWindows
         }
-        $script:mamTypes = @('iosManagedAppProtection', 'androidManagedAppProtection', 'targetedManagedAppConfiguration', 'windowsInformationProtectionPolicy', 'mdmWindowsInformationProtectionPolicy')
+        # The per-type lists read on EVERY run, in reading order (windowsInformationProtectionPolicies, read only when the union list returned that
+        # type, sits between the targeted list and the MDM list).
+        $script:mamAlwaysTypes = @('iosManagedAppProtection', 'androidManagedAppProtection', 'targetedManagedAppConfiguration', 'mdmWindowsInformationProtectionPolicy', 'defaultManagedAppProtection')
         $script:mamG = @{}
         foreach ($n in 1..9) { $script:mamG[$n] = "aaaaaaaa-aaaa-aaaa-aaaa-00000000000$n" }
         $script:mamUser = @{ judy = '11111111-1111-1111-1111-000000000001'; kevin = '11111111-1111-1111-1111-000000000002'; laura = '11111111-1111-1111-1111-000000000003'; nobody = '11111111-1111-1111-1111-0000000000ff' }
@@ -171,19 +176,59 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             if ($null -ne $FilterType) { $target['deviceAndAppManagementAssignmentFilterType'] = $FilterType; $target['deviceAndAppManagementAssignmentFilterId'] = $null }
             @{ id = "ZZCANARY-assignment-$Kind"; target = $target }
         }
+        function script:Get-MamGroupUri {
+            # The address a group's members are first read from: the transitive USER members, only their principal name, 999 to a page.
+            param([string]$Id)
+            'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+        }
+        function script:Get-MamGroupPageUri {
+            # Page 1 is the group's own address; a later page is the next link the page before it carries.
+            param([string]$Id, [int]$Page = 1)
+            if ($Page -le 1) { return (Get-MamGroupUri -Id $Id) }
+            'https://graph.microsoft.com/v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$skiptoken=p' + $Page
+        }
         function script:Set-MamGroup {
-            param([string]$Id, [string[]]$Members = @(), [switch]$Fail)
-            $global:LoaMamGroups[$Id] = @{ Members = $Members; Fail = $Fail.IsPresent }
+            # The pages Graph answers with for one group: -Members spread over pages of -PageSize (all on one page by default). -FailAtPage N makes
+            # page N throw instead of answering (a 500, or -FailStatus; 0 gives an error with no status at all): 1 reads nothing, 2 reads the first
+            # page and then fails.
+            param([string]$Id, [string[]]$Members = @(), [int]$PageSize = 0, [int]$FailAtPage = 0, [int]$FailStatus = 500)
+            $chunks = [System.Collections.Generic.List[object]]::new()
+            if ($PageSize -gt 0) {
+                for ($start = 0; $start -lt $Members.Count; $start += $PageSize) { $chunks.Add(@($Members[$start..([math]::Min($start + $PageSize, $Members.Count) - 1)])) }
+            } else {
+                $chunks.Add(@($Members))
+            }
+            $pageCount = [math]::Max($chunks.Count, $FailAtPage)
+            for ($page = 1; $page -le $pageCount; $page++) {
+                if ($page -eq $FailAtPage) {
+                    $route = New-MamError -Status $FailStatus
+                } else {
+                    $users = @()
+                    if ($page -le $chunks.Count) { $users = @($chunks[$page - 1] | ForEach-Object { @{ userPrincipalName = [string]$_ } }) }
+                    $route = @{ value = $users }
+                    if ($page -lt $pageCount) { $route['@odata.nextLink'] = (Get-MamGroupPageUri -Id $Id -Page ($page + 1)) }
+                }
+                $global:LoaMamRoutes[(Get-MamGroupPageUri -Id $Id -Page $page)] = $route
+            }
+        }
+        function script:Get-MamPolicyListUris {
+            # The policy list reads in their contracted order: the union list, Windows app protection, then the per-type lists. The Windows
+            # information protection list sits between the targeted and the MDM list and is read only when the union list returned that type.
+            param([switch]$WithWip)
+            $uris = @($script:mamUnion, $script:mamWindows, $script:mamTypeUri.iosManagedAppProtection, $script:mamTypeUri.androidManagedAppProtection, $script:mamTypeUri.targetedManagedAppConfiguration)
+            if ($WithWip) { $uris += $script:mamTypeUri.windowsInformationProtectionPolicy }
+            $uris + @($script:mamTypeUri.mdmWindowsInformationProtectionPolicy, $script:mamTypeUri.defaultManagedAppProtection)
         }
         function script:Initialize-MamWorld {
-            # Fresh fixture state with an empty tenant: both policy lists answer with an empty value.
+            # Fresh fixture state with an empty tenant: the union list, Windows app protection and the five per-type lists read on every run answer
+            # with an empty value. The Windows information protection list and the registrations are left unrouted: neither is read on an empty tenant.
             $global:LoaMamCalls = [System.Collections.Generic.List[string]]::new()
-            $global:LoaMamGroupCalls = [System.Collections.Generic.List[object]]::new()
+            $global:LoaMamGroupCalls = [System.Collections.Generic.List[string]]::new()
             $global:LoaMamLog = [System.Collections.Generic.List[object]]::new()
-            $global:LoaMamGroups = @{}
             $global:LoaMamRoutes = @{}
             $global:LoaMamRoutes[$script:mamUnion] = @{ value = @() }
             $global:LoaMamRoutes[$script:mamWindows] = @{ value = @() }
+            foreach ($type in $script:mamAlwaysTypes) { $global:LoaMamRoutes[$script:mamTypeUri[$type]] = @{ value = @() } }
         }
         function script:Initialize-MamTypeWorld {
             # One policy of -Type whose full copy (the one the type's own list returns) carries -Assignments; the registrations list is empty.
@@ -236,33 +281,20 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         }
 
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
-            $global:LoaMamCalls.Add([string]$Uri)
+            if ([string]$Uri -like '*/groups/*') { $global:LoaMamGroupCalls.Add([string]$Uri) } else { $global:LoaMamCalls.Add([string]$Uri) }
             if (-not $global:LoaMamRoutes.ContainsKey([string]$Uri)) { throw "ZZ-mam-unrouted $Uri" }
             $route = $global:LoaMamRoutes[[string]$Uri]
             if ($route -is [System.Management.Automation.ErrorRecord]) { throw $route }
             , $route
         }
-        # Inside a Pester mock body $PSBoundParameters is empty (measured on 5.7.1): the [ref] parameter is tested as a variable instead.
-        Mock Resolve-GroupMembersWithCache -ModuleName EntraCollection {
-            $global:LoaMamGroupCalls.Add(@{ GroupId = [string]$GroupId; NoCircuitBreaker = [bool]$NoCircuitBreaker; RefPassed = ($null -ne $ResolutionFailed) })
-            $spec = $null
-            if ($global:LoaMamGroups.ContainsKey([string]$GroupId)) { $spec = $global:LoaMamGroups[[string]$GroupId] }
-            if ($spec -is [System.Management.Automation.ErrorRecord]) { throw $spec }
-            $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            if ($null -ne $spec) {
-                foreach ($member in $spec.Members) { [void]$set.Add([string]$member) }
-                if ($spec.Fail -and $null -ne $ResolutionFailed) { $ResolutionFailed.Value = $true }
-            }
-            , $set
-        }
         Mock Write-Log -ModuleName EntraCollection { $global:LoaMamLog.Add(@{ Message = [string]$Message; Level = [string]$Level; HasErrorRecord = ($null -ne $ErrorRecord) }) }
     }
     AfterAll {
-        foreach ($name in 'LoaMamCalls', 'LoaMamGroupCalls', 'LoaMamLog', 'LoaMamGroups', 'LoaMamRoutes') { Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue }
+        foreach ($name in 'LoaMamCalls', 'LoaMamGroupCalls', 'LoaMamLog', 'LoaMamRoutes') { Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue }
     }
 
     Context 'the shape of the evidence and an empty tenant' {
-        It 'an empty tenant is complete: the two list reads and nothing else, every key typed, one console line, no warning' {
+        It 'an empty tenant is complete: the seven list reads and nothing else, every key typed, one console line, no warning' {
             Initialize-MamWorld
             $ran = Invoke-Mam
             $e = $ran.Evidence
@@ -280,11 +312,28 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.CoveredUpns.Count | Should -Be 0
             $e.PossiblyCoveredUpns.Count | Should -Be 0
             $e.RegistrationsRead | Should -BeFalse -Because 'read 4 was not attempted'
-            @($global:LoaMamCalls) | Should -Be @($script:mamUnion, $script:mamWindows) -Because 'two calls in all: no per-type read and no registrations read on an empty tenant'
+            @($global:LoaMamCalls) | Should -Be @(Get-MamPolicyListUris) -Because 'seven calls in all: the union list, Windows app protection and the five per-type lists; the Windows information protection list is not read (the union list returned no such policy) and neither are the registrations'
+            $global:LoaMamCalls.Count | Should -Be 7
             $global:LoaMamGroupCalls.Count | Should -Be 0
             $ran.Console | Should -Be @('  0 Intune app management policies found (complete).')
             $ran.Warnings.Count | Should -Be 0 -Because 'a clean read adds nothing to the skipped-data list'
             (Test-EvidenceEnumerationComplete -Evidence $e) | Should -BeTrue
+        }
+        It 'reads windowsInformationProtectionPolicies only when the union list returned that type: on an empty tenant it answers with nothing at all, which would make every tenant Unknown' {
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamTypeUri.windowsInformationProtectionPolicy] = $null
+            $e = (Invoke-Mam).Evidence
+            $e.Complete | Should -BeTrue
+            $e.FailureReason | Should -BeExactly ''
+            $global:LoaMamCalls | Should -Not -Contain $script:mamTypeUri.windowsInformationProtectionPolicy
+            # Control: once the union list returns the type, the same answer is read and is a malformed page.
+            Initialize-MamTypeWorld -Type windowsInformationProtectionPolicy -Assignments @()
+            $global:LoaMamRoutes[$script:mamTypeUri.windowsInformationProtectionPolicy] = $null
+            $withType = (Invoke-Mam).Evidence
+            $global:LoaMamCalls | Should -Contain $script:mamTypeUri.windowsInformationProtectionPolicy
+            $withType.Complete | Should -BeFalse -Because 'the union list returned the type, so its list was read, and it answered with a malformed page'
+            $withType.FailureReason | Should -BeExactly 'MalformedPage'
+            @($withType.UnreadSources) | Should -Be @('windowsInformationProtectionPolicies')
         }
         It 'words the console line in the singular for one policy and the plural otherwise' -ForEach @(@{ Count = 1; Line = '  1 Intune app management policy found (complete).' }, @{ Count = 3; Line = '  3 Intune app management policies found (complete).' }) {
             Initialize-MamWorld
@@ -341,9 +390,9 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.FailureReason | Should -BeExactly 'MissingScope'
             @($e.UnreadSources) | Should -Be @('managedAppPolicies', 'windowsManagedAppProtections')
             $e.PolicyCount | Should -Be 0
-            $e.ScopeComplete | Should -BeTrue -Because 'the contract: true when no policy was observed'
+            $e.ScopeComplete | Should -BeFalse -Because 'a failed enumeration never reports a complete scope, however few policies it saw'
             $e.RegistrationsRead | Should -BeFalse
-            $global:LoaMamCalls.Count | Should -Be 2 -Because 'nothing observed: no per-type read, no registrations read'
+            $global:LoaMamCalls.Count | Should -Be 7 -Because 'the seven enumeration reads are made whatever the first two answer; nothing was observed, so no registrations read'
             $ran.Warnings.Count | Should -Be 1
             $ran.Warnings[0] | Should -Match 'DeviceManagementApps\.Read\.All'
             $ran.Warnings[0] | Should -Match 're-run the setup script'
@@ -351,6 +400,39 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $ran.Console | Should -Be @('  Intune app protection policies not fully read: MissingScope.')
             ($ran.Console -join ' ') + ($ran.Warnings -join ' ') | Should -Not -Match 'ZZCANARY|contoso|99999999' -Because 'the exception message is neither printed nor stored'
             (Test-EvidenceEnumerationComplete -Evidence $e) | Should -BeFalse
+        }
+        It 'every list refused with 403, as a missing scope does it: MissingScope from the union list, all seven lists unread, one warning naming the scope' {
+            Initialize-MamWorld
+            foreach ($uri in @(Get-MamPolicyListUris)) { $global:LoaMamRoutes[$uri] = New-MamError -Status 403 }
+            $ran = Invoke-Mam
+            $e = $ran.Evidence
+            $e.Complete | Should -BeFalse
+            $e.FailureReason | Should -BeExactly 'MissingScope'
+            @($e.UnreadSources) | Should -Be @('managedAppPolicies', 'windowsManagedAppProtections', 'iosManagedAppProtections', 'androidManagedAppProtections', 'targetedManagedAppConfigurations', 'mdmWindowsInformationProtectionPolicies', 'defaultManagedAppProtections')
+            $ran.Warnings.Count | Should -Be 1
+            $ran.Warnings[0] | Should -Match 'DeviceManagementApps\.Read\.All'
+            $ran.Console | Should -Be @('  Intune app protection policies not fully read: MissingScope.')
+        }
+        It 'a 403 on <Collection>, read after the union list was, is Error: it is not a missing consent, and the warning does not blame the scope' -ForEach @(
+            @{ Type = 'windowsManagedAppProtection'; Collection = 'windowsManagedAppProtections' }
+            @{ Type = 'iosManagedAppProtection'; Collection = 'iosManagedAppProtections' }
+            @{ Type = 'androidManagedAppProtection'; Collection = 'androidManagedAppProtections' }
+            @{ Type = 'targetedManagedAppConfiguration'; Collection = 'targetedManagedAppConfigurations' }
+            @{ Type = 'windowsInformationProtectionPolicy'; Collection = 'windowsInformationProtectionPolicies' }
+            @{ Type = 'mdmWindowsInformationProtectionPolicy'; Collection = 'mdmWindowsInformationProtectionPolicies' }
+            @{ Type = 'defaultManagedAppProtection'; Collection = 'defaultManagedAppProtections' }
+        ) {
+            Initialize-MamTypeWorld -Type $Type -Assignments @()
+            $global:LoaMamRoutes[$script:mamTypeUri[$Type]] = New-MamError -Status 403
+            $ran = Invoke-Mam
+            $e = $ran.Evidence
+            $e.Complete | Should -BeFalse -Because 'a refused per-type list is part of the enumeration'
+            $e.FailureReason | Should -BeExactly 'Error' -Because 'the union list was read with the same scope, so this refusal is not a missing consent'
+            @($e.UnreadSources) | Should -Be @($Collection)
+            $ran.Warnings.Count | Should -Be 1
+            $ran.Warnings[0] | Should -Not -Match 'DeviceManagementApps|setup script|consent'
+            $ran.Warnings[0] | Should -Match '\(Error\)'
+            $ran.Console | Should -Be @('  Intune app protection policies not fully read: Error.')
         }
         It 'read 1 refused while read 2 answers: only managedAppPolicies is unread' {
             Initialize-MamWorld
@@ -387,7 +469,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e = (Invoke-Mam).Evidence
             $e.Complete | Should -BeFalse
             $e.FailureReason | Should -BeExactly 'Error'
-            @($e.UnreadSources) | Should -Be @('managedAppPolicies', 'windowsManagedAppProtections')
+            @($e.UnreadSources) | Should -Be @('managedAppPolicies', 'windowsManagedAppProtections', 'iosManagedAppProtections', 'androidManagedAppProtections', 'targetedManagedAppConfigurations', 'mdmWindowsInformationProtectionPolicies', 'defaultManagedAppProtections')
             (Test-EvidenceEnumerationComplete -Evidence $e) | Should -BeFalse
         }
         It 'a later page of read 1 failing is PagingFailure: the first page''s policies are counted and the reads that depend on them still run' {
@@ -406,6 +488,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.PolicyCount | Should -Be 1 -Because 'what page 1 returned is positive evidence'
             $e.TypeCounts['iosManagedAppProtection'] | Should -Be 1
             $e.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue
+            $e.ScopeComplete | Should -BeFalse -Because 'the policy''s scope was read in full, but a failed enumeration never reports a complete scope'
             $e.RegistrationsRead | Should -BeTrue
             (Test-EvidenceEnumerationComplete -Evidence $e) | Should -BeFalse
             $ran.Warnings.Count | Should -Be 1
@@ -535,43 +618,128 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.PolicyCount | Should -Be 1
             $e.ScopeComplete | Should -BeFalse
         }
-        It 'a default managed app protection policy reaches every user with no exclusion and needs no list of its own' {
+        It 'a default managed app protection policy reaches every user with no exclusion and has no assignments to read: its list is read for the enumeration only' {
             Initialize-MamWorld
             $global:LoaMamRoutes[$script:mamUnion] = @{ value = @(New-MamPolicy -Type defaultManagedAppProtection -Id 'P-DEF-1' -IsAssigned $false) }
+            $global:LoaMamRoutes[$script:mamTypeUri.defaultManagedAppProtection] = @{ value = @(New-MamPolicy -Type defaultManagedAppProtection -Id 'P-DEF-1' -IsAssigned $false) }
             $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
             $e = (Invoke-Mam).Evidence
             $e.Complete | Should -BeTrue
             $e.ScopeComplete | Should -BeTrue
+            $e.PolicyCount | Should -Be 1 -Because 'the union list and the default list both return it'
             $e.AllUsersPolicyExclusions.Count | Should -Be 1 -Because 'any default policy reaches every user, assigned or not'
             $e.AllUsersPolicyExclusions[0].Count | Should -Be 0
-            @($global:LoaMamCalls) | Should -Be @($script:mamUnion, $script:mamWindows, $script:mamRegistrations) -Because 'no per-type list for a type with no assignments'
+            @($global:LoaMamCalls) | Should -Be @(@(Get-MamPolicyListUris) + $script:mamRegistrations) -Because 'the default list is read without an expand: it has no assignments'
         }
-        It 'reads the assignments of <Type> from its own collection and only when the union list returned that type' -ForEach @(
-            @{ Type = 'iosManagedAppProtection' }, @{ Type = 'androidManagedAppProtection' }, @{ Type = 'targetedManagedAppConfiguration' }
-            @{ Type = 'windowsInformationProtectionPolicy' }, @{ Type = 'mdmWindowsInformationProtectionPolicy' }
+        It 'reads the assignments of <Type> from its own list, the one the enumeration already read: no list is read twice' -ForEach @(
+            @{ Type = 'iosManagedAppProtection'; Wip = $false }, @{ Type = 'androidManagedAppProtection'; Wip = $false }, @{ Type = 'targetedManagedAppConfiguration'; Wip = $false }
+            @{ Type = 'windowsInformationProtectionPolicy'; Wip = $true }, @{ Type = 'mdmWindowsInformationProtectionPolicy'; Wip = $false }
         ) {
             Initialize-MamTypeWorld -Type $Type -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
             $e = (Invoke-Mam).Evidence
             $e.Complete | Should -BeTrue
             $e.ScopeComplete | Should -BeTrue
+            $e.PolicyCount | Should -Be 1 -Because 'the union list and the type''s own list both return the policy'
             $e.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue
-            @($global:LoaMamCalls) | Should -Be @($script:mamUnion, $script:mamWindows, $script:mamTypeUri[$Type], $script:mamRegistrations) -Because 'only this type''s list is read, between the two policy lists and the registrations'
+            @($global:LoaMamCalls) | Should -Be @(@(Get-MamPolicyListUris -WithWip:$Wip) + $script:mamRegistrations) -Because 'the lists in reading order, each once (the per-type list is the assignment carrier), the Windows information protection list only for its own type, then the registrations'
         }
-        It 'a failed <Type> list leaves the read complete and the scope unread, with one warning' -ForEach @(
-            @{ Type = 'iosManagedAppProtection' }, @{ Type = 'androidManagedAppProtection' }, @{ Type = 'targetedManagedAppConfiguration' }
-            @{ Type = 'windowsInformationProtectionPolicy' }, @{ Type = 'mdmWindowsInformationProtectionPolicy' }
+        It 'a policy that only the <Type> list holds is counted and its scope is read: the union list is not trusted to return every type' -ForEach @(
+            @{ Type = 'iosManagedAppProtection' }, @{ Type = 'androidManagedAppProtection' }, @{ Type = 'targetedManagedAppConfiguration' }, @{ Type = 'mdmWindowsInformationProtectionPolicy' }
+        ) {
+            Initialize-MamTypeWorld -Type $Type -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
+            $global:LoaMamRoutes[$script:mamUnion] = @{ value = @() }
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            $ran = Invoke-Mam
+            $e = $ran.Evidence
+            $e.Complete | Should -BeTrue
+            $e.PolicyCount | Should -Be 1 -Because 'the union list returned nothing, the type''s own list returned the policy'
+            $e.TypeCounts[$Type] | Should -Be 1
+            $e.ScopeComplete | Should -BeTrue
+            $e.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue
+            $e.RegistrationsRead | Should -BeTrue -Because 'a policy was observed, so the registrations are read'
+            $ran.Console | Should -Be @('  1 Intune app management policy found (complete).')
+        }
+        It 'a default policy that only the default list holds is counted and reaches every user' {
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamTypeUri.defaultManagedAppProtection] = @{ value = @(New-MamPolicy -Type defaultManagedAppProtection -Id 'P-DEF-1') }
+            $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
+            $e = (Invoke-Mam).Evidence
+            $e.Complete | Should -BeTrue
+            $e.PolicyCount | Should -Be 1
+            $e.TypeCounts['defaultManagedAppProtection'] | Should -Be 1
+            $e.AllUsersPolicyExclusions.Count | Should -Be 1
+            $e.ScopeComplete | Should -BeTrue
+        }
+        It 'an item of an unsupported type that only a per-type list holds is counted under its own name and makes the read UnsupportedType' {
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = @{ value = @(New-MamPolicy -Type futureManagedAppPolicy -Id 'P-FUT-1') }
+            $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
+            $e = (Invoke-Mam).Evidence
+            $e.PolicyCount | Should -Be 1
+            $e.TypeCounts['futureManagedAppPolicy'] | Should -Be 1
+            $e.Complete | Should -BeFalse
+            $e.FailureReason | Should -BeExactly 'UnsupportedType'
+            @($e.UnsupportedTypes) | Should -Be @('futureManagedAppPolicy')
+        }
+        It 'a failed <Collection> list is an incomplete enumeration, not just an unread scope: the list is named, the reason is Error, the policy already found still counts' -ForEach @(
+            @{ Type = 'iosManagedAppProtection'; Collection = 'iosManagedAppProtections' }
+            @{ Type = 'androidManagedAppProtection'; Collection = 'androidManagedAppProtections' }
+            @{ Type = 'targetedManagedAppConfiguration'; Collection = 'targetedManagedAppConfigurations' }
+            @{ Type = 'windowsInformationProtectionPolicy'; Collection = 'windowsInformationProtectionPolicies' }
+            @{ Type = 'mdmWindowsInformationProtectionPolicy'; Collection = 'mdmWindowsInformationProtectionPolicies' }
+            @{ Type = 'defaultManagedAppProtection'; Collection = 'defaultManagedAppProtections' }
         ) {
             Initialize-MamTypeWorld -Type $Type -Assignments @()
             $global:LoaMamRoutes[$script:mamTypeUri[$Type]] = New-MamError -Status 500
             $ran = Invoke-Mam
             $e = $ran.Evidence
-            $e.Complete | Should -BeTrue -Because 'the contract: reads 1 and 2 and no unsupported type'
+            $e.Complete | Should -BeFalse -Because 'a per-type list is part of the enumeration'
+            $e.FailureReason | Should -BeExactly 'Error'
+            @($e.UnreadSources) | Should -Be @($Collection)
+            $e.PolicyCount | Should -Be 1 -Because 'the union list returned the policy'
             $e.ScopeComplete | Should -BeFalse
-            $e.PolicyCount | Should -Be 1
             $ran.Warnings.Count | Should -Be 1
-            $ran.Console.Count | Should -Be 1
-            (Test-EvidenceEnumerationComplete -Evidence $e) | Should -BeTrue -Because 'the predicate is about the enumeration; the scope flag is the readers'' second question'
+            $ran.Console | Should -Be @('  Intune app protection policies not fully read: Error.')
+            (Test-EvidenceEnumerationComplete -Evidence $e) | Should -BeFalse
+        }
+        It 'a per-type list that answers with <Name> reads as <Reason>: that list alone is unread and the policy the union list gave still counts' -ForEach @(
+            @{ Name = 'a null page'; Kind = 'null'; Reason = 'MalformedPage' }
+            @{ Name = 'a page without a value key'; Kind = 'noValue'; Reason = 'MalformedPage' }
+            @{ Name = 'a server error'; Kind = 'error500'; Reason = 'Error' }
+            @{ Name = 'a failing second page'; Kind = 'secondPage'; Reason = 'PagingFailure' }
+        ) {
+            Initialize-MamTypeWorld -Type androidManagedAppProtection -Assignments @()
+            $next = 'https://graph.microsoft.com/v1.0/deviceAppManagement/androidManagedAppProtections?$expand=assignments&$skiptoken=p2'
+            if ($Kind -eq 'null') { $route = $null }
+            elseif ($Kind -eq 'noValue') { $route = @{ '@odata.context' = 'x' } }
+            elseif ($Kind -eq 'error500') { $route = New-MamError -Status 500 }
+            else {
+                $route = @{ value = @(New-MamPolicy -Type androidManagedAppProtection -Id 'P-ONE-1' -IsAssigned $false -Assignments @()); '@odata.nextLink' = $next }
+                $global:LoaMamRoutes[$next] = New-MamError -Status 500
+            }
+            $global:LoaMamRoutes[$script:mamTypeUri.androidManagedAppProtection] = $route
+            $e = (Invoke-Mam).Evidence
+            $e.Complete | Should -BeFalse -Because 'a per-type list is part of the enumeration'
+            $e.FailureReason | Should -BeExactly $Reason
+            @($e.UnreadSources) | Should -Be @('androidManagedAppProtections')
+            $e.PolicyCount | Should -Be 1
+            $e.ScopeComplete | Should -BeFalse
+        }
+        It 'the first list that did not complete decides the reason, in reading order: the union list, Windows app protection, then the per-type lists' {
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = $null
+            $global:LoaMamRoutes[$script:mamTypeUri.androidManagedAppProtection] = New-MamError -Status 500
+            $global:LoaMamRoutes[$script:mamTypeUri.mdmWindowsInformationProtectionPolicy] = New-MamError -Status 403
+            $e = (Invoke-Mam).Evidence
+            $e.FailureReason | Should -BeExactly 'MalformedPage' -Because 'the iOS list is the first of the three in reading order'
+            @($e.UnreadSources) | Should -Be @('iosManagedAppProtections', 'androidManagedAppProtections', 'mdmWindowsInformationProtectionPolicies')
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamUnion] = New-MamError -Status 500
+            $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = $null
+            $first = (Invoke-Mam).Evidence
+            $first.FailureReason | Should -BeExactly 'Error' -Because 'the union list is read before every per-type list'
+            @($first.UnreadSources) | Should -Be @('managedAppPolicies', 'iosManagedAppProtections')
         }
     }
 
@@ -646,17 +814,18 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $none.AllUsersPolicyExclusions.Count | Should -Be 1
             $none.AllUsersPolicyExclusions[0].Count | Should -Be 0
         }
-        It 'a group that resolves to [ALL_TENANT] reaches everyone: an entry with the policy''s exclusions, and the marker is stored nowhere' {
-            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
-            Set-MamGroup -Id $script:mamG[1] -Members '[ALL_TENANT]'
-            Set-MamGroup -Id $script:mamG[2] -Members 'heidi@contoso.com'
+        It 'a group of thousands of members is read in full over its pages: no member count, no circuit breaker, and it never stands for everyone' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
+            Set-MamGroup -Id $script:mamG[1] -Members @(1..2500 | ForEach-Object { 'user{0:D4}@contoso.com' -f $_ }) -PageSize 1000
             $e = (Invoke-Mam).Evidence
-            $e.AllUsersPolicyExclusions.Count | Should -Be 1
-            @($e.AllUsersPolicyExclusions[0]) | Should -Be @('heidi@contoso.com')
-            $e.CoveredUpns.Count | Should -Be 0
+            $e.Complete | Should -BeTrue
+            $e.ScopeComplete | Should -BeTrue -Because 'every page was read'
+            $global:LoaMamGroupCalls.Count | Should -Be 3 -Because '2,500 members in pages of 1,000'
+            $e.CoveredUpns.Count | Should -Be 2500
+            $e.CoveredUpns.Contains('user0001@contoso.com') | Should -BeTrue
+            $e.CoveredUpns.Contains('user2500@contoso.com') | Should -BeTrue -Because 'a member on the last page is read'
             $e.PossiblyCoveredUpns.Count | Should -Be 0
-            $e.ScopeComplete | Should -BeTrue
-            (ConvertTo-MamText $e) | Should -Not -Match 'ALL_TENANT'
+            $e.AllUsersPolicyExclusions.Count | Should -Be 0 -Because 'a big group is a group, not everyone'
         }
         It 'an assigned policy with an exclusion group only reaches nobody and an unassigned one reaches nobody either' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1])
@@ -676,15 +845,17 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $unassigned.PolicyCount | Should -Be 1
             $global:LoaMamGroupCalls.Count | Should -Be 0 -Because 'a policy that reaches nobody needs no group lookup'
         }
-        It 'looks every group up with -NoCircuitBreaker and the failure reference' {
+        It 'reads every group through the shared list reader: the transitive user members, only the principal name, 999 a page, one request each' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
-            $null = Invoke-Mam
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeTrue
             $global:LoaMamGroupCalls.Count | Should -Be 2
-            foreach ($call in $global:LoaMamGroupCalls) {
-                $call.NoCircuitBreaker | Should -BeTrue -Because 'a member count over 10,000 must not turn a group into everyone'
-                $call.RefPassed | Should -BeTrue -Because 'the failure signal is how an unresolved group is told from a small one'
+            foreach ($id in $script:mamG[1], $script:mamG[2]) {
+                ($global:LoaMamGroupCalls -ccontains (Get-MamGroupUri -Id $id)) | Should -BeTrue -Because 'one request per group, to exactly this address'
             }
-            @($global:LoaMamGroupCalls | ForEach-Object { $_.GroupId } | Sort-Object) | Should -Be @($script:mamG[1], $script:mamG[2])
+            (Get-MamGroupUri -Id $script:mamG[1]) | Should -BeExactly ('v1.0/groups/' + $script:mamG[1] + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999') -Because 'the address is spelled out once here, so the fixture cannot drift from the contract'
         }
         It 'a group id that is not a GUID is never looked up, and the policy that names it contributes nothing and leaves the scope unread' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind groupAssignmentTarget -GroupId 'not-a-guid'))
@@ -705,26 +876,32 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.Complete | Should -BeTrue
             $e.ScopeComplete | Should -BeFalse
         }
-        It 'a type list that fails after its first page leaves the scope unread though the policy was found on that page, and keeps what the page gave' {
+        It 'a type list that fails after its first page leaves the enumeration incomplete and the scope unread, though the policy was found on that page, and keeps what the page gave' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
             $next = 'https://graph.microsoft.com/v1.0/deviceAppManagement/iosManagedAppProtections?$skiptoken=p2'
             $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection].'@odata.nextLink' = $next
             $global:LoaMamRoutes[$next] = New-MamError -Status 500
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
             $e = (Invoke-Mam).Evidence
-            $e.Complete | Should -BeTrue
-            $e.ScopeComplete | Should -BeFalse -Because 'the type''s list must be read completely'
+            $e.Complete | Should -BeFalse -Because 'the type''s list is part of the enumeration and was not read to its end'
+            $e.FailureReason | Should -BeExactly 'PagingFailure'
+            @($e.UnreadSources) | Should -Be @('iosManagedAppProtections')
+            $e.ScopeComplete | Should -BeFalse
             $e.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue -Because 'the policy was on the page that was read'
         }
-        It 'a type list holding a policy the union list did not return means the union list was not the whole picture' {
+        It 'a type list holding a policy the union list did not return adds it to the policies, and the scope of both is read from that list' {
             Initialize-MamTypeWorld -Type androidManagedAppProtection -Assignments @()
             $global:LoaMamRoutes[$script:mamTypeUri.androidManagedAppProtection] = @{ value = @(
                     (New-MamPolicy -Type androidManagedAppProtection -Id 'P-ONE-1' -IsAssigned $false -Assignments @()),
-                    (New-MamPolicy -Type androidManagedAppProtection -Id 'P-EXTRA' -IsAssigned $false -Assignments @())
+                    (New-MamPolicy -Type androidManagedAppProtection -Id 'P-EXTRA' -IsAssigned $true -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]))
                 ) }
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
             $e = (Invoke-Mam).Evidence
-            $e.PolicyCount | Should -Be 1 -Because 'the count is the distinct policies of the two policy lists'
-            $e.ScopeComplete | Should -BeFalse
+            $e.PolicyCount | Should -Be 2 -Because 'the union list returned one policy, the type''s own list returned both'
+            $e.TypeCounts['androidManagedAppProtection'] | Should -Be 2
+            $e.Complete | Should -BeTrue
+            $e.ScopeComplete | Should -BeTrue
+            $e.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue -Because 'the extra policy''s assignments come from the list that returned it'
         }
         It 'a policy whose item has no readable assignments (<Name>) has no readable scope' -ForEach @(
             @{ Name = 'no assignments key'; Mutate = { param($p) $p.Remove('assignments') } }
@@ -755,40 +932,90 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.ScopeComplete | Should -BeFalse
             $e.CoveredUpns.Count | Should -Be 0
         }
-        It 'a group whose lookup failed leaves the scope unread but keeps the members already found' {
+        It 'a group page <Name> is a failed read, never an empty group: the scope is unread and the group''s members are not covered' -ForEach @(
+            @{ Name = 'that is null'; Page = $null }
+            @{ Name = 'without a value key'; Page = @{ '@odata.context' = 'x' } }
+            @{ Name = 'whose value is not a list'; Page = @{ value = 'x' } }
+        ) {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
-            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com' -Fail
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            $global:LoaMamRoutes[(Get-MamGroupUri -Id $script:mamG[1])] = $Page
+            $e = (Invoke-Mam).Evidence
+            $e.Complete | Should -BeTrue -Because 'the policy lists were all read'
+            $e.ScopeComplete | Should -BeFalse -Because 'an unreadable page is not a group with no members'
+            $e.CoveredUpns.Contains('alice@contoso.com') | Should -BeFalse
+            $e.CoveredUpns.Count | Should -Be 0
+            $e.PossiblyCoveredUpns.Count | Should -Be 0
+            # Control (non-vacuity): the same world with a group that answers properly is read in full.
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            $good = (Invoke-Mam).Evidence
+            $good.ScopeComplete | Should -BeTrue
+            $good.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue
+        }
+        It 'an include group whose second page fails leaves the scope unread and keeps the first page''s members as possibly covered, never as covered' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com' -PageSize 2 -FailAtPage 2
+            $e = (Invoke-Mam).Evidence
+            $e.Complete | Should -BeTrue -Because 'the policy lists were all read'
+            $e.ScopeComplete | Should -BeFalse -Because 'the group was not read to its end'
+            $e.CoveredUpns.Count | Should -Be 0 -Because 'nothing certain comes from a read that did not finish'
+            @($e.PossiblyCoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com') -Because 'the first page''s members are real members: they are kept, so a covered account never reads as not covered'
+            $e.PossiblyCoveredUpns.Contains('carol@contoso.com') | Should -BeFalse -Because 'she is on the page that was never read'
+            # Control (non-vacuity): the same group read to its end is covered and the scope is read.
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com' -PageSize 2
+            $whole = (Invoke-Mam).Evidence
+            $whole.ScopeComplete | Should -BeTrue
+            @($whole.CoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com')
+            $whole.PossiblyCoveredUpns.Count | Should -Be 0
+        }
+        It 'an include group whose first page answers with <What> reads nothing: the scope is unread and nobody is covered or possibly covered' -ForEach @(
+            @{ What = 'a server error'; Status = 500 }, @{ What = 'a refusal'; Status = 403 }, @{ What = 'not found (a deleted group)'; Status = 404 }, @{ What = 'an error with no status'; Status = 0 }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com' -FailAtPage 1 -FailStatus $Status
             $e = (Invoke-Mam).Evidence
             $e.Complete | Should -BeTrue
             $e.ScopeComplete | Should -BeFalse
-            $e.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue
+            $e.CoveredUpns.Count | Should -Be 0
+            $e.PossiblyCoveredUpns.Count | Should -Be 0
         }
-        It 'an exclusion group whose lookup failed leaves the scope unread and demotes that policy''s members from covered to possibly covered' {
+        It 'a group member whose principal name cannot be read leaves the scope unread: who it is stays unknown, the members that can be read are possibly covered' -ForEach @(
+            @{ Name = 'a member without a principal name'; Member = @{ id = 'x' } }
+            @{ Name = 'a member whose principal name is blank'; Member = @{ userPrincipalName = '   ' } }
+            @{ Name = 'a member that is text'; Member = 'x' }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
+            $global:LoaMamRoutes[(Get-MamGroupUri -Id $script:mamG[1])] = @{ value = @(@{ userPrincipalName = 'alice@contoso.com' }, $Member) }
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse -Because $Name
+            $e.CoveredUpns.Count | Should -Be 0
+            @($e.PossiblyCoveredUpns) | Should -Be @('alice@contoso.com')
+        }
+        It 'an exclusion group whose second page fails leaves the scope unread and demotes that policy''s members from covered to possibly covered' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com'
-            Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com' -Fail
+            Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com' -FailAtPage 2
             $e = (Invoke-Mam).Evidence
             $e.ScopeComplete | Should -BeFalse
             $e.CoveredUpns.Count | Should -Be 0 -Because 'who is excluded is not known, so nobody is covered for certain'
             @($e.PossiblyCoveredUpns) | Should -Be @('alice@contoso.com') -Because 'bob is known to be excluded'
         }
-        It 'an exclusion group that resolves to [ALL_TENANT] is an unresolved exclusion, never "everyone is excluded"' {
+        It 'an exclusion group that answers with a null page is an unresolved exclusion, never an empty one: nobody is covered for certain' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
-            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
-            Set-MamGroup -Id $script:mamG[2] -Members '[ALL_TENANT]'
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com'
+            $global:LoaMamRoutes[(Get-MamGroupUri -Id $script:mamG[2])] = $null
             $e = (Invoke-Mam).Evidence
-            $e.ScopeComplete | Should -BeFalse
-            @($e.PossiblyCoveredUpns) | Should -Be @('alice@contoso.com')
-            (ConvertTo-MamText $e) | Should -Not -Match 'ALL_TENANT'
+            $e.ScopeComplete | Should -BeFalse -Because 'a null page is not an exclusion group with no members'
+            $e.CoveredUpns.Count | Should -Be 0 -Because 'who is excluded is not known'
+            @($e.PossiblyCoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com')
         }
-        It 'an exclusion that resolves to [ALL_TENANT] never puts the marker into an all-users entry, and marks the scope unread' {
+        It 'an exclusion group that fails keeps the known exclusions of an all-users policy, and the scope is unread' {
             Initialize-MamTypeWorld -Type targetedManagedAppConfiguration -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
-            Set-MamGroup -Id $script:mamG[1] -Members '[ALL_TENANT]', 'zed@contoso.com'
+            Set-MamGroup -Id $script:mamG[1] -Members 'zed@contoso.com', 'yuri@contoso.com' -PageSize 1 -FailAtPage 2
             $e = (Invoke-Mam).Evidence
             $e.ScopeComplete | Should -BeFalse
             $e.AllUsersPolicyExclusions.Count | Should -Be 1
-            @($e.AllUsersPolicyExclusions[0]) | Should -Be @('zed@contoso.com')
-            (ConvertTo-MamText $e) | Should -Not -Match 'ALL_TENANT'
+            @($e.AllUsersPolicyExclusions[0]) | Should -Be @('zed@contoso.com') -Because 'the first page named zed; yuri is on the page that failed'
         }
     }
 
@@ -810,6 +1037,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $global:LoaMamRoutes[$script:mamTypeUri.targetedManagedAppConfiguration] = @{ value = @(New-MamPolicy -Type targetedManagedAppConfiguration -Id 'P-TGT-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $g[4]))) }
             $global:LoaMamRoutes[$script:mamTypeUri.windowsInformationProtectionPolicy] = @{ value = @(New-MamPolicy -Type windowsInformationProtectionPolicy -Id 'P-WIP-1' -IsAssigned $false -Assignments @()) }
             $global:LoaMamRoutes[$script:mamTypeUri.mdmWindowsInformationProtectionPolicy] = @{ value = @(New-MamPolicy -Type mdmWindowsInformationProtectionPolicy -Id 'P-MDM-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $g[5]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $g[6]))) }
+            $global:LoaMamRoutes[$script:mamTypeUri.defaultManagedAppProtection] = @{ value = @(New-MamPolicy -Type defaultManagedAppProtection -Id 'P-DEF-1') }
             $applied = @{ '@odata.type' = '#microsoft.graph.iosManagedAppProtection'; id = 'P-IOS-1'; displayName = 'ZZCANARY-applied-name' }
             $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @(
                     @{ id = 'ZZCANARY-reg-1'; userId = $script:mamUser.judy; applicationId = 'ZZCANARY-app-1'; appIdentifier = 'ZZCANARY-bundle'; deviceName = 'ZZCANARY-device'; appliedPolicies = @($applied) },
@@ -821,7 +1049,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             Set-MamGroup -Id $g[2] -Members 'bob@contoso.com'
             Set-MamGroup -Id $g[3] -Members 'DAVE@contoso.com', 'erin@contoso.com'
             Set-MamGroup -Id $g[4] -Members 'frank@contoso.com', 'grace@contoso.com'
-            Set-MamGroup -Id $g[5] -Members '[ALL_TENANT]'
+            Set-MamGroup -Id $g[5] -Members 'ken@contoso.com', 'Heidi@Contoso.com'
             Set-MamGroup -Id $g[6] -Members 'heidi@contoso.com'
             Set-MamGroup -Id $g[7] -Members 'ivan@contoso.com'
             $script:rich = Invoke-Mam -IdToUpn $script:mamIdToUpn
@@ -848,35 +1076,35 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             @($e.TypeCounts.Keys | Sort-Object) | Should -Be @('androidManagedAppProtection', 'defaultManagedAppProtection', 'iosManagedAppProtection', 'mdmWindowsInformationProtectionPolicy', 'targetedManagedAppConfiguration', 'windowsInformationProtectionPolicy', 'windowsManagedAppProtection')
             foreach ($name in $e.TypeCounts.Keys) { $e.TypeCounts[$name] | Should -Be 1 }
         }
-        It 'reads in the contracted order: the two policy lists, the type lists the union returned in a fixed order, then the registrations' {
+        It 'reads in the contracted order: the two policy lists, the per-type lists in a fixed order (the Windows information protection list only because the union returned it), then the registrations' {
             $script:richCalls | Should -Be @(
                 $script:mamUnion, $script:mamWindows,
                 $script:mamTypeUri.iosManagedAppProtection, $script:mamTypeUri.androidManagedAppProtection, $script:mamTypeUri.targetedManagedAppConfiguration,
-                $script:mamTypeUri.windowsInformationProtectionPolicy, $script:mamTypeUri.mdmWindowsInformationProtectionPolicy, $script:mamRegistrations
+                $script:mamTypeUri.windowsInformationProtectionPolicy, $script:mamTypeUri.mdmWindowsInformationProtectionPolicy, $script:mamTypeUri.defaultManagedAppProtection,
+                $script:mamRegistrations
             )
         }
         It 'covers a member of an include group with no filter, less the same policy''s exclusion, plus the user of a registration with an applied policy' {
-            @($script:rich.Evidence.CoveredUpns | Sort-Object) | Should -BeExactly @('alice@contoso.com', 'carol@contoso.com', 'ivan@contoso.com', 'judy@contoso.com') -Because 'bob is excluded; ivan comes from the Windows list with no filter key; judy has a registration with an applied policy'
+            @($script:rich.Evidence.CoveredUpns | Sort-Object) | Should -BeExactly @('alice@contoso.com', 'carol@contoso.com', 'ivan@contoso.com', 'judy@contoso.com', 'ken@contoso.com') -Because 'bob is excluded; heidi is excluded from the MDM policy that includes her; ivan comes from the Windows list with no filter key; judy has a registration with an applied policy'
         }
         It 'a registration of an unmapped user adds nothing, and so do one with no applied policy and one that does not say' {
             $script:rich.Evidence.CoveredUpns.Contains('kevin@contoso.com') | Should -BeFalse
             $script:rich.Evidence.CoveredUpns.Contains('laura@contoso.com') | Should -BeFalse
-            $script:rich.Evidence.CoveredUpns.Count | Should -Be 4
+            $script:rich.Evidence.CoveredUpns.Count | Should -Be 5
         }
         It 'lists the members of a filtered include as possibly covered' {
             @($script:rich.Evidence.PossiblyCoveredUpns | Sort-Object) | Should -BeExactly @('dave@contoso.com', 'erin@contoso.com')
         }
-        It 'keeps one exclusion set per policy that reaches every user: the all-users target, the default policy and the [ALL_TENANT] group' {
+        It 'keeps one exclusion set per policy that reaches every user: the all-users target and the default policy' {
             $entries = $script:rich.Evidence.AllUsersPolicyExclusions
-            $entries.Count | Should -Be 3
+            $entries.Count | Should -Be 2
             @($entries[0] | Sort-Object) | Should -Be @('frank@contoso.com', 'grace@contoso.com') -Because 'P-TGT-1, an all-users target with an exclusion group'
             $entries[1].Count | Should -Be 0 -Because 'P-DEF-1, the default policy'
-            @($entries[2]) | Should -Be @('heidi@contoso.com') -Because 'P-MDM-1, whose include group resolved to [ALL_TENANT]'
             foreach ($entry in $entries) { ($entry -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue }
         }
         It 'an unassigned policy reaches nobody and costs no lookup; every group of a reaching policy is looked up once' {
             $script:richGroupCalls.Count | Should -Be 7
-            @($script:richGroupCalls | ForEach-Object { $_.GroupId } | Sort-Object) | Should -Be @(1..7 | ForEach-Object { $script:mamG[$_] })
+            foreach ($n in 1..7) { ($script:richGroupCalls -ccontains (Get-MamGroupUri -Id $script:mamG[$n])) | Should -BeTrue -Because "group $n is looked up" }
         }
         It 'stores no policy name, description, policy id, group id, user id, app name or device name anywhere it returns or prints' {
             $haystack = (ConvertTo-MamText $script:rich.Evidence) + ';' + ($script:rich.Console -join ';') + ';' + ($script:rich.Warnings -join ';')
@@ -889,14 +1117,15 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
     }
 
     Context 'an unexpected failure inside the collector' {
-        It 'a lookup that throws gives Loaded true, Complete false, FailureReason Error, every key, one warning, and no message anywhere' {
+        It 'a group read that throws gives Loaded true, Complete false, FailureReason Error, every key, one warning, and no message anywhere' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
-            $global:LoaMamGroups[$script:mamG[1]] = New-MamError -Message 'ZZCANARY-boom alice@contoso.com 99999999-9999-9999-9999-999999999999'
+            # Only the group reads throw: the filter lets every other read fall through to the real list reader.
+            Mock Read-GraphListComplete -ModuleName EntraCollection -ParameterFilter { $Uri -like 'v1.0/groups/*' } { throw 'ZZCANARY-boom alice@contoso.com 99999999-9999-9999-9999-999999999999' }
             $ran = Invoke-Mam
             $e = $ran.Evidence
             Assert-MamShape $e
             $e.Loaded | Should -BeTrue -Because 'a collector that ran and failed is unknown, never "not run"'
-            $e.Complete | Should -BeFalse
+            $e.Complete | Should -BeFalse -Because 'the throw came from a group read, which goes through the list reader'
             $e.FailureReason | Should -BeExactly 'Error'
             $e.ScopeComplete | Should -BeFalse
             $ran.Warnings.Count | Should -Be 1
@@ -916,7 +1145,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.Loaded | Should -BeTrue
             $e.Complete | Should -BeFalse
             $e.FailureReason | Should -BeExactly 'Error'
-            @($e.UnreadSources) | Should -Be @('managedAppPolicies', 'windowsManagedAppProtections') -Because 'neither list is known to have been read'
+            @($e.UnreadSources) | Should -Be @('managedAppPolicies', 'windowsManagedAppProtections', 'iosManagedAppProtections', 'androidManagedAppProtections', 'targetedManagedAppConfigurations', 'mdmWindowsInformationProtectionPolicies', 'defaultManagedAppProtections') -Because 'no list is known to have been read'
             $e.PolicyCount | Should -Be 0
             $ran.Warnings.Count | Should -Be 1
             ((ConvertTo-MamText $e) + ($ran.Console -join ';') + ($ran.Warnings -join ';')) | Should -Not -Match 'ZZCANARY|alice|contoso'
@@ -926,7 +1155,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $global:LoaMamRoutes[$script:mamUnion] = New-MamError -Status 403
             $global:LoaMamRoutes[$script:mamWindows] = @{ value = @(New-MamPolicy -Type windowsManagedAppProtection -Id 'P-WIN-1' -IsAssigned $true -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])) }
             $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
-            $global:LoaMamGroups[$script:mamG[1]] = New-MamError -Message 'ZZCANARY-boom'
+            Mock Read-GraphListComplete -ModuleName EntraCollection -ParameterFilter { $Uri -like 'v1.0/groups/*' } { throw 'ZZCANARY-boom' }
             $e = (Invoke-Mam).Evidence
             $e.Complete | Should -BeFalse
             $e.FailureReason | Should -BeExactly 'MissingScope'
@@ -938,14 +1167,24 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         It 'exports the collector' {
             (Get-Module EntraCollection).ExportedFunctions.ContainsKey('Get-IntuneAppProtectionEvidence') | Should -BeTrue
         }
-        It 'calls the list reader and the group lookup, never the SDK directly and never the SDK request context' {
-            $ast = (Get-Command Get-IntuneAppProtectionEvidence -Module EntraCollection).ScriptBlock.Ast
+        It 'reads every list, the groups'' members included, through the list reader: never the SDK directly, never the shared member cache, never the SDK request context' {
             $module = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\modules\EntraCollection.psm1'), [ref]$null, [ref]$null)
-            $names = @($module.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
-            $names | Should -Contain 'Read-GraphListComplete'
-            $names | Should -Contain 'Resolve-GroupMembersWithCache'
-            $names | Should -Not -Contain 'Set-MgRequestContext'
-            @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Invoke-MgGraphRequest', 'Invoke-GraphWithRetry') }, $true)).Count | Should -Be 0 -Because 'every list read goes through Read-GraphListComplete'
+            $allNames = @($module.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+            $allNames | Should -Not -Contain 'Set-MgRequestContext'
+            # The functions of the evidence collector (the PIM code in this module reads groups through the cache, on purpose).
+            $byName = @{}
+            foreach ($function in @($module.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -match '^[A-Za-z]+-IntuneApp' }, $false))) {
+                $byName[$function.Name] = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+            }
+            $byName.ContainsKey('Get-IntuneAppProtectionEvidence') | Should -BeTrue
+            $byName.ContainsKey('Get-IntuneAppGroupMember') | Should -BeTrue
+            $byName['Get-IntuneAppProtectionEvidence'] | Should -Contain 'Read-GraphListComplete'
+            $byName['Get-IntuneAppGroupMember'] | Should -Contain 'Read-GraphListComplete' -Because 'a group is read like every other list'
+            foreach ($name in $byName.Keys) {
+                foreach ($forbidden in 'Invoke-MgGraphRequest', 'Invoke-GraphWithRetry', 'Resolve-GroupMembersWithCache') {
+                    $byName[$name] | Should -Not -Contain $forbidden -Because "$name reads through Read-GraphListComplete only: $forbidden is the SDK, or a cache whose loop takes a null or empty page for the end of a good read"
+                }
+            }
         }
     }
 }

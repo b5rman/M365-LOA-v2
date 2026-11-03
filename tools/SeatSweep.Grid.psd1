@@ -9,7 +9,7 @@
 # held licences the catalogue understands), MonthlyCost / AnnualCost from the catalogue prices,
 # EffectiveSkuSet expanded through SuiteIncludes (the Set-CtxEffectiveFromRows idiom),
 # Capabilities from Merge-UserCapabilities, the ActiveUser row.
-# Five underscore keys are worker operations rather than properties:
+# Six underscore keys are worker operations rather than properties:
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #   _DisabledPlans  = @{ licence = @(Microsoft plan names) }  switched off on that held licence;
@@ -20,11 +20,21 @@
 #                     the keys the worker builds itself -- SkuData, TenantFamily, AvailableData,
 #                     Lookups, the two disabled-plan maps, every TenantWithPstn key -- are refused
 #   _TenantData     = @(tokens)       added to the seat's AvailableData ('PstnData' is the axis's)
+#   _IntuneAppProtection = @{ plain data }  the Intune app-protection evidence (Lane B, B1) as plain data: Loaded, Complete, FailureReason, PolicyCount and ScopeComplete,
+#                     with optional UPN lists and counts. The worker builds the collector's own object from it (HashSets and a List of HashSets, which a data file cannot
+#                     hold) and sets it on the seat's tenant as IntuneAppProtection, a key a _Tenant may not set; a seat without the op has no such key (collector not run)
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 331,296 seats
-# (348 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-02 (the EEA F3 spellings join the plan-off traits: Learn's service-plan reference lists
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 344,624 seats
+# (362 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-03 (the Intune app-protection evidence of Lane B, B1: the TenantContext key IntuneAppProtection, which
+# scenarios 260 and 255 will read to decide whether taking Intune away -- Business Premium -> Business Standard, Microsoft 365 E3 -> Office 365 E1 -- is safe for an account with no
+# enrolled device; at this change nothing reads it, so each new seat books exactly as its base seat) added the worker op _IntuneAppProtection, seven traits (mamAbsent, mamCovered,
+# mamPossible, mamUnresolved, mamNotCovered, mamUnknownScope, mamUnknownPaging) and fourteen shapes, each trait on the two base seats that book the arms the evidence decides,
+# nonGuestActive (260: SPB, SPB + EMS) and nonGuestEmailOnly (255: SPE_E3, SPE_E3 + EMS, SPE_E3 + Teams Rooms Pro, with Office 365 E3 as the control that carries no Intune), and
+# no stack: the stacks the controls ride on were on the grid already. The op takes the evidence as plain data and the worker builds the collector's own object from it (HashSets, a
+# List of HashSets, real booleans); a seat without one of the traits has NO IntuneAppProtection key, the state of a collector that never ran, so every older seat is unchanged)
+# -- 2026-11-02 (the EEA F3 spellings join the plan-off traits: Learn's service-plan reference lists
 # EXCHANGE_S_DESKLESS and POWER_VIRTUAL_AGENTS_O365_F1 on Microsoft 365 F3 EEA (no Teams) and Office 365 F3 EEA (no Teams) under the same plan ids as on their
 # with-Teams twins, so disF3Kiosk and disPvaO365 switch them off there too and the ServicePlans table lists both plans on both spellings; no trait, shape or
 # stack was added) -- 2026-11-01 (the Kiosk the seat already holds: scenario 205 books removing the whole Exchange Online Plan 1
@@ -981,6 +991,51 @@
         emailOnlyEntitled = @{ EmailSend = 50; EmailReceive = 100; EmailTotal = 150; HasAnyActivity = $true }
         # Three real Teams events (three chat messages): the seat a Teams-hosted Copilot interaction must be read as, because 090, 091 and 256 all treat any of them as Teams activity.
         teamsChat3 = @{ TeamsTotal = 3; TeamsChatMsg = 3 }
+
+        # 2026-11-03, Lane B (B1): the Intune app-protection evidence (EntraCollection's Get-IntuneAppProtectionEvidence; TenantContext key IntuneAppProtection). Intune app
+        # protection works WITHOUT device enrollment, so zero enrolled devices does not show Intune unused; scenarios 260 (Business Premium -> Business Standard) and 255 (Microsoft
+        # 365 E3 -> Office 365 E1) take Intune away and will read this evidence. A seat without one of these traits has NO IntuneAppProtection key on its tenant -- the collector never
+        # ran, which is the state every figure, confidence and sentence of a seat keeps until a scenario reads the key. The collector's result holds HashSets and a List, which a data
+        # file cannot, so each trait states its evidence as PLAIN DATA under the worker op _IntuneAppProtection and the worker builds the collector's own object from it, refusing a
+        # form that states a flag or a count as text or a state no run produces (SeatSweep.Worker.ps1, ConvertTo-SweepIntuneAppProtection). The five fields a reader decides on are
+        # required -- Loaded, Complete, FailureReason, PolicyCount, ScopeComplete -- and the rest is optional and stands for what the collector leaves empty. The account is the Base
+        # UPN; a set that does not hold it holds the colleague other.user@contoso.com, so "the account is in no set" is read off sets that are not empty. Seven states, each a complete
+        # evidence object of the kind the collector returns:
+        #   mamAbsent        -- a complete read of a tenant with no app management policy at all: the bounded absence (two list calls, nothing else)
+        #   mamCovered       -- one policy (iOS app protection) assigned to all users, no exclusion: every account is covered, this one included
+        #   mamPossible      -- one policy whose assignment carries a filter: the account is in PossiblyCoveredUpns, the scope read in full
+        #   mamUnresolved    -- one policy whose scope was not read in full (a group lookup failed): the account is in no set and ScopeComplete is false
+        #   mamNotCovered    -- one policy assigned to a group the account is not in, the scope read in full: policies exist and none is assigned to this account
+        #   mamUnknownScope  -- the read was refused for lack of DeviceManagementApps.Read.All (FailureReason MissingScope, nothing read): UNKNOWN beside a zero count. ScopeComplete is
+        #                       false: the collector never reports a complete scope on a failed enumeration
+        #   mamUnknownPaging -- a later page failed after a policy that reaches all users had been read (FailureReason PagingFailure): UNKNOWN beside a positive count that would
+        #                       cover the account if the read were taken as complete
+        mamAbsent = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0; ScopeComplete = $true } }
+        mamCovered = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $true; RegistrationsRead = $true
+            TypeCounts = @{ iosManagedAppProtection = 1 }
+            AllUsersPolicyExclusions = @( @{ ExcludedUpns = @() } ) } }
+        mamPossible = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $true; RegistrationsRead = $true
+            TypeCounts = @{ iosManagedAppProtection = 1 }
+            CoveredUpns = @('other.user@contoso.com'); PossiblyCoveredUpns = @('testuser@contoso.com') } }
+        mamUnresolved = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $false; RegistrationsRead = $true
+            TypeCounts = @{ iosManagedAppProtection = 1 }
+            CoveredUpns = @('other.user@contoso.com') } }
+        mamNotCovered = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $true; RegistrationsRead = $true
+            TypeCounts = @{ iosManagedAppProtection = 1 }
+            CoveredUpns = @('other.user@contoso.com') } }
+        mamUnknownScope = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $false; FailureReason = 'MissingScope'; PolicyCount = 0; ScopeComplete = $false
+            UnreadSources = @('managedAppPolicies', 'windowsManagedAppProtections') } }
+        mamUnknownPaging = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $false; FailureReason = 'PagingFailure'; PolicyCount = 1; ScopeComplete = $false; RegistrationsRead = $true
+            UnreadSources = @('managedAppPolicies')
+            TypeCounts = @{ iosManagedAppProtection = 1 }
+            AllUsersPolicyExclusions = @( @{ ExcludedUpns = @() } ) } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -1541,6 +1596,27 @@
         disabledPlainAlZeroMeasured         = @('disabled', 'alZeroMeasured')
         nonGuestDormantHoldAlZeroMeasured   = @('dormant', 'hold', 'alZeroMeasured')
         nonGuestActiveAdminAlZeroMeasured   = @('active', 'admin', 'alZeroMeasured')
+        # 2026-11-03, Lane B (B1): the seven Intune app-protection evidence states (the mam* traits above) on the two base seats that book the arms the evidence decides. Each shape is
+        # its base seat plus the ONE trait its name ends in, and the base seat itself (no trait: the collector never ran) is the control of its family.
+        #   nonGuestActive    -- the active member: 260's Business Premium -> Business Standard card books on it (SPB, and beside EMS, whose Intune survives the downgrade); the member uses
+        #                        the desktop apps and Teams, so no frontline card, no Teams unbundling and no email-only card claims the seat first
+        #   nonGuestEmailOnly -- the member who uses email alone: 255's Microsoft 365 E3 -> Office 365 E1 card books on it (SPE_E3; beside EMS, which 070 books as a duplicate of the
+        #                        suite and so cannot survive; beside Teams Rooms Pro, which carries Intune and which nothing claims; Office 365 E3 carries none). The web-only seats
+        #                        are the frontline cards' (080 books the suite's move to F3 first), so 255 never books on them
+        nonGuestActiveMamAbsent = @('active', 'mamAbsent')
+        nonGuestActiveMamCovered = @('active', 'mamCovered')
+        nonGuestActiveMamPossible = @('active', 'mamPossible')
+        nonGuestActiveMamUnresolved = @('active', 'mamUnresolved')
+        nonGuestActiveMamNotCovered = @('active', 'mamNotCovered')
+        nonGuestActiveMamUnknownScope = @('active', 'mamUnknownScope')
+        nonGuestActiveMamUnknownPaging = @('active', 'mamUnknownPaging')
+        nonGuestEmailOnlyMamAbsent = @('emailOnly', 'mamAbsent')
+        nonGuestEmailOnlyMamCovered = @('emailOnly', 'mamCovered')
+        nonGuestEmailOnlyMamPossible = @('emailOnly', 'mamPossible')
+        nonGuestEmailOnlyMamUnresolved = @('emailOnly', 'mamUnresolved')
+        nonGuestEmailOnlyMamNotCovered = @('emailOnly', 'mamNotCovered')
+        nonGuestEmailOnlyMamUnknownScope = @('emailOnly', 'mamUnknownScope')
+        nonGuestEmailOnlyMamUnknownPaging = @('emailOnly', 'mamUnknownPaging')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

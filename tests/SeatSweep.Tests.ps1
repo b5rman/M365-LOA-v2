@@ -548,7 +548,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($t in $script:grid.Traits.Keys) {
             foreach ($k in $script:grid.Traits[$t].Keys) {
                 if (-not $k.StartsWith('_')) { $script:ctxProps | Should -Contain $k -Because "trait $t sets $k" }
-                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData') | Should -Contain $k -Because "the worker knows only these ops" }
+                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData', '_IntuneAppProtection') | Should -Contain $k -Because "the worker knows only these ops" }
             }
         }
     }
@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 348
+        $script:grid.Shapes.Count | Should -Be 362
         $script:grid.Stacks.Count | Should -Be 238
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 331296
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 344624
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -4778,5 +4778,496 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         $withCard | Should -BeGreaterThan 100 -Because 'non-vacuity: the plain F1-fit seat books an F1 card on most stacks of the grid (125 on 2026-10-24); a count near zero would mean the F1 cards moved and this check is reading nothing'
         @($eeaCovered | Sort-Object) | Should -Be @($eeaF3Sources | Sort-Object) -Because 'non-vacuity: an F1 card moves a seat from each EEA F3 spelling (the 2026-11-01 held-Kiosk stacks, Plan 1 beside each), and the control releases it there'
         @($uncovered).Count | Should -Be 0 -Because ("the control must release every source the F1 cards move a seat from: " + ($uncovered -join '; '))
+    }
+}
+
+# ============================================================================================
+# 2026-11-03, Lane B (B1): the Intune app-protection evidence reaches the sweep. Scenarios 260 and 255 take Intune away and will read the evidence the collector (EntraCollection's
+# Get-IntuneAppProtectionEvidence) builds; the grid gained the worker op _IntuneAppProtection, seven traits and fourteen shapes to put every state of that evidence on a seat that books
+# the arm it decides. Four Describes: the grid's own facts, the worker's converter alone, the worker's wiring, and a sweep that observes what the worker built.
+# ============================================================================================
+Describe 'SeatSweep.Grid.psd1 -- the Intune app-protection evidence traits and shapes (2026-11-03, Lane B, B1)' {
+    BeforeAll {
+        $script:miGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:miUpn = $script:miGrid.Base.UPN
+        $script:miOther = 'other.user@contoso.com'
+    }
+    It 'declares exactly the seven mam traits, each only the _IntuneAppProtection op, and the fourteen shapes that carry them: a base seat plus the one trait the name ends in' {
+        $traits = @('mamAbsent', 'mamCovered', 'mamPossible', 'mamUnresolved', 'mamNotCovered', 'mamUnknownScope', 'mamUnknownPaging')
+        $traits.Count | Should -Be 7 -Because 'the self-check: the list below is the evidence, a name dropped from it is a state unpinned'
+        @($script:miGrid.Traits.Keys | Where-Object { $_ -cmatch '^mam[A-Z]' } | Sort-Object) | Should -Be @($traits | Sort-Object) -Because 'exactly these traits, no more and no fewer'
+        foreach ($t in $traits) {
+            @($script:miGrid.Traits[$t].Keys) | Should -Be @('_IntuneAppProtection') -Because "$t states evidence and sets nothing on the seat or its tenant directly"
+            $script:miGrid.Traits[$t]['_IntuneAppProtection'] | Should -BeOfType ([hashtable]) -Because "$t states its evidence as a table of plain data"
+        }
+        $bases = [ordered]@{ nonGuestActive = @('active'); nonGuestEmailOnly = @('emailOnly') }
+        $shapes = [System.Collections.Generic.List[string]]::new()
+        foreach ($base in $bases.Keys) {
+            foreach ($t in $traits) {
+                $name = $base + 'Mam' + $t.Substring(3)
+                $script:miGrid.Shapes.ContainsKey($name) | Should -BeTrue -Because "the grid carries shape $name"
+                @($script:miGrid.Shapes[$name]) | Should -Be (@($bases[$base]) + $t) -Because "$name is $base plus $t and nothing else"
+                $shapes.Add($name)
+            }
+            @($script:miGrid.Shapes[$base]) | Should -Be @($bases[$base]) -Because "$base itself is the no-trait control of its family (the collector never ran)"
+        }
+        $shapes.Count | Should -Be 14 -Because 'two base seats, seven states each'
+        @($script:miGrid.Shapes.Keys | Where-Object { $_ -cmatch 'Mam[A-Z]' } | Sort-Object) | Should -Be @($shapes | Sort-Object) -Because 'no other shape carries a mam trait'
+        @($script:miGrid.Shapes.Keys | Where-Object { @($script:miGrid.Shapes[$_]) -match '^mam[A-Z]' }).Count | Should -Be 14
+    }
+    It 'states each trait''s evidence as its name says: the flags, the count, the failure reason, the lists, and who is in which set' {
+        # Each row is one state of the collector's result for the Base account. The five fields a reader decides on are required; AllUsers lists the all-users policies as the UPNs each
+        # excludes joined with + ('' is a policy that excludes nobody); InCovered / InPossible say whether the Base UPN is in that set. The colleague other.user@contoso.com is in a set
+        # wherever the account is NOT, so "in no set" is read off a set that is not empty.
+        $facts = @(
+            @{ T = 'mamAbsent';        Complete = $true;  Reason = '';             Count = 0; Scope = $true;  Regs = $false; Unread = @();                                              Types = '';                           AllUsers = @();     Covered = @();                    Possible = @();                    InCovered = $false; InPossible = $false }
+            @{ T = 'mamCovered';       Complete = $true;  Reason = '';             Count = 1; Scope = $true;  Regs = $true;  Unread = @();                                              Types = 'iosManagedAppProtection=1'; AllUsers = @('');   Covered = @();                    Possible = @();                    InCovered = $false; InPossible = $false }
+            @{ T = 'mamPossible';      Complete = $true;  Reason = '';             Count = 1; Scope = $true;  Regs = $true;  Unread = @();                                              Types = 'iosManagedAppProtection=1'; AllUsers = @();     Covered = @($script:miOther);    Possible = @($script:miUpn);      InCovered = $false; InPossible = $true }
+            @{ T = 'mamUnresolved';    Complete = $true;  Reason = '';             Count = 1; Scope = $false; Regs = $true;  Unread = @();                                              Types = 'iosManagedAppProtection=1'; AllUsers = @();     Covered = @($script:miOther);    Possible = @();                    InCovered = $false; InPossible = $false }
+            @{ T = 'mamNotCovered';    Complete = $true;  Reason = '';             Count = 1; Scope = $true;  Regs = $true;  Unread = @();                                              Types = 'iosManagedAppProtection=1'; AllUsers = @();     Covered = @($script:miOther);    Possible = @();                    InCovered = $false; InPossible = $false }
+            @{ T = 'mamUnknownScope';  Complete = $false; Reason = 'MissingScope'; Count = 0; Scope = $false; Regs = $false; Unread = @('managedAppPolicies', 'windowsManagedAppProtections'); Types = '';                  AllUsers = @();     Covered = @();                    Possible = @();                    InCovered = $false; InPossible = $false }
+            @{ T = 'mamUnknownPaging'; Complete = $false; Reason = 'PagingFailure'; Count = 1; Scope = $false;Regs = $true;  Unread = @('managedAppPolicies');                         Types = 'iosManagedAppProtection=1'; AllUsers = @('');   Covered = @();                    Possible = @();                    InCovered = $false; InPossible = $false }
+        )
+        $facts.Count | Should -Be 7
+        foreach ($f in $facts) {
+            $p = $script:miGrid.Traits[$f.T]['_IntuneAppProtection']
+            $why = "trait $($f.T)"
+            foreach ($flag in @('Loaded', 'Complete', 'ScopeComplete')) { $p[$flag] | Should -BeOfType ([bool]) -Because "$why states $flag as a real boolean (a reader accepts nothing else as a statement)" }
+            $p.Loaded | Should -BeTrue -Because "${why}: the collector ran, whatever happened (an unknown is never 'not run')"
+            $p.Complete | Should -Be $f.Complete -Because $why
+            $p.ScopeComplete | Should -Be $f.Scope -Because $why
+            $p.FailureReason | Should -BeOfType ([string]) -Because $why
+            $p.FailureReason | Should -BeExactly $f.Reason -Because $why
+            $p.PolicyCount | Should -BeOfType ([int]) -Because "$why states the count as a number"
+            $p.PolicyCount | Should -Be $f.Count -Because $why
+            if ($p.ContainsKey('RegistrationsRead')) { $p.RegistrationsRead | Should -BeOfType ([bool]) -Because $why; $regs = $p.RegistrationsRead } else { $regs = $false }
+            $regs | Should -Be $f.Regs -Because "${why}: registrations are read when at least one policy was observed"
+            (@($p['UnreadSources'] | Sort-Object) -join ',') | Should -BeExactly (@($f.Unread | Sort-Object) -join ',') -Because $why
+            $types = ''
+            if ($p.ContainsKey('TypeCounts')) { $types = (@($p.TypeCounts.Keys | Sort-Object) | ForEach-Object { "$_=$($p.TypeCounts[$_])" }) -join ',' }
+            $types | Should -BeExactly $f.Types -Because $why
+            $allUsers = @()
+            if ($p.ContainsKey('AllUsersPolicyExclusions')) { $allUsers = @($p.AllUsersPolicyExclusions | ForEach-Object { (@($_.ExcludedUpns | Sort-Object)) -join '+' }) }
+            $allUsers.Count | Should -Be @($f.AllUsers).Count -Because "${why}: the all-users policies"
+            ($allUsers -join ',') | Should -BeExactly (@($f.AllUsers) -join ',') -Because "${why}: what each all-users policy excludes"
+            (@($p['CoveredUpns'] | Sort-Object) -join ',') | Should -BeExactly (@($f.Covered) -join ',') -Because $why
+            (@($p['PossiblyCoveredUpns'] | Sort-Object) -join ',') | Should -BeExactly (@($f.Possible) -join ',') -Because $why
+            (@($p['CoveredUpns']) -contains $script:miUpn) | Should -Be $f.InCovered -Because $why
+            (@($p['PossiblyCoveredUpns']) -contains $script:miUpn) | Should -Be $f.InPossible -Because $why
+            foreach ($key in @('CoveredUpns', 'PossiblyCoveredUpns')) {
+                if ($p.ContainsKey($key)) { foreach ($upn in @($p[$key])) { $upn | Should -BeExactly $upn.ToLowerInvariant() -Because "${why}: $key holds lower-case UPNs, as the collector's sets do" } }
+            }
+        }
+        # The two UNKNOWN states are told apart by what they hold beside the failure: nothing read at all, and a policy that reaches everyone read before a later page failed.
+        $script:miGrid.Traits['mamUnknownScope']['_IntuneAppProtection'].PolicyCount | Should -Be 0 -Because 'a refused read observed nothing: a zero count that must not be read as an absence'
+        @($script:miGrid.Traits['mamUnknownPaging']['_IntuneAppProtection'].AllUsersPolicyExclusions).Count | Should -Be 1 -Because 'a positive that would cover the account if the incomplete read were taken as complete'
+    }
+    It 'holds the stacks the Intune controls ride on, and the catalogue still says which of them carry Intune' {
+        # The base seats book on these stacks; the controls are the stacks that tell a plain source licence from one beside another Intune provider. SPB and SPE_E3 are the sources; EMS
+        # carries Intune (beside Business Premium nothing claims it; beside Microsoft 365 E3 070 books it as a duplicate of the suite, which is why it cannot survive there), Teams Rooms Pro
+        # carries Intune and nothing claims it beside Microsoft 365 E3, and Office 365 E3 carries none. Whether a card claims a licence is the scenarios' business; that the catalogue says
+        # Intune is in each of these rows is a fact of the data this pin reads, so a catalogue edit that moves it shows up here.
+        $keys = @($script:miGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $controls = @('SPB', 'SPB+EMS', 'SPE_E3', 'SPE_E3+EMS', 'Microsoft_Teams_Rooms_Pro+SPE_E3', 'ENTERPRISEPACK')
+        $controls.Count | Should -Be 6
+        foreach ($k in $controls) { $keys | Should -Contain $k }
+        $catalogue = Get-Content -LiteralPath (Join-Path $script:repoRoot 'data\M365SkuData.json') -Raw | ConvertFrom-Json -AsHashtable
+        $rows = $catalogue['suiteIncludes']
+        foreach ($sku in @('SPB', 'SPE_E3', 'EMS', 'Microsoft_Teams_Rooms_Pro')) { @($rows[$sku]) | Should -Contain 'INTUNE_A' -Because "$sku carries Intune in the catalogue" }
+        @($rows['ENTERPRISEPACK']) | Should -Not -Contain 'INTUNE_A' -Because 'Office 365 E3 carries no Intune: the stack on which 255 has no Intune leg'
+        @($rows['ENTERPRISEPACK']).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the row is read'
+    }
+}
+
+Describe 'SeatSweep.Worker.ps1 -- ConvertTo-SweepIntuneAppProtection builds the collector''s own result from a trait''s plain data (2026-11-03, Lane B, B1)' {
+    # The worker script cannot be dot-sourced (it is a script with a parameter block and a body), so the one function is lifted out by its AST and run alone: it reads nothing of the
+    # worker's state. What the function must produce is what EntraCollection's Get-IntuneAppProtectionEvidence returns -- the key set, the types and the empty-tenant values are read off
+    # a run of that collector (in a child pwsh), so a change to the collector that the worker does not follow fails here.
+    BeforeAll {
+        $script:cvGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:cvUpn = $script:cvGrid.Base.UPN
+        $parseTokens = $null
+        $parseErrors = $null
+        $workerAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:toolsDir 'SeatSweep.Worker.ps1'), [ref]$parseTokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'the worker must parse for its function to be read'
+        $defs = @($workerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'ConvertTo-SweepIntuneAppProtection' }, $true))
+        $defs.Count | Should -Be 1 -Because 'non-vacuity: exactly one definition to lift'
+        $script:cvConvert = [scriptblock]::Create("param(`$Plain, `$Trait)`n" + $defs[0].Extent.Text + "`nConvertTo-SweepIntuneAppProtection -Plain `$Plain -Trait `$Trait")
+        $script:cvTraits = @('mamAbsent', 'mamCovered', 'mamPossible', 'mamUnresolved', 'mamNotCovered', 'mamUnknownScope', 'mamUnknownPaging')
+        $script:cvContractKeys = @('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'RegistrationsRead')
+        function script:Copy-CvPlain {
+            # A deep copy of a plain-data table: a refusal case edits the copy, never the grid's own object.
+            param($Value)
+            if ($Value -is [hashtable]) { $c = @{}; foreach ($k in $Value.Keys) { $c[$k] = Copy-CvPlain $Value[$k] }; return $c }
+            if ($Value -is [array]) { return , @(foreach ($i in $Value) { Copy-CvPlain $i }) }
+            return $Value
+        }
+        function script:ConvertTo-CvText {
+            # A value as one string: the keys of every table sorted, every scalar tagged with its type.
+            param($Value)
+            if ($null -eq $Value) { return 'null' }
+            if ($Value -is [System.Collections.IDictionary]) { return '{' + ((@($Value.Keys | Sort-Object) | ForEach-Object { "$_" + ':' + (ConvertTo-CvText -Value $Value[$_]) }) -join ',') + '}' }
+            if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return '[' + ((@($Value) | ForEach-Object { ConvertTo-CvText -Value $_ }) -join ',') + ']' }
+            return $Value.GetType().Name + '=' + [string]$Value
+        }
+    }
+    It 'builds every trait of the grid into exactly the collector''s thirteen keys, each of the collector''s type, with UPN sets that ignore case' {
+        foreach ($t in $script:cvTraits) {
+            $e = & $script:cvConvert $script:cvGrid.Traits[$t]['_IntuneAppProtection'] $t
+            $why = "trait $t"
+            $e | Should -BeOfType ([hashtable]) -Because $why
+            @($e.Keys | Sort-Object) | Should -Be @($script:cvContractKeys | Sort-Object) -Because "${why}: every key always present, no other"
+            $e.Family | Should -BeOfType ([string]); $e.Family | Should -BeExactly 'IntuneAppProtection'
+            foreach ($flag in @('Loaded', 'Complete', 'ScopeComplete', 'RegistrationsRead')) { ($e[$flag] -is [bool]) | Should -BeTrue -Because "$why : $flag is a real boolean (a string 'True' or a 1 is not)" }
+            ($e.FailureReason -is [string]) | Should -BeTrue -Because $why
+            ($e.UnreadSources -is [string[]]) | Should -BeTrue -Because "$why : UnreadSources is a [string[]], also when empty"
+            ($e.PolicyCount -is [int]) | Should -BeTrue -Because "$why : PolicyCount is an [int]"
+            ($e.TypeCounts -is [hashtable]) | Should -BeTrue -Because $why
+            foreach ($name in $e.TypeCounts.Keys) { ($e.TypeCounts[$name] -is [int]) | Should -BeTrue -Because "$why : the count of $name" }
+            ($e.UnsupportedTypes -is [string[]]) | Should -BeTrue -Because $why
+            ($e.AllUsersPolicyExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue -Because "$why : one HashSet of exclusions per all-users policy, in a List"
+            foreach ($set in @($e.AllUsersPolicyExclusions)) { $set.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue -Because "$why : an exclusion set ignores case" }
+            foreach ($key in @('CoveredUpns', 'PossiblyCoveredUpns')) {
+                ($e[$key] -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue -Because "$why : $key is a HashSet[string]"
+                $e[$key].Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue -Because "$why : $key ignores case, as the collector's sets do"
+            }
+        }
+    }
+    It 'builds from mamAbsent exactly what the REAL collector returns for an empty tenant: the same thirteen keys, the same types and comparers, the same values (the collector runs in a child pwsh, its Graph reader answering every list with an empty page)' {
+        # The collector is the contract. Its result is read by running it, not by reading its source, so a key, a type or a default it changes -- however the code that builds it is
+        # arranged -- fails here until the worker follows. Helpers' Invoke-GraphWithRetry is the one function replaced (inside Helpers, which is where Read-GraphListComplete asks for a page).
+        $child = @'
+param([Parameter(Mandatory)][string]$Root)
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $Root 'modules\Helpers.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $Root 'modules\EntraCollection.psm1') -Force -DisableNameChecking
+& (Get-Module Helpers) { function script:Invoke-GraphWithRetry { return @{ value = @() } } }
+$all = @(Get-IntuneAppProtectionEvidence -IdToUpn @{} *>&1)
+$e = @($all | Where-Object { $_ -is [hashtable] })[0]
+if ($null -eq $e) { throw 'the collector returned no hashtable' }
+$types = [ordered]@{}
+foreach ($k in @($e.Keys | Sort-Object)) { $types[$k] = $e[$k].GetType().ToString() }
+$comparers = [ordered]@{}
+foreach ($k in @('CoveredUpns', 'PossiblyCoveredUpns')) { $comparers[$k] = $e[$k].Comparer.GetType().ToString() + '|' + $e[$k].Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') }
+$values = [ordered]@{
+    Family = $e.Family; Loaded = $e.Loaded; Complete = $e.Complete; FailureReason = $e.FailureReason; PolicyCount = $e.PolicyCount; ScopeComplete = $e.ScopeComplete; RegistrationsRead = $e.RegistrationsRead
+    Unread = (@($e.UnreadSources) -join ','); Unsupported = (@($e.UnsupportedTypes) -join ','); TypeCounts = $e.TypeCounts.Count
+    AllUsers = $e.AllUsersPolicyExclusions.Count; Covered = $e.CoveredUpns.Count; Possible = $e.PossiblyCoveredUpns.Count
+}
+'RESULT-JSON:' + ([ordered]@{ types = $types; comparers = $comparers; values = $values } | ConvertTo-Json -Compress -Depth 4)
+'@
+        $childPath = Join-Path $TestDrive 'real-collector.ps1'
+        [System.IO.File]::WriteAllText($childPath, $child, [System.Text.Encoding]::ASCII)
+        $output = @(& pwsh -NoProfile -File $childPath -Root $script:repoRoot 2>&1 | ForEach-Object { [string]$_ })
+        $line = @($output | Where-Object { $_.StartsWith('RESULT-JSON:') } | Select-Object -Last 1)
+        $line.Count | Should -Be 1 -Because ('the real collector ran in the child pwsh; what it printed: ' + ($output -join ' / '))
+        $real = $line[0].Substring('RESULT-JSON:'.Length) | ConvertFrom-Json
+        $built = & $script:cvConvert $script:cvGrid.Traits['mamAbsent']['_IntuneAppProtection'] 'mamAbsent'
+        @($real.types.PSObject.Properties).Count | Should -Be 13 -Because 'non-vacuity: the collector''s thirteen keys'
+        @($real.types.PSObject.Properties.Name | Sort-Object) | Should -Be @($built.Keys | Sort-Object) -Because 'the worker builds every key the collector returns, and no other'
+        foreach ($key in $built.Keys) { $built[$key].GetType().ToString() | Should -BeExactly $real.types.$key -Because "the type of $key" }
+        foreach ($key in @('CoveredUpns', 'PossiblyCoveredUpns')) {
+            ($built[$key].Comparer.GetType().ToString() + '|' + $built[$key].Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com')) | Should -BeExactly $real.comparers.$key -Because "the comparer of $key"
+        }
+        $builtValues = [ordered]@{
+            Family = $built.Family; Loaded = $built.Loaded; Complete = $built.Complete; FailureReason = $built.FailureReason; PolicyCount = $built.PolicyCount; ScopeComplete = $built.ScopeComplete; RegistrationsRead = $built.RegistrationsRead
+            Unread = (@($built.UnreadSources) -join ','); Unsupported = (@($built.UnsupportedTypes) -join ','); TypeCounts = $built.TypeCounts.Count
+            AllUsers = $built.AllUsersPolicyExclusions.Count; Covered = $built.CoveredUpns.Count; Possible = $built.PossiblyCoveredUpns.Count
+        }
+        foreach ($key in $builtValues.Keys) { [string]$builtValues[$key] | Should -BeExactly ([string]$real.values.$key) -Because "the value of $key for a complete read of a tenant with no policy" }
+    }
+    It 'carries each state through: the flags, the count, the reason, the lists, the sets and the exclusion sets come out as the trait states them' {
+        $upper = $script:cvUpn.ToUpperInvariant()
+        $want = @{
+            mamAbsent        = @{ Complete = $true;  Reason = '';             Count = 0; Scope = $true;  Regs = $false; Unread = '';                                              Types = '';                            AllUsers = 0; InCovered = $false; InPossible = $false; CoveredN = 0; PossibleN = 0 }
+            mamCovered       = @{ Complete = $true;  Reason = '';             Count = 1; Scope = $true;  Regs = $true;  Unread = '';                                              Types = 'iosManagedAppProtection=1';  AllUsers = 1; InCovered = $false; InPossible = $false; CoveredN = 0; PossibleN = 0 }
+            mamPossible      = @{ Complete = $true;  Reason = '';             Count = 1; Scope = $true;  Regs = $true;  Unread = '';                                              Types = 'iosManagedAppProtection=1';  AllUsers = 0; InCovered = $false; InPossible = $true;  CoveredN = 1; PossibleN = 1 }
+            mamUnresolved    = @{ Complete = $true;  Reason = '';             Count = 1; Scope = $false; Regs = $true;  Unread = '';                                              Types = 'iosManagedAppProtection=1';  AllUsers = 0; InCovered = $false; InPossible = $false; CoveredN = 1; PossibleN = 0 }
+            mamNotCovered    = @{ Complete = $true;  Reason = '';             Count = 1; Scope = $true;  Regs = $true;  Unread = '';                                              Types = 'iosManagedAppProtection=1';  AllUsers = 0; InCovered = $false; InPossible = $false; CoveredN = 1; PossibleN = 0 }
+            mamUnknownScope  = @{ Complete = $false; Reason = 'MissingScope'; Count = 0; Scope = $false; Regs = $false; Unread = 'managedAppPolicies,windowsManagedAppProtections'; Types = '';                          AllUsers = 0; InCovered = $false; InPossible = $false; CoveredN = 0; PossibleN = 0 }
+            mamUnknownPaging = @{ Complete = $false; Reason = 'PagingFailure'; Count = 1; Scope = $false; Regs = $true;  Unread = 'managedAppPolicies';                         Types = 'iosManagedAppProtection=1';  AllUsers = 1; InCovered = $false; InPossible = $false; CoveredN = 0; PossibleN = 0 }
+        }
+        $want.Count | Should -Be 7
+        foreach ($t in $script:cvTraits) {
+            $w = $want[$t]
+            $e = & $script:cvConvert $script:cvGrid.Traits[$t]['_IntuneAppProtection'] $t
+            $why = "trait $t"
+            $e.Loaded | Should -BeTrue -Because $why
+            $e.Complete | Should -Be $w.Complete -Because $why
+            $e.FailureReason | Should -BeExactly $w.Reason -Because $why
+            $e.PolicyCount | Should -Be $w.Count -Because $why
+            $e.ScopeComplete | Should -Be $w.Scope -Because $why
+            $e.RegistrationsRead | Should -Be $w.Regs -Because $why
+            (@($e.UnreadSources) -join ',') | Should -BeExactly $w.Unread -Because $why
+            (@($e.UnsupportedTypes)).Count | Should -Be 0 -Because $why
+            ((@($e.TypeCounts.Keys | Sort-Object) | ForEach-Object { "$_=$($e.TypeCounts[$_])" }) -join ',') | Should -BeExactly $w.Types -Because $why
+            $e.AllUsersPolicyExclusions.Count | Should -Be $w.AllUsers -Because $why
+            foreach ($set in $e.AllUsersPolicyExclusions) { $set.Count | Should -Be 0 -Because "$why : the all-users policy excludes nobody" }
+            $e.CoveredUpns.Contains($upper) | Should -Be $w.InCovered -Because "$why : membership ignores case, so the Base UPN in capitals is read"
+            $e.PossiblyCoveredUpns.Contains($upper) | Should -Be $w.InPossible -Because $why
+            $e.CoveredUpns.Count | Should -Be $w.CoveredN -Because $why
+            $e.PossiblyCoveredUpns.Count | Should -Be $w.PossibleN -Because $why
+        }
+    }
+    It 'trims and lower-cases the UPNs it is given, keeps an exclusion set per all-users policy, and ignores case when it is asked about them' {
+        $plain = Copy-CvPlain $script:cvGrid.Traits['mamCovered']['_IntuneAppProtection']
+        $plain['PolicyCount'] = 2
+        $plain['TypeCounts'] = @{ iosManagedAppProtection = 1; androidManagedAppProtection = 1 }
+        $plain['CoveredUpns'] = @('  Other.User@Contoso.COM ')
+        $plain['PossiblyCoveredUpns'] = @('Maybe.User@contoso.com', 'maybe.user@CONTOSO.com')
+        $plain['AllUsersPolicyExclusions'] = @(@{ ExcludedUpns = @() }, @{ ExcludedUpns = @('Left.Out@Contoso.com', ' second@contoso.com') })
+        $e = & $script:cvConvert $plain 'probe'
+        @($e.CoveredUpns)[0] | Should -BeExactly 'other.user@contoso.com' -Because 'trimmed and lower-cased, as the collector stores them'
+        $e.CoveredUpns.Contains('OTHER.USER@CONTOSO.COM') | Should -BeTrue
+        $e.PossiblyCoveredUpns.Count | Should -Be 1 -Because 'two spellings of one address are one member of a set that ignores case'
+        $e.AllUsersPolicyExclusions.Count | Should -Be 2 -Because 'one set per all-users policy'
+        $e.AllUsersPolicyExclusions[0].Count | Should -Be 0 -Because 'the first policy excludes nobody: an empty set, not a missing one'
+        @($e.AllUsersPolicyExclusions[1] | Sort-Object) | Should -Be @('left.out@contoso.com', 'second@contoso.com')
+        $e.AllUsersPolicyExclusions[1].Contains('LEFT.OUT@CONTOSO.COM') | Should -BeTrue
+    }
+    It 'builds fresh objects on every call and leaves the plain form as it found it, so nothing a scenario does to one seat''s evidence reaches the next seat' {
+        $plain = $script:cvGrid.Traits['mamCovered']['_IntuneAppProtection']
+        $before = ConvertTo-CvText $plain
+        $a = & $script:cvConvert $plain 'mamCovered'
+        $b = & $script:cvConvert $plain 'mamCovered'
+        [void]$a.CoveredUpns.Add('intruder@contoso.com')
+        [void]$a.AllUsersPolicyExclusions[0].Add('intruder@contoso.com')
+        $a.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new())
+        $a.TypeCounts['intruder'] = 9
+        $a.PolicyCount = 99
+        $b.CoveredUpns.Count | Should -Be 0 -Because 'a set of the first result is not a set of the second'
+        $b.AllUsersPolicyExclusions.Count | Should -Be 1
+        $b.AllUsersPolicyExclusions[0].Count | Should -Be 0
+        $b.TypeCounts.ContainsKey('intruder') | Should -BeFalse
+        $b.PolicyCount | Should -Be 1
+        (ConvertTo-CvText $plain) | Should -BeExactly $before -Because 'the grid''s own table is read, never changed'
+    }
+    It 'passes a false through as false on every flag, so the orchestrator''s not-run default (Loaded false, Complete false, FailureReason NotRun) can be stated and is never read back as a run' {
+        $e = & $script:cvConvert @{ Loaded = $false; Complete = $false; FailureReason = 'NotRun'; PolicyCount = 0; ScopeComplete = $false; RegistrationsRead = $false } 'notRun'
+        $e.Loaded | Should -BeFalse -Because 'a collector that did not run is not Loaded'
+        $e.Complete | Should -BeFalse
+        $e.ScopeComplete | Should -BeFalse
+        $e.RegistrationsRead | Should -BeFalse
+        $e.FailureReason | Should -BeExactly 'NotRun'
+        $e.PolicyCount | Should -Be 0
+        # and a true stays true on the flag that sits beside a false one
+        $t = & $script:cvConvert @{ Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0; ScopeComplete = $false; RegistrationsRead = $true } 'mixed'
+        $t.Loaded | Should -BeTrue
+        $t.Complete | Should -BeTrue
+        $t.ScopeComplete | Should -BeFalse
+        $t.RegistrationsRead | Should -BeTrue
+    }
+    It 'refuses <Name>, naming the trait and the field' -ForEach @(
+        @{ Name = 'a flag stated as the text True';              Set = @{ Loaded = 'True' };                                              Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.Loaded must be a real" }
+        @{ Name = 'a flag stated as a number';                   Set = @{ Complete = 1 };                                                 Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.Complete must be a real" }
+        @{ Name = 'a flag stated as nothing';                    Set = @{ ScopeComplete = $null };                                        Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.ScopeComplete must be a real" }
+        @{ Name = 'an optional flag stated as text';             Set = @{ RegistrationsRead = 'yes' };                                    Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.RegistrationsRead must be a real" }
+        @{ Name = 'a count stated as text';                      Set = @{ PolicyCount = '1' };                                            Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.PolicyCount must be a whole number" }
+        @{ Name = 'a negative count';                            Set = @{ PolicyCount = -1 };                                             Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.PolicyCount must be a whole number" }
+        @{ Name = 'a count with a fraction';                     Set = @{ PolicyCount = 1.5 };                                            Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.PolicyCount must be a whole number" }
+        @{ Name = 'a failure reason stated as nothing';          Set = @{ FailureReason = $null };                                        Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.FailureReason must be text" }
+        @{ Name = 'a missing required field';                    Set = @{};                                                               Remove = @('Loaded');        Want = "Trait 'mamCovered': _IntuneAppProtection must state 'Loaded'" }
+        @{ Name = 'a field the evidence does not have';          Set = @{ Reachable = @() };                                              Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection names 'Reachable'" }
+        @{ Name = 'a complete read that states a failure';       Set = @{ FailureReason = 'MissingScope' };                               Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection is Complete but states" }
+        @{ Name = 'a complete read with an unread source';       Set = @{ UnreadSources = @('managedAppPolicies') };                      Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection is Complete but states" }
+        @{ Name = 'an incomplete read that states no reason';    Set = @{ Complete = $false };                                            Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection is not Complete, so it must state a FailureReason" }
+        @{ Name = 'a complete scope on an incomplete read';      Set = @{ Complete = $false; FailureReason = 'PagingFailure'; UnreadSources = @('managedAppPolicies') }; Remove = @(); Want = "Trait 'mamCovered': _IntuneAppProtection.ScopeComplete cannot be true when Complete is false" }
+        @{ Name = 'type counts that do not add up';              Set = @{ PolicyCount = 2 };                                              Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.TypeCounts adds up to 1, but PolicyCount is 2" }
+        @{ Name = 'a type count of zero';                        Set = @{ TypeCounts = @{ iosManagedAppProtection = 0 } };                Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.TypeCounts must map a type name" }
+        @{ Name = 'type counts that are not a table';            Set = @{ TypeCounts = @('iosManagedAppProtection') };                    Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.TypeCounts must be a table" }
+        @{ Name = 'more all-users policies than policies';       Set = @{ PolicyCount = 0; TypeCounts = @{} };                            Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection states more all-users policies (1) than policies (0)" }
+        @{ Name = 'an unread list stated as text';               Set = @{ Complete = $false; FailureReason = 'Error'; UnreadSources = 'managedAppPolicies' }; Remove = @(); Want = "Trait 'mamCovered': _IntuneAppProtection.UnreadSources must be an array of text" }
+        @{ Name = 'a UPN list holding a blank entry';            Set = @{ CoveredUpns = @('a@contoso.com', '  ') };                       Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.CoveredUpns holds an entry that is not text, or is blank" }
+        @{ Name = 'a UPN list holding a number';                 Set = @{ PossiblyCoveredUpns = @(7) };                                   Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.PossiblyCoveredUpns holds an entry that is not text, or is blank" }
+        @{ Name = 'an all-users entry that is not a table';      Set = @{ AllUsersPolicyExclusions = @('a@contoso.com') };                Remove = @();                Want = "Trait 'mamCovered': _IntuneAppProtection.AllUsersPolicyExclusions holds an entry that is not" }
+        @{ Name = 'an all-users entry with another key';         Set = @{ AllUsersPolicyExclusions = @(@{ ExcludedUpns = @(); Name = 'x' }) }; Remove = @();           Want = "Trait 'mamCovered': _IntuneAppProtection.AllUsersPolicyExclusions holds an entry that is not" }
+        @{ Name = 'an all-users entry whose exclusions are text'; Set = @{ AllUsersPolicyExclusions = @(@{ ExcludedUpns = 'a@contoso.com' }) }; Remove = @();      Want = "Trait 'mamCovered': _IntuneAppProtection.AllUsersPolicyExclusions.ExcludedUpns must be an array of text" }
+    ) {
+        $plain = Copy-CvPlain $script:cvGrid.Traits['mamCovered']['_IntuneAppProtection']
+        foreach ($k in $Set.Keys) { $plain[$k] = $Set[$k] }
+        foreach ($k in $Remove) { $plain.Remove($k) }
+        $message = $null
+        try { & $script:cvConvert $plain 'mamCovered' | Out-Null } catch { $message = "$($_.Exception.Message)" }
+        $message | Should -Not -BeNullOrEmpty -Because "$Name must be refused, not swept as something it is not"
+        $message | Should -BeLike "$Want*" -Because $Name
+    }
+    It 'accepts the unrefused forms the grid needs and refuses a table that is not a table' {
+        # the controls of the refusal table: the same copy with nothing changed converts, and the minimal form (the five required fields) converts to an empty-handed result
+        $plain = Copy-CvPlain $script:cvGrid.Traits['mamCovered']['_IntuneAppProtection']
+        { & $script:cvConvert $plain 'mamCovered' | Out-Null } | Should -Not -Throw
+        $minimal = @{ Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0; ScopeComplete = $true }
+        $e = & $script:cvConvert $minimal 'minimal'
+        $e.CoveredUpns.Count | Should -Be 0; $e.PossiblyCoveredUpns.Count | Should -Be 0; $e.AllUsersPolicyExclusions.Count | Should -Be 0
+        $e.RegistrationsRead | Should -BeFalse -Because 'read 4 is not attempted on a tenant with no policy, so the optional flag stands for false'
+        { & $script:cvConvert 'not a table' 'x' | Out-Null } | Should -Throw
+    }
+}
+
+Describe 'SeatSweep.Worker.ps1 -- the Intune evidence is put on the tenant in one place, from the converter, when a trait stated it (2026-11-03, Lane B, B1)' {
+    BeforeAll {
+        $parseTokens = $null
+        $parseErrors = $null
+        $script:wwAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:toolsDir 'SeatSweep.Worker.ps1'), [ref]$parseTokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'the worker must parse for its calls to be read'
+    }
+    It 'assigns the tenant key exactly once, from ConvertTo-SweepIntuneAppProtection, behind the test that a trait stated evidence, after the tenant data and before the scenarios run' {
+        $assignments = @($script:wwAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq "`$tenant['IntuneAppProtection']" }, $true))
+        $assignments.Count | Should -Be 1 -Because 'one place puts the evidence on a tenant; two would be two ways to build it, none would be a trait that does nothing'
+        $calls = @($script:wwAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'ConvertTo-SweepIntuneAppProtection' }, $true))
+        $calls.Count | Should -Be 1 -Because 'the converter is called once, by the assignment'
+        $calls[0].Extent.StartOffset | Should -BeGreaterOrEqual $assignments[0].Right.Extent.StartOffset -Because 'the assigned value IS the converter''s result'
+        $calls[0].Extent.EndOffset | Should -BeLessOrEqual $assignments[0].Right.Extent.EndOffset
+        @($calls[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName }) | Should -Be @('Plain', 'Trait')
+        # The guard: the nearest enclosing if tests that the shape's traits stated evidence, so a seat without one has no key at all (and not a not-run default, a null or an empty table).
+        $guard = $assignments[0].Parent
+        while ($null -ne $guard -and $guard -isnot [System.Management.Automation.Language.IfStatementAst]) { $guard = $guard.Parent }
+        $guard | Should -Not -BeNullOrEmpty -Because 'the assignment is guarded'
+        $guard.Clauses[0].Item1.Extent.Text | Should -BeExactly '$null -ne $built.IntuneAppProtection'
+        # The place: after the block that applies a trait's tenant data, before the scenarios run, in the same per-seat body.
+        $tenantData = @($script:wwAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -like '*$built.TenantData.Count*' }, $true))
+        $tenantData.Count | Should -Be 1 -Because 'non-vacuity: exactly one block applies a seat''s tenant data'
+        $guard.Extent.StartOffset | Should -BeGreaterThan $tenantData[0].Extent.EndOffset
+        [object]::ReferenceEquals($guard.Parent, $tenantData[0].Parent) | Should -BeTrue -Because 'the guarded assignment sits in the same per-seat body as the tenant data'
+        $scenarioRuns = @($script:wwAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-Scenarios' }, $true))
+        $scenarioRuns.Count | Should -Be 1
+        $scenarioRuns[0].Extent.StartOffset | Should -BeGreaterThan $guard.Extent.EndOffset -Because 'the scenarios read the key'
+    }
+    It 'reserves the tenant key to the op: a trait''s _Tenant may not set IntuneAppProtection (the list the other refusals read)' {
+        $reserved = @($script:wwAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$tenantOpReservedKeys' -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals -and $node.Right.Extent.Text.StartsWith('@(') }, $true))
+        $reserved.Count | Should -Be 1 -Because 'non-vacuity: the list is found'
+        $names = @($reserved[0].Right.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+        $names | Should -Contain 'IntuneAppProtection' -Because 'the worker builds the key itself, from the op'
+        foreach ($older in @('SkuData', 'TenantFamily', 'AvailableData', 'Lookups', 'UserDisabledPlansMap', 'UserLicenseOffTokensMap')) { $names | Should -Contain $older -Because 'append-only: an older reservation stays' }
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the worker puts a trait''s Intune app-protection evidence on its own seat''s tenant in the collector''s shape, and a seat without one has no such key (2026-11-03, Lane B, B1)' {
+    # A probe scenario in a scratch tree writes what it finds under the tenant key into the category the run records (the worker's JSON carries no tenant field): the type of each of
+    # the thirteen keys, then the values. The REAL grid: the fourteen shapes, their two base seats and an audit-log seat that carries tenant data of its own, on Microsoft 365 E3.
+    BeforeAll {
+        $script:mpSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:mpTree = Join-Path $TestDrive 'mam-probe-tree'
+        New-Item -ItemType Directory -Path $script:mpTree -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:mpTree 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:mpTree 'scenarios') -Recurse
+        New-Item -ItemType Directory -Path (Join-Path $script:mpTree 'data') -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'data\M365SkuData.json') -Destination (Join-Path $script:mpTree 'data')
+        Copy-Item -Path (Join-Path $script:repoRoot 'data\M365SkuPricing.csv') -Destination (Join-Path $script:mpTree 'data')
+        $probe = @'
+@{
+    Tag        = 'ZZ_MAM_PROBE'
+    Category   = 'Sweep Probe'
+    Tier       = 3
+    Confidence = 'Review'
+    Priority   = 999
+    Evaluate   = {
+        param($ctx, $priorResults, $tenant)
+        if (-not $tenant.ContainsKey('IntuneAppProtection')) { $seen = 'absent' }
+        else {
+            $e = $tenant['IntuneAppProtection']
+            $order = @('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'RegistrationsRead')
+            $types = @(foreach ($k in $order) { $v = $e[$k]; $k + '=' + $(if ($null -eq $v) { 'null' } else { $v.GetType().ToString() }) }) -join ';'
+            $upper = $ctx.UPN.ToUpperInvariant()
+            $sets = @(@($e.AllUsersPolicyExclusions) | ForEach-Object { (@($_) | Sort-Object) -join '+' }) -join ','
+            $values = @(
+                'Keys=' + @($e.Keys).Count
+                'Loaded=' + $e.Loaded
+                'Complete=' + $e.Complete
+                'Reason=' + $e.FailureReason
+                'Count=' + $e.PolicyCount
+                'Scope=' + $e.ScopeComplete
+                'Regs=' + $e.RegistrationsRead
+                'Unread=' + (@($e.UnreadSources) -join ',')
+                'Unsup=' + (@($e.UnsupportedTypes) -join ',')
+                'Types=' + ((@($e.TypeCounts.Keys | Sort-Object) | ForEach-Object { $_ + ':' + $e.TypeCounts[$_] }) -join ',')
+                'AllUsers=' + $e.AllUsersPolicyExclusions.Count + ':' + $sets
+                'Covered=' + $e.CoveredUpns.Count + ':' + $e.CoveredUpns.Contains($upper)
+                'Possible=' + $e.PossiblyCoveredUpns.Count + ':' + $e.PossiblyCoveredUpns.Contains($upper)
+            ) -join ';'
+            $seen = 'types:' + $types + '|values:' + $values
+        }
+        $rec = [Recommendation]::new()
+        $rec.Category = 'probe:' + $seen
+        $rec.Text = 'Sweep probe: what the worker put on this seat''s tenant under IntuneAppProtection.'
+        return $rec
+    }
+}
+'@
+        [System.IO.File]::WriteAllText((Join-Path $script:mpTree 'scenarios\999-ZzMamProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
+        $script:mpTraits = @('mamAbsent', 'mamCovered', 'mamPossible', 'mamUnresolved', 'mamNotCovered', 'mamUnknownScope', 'mamUnknownPaging')
+        $script:mpBases = @('nonGuestActive', 'nonGuestEmailOnly')
+        $script:mpWithTrait = @(foreach ($b in $script:mpBases) { foreach ($t in $script:mpTraits) { $b + 'Mam' + $t.Substring(3) } })
+        $script:mpWithout = @('nonGuestActive', 'nonGuestEmailOnly', 'nonGuestActiveAlLaunchC')
+        $script:mpOut = Join-Path $TestDrive 'mam-probe-out'
+        $script:mpDiff = & $script:mpSweep -BaselinePath $script:mpTree -CandidatePath $script:mpTree -Families 'Enterprise' -PstnData $false `
+            -Shapes @($script:mpWithTrait + $script:mpWithout) -Stacks 'SPE_E3' -OutputDirectory $script:mpOut -PassThru
+        $script:mpRun = Get-Content (Join-Path $script:mpOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        $script:mpTypes = [ordered]@{
+            Family = 'System.String'; Loaded = 'System.Boolean'; Complete = 'System.Boolean'; FailureReason = 'System.String'; UnreadSources = 'System.String[]'; PolicyCount = 'System.Int32'
+            TypeCounts = 'System.Collections.Hashtable'; UnsupportedTypes = 'System.String[]'; ScopeComplete = 'System.Boolean'
+            AllUsersPolicyExclusions = 'System.Collections.Generic.List`1[System.Collections.Generic.HashSet`1[System.String]]'
+            CoveredUpns = 'System.Collections.Generic.HashSet`1[System.String]'; PossiblyCoveredUpns = 'System.Collections.Generic.HashSet`1[System.String]'; RegistrationsRead = 'System.Boolean'
+        }
+        function script:Get-MpProbe {
+            param([string]$Shape)
+            $seat = @($script:mpRun.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/SPE_E3" })
+            $seat.Count | Should -Be 1 -Because "seat $Shape"
+            $rec = @($seat[0].recs | Where-Object { $_.tag -eq 'ZZ_MAM_PROBE' })
+            $rec.Count | Should -Be 1 -Because "the probe ran on $Shape"
+            return [string]$rec[0].category
+        }
+    }
+    It 'sweeps both sides to a PASS over all seventeen seats with no scenario error' {
+        $script:mpDiff.invariants.verdict | Should -Be 'PASS'
+        $script:mpDiff.seatsCompared | Should -Be 17 -Because 'fourteen trait shapes, their two base seats and the audit-log seat'
+        $script:mpDiff.seatsDiffering | Should -Be 0
+        foreach ($side in @('baseline', 'candidate')) {
+            $run = Get-Content (Join-Path $script:mpOut "run-$side.json") -Raw | ConvertFrom-Json
+            $run.scenarioErrors | Should -Be 0 -Because $side
+        }
+    }
+    It 'gives <Shape> NO IntuneAppProtection key: a seat without one of the traits is the collector that never ran' -ForEach @(
+        @{ Shape = 'nonGuestActive' }, @{ Shape = 'nonGuestEmailOnly' }, @{ Shape = 'nonGuestActiveAlLaunchC' }
+    ) {
+        Get-MpProbe $Shape | Should -BeExactly 'probe:absent' -Because 'no default, no null and no empty table either: the key is absent, as it is on every tree from before the collector'
+    }
+    It 'puts the evidence of <Trait> on both of its seats, thirteen keys of the collector''s types, and the facts the trait states' -ForEach @(
+        @{ Trait = 'mamAbsent';        Values = 'Keys=13;Loaded=True;Complete=True;Reason=;Count=0;Scope=True;Regs=False;Unread=;Unsup=;Types=;AllUsers=0:;Covered=0:False;Possible=0:False' }
+        @{ Trait = 'mamCovered';       Values = 'Keys=13;Loaded=True;Complete=True;Reason=;Count=1;Scope=True;Regs=True;Unread=;Unsup=;Types=iosManagedAppProtection:1;AllUsers=1:;Covered=0:False;Possible=0:False' }
+        @{ Trait = 'mamPossible';      Values = 'Keys=13;Loaded=True;Complete=True;Reason=;Count=1;Scope=True;Regs=True;Unread=;Unsup=;Types=iosManagedAppProtection:1;AllUsers=0:;Covered=1:False;Possible=1:True' }
+        @{ Trait = 'mamUnresolved';    Values = 'Keys=13;Loaded=True;Complete=True;Reason=;Count=1;Scope=False;Regs=True;Unread=;Unsup=;Types=iosManagedAppProtection:1;AllUsers=0:;Covered=1:False;Possible=0:False' }
+        @{ Trait = 'mamNotCovered';    Values = 'Keys=13;Loaded=True;Complete=True;Reason=;Count=1;Scope=True;Regs=True;Unread=;Unsup=;Types=iosManagedAppProtection:1;AllUsers=0:;Covered=1:False;Possible=0:False' }
+        @{ Trait = 'mamUnknownScope';  Values = 'Keys=13;Loaded=True;Complete=False;Reason=MissingScope;Count=0;Scope=False;Regs=False;Unread=managedAppPolicies,windowsManagedAppProtections;Unsup=;Types=;AllUsers=0:;Covered=0:False;Possible=0:False' }
+        @{ Trait = 'mamUnknownPaging'; Values = 'Keys=13;Loaded=True;Complete=False;Reason=PagingFailure;Count=1;Scope=False;Regs=True;Unread=managedAppPolicies;Unsup=;Types=iosManagedAppProtection:1;AllUsers=1:;Covered=0:False;Possible=0:False' }
+    ) {
+        $wantTypes = (@($script:mpTypes.Keys | ForEach-Object { $_ + '=' + $script:mpTypes[$_] })) -join ';'
+        foreach ($base in $script:mpBases) {
+            $shape = $base + 'Mam' + $Trait.Substring(3)
+            Get-MpProbe $shape | Should -BeExactly "probe:types:$wantTypes|values:$Values" -Because "$shape : what the worker built, type by type and value by value"
+        }
+    }
+    It 'refuses <Name>, naming the trait, whichever way the key would otherwise reach the tenant' -ForEach @(
+        @{ Name = 'a _Tenant that sets IntuneAppProtection';   Trait = '        zzMamBad = @{ _Tenant = @{ IntuneAppProtection = @{ Loaded = $true } } }';  Want = "Trait 'zzMamBad': _Tenant may not set 'IntuneAppProtection'" }
+        @{ Name = 'an op that is not a table of plain data';   Trait = '        zzMamBad = @{ _IntuneAppProtection = $true }';                              Want = "Trait 'zzMamBad': _IntuneAppProtection must be a hashtable" }
+        @{ Name = 'evidence that states a flag as text';       Trait = "        zzMamBad = @{ _IntuneAppProtection = @{ Loaded = 'True'; Complete = `$true; FailureReason = ''; PolicyCount = 0; ScopeComplete = `$true } }"; Want = "Trait 'zzMamBad': _IntuneAppProtection.Loaded must be a real" }
+    ) {
+        $gridText = Get-GridCopyText
+        $eol = "`n"
+        if ($gridText.Contains("`r`n")) { $eol = "`r`n" }
+        $traitsAnchor = "    Traits = @{$eol"
+        $shapesAnchor = "    Shapes = @{$eol"
+        ($gridText.Split(@($traitsAnchor), [System.StringSplitOptions]::None).Count - 1) | Should -Be 1 -Because 'the grid copy is patched at its Traits list'
+        ($gridText.Split(@($shapesAnchor), [System.StringSplitOptions]::None).Count - 1) | Should -Be 1 -Because 'the grid copy is patched at its Shapes list'
+        $badGrid = Join-Path $TestDrive ('mam-bad-' + [guid]::NewGuid().ToString('N') + '.psd1')
+        [System.IO.File]::WriteAllText($badGrid, $gridText.Replace($traitsAnchor, $traitsAnchor + $Trait + $eol).Replace($shapesAnchor, $shapesAnchor + "        zzMamBadShape = @('zzMamBad')$eol"), [System.Text.Encoding]::ASCII)
+        $err = $null
+        try {
+            & $script:mpSweep -BaselinePath $script:mpTree -CandidatePath $script:mpTree -GridPath $badGrid -Families 'Enterprise' -PstnData $false -Shapes 'zzMamBadShape' -Stacks 'SPE_E3' `
+                -OutputDirectory (Join-Path $TestDrive ('mam-bad-out-' + [guid]::NewGuid().ToString('N'))) | Out-Null
+        } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty -Because $Name
+        # The worker's error log wraps the message at the console width; fold those continuations and any colour codes back out before matching.
+        $text = ("$err" -replace "\x1b\[[0-9;]*[A-Za-z]", '' -replace '\r?\n\s*\|\s?', ' ' -replace '\s+', ' ')
+        $text.Contains($Want) | Should -BeTrue -Because "${Name}: $text"
     }
 }

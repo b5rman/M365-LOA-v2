@@ -423,15 +423,20 @@ $script:IntuneAppSupportedTypes = @(
     'iosManagedAppProtection', 'androidManagedAppProtection', 'defaultManagedAppProtection', 'targetedManagedAppConfiguration',
     'windowsInformationProtectionPolicy', 'mdmWindowsInformationProtectionPolicy', 'windowsManagedAppProtection'
 )
-# The types whose assignments are read from their own v1.0 collection with $expand=assignments, in the order those collections are read. The
-# default policy has no assignments (it applies to every user without a targeted policy) and Windows app protection (beta only) is read by
-# the collector's second list, so neither is here.
-$script:IntuneAppTargetedTypes = @(
-    @{ Type = 'iosManagedAppProtection'; Collection = 'iosManagedAppProtections' }
-    @{ Type = 'androidManagedAppProtection'; Collection = 'androidManagedAppProtections' }
-    @{ Type = 'targetedManagedAppConfiguration'; Collection = 'targetedManagedAppConfigurations' }
-    @{ Type = 'windowsInformationProtectionPolicy'; Collection = 'windowsInformationProtectionPolicies' }
-    @{ Type = 'mdmWindowsInformationProtectionPolicy'; Collection = 'mdmWindowsInformationProtectionPolicies' }
+# The v1.0 collections read after the union list and Windows app protection (beta only, read by the collector's second list), in the order they
+# are read. The union list is not trusted to return every derived type (that was not observed live), so each of these lists is a complete list
+# of its own type, read on EVERY run: its items join the policy set, it must be read to its end for the enumeration to be complete, and its
+# expanded assignments are the assignment carriers (no second read of the same list). The default policy has no assignments (it applies to
+# every user without a targeted policy), so its list carries no expand. windowsInformationProtectionPolicies is the one list read ONLY when the
+# union list returned that type: on an empty tenant it answered with nothing at all (no value key; owner probe, 2026-11-03), which the list
+# reader rightly reports as a malformed page, so reading it always would turn every tenant into Unknown.
+$script:IntuneAppTypeLists = @(
+    @{ Type = 'iosManagedAppProtection'; Collection = 'iosManagedAppProtections'; Expand = $true; Always = $true }
+    @{ Type = 'androidManagedAppProtection'; Collection = 'androidManagedAppProtections'; Expand = $true; Always = $true }
+    @{ Type = 'targetedManagedAppConfiguration'; Collection = 'targetedManagedAppConfigurations'; Expand = $true; Always = $true }
+    @{ Type = 'windowsInformationProtectionPolicy'; Collection = 'windowsInformationProtectionPolicies'; Expand = $true; Always = $false }
+    @{ Type = 'mdmWindowsInformationProtectionPolicy'; Collection = 'mdmWindowsInformationProtectionPolicies'; Expand = $true; Always = $true }
+    @{ Type = 'defaultManagedAppProtection'; Collection = 'defaultManagedAppProtections'; Expand = $false; Always = $true }
 )
 
 function Test-IntuneAppItemKey {
@@ -464,21 +469,23 @@ function ConvertTo-IntuneAppTypeInfo {
 }
 
 function Get-IntuneAppGroupMember {
-    # The members of one group as a NEW lower-case set (the shared cache's own set is never handed on), whether the lookup failed, and whether
-    # the group stands for everyone ('[ALL_TENANT]' is never kept in the set).
+    # The transitive USER members of one group as a NEW lower-case set, and whether the read failed. A group is read like every other list,
+    # through Read-GraphListComplete, never through Resolve-GroupMembersWithCache: that loop takes a null page, or a page without members, for the
+    # END of a good read, so a group Graph could not answer for would arrive as a small one. A read that did not complete (a refused, malformed
+    # or cut-off page) is Failed, and the members it did return are kept: they are real members. A member whose principal name cannot be read
+    # fails the read too, because who that member is stays unknown. There is no circuit breaker: a big group is read in full over its pages.
     param([string]$GroupId)
-    $failed = $false
-    $found = Resolve-GroupMembersWithCache -GroupId $GroupId -NoCircuitBreaker -ResolutionFailed ([ref]$failed)
+    $read = Read-GraphListComplete -Uri ('v1.0/groups/' + $GroupId + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999')
+    $failed = ($read.Complete -ne $true)
     $members = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $everyone = $false
-    foreach ($member in @($found)) {
-        if ($null -eq $member) { continue }
-        $upn = ([string]$member).Trim().ToLower()
-        if ($upn -eq '') { continue }
-        if ($upn -eq '[all_tenant]') { $everyone = $true; continue }
-        [void]$members.Add($upn)
+    foreach ($member in $read.Items) {
+        $upn = Get-IntuneAppItemValue -Item $member -Key 'userPrincipalName'
+        $name = ''
+        if ($upn -is [string]) { $name = $upn.Trim().ToLower() }
+        if ($name -eq '') { $failed = $true; continue }
+        [void]$members.Add($name)
     }
-    return @{ Members = $members; Failed = $failed; Everyone = $everyone }
+    return @{ Members = $members; Failed = $failed }
 }
 
 function Get-IntuneAppProtectionEvidence {
@@ -490,28 +497,38 @@ function Get-IntuneAppProtectionEvidence {
         Intune app protection works WITHOUT device enrollment, so zero enrolled devices does not show Intune unused. This collector reads the
         policies, each list through Read-GraphListComplete (a failed, paged-out or malformed read is never an empty one):
           1. v1.0 managedAppPolicies (the union list)  2. beta windowsManagedAppProtections with its assignments (beta only)
-          3. for each supported targeted type the union list returned, its v1.0 collection with $expand=assignments (none on an empty tenant)
+          3. the v1.0 collection of each supported type, with $expand=assignments (the default policy's has no assignments): the iOS, Android,
+             targeted app configuration, MDM Windows information protection and default lists on EVERY run, because the union list is not
+             trusted to return every type, and windowsInformationProtectionPolicies only when the union list returned that type (on an empty
+             tenant it answers with nothing at all, which would make every tenant Unknown)
           4. when at least one policy was observed, v1.0 managedAppRegistrations with $expand=appliedPolicies
-        Policies are deduplicated by id. It NEVER throws: Loaded is $true whenever it ran, and an unexpected error inside it is
-        FailureReason 'Error' (Complete $false). A caller decides "completely enumerated" with Test-EvidenceEnumerationComplete only.
-        It returns a hashtable, every key always present:
+        Policies are deduplicated by id across reads 1-3, and the lists of read 3 are the assignment carriers (no list is read twice). Each group
+        an assignment names is read through the same reader (its transitive user members). It NEVER throws: Loaded is $true whenever it ran,
+        and an unexpected error inside it is FailureReason 'Error' (Complete $false). A caller decides "completely enumerated" with
+        Test-EvidenceEnumerationComplete only. It returns a hashtable, every key always present:
           Family                    'IntuneAppProtection'
           Loaded                    [bool]  $true whenever the collector ran, whatever happened
-          Complete                  [bool]  reads 1 and 2 complete AND no unsupported type observed
-          FailureReason             ''  when Complete; else the first failing read's reason (read 1 before read 2), 'UnsupportedType' when both
-                                    reads completed but a type outside the supported set was seen, or 'Error' for an unexpected error
-          UnreadSources             [string[]]  of 'managedAppPolicies', 'windowsManagedAppProtections': the lists of reads 1-2 not complete
-          PolicyCount               [int]  distinct policies observed in reads 1-2 (a lower bound when not Complete)
+          Complete                  [bool]  reads 1, 2 and 3 complete AND no unsupported type observed
+          FailureReason             ''  when Complete; else the first failing read's reason (reads in the order above), 'UnsupportedType' when
+                                    reads 1-3 completed but a type outside the supported set was seen, or 'Error' for an unexpected error.
+                                    'MissingScope' only when the union list itself was refused (403): a refusal of any later list is 'Error',
+                                    because the union read used the same scope
+          UnreadSources             [string[]]  the lists of reads 1-3 not complete, by collection name ('managedAppPolicies',
+                                    'windowsManagedAppProtections', 'iosManagedAppProtections', ...), in reading order
+          PolicyCount               [int]  distinct policies observed in reads 1-3 (a lower bound when not Complete)
           TypeCounts                [hashtable]  short type name -> count (an unsupported type under its own name, '(none)' or '(not a label)')
           UnsupportedTypes          [string[]]
-          ScopeComplete             [bool]  every observed policy's assignment scope was read: its type's list complete, the policy found there
-                                    by id with its assignments, every group looked up without failure; $true when PolicyCount is 0
+          ScopeComplete             [bool]  the enumeration is Complete AND every observed policy's assignment scope was read: the policy found
+                                    in its type's list by id with its assignments, every group read to its end; $true when PolicyCount is 0
+                                    and the enumeration is Complete
           AllUsersPolicyExclusions  [List[HashSet[string]]]  one entry per assigned policy that reaches every user (an all-users or all-devices
-                                    target, a group that resolves to everyone, or ANY default policy): the lower-case UPNs of its exclusion groups
-          CoveredUpns               [HashSet[string]]  lower-case UPNs a policy reaches for certain: members of an include group whose assignment
-                                    has no filter, less the SAME policy's exclusions, plus the users of registrations that carry an applied policy
-          PossiblyCoveredUpns       [HashSet[string]]  members of filtered include groups (or of any include group of a policy whose exclusions
-                                    could not be resolved), less that policy's known exclusions, and not in CoveredUpns
+                                    target, or ANY default policy): the lower-case UPNs of its exclusion groups
+          CoveredUpns               [HashSet[string]]  lower-case UPNs a policy reaches for certain: members of an include group read to its end
+                                    whose assignment has no filter, less the SAME policy's exclusions, plus the users of registrations that
+                                    carry an applied policy
+          PossiblyCoveredUpns       [HashSet[string]]  members of filtered include groups, of any include group of a policy whose exclusions
+                                    could not be read, and of an include group that was not read to its end (the members it did return), less
+                                    that policy's known exclusions, and not in CoveredUpns
           RegistrationsRead         [bool]  read 4 attempted and complete
         A policy flagged not assigned with no assignments reaches nobody. NOTHING else is stored: no policy or group name, description or id,
         no user id, no app or device name, no exception message. An error message is neither printed nor logged.
@@ -527,12 +544,14 @@ function Get-IntuneAppProtectionEvidence {
         [System.Collections.Generic.List[string]]$SkippedWarnings
     )
 
+    # The lists read on every run, by collection name: until they have been read, none of them is known to have been.
+    $alwaysRead = [string[]]@(@('managedAppPolicies', 'windowsManagedAppProtections') + @($script:IntuneAppTypeLists | Where-Object { $_.Always } | ForEach-Object { $_.Collection }))
     $evidence = @{
         Family                   = 'IntuneAppProtection'
         Loaded                   = $true
         Complete                 = $false
         FailureReason            = ''
-        UnreadSources            = [string[]]@('managedAppPolicies', 'windowsManagedAppProtections')
+        UnreadSources            = $alwaysRead
         PolicyCount              = 0
         TypeCounts               = @{}
         UnsupportedTypes         = [string[]]@()
@@ -547,58 +566,66 @@ function Get-IntuneAppProtectionEvidence {
         # -- Reads 1 and 2: the union list, and Windows app protection (a beta-only type) with its assignments --
         $unionRead = Read-GraphListComplete -Uri 'v1.0/deviceAppManagement/managedAppPolicies'
         $windowsRead = Read-GraphListComplete -Uri 'beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'
-        $unread = [System.Collections.Generic.List[string]]::new()
-        if (-not $unionRead.Complete) { [void]$unread.Add('managedAppPolicies') }
-        if (-not $windowsRead.Complete) { [void]$unread.Add('windowsManagedAppProtections') }
-        $evidence.UnreadSources = [string[]]@($unread)
-        if (-not $unionRead.Complete) { $evidence.FailureReason = [string]$unionRead.FailureReason }
-        elseif (-not $windowsRead.Complete) { $evidence.FailureReason = [string]$windowsRead.FailureReason }
-        if ($unread.Count -gt 0 -and [string]::IsNullOrWhiteSpace($evidence.FailureReason)) { $evidence.FailureReason = 'Error' }
+        # Every list read, in reading order: its collection name, the read, whether it is the union list, and the type whose assignments it carries.
+        $reads = [System.Collections.Generic.List[hashtable]]::new()
+        $reads.Add(@{ Name = 'managedAppPolicies'; Read = $unionRead; IsUnion = $true; CarrierType = '' })
+        $reads.Add(@{ Name = 'windowsManagedAppProtections'; Read = $windowsRead; IsUnion = $false; CarrierType = 'windowsManagedAppProtection' })
 
-        # -- The distinct policies of the two lists, by id. An item with no id cannot be matched or deduplicated, so each one counts. --
+        # -- Read 3: the per-type lists. The types the union list returned decide whether the one conditional list is read. --
+        $unionTypes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($item in $unionRead.Items) {
+            $info = ConvertTo-IntuneAppTypeInfo -Item $item
+            if ($info.Supported) { [void]$unionTypes.Add($info.Name) }
+        }
+        foreach ($list in $script:IntuneAppTypeLists) {
+            if (-not $list.Always -and -not $unionTypes.Contains($list.Type)) { continue }
+            $listUri = 'v1.0/deviceAppManagement/' + $list.Collection
+            if ($list.Expand) { $listUri += '?$expand=assignments' }
+            $reads.Add(@{ Name = $list.Collection; Read = (Read-GraphListComplete -Uri $listUri); IsUnion = $false; CarrierType = $list.Type })
+        }
+
+        # -- The lists that did not complete, in reading order; the first one's reason is the reason. A refusal (403) of any list after the union
+        #    list is 'Error', not 'MissingScope': the union read used the same scope, so a later refusal is not a missing consent. --
+        $unread = [System.Collections.Generic.List[string]]::new()
+        foreach ($entry in $reads) {
+            if ($entry.Read.Complete -eq $true) { continue }
+            [void]$unread.Add($entry.Name)
+            if ($evidence.FailureReason -ne '') { continue }
+            $reason = [string]$entry.Read.FailureReason
+            if ($reason -eq 'MissingScope' -and -not $entry.IsUnion) { $reason = 'Error' }
+            if ([string]::IsNullOrWhiteSpace($reason)) { $reason = 'Error' }
+            $evidence.FailureReason = $reason
+        }
+        $evidence.UnreadSources = [string[]]@($unread)
+
+        # -- The distinct policies of every list read, by id: the union list first, then Windows app protection, then the per-type lists. An item
+        #    with no id cannot be matched or deduplicated, so each one counts. Each list with a carrier type also becomes a by-id table of its items. --
         $policies = [System.Collections.Generic.List[hashtable]]::new()
         $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $unionTypes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $unsupported = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $windowsById = @{}
+        $carriers = @{}
         $typeCounts = @{}
-        foreach ($source in @(@{ Read = $unionRead; FromUnion = $true }, @{ Read = $windowsRead; FromUnion = $false })) {
-            foreach ($item in $source.Read.Items) {
+        foreach ($entry in $reads) {
+            $byId = @{}
+            foreach ($item in $entry.Read.Items) {
                 $itemId = Get-IntuneAppItemValue -Item $item -Key 'id'
                 $id = ''
                 if ($itemId -is [string]) { $id = $itemId.Trim() }
-                if (-not $source.FromUnion -and $id -ne '') { $windowsById[$id] = $item }
+                if ($entry.CarrierType -ne '' -and $id -ne '') { $byId[$id] = $item }
                 if ($id -ne '' -and -not $seenIds.Add($id)) { continue }
                 $info = ConvertTo-IntuneAppTypeInfo -Item $item
                 $policies.Add(@{ Id = $id; Type = $info.Name; Supported = $info.Supported })
                 if ($typeCounts.ContainsKey($info.Name)) { $typeCounts[$info.Name]++ } else { $typeCounts[$info.Name] = 1 }
                 if (-not $info.Supported) { [void]$unsupported.Add($info.Name) }
-                elseif ($source.FromUnion) { [void]$unionTypes.Add($info.Name) }
             }
+            if ($entry.CarrierType -ne '') { $carriers[$entry.CarrierType] = $byId }
         }
         $evidence.PolicyCount = $policies.Count
         $evidence.TypeCounts = $typeCounts
         $evidence.UnsupportedTypes = [string[]]@($unsupported | Sort-Object)
         if ($unsupported.Count -gt 0 -and $evidence.FailureReason -eq '') { $evidence.FailureReason = 'UnsupportedType' }
         $evidence.Complete = ($evidence.FailureReason -eq '')
-
-        # -- Read 3: the assignments of each supported targeted type the union list returned (none on an empty tenant) --
         $scopeOk = $true
-        $typeReads = @{}
-        foreach ($targeted in $script:IntuneAppTargetedTypes) {
-            if (-not $unionTypes.Contains($targeted.Type)) { continue }
-            $typeRead = Read-GraphListComplete -Uri ('v1.0/deviceAppManagement/' + $targeted.Collection + '?$expand=assignments')
-            $byId = @{}
-            foreach ($typeItem in $typeRead.Items) {
-                $typeItemId = Get-IntuneAppItemValue -Item $typeItem -Key 'id'
-                if ($typeItemId -isnot [string] -or $typeItemId.Trim() -eq '') { continue }
-                $byId[$typeItemId.Trim()] = $typeItem
-                # A policy this list holds and the union list did not return: the union list was not the whole picture.
-                if (-not $seenIds.Contains($typeItemId.Trim())) { $scopeOk = $false }
-            }
-            if (-not $typeRead.Complete) { $scopeOk = $false }
-            $typeReads[$targeted.Type] = $byId
-        }
 
         # -- Read 4: the app registrations, only when a policy was observed. A registration that carries an applied policy puts its user in use. --
         if ($policies.Count -gt 0) {
@@ -617,21 +644,16 @@ function Get-IntuneAppProtectionEvidence {
         # -- Whom each policy reaches --
         $possibleUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($policy in $policies) {
-            if (-not $policy.Supported) { $scopeOk = $false; continue }
+            # An unsupported type is also UnsupportedType, so the scope is already reported unread; its assignments are not looked for.
+            if (-not $policy.Supported) { continue }
             if ($policy.Type -eq 'defaultManagedAppProtection') {
                 # It applies to every user who has no targeted policy and has no assignments of its own, whatever isAssigned says.
                 $evidence.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))
                 continue
             }
-            # The item that carries the assignments: Windows app protection's own list, or the type's list; found by id.
+            # The item that carries the assignments: the list of the policy's own type (Windows app protection's is the beta list), found by id.
             $carrier = $null
-            if ($policy.Id -ne '') {
-                if ($policy.Type -eq 'windowsManagedAppProtection') {
-                    if ($windowsById.ContainsKey($policy.Id)) { $carrier = $windowsById[$policy.Id] }
-                } elseif ($typeReads.ContainsKey($policy.Type) -and $typeReads[$policy.Type].ContainsKey($policy.Id)) {
-                    $carrier = $typeReads[$policy.Type][$policy.Id]
-                }
-            }
+            if ($policy.Id -ne '' -and $carriers.ContainsKey($policy.Type) -and $carriers[$policy.Type].ContainsKey($policy.Id)) { $carrier = $carriers[$policy.Type][$policy.Id] }
             $assignments = Get-IntuneAppItemValue -Item $carrier -Key 'assignments'
             # No carrier, no assignments list, or an expanded list that is itself paged: the scope was not read.
             if ($assignments -isnot [System.Collections.IList] -or (Test-IntuneAppItemKey -Item $carrier -Key 'assignments@odata.nextLink')) { $scopeOk = $false; continue }
@@ -666,8 +688,8 @@ function Get-IntuneAppProtectionEvidence {
             $exclusionsKnown = $true
             foreach ($groupId in $excludes) {
                 $group = Get-IntuneAppGroupMember -GroupId $groupId
-                # A group that stands for everyone as an EXCLUSION is no answer (the safe reading would exclude nobody): unresolved.
-                if ($group.Failed -or $group.Everyone) { $exclusionsKnown = $false; $scopeOk = $false }
+                # An exclusion group that was not read to its end leaves who is excluded unknown (the members it did return are excluded).
+                if ($group.Failed) { $exclusionsKnown = $false; $scopeOk = $false }
                 foreach ($member in $group.Members) { [void]$excluded.Add($member) }
             }
             $certain = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -675,10 +697,12 @@ function Get-IntuneAppProtectionEvidence {
             foreach ($include in $includes) {
                 $group = Get-IntuneAppGroupMember -GroupId $include.GroupId
                 if ($group.Failed) { $scopeOk = $false }
-                if ($group.Everyone) { $reachesAll = $true; continue }
                 foreach ($member in $group.Members) {
-                    # Certain only when the assignment has no filter AND this policy's exclusions are all known.
-                    if ($include.Filtered -or -not $exclusionsKnown) { [void]$possible.Add($member) } else { [void]$certain.Add($member) }
+                    # Certain only when the assignment has no filter, this policy's exclusions are all known AND the group was read to its end:
+                    # nothing certain comes from a read that did not finish. The members it did return are real, so they stay possibly covered
+                    # (an account that is covered never reads as not covered), and the accounts it never listed read as unknown, because
+                    # ScopeComplete is false.
+                    if ($include.Filtered -or -not $exclusionsKnown -or $group.Failed) { [void]$possible.Add($member) } else { [void]$certain.Add($member) }
                 }
             }
             foreach ($member in $certain) { if (-not $excluded.Contains($member)) { [void]$evidence.CoveredUpns.Add($member) } }
@@ -686,7 +710,8 @@ function Get-IntuneAppProtectionEvidence {
             if ($reachesAll) { $evidence.AllUsersPolicyExclusions.Add($excluded) }
         }
         foreach ($member in $possibleUpns) { if (-not $evidence.CoveredUpns.Contains($member)) { [void]$evidence.PossiblyCoveredUpns.Add($member) } }
-        $evidence.ScopeComplete = $scopeOk
+        # A failed enumeration never reports a complete scope: a policy the lists could not show may carry assignments nobody read.
+        $evidence.ScopeComplete = ($scopeOk -and $evidence.Complete)
     } catch {
         # Never rethrown, and the message is neither printed nor logged: it can carry a tenant, a person or an id. The type and the line are enough.
         $evidence.Complete = $false
