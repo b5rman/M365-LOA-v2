@@ -151,6 +151,7 @@ $graphPermissions = @(
 
     # Device Management (Intune)
     "DeviceManagementManagedDevices.Read.All",    # Enrolled device count per user (Intune shelfware detection)
+    "DeviceManagementApps.Read.All",              # Intune app protection and app configuration policies (does app protection without device enrollment depend on Intune)
 
     # Cloud PC (Windows 365) — beta endpoint for remote connection usage
     "CloudPC.Read.All",                           # Cloud PC usage hours, last active time, device type (dormant CPC detection)
@@ -182,6 +183,7 @@ $graphPermissionDescriptions = @{
     "RoleManagement.Read.Directory"           = "PIM eligible/active role assignments, admin role definitions"
     "CloudLicensing.Read.All"                 = "subscription lifecycle, trial state, assignment errors, waiting members"
     "DeviceManagementManagedDevices.Read.All" = "enrolled device count per user (Intune shelfware detection)"
+    "DeviceManagementApps.Read.All"           = "Intune app protection and app configuration policies -- read to see whether app protection without device enrollment depends on Intune"
     "CloudPC.Read.All"                        = "Cloud PC usage hours, last active time, device type (dormant CPC detection)"
     "CallRecords.Read.All"                    = "PSTN + Direct Routing call logs for calling-plan rightsizing and telephony usage evidence"
     "AuditLogsQuery.Read.All"                 = "Purview audit log: Power Apps launches, flow and agent authoring, Copilot interactions -- reads audit records to count activity and does not retain, log or export file names, URLs, message content or any raw audit content"

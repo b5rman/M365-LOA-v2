@@ -11971,3 +11971,361 @@ Describe 'Retired licences -- the catalogue retiredSkus map and its two readers 
         (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-SkuRetiredMonth') | Should -BeTrue
     }
 }
+
+# ============================================================
+# Lane B, B1 -- Read-GraphListComplete and Test-EvidenceEnumerationComplete (the shared evidence reader and the one predicate)
+# ============================================================
+Describe 'Read-GraphListComplete -- a Graph list read that says whether it read ALL of the list' {
+    BeforeAll {
+        # The mocks run in Helpers' module scope, where a $script: variable of this file is not what they see: the fixtures live in GLOBAL
+        # variables with a unique prefix and are removed in AfterAll.
+        function script:New-GlcError {
+            # What the Graph SDK throws: an exception whose Response carries the status (none when -Status is 0, like a connection error).
+            param([int]$Status = 0, [string]$Message = 'ZZCANARY-glc-message alice@contoso.com 11111111-2222-3333-4444-555555555555')
+            $exception = [System.Exception]::new($Message)
+            if ($Status -gt 0) { Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $Status }) }
+            [System.Management.Automation.ErrorRecord]::new($exception, 'GlcTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        }
+        # Runs the reader with every stream merged into the output and returns the result (the one hashtable) and the console text apart.
+        function script:Invoke-Glc {
+            param([string]$Uri = 'v1.0/x/items', [int]$MaxPages = 0)
+            if ($MaxPages -gt 0) { $all = @(Read-GraphListComplete -Uri $Uri -MaxPages $MaxPages *>&1) } else { $all = @(Read-GraphListComplete -Uri $Uri *>&1) }
+            @{ Result = @($all | Where-Object { $_ -is [hashtable] })[0]; Console = @($all | Where-Object { $_ -isnot [hashtable] } | ForEach-Object { [string]$_ }) }
+        }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers {
+            $global:LoaGlcCalls.Add(@{ Method = [string]$Method; Uri = [string]$Uri })
+            if ($global:LoaGlcGenerate) {
+                # An endless list: page n links to page n + 1.
+                $n = [int](([string]$Uri) -replace '^.*page=', '')
+                return @{ value = @(@{ n = $n }); '@odata.nextLink' = "v1.0/x/items?page=$($n + 1)" }
+            }
+            if (-not $global:LoaGlcRoutes.ContainsKey([string]$Uri)) { throw "ZZ-glc-unrouted $Uri" }
+            $route = $global:LoaGlcRoutes[[string]$Uri]
+            if ($route -is [System.Management.Automation.ErrorRecord]) { throw $route }
+            , $route
+        }
+        Mock Write-Log -ModuleName Helpers { $global:LoaGlcLog.Add(@{ Message = [string]$Message; Level = [string]$Level }) }
+    }
+    BeforeEach {
+        $global:LoaGlcCalls = [System.Collections.Generic.List[object]]::new()
+        $global:LoaGlcLog = [System.Collections.Generic.List[object]]::new()
+        $global:LoaGlcRoutes = @{}
+        $global:LoaGlcGenerate = $false
+    }
+    AfterAll {
+        foreach ($name in 'LoaGlcCalls', 'LoaGlcLog', 'LoaGlcRoutes', 'LoaGlcGenerate') { Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'reads a single page with an empty value as a complete, empty read with every field typed' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @() }
+        $ran = Invoke-Glc
+        $r = $ran.Result
+        ($r -is [hashtable]) | Should -BeTrue
+        @($r.Keys | Sort-Object) | Should -Be @('Complete', 'FailedPage', 'FailureReason', 'Items', 'Pages', 'Status')
+        ($r.Complete -is [bool]) | Should -BeTrue; $r.Complete | Should -BeTrue
+        ($r.FailureReason -is [string]) | Should -BeTrue; $r.FailureReason | Should -BeExactly ''
+        $r.Status | Should -BeNullOrEmpty
+        ($r.Pages -is [int]) | Should -BeTrue; $r.Pages | Should -Be 1
+        ($r.FailedPage -is [int]) | Should -BeTrue; $r.FailedPage | Should -Be 0
+        ($r.Items -is [System.Collections.Generic.List[object]]) | Should -BeTrue
+        $r.Items.Count | Should -Be 0
+        $global:LoaGlcCalls.Count | Should -Be 1
+        $global:LoaGlcCalls[0].Method | Should -BeExactly 'GET'
+        $global:LoaGlcCalls[0].Uri | Should -BeExactly 'v1.0/x/items'
+        $ran.Console.Count | Should -Be 0 -Because 'a clean read prints nothing'
+    }
+    It 'follows @odata.nextLink verbatim across pages, keeps every item in page order and is complete on the last page' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }, @{ id = 'b' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p2' }
+        $global:LoaGlcRoutes['https://graph.microsoft.com/v1.0/x/items?$skiptoken=p2'] = @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p3' }
+        $global:LoaGlcRoutes['https://graph.microsoft.com/v1.0/x/items?$skiptoken=p3'] = @{ value = @(@{ id = 'c' }) }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.FailureReason | Should -BeExactly ''
+        $r.Pages | Should -Be 3
+        $r.FailedPage | Should -Be 0
+        @($r.Items | ForEach-Object { $_['id'] }) | Should -Be @('a', 'b', 'c')
+        @($global:LoaGlcCalls | ForEach-Object { $_.Uri }) | Should -Be @('v1.0/x/items', 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p2', 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p3') -Because 'an empty middle page with a next link is not the end of the list'
+    }
+    It 'treats an empty or blank @odata.nextLink as the end of the list' -ForEach @(@{ Link = $null }, @{ Link = '' }, @{ Link = '   ' }) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = $Link }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Pages | Should -Be 1
+        $global:LoaGlcCalls.Count | Should -Be 1
+    }
+
+    It 'page 1 refused with 403 is MissingScope: Status 403, no items, nothing read, failed at page 1, never complete' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status 403
+        $r = (Invoke-Glc).Result
+        ($r.Complete -is [bool]) | Should -BeTrue; $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'MissingScope'
+        ($r.Status -is [int]) | Should -BeTrue; $r.Status | Should -Be 403
+        $r.Items.Count | Should -Be 0
+        $r.Pages | Should -Be 0
+        $r.FailedPage | Should -Be 1
+        $global:LoaGlcCalls.Count | Should -Be 1 -Because 'nothing is retried or rethrown here'
+    }
+    It 'page 1 failing with status <Status> is Error, and the status is kept' -ForEach @(@{ Status = 400 }, @{ Status = 401 }, @{ Status = 404 }, @{ Status = 429 }, @{ Status = 500 }, @{ Status = 503 }) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status $Status
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'Error'
+        $r.Status | Should -Be $Status
+        $r.Pages | Should -Be 0
+        $r.FailedPage | Should -Be 1
+    }
+    It 'page 1 failing with no usable status (a plain exception, a response without a status, a status that is not a number: <Kind>) is Error with a null Status' -ForEach @(@{ Kind = 'plain' }, @{ Kind = 'noStatusCode' }, @{ Kind = 'textStatus' }) {
+        if ($Kind -eq 'plain') { $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError } else {
+            $exception = [System.Exception]::new('ZZCANARY-no-status')
+            $response = [pscustomobject]@{ Other = 1 }
+            if ($Kind -eq 'textStatus') { $response = [pscustomobject]@{ StatusCode = 'not a number' } }
+            Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue $response
+            $global:LoaGlcRoutes['v1.0/x/items'] = [System.Management.Automation.ErrorRecord]::new($exception, 'GlcTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        }
+        $r = (Invoke-Glc).Result
+        $r.FailureReason | Should -BeExactly 'Error'
+        ($null -eq $r.Status) | Should -BeTrue -Because 'no status is $null, never 0'
+        $r.Complete | Should -BeFalse
+    }
+    It 'a call that throws a bare string is Error with a null Status (the mock throws a string for an unrouted address)' {
+        $r = (Invoke-Glc -Uri 'v1.0/x/unrouted').Result
+        $r.FailureReason | Should -BeExactly 'Error'
+        ($null -eq $r.Status) | Should -BeTrue
+    }
+
+    It 'a later page failing is PagingFailure whatever its status, with page 1 kept (status <Status>)' -ForEach @(@{ Status = 403 }, @{ Status = 500 }, @{ Status = 0 }) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }, @{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = New-GlcError -Status $Status
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'PagingFailure' -Because 'a 403 on page 2 is not a missing scope: page 1 was readable'
+        if ($Status -gt 0) { $r.Status | Should -Be $Status } else { ($null -eq $r.Status) | Should -BeTrue }
+        $r.Items.Count | Should -Be 2 -Because 'what page 1 returned is positive evidence and is kept'
+        @($r.Items | ForEach-Object { $_['id'] }) | Should -Be @('a', 'b')
+        $r.Pages | Should -Be 1
+        $r.FailedPage | Should -Be 2
+    }
+
+    It 'page 1 that is <Name> is MalformedPage: not an empty page, nothing read' -ForEach @(
+        @{ Name = 'null'; Page = $null }
+        @{ Name = 'a page without a value key'; Page = @{ '@odata.context' = 'x' } }
+        @{ Name = 'a page whose value is text'; Page = @{ value = 'text' } }
+        @{ Name = 'a page whose value is a table'; Page = @{ value = @{ a = 1 } } }
+        @{ Name = 'a page whose value is null'; Page = @{ value = $null } }
+        @{ Name = 'a page whose value is a number'; Page = @{ value = 3 } }
+        @{ Name = 'an array instead of a page'; Page = @(1, 2) }
+        @{ Name = 'text instead of a page'; Page = 'not a page' }
+    ) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = $Page
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'MalformedPage'
+        ($null -eq $r.Status) | Should -BeTrue
+        $r.Items.Count | Should -Be 0
+        $r.Pages | Should -Be 0
+        $r.FailedPage | Should -Be 1
+    }
+    It 'a malformed page 2 keeps page 1 and ends the read at page 2' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ '@odata.context' = 'x' }
+        $r = (Invoke-Glc).Result
+        $r.FailureReason | Should -BeExactly 'MalformedPage'
+        $r.Items.Count | Should -Be 1
+        $r.Pages | Should -Be 1
+        $r.FailedPage | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 2
+    }
+    It 'keeps every item of a page as it is, a null one included: judging an item is the caller''s business' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @($null, @{ id = 'a' }, 'text') }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Items.Count | Should -Be 3
+        ($null -eq $r.Items[0]) | Should -BeTrue
+        $r.Items[1]['id'] | Should -BeExactly 'a'
+        $r.Items[2] | Should -BeExactly 'text'
+    }
+    It 'accepts a list type other than an object array as the value (a typed list is a list)' {
+        $typed = [System.Collections.Generic.List[object]]::new(); $typed.Add(@{ id = 'a' })
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = $typed }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Items.Count | Should -Be 1
+    }
+    It 'accepts a page that is any kind of dictionary: an ordered one, a typed one with ordinal keys' {
+        $ordered = [ordered]@{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $typed = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        $typed['value'] = @(@{ id = 'b' })
+        $global:LoaGlcRoutes['v1.0/x/items'] = $ordered
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = $typed
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Pages | Should -Be 2
+        @($r.Items | ForEach-Object { $_['id'] }) | Should -Be @('a', 'b')
+    }
+    It 'a typed page whose key differs only in case is not a page with a value: MalformedPage, not an exception' {
+        $typed = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        $typed['Value'] = @(@{ id = 'b' })
+        $global:LoaGlcRoutes['v1.0/x/items'] = $typed
+        $ran = Invoke-Glc
+        $ran.Console.Count | Should -Be 0 -Because 'an exception inside the reader would surface here as an error record'
+        $ran.Result.FailureReason | Should -BeExactly 'MalformedPage'
+    }
+    It 'an @odata.nextLink that is not text cannot be followed: MalformedPage after the page that carried it is kept' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 5 }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'MalformedPage'
+        $r.Items.Count | Should -Be 1
+        $r.Pages | Should -Be 1
+        $r.FailedPage | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 1
+    }
+
+    It 'a next link that repeats itself ends the read as Partial without a third request' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ value = @(@{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'Partial'
+        $r.Items.Count | Should -Be 2
+        $r.Pages | Should -Be 2
+        $r.FailedPage | Should -Be 3
+        ($null -eq $r.Status) | Should -BeTrue
+        $global:LoaGlcCalls.Count | Should -Be 2
+    }
+    It 'a next link that loops back to the first address is Partial too' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ value = @(@{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items' }
+        $r = (Invoke-Glc).Result
+        $r.FailureReason | Should -BeExactly 'Partial'
+        $r.Pages | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 2
+    }
+    It 'stops at -MaxPages with Partial and keeps the pages read; a list that ends exactly at the cap is complete' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ value = @(@{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items?p=3' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=3'] = @{ value = @(@{ id = 'c' }) }
+        $capped = (Invoke-Glc -MaxPages 2).Result
+        $capped.Complete | Should -BeFalse
+        $capped.FailureReason | Should -BeExactly 'Partial'
+        $capped.Pages | Should -Be 2
+        $capped.FailedPage | Should -Be 3
+        $capped.Items.Count | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 2 -Because 'the third page is not requested'
+        $global:LoaGlcCalls.Clear()
+        $exact = (Invoke-Glc -MaxPages 3).Result
+        $exact.Complete | Should -BeTrue -Because 'three pages under a cap of three is the whole list'
+        $exact.Pages | Should -Be 3
+        $exact.Items.Count | Should -Be 3
+    }
+    It 'defaults the page cap to a named constant of 1000: an endless list stops at page 1000 as Partial' {
+        (& (Get-Module Helpers) { $script:GraphListMaxPages }) | Should -Be 1000
+        $global:LoaGlcGenerate = $true
+        $r = (Invoke-Glc -Uri 'v1.0/x/items?page=1').Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'Partial'
+        $r.Pages | Should -Be 1000
+        $r.FailedPage | Should -Be 1001
+        $r.Items.Count | Should -Be 1000
+        $global:LoaGlcCalls.Count | Should -Be 1000
+    }
+    It 'refuses a -MaxPages below 1 before any request' -ForEach @(@{ Pages = 0 }, @{ Pages = -1 }) {
+        { Read-GraphListComplete -Uri 'v1.0/x/items' -MaxPages $Pages } | Should -Throw -ExpectedMessage "*Cannot validate argument on parameter 'MaxPages'*"
+        $global:LoaGlcCalls.Count | Should -Be 0
+    }
+
+    It 'logs a failure at WARN and prints nothing: the exception message reaches neither the console nor the log (page 1 and a later page)' -ForEach @(@{ Where = 'page 1' }, @{ Where = 'page 2' }) {
+        $failure = New-GlcError -Status 500
+        if ($Where -eq 'page 1') { $global:LoaGlcRoutes['v1.0/x/items'] = $failure } else {
+            $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+            $global:LoaGlcRoutes['v1.0/x/items?p=2'] = $failure
+        }
+        $ran = Invoke-Glc
+        $ran.Result.Complete | Should -BeFalse
+        $ran.Console.Count | Should -Be 0 -Because 'Write-Host, Write-Warning, Write-Error and the other streams stay silent'
+        ($ran.Console -join "`n") | Should -Not -Match 'ZZCANARY|contoso|11111111'
+        $global:LoaGlcLog.Count | Should -Be 1
+        $global:LoaGlcLog[0].Level | Should -BeExactly 'WARN'
+        $global:LoaGlcLog[0].Message | Should -Not -Match 'ZZCANARY|contoso|11111111' -Because 'the message can carry a tenant, a person or a request id'
+        $global:LoaGlcLog[0].Message | Should -Match 'MissingScope|Error|PagingFailure' -Because 'the log line names the reason'
+    }
+    It 'a clean read writes no log line' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }) }
+        (Invoke-Glc).Result.Complete | Should -BeTrue -Because 'non-vacuity: the read ran and completed'
+        $global:LoaGlcLog.Count | Should -Be 0
+    }
+
+    It 'asks Invoke-GraphWithRetry for every page and never calls Invoke-MgGraphRequest or Set-MgRequestContext' {
+        $function = (Get-Command Read-GraphListComplete -Module Helpers).ScriptBlock.Ast
+        $names = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+        $names | Should -Contain 'Invoke-GraphWithRetry'
+        $names | Should -Not -Contain 'Invoke-MgGraphRequest'
+        $names | Should -Not -Contain 'Set-MgRequestContext'
+        $call = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-GraphWithRetry' }, $true))
+        $call.Count | Should -Be 1
+        $call[0].Extent.Text | Should -Match '-Method GET'
+    }
+    It 'is exported by Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Read-GraphListComplete') | Should -BeTrue
+    }
+}
+
+Describe 'Test-EvidenceEnumerationComplete -- the one predicate that says an evidence list was enumerated completely' {
+    It 'is a real $true for a loaded, complete dictionary whose failure reason is empty or null (<Name>)' -ForEach @(
+        @{ Name = 'an empty-text reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = '' } }
+        @{ Name = 'a null reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = $null } }
+        @{ Name = 'the whole collector shape, a zero policy count among it'; Evidence = @{ Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0; UnreadSources = [string[]]@() } }
+        @{ Name = 'an ordered dictionary'; Evidence = [ordered]@{ Loaded = $true; Complete = $true; FailureReason = '' } }
+        @{ Name = 'a typed dictionary'; Evidence = ([System.Collections.Generic.Dictionary[string, object]]::new()) }
+    ) {
+        if ($Name -eq 'a typed dictionary') { $Evidence['Loaded'] = $true; $Evidence['Complete'] = $true; $Evidence['FailureReason'] = '' }
+        $answer = Test-EvidenceEnumerationComplete -Evidence $Evidence
+        ($answer -is [bool]) | Should -BeTrue -Because 'a real boolean, never $null or a truthy object'
+        $answer | Should -BeTrue
+    }
+    It 'is a real $false for <Name>' -ForEach @(
+        @{ Name = 'null'; Evidence = $null }
+        @{ Name = 'text'; Evidence = 'True' }
+        @{ Name = 'a boolean'; Evidence = $true }
+        @{ Name = 'an array holding a good dictionary'; Evidence = @(@{ Loaded = $true; Complete = $true; FailureReason = '' }) }
+        @{ Name = 'an object (not a dictionary) with the right properties'; Evidence = ([pscustomobject]@{ Loaded = $true; Complete = $true; FailureReason = '' }) }
+        @{ Name = 'an empty dictionary'; Evidence = @{} }
+        @{ Name = 'Loaded as the text True'; Evidence = @{ Loaded = 'True'; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Complete as the text True'; Evidence = @{ Loaded = $true; Complete = 'True'; FailureReason = '' } }
+        @{ Name = 'Loaded as the number 1'; Evidence = @{ Loaded = 1; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Complete as the number 1'; Evidence = @{ Loaded = $true; Complete = 1; FailureReason = '' } }
+        @{ Name = 'Loaded $false'; Evidence = @{ Loaded = $false; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Loaded $null'; Evidence = @{ Loaded = $null; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Complete $false'; Evidence = @{ Loaded = $true; Complete = $false; FailureReason = '' } }
+        @{ Name = 'Complete $null'; Evidence = @{ Loaded = $true; Complete = $null; FailureReason = '' } }
+        @{ Name = 'a missing Loaded key'; Evidence = @{ Complete = $true; FailureReason = '' } }
+        @{ Name = 'a missing Complete key'; Evidence = @{ Loaded = $true; FailureReason = '' } }
+        @{ Name = 'a missing FailureReason key'; Evidence = @{ Loaded = $true; Complete = $true } }
+        @{ Name = 'a failure reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = 'MissingScope' } }
+        @{ Name = 'a blank-but-not-empty failure reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = ' ' } }
+        @{ Name = 'a failure reason of 0 (0 -eq the empty text is true in PowerShell)'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = 0 } }
+        @{ Name = 'a failure reason of $false'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = $false } }
+        @{ Name = 'an empty array as the failure reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = @() } }
+        @{ Name = 'a zero policy count with Complete $false (a zero count never substitutes for completeness)'; Evidence = @{ Loaded = $true; Complete = $false; FailureReason = 'MissingScope'; PolicyCount = 0 } }
+        @{ Name = 'a zero policy count and no Complete key'; Evidence = @{ Loaded = $true; FailureReason = ''; PolicyCount = 0 } }
+        @{ Name = 'a positive policy count with Complete $false'; Evidence = @{ Loaded = $true; Complete = $false; FailureReason = 'PagingFailure'; PolicyCount = 4 } }
+        @{ Name = 'the not-run default'; Evidence = @{ Family = 'IntuneAppProtection'; Loaded = $false; Complete = $false; FailureReason = 'NotRun'; PolicyCount = 0 } }
+        @{ Name = 'a dictionary with other key types'; Evidence = ([System.Collections.Generic.Dictionary[int, string]]::new()) }
+    ) {
+        $answer = Test-EvidenceEnumerationComplete -Evidence $Evidence
+        ($answer -is [bool]) | Should -BeTrue -Because 'a real boolean, never $null'
+        $answer | Should -BeFalse
+    }
+    It 'answers false when called with no evidence at all' {
+        $answer = Test-EvidenceEnumerationComplete
+        ($answer -is [bool]) | Should -BeTrue
+        $answer | Should -BeFalse
+    }
+    It 'never reads a count: no policy count is named in its source, so a zero cannot stand in for completeness' {
+        $function = (Get-Command Test-EvidenceEnumerationComplete -Module Helpers).ScriptBlock.Ast
+        $function.Extent.Text | Should -Not -MatchExactly 'PolicyCount|\.Count\b|Count\s*-'
+    }
+    It 'is exported by Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-EvidenceEnumerationComplete') | Should -BeTrue
+    }
+}

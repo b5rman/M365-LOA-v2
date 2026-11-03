@@ -304,6 +304,138 @@ function Invoke-GraphWithRetry {
     }
 }
 
+# The most pages one Read-GraphListComplete follows. A policy or governance list is a page or two; the cap only stops a runaway
+# next-link chain, and a read that hits it is reported as Partial, never as complete.
+$script:GraphListMaxPages = 1000
+
+function Read-GraphListComplete {
+    <#
+    .SYNOPSIS
+        Reads one Graph list to its last page and says whether it read ALL of it.
+    .DESCRIPTION
+        Evidence readers turn a list into "the tenant has none" or "the tenant has some", and an empty list is only an absence when
+        every page was read and was well formed. So this reader never hands back a bare list: it asks for each page through
+        Invoke-GraphWithRetry (GET; the first address as given, then each @odata.nextLink as given) and returns a hashtable:
+          Items          [List[object]]  every item of every page read, kept even when a later page fails (what was read is positive evidence)
+          Complete       [bool]          $true only when every page was read and well formed and the last page carried no next link
+          FailureReason  [string]        '' when Complete; otherwise exactly one of
+                           MissingScope   page 1 failed with HTTP 403
+                           Error          page 1 failed with any other status, or with none
+                           PagingFailure  a later page failed (any status)
+                           MalformedPage  a page was $null, was not a dictionary, had no 'value' key or a 'value' that is not a list, or
+                                          carried a next link that is not text. A null page and a page without 'value' are NOT empty
+                                          pages: the Graph SDK has answered a list read with nothing at all (seen live, 2026-11-03).
+                           Partial        the page cap was reached, or a next link pointed at an address already asked for
+          Status         [int] or $null  the HTTP status of the failure, when it had one (read as Invoke-GraphWithRetry reads it)
+          Pages          [int]           pages read successfully
+          FailedPage     [int]           when not Complete, the 1-based number of the first page NOT read (Pages + 1); 0 when Complete
+        A failure is caught and logged at WARN with its reason, page, status and exception TYPE. The exception MESSAGE is neither printed
+        nor logged: a Graph error message can carry a tenant, a person or a request id. Nothing is rethrown and nothing is written to
+        the console. Callers reach the SDK only through this reader and Invoke-GraphWithRetry, never through the SDK request context.
+    .PARAMETER Uri
+        The first address, relative ('v1.0/...') or absolute, as Invoke-GraphWithRetry takes it.
+    .PARAMETER MaxPages
+        The most pages to read before giving up as Partial. Default: the module's page cap (1000).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages
+    )
+    $result = @{
+        Items         = [System.Collections.Generic.List[object]]::new()
+        Complete      = $false
+        FailureReason = ''
+        Status        = $null
+        Pages         = 0
+        FailedPage    = 0
+    }
+    # Every address asked for: a next link that points back at one of them would make the list endless.
+    $asked = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $next = $Uri
+    $reason = ''
+    $errorType = ''
+    while ($true) {
+        if ($result.Pages -ge $MaxPages -or -not $asked.Add($next)) { $reason = 'Partial'; break }
+        $page = $null
+        try {
+            $page = Invoke-GraphWithRetry -Method GET -Uri $next
+        } catch {
+            $exception = $_.Exception
+            $errorType = '(none)'
+            $response = $null
+            if ($null -ne $exception) {
+                $errorType = $exception.GetType().Name
+                if ($null -ne $exception.PSObject.Properties['Response']) { $response = $exception.Response }
+            }
+            # The status as Invoke-GraphWithRetry reads it ([int] of Response.StatusCode); no response, or one without a status, is no status.
+            if ($null -ne $response -and $null -ne $response.PSObject.Properties['StatusCode'] -and $null -ne $response.StatusCode) {
+                try { $result.Status = [int]$response.StatusCode } catch { $result.Status = $null }
+            }
+            if ($result.Pages -gt 0) { $reason = 'PagingFailure' }
+            elseif ($result.Status -eq 403) { $reason = 'MissingScope' }
+            else { $reason = 'Error' }
+            break
+        }
+        # The cast is repeated inline on purpose: Contains is an explicit interface member on a typed Dictionary, and PowerShell binds it
+        # only on a cast expression, not on a variable that holds the cast result.
+        $values = $null
+        $link = $null
+        if ($page -is [System.Collections.IDictionary]) {
+            if (([System.Collections.IDictionary]$page).Contains('value')) { $values = ([System.Collections.IDictionary]$page)['value'] }
+            if (([System.Collections.IDictionary]$page).Contains('@odata.nextLink')) { $link = ([System.Collections.IDictionary]$page)['@odata.nextLink'] }
+        }
+        if ($values -isnot [System.Collections.IList]) { $reason = 'MalformedPage'; break }
+        foreach ($item in $values) { $result.Items.Add($item) }
+        $result.Pages++
+        if ($null -eq $link) { $result.Complete = $true; break }
+        if ($link -isnot [string]) { $reason = 'MalformedPage'; break }
+        if ([string]::IsNullOrWhiteSpace($link)) { $result.Complete = $true; break }
+        $next = $link
+    }
+    if (-not $result.Complete) {
+        $result.FailureReason = $reason
+        $result.FailedPage = $result.Pages + 1
+        $statusText = 'none'
+        if ($null -ne $result.Status) { $statusText = [string]$result.Status }
+        $typeText = ''
+        if ($errorType) { $typeText = "; $errorType" }
+        Write-Log "Graph list read not complete: $reason at page $($result.FailedPage) after $($result.Pages) page(s); status $statusText$typeText" -Level WARN
+    }
+    return $result
+}
+
+function Test-EvidenceEnumerationComplete {
+    <#
+    .SYNOPSIS
+        THE one way a reader decides that an evidence list was enumerated completely.
+    .DESCRIPTION
+        True ONLY when Evidence is a dictionary that carries Loaded, Complete and FailureReason, Loaded and Complete are each a real [bool]
+        $true, and FailureReason is $null or the empty text. Everything else is a real $false: no evidence, the text 'True', a missing
+        key, a failure reason, an object that is not a dictionary. No count of anything is consulted: an empty list is an absence only
+        when the enumeration was complete, and this is the question that says so.
+    .PARAMETER Evidence
+        The evidence dictionary a collector returned (or anything else; it answers false).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][object]$Evidence)
+    if ($Evidence -isnot [System.Collections.IDictionary]) { return $false }
+    # The cast is repeated inline on purpose: Contains is an explicit interface member on a typed Dictionary, and PowerShell binds it
+    # only on a cast expression, not on a variable that holds the cast result.
+    foreach ($key in 'Loaded', 'Complete', 'FailureReason') {
+        if (-not ([System.Collections.IDictionary]$Evidence).Contains($key)) { return $false }
+    }
+    $loaded = ([System.Collections.IDictionary]$Evidence)['Loaded']
+    $complete = ([System.Collections.IDictionary]$Evidence)['Complete']
+    $reason = ([System.Collections.IDictionary]$Evidence)['FailureReason']
+    if ($loaded -isnot [bool] -or -not $loaded) { return $false }
+    if ($complete -isnot [bool] -or -not $complete) { return $false }
+    # Type first: 0 -eq '' is true in PowerShell, so a reason of 0 must not read as the empty text.
+    if ($null -ne $reason -and -not ($reason -is [string] -and $reason.Length -eq 0)) { return $false }
+    return $true
+}
+
 function Get-Intensity {
     param([int]$Value, [int]$Low, [int]$High)
     if ($Value -ge $High) { return "High" }
@@ -9980,6 +10112,8 @@ Export-ModuleMember -Function @(
     'Write-Log',
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',
+    'Read-GraphListComplete',
+    'Test-EvidenceEnumerationComplete',
     'Get-Intensity',
     'ConvertTo-NumericField',
     'ConvertTo-DoubleField',

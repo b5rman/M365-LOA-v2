@@ -2050,3 +2050,186 @@ Describe 'App-Registration setup: the Purview audit log permission (audit-log co
         $descriptions | Should -Match 'reads audit records to count activity and does not retain, log or export file names, URLs, message content or any raw audit content'
     }
 }
+
+Describe 'App-Registration setup: the Intune app management permission (Lane B, B1)' {
+    # The collector reads the tenant's Intune app protection and app configuration policies (Graph deviceAppManagement), which needs the application permission
+    # DeviceManagementApps.Read.All. Owner decision 2026-11-02: that scope is approved. It is READ ONLY: DeviceManagementApps.ReadWrite.All is never requested, and
+    # ReportSettings.ReadWrite.All stays the only ReadWrite permission. STEP 6 (request), STEP 8 (consent), STEP 8b (reconciliation) and STEP 11 (the details file) all
+    # iterate $graphPermissions, so the entry in the array and its description are all the script needs. An existing app registration receives the permission by
+    # running the script again: the last Context runs the real STEP 6 and STEP 8 blocks against an app that was set up before the permission existed.
+    BeforeAll {
+        $imaTokens = $null
+        $imaErrors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $script:setupScriptPath).Path, [ref]$imaTokens, [ref]$imaErrors)
+        $script:imaComments = @($imaTokens | Where-Object { $_.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment })
+        $script:imaPermissionAssignments = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $_.Left.VariablePath.UserPath -eq 'graphPermissions' })
+        $script:imaPermissionNodes = @()
+        if ($script:imaPermissionAssignments.Count -eq 1) {
+            $script:imaPermissionNodes = @($script:imaPermissionAssignments[0].Right.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true))
+        }
+        $script:imaNames = @($script:imaPermissionNodes | ForEach-Object { $_.Value })
+    }
+
+    It 'Requests DeviceManagementApps.Read.All once in the parsed $graphPermissions array' {
+        $script:imaPermissionAssignments.Count | Should -Be 1 -Because 'non-vacuity: exactly one top-level $graphPermissions assignment must be found'
+        $script:imaNames.Count | Should -BeGreaterThan 10 -Because 'non-vacuity: the permission names must really be read from the array'
+        @($script:imaNames | Where-Object { $_ -ceq 'DeviceManagementApps.Read.All' }).Count | Should -Be 1
+    }
+
+    It 'Lists it directly after DeviceManagementManagedDevices.Read.All, with a comment on its own line, and AuditLogsQuery.Read.All is still the last entry' {
+        $managed = [array]::IndexOf($script:imaNames, 'DeviceManagementManagedDevices.Read.All')
+        $apps = [array]::IndexOf($script:imaNames, 'DeviceManagementApps.Read.All')
+        $managed | Should -BeGreaterThan -1 -Because 'non-vacuity: the neighbouring entry must be found'
+        $apps | Should -Be ($managed + 1) -Because 'the Intune permissions sit together'
+        $script:imaNames[-1] | Should -BeExactly 'AuditLogsQuery.Read.All' -Because 'the audit-log Describe above pins it last, and so does this one'
+        $line = $script:imaPermissionNodes[$apps].Extent.StartLineNumber
+        @($script:imaComments | Where-Object { $_.Extent.StartLineNumber -eq $line }).Count | Should -Be 1 -Because 'every entry says why it is requested, in a comment on its own line'
+    }
+
+    It 'Asks for read access only: DeviceManagementApps.ReadWrite.All is not requested, and ReportSettings.ReadWrite.All stays the only ReadWrite permission' {
+        $script:imaNames | Should -Not -Contain 'DeviceManagementApps.ReadWrite.All'
+        $readWrite = @($script:imaNames | Where-Object { $_ -like '*ReadWrite*' })
+        $readWrite.Count | Should -Be 1
+        $readWrite[0] | Should -BeExactly 'ReportSettings.ReadWrite.All'
+        $apps = @($script:imaNames | Where-Object { $_ -like 'DeviceManagementApps.*' })
+        $apps.Count | Should -Be 1 -Because 'no other DeviceManagementApps scope is requested'
+        $apps[0] | Should -BeExactly 'DeviceManagementApps.Read.All'
+    }
+
+    It 'Describes it in $graphPermissionDescriptions, once, in words that say what it is read for, and every requested permission has a description' {
+        $descriptionAssignments = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $_.Left.VariablePath.UserPath -eq 'graphPermissionDescriptions' })
+        $descriptionAssignments.Count | Should -Be 1 -Because 'non-vacuity: exactly one top-level $graphPermissionDescriptions assignment must be found'
+        $table = $descriptionAssignments[0].Right.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true)
+        $table | Should -Not -BeNullOrEmpty
+        $keys = @($table.KeyValuePairs | ForEach-Object { $_.Item1.Value })
+        $keys.Count | Should -BeGreaterThan 10 -Because 'non-vacuity: the description keys must really be read from the table'
+        $pairs = @($table.KeyValuePairs | Where-Object { $_.Item1.Value -ceq 'DeviceManagementApps.Read.All' })
+        $pairs.Count | Should -Be 1
+        $text = $pairs[0].Item2.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true).Value
+        $text | Should -Match 'Intune app protection and app configuration policies'
+        $text | Should -Match 'app protection without device enrollment depends on Intune'
+        foreach ($name in $script:imaNames) { $keys | Should -Contain $name -Because "$name is requested, so the details file must be able to say what it is for" }
+    }
+
+    It 'Declares the permissions (STEP 6) before it grants consent (STEP 8), in the script itself' {
+        $statements = @($script:setupAst.EndBlock.Statements)
+        $declare = @($statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.PipelineAst] -and $_.PipelineElements.Count -eq 1 -and
+            $_.PipelineElements[0] -is [System.Management.Automation.Language.CommandAst] -and $_.PipelineElements[0].GetCommandName() -eq 'Update-MgApplication' -and
+            @($_.PipelineElements[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'RequiredResourceAccess' }).Count -eq 1 })
+        $consent = @($statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] -and $_.Body.Extent.Text -match '\$consentGranted\s*=\s*0' })
+        $declare.Count | Should -Be 1 -Because 'non-vacuity: STEP 6 has one top-level Update-MgApplication -RequiredResourceAccess'
+        $consent.Count | Should -Be 1 -Because 'non-vacuity: STEP 8 has one top-level consent try'
+        $declare[0].Extent.StartOffset | Should -BeLessThan $consent[0].Extent.StartOffset -Because 'a re-run must declare the new permission before it asks for consent on it'
+    }
+
+    Context 'a re-run on an app that was set up before the permission existed (behavioural: the real STEP 6 and STEP 8 against stubbed cmdlets)' {
+        BeforeAll {
+            $statements = @($script:setupAst.EndBlock.Statements)
+            $graphLookup = @(0..($statements.Count - 1) | Where-Object { $statements[$_] -is [System.Management.Automation.Language.AssignmentStatementAst] -and $statements[$_].Left.Extent.Text -eq '$graphSP' })
+            $declare = @(0..($statements.Count - 1) | Where-Object {
+                $statement = $statements[$_]
+                $statement -is [System.Management.Automation.Language.PipelineAst] -and $statement.PipelineElements.Count -eq 1 -and
+                $statement.PipelineElements[0] -is [System.Management.Automation.Language.CommandAst] -and $statement.PipelineElements[0].GetCommandName() -eq 'Update-MgApplication' -and
+                @($statement.PipelineElements[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'RequiredResourceAccess' }).Count -eq 1 })
+            $consent = @($statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] -and $_.Body.Extent.Text -match '\$consentGranted\s*=\s*0' })
+            if ($graphLookup.Count -ne 1 -or $declare.Count -ne 1 -or $consent.Count -ne 1 -or $declare[0] -le $graphLookup[0]) {
+                throw "Expected one STEP 6 block (the `$graphSP lookup up to Update-MgApplication -RequiredResourceAccess) and one STEP 8 consent try in LOA-App-Registration-Setup.ps1, found $($graphLookup.Count) / $($declare.Count) / $($consent.Count) -- test needs updating"
+            }
+            $script:rerunStep6Text = (($statements[$graphLookup[0]..$declare[0]] | ForEach-Object { $_.Extent.Text }) -join "`n")
+            $script:rerunStep8Text = $consent[0].Extent.Text
+            $script:rerunConfigText = Get-SetupAssignmentText -Name @('graphPermissions', 'graphPermGranted', 'graphPermIdToName')
+
+            # The app was set up by an earlier release: its Graph block holds every permission but $NewName, the tenant holds a grant for each of those, and it also
+            # declares a role of another resource. The new permission's role id is granted on ANOTHER resource, which must never count as the Graph grant.
+            function Invoke-RerunOnExistingApp {
+                param([string]$NewName)
+                $harness = {
+                    param($ConfigText, $Step6Text, $Step8Text, $NewName)
+                    $ErrorActionPreference = 'Continue'
+                    $calls = @{ Declared = $null; Created = [System.Collections.Generic.List[string]]::new(); Order = [System.Collections.Generic.List[string]]::new() }
+                    function Write-Host { }
+                    function Write-ErrorDetail { param($ErrorRecord) }
+                    function Start-Sleep { param($Seconds) }
+                    function Read-Host { throw 'Stub: a re-run that needs no answer must not prompt' }
+                    . ([scriptblock]::Create($ConfigText))
+                    foreach ($seed in $graphPermissions) { $graphPermGranted[$seed] = 'Failed' }
+                    $graphRoles = @(foreach ($name in @(@($graphPermissions) + $NewName | Select-Object -Unique)) { [pscustomobject]@{ Value = $name; Id = "role-$name" } })
+                    function Get-MgServicePrincipal {
+                        [CmdletBinding()]
+                        param([string]$Filter, [string]$Select)
+                        return [pscustomobject]@{ Id = 'graph-resource-sp'; AppId = '00000003-0000-0000-c000-000000000000'; AppRoles = $graphRoles }
+                    }
+                    function Get-MgApplication {
+                        [CmdletBinding()]
+                        param([string]$ApplicationId)
+                        $earlierGraphAccess = @(foreach ($name in $graphPermissions) { if ($name -ne $NewName) { [pscustomobject]@{ Id = "role-$name"; Type = 'Role' } } })
+                        return [pscustomobject]@{ RequiredResourceAccess = @(
+                            [pscustomobject]@{ ResourceAppId = '00000003-0000-0000-c000-000000000000'; ResourceAccess = $earlierGraphAccess }
+                            [pscustomobject]@{ ResourceAppId = '00000002-0000-0ff1-ce00-000000000000'; ResourceAccess = @([pscustomobject]@{ Id = 'exchange-manage-as-app-role'; Type = 'Role' }) }) }
+                    }
+                    function Update-MgApplication {
+                        [CmdletBinding()]
+                        param([string]$ApplicationId, $RequiredResourceAccess, $KeyCredentials)
+                        $calls.Declared = $RequiredResourceAccess
+                        $calls.Order.Add('declare')
+                    }
+                    function Get-MgServicePrincipalAppRoleAssignment {
+                        [CmdletBinding()]
+                        param([string]$ServicePrincipalId, [switch]$All)
+                        foreach ($name in $graphPermissions) { if ($name -ne $NewName) { [pscustomobject]@{ AppRoleId = "role-$name"; ResourceId = 'graph-resource-sp' } } }
+                        [pscustomobject]@{ AppRoleId = "role-$NewName"; ResourceId = 'another-resource-sp' }
+                    }
+                    function New-MgServicePrincipalAppRoleAssignment {
+                        [CmdletBinding()]
+                        param([string]$ServicePrincipalId, [string]$PrincipalId, [string]$ResourceId, [string]$AppRoleId)
+                        $calls.Created.Add("$ResourceId/$AppRoleId")
+                        $calls.Order.Add('consent')
+                        return [pscustomobject]@{ Id = 'new-assignment' }
+                    }
+                    $app = [pscustomobject]@{ Id = '22222222-3333-4444-5555-666666666666'; AppId = '11111111-2222-3333-4444-555555555555' }
+                    $servicePrincipal = [pscustomobject]@{ Id = '99999999-8888-7777-6666-555555555555' }
+                    . ([scriptblock]::Create($Step6Text))
+                    . ([scriptblock]::Create($Step8Text))
+                    return [pscustomobject]@{
+                        Declared      = $calls.Declared
+                        Created       = [string[]]@($calls.Created)
+                        Order         = [string[]]@($calls.Order)
+                        Granted       = $graphPermGranted.Clone()
+                        PermissionIds = [string[]]@($permissionIds)
+                        Requested     = [string[]]@($graphPermissions)
+                    }
+                }
+                return & $harness $script:rerunConfigText $script:rerunStep6Text $script:rerunStep8Text $NewName
+            }
+        }
+
+        It 'STEP 6 re-declares the whole Graph block from $graphPermissions (the new role included, the other resource kept)' {
+            $run = Invoke-RerunOnExistingApp -NewName 'DeviceManagementApps.Read.All'
+            $run.Declared | Should -Not -BeNullOrEmpty -Because 'STEP 6 must call Update-MgApplication -RequiredResourceAccess on the existing app'
+            $graphBlock = @($run.Declared | Where-Object { $_.ResourceAppId -eq '00000003-0000-0000-c000-000000000000' })
+            $graphBlock.Count | Should -Be 1
+            $declaredIds = @($graphBlock[0].ResourceAccess | ForEach-Object { $_.Id })
+            $declaredIds | Should -Contain 'role-DeviceManagementApps.Read.All' -Because 'the permission added by a later release must be declared on the existing app'
+            $declaredIds.Count | Should -Be $run.Requested.Count -Because 'the Graph block is rebuilt from $graphPermissions: one role for each, no more'
+            @($graphBlock[0].ResourceAccess | Where-Object { $_.Type -ne 'Role' }).Count | Should -Be 0 -Because 'an application permission is declared as a Role'
+            @($run.Declared | Where-Object { $_.ResourceAppId -eq '00000002-0000-0ff1-ce00-000000000000' }).Count | Should -Be 1 -Because 'the block of another resource is kept'
+            $run.PermissionIds | Should -Contain 'role-DeviceManagementApps.Read.All' -Because 'STEP 8 consents on the ids STEP 6 collected'
+        }
+
+        It 'STEP 8 then grants only the permission the tenant has no grant for, records it Granted, and does so after the declaration' {
+            $run = Invoke-RerunOnExistingApp -NewName 'DeviceManagementApps.Read.All'
+            $run.Created.Count | Should -Be 1 -Because 'every other permission already has its grant, and the new role id granted on another resource is not a Graph grant'
+            $run.Created[0] | Should -BeExactly 'graph-resource-sp/role-DeviceManagementApps.Read.All'
+            $run.Granted['DeviceManagementApps.Read.All'] | Should -Be 'Granted'
+            $run.Order[0] | Should -BeExactly 'declare'
+            $run.Order[-1] | Should -BeExactly 'consent'
+        }
+    }
+}

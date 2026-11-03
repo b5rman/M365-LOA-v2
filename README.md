@@ -144,6 +144,7 @@ The setup script grants these application permissions; all are read-only except
 | RoleManagement.Read.Directory | Admin and PIM role assignments |
 | CloudLicensing.Read.All | Trial state, assignment errors, waiting members. A beta preview API: a 403 here does not by itself mean consent failed, and the run continues without it |
 | DeviceManagementManagedDevices.Read.All | Intune managed devices |
+| DeviceManagementApps.Read.All | Intune app protection and app configuration policies, read to see whether app protection without device enrollment depends on Intune. Without it the run continues with a warning, but the Business Premium to Business Standard and E3 to E1 downgrade cards book no saving until consent is granted, because the app-protection dependency could not be checked |
 | CloudPC.Read.All | Windows 365 Cloud PCs and their usage |
 | CallRecords.Read.All | PSTN and Direct Routing call records; the calling-plan checks fall back without it |
 | AuditLogsQuery.Read.All | The Purview audit log searches. Counts activity only and keeps no file names, URLs, message content or raw audit records. Without it the collection is skipped with a warning and the audit-log columns stay blank. Microsoft's page for reading a search's status names `ThreatIntelligence.Read.All` instead, which is not requested: a refused status read shows as a warning naming the permission, never as a zero |
