@@ -11680,6 +11680,27 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
         ($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
     }
 
+    # Lane A (2026-11-02). The card checks admin roles, directory-role PIM eligibility/activation and risk-based CA. PIM for Groups,
+    # activation approvers, access reviews and access packages are never read, so the old "(no PIM)" claimed more than was checked:
+    # the normal arm now names the check that WAS made. TEXT ONLY -- the figure is the P2 to P1 difference as before.
+    It 'Normal arm names the check it made -- no directory-role PIM eligibility, never "(no PIM)" -- and books the P2 to P1 difference at Medium as before' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('AAD_PREMIUM_P2')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -MatchExactly 'but is not an admin \(no directory-role PIM eligibility\) and not in scope for Risk-Based CA\.'
+        $rec.Text | Should -Not -Match '\(no PIM\)' -Because 'PIM for Groups, approvers, access reviews and access packages are not read, so a bare "no PIM" over-claims'
+        $expectedAnnual = [math]::Round(([math]::Round((Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') - (Get-SkuMonthlyPrice 'AAD_PREMIUM'), 2)) * 12, 2)
+        $expectedAnnual | Should -BeGreaterThan 0 -Because 'non-vacuity: the catalogue prices P2 above P1, so the downgrade books'
+        $rec.Savings | Should -BeOfType ([decimal])
+        $rec.Savings | Should -Be $expectedAnnual
+        $rec.Confidence | Should -BeExactly 'Medium'
+        $rec.Tier | Should -Be 2
+        @($rec.Metadata.FlaggedSkus).Count | Should -Be 1
+        (@($rec.Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'AAD_PREMIUM_P2'
+    }
+
     Context 'RC2 (finding #69) -- PIM/admin-role/CA scope unverified on a failed Graph fetch' {
         function script:New-Entra200Ctx {
             $ctx = New-BaseUserContext
@@ -11700,8 +11721,10 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec.Text | Should -Match 'could not be verified'
             # Self-review fix: must not ALSO assert the same signal as a confirmed negative --
             # the original wording said "no PIM eligibility" unconditionally, contradicting the
-            # "could not be verified" clause for the exact check that failed.
-            $rec.Text | Should -Not -Match 'no PIM eligibility'
+            # "could not be verified" clause for the exact check that failed. Lane A (2026-11-02) reworded the
+            # confirmed clause to "has no directory-role PIM eligibility", so the guard points at the CURRENT
+            # words: a guard on the old phrase would pass vacuously now that nothing can say it.
+            $rec.Text | Should -Not -Match 'no directory-role PIM eligibility'
             # The two checks that DID load are still stated as confirmed facts.
             $rec.Text | Should -Match 'is not an admin'
             $rec.Text | Should -Match 'is not in scope for Risk-Based CA'
@@ -11715,8 +11738,11 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'admin role assignments'
+            # The failed-check list starts its own sentence, so it starts with a capital: both dashboards split a body on a
+            # stop followed by a capital, and the lowercase start glued this sentence onto the previous bullet (lane A, 2026-11-02).
+            $rec.Text | Should -MatchExactly '\. Admin role assignments could not be verified'
             $rec.Text | Should -Not -Match 'is not an admin' -Because 'admin role assignments could not be verified -- must not also assert "not an admin" as confirmed fact'
-            $rec.Text | Should -Match 'no PIM eligibility'
+            $rec.Text | Should -Match 'has no directory-role PIM eligibility'
             $rec.Text | Should -Match 'is not in scope for Risk-Based CA'
         }
 
@@ -11740,7 +11766,7 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec.Text | Should -Match 'PIM role eligibility'
             $rec.Text | Should -Match 'admin role assignments'
             $rec.Text | Should -Match 'Risk-Based Conditional Access scope'
-            $rec.Text | Should -Not -Match 'no PIM eligibility'
+            $rec.Text | Should -Not -Match 'no directory-role PIM eligibility'
             $rec.Text | Should -Not -Match 'is not an admin'
             $rec.Text | Should -Not -Match 'is not in scope for Risk-Based CA'
         }
@@ -11750,6 +11776,41 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
             $rec.Confidence | Should -Be 'Medium'
+        }
+
+        # Lane A (2026-11-02): every fetch-failed combination books what it booked, at Review, with the stamp, and words each
+        # check from its OWN fetch: a loaded check is a confirmed fact in its own words (the PIM one now says what was read,
+        # directory-role eligibility), a failed check is named as unverified, and the failed-check list -- which starts a sentence
+        # -- starts with a capital, because the dashboards split on a stop followed by a capital (a lowercase start glued
+        # "admin role assignments could not be verified" onto the previous bullet, measured on the render chain).
+        It 'Fetch-failed combination <Name>: the same Savings at Review, stamped, each loaded check a confirmed fact in its own words, and the failed-check sentence starts with a capital' -ForEach @(
+            @{ Name = 'P';   Pim = $false; Admin = $true;  Ca = $true }
+            @{ Name = 'A';   Pim = $true;  Admin = $false; Ca = $true }
+            @{ Name = 'C';   Pim = $true;  Admin = $true;  Ca = $false }
+            @{ Name = 'PA';  Pim = $false; Admin = $false; Ca = $true }
+            @{ Name = 'PC';  Pim = $false; Admin = $true;  Ca = $false }
+            @{ Name = 'AC';  Pim = $true;  Admin = $false; Ca = $false }
+            @{ Name = 'PAC'; Pim = $false; Admin = $false; Ca = $false }
+        ) {
+            $ctx = New-Entra200Ctx
+            $tenant = New-TestTenantContext
+            $tenant.PimDataLoaded = $Pim; $tenant.AdminRolesLoaded = $Admin; $tenant.CaDataLoaded = $Ca
+            $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $tenant
+            $results.Count | Should -Be 1
+            $rec = $results[0]
+            $expectedAnnual = [math]::Round(([math]::Round((Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') - (Get-SkuMonthlyPrice 'AAD_PREMIUM'), 2)) * 12, 2)
+            $expectedAnnual | Should -BeGreaterThan 0 -Because 'non-vacuity: the downgrade books on this catalogue'
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be $expectedAnnual -Because 'a failed fetch demotes the card, it does not zero it'
+            $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Tier | Should -Be 2
+            (@($rec.Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'AAD_PREMIUM_P2'
+            # A loaded check is stated as a confirmed fact, in its own words, and ONLY then.
+            if ($Pim)   { $rec.Text | Should -MatchExactly 'has no directory-role PIM eligibility' } else { $rec.Text | Should -Not -Match 'no directory-role PIM eligibility' }
+            if ($Admin) { $rec.Text | Should -MatchExactly 'is not an admin' } else { $rec.Text | Should -Not -Match 'is not an admin' }
+            if ($Ca)    { $rec.Text | Should -MatchExactly 'is not in scope for Risk-Based CA' } else { $rec.Text | Should -Not -Match 'is not in scope for Risk-Based CA' }
+            # The failed-check list opens a sentence, so it opens with a capital (case-sensitive: [A-Z] must not match a lowercase start).
+            $rec.Text | Should -MatchExactly '(?<=\. )[A-Z][^.]* could not be verified this run \(Graph fetch failed\)' -Because 'the sentence that names the failed checks must split off its own bullet'
         }
     }
 }
@@ -12165,6 +12226,102 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
             $rec.Text | Should -Match 'strip that identity and information-protection coverage too'
             $rec.Confidence | Should -Be 'Review'
             Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+        }
+    }
+
+    # Lane A (2026-11-02). The audit reads Intune ENROLLED devices only (Graph managedDevices). Intune app protection without
+    # enrollment (MAM-WE) is never collected -- the app has no DeviceManagementApps.Read.All -- so "0 enrolled devices" proves that no
+    # device management (MDM) is in use and says nothing about app protection. The zero-device text of the standalone arm and of both
+    # EMS arms therefore says exactly that, in the SAME sentence (one local, assigned once above the three-way branch). TEXT ONLY:
+    # Savings stays 0, Tier 2, Confidence Medium (standalone) / Review (EMS). The per-device arm (a per-device licence makes no
+    # per-user app-protection claim) and the web-only branch (devices ARE enrolled) are byte-identical and pinned below.
+    Context 'Lane A -- the zero-device text says what was measured (no device management, MDM) and that app protection without enrollment (MAM) was not assessed' {
+        BeforeAll {
+            $script:laMam225 = 'No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.'
+            function script:Get-La225Rec {
+                param([string]$Sku)
+                $ctx = New-BaseUserContext
+                $ctx.ManagedDeviceCount = 0
+                $ctx.SkuList = @($Sku)
+                $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+                $ctx.EffectiveSkuSet.Add($Sku) | Out-Null
+                $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+                $results.Count | Should -Be 1 -Because "$Sku with 0 enrolled devices produces exactly one INTUNE_SHELFWARE card"
+                return $results[0]
+            }
+        }
+
+        It '<Name>: the 0-device text is the lead, the MAM sentence and the untouched rest, word for word' -ForEach @(
+            @{ Name = 'standalone INTUNE_A'; Sku = 'INTUNE_A'
+               Lead = 'User holds a standalone Intune license but has 0 enrolled devices.'
+               Rest = 'Removing the standalone license or enrolling devices may be worth considering once app protection use is reviewed.' }
+            @{ Name = 'EMS E3 (EMS)'; Sku = 'EMS'
+               Lead = 'User holds Enterprise Mobility + Security E3 but has 0 enrolled devices.'
+               Rest = 'Enterprise Mobility + Security E3 is a suite -- Intune is only one of its workloads; it also bundles Entra ID P1 (Conditional Access) and Azure Information Protection P1. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim once app protection use is reviewed.' }
+            @{ Name = 'EMS E5 (EMSPREMIUM)'; Sku = 'EMSPREMIUM'
+               Lead = 'User holds Enterprise Mobility + Security E5 but has 0 enrolled devices.'
+               Rest = 'Enterprise Mobility + Security E5 is a suite -- Intune is only one of its workloads; it also bundles Entra ID P1 and P2 (Conditional Access, Privileged Identity Management, Identity Protection), Azure Information Protection P1, Microsoft Defender for Identity, and Microsoft Defender for Cloud Apps. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim once app protection use is reviewed.' }
+        ) {
+            (Get-La225Rec $Sku).Text | Should -BeExactly "$Lead $script:laMam225 $Rest"
+        }
+
+        # cubic on PR #395: the card says app protection was not assessed, so every removal it offers must wait for that review --
+        # the standalone arm already did; the EMS arms offered the suite for reclaim once only its other workloads were reviewed.
+        It '<Name>: the removal it offers waits for an app-protection review, since app protection was not assessed' -ForEach @(
+            @{ Name = 'standalone INTUNE_A'; Sku = 'INTUNE_A'; Offer = 'may be worth considering' }
+            @{ Name = 'EMS E3 (EMS)'; Sku = 'EMS'; Offer = 'may be a candidate for reclaim' }
+            @{ Name = 'EMS E5 (EMSPREMIUM)'; Sku = 'EMSPREMIUM'; Offer = 'may be a candidate for reclaim' }
+        ) {
+            $text = (Get-La225Rec $Sku).Text
+            @([regex]::Matches($text, [regex]::Escape($Offer))).Count | Should -Be 1 -Because 'the card makes exactly one removal offer'
+            $text | Should -Match ([regex]::Escape("$Offer once app protection use is reviewed.")) -Because 'the offer is conditioned on the app-protection review the card says was not done'
+        }
+
+        It '<Name>: the MAM sentence stands exactly once, and the old claims -- "MDM/MAM", "entirely unused", "appears unused" -- are gone' -ForEach @(
+            @{ Name = 'standalone INTUNE_A'; Sku = 'INTUNE_A' }
+            @{ Name = 'EMS E3 (EMS)'; Sku = 'EMS' }
+            @{ Name = 'EMS E5 (EMSPREMIUM)'; Sku = 'EMSPREMIUM' }
+        ) {
+            $text = (Get-La225Rec $Sku).Text
+            @([regex]::Matches($text, [regex]::Escape($script:laMam225))).Count | Should -Be 1 -Because 'the standalone and EMS arms share one sentence, used once'
+            $text | Should -Not -Match 'MDM/MAM' -Because 'a zero enrolled-device count proves no MDM, and nothing about app protection'
+            $text | Should -Not -Match 'entirely unused'
+            $text | Should -Not -Match 'appears unused'
+        }
+
+        It '<Name>: text only -- Savings stays 0 (a decimal), Tier 2, Confidence <Confidence>' -ForEach @(
+            @{ Name = 'standalone INTUNE_A'; Sku = 'INTUNE_A'; Confidence = 'Medium' }
+            @{ Name = 'EMS E3 (EMS)'; Sku = 'EMS'; Confidence = 'Review' }
+            @{ Name = 'EMS E5 (EMSPREMIUM)'; Sku = 'EMSPREMIUM'; Confidence = 'Review' }
+        ) {
+            $rec = Get-La225Rec $Sku
+            $rec.Tag | Should -BeExactly 'INTUNE_SHELFWARE'
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -BeExactly $Confidence
+        }
+
+        It 'The per-device arm (INTUNE_A_D) is byte-identical and makes no app-protection claim for a per-device licence' {
+            $rec = Get-La225Rec 'INTUNE_A_D'
+            $rec.Text | Should -BeExactly 'User holds a per-device Intune license but has 0 enrolled devices. The device account or shared/kiosk terminal may have been retired -- review whether the license can be released.'
+            $rec.Text | Should -Not -MatchExactly 'MAM'
+            $rec.Text | Should -Not -Match 'app protection'
+            $rec.Confidence | Should -BeExactly 'Medium'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'The web-only branch (devices ARE enrolled) is byte-identical and carries no app-protection sentence' {
+            $ctx = New-BaseUserContext
+            $ctx.ManagedDeviceCount = 2
+            $ctx.SkuList = @('INTUNE_A')
+            $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+            $ctx.EffectiveSkuSet.Add('INTUNE_A') | Out-Null
+            $ctx.UsesWeb = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 1
+            $results[0].Text | Should -BeExactly 'User holds a standalone Intune/EMS license, and 2 enrolled devices are actively managed (compliance policies, configuration profiles, and encryption enforcement apply regardless of app usage), but telemetry shows 100% web-only M365 app access (no desktop apps, no mobile apps, no Teams desktop/mobile) -- review whether continued device enrollment is still required for this user''s working pattern. If Entra ID P1 alone (via Conditional Access) would suffice instead, note that the enrolled device(s) would first need to be unenrolled, and any compliant-device CA grant would no longer be available without Intune.'
+            $results[0].Text | Should -Not -Match 'app protection'
         }
     }
 }

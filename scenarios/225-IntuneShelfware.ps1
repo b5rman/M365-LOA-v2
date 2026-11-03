@@ -44,6 +44,12 @@
         if ($managedDevicesLoaded -and $userManagedDevices -eq 0) {
             # Tier 1: zero enrolled devices - standalone Intune/EMS is pure shelfware
             $rec = [Recommendation]::new()
+            # What a zero enrolled-device count measures: the audit reads Intune ENROLLED devices (Graph managedDevices), so 0 proves that no
+            # device management (MDM) is in use. Intune app protection without enrollment (MAM-WE) is never collected -- the app has no
+            # DeviceManagementApps.Read.All -- so the count says nothing about it, and the card must not call the Intune workload unused on the
+            # strength of it. ONE sentence, assigned once and used by BOTH the EMS arm and the standalone arm below (lockstep); the
+            # per-device arm keeps its own text. TEXT ONLY: Savings stays 0, the Tier and both Confidence lines below are untouched.
+            $mamNote225 = 'No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.'
             if ($hasDeviceLicenseOnly) {
                 $rec.Text = "User holds a per-device Intune license but has 0 enrolled devices. The device account or shared/kiosk terminal may have been retired -- review whether the license can be released."
             } elseif ($matchedEmsSuite.Count -gt 0) {
@@ -243,9 +249,11 @@
                     # which contradicts the disclosure sentence two clauses later.
                     'would strip that identity and information-protection coverage from this suite'
                 } else { 'would strip that identity and information-protection coverage too' }
-                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote$isClaimedOutNote$isE5NoSurvivorCaveat"
+                # The reclaim offer waits for the app-protection review, like the standalone arm below: $mamNote225 says
+                # app protection was not assessed, so the bundled-workload review alone cannot clear the suite (cubic, PR #395).
+                $rec.Text = "User holds $emsName but has 0 enrolled devices. $mamNote225 $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim once app protection use is reviewed.$isSurvivesNote$isClaimedOutNote$isE5NoSurvivorCaveat"
             } else {
-                $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
+                $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. $mamNote225 Removing the standalone license or enrolling devices may be worth considering once app protection use is reviewed."
             }
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             # EMS/EMS E5 removal is genuinely conditional on the identity/security workloads also

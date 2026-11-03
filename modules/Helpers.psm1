@@ -686,7 +686,11 @@ function Get-IntuneDependencyFinding {
         $verb = if ($count -eq 1) { 'was' } else { 'were' }
         return " Office 365 E1 includes no Intune: $count Intune-enrolled $dev $verb found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade."
     }
-    return " No Intune-enrolled devices were found for this account, so no device-management dependency was detected."
+    # What a zero count measures: the audit reads Intune ENROLLED devices (Graph managedDevices), so 0 proves that no device management (MDM) is in use.
+    # Intune app protection without enrollment (MAM-WE) is never collected (the app has no DeviceManagementApps.Read.All), so the sentence says it was
+    # not assessed instead of reading as a clean bill for everything Intune does. ONE sentence ON PURPOSE: 255 appends this to a card that already
+    # renders 7, 8 or 9 bullets, so a second sentence would add a bullet to a card with none to spare (the 7-bullet budget).
+    return " No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed."
 }
 
 function Get-ExoRetentionLicenseNote {
