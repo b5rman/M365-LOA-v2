@@ -803,6 +803,14 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.CoveredUpns.Contains('dave@contoso.com') | Should -BeFalse -Because "a filter type that is $Shape is not the text none"
             $e.PossiblyCoveredUpns.Contains('dave@contoso.com') | Should -BeTrue
         }
+        It 'a filter-type key that is PRESENT but null is filtered, never unfiltered: a value nobody can read is not the text none (review note N10)' {
+            $assign = @{ id = 'ZZCANARY-assignment-null'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $script:mamG[1]; deviceAndAppManagementAssignmentFilterType = $null } }
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @($assign)
+            Set-MamGroup -Id $script:mamG[1] -Members 'dave@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.CoveredUpns.Contains('dave@contoso.com') | Should -BeFalse
+            $e.PossiblyCoveredUpns.Contains('dave@contoso.com') | Should -BeTrue
+        }
         It 'reads the per-type lists from BETA (the union list and the registrations stay v1.0), because only the beta assignment target documents the filter properties' {
             Initialize-MamWorld
             $e = (Invoke-Mam).Evidence

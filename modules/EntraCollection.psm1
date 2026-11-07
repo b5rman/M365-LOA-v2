@@ -471,17 +471,15 @@ function ConvertTo-IntuneAppTypeInfo {
 
 function Test-IntuneAppTargetFiltered {
     # Is an assignment target filtered? Unfiltered ONLY when the target carries the key deviceAndAppManagementAssignmentFilterType with the value 'none'
-    # (trimmed, any case) or an empty / null value, AND its deviceAndAppManagementAssignmentFilterId is absent, null or blank. Every other shape is
-    # filtered: the type key absent, include, exclude, an unknown or non-text value, a filter id present. A filter this audit cannot read must never
-    # become certainty: an ABSENT key is not "no filter" (a read that cannot return the properties would show it for every assignment).
+    # (trimmed, any case) or an empty text, AND its deviceAndAppManagementAssignmentFilterId is absent, null or blank. Every other shape is
+    # filtered: the type key absent or null, include, exclude, an unknown or non-text value, a filter id present. A filter this audit cannot read must
+    # never become certainty: an ABSENT or NULL key is not "no filter" (a read that cannot return the properties would show it for every assignment).
     param($Target)
     if (-not (Test-IntuneAppItemKey -Item $Target -Key 'deviceAndAppManagementAssignmentFilterType')) { return $true }
     $filterType = Get-IntuneAppItemValue -Item $Target -Key 'deviceAndAppManagementAssignmentFilterType'
-    if ($null -ne $filterType) {
-        if ($filterType -isnot [string]) { return $true }
-        $filterType = $filterType.Trim()
-        if ($filterType -ne '' -and $filterType -ine 'none') { return $true }
-    }
+    if ($filterType -isnot [string]) { return $true }
+    $filterType = $filterType.Trim()
+    if ($filterType -ne '' -and $filterType -ine 'none') { return $true }
     $filterId = Get-IntuneAppItemValue -Item $Target -Key 'deviceAndAppManagementAssignmentFilterId'
     if ($null -eq $filterId) { return $false }
     if ($filterId -isnot [string]) { return $true }
