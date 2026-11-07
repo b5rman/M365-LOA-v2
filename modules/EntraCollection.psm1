@@ -1153,8 +1153,9 @@ function Get-EntraGovernanceEvidence {
             $target = Get-IntuneAppItemValue -Item $assignment -Key 'target'
             if ($target -isnot [System.Collections.IDictionary]) { Add-GovOpenAll 'AccessPackages' 'Unidentified'; continue }
             $subjectType = Get-IntuneAppItemValue -Item $target -Key 'subjectType'
-            # A service principal target is no person; a missing subject type could be one.
-            if ($subjectType -is [string] -and $subjectType.Trim() -ne '' -and $subjectType.Trim() -ine 'user') { continue }
+            # A service principal target is no person. Any other subject type (user, notSpecified, unknownFutureValue, none) could be one, so it is read
+            # through IdToUpn: an object id that is no audited account adds nothing anyway.
+            if ($subjectType -is [string] -and $subjectType.Trim() -ieq 'servicePrincipal') { continue }
             $objectId = Get-GovId (Get-IntuneAppItemValue -Item $target -Key 'objectId')
             if ($objectId -eq '') { Add-GovOpenAll 'AccessPackages' 'Unidentified'; continue }
             $upn = Get-GovUpnById $objectId

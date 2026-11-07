@@ -34,10 +34,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 385,140 seats
-# (393 shapes x 245 stacks x 2 families x 2 PstnData states) -- 2026-11-07 (Lane C: the Entra governance evidence scenario 200 reads, TenantContext key EntraGovernance)
-# added the worker op _EntraGovernance, six traits (govAbsent, govPresent, govUnknownScope, govUnknownDiscovery, govSettled, govNamed) and nine shapes, six on the active member
-# and three on the dormant member; no stack (the P2 stacks it needs were already in the grid); 376,320 seats before it -- 2026-11-07 (Lane B, B2, the owner's per-account ruling: an unresolved reach caused by an unfinished read follows B-Unknown,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 386,120 seats
+# (394 shapes x 245 stacks x 2 families x 2 PstnData states) -- 2026-11-07 (Lane C: the Entra governance evidence scenario 200 reads, TenantContext key EntraGovernance)
+# added the worker op _EntraGovernance, six traits (govAbsent, govPresent, govUnknownScope, govUnknownDiscovery, govSettled, govNamed) and ten shapes, six on the active member,
+# three on the dormant member and one on the dormant member on a litigation hold; no stack (the P2 stacks it needs were already in the grid); 376,320 seats before it -- 2026-11-07 (Lane B, B2, the owner's per-account ruling: an unresolved reach caused by an unfinished read follows B-Unknown,
 # and one failed group read must not make every other account Unknown) gave the evidence two keys, UnresolvedUpns and UnresolvedAllExcept, taught the worker op _IntuneAppProtection
 # both, re-stated mamUnresolved through UnresolvedAllExcept, and added two traits, mamResolvedPartial and mamUnresolvedNamed, each on the two base seats the other mam traits use
 # (four shapes); no stack -- 2026-11-03, later (Lane B, B2: scenario 256's Exchange-only downgrade reads the Intune app-protection evidence
@@ -1745,6 +1745,8 @@
         nonGuestDormantGovAbsent          = @('dormant', 'govAbsent')
         nonGuestDormantGovPresent         = @('dormant', 'govPresent')
         nonGuestDormantGovUnknownScope    = @('dormant', 'govUnknownScope')
+        # Review F1: a dormant member on a confirmed litigation hold (040's removal is hold-blocked: a route for 200, not a stand-down for 232) beside Unknown.
+        nonGuestDormantHoldGovUnknownScope = @('dormant', 'hold', 'govUnknownScope')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

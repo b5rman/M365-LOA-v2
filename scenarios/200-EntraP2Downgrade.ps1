@@ -142,6 +142,10 @@
             }
             $caveat200.Text = "Another assessment books removing this account's licenses, the standalone Entra ID P2 included.$caveatBody200$($govText200.Azure)"
             $caveat200.Savings = 0; $caveat200.Tier = 2; $caveat200.Confidence = 'Review'; $caveat200.Priority = $govCardPriority200
+            # Under Unknown the caveat is 200's withheld downgrade, so it carries the marker 232 follows: Test-WholeAccountRouteBooked reads a hold-blocked
+            # removal as a route (default readings), while 232 reads it hold-safe and stays live beside it, and without the marker its consolidation of this
+            # same Entra ID P2 would book on the unresolved evidence (Fable review F1).
+            if ($gov200.State -eq 'Unknown') { $caveat200.Metadata = @{ GovernanceUnresolved = $true } }
             return $caveat200
         }
 

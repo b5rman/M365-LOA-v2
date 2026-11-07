@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 393 -Because '348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (9 governance evidence shapes)'
+        $script:grid.Shapes.Count | Should -Be 394 -Because '348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes)'
         $script:grid.Stacks.Count | Should -Be 245
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 385140
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 386120
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -5989,14 +5989,15 @@ Describe 'SeatSweep.Worker.ps1 -- the Entra governance evidence op _EntraGoverna
         $evidence.UnresolvedAllExcept.GetType().Name | Should -Be 'List`1'
         (Get-EntraGovernanceState -Ctx @{ UPN = 'testuser@contoso.com' } -Tenant @{ EntraGovernance = $evidence }).State | Should -Be $State
     }
-    It 'nine gov shapes, each the active or dormant base seat plus one gov trait' {
+    It 'ten gov shapes, each the active or dormant base seat (one on a litigation hold) plus one gov trait' {
         $shapes = @($script:egwGrid.Shapes.Keys | Where-Object { $_ -like '*Gov*' })
-        $shapes.Count | Should -Be 9
+        $shapes.Count | Should -Be 10
         foreach ($name in $shapes) {
             $traits = @($script:egwGrid.Shapes[$name])
-            $traits.Count | Should -Be 2
+            $traits.Count | Should -BeIn @(2, 3)
             $traits[0] | Should -BeIn @('active', 'dormant')
-            $traits[1] | Should -BeLike 'gov*'
+            if ($traits.Count -eq 3) { $traits[1] | Should -Be 'hold' }
+            $traits[-1] | Should -BeLike 'gov*'
         }
     }
     It 'refuses a state no run produces: <Name>' -ForEach @(

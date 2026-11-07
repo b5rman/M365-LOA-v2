@@ -390,10 +390,10 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
     }
 
     It 'AccessPackages: a delivered user target counts; a service principal target does not; a user target with no id is open' {
-        Set-EgRoute $script:egPkgUri @{ value = @(@{ id = 'a'; target = @{ subjectType = 'user'; objectId = $script:egU[1]; displayName = 'ZZCANARY' } }, @{ id = 'b'; target = @{ subjectType = 'servicePrincipal'; objectId = $script:egU[2] } }) }
+        Set-EgRoute $script:egPkgUri @{ value = @(@{ id = 'a'; target = @{ subjectType = 'user'; objectId = $script:egU[1]; displayName = 'ZZCANARY' } }, @{ id = 'b'; target = @{ subjectType = 'servicePrincipal'; objectId = $script:egU[2] } }, @{ id = 'd'; target = @{ subjectType = 'notSpecified'; objectId = $script:egU[3] } }) }
         $ev = (Invoke-EgCollector).Evidence
         $ev.Complete | Should -BeTrue
-        @($ev.DependentUpns['AccessPackages']) | Should -Be @('user1@contoso.com')
+        @($ev.DependentUpns['AccessPackages'] | Sort-Object) | Should -Be @('user1@contoso.com', 'user3@contoso.com') -Because 'only a service principal is no person; notSpecified is read through IdToUpn'
         Set-EgRoute $script:egPkgUri @{ value = @(@{ id = 'c'; target = @{ subjectType = 'user' } }) }
         $ev = (Invoke-EgCollector).Evidence
         $ev.FeatureReasons['AccessPackages'] | Should -Be 'Unidentified'
@@ -620,6 +620,32 @@ Describe 'The 200 -> 232 chain, the two ordering rules, the user row and the exe
         (Invoke-Eg200 -Ctx $ctx -Tenant (New-EgTenant -NoKey) -Prior $prior).Count | Should -Be 0 -Because 'before the collector ran the stand-down is silent, as today'
         $route.Savings = 0
         (Invoke-Eg200 -Ctx $ctx -Tenant (New-EgTenant -Governance $unknownEv) -Prior $prior).Count | Should -Be 0 -Because 'control: a route at Savings 0 is not booked, so no caveat (and the presence-based dormancy stand-down returns nothing)'
+    }
+    It 'fixture 3b (review F1) -- a hold-blocked route is a route for 200 but not a stand-down for 232: under Unknown the caveat carries the marker and 232 follows (0 / Review / gap); control: an unstamped route stands 232 down itself' {
+        $ctx = New-EgCtx -Skus @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $tenant = New-EgTenant -Governance (New-EgEvidence -Reasons @{ AccessReviews = 'MissingScope' } -AllExcept @(@{ Feature = 'AccessReviews'; Except = @() }))
+        foreach ($holdBlocked in $true, $false) {
+            $route = [Recommendation]::new(); $route.Tag = 'DORMANT'; $route.Savings = 300; $route.Tier = 1; $route.Confidence = 'Review'; $route.Priority = 40
+            if ($holdBlocked) { $route.Metadata['HoldBlocked'] = $true }
+            $prior = @{ DORMANT = [System.Collections.Generic.List[Recommendation]]@($route) }
+            $caveat = Invoke-Eg200 -Ctx $ctx -Tenant $tenant -Prior $prior
+            $caveat.Count | Should -Be 1
+            $caveat[0].Savings | Should -Be 0
+            $caveat[0].Metadata['GovernanceUnresolved'] | Should -BeTrue -Because 'the caveat is 200''s withheld downgrade, so 232 must be able to follow it'
+            $prior['ENTRA_P2_DOWNGRADE'] = [System.Collections.Generic.List[Recommendation]]@($caveat[0])
+            $out232 = @(& (Get-EgDefinition 'ENTRA_SUITE_OVERLAP').Evaluate $ctx $prior $tenant | Where-Object { $_ })
+            $bundle = @($out232 | Where-Object Tag -eq 'ENTRA_BUNDLE')
+            if ($holdBlocked) {
+                $bundle.Count | Should -Be 1 -Because '232 reads the dormancy claim hold-safe, so it does not stand down beside a hold-blocked removal'
+                $bundle[0].Savings | Should -Be 0
+                $bundle[0].Confidence | Should -Be 'Review'
+                $bundle[0].Priority | Should -Be 282
+                $bundle[0].Text | Should -Match 'could not be assessed'
+                $bundle[0].Text | Should -Not -Match 'Potential savings'
+            } else {
+                $bundle.Count | Should -Be 0 -Because 'control: beside an unstamped booked removal 232 stands down on its own'
+            }
+        }
     }
     It 'the row with the route caveat books the route''s figure only' {
         $route = [Recommendation]::new(); $route.Tag = 'DORMANT'; $route.Category = 'Dormant'; $route.Savings = 300; $route.Tier = 1; $route.Confidence = 'High'; $route.Priority = 40
