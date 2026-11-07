@@ -6732,6 +6732,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
         @($world.PossiblyCoveredUpns) | Should -Be @('yuri@contoso.com') -Because 'non-vacuity: the filtered policy does reach her'
         $seat = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPE_E3' -Evidence $world
         $seat.Scope | Should -BeExactly 'Unresolved'
+        @($seat.Recs | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 -Because 'non-vacuity: the card fires and is shown (a swallowed error would leave no card and a 0 row)'
         foreach ($rec in @($seat.Recs | Where-Object { $_.Tag -in $script:yurTags })) {
             $rec.Savings | Should -BeOfType ([decimal])
             $rec.Savings | Should -Be 0 -Because "$($rec.Tag): the all-users policy may reach her for certain once its exclusions are read"
