@@ -1530,9 +1530,9 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         [object]::ReferenceEquals($global:LoaMamEntraArgs.IdToUpn, $idToUpn) | Should -BeTrue -Because 'the collector gets SkuInventoryData.IdToUpn itself'
         [object]::ReferenceEquals($global:LoaMamEntraArgs.SkippedWarnings, $warnings) | Should -BeTrue -Because 'and the run''s own skipped-data list, so a warning it adds reaches the end-of-run summary'
     }
-    It 'with the real collector over empty lists returns a complete, empty evidence and exactly one key more than before' {
+    It 'with the real collector over empty lists returns a complete, empty evidence and exactly one key more than before (and Lane C''s EntraGovernance beside it)' {
         $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
-        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' | Sort-Object)
+        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' + 'EntraGovernance' | Sort-Object)
         $evidence = $result.IntuneAppProtection
         ($evidence -is [System.Collections.IDictionary]) | Should -BeTrue
         $evidence.Family | Should -BeExactly 'IntuneAppProtection'
@@ -1563,8 +1563,11 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         $result.AdminRolesLoaded | Should -BeTrue
         $result.CaDataLoaded | Should -BeTrue
         $result.ManagedDevicesLoaded | Should -BeTrue
-        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' | Sort-Object)
-        $warnings.Count | Should -Be 1
+        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' + 'EntraGovernance' | Sort-Object)
+        # Lane C: the governance collector reads through the same reader, so it fails the same way and says so in its own warning (one each).
+        $result.EntraGovernance.Loaded | Should -BeTrue
+        $result.EntraGovernance.Complete | Should -BeFalse
+        $warnings.Count | Should -Be 2
         (@($all | Where-Object { $_ -isnot [hashtable] } | ForEach-Object { [string]$_ }) -join ';') + ($warnings -join ';') | Should -Not -Match 'ZZCANARY|alice|contoso'
     }
 }

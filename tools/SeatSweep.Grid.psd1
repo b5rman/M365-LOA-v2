@@ -23,6 +23,9 @@
 #   _IntuneAppProtection = @{ plain data }  the Intune app-protection evidence (Lane B, B1) as plain data: Loaded, Complete, FailureReason, PolicyCount and ScopeComplete,
 #                     with optional UPN lists and counts. The worker builds the collector's own object from it (HashSets and a List of HashSets, which a data file cannot
 #                     hold) and sets it on the seat's tenant as IntuneAppProtection, a key a _Tenant may not set; a seat without the op has no such key (collector not run)
+#   _EntraGovernance = @{ plain data }  the Entra governance evidence (Lane C) as plain data: Loaded, Complete and FeatureReasons (each feature -> '' or its reason), with
+#                     optional DependentUpns / UnresolvedUpns (feature -> UPNs), UnresolvedAllExcept (@( @{ Feature; Except = @(UPNs) } )) and GroupDiscoveryComplete; set on
+#                     the seat's tenant as EntraGovernance, a key a _Tenant may not set; a seat without the op has no such key (collector not run)
 #   _LicenseStates  = @{ part number = spec }  when each held licence's own assignment state last changed, as Build-UserContext keeps it (ctx.LicenseStateBySku): the worker
 #                     writes one licenseAssignmentStates row per held part number the table covers and the swept tree's Get-LoaLicenseStateEvidence reads the rows against the
 #                     run's one instant. A spec is a NUMBER, an age in days (the row's lastUpdatedDateTime is that instant less the age, so a negative age is a date in the
@@ -31,8 +34,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 376,320 seats
-# (384 shapes x 245 stacks x 2 families x 2 PstnData states) -- 2026-11-07 (Lane B, B2, the owner's per-account ruling: an unresolved reach caused by an unfinished read follows B-Unknown,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 385,140 seats
+# (393 shapes x 245 stacks x 2 families x 2 PstnData states) -- 2026-11-07 (Lane C: the Entra governance evidence scenario 200 reads, TenantContext key EntraGovernance)
+# added the worker op _EntraGovernance, six traits (govAbsent, govPresent, govUnknownScope, govUnknownDiscovery, govSettled, govNamed) and nine shapes, six on the active member
+# and three on the dormant member; no stack (the P2 stacks it needs were already in the grid); 376,320 seats before it -- 2026-11-07 (Lane B, B2, the owner's per-account ruling: an unresolved reach caused by an unfinished read follows B-Unknown,
 # and one failed group read must not make every other account Unknown) gave the evidence two keys, UnresolvedUpns and UnresolvedAllExcept, taught the worker op _IntuneAppProtection
 # both, re-stated mamUnresolved through UnresolvedAllExcept, and added two traits, mamResolvedPartial and mamUnresolvedNamed, each on the two base seats the other mam traits use
 # (four shapes); no stack -- 2026-11-03, later (Lane B, B2: scenario 256's Exchange-only downgrade reads the Intune app-protection evidence
@@ -1093,6 +1098,31 @@
         licUnknown = @{ _LicenseStates = @{ '*' = '' } }
         licFuture  = @{ _LicenseStates = @{ '*' = -3 } }
         licMixed   = @{ _LicenseStates = @{ '*' = 400; 'M365_TEAMS_PREMIUM' = 5; 'MCOMEETADV' = 5; 'VISIOCLIENT' = 5; 'PROJECTPROFESSIONAL' = 5; 'PROJECTESSENTIALS' = 5; 'VISIOONLINE_PLAN1' = 5; 'PBI_PREMIUM_PER_USER' = 5; 'PBI_PREMIUM_PER_USER_ADDON' = 5 } }
+        # 2026-11-07, Lane C: the Entra governance evidence (EntraCollection's Get-EntraGovernanceEvidence; TenantContext key EntraGovernance) that scenario 200's Entra ID P2 ->
+        # P1 downgrade reads (and 232's consolidation of the same P2, which follows 200). A seat without one of these traits has NO EntraGovernance key -- the collector never ran,
+        # and 200 keeps its figure, confidence and text. Plain data under the worker op _EntraGovernance (SeatSweep.Worker.ps1, ConvertTo-SweepEntraGovernance). The account is the
+        # Base UPN; a set that does not hold it holds the colleague other.user@contoso.com.
+        #   govAbsent           -- a complete read, nobody depends on any feature: the booked figure stays, the measured features and the Azure exclusion are named
+        #   govPresent          -- the account is an eligible member of a PIM-managed group: Savings 0, the dependency named, no claim stamp (232 books on its own evidence)
+        #   govUnknownScope     -- the access reviews were refused for lack of consent (open for everyone): C-Unknown, Savings 0 at Review, 232 follows
+        #   govUnknownDiscovery -- PIM-managed groups could not all be discovered (PimGroups and Approvers open for everyone): C-Unknown
+        #   govSettled          -- a partial PIM for Groups read that settles THIS account (it is in Except): per account, Absent -- the booked figure stays
+        #   govNamed            -- a partial PIM for Groups read that names this account: Unknown for this account
+        govAbsent = @{ _EntraGovernance = @{ Loaded = $true; Complete = $true; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = ''; AccessPackages = '' } } }
+        govPresent = @{ _EntraGovernance = @{ Loaded = $true; Complete = $true; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = ''; AccessPackages = '' }
+            DependentUpns = @{ PimGroups = @('testuser@contoso.com', 'other.user@contoso.com') } } }
+        govUnknownScope = @{ _EntraGovernance = @{ Loaded = $true; Complete = $false; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = 'MissingScope'; AccessPackages = '' }
+            DependentUpns = @{ Approvers = @('other.user@contoso.com') }
+            UnresolvedAllExcept = @( @{ Feature = 'AccessReviews'; Except = @() } ) } }
+        govUnknownDiscovery = @{ _EntraGovernance = @{ Loaded = $true; Complete = $false; GroupDiscoveryComplete = $false
+            FeatureReasons = @{ PimGroups = 'GroupDiscovery'; Approvers = 'GroupDiscovery'; AccessReviews = ''; AccessPackages = '' }
+            UnresolvedAllExcept = @( @{ Feature = 'PimGroups'; Except = @() }, @{ Feature = 'Approvers'; Except = @() } ) } }
+        govSettled = @{ _EntraGovernance = @{ Loaded = $true; Complete = $false; FeatureReasons = @{ PimGroups = 'Partial'; Approvers = ''; AccessReviews = ''; AccessPackages = '' }
+            DependentUpns = @{ PimGroups = @('other.user@contoso.com') }
+            UnresolvedAllExcept = @( @{ Feature = 'PimGroups'; Except = @('testuser@contoso.com') } ) } }
+        govNamed = @{ _EntraGovernance = @{ Loaded = $true; Complete = $false; FeatureReasons = @{ PimGroups = 'Partial'; Approvers = ''; AccessReviews = ''; AccessPackages = '' }
+            UnresolvedUpns = @{ PimGroups = @('testuser@contoso.com') }
+            UnresolvedAllExcept = @( @{ Feature = 'PimGroups'; Except = @('testuser@contoso.com') } ) } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -1703,6 +1733,18 @@
         nonGuestActivePbiNoEventsLicUnknown       = @('active', 'pbiNoEvents', 'licUnknown')
         nonGuestActivePbiNoEventsLicFuture        = @('active', 'pbiNoEvents', 'licFuture')
         nonGuestActivePbiNoEventsLicMixed         = @('active', 'pbiNoEvents', 'licMixed')
+        # 2026-11-07, Lane C: the six governance evidence states on the active member (200 books its P2 -> P1 downgrade there: Entra ID P2 alone, beside Microsoft 365 E3 or
+        # Office 365 E3, and beside Governance, where 232's Entra Suite consolidation is the released route), and three on the dormant member, where a booked whole-account removal
+        # stands the downgrade advice down and the governance risk stays as a caveat (Unknown and Present) or nothing stays (Absent). The base seats are the controls.
+        nonGuestActiveGovAbsent           = @('active', 'govAbsent')
+        nonGuestActiveGovPresent          = @('active', 'govPresent')
+        nonGuestActiveGovUnknownScope     = @('active', 'govUnknownScope')
+        nonGuestActiveGovUnknownDiscovery = @('active', 'govUnknownDiscovery')
+        nonGuestActiveGovSettled          = @('active', 'govSettled')
+        nonGuestActiveGovNamed            = @('active', 'govNamed')
+        nonGuestDormantGovAbsent          = @('dormant', 'govAbsent')
+        nonGuestDormantGovPresent         = @('dormant', 'govPresent')
+        nonGuestDormantGovUnknownScope    = @('dormant', 'govUnknownScope')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

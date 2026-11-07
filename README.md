@@ -142,7 +142,12 @@ The setup script grants these application permissions; all are read-only except
 | AuditLog.Read.All | Sign-in activity and the non-interactive sign-in log |
 | Directory.Read.All | Required alongside `AuditLog.Read.All` for the non-interactive sign-in log (Graph checks tenant licensing on that call). The sign-in log needs Entra ID P1/P2; without it, or without consent, profiling is skipped and the dormancy and automation assessments keep their hedged wording |
 | Policy.Read.All | Conditional Access policies |
-| RoleManagement.Read.Directory | Admin and PIM role assignments |
+| RoleManagement.Read.Directory | Admin and PIM role assignments, and who approves PIM activations of Entra roles |
+| PrivilegedEligibilitySchedule.Read.AzureADGroup | PIM for Groups eligible members and owners, read to see whether an account depends on Entra ID P2 before its downgrade to P1 is assessed |
+| PrivilegedAssignmentSchedule.Read.AzureADGroup | PIM for Groups time-bound members and owners, for the same check |
+| RoleManagementPolicy.Read.AzureADGroup | Who approves PIM for Groups activations, for the same check |
+| AccessReview.Read.All | Access review reviewers and reviewed users, for the same check |
+| EntitlementManagement.Read.All | Access package assignees, for the same check. Without any of these five the run continues with a warning, but the Entra ID P2 to P1 downgrade (and the Entra Suite consolidation of the same Entra ID P2) books no saving until consent is granted, because the dependency could not be checked. Azure-resource PIM is not read |
 | CloudLicensing.Read.All | Trial state, assignment errors, waiting members. A beta preview API: a 403 here does not by itself mean consent failed, and the run continues without it |
 | DeviceManagementManagedDevices.Read.All | Intune managed devices |
 | DeviceManagementApps.Read.All | Intune app protection and app configuration policies, read to see whether app protection without device enrollment depends on Intune. Without it the run continues with a warning, but the Business Premium to Business Standard, E3 to E1 and Exchange-only downgrade cards book no saving until consent is granted, because the app-protection dependency could not be checked |

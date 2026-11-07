@@ -241,21 +241,31 @@ Describe 'Test-WholeAccountRouteBooked is the one predicate the twelve informati
         })
     }
 
-    It 'is read by exactly the thirteen scenarios of the closed class (the ruling''s twelve and 283, the Power Apps review card), and by no other' {
-        $expected = @('142-ComplianceCoverageReview.ps1', '170-StorageWarnings.ps1', '215-WindowsLicenseWaste.ps1', '225-IntuneShelfware.ps1',
+    It 'is read by exactly the thirteen scenarios of the closed class (the ruling''s twelve and 283, the Power Apps review card) and by 200''s governance caveat (Lane C), and by no other' {
+        $expected = @('142-ComplianceCoverageReview.ps1', '200-EntraP2Downgrade.ps1', '170-StorageWarnings.ps1', '215-WindowsLicenseWaste.ps1', '225-IntuneShelfware.ps1',
                       '235-OneDriveKioskWaste.ps1', '245-SharePointMismatch.ps1', '270-StaleActivation.ps1', '271-NeverActivated.ps1',
                       '274-UnattendedRpaReview.ps1', '279-StandaloneAppsReview.ps1', '280-UsageObservations.ps1', '283-PowerAppsActivityReview.ps1', '285-PurviewUnderutilized.ps1')
         @($script:ibCallers.Name | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'a new Savings-0 card that advises on a licence the route removes has to join the class on purpose, and a scenario outside it has to stay outside on purpose'
     }
 
     It 'each of the twelve informational scenarios makes the call exactly once, as a stand-down that returns nothing' {
-        foreach ($caller in @($script:ibCallers | Where-Object { $_.Name -notlike '215-*' })) {
+        foreach ($caller in @($script:ibCallers | Where-Object { $_.Name -notlike '215-*' -and $_.Name -notlike '200-*' })) {
             $caller.Calls.Count | Should -Be 1 -Because "$($caller.Name) reads the predicate once"
             $stmt = $caller.Calls[0].Parent
             while ($stmt -and $stmt -isnot [System.Management.Automation.Language.IfStatementAst]) { $stmt = $stmt.Parent }
             $stmt | Should -Not -BeNullOrEmpty -Because "$($caller.Name) puts the call in an if"
             $stmt.Clauses[0].Item2.Extent.Text | Should -Match 'return \$null' -Because "$($caller.Name) stands down"
         }
+    }
+
+    It '200 (Lane C) reads it once, as the gate of the governance RISK caveat beside a booked route, never as a silent stand-down' {
+        $caller = @($script:ibCallers | Where-Object { $_.Name -eq '200-EntraP2Downgrade.ps1' })
+        $caller.Count | Should -Be 1
+        $caller[0].Calls.Count | Should -Be 1
+        $stmt = $caller[0].Calls[0].Parent
+        while ($stmt -and $stmt -isnot [System.Management.Automation.Language.IfStatementAst]) { $stmt = $stmt.Parent }
+        $stmt.Clauses[0].Item1.Extent.Text | Should -Match '^\$govOpen200 -and ' -Because 'only an established or unresolved governance dependency keeps a card beside the route'
+        $stmt.Clauses[0].Item2.Extent.Text | Should -Match 'return \$caveat200'
     }
 
     It 'no caller passes a switch to it: the predicate has no hold-safe reading' {
