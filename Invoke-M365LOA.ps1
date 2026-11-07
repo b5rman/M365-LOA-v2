@@ -228,6 +228,8 @@ $_requiredCtxProps = @(
     'PbiClients',
     'PbiEntitlement',
     'LicenseGroupsBySku',
+    'LicenseStateBySku',
+    'LicenseStateAsOfUtc',
     'IsB2BInvitedGuest',
     'ExternalUserState',
     'ArchiveSizeMB',

@@ -10284,6 +10284,441 @@ function Get-LicenseGroupNote {
     return " The $friendly license is assigned through the $noun $joined; change the group membership, not the user."
 }
 
+function ConvertTo-LoaUtcDateTime {
+    <#
+        .SYNOPSIS
+        A [datetime] as a Kind=Utc value. Private: the licence-state functions below use it.
+
+        .DESCRIPTION
+        Local converts, Utc stays, and Unspecified is READ as Utc: the audit takes every clock value it is
+        handed as UTC (Build-UserContext's injectable -Now is documented that way), whereas
+        ToUniversalTime() on an Unspecified value assumes local time and would move it by the machine's
+        offset. Instants are compared and subtracted, and [datetime] arithmetic ignores Kind, so every
+        instant is brought to one Kind before it is used.
+    #>
+    [CmdletBinding()]
+    [OutputType([datetime])]
+    param(
+        [Parameter(Mandatory)]
+        [datetime]$Value
+    )
+
+    if ($Value.Kind -eq [System.DateTimeKind]::Local) { return $Value.ToUniversalTime() }
+    return [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc)
+}
+
+function Get-LoaLicenseStateEvidence {
+    <#
+        .SYNOPSIS
+        For every licence an account holds, the instant THAT licence's own assignment state last changed,
+        and whether the instant can be believed.
+
+        .DESCRIPTION
+        Graph gives every licence assignment, direct or by group, its own licenseAssignmentStates row with
+        its own lastUpdatedDateTime. Build-UserContext already folds the rows into ONE account-wide date,
+        ctx.LastLicenseChange: the most recent change on ANY licence. That date answers "was anything on
+        this account touched lately". A card about ONE add-on asks a different question -- has THIS
+        licence been held long enough to have shown use -- and the account-wide date answers it wrongly in
+        both directions: an add-on assigned last week looks mature when the suite beside it was assigned
+        years ago, and a two-year-old add-on looks new when an admin switched a plan on another licence
+        this morning. So the date is kept per held part number. LastLicenseChange itself is untouched.
+
+        The key is the part number resolved exactly as the loop in Build-UserContext resolves it: the
+        SkuIdToPartNumber entry when the map has one, otherwise the raw skuId. (A mapped name that is
+        blank falls back to the raw skuId rather than keying an entry by nothing.) The result is a
+        PowerShell @{}, which keys case-insensitively, so a lookup by 'POWER_BI_PRO' answers whatever
+        spelling the row carried -- the property ctx.LicenseGroupsBySku relies on as well.
+
+        A licence held both directly and through a group has two rows, and the best evidence wins:
+          Valid    some row is dated no later than AsOfUtc. LastChangeUtc is the LATEST such date, a
+                   [datetime] of Kind Utc (of two rows, the newer state change is the one that counts).
+          Future   no row is usable, but one is dated after AsOfUtc: a skewed clock, not an assignment.
+                   The date is not believed.
+          Invalid  no row is usable and none is future, but one carries text that is not a date.
+          Missing  no row carries a date at all.
+        LastChangeUtc is $null unless the quality is Valid. An entry holds these two keys and no others.
+
+        THE DATE IS A STATE CHANGE, NOT THE FIRST ASSIGNMENT. lastUpdatedDateTime moves whenever the
+        assignment's state changes (for example a service-plan toggle) and Graph does not expose when
+        the licence was first assigned, so this is the best date there is -- the caveat Build-UserContext
+        already records for LastLicenseChange. An old licence can therefore look new. That defers a card
+        and books nothing, a missed finding being the safe failure mode of an advisory tool, and the card
+        tells the reader so (Get-LicenseGraceDeferralText).
+
+        HOW A DATE IS READ. A [datetimeoffset] keeps its instant. A [datetime] is brought to UTC (see
+        ConvertTo-LoaUtcDateTime). Text is parsed as a [datetimeoffset] with AssumeUniversal, so an offset
+        in the text is honoured and text with no zone is UTC, on every machine. [datetime]::TryParse with
+        RoundtripKind, which the LastLicenseChange loop uses, is NOT used here: for text with an offset
+        ('2026-10-04T14:00:00+02:00') it returns a Kind=Local value, the instant written in the zone of
+        the machine running the audit, and a reader that then takes that value as UTC is wrong by the
+        machine's offset. A blank value is no date; text that does not parse makes its row Invalid.
+
+        .PARAMETER AssignmentStates
+        The account's licenseAssignmentStates rows: the Graph hashtables SkuInventory keeps in
+        LkpLicAssignment (skuId, assignedByGroup, state, error, lastUpdatedDateTime). $null, an empty
+        list, a $null row, a row that is not a dictionary and a row with a blank skuId are skipped:
+        nothing here throws on odd input.
+
+        .PARAMETER SkuIdToPartNumber
+        The tenant's skuId -> part number map (SkuInventoryData.SkuIdToPartNumber). $null, or anything
+        that is not a dictionary, reads as an empty map: every key is then the raw skuId.
+
+        .PARAMETER AsOfUtc
+        The instant the evidence is read against; a row dated later is Future. A Local value converts and
+        an Unspecified one is read as UTC. There is no default: the function reads no clock of its own.
+
+        .OUTPUTS
+        hashtable
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [AllowNull()]
+        $AssignmentStates,
+
+        [AllowNull()]
+        $SkuIdToPartNumber,
+
+        [Parameter(Mandatory)]
+        [datetime]$AsOfUtc
+    )
+
+    # A licence keeps the best evidence any of its rows gives: Valid over Future over Invalid over Missing.
+    $rank = @{ Missing = 0; Invalid = 1; Future = 2; Valid = 3 }
+    $asOf = ConvertTo-LoaUtcDateTime -Value $AsOfUtc
+    $evidence = @{}
+
+    foreach ($row in @($AssignmentStates)) {
+        if ($row -isnot [System.Collections.IDictionary]) { continue }
+        $skuId = $row['skuId']
+        if ([string]::IsNullOrWhiteSpace([string]$skuId)) { continue }
+
+        # The loop in Build-UserContext resolves the part number the same way. The indexer answers $null
+        # for a missing key on any dictionary, so no ContainsKey/Contains split is needed here.
+        $part = $skuId
+        if ($SkuIdToPartNumber -is [System.Collections.IDictionary]) {
+            $mapped = $SkuIdToPartNumber[$skuId]
+            if (-not [string]::IsNullOrWhiteSpace([string]$mapped)) { $part = $mapped }
+        }
+        $key = [string]$part
+
+        if (-not $evidence.ContainsKey($key)) { $evidence[$key] = @{ LastChangeUtc = $null; Quality = 'Missing' } }
+        $entry = $evidence[$key]
+
+        $raw = $row['lastUpdatedDateTime']
+        $instant = $null
+        $rowQuality = 'Missing'
+        if ($raw -is [datetimeoffset]) {
+            $instant = $raw.UtcDateTime
+        } elseif ($raw -is [datetime]) {
+            $instant = ConvertTo-LoaUtcDateTime -Value $raw
+        } elseif (-not [string]::IsNullOrWhiteSpace([string]$raw)) {
+            $parsed = [datetimeoffset]::MinValue
+            if ([datetimeoffset]::TryParse(([string]$raw).Trim(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+                $instant = $parsed.UtcDateTime
+            } else {
+                $rowQuality = 'Invalid'
+            }
+        }
+        if ($null -ne $instant) {
+            if ($instant -gt $asOf) { $rowQuality = 'Future' } else { $rowQuality = 'Valid' }
+        }
+
+        if ($rank[$rowQuality] -gt $rank[$entry.Quality]) { $entry.Quality = $rowQuality }
+        if ($rowQuality -eq 'Valid' -and ($null -eq $entry.LastChangeUtc -or $instant -gt $entry.LastChangeUtc)) { $entry.LastChangeUtc = $instant }
+    }
+
+    return $evidence
+}
+
+function Get-LicenseGraceDecision {
+    <#
+        .SYNOPSIS
+        Whether a licence is too new for a card to judge its use: the ONE shared decision, with the
+        numbers a card quotes.
+
+        .DESCRIPTION
+        Scenarios 095, 176 and 178 book an add-on as shelfware when its report window shows no use. A
+        licence whose own assignment state changed last week has not had a whole window to show use, so
+        "no use in the window" says nothing about it yet. The owner's policy (2026-11-02, "per window"):
+        a licence whose own assignment state changed LESS than the arm's window ago is DEFERRED -- the
+        card books nothing (Savings 0) and speaks in the conditional voice. Every arm passes the window
+        its own check reads, which is why the window is a parameter and not a constant. AT the full
+        window the licence has had its whole window and is no longer deferred (ElapsedDays -lt
+        WindowDays).
+
+        UNKNOWN KEEPS TODAY'S DECISION. A licence with no usable date -- no evidence at all, or Missing,
+        Invalid or Future evidence -- is never deferred, and neither is any licence whose window is not a
+        whole number of days of at least one: the card keeps the booking it made before this rule
+        existed. That is the owner's choice of direction (step D1 of lane D measured at most four unknown
+        dates in a run). It makes the rule a deferral that needs evidence, not a withholding that needs
+        none, and a card on an account whose dates cannot be read is exactly the card it was.
+
+        The function reads no clock. RunUtc is the audit run's instant (ctx.LicenseStateAsOfUtc) and is
+        passed in, so a re-run or a test gets the same answer; RunUtc and the evidence's date are both
+        brought to UTC first.
+
+        Returns a hashtable:
+          Quality        'Valid', 'Missing', 'Invalid' or 'Future'. The evidence's own quality ('Missing'
+                         for no evidence and for a blank quality); 'Future' also for a Valid date later
+                         than RunUtc; 'Invalid' for a Valid entry that has no [datetime].
+          Deferred       [bool].
+          ElapsedDays    [double], days from the last state change to RunUtc; $null unless Valid.
+          DaysHeld       [int], whole days of ElapsedDays (0 means less than a day); $null unless Valid.
+          DaysRemaining  [int], days until the window is complete, rounded UP; only when Deferred.
+          WindowDays     [int], the window as read; $null when it is not a whole number of at least one.
+
+        .PARAMETER Evidence
+        One entry of Get-LoaLicenseStateEvidence's map (@{ LastChangeUtc; Quality }), or $null.
+
+        .PARAMETER RunUtc
+        The instant of the audit run. A Local value converts and an Unspecified one is read as UTC.
+
+        .PARAMETER WindowDays
+        The arm's window in days: a number or its text ('90'). Blank, $null, text, a fraction, zero and a
+        negative number all read as no window, and a licence is never deferred without one.
+
+        .OUTPUTS
+        hashtable
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [AllowNull()]
+        $Evidence,
+
+        [Parameter(Mandatory)]
+        [datetime]$RunUtc,
+
+        [AllowNull()]
+        $WindowDays
+    )
+
+    # TryParse, never a cast: [int]'' and [int]$null are both 0. Whole days only, in the invariant culture.
+    $window = 0
+    $windowKnown = [int]::TryParse([string]$WindowDays, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$window) -and $window -ge 1
+
+    $decision = @{
+        Quality       = 'Missing'
+        Deferred      = $false
+        ElapsedDays   = $null
+        DaysHeld      = $null
+        DaysRemaining = $null
+        WindowDays    = $null
+    }
+    if ($windowKnown) { $decision.WindowDays = $window }
+
+    # The indexer reads a missing key as $null under Set-StrictMode too; a dotted read would throw.
+    $quality = 'Missing'
+    $lastChange = $null
+    if ($Evidence -is [System.Collections.IDictionary]) {
+        $stated = [string]$Evidence['Quality']
+        if (-not [string]::IsNullOrWhiteSpace($stated)) { $quality = $stated.Trim() }
+        $lastChange = $Evidence['LastChangeUtc']
+    }
+    $decision.Quality = $quality
+    if ($quality -ne 'Valid') { return $decision }
+
+    # A Valid entry is only as good as its date.
+    if ($lastChange -isnot [datetime]) {
+        $decision.Quality = 'Invalid'
+        return $decision
+    }
+    $last = ConvertTo-LoaUtcDateTime -Value $lastChange
+    $run = ConvertTo-LoaUtcDateTime -Value $RunUtc
+    if ($last -gt $run) {
+        $decision.Quality = 'Future'
+        return $decision
+    }
+
+    $elapsed = ($run - $last).TotalDays
+    $decision.ElapsedDays = $elapsed
+    $decision.DaysHeld = [int][math]::Floor($elapsed)
+    if ($windowKnown -and $elapsed -lt $window) {
+        $decision.Deferred = $true
+        $decision.DaysRemaining = [int][math]::Ceiling($window - $elapsed)
+    }
+    return $decision
+}
+
+function Get-LicenseGraceForSku {
+    <#
+        .SYNOPSIS
+        The grace decision for ONE held licence of a [UserContext].
+
+        .DESCRIPTION
+        What a scenario calls. It takes the licence's entry from ctx.LicenseStateBySku (filled by
+        Build-UserContext from Get-LoaLicenseStateEvidence) and the context's own clock,
+        ctx.LicenseStateAsOfUtc, and hands both to Get-LicenseGraceDecision with the arm's window. The part
+        number is looked up with zero-width characters stripped and trimmed, as every other part-number
+        reader in this module does, and the map answers any letter case.
+
+        It runs inside scenario Evaluate blocks, where ScenarioEngine swallows a throw and the symptom
+        would be a card that silently never appears. So it never throws: a null context, a context built
+        by an older class definition (no such property), a map that is not a dictionary, no entry for the
+        licence, a clock that is not a [datetime] and a part number that is not a [string] scalar all give
+        the decision for NO evidence -- Missing, not deferred, the booking the card made before the rule.
+
+        .PARAMETER Ctx
+        The [UserContext]. Untyped and null-tolerant: Helpers.psm1 carries no `using module Classes.psm1`,
+        and the standalone importers must parse without the type. Only LicenseStateBySku and
+        LicenseStateAsOfUtc are read, each property-guarded.
+
+        .PARAMETER Sku
+        The part number of the held licence, e.g. 'M365_TEAMS_PREMIUM'. It is read ONLY when it is a
+        [string] scalar. $null, '' and anything that is not a string -- an array of any length (an empty
+        one included), a number, a table -- read as no licence, whatever the map holds. The parameter is
+        untyped for that reason: a [string] parameter throws at the binding for an array.
+
+        .PARAMETER WindowDays
+        The arm's window in days: a number or its text ('90'). See Get-LicenseGraceDecision.
+
+        .OUTPUTS
+        hashtable
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [AllowNull()]
+        $Ctx,
+
+        # Untyped on purpose: a [string] parameter throws at the binding for an array, and this function
+        # never throws. The body reads it only when it is a [string] scalar.
+        [Parameter(Mandatory)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        $Sku,
+
+        [AllowNull()]
+        $WindowDays
+    )
+
+    $evidence = $null
+    # With no evidence the decision never reads RunUtc; the placeholder only satisfies its mandatory parameter.
+    $runUtc = [datetime]::MinValue
+    if ($null -ne $Ctx) {
+        # Property-guarded: a context built by an older class definition has no such property, and a
+        # bare read would throw inside a scenario Evaluate.
+        $mapProperty = $Ctx.PSObject.Properties['LicenseStateBySku']
+        $clockProperty = $Ctx.PSObject.Properties['LicenseStateAsOfUtc']
+        if ($mapProperty -and $clockProperty -and $mapProperty.Value -is [System.Collections.IDictionary] -and $clockProperty.Value -is [datetime]) {
+            $runUtc = $clockProperty.Value
+            # Only a [string] scalar names a licence. An array of any length, a number or a table is not
+            # one and reads as no licence.
+            $clean = ''
+            if ($Sku -is [string]) { $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim() }
+            if (-not [string]::IsNullOrEmpty($clean)) { $evidence = $mapProperty.Value[$clean] }
+        }
+    }
+    return Get-LicenseGraceDecision -Evidence $evidence -RunUtc $runUtc -WindowDays $WindowDays
+}
+
+function Get-LicenseGraceDeferralText {
+    <#
+        .SYNOPSIS
+        The sentences a deferred card adds, with a LEADING SPACE; '' when the licence is not deferred.
+
+        .DESCRIPTION
+        Exactly three sentences, so both dashboards bullet them one each. They split a body on
+        (?<=[.!?])\s+(?=[A-Z0-9]), so each begins with a capital and ends with a full stop, and none is
+        over 40 words:
+          1. when the licence's assignment state last changed, and that it may not yet have been held for
+             the window (the date is a state change, not the first assignment, so "has not yet been held"
+             would claim what the audit did not measure);
+          2. that the change is the most recent one to the assignment, which is not necessarily when the
+             licence was first assigned -- Graph does not expose that date;
+          3. that no saving is counted yet and when to look again; with -AnnualCost above zero it adds
+             what removing the licence would then free.
+        The card behind it books nothing, so none of the three uses booking voice: no "saves", no
+        "Potential", no "Annual cost:" and no "savings:" label (the zero-fork rule).
+
+        -WindowPhrase is the caller's own words for the window, e.g. 'the whole 90-day window this check
+        reads'. The function does not invent one, so a card whose window is not 90 days says so itself; a
+        trailing full stop is dropped. The amount is formatted the way every scenario formats a euro
+        figure, "$([char]0x20AC)$($cost.ToString('N2'))", in the host's culture, so it reads like the
+        figures beside it on the card.
+
+        -LicenseName is for a card that speaks of several licences: its first sentence then names the one
+        this text is about, "The <name> license's assignment state last changed ...", in place of "The
+        license's assignment state ...". The name is given without the word license, which the sentence
+        adds. A blank name (empty, white space only or $null) or none gives the nameless sentence, byte
+        for byte as it always was, so a card about one licence (095, 176) leaves it out. The other two
+        sentences are the same either way.
+
+        AN ADD-ON IS NOT A LICENSE IN ITS OWN RIGHT. When the trimmed name ends in "add-on" (any letter
+        case), the first sentence reads "The <name>'s assignment state last changed ..." (no " license")
+        and the second ends "... not necessarily when the add-on was first assigned." Only the end of the
+        name decides: "Add-on Pack" and "Premium Per User add-ons" keep the license wording. The third
+        sentence is the same for every name.
+
+        Returns '' (never $null) for a $null or not-deferred decision, and for a deferred one whose day
+        counts cannot be read: a number is never guessed.
+
+        .PARAMETER Grace
+        A decision from Get-LicenseGraceDecision or Get-LicenseGraceForSku.
+
+        .PARAMETER WindowPhrase
+        The window in the caller's words, spliced after "may not yet have been held for".
+
+        .PARAMETER AnnualCost
+        The licence's yearly cost. Above zero, the third sentence says what removing it would free.
+
+        .PARAMETER LicenseName
+        The name of the licence this text is about, without the word license ("Power BI Pro"), for a card
+        that names several licences. It is trimmed. Blank or absent keeps "The license's". A name that
+        ends in "add-on" is spoken of as an add-on, not as a license (see the description).
+
+        .OUTPUTS
+        string
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()]
+        $Grace,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$WindowPhrase,
+
+        [decimal]$AnnualCost = 0,
+
+        [string]$LicenseName = ''
+    )
+
+    if ($Grace -isnot [System.Collections.IDictionary] -or $Grace['Deferred'] -ne $true) { return '' }
+    $held = 0
+    $remaining = 0
+    $countsKnown = [int]::TryParse([string]$Grace['DaysHeld'], [ref]$held) -and [int]::TryParse([string]$Grace['DaysRemaining'], [ref]$remaining)
+    if (-not $countsKnown -or $held -lt 0 -or $remaining -lt 1) { return '' }
+
+    $heldPhrase = 'less than a day ago'
+    if ($held -gt 0) { $heldPhrase = (Get-LoaCountPhrase -Count $held -Singular 'day') + ' ago' }
+    $remainingPhrase = Get-LoaCountPhrase -Count $remaining -Singular 'day'
+    $window = $WindowPhrase.Trim().TrimEnd('.')
+
+    $subject = "The license's"
+    $assigned = 'license'
+    if (-not [string]::IsNullOrWhiteSpace($LicenseName)) {
+        $named = $LicenseName.Trim()
+        if ($named.EndsWith('add-on', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $subject = "The $named's"
+            $assigned = 'add-on'
+        } else {
+            $subject = "The $named license's"
+        }
+    }
+
+    $text = " $subject assignment state last changed $heldPhrase, so it may not yet have been held for $window." +
+        " The change is the most recent one to the assignment, which is not necessarily when the $assigned was first assigned."
+    if ($AnnualCost -gt 0) {
+        $text += " No saving is counted yet; consider reviewing it again in $remainingPhrase, and if it is still unused then, removing it would free about $([char]0x20AC)$($AnnualCost.ToString('N2'))/yr."
+    } else {
+        $text += " No saving is counted yet; consider reviewing it again in $remainingPhrase."
+    }
+    return $text
+}
+
 function Format-PolicyNameBulletSentences {
     <#
         .SYNOPSIS
@@ -10732,6 +11167,10 @@ Export-ModuleMember -Function @(
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',
     'Get-LicenseGroupNote',
+    'Get-LoaLicenseStateEvidence',
+    'Get-LicenseGraceDecision',
+    'Get-LicenseGraceForSku',
+    'Get-LicenseGraceDeferralText',
     'Format-PolicyNameBulletSentences',
     'Get-MailboxFlowRecencyNote',
     'Test-AuditLogAbsenceMeasurable',

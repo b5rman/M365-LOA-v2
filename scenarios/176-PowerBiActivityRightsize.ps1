@@ -261,9 +261,34 @@
             # needs to name the licence anyway.
             $consider = " Consider whether its standalone Power BI Pro license is still needed."
             if ($complete -and $priced) {
-                $rec.Text = "$lead$consider$groupNote$bookNote"
-                $rec.Savings = $proAnnual
-                $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
+                # Per-window grace (Lane D, owner policy "per window", 2026-11-02). This is the arm that BOOKS the Pro on "no events in the
+                # window", and a licence whose OWN assignment state changed less than that window ago has not had a whole window to show use,
+                # so its absence says nothing yet. The window is the one this card prints and the collector read ($days, the tenant's
+                # PbiActivityWindowDays: 27 under its clamp, shorter on a shorter run, the 27 default only for a tenant without the key) --
+                # never the report period (a D90 run still reads 27 days of this log) and never the days actually read. The date is the
+                # Pro's own, through Helpers' Get-LicenseGraceForSku, never the account-wide LastLicenseChange, which would hold an old Pro
+                # young whenever another licence on the account was touched this morning. An unknown date (no row, blank, unparseable, in
+                # the future) is never deferred: the card keeps the decision it had before this rule. Only this arm is touched: a truncated
+                # log, an unpriced Pro and every viewer verdict are what they were (a partial log is no more complete for a new licence, and
+                # the viewer arms judge what the account did, not how long the licence has been held).
+                $grace176 = Get-LicenseGraceForSku -Ctx $ctx -Sku 'POWER_BI_PRO' -WindowDays $days
+                if ($grace176.Deferred) {
+                    # The card stays visible in the conditional voice (the absence fact, the three deferral sentences, the group note), at
+                    # Savings 0: no "Consider whether ... still needed" and no booking sentence. It carries NO FlaggedSkus, because this file
+                    # stamps only where money is booked (160:209 rule) and nothing needs the stamp to keep the Pro unclaimed: no later
+                    # scenario books POWER_BI_PRO on absence of use. 095's Office/SharePoint proxy skips it beside the Power BI token this
+                    # scenario depends on, 175 Path 1 stands down on that token, 178 owns every Premium Per User seat (this file exits
+                    # there), and 240 owns a Pro beside an E5-family suite (this file exits there too).
+                    $deferral176 = Get-LicenseGraceDeferralText -Grace $grace176 -WindowPhrase "the whole $days-day activity log window this check reads" -AnnualCost $proAnnual
+                    $rec.Text = "$lead$deferral176$groupNote"
+                    $rec.Savings = 0
+                    $rec.Metadata = @{ GraceDeferred = $true; GraceWindowDays = $grace176.WindowDays; GraceDaysHeld = $grace176.DaysHeld; GraceDaysRemaining = $grace176.DaysRemaining }
+                }
+                else {
+                    $rec.Text = "$lead$consider$groupNote$bookNote"
+                    $rec.Savings = $proAnnual
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
+                }
             }
             elseif ($complete) {
                 $rec.Text = "$lead$consider$groupNote$unpricedNote"

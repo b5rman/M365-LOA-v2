@@ -4268,20 +4268,20 @@ Describe 'Task 4 (PR 3) -- the seven scenario consumers call the PR 3 readers wh
         ($blocks[0] -join ' ') | Should -BeLike '*the exact host label Teams*' -Because 'the sentence names the label rule'
     }
 
-    It '095: the audit item is asked once, as -Ctx $ctx -Tenant $tenant (the whole item), and EVERY site that carries the activity note carries the audit sentence right after it -- twelve sites, never a thirteenth without it' {
+    It '095: the audit item is asked once, as -Ctx $ctx -Tenant $tenant (the whole item), and EVERY site that carries the activity note carries the audit sentence right after it -- sixteen sites, never a seventeenth without it' {
         $source = Get-KsT4Source '095-Shelfware.ps1'
         $calls = @(Get-KsT4Calls $source.Ast 'Get-AuditLogUseItem')
         $calls.Count | Should -Be 1
         $calls[0] | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant'
         $strings = @($source.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true))
         $carriers = @($strings | Where-Object { $_.Extent.Text.Contains('$swActNote') })
-        $carriers.Count | Should -Be 12 -Because 'non-vacuity: twelve strings carry the activity note (the plan listed ten lines; the catalogue''s generic branches add two more)'
+        $carriers.Count | Should -Be 16 -Because 'non-vacuity: sixteen strings carry the activity note (the plan listed ten lines; the catalogue''s generic branches add two more; the per-window grace adds one deferred card per arm, four more)'
         foreach ($carrier in $carriers) {
             ([regex]::Matches($carrier.Extent.Text, [regex]::Escape('$swActNote'))).Count | Should -Be 1 -Because 'each site mentions the note once'
             $carrier.Extent.Text | Should -BeLike '*$swActNote$swAuditNote095*' -Because "this site must carry the audit sentence right after the activity note: $($carrier.Extent.StartLineNumber)"
         }
-        (Get-KsT4Mentions $source.Ast 'swAuditNote095') | Should -Be 13 -Because 'one assignment and the twelve sites: the sentence stands nowhere else'
-        (Get-KsT4Mentions $source.Ast 'swActNote') | Should -Be 13 -Because 'one assignment and the twelve sites'
+        (Get-KsT4Mentions $source.Ast 'swAuditNote095') | Should -Be 17 -Because 'one assignment and the sixteen sites: the sentence stands nowhere else'
+        (Get-KsT4Mentions $source.Ast 'swActNote') | Should -Be 17 -Because 'one assignment and the sixteen sites'
     }
 
     It '<File>: the F1 block reader is asked exactly once, as -Ctx $ctx -Tenant $tenant -SourceSku and the HELD source spelling, and its result stands in the F1 gate and nowhere else but where the plan puts it (decision D1)' -ForEach @(

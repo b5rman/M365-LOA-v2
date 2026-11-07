@@ -6,6 +6,8 @@
 # in seconds, while the shards ran side by side, so it includes the slowdown from that.
 # 2026-11-02: KioskAlreadyHeld.Tests.ps1 (the 83rd file, PR #392) added by hand from one passing three-shard run
 # of the whole suite on this machine (5.21 s), so the split no longer estimates it from its size; no other value changed.
+# 2026-11-03: LicenseGrace.Tests.ps1 (Lane D, the per-licence grace window) added by hand at 19.4 s, the median of five standalone runs of the
+# file on this machine, not a shard run (13.9 s before its whole-catalogue Describe was added); no other value changed.
 #
 # A file that is not listed is estimated from its size: EstimateSecondsPerKilobyte per KB (1024 bytes),
 # never below MinimumSeconds; both are kept from the file this one replaces.
@@ -63,6 +65,7 @@
         'JsSuite.Tests.ps1' = 23.5
         'KioskAlreadyHeld.Tests.ps1' = 5.2
         'KioskClientWording.Tests.ps1' = 3.0
+        'LicenseGrace.Tests.ps1' = 19.4
         'LoaSuite.Tests.ps1' = 19.7
         'NamesAndPrices.Tests.ps1' = 3.4
         'OrchestratorGuards.Tests.ps1' = 5.9

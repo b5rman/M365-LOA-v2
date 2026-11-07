@@ -330,6 +330,131 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'Per-licence state evidence' {
+        BeforeAll {
+            # The injected clock is Kind=Utc, so no expectation depends on the zone of the machine running the suite.
+            $script:lscNow = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+            function script:New-LscRow {
+                param([string]$SkuId, $Updated, [string]$Group = '')
+                $row = @{ skuId = $SkuId; assignedByGroup = $(if ($Group) { $Group } else { $null }); state = 'Active'; error = 'None' }
+                if ($PSBoundParameters.ContainsKey('Updated')) { $row['lastUpdatedDateTime'] = $Updated }
+                return $row
+            }
+            function script:New-LscContext {
+                param($Rows, [datetime]$Now = $script:lscNow)
+                $ski = New-MockSkuInventoryData
+                $ski.SkuIdToPartNumber = @{ 'sku-1' = 'SPE_E3'; 'sku-2' = 'VISIOCLIENT' }
+                $ski.UserLicenseMap['user@contoso.com'] = 'SPE_E3; VISIOCLIENT'
+                if ($null -ne $Rows) { $ski.LkpLicAssignment['user@contoso.com'] = $Rows }
+                return Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                    -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                    -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds) -Now $Now
+            }
+        }
+
+        It 'keeps each licence''s own date, and LastLicenseChange stays the account-wide maximum it was' {
+            $ctx = New-LscContext -Rows @((New-LscRow 'sku-1' '2026-05-01T08:00:00Z'), (New-LscRow 'sku-2' '2026-06-09T12:30:00Z'))
+            $ctx.LicenseStateBySku.Count | Should -Be 2
+            $ctx.LicenseStateBySku['SPE_E3'].Quality | Should -Be 'Valid'
+            $ctx.LicenseStateBySku['SPE_E3'].LastChangeUtc | Should -Be ([datetime]::new(2026, 5, 1, 8, 0, 0, [System.DateTimeKind]::Utc))
+            $ctx.LicenseStateBySku['VISIOCLIENT'].LastChangeUtc | Should -Be ([datetime]::new(2026, 6, 9, 12, 30, 0, [System.DateTimeKind]::Utc))
+            # The value the 'Populates LastLicenseChange' It above pins, beside the new map: the later of the two dates, as text.
+            $ctx.LastLicenseChange | Should -BeExactly '2026-06-09'
+        }
+
+        It 'a recent change to one licence does not move another licence''s date (the account-wide maximum would)' {
+            $ctx = New-LscContext -Rows @((New-LscRow 'sku-1' '2024-01-01T00:00:00Z'), (New-LscRow 'sku-2' '2026-10-30T09:00:00Z'))
+            $ctx.LicenseStateBySku['SPE_E3'].LastChangeUtc.Year | Should -Be 2024
+            $ctx.LicenseStateBySku['VISIOCLIENT'].LastChangeUtc.Month | Should -Be 10
+            $ctx.LastLicenseChange | Should -BeExactly '2026-10-30' -Because 'the account-wide date is the later of the two, which is why a card about ONE licence cannot read it'
+            # CONTROL: with the dates the other way round the entries follow their own licences.
+            $swapped = New-LscContext -Rows @((New-LscRow 'sku-1' '2026-10-30T09:00:00Z'), (New-LscRow 'sku-2' '2024-01-01T00:00:00Z'))
+            $swapped.LicenseStateBySku['SPE_E3'].LastChangeUtc.Year | Should -Be 2026
+            $swapped.LicenseStateBySku['VISIOCLIENT'].LastChangeUtc.Year | Should -Be 2024
+            $swapped.LastLicenseChange | Should -BeExactly '2026-10-30'
+        }
+
+        It 'reads an offset as the instant it names' {
+            $ctx = New-LscContext -Rows @((New-LscRow 'sku-2' '2026-06-09T14:30:00+02:00'))
+            $ctx.LicenseStateBySku['VISIOCLIENT'].LastChangeUtc | Should -Be ([datetime]::new(2026, 6, 9, 12, 30, 0, [System.DateTimeKind]::Utc))
+            $ctx.LicenseStateBySku['VISIOCLIENT'].LastChangeUtc.Kind | Should -Be 'Utc'
+        }
+
+        It 'a direct row and a group row for one licence are one entry: the latest valid date wins' {
+            $ctx = New-LscContext -Rows @((New-LscRow 'sku-1' '2024-01-01T00:00:00Z'), (New-LscRow 'sku-1' '2026-11-01T00:00:00Z' 'group-1'))
+            $ctx.LicenseStateBySku.Count | Should -Be 1
+            $ctx.LicenseStateBySku['SPE_E3'].LastChangeUtc | Should -Be ([datetime]::new(2026, 11, 1, 0, 0, 0, [System.DateTimeKind]::Utc))
+            $ctx.LicenseAssignmentPath | Should -Be 'Both'
+        }
+
+        It 'an unmapped skuId keeps the raw id as its key, exactly as the assignment loop keys the group map' {
+            $ctx = New-LscContext -Rows @((New-LscRow 'sku-1' '2026-05-01T08:00:00Z'), (New-LscRow 'unmapped-id' '2026-10-01T00:00:00Z' 'group-x'))
+            $ctx.LicenseStateBySku.ContainsKey('unmapped-id') | Should -BeTrue
+            $ctx.LicenseStateBySku.ContainsKey('SPE_E3') | Should -BeTrue
+            # The loop above resolves the same way: its group map carries the same raw key.
+            $ctx.LicenseGroupsBySku.ContainsKey('unmapped-id') | Should -BeTrue
+        }
+
+        It 'a licence with no date on any row is Missing, and the account-wide date stays empty' {
+            $ctx = New-LscContext -Rows @((New-LscRow 'sku-1'), (New-LscRow 'sku-2' ''))
+            $ctx.LicenseStateBySku['SPE_E3'].Quality | Should -Be 'Missing'
+            $ctx.LicenseStateBySku['VISIOCLIENT'].Quality | Should -Be 'Missing'
+            ($null -eq $ctx.LicenseStateBySku['SPE_E3'].LastChangeUtc) | Should -BeTrue
+            $ctx.LastLicenseChange | Should -BeNullOrEmpty
+        }
+
+        It 'a user with NO assignment rows gets an EMPTY map and the injected clock as a UTC instant' {
+            $ctx = New-LscContext -Rows $null
+            ($ctx.LicenseStateBySku -is [hashtable]) | Should -BeTrue
+            $ctx.LicenseStateBySku.Count | Should -Be 0
+            $ctx.LicenseStateAsOfUtc | Should -BeOfType ([datetime])
+            $ctx.LicenseStateAsOfUtc | Should -Be $script:lscNow
+            $ctx.LicenseStateAsOfUtc.Kind | Should -Be 'Utc'
+            # CONTROL: a user with rows gets the same clock, and a map.
+            $withRows = New-LscContext -Rows @((New-LscRow 'sku-1' '2026-05-01T08:00:00Z'))
+            $withRows.LicenseStateAsOfUtc | Should -Be $script:lscNow
+            $withRows.LicenseStateBySku.Count | Should -Be 1
+        }
+
+        It 'the clock is the injected Now as a UTC instant: Unspecified is read as UTC, Local is converted, and the map is read against it' {
+            # A clock in the future of the real one, so a function that read the real time instead of the injected one cannot pass.
+            $utc = [datetime]::new(2031, 5, 5, 12, 0, 0, [System.DateTimeKind]::Utc)
+            foreach ($case in @(
+                    @{ Name = 'Kind Utc'; Now = $utc },
+                    @{ Name = 'Kind Unspecified'; Now = [datetime]::SpecifyKind($utc, [System.DateTimeKind]::Unspecified) },
+                    @{ Name = 'Kind Local'; Now = $utc.ToLocalTime() })) {
+                # Half an hour either side of the clock: the earlier row is Valid and the later one is Future.
+                $ctx = New-LscContext -Rows @((New-LscRow 'sku-1' '2031-05-05T11:30:00Z'), (New-LscRow 'sku-2' '2031-05-05T12:30:00Z')) -Now $case.Now
+                $ctx.LicenseStateAsOfUtc | Should -Be $utc -Because $case.Name
+                $ctx.LicenseStateAsOfUtc.Kind | Should -Be 'Utc' -Because $case.Name
+                $ctx.LicenseStateBySku['SPE_E3'].Quality | Should -Be 'Valid' -Because $case.Name
+                $ctx.LicenseStateBySku['VISIOCLIENT'].Quality | Should -Be 'Future' -Because $case.Name
+            }
+        }
+
+        It 'the class default is an empty map and no clock' {
+            $blank = [UserContext]::new()
+            ($blank.LicenseStateBySku -is [hashtable]) | Should -BeTrue
+            $blank.LicenseStateBySku.Count | Should -Be 0
+            ($null -eq $blank.LicenseStateAsOfUtc) | Should -BeTrue
+        }
+
+        It 'feeds the grace accessor on the real context: the licence assigned last week is deferred, the older one beside it is not' {
+            $ctx = New-LscContext -Rows @((New-LscRow 'sku-1' '2024-03-01T00:00:00Z'), (New-LscRow 'sku-2' '2026-10-27T12:00:00Z'))
+            $visio = Get-LicenseGraceForSku -Ctx $ctx -Sku 'VISIOCLIENT' -WindowDays '90'
+            $visio.Deferred | Should -BeTrue
+            $visio.DaysHeld | Should -Be 7
+            $visio.DaysRemaining | Should -Be 83
+            $e3 = Get-LicenseGraceForSku -Ctx $ctx -Sku 'SPE_E3' -WindowDays '90'
+            $e3.Quality | Should -Be 'Valid'
+            $e3.Deferred | Should -BeFalse
+            # CONTROL: an account with no rows is Missing, so it keeps the booking the card made before.
+            $none = Get-LicenseGraceForSku -Ctx (New-LscContext -Rows $null) -Sku 'VISIOCLIENT' -WindowDays '90'
+            $none.Quality | Should -Be 'Missing'
+            $none.Deferred | Should -BeFalse
+        }
+    }
+
     Context 'License overlap detection' {
         It 'Detects direct+group overlap for same SKU' {
             $ski = New-MockSkuInventoryData

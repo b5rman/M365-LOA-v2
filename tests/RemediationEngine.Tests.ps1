@@ -1,5 +1,6 @@
 # RemediationEngine.Tests.ps1 -- Pester tests for the remediation plan engine (v0.9).
 # Spec: docs/superpowers/specs/2026-06-12-remediation-plan-design.md
+using module ..\modules\Classes.psm1
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\RemediationEngine.psm1" -Force
     $script:actionsPath = "$PSScriptRoot\..\remediation\RemediationActions.json"
@@ -2405,5 +2406,244 @@ $rooms = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.T
             [int]$m.Groups['n'].Value | Should -Be 1
             [decimal]::Parse($m.Groups['p'].Value, $inv) | Should -Be ([decimal]::Parse($m.Groups['h'].Value, $inv)) -Because 'the plan total and the headline are the same euros'
         } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# =====================================================================================================================
+# Build-RemediationPlan -- the packages of the cards a licence's per-window grace holds back (Lane D, 2026-11-03, D3 part 3)
+#
+# 095, 176 and 178 hold a recently changed licence back: the card keeps its tag and books Savings 0. A user whose only card of the tag is held back
+# therefore reaches the plan as a ZERO member of a tag that, beside a user whose licence is old enough, DID earn money -- the shape the engine's
+# emit-time filter (2026-08-28, "a package that books money lists only the users it books it for") already removes, so the held-back user is not
+# told to reclaim a licence the audit is not yet asking anyone to reclaim. Where NOTHING of the tag books (every holder is held back) the engine
+# keeps every member: a tag that earns nothing all run IS the review. That second behaviour is the same as for the Savings-0 INACTIVE_ADDON hedge
+# cards written when the activations report is unavailable; it is DISCLOSED CURRENT BEHAVIOUR, not new, and the Its below set the two side by side.
+# The rows are the REAL cards of 095, 176 and 178 (seats whose licence dates come from the REAL Get-LoaLicenseStateEvidence), through the real
+# Build-UserRow, written to the report CSV by the real Export-LicenseOptimizationCsv and read back with Import-Csv -- the shape the plan's
+# post-processor reads (every cell text) -- before Build-RemediationPlan sees them.
+# =====================================================================================================================
+Describe 'Build-RemediationPlan -- a held-back card is no member of a package that books money, and a package where every holder is held back keeps them all (Lane D, 2026-11-03)' {
+    BeforeAll {
+
+        # -- the kit: REAL cards of 095, 176 and 178 on seats whose licence dates come from the REAL Get-LoaLicenseStateEvidence, through the real Build-UserRow --
+        # (a test file that imported none of the modules below gets Helpers here; one that did keeps its own instance)
+        if (-not (Get-Command Initialize-SkuData -ErrorAction SilentlyContinue)) { Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -DisableNameChecking }
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:gdRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $script:gdSku = Initialize-SkuData -ScriptRoot $script:gdRoot -WarningAction SilentlyContinue
+        $script:gdDefs = @(Import-Scenarios -Path (Join-Path $script:gdRoot 'scenarios') | Where-Object { $_._SourceFile -like '*095-Shelfware.ps1' -or $_._SourceFile -like '*176-PowerBiActivityRightsize.ps1' -or $_._SourceFile -like '*178-PowerBiPpuActivityReview.ps1' })
+        if ($script:gdDefs.Count -ne 3) { throw "expected scenarios 095, 176 and 178, found $($script:gdDefs.Count)" }
+        # The audit run's one instant: every licence's age is measured back from it.
+        $script:gdRun = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+
+        # A licensed, enabled member who is active elsewhere (120 emails, 45 Teams actions), holding $Skus. $Ages: part number -> how many days ago that licence's own
+        # state changed, written into the evidence by the real builder (a licence without an age has no row: its date is unknown).
+        function script:New-GdSeat {
+            param([string]$Upn, [string[]]$Skus, [hashtable]$Ages)
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Contoso User'; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true; $ctx.UserType = 'Member'
+            [decimal]$monthly = 0
+            foreach ($sku in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $sku) }
+            $ctx.SkuList = [string[]]$Skus
+            $ctx.AssignedSkus = ($Skus -join '; ')
+            $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:gdSku.SuiteIncludes -DisabledPlans $null
+            $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+            $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:gdSku)
+            $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+            $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2026-10-25'; $ctx.DaysSinceSignIn = 9
+            $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 1500
+            $ctx.HasExchangeEntitlement = $true; $ctx.HasTeamsEntitlement = $true
+            $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 120; $ctx.TeamsTotal = 45
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $Upn }
+            $ctx.MissingDataSources = [string[]]@()
+            $rows = [System.Collections.Generic.List[object]]::new()
+            $partOf = @{}
+            $number = 0
+            foreach ($part in $Ages.Keys) {
+                $number++
+                $skuId = '00000000-0000-0000-0000-{0:D12}' -f $number
+                $partOf[$skuId] = $part
+                $stamp = $script:gdRun.Subtract([timespan]::FromTicks([long][math]::Round([double]$Ages[$part] * [timespan]::TicksPerDay))).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+                $rows.Add(@{ skuId = $skuId; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = $stamp })
+            }
+            $ctx.LicenseStateAsOfUtc = $script:gdRun
+            $ctx.LicenseStateBySku = (Get-LoaLicenseStateEvidence -AssignmentStates $rows.ToArray() -SkuIdToPartNumber $partOf -AsOfUtc $script:gdRun)
+            return $ctx
+        }
+        # The tenant: the reports 095 reads; -Pbi adds the Power BI activity token and a COMPLETE 27-day log in which this account did nothing (176's and 178's shape).
+        function script:New-GdTenant {
+            param([string]$Upn, [switch]$Pbi, [string[]]$DropToken = @(), [switch]$Truncated)
+            $t = @{
+                SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
+                AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData')
+                Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{ $Upn = @() }
+                ExoConnected = $true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+            }
+            if ($Pbi) {
+                $t.AvailableData = [string[]]@(@($t.AvailableData) + 'PbiActivityData')
+                $t.PbiActivityLoaded = $true; $t.PbiActivityComplete = $true; $t.PbiActivityWindowDays = 27; $t.PbiActivityDaysRead = 28
+                $t.PbiActivityProfile = @{}; $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true; $t.HasQualifyingPbiCapacity = $true
+                $t.PbiWorkspaceMap = @{ 'ws-f64' = @{ Name = 'Contoso Sales'; CapacityId = 'cap-1'; Sku = 'F64'; CapacityState = 'Active'; AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+            }
+            if ($Truncated) { $t.PbiActivityComplete = $false; $t.PbiActivityDaysRead = 12 }
+            $t.AvailableData = [string[]]@($t.AvailableData | Where-Object { $_ -notin $DropToken })
+            return $t
+        }
+        # One seat through the real chain: the scenario's REAL Evaluate (via the engine), then the row Build-UserRow writes for what it returned.
+        function script:New-GdUser {
+            param([string]$Upn, [string[]]$Skus, [hashtable]$Ages, [ValidateSet('095', '176', '178')][string]$Scenario, [string[]]$DropToken = @(), [switch]$Truncated, [object[]]$ExtraRecs = @())
+            $ctx = New-GdSeat -Upn $Upn -Skus $Skus -Ages $Ages
+            $tenant = New-GdTenant -Upn $Upn -Pbi:($Scenario -ne '095') -DropToken $DropToken -Truncated:$Truncated
+            $def = @($script:gdDefs | Where-Object { $_._SourceFile -like "*$Scenario-*" })
+            $recs = @(Invoke-Scenarios -Scenarios $def -Context $ctx -TenantContext $tenant)
+            if ($recs.Count -eq 0) { throw "$Upn : scenario $Scenario wrote no card" }
+            $recs = @($recs) + @($ExtraRecs | Where-Object { $null -ne $_ })
+            $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
+            return [PSCustomObject]@{ Recs = $recs; Row = $row; Ctx = $ctx }
+        }
+        $script:gpActions = Import-RemediationActions -Path $script:actionsPath
+        $script:gpCfg = @{ HourlyRateEUR = [decimal]125 }
+        $script:gpUsers = @{}
+        $script:gpPlanCount = 0
+
+        # Each user once: the seat, the licence and the card it writes.
+        function script:Add-GpUser {
+            param([string]$Key, [string[]]$Skus, [hashtable]$Ages, [string]$Scenario, [string[]]$DropToken = @())
+            $script:gpUsers[$Key] = New-GdUser -Upn "$Key@contoso.com" -Skus $Skus -Ages $Ages -Scenario $Scenario -DropToken $DropToken
+        }
+        Add-GpUser 'tp-booked' @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = 400 } '095'
+        Add-GpUser 'tp-booked-2' @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = 300 } '095'
+        Add-GpUser 'tp-held' @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = 5 } '095'
+        Add-GpUser 'tp-held-2' @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = 9 } '095'
+        Add-GpUser 'tp-held-visio-booked' @('SPE_E3', 'Microsoft_Teams_Premium', 'VISIOCLIENT') @{ Microsoft_Teams_Premium = 5; VISIOCLIENT = 400 } '095'
+        Add-GpUser 'visio-hedge' @('SPE_E3', 'VISIOCLIENT') @{ VISIOCLIENT = 400 } '095' -DropToken @('ActivationsData')
+        Add-GpUser 'visio-hedge-2' @('SPE_E3', 'VISIOCLIENT') @{ VISIOCLIENT = 400 } '095' -DropToken @('ActivationsData')
+        Add-GpUser 'pro-booked' @('SPE_E3', 'POWER_BI_PRO') @{ POWER_BI_PRO = 400 } '176'
+        Add-GpUser 'pro-held' @('SPE_E3', 'POWER_BI_PRO') @{ POWER_BI_PRO = 5 } '176'
+        Add-GpUser 'pro-held-2' @('SPE_E3', 'POWER_BI_PRO') @{ POWER_BI_PRO = 9 } '176'
+        Add-GpUser 'ppu-booked' @('SPE_E3', 'PBI_PREMIUM_PER_USER') @{ PBI_PREMIUM_PER_USER = 400 } '178'
+        Add-GpUser 'ppu-held' @('SPE_E3', 'PBI_PREMIUM_PER_USER') @{ PBI_PREMIUM_PER_USER = 5 } '178'
+        Add-GpUser 'ppu-held-2' @('SPE_E3', 'PBI_PREMIUM_PER_USER') @{ PBI_PREMIUM_PER_USER = 9 } '178'
+
+        # The plan of some users, built the way the post-processor builds it: CSV out, CSV in, the engine over text cells.
+        function script:New-GpPlan {
+            param([string[]]$Keys)
+            $script:gpPlanCount++
+            $folder = Join-Path $TestDrive "gp-$($script:gpPlanCount)"
+            New-Item -ItemType Directory -Force -Path $folder | Out-Null
+            $csv = Export-LicenseOptimizationCsv -Rows @($Keys | ForEach-Object { $script:gpUsers[$_].Row }) -OutputFolder $folder -Timestamp '20261103_120000'
+            $rows = @(Import-Csv -Path $csv -Encoding UTF8)
+            $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:gpActions -Config $script:gpCfg
+            return [PSCustomObject]@{ Plan = $plan; Rows = $rows }
+        }
+        function script:Get-GpPackages { param($Plan) return , @($Plan.Phases | ForEach-Object { $_.Packages }) }
+        function script:Get-GpPackage {
+            param($Plan, [string]$Action)
+            $found = @((Get-GpPackages $Plan) | Where-Object { $_.Action -ceq $Action })
+            if ($found.Count -ne 1) { throw "expected one package '$Action', found $($found.Count)" }
+            return $found[0]
+        }
+        function script:Get-GpMembers { param($Package) return , @($Package.Users | ForEach-Object { "$($_.UPN)" } | Sort-Object) }
+        function script:Get-GpRowSum {
+            param($Rows)
+            [decimal]$sum = 0
+            foreach ($row in $Rows) { $sum += [decimal]::Parse($row.'Estimated Annual Savings (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) }
+            return $sum
+        }
+    }
+
+    It 'the harness: each user wrote the one card it is named for -- the held-back ones at Savings 0 with the grace facts, the booked ones booking, the hedge users booking nothing and not held back (non-vacuity of every pin below)' {
+        foreach ($key in @($script:gpUsers.Keys)) {
+            $user = $script:gpUsers[$key]
+            $user.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because "$key : typed"
+            @($user.Recs).Count | Should -BeGreaterThan 0
+            $held = @($user.Recs | Where-Object { $_.Metadata.ContainsKey('GraceDeferred') -and $_.Metadata['GraceDeferred'] }).Count
+            if ($key -like '*held*' -and $key -ne 'tp-held-visio-booked') { $held | Should -Be 1 -Because "$key : held back"; $user.Row.'Estimated Annual Savings (EUR)' | Should -Be 0 }
+            elseif ($key -like '*hedge*') { $held | Should -Be 0 -Because "$key : the Savings-0 hedge is not a held-back card"; $user.Row.'Estimated Annual Savings (EUR)' | Should -Be 0 }
+            else { $user.Row.'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$key : books" }
+        }
+        @($script:gpUsers['tp-held-visio-booked'].Recs | Where-Object { $_.Metadata.ContainsKey('GraceDeferred') }).Count | Should -Be 1 -Because 'one of its two cards is held back'
+    }
+
+    It '<Name>: beside a user whose card books, the user whose only card is held back is NOT a member of the package -- the package lists the booked user, books the booked user''s figure, and the plan''s totals are the booked user''s' -ForEach @(
+        @{ Name = 'Teams Premium (INACTIVE_ADDON)'; Action = 'Reclaim unused add-on licenses'; Booked = 'tp-booked'; Held = 'tp-held' }
+        @{ Name = 'Power BI Pro (PBI_SHELFWARE)'; Action = 'Reclaim unused Power BI Pro'; Booked = 'pro-booked'; Held = 'pro-held' }
+        @{ Name = 'Premium Per User (PBI_PPU_SHELFWARE)'; Action = 'Reclaim unused Power BI Premium Per User'; Booked = 'ppu-booked'; Held = 'ppu-held' }
+    ) {
+        $run = New-GpPlan -Keys @($Booked, $Held)
+        $plan = $run.Plan
+        $figure = $script:gpUsers[$Booked].Row.'Estimated Annual Savings (EUR)'
+        $figure | Should -BeOfType ([decimal])
+        $figure | Should -BeGreaterThan 0 -Because 'non-vacuity: the tag earns'
+        $pkg = Get-GpPackage $plan $Action
+        $pkg.UserCount | Should -Be 1 -Because 'the held-back user is not counted in the package'
+        (Get-GpMembers $pkg) | Should -Be @("$Booked@contoso.com") -Because 'and is not listed'
+        $pkg.SavingsEUR | Should -BeOfType ([decimal])
+        $pkg.SavingsEUR | Should -Be $figure -Because 'the package books the booked user''s figure, not a cent for the held-back one'
+        # the held-back user is in no package at all and not in the Unplanned appendix: the audit is not yet asking anyone to action it
+        @((Get-GpPackages $plan) | ForEach-Object { Get-GpMembers $_ } | Where-Object { $_ -eq "$Held@contoso.com" }).Count | Should -Be 0
+        @($plan.Unplanned).Count | Should -Be 0
+        # the totals reconcile with the booked user's row
+        $plan.Totals.SavingsEUR | Should -BeOfType ([decimal])
+        $plan.Totals.SavingsEUR | Should -Be $figure
+        $plan.Totals.SavingsEUR | Should -Be (Get-GpRowSum $run.Rows) -Because 'and with the sum of the rows'
+        $plan.Totals.UserCount | Should -Be 1
+        [decimal]$packageSum = 0
+        foreach ($package in (Get-GpPackages $plan)) { $packageSum += $package.SavingsEUR }
+        $packageSum | Should -Be $plan.Totals.SavingsEUR -Because 'every package''s money adds up to the plan''s'
+    }
+
+    It 'CONTROL: the same package with two booked users lists both and books both, so the one-member packages above are the held-back user being left out' {
+        $run = New-GpPlan -Keys @('tp-booked', 'tp-booked-2')
+        $pkg = Get-GpPackage $run.Plan 'Reclaim unused add-on licenses'
+        $pkg.UserCount | Should -Be 2
+        $pkg.SavingsEUR | Should -BeOfType ([decimal])
+        $pkg.SavingsEUR | Should -Be (Get-GpRowSum $run.Rows)
+        $run.Plan.Totals.UserCount | Should -Be 2
+    }
+
+    It 'a user who holds a held-back card AND a booked card of the same tag stays a member, and the package books the booked card''s figure' {
+        $run = New-GpPlan -Keys @('tp-booked', 'tp-held-visio-booked')
+        $pkg = Get-GpPackage $run.Plan 'Reclaim unused add-on licenses'
+        $pkg.UserCount | Should -Be 2
+        (Get-GpMembers $pkg) | Should -Be @('tp-booked@contoso.com', 'tp-held-visio-booked@contoso.com')
+        $pkg.SavingsEUR | Should -BeOfType ([decimal])
+        $pkg.SavingsEUR | Should -Be (Get-GpRowSum $run.Rows) -Because 'the held-back card adds nothing, the booked Visio card its figure'
+        $mixed = @($pkg.Users | Where-Object { "$($_.UPN)" -ceq 'tp-held-visio-booked@contoso.com' })
+        $mixed.Count | Should -Be 1
+        $mixed[0].SavingsEUR | Should -BeOfType ([decimal])
+        $mixed[0].SavingsEUR | Should -Be $script:gpUsers['tp-held-visio-booked'].Row.'Estimated Annual Savings (EUR)'
+        $mixed[0].SavingsEUR | Should -BeGreaterThan 0
+    }
+
+    It '<Name>: DISCLOSED CURRENT BEHAVIOUR -- when EVERY holder of the tag is held back the package keeps every member at 0 (a tag that earns nothing all run is the review), exactly as for the Savings-0 hedge cards written when the activations report is unavailable' -ForEach @(
+        @{ Name = 'Teams Premium (INACTIVE_ADDON)'; Action = 'Reclaim unused add-on licenses'; Keys = @('tp-held', 'tp-held-2'); Hedge = @('visio-hedge', 'visio-hedge-2') }
+        @{ Name = 'Power BI Pro (PBI_SHELFWARE)'; Action = 'Reclaim unused Power BI Pro'; Keys = @('pro-held', 'pro-held-2'); Hedge = @() }
+        @{ Name = 'Premium Per User (PBI_PPU_SHELFWARE)'; Action = 'Reclaim unused Power BI Premium Per User'; Keys = @('ppu-held', 'ppu-held-2'); Hedge = @() }
+    ) {
+        $run = New-GpPlan -Keys $Keys
+        $pkg = Get-GpPackage $run.Plan $Action
+        $pkg.UserCount | Should -Be 2 -Because 'both held-back users are kept: nothing of this tag earned, so the package IS the review'
+        (Get-GpMembers $pkg) | Should -Be @($Keys | ForEach-Object { "$_@contoso.com" } | Sort-Object)
+        $pkg.SavingsEUR | Should -BeOfType ([decimal])
+        $pkg.SavingsEUR | Should -Be 0
+        $run.Plan.Totals.SavingsEUR | Should -BeOfType ([decimal])
+        $run.Plan.Totals.SavingsEUR | Should -Be 0
+        $run.Plan.Totals.UserCount | Should -Be 2
+        @($run.Plan.Unplanned).Count | Should -Be 0
+        (Get-GpRowSum $run.Rows) | Should -Be 0
+        if ($Hedge.Count -gt 0) {
+            # the existing Savings-0 cards of the same tag: the same shape, member for member
+            $hedgeRun = New-GpPlan -Keys $Hedge
+            $hedgePkg = Get-GpPackage $hedgeRun.Plan $Action
+            $hedgePkg.UserCount | Should -Be $pkg.UserCount -Because 'a hedge card is kept the same way'
+            $hedgePkg.SavingsEUR | Should -Be $pkg.SavingsEUR
+            $hedgeRun.Plan.Totals.UserCount | Should -Be $run.Plan.Totals.UserCount
+            $hedgeRun.Plan.Totals.SavingsEUR | Should -Be $run.Plan.Totals.SavingsEUR
+        }
     }
 }

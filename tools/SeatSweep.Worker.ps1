@@ -29,6 +29,11 @@
     trait put on that tenant, as the orchestrator stamps every user (a tree from before the function
     leaves the fields at their class default). Every seat's tenant carries the swept tree's own
     audit-log confirmation list, as the orchestrator threads it, unless a trait names its own.
+    The per-licence assignment-state evidence is given the way Build-UserContext gives it to every
+    user: each seat's LicenseStateAsOfUtc is the run's one instant, and a seat whose traits name
+    `_LicenseStates` gets a LicenseStateBySku map that the swept tree's own Get-LoaLicenseStateEvidence
+    builds from licenseAssignmentStates rows the worker writes for the seat's held licences (a tree
+    from before the function sets nothing). A seat whose shape names none keeps the empty map.
 
     A trait's Intune app-protection evidence (the op _IntuneAppProtection, plain data: a data file cannot hold a HashSet) is built into the hashtable
     EntraCollection's Get-IntuneAppProtectionEvidence returns -- the same keys, the same types, UPN sets that ignore case -- and put on that seat's tenant as
@@ -477,6 +482,24 @@ $treeHasCostSplit = ($null -ne (Get-Command -Name 'Test-SkuIsTenantLevel' -Comma
 $costSplitResolver = 'none'
 if ($treeHasCostSplit) { $costSplitResolver = 'tree' }
 
+# Build-UserContext keeps, beside the account-wide LastLicenseChange, the instant EACH held licence's own assignment state last changed
+# (UserContext.psm1, "Per-licence state evidence"): ctx.LicenseStateBySku, built by Helpers' Get-LoaLicenseStateEvidence from the user's
+# licenseAssignmentStates rows (the LkpLicAssignment rows its licence-assignment block already walks; part number -> @{ LastChangeUtc; Quality }),
+# and ctx.LicenseStateAsOfUtc, the instant it was read against (its -Now), for EVERY user. The cards that defer a licence whose own state
+# changed lately (095, 176 and 178 in this lane) read the pair through Get-LicenseGraceForSku. The worker gives a seat the same two fields the same way: the SWEPT tree's own
+# builder turns the rows a trait's _LicenseStates describes (New-SweepContext) into the map, so a change to how a row is read is measured by
+# a sweep and the seat's evidence is production's by construction, not a copy of it. A baseline from before the function has none, and its
+# class may declare neither field: such a seat is the seat that tree built, with nothing set. The run records which
+# (grid.licenseStateResolver: 'tree' or 'none') and how many seats carried a non-empty map (grid.licenseStateSeats).
+# ONE instant for the whole run, Kind Utc: the orchestrator takes `$now = [datetime]::UtcNow` once, before its user loop, and hands that same
+# -Now to every Build-UserContext. Every seat here reads its rows against the run's one instant, so two seats with one spec read alike and an
+# age in days is exact to the tick (the row text is that instant less the age). The two workers of a sweep take their own instants.
+$treeHasLicenseStateEvidence = $null -ne (Get-Command -Name 'Get-LoaLicenseStateEvidence' -CommandType Function -ErrorAction SilentlyContinue)
+$licenseStateResolver = 'none'
+if ($treeHasLicenseStateEvidence) { $licenseStateResolver = 'tree' }
+$licenseStateSeats = 0
+$sweepAsOfUtc = [datetime]::UtcNow
+
 # Build-UserContext derives UnknownSkus / HasUnknownSku from the held SKUs through ONE helper. 070
 # reads the flag (DUPLICATE_REVIEW beside an unknown licence) and the CSV carries it as 'Has
 # Unknown SKU', so a seat left at the class default (false) can never reach 070's hedge. 010 does
@@ -524,6 +547,9 @@ function New-SweepContext {
     # The Intune app-protection evidence a trait states as plain data (the later trait wins, as for a property), and the trait that stated it; the loop converts it for each seat.
     $intuneAppProtection = $null
     $intuneAppProtectionTrait = ''
+    # The shape's licence-state table (_LicenseStates): part number -> spec, merged across its traits, a later trait's value for the
+    # same key winning. '*' stands for every held part number the table does not name. Case-insensitive like the maps it feeds.
+    $licenseStates = @{}
     foreach ($traitName in @($grid.Shapes[$Shape])) {
         $bag = $grid.Traits[$traitName]
         foreach ($k in $bag.Keys) {
@@ -555,12 +581,59 @@ function New-SweepContext {
                 $intuneAppProtection = $bag[$k]
                 $intuneAppProtectionTrait = $traitName
             }
+            elseif ($k -eq '_LicenseStates') {
+                # A spec is an AGE in days (a number: the row's date is the run's instant less that many days, so a negative age is a date in the
+                # future) or the raw lastUpdatedDateTime text (a string: '' is a blank date, anything else is handed to the builder as written).
+                # Anything else is a typo in the grid, never a quietly skipped licence.
+                if ($bag[$k] -isnot [hashtable]) { throw "Trait '$traitName': _LicenseStates must be a hashtable of part number -> spec" }
+                foreach ($statePart in $bag[$k].Keys) {
+                    $stateSpec = $bag[$k][$statePart]
+                    $stateIsAge = ($stateSpec -is [int]) -or ($stateSpec -is [long]) -or ($stateSpec -is [double]) -or ($stateSpec -is [decimal])
+                    if (-not $stateIsAge -and $stateSpec -isnot [string]) {
+                        $stateType = '$null'
+                        if ($null -ne $stateSpec) { $stateType = $stateSpec.GetType().Name }
+                        throw "Trait '$traitName': _LicenseStates['$statePart'] must be a number (an age in days) or a string (the lastUpdatedDateTime text), not $stateType"
+                    }
+                    if ($stateIsAge) {
+                        # An age whose date cannot be written is refused here, naming the trait and the part number. The check is made as the trait
+                        # is read, for every entry of its table (not only the licences this seat holds) and before any row is built from it, so a
+                        # bad age stops the run at the first seat whose shape carries the trait. Left to the row-writing below, which only a seat
+                        # holding that part reaches, the .NET date error would name neither the trait nor the part.
+                        try { $null = $sweepAsOfUtc.AddDays(-[double]$stateSpec) } catch { throw "Trait '$traitName': _LicenseStates['$statePart'] is an age of $stateSpec days, which is not a date the sweep can write" }
+                    }
+                    $licenseStates[[string]$statePart] = $stateSpec
+                }
+            }
             elseif ($k.StartsWith('_')) { throw "Unknown worker op '$k' in trait '$traitName'" }
             elseif ($null -eq $ctx.PSObject.Properties[$k]) { [void]$unsupportedTraitKeys.Add("$traitName.$k") }
             else { $ctx.$k = $bag[$k] }
         }
     }
     $ctx.SkuList = $Skus
+    # The per-licence state evidence, which Build-UserContext fills for EVERY user (UserContext.psm1, "Per-licence state evidence"): the clock
+    # first, the run's one instant, as production stores its -Now beside the map. A class from before the field declares no such property.
+    if ($null -ne $ctx.PSObject.Properties['LicenseStateAsOfUtc']) { $ctx.LicenseStateAsOfUtc = $sweepAsOfUtc }
+    # Then the map, from the rows the shape's _LicenseStates describes: one licenseAssignmentStates row per held part number the table
+    # covers, in the shape Graph hands SkuInventory (skuId, assignedByGroup, state, error, lastUpdatedDateTime). The sweep has no GUIDs, so the
+    # skuId IS the part number and the id map is empty, which makes the builder key the entry by the raw id -- its own fallback, the one an
+    # unmapped skuId takes in production. The swept tree's own Get-LoaLicenseStateEvidence does the reading, against the same instant
+    # Build-UserContext would pass: the worker writes rows and never evidence, so what a seat holds is what that function makes of them.
+    # A shape that names no _LicenseStates keeps the class default, an EMPTY map: it reads Missing for every licence, which is today's
+    # decision, so every seat that existed before this op sweeps as before.
+    if ($treeHasLicenseStateEvidence -and $licenseStates.Count -gt 0 -and $null -ne $ctx.PSObject.Properties['LicenseStateBySku']) {
+        $licenseStateRows = [System.Collections.Generic.List[object]]::new()
+        foreach ($heldPart in $Skus) {
+            if ($licenseStates.ContainsKey($heldPart)) { $heldSpec = $licenseStates[$heldPart] }
+            elseif ($licenseStates.ContainsKey('*')) { $heldSpec = $licenseStates['*'] }
+            else { continue }
+            $heldUpdated = [string]$heldSpec
+            if ($heldSpec -isnot [string]) { $heldUpdated = $sweepAsOfUtc.AddDays(-[double]$heldSpec).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture) }
+            $licenseStateRows.Add(@{ skuId = $heldPart; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = $heldUpdated })
+        }
+        if ($licenseStateRows.Count -gt 0) {
+            $ctx.LicenseStateBySku = Get-LoaLicenseStateEvidence -AssignmentStates $licenseStateRows.ToArray() -SkuIdToPartNumber @{} -AsOfUtc $sweepAsOfUtc
+        }
+    }
     # Build-UserContext's own derivation (UserContext.psm1, "Per-user cost"): an Enterprise Cloud PC
     # among the held SKUs. 050's Cloud PC arm books on it and 080, 255, 256 and 265 name the Cloud PC
     # by it, so a Cloud PC stack left at the class default would be a seat the audit never builds.
@@ -700,6 +773,8 @@ foreach ($family in $families) {
                 $skus = [string[]]@($stack)
                 $built = New-SweepContext -Skus $skus -Shape $shape
                 $ctx = $built.Ctx
+                # Seats that carry a licence-state map: the shapes that name _LicenseStates, on a tree and class that can hold it.
+                if ($null -ne $ctx.PSObject.Properties['LicenseStateBySku'] -and $ctx.LicenseStateBySku.Count -gt 0) { $licenseStateSeats++ }
                 $tenant = New-SweepTenant -Family $family -WithPstn $withPstn
                 # The shape's tenant data, on this seat's tenant only and deep-copied, so nothing a
                 # scenario does to what it reads can reach another seat. Per-user lookups in it are
@@ -803,6 +878,8 @@ $run = [ordered]@{
         effectiveSetResolver = $effectiveSetResolver
         unknownSkuResolver = $unknownSkuResolver
         costSplitResolver = $costSplitResolver
+        licenseStateResolver = $licenseStateResolver
+        licenseStateSeats = $licenseStateSeats
         tenantDataSeats = $tenantDataSeats
     }
     scenarios = $scenarioInfo.ToArray()
