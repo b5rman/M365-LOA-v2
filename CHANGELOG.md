@@ -71,8 +71,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **Recently assigned licences.** A licence whose own assignment state changed less than its
   shelfware card's window ago is held back instead of booked. The date is Graph's
-  licenseAssignmentStates lastUpdatedDateTime; no new permission. The held-back card stays visible
-  at Savings 0 and Review confidence, with conditional wording, the days held and the days to
+  licenseAssignmentStates lastUpdatedDateTime; no new permission. A card whose every priced licence
+  is held back stays visible at Savings 0 and Review confidence, with conditional wording, the days held and the days to
   review, and says the date is the latest state change, not necessarily the first assignment.
   Windows: report period (Teams Premium, generic shelfware); PSTN call-log window (Audio
   Conferencing); 30 days (Visio, Project); Power BI activity-log window, up to 27 days (Power BI
