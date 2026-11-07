@@ -750,6 +750,30 @@
                 $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of any savings estimate."
             }
         }
+        # LANE B (B2, round 2) -- THE INTUNE APP-PROTECTION LEG. A standalone Exchange plan carries no Intune: where the suite does, this swap ends an account's app protection (MAM,
+        # which needs no enrolment) or costs Intune Plan 1 to keep it, exactly as 255's and 260's downgrades do -- and without this leg that unchecked dependency came back through THIS
+        # route the moment 255 or 260 withheld its card. Helpers' Get-IntuneAppProtectionLeg reads the evidence and the licences for the suite this scenario PRICED ($userSuite) and the plan
+        # it routes to ($targetSku, Plan 1 or Plan 2: neither carries Intune); a suite whose own row has no INTUNE_A gets a leg with no kind, and nothing below differs from master by a
+        # byte. Read HERE, after the Entra ID P1 / Defender for Office 365 netting ($compAddon is final) and before the notes that point at the figure, because whether the card quotes a
+        # figure at all is decided first (the zero-fork rule). It is APPLIED further down, after every blocker (the Cloud PC card returns before it), so it never revives or rewords one.
+        $licenseOff256 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+        # Round 3 (B1): Intune Plan 1 is set against a saving only where the saving was MEASURED, and a saving is measured only from a PRICED source. An unpriced suite (the HUB-channel M3 spelling,
+        # the education A3 spellings) leaves $grossDelta negative -- the price of the target with nothing to subtract it from -- and a negative number is no saving to compare a cost with: the leg
+        # then states what keeping Intune takes and nets and compares nothing (Kind NeedsPlan1). Money does not move: such a seat books nothing here on master either.
+        $mamMonthly256 = if ($currentPrice -gt 0) { [decimal]($grossDelta - $compAddon) } else { $null }
+        $mamLeg256 = Get-IntuneAppProtectionLeg -Ctx $ctx -Tenant $tenant -RemovedSku $userSuite -TargetSku $targetSku -SurvivorPool $survivorPool256 -DisabledPlans $disabledPlans256 -LicenseOffTokens $licenseOff256 -MonthlyBefore $mamMonthly256
+        $mamKind256 = [string]$mamLeg256.Kind
+        $mamWithhold256 = [bool]$mamLeg256.Withhold
+        $mamNoFigure256 = ($mamKind256 -eq 'Zero' -or $mamKind256 -eq 'NoPrice')
+        $mamForcesReview256 = ([bool]$mamLeg256.Review -or $mamWithhold256)
+        $mamNote256 = Get-IntuneAppProtectionSentence -Leg $mamLeg256 -TargetName (Resolve-SkuFriendlyName $targetSku)
+        # Round 3 (B2): a sentence that says "netted out of the savings figure" needs a card that prints that figure. The review arm prints none (master's own figure-free cards: the activations
+        # report missing, the desktop activation, Defender for Office 365 unpriced, an unknown bundle), so there a netted account reads the figure-free sentence instead (NeedsPlan1: what keeping
+        # Intune takes, nothing netted); every other kind, and every card with no leg, reads the same words as $mamNote256.
+        $mamNoteNoFigure256 = Get-IntuneAppProtectionSentence -Leg $mamLeg256 -TargetName (Resolve-SkuFriendlyName $targetSku) -NoFigure
+        # The Intune Plan 1 cost the Plan 2 comparison nets too: only where the primary figure is netted (a Zero or NoPrice card quotes no figure, an UNKNOWN one books nothing).
+        $mamDeduction256 = if ($mamKind256 -eq 'Netted') { [decimal]$mamLeg256.MonthlyPrice } else { [decimal]0 }
+
         # FU-13: when a co-held licence is what released a netting, SAY SO (260's BF-162 rule) --
         # the card otherwise simply falls silent about a capability the standalone Exchange plan
         # demonstrably does not carry, and a reader cannot tell a considered release from a
@@ -765,6 +789,9 @@
         if ($bundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $exoVerified) -and $survivesMdo256) {
             $survivorNote256 += " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this change."
         }
+        # What the replacement cost was netted out of: "the figure" where the card quotes one, and the thing itself where the Intune deduction has consumed the figure (or Intune Plan 1
+        # has no price), so the card quotes none. Every card that still quotes a figure keeps master's words, and so does a source without a price: no worth was measured to name.
+        $mdoNettedOutOf256 = if ($mamNoFigure256 -and $currentPrice -gt 0) { 'what this downgrade would be worth' } else { 'the figure' }
         # Its OWN sentence, deliberately not folded into $complianceNote: that note opens
         # with the "Note:" callout token, and formatRecBody tags only the sentence carrying
         # the token -- a second sentence inside it renders as a dangling bullet ABOVE its own
@@ -778,7 +805,7 @@
         # where collection DID happen -- only "not available for this account" is true
         # whichever cause applies.
         $mdoPrecautionNote = if ($mdoNettedAsPrecaution) {
-            " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution."
+            " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of $mdoNettedOutOf256 as a precaution."
         } else { "" }
         # PR #158 (finding 7, widened in round 2): the mutually exclusive twin of the note
         # above -- same disclosure duty, opposite outcome. Names the unpriced partnumber
@@ -874,9 +901,17 @@
         }
         if ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive) {
             $cpcSuiteName = Resolve-SkuFriendlyName $userSuite
-            $cpcFigureNote = if ($netAnnualSave -gt 0) {
-                " If the Cloud PC dependency is ruled out, the change could free approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr."
+            # Round 3 (B3): this card books 0, stays at Review, keeps its stamp and returns before the leg is applied -- none of that moves -- but its PROSE follows the leg, which was read above: the figure it
+            # quotes is the one the audit measured for THIS account. Netted: the net after the Intune Plan 1 deduction. Zero / NoPrice: none (the deduction consumed the saving, or Intune Plan 1 has no price).
+            # An unpriced source (NeedsPlan1) has no pre-leg figure to quote either. Every other kind leaves the figure as it was (an UNKNOWN read keeps it: the card books nothing, its figure is conditional, and
+            # the Unknown sentence after it asks for a rerun before acting). The evidence sentence follows the figure; with no leg (NOT RUN, or a source whose own row carries no Intune) both are empty and the card is master's bytes.
+            $cpcFigure256 = $netAnnualSave
+            if ($mamKind256 -eq 'Netted') { $cpcFigure256 = [decimal]$mamLeg256.NetAnnual }
+            elseif ($mamNoFigure256) { $cpcFigure256 = [decimal]0 }
+            $cpcFigureNote = if ($cpcFigure256 -gt 0) {
+                " If the Cloud PC dependency is ruled out, the change could free approximately $([char]0x20AC)$($cpcFigure256.ToString('N2'))/yr."
             } else { "" }
+            $cpcMamNote = Get-IntuneAppProtectionSentence -Leg $mamLeg256 -TargetName (Resolve-SkuFriendlyName $targetSku)
             # PR #158 (cubic finding 5), twin of 255's wording block -- see it for the full
             # reasoning. (a) name the Windows prerequisite too where the source entitles it;
             # (b) never render Test-SkuBundlesCpcPrereq's FAIL-CLOSED default as a measured
@@ -917,12 +952,27 @@
             # PR S6 (assessment-text plan, Task 7): same 44-word blocker run-on as 255's and
             # 265's twins, split at the same boundary. Facts, hedged verb and conditional
             # prerequisite list all unchanged.
-            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
+            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote$cpcMamNote"
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
             return $cpcRec
         }
+
+        # LANE B (B2, round 2) -- what the Intune leg does to the figure and the card, decided HERE: after every blocker above (the Cloud PC card has returned) and before any sentence that
+        # quotes the figure. $netBeforeMam256 is the figure as the Entra ID P1 / Defender for Office 365 netting left it; $wouldBook256 says whether, but for the evidence, the confident card
+        # would be written.
+        #   NOT RUN, ABSENT, NOT COVERED, POSSIBLE, a licence that keeps Intune: the figure stands (POSSIBLE asks for Review).
+        #   Netted:         the loaded Intune Plan 1 price is deducted once from the monthly saving, and the net is booked at Review (the Plan 2 comparison below nets it too).
+        #   Zero / NoPrice: nothing is booked (the deduction takes the whole saving, or Intune Plan 1 has no price on file): the review card, no figure and no euro badge (not the "Annual cost"
+        #                   sentence of the review arm either), the reason in words.
+        #   UNKNOWN:        Savings 0 at Review, no deduction on a guess, the figure only as a comparison sentence.
+        $netBeforeMam256 = $netAnnualSave
+        $wouldBook256 = ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown)
+        if ($mamKind256 -eq 'Netted') { $netAnnualSave = [decimal]$mamLeg256.NetAnnual }
+        elseif ($mamNoFigure256) { $netAnnualSave = [decimal]0 }
+        # A card the evidence zeroes claims no licence; master's own zero cards (the unverified run, the desktop activation, the Cloud PC card) keep the stamp they have.
+        $mamZeroed256 = ($wouldBook256 -and ($mamWithhold256 -or $mamNoFigure256))
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
@@ -935,8 +985,13 @@
         # reusing it keeps one code path for one meaning instead of a confident-branch text
         # that promises a saving the rec then does not book.
         if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
-            $rec.Savings = $netAnnualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+            # Lane B (B2, round 2): an UNKNOWN read withholds the saving, so the figure is a comparison and carries no label the euro badge matches; the evidence sentence stands
+            # before the closing sentence either way.
+            $moneyTail256 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            if ($mamWithhold256) { $moneyTail256 = Get-IntuneAppProtectionSentence -Leg $mamLeg256 -Form Conditional -Annual $netBeforeMam256 }
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$mamNote256$exoTeamsAddonNote$moneyTail256"
+            # a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone
+            $rec.Savings = if ($mamWithhold256) { [decimal]0 } else { $netAnnualSave }; $rec.Confidence = if ($mamForcesReview256) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         } else {
             $uncertainNote = if ($hasDesktopActivation) {
                 " Desktop Office is activated on at least one Windows/Mac device despite zero desktop app usage in the report window -- a real dependency the activity report cannot see may exist; verify before any change."
@@ -944,8 +999,10 @@
                 " The Office activations report was unavailable for this run, so a desktop Office dependency could not be ruled out -- verify the user's activation count before any change."
             } else { "" }
             $annualCost = [math]::Round($currentPrice * 12, 2)
-            # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU.
-            $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
+            # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU. Lane B (B2, round 2): and none on a card the Intune leg zeroes with no figure (Zero / NoPrice):
+            # its reason is in words, as on 255's and 260's, and a euro badge on it (the euro-badge extractor lifts this sentence) would put a figure where the owner's rule wants none. A card
+            # master already writes at Savings 0 (this arm for a reason of its own: $wouldBook256 is false) keeps the sentence it always had.
+            $annualCostNote = if ($currentPrice -gt 0 -and -not ($wouldBook256 -and $mamNoFigure256)) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
             # BF-107 (cubic P2) -- the disclosure half of the carry above. Wording follows this
             # file's own $cpcUnknownNote: cause-neutral ("the licensing data available to this
             # audit"), since the spelling being absent from the catalogue is the observable
@@ -960,9 +1017,11 @@
             # $mdoUnpricedNote renders only in this arm by construction -- the flag that sets it
             # is the same flag that forces this arm, so adding it to the confident text above
             # would be dead code.
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$exoTeamsAddonNote$annualCostNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$mamNoteNoFigure256$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
+
+        if ($mamZeroed256) { $rec.Metadata.Remove('FlaggedSkus') }
 
         # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
         # Get-HoldDisclosure helper. Two structural reasons: (1) a CONFIRMED hold here is
@@ -1036,7 +1095,9 @@
                     $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list$bookingTail"
                 } else {
                     $plan2GrossDelta = $currentPrice - $plan2Price
-                    $plan2NetDelta = $plan2GrossDelta - $compAddon
+                    # Lane B (B2, round 2): the primary figure is the net of the Intune Plan 1 deduction, so the figure it is compared with is too -- and a Plan 2 figure the deduction consumes
+                    # is never quoted (the existing 'may not be worthwhile' variant below says so instead).
+                    $plan2NetDelta = $plan2GrossDelta - $compAddon - $mamDeduction256
                     $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
                     $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
                         " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2')))$bookingTail"

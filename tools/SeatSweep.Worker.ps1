@@ -35,6 +35,10 @@
     builds from licenseAssignmentStates rows the worker writes for the seat's held licences (a tree
     from before the function sets nothing). A seat whose shape names none keeps the empty map.
 
+    A trait's Intune app-protection evidence (the op _IntuneAppProtection, plain data: a data file cannot hold a HashSet) is built into the hashtable
+    EntraCollection's Get-IntuneAppProtectionEvidence returns -- the same keys, the same types, UPN sets that ignore case -- and put on that seat's tenant as
+    IntuneAppProtection. A seat whose traits state none has NO such key, which is how every scenario reads a collector that never ran.
+
     Alongside the seats the run records what the comparator needs to attribute a change: the
     scenario catalogue with the tags each file can emit (top-level Tag plus every rec-level .Tag
     literal, scanned with tests/ScenarioTagScanner.psm1), and a content SHA-256 (CR LF folded to
@@ -311,12 +315,146 @@ function New-SweepTenant {
     return $t
 }
 
+function ConvertTo-SweepIntuneAppProtection {
+    # The Intune app-protection evidence of one seat's tenant (Lane B, B1), built from a trait's PLAIN-DATA form (the worker op _IntuneAppProtection): the hashtable
+    # EntraCollection's Get-IntuneAppProtectionEvidence returns, with the same keys and the same types -- real booleans, an [int] count, [string[]] lists, a
+    # [List[HashSet[string]]] of the exclusion sets of the all-users policies and two [HashSet[string]] of UPNs that ignore case -- none of which a data file can hold
+    # (restricted-language data has no HashSet). Whoever reads the evidence decides "completely enumerated" through Test-EvidenceEnumerationComplete and a membership
+    # test on those sets, so it must meet the object a real run hands it: the shape is built here and checked here. A form that states a flag as text, a count as text,
+    # an unknown field or a state that contradicts itself (a failure reason on a complete read) is refused, naming the trait and the field, and never swept as something it
+    # is not. Every call builds fresh objects, so nothing a scenario does to one seat's evidence reaches the next seat. The function reads nothing of the worker's state:
+    # tests/SeatSweep.Tests.ps1 lifts it off the AST and runs it alone.
+    #   Required   Loaded, Complete, ScopeComplete [bool]; FailureReason [string]; PolicyCount [int]
+    #   Optional   RegistrationsRead [bool] (false); UnreadSources, UnsupportedTypes, CoveredUpns, PossiblyCoveredUpns, UnresolvedUpns [array of string] (empty);
+    #              TypeCounts [table of type name -> [int] count] (empty); AllUsersPolicyExclusions [array of @{ ExcludedUpns = @(UPNs) }] (none), one table per assigned
+    #              policy that reaches every user whose exclusions were all read; PossibleAllUsersExclusions [array of @{ ExcludedUpns = @(UPNs) }] (none), the same
+    #              table for a policy whose all-users target is FILTERED (possible coverage, not certain); UnresolvedAllExcept [array of @{ KnownNotReached = @(UPNs) }] (none), one table per
+    #              policy whose reach an unfinished read left open for every account except those. The sets hold lower-case UPNs, as the collector's do.
+    param(
+        [Parameter(Mandatory)][hashtable]$Plain,
+        [Parameter(Mandatory)][string]$Trait
+    )
+    $fields = @('Loaded', 'Complete', 'FailureReason', 'PolicyCount', 'ScopeComplete', 'RegistrationsRead', 'UnreadSources', 'TypeCounts', 'UnsupportedTypes',
+                'AllUsersPolicyExclusions', 'PossibleAllUsersExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept')
+    foreach ($key in $Plain.Keys) {
+        if ($key -notin $fields) { throw "Trait '$Trait': _IntuneAppProtection names '$key', which is not a field of the evidence (the fields: $($fields -join ', '))" }
+    }
+    foreach ($key in @('Loaded', 'Complete', 'FailureReason', 'PolicyCount', 'ScopeComplete')) {
+        if (-not $Plain.ContainsKey($key)) { throw "Trait '$Trait': _IntuneAppProtection must state '$key'" }
+    }
+    foreach ($key in @('Loaded', 'Complete', 'ScopeComplete', 'RegistrationsRead')) {
+        if ($Plain.ContainsKey($key) -and $Plain[$key] -isnot [bool]) { throw "Trait '$Trait': _IntuneAppProtection.$key must be a real `$true or `$false" }
+    }
+    if ($Plain['FailureReason'] -isnot [string]) { throw "Trait '$Trait': _IntuneAppProtection.FailureReason must be text ('' when the read was complete)" }
+    if ($Plain['PolicyCount'] -isnot [int] -or $Plain['PolicyCount'] -lt 0) { throw "Trait '$Trait': _IntuneAppProtection.PolicyCount must be a whole number, 0 or more" }
+    $addStrings = {
+        # One optional field that is an array of non-blank strings, trimmed (and lower-cased for a UPN), added to a collection.
+        param($Value, $Into, [string]$Field, [bool]$Lower)
+        if ($null -eq $Value) { return }
+        if ($Value -isnot [array]) { throw "Trait '$Trait': _IntuneAppProtection.$Field must be an array of text" }
+        foreach ($item in $Value) {
+            if ($item -isnot [string] -or [string]::IsNullOrWhiteSpace($item)) { throw "Trait '$Trait': _IntuneAppProtection.$Field holds an entry that is not text, or is blank" }
+            $text = $item.Trim()
+            if ($Lower) { $text = $text.ToLowerInvariant() }
+            [void]$Into.Add($text)
+        }
+    }
+    $unread = [System.Collections.Generic.List[string]]::new()
+    $unsupported = [System.Collections.Generic.List[string]]::new()
+    & $addStrings $Plain['UnreadSources'] $unread 'UnreadSources' $false
+    & $addStrings $Plain['UnsupportedTypes'] $unsupported 'UnsupportedTypes' $false
+    # The two sets of UPNs the readers test an account against: case-insensitive, as the collector builds them.
+    $covered = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $possible = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    & $addStrings $Plain['CoveredUpns'] $covered 'CoveredUpns' $true
+    & $addStrings $Plain['PossiblyCoveredUpns'] $possible 'PossiblyCoveredUpns' $true
+    $unresolved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    & $addStrings $Plain['UnresolvedUpns'] $unresolved 'UnresolvedUpns' $true
+    $typeCounts = @{}
+    $typeTotal = 0
+    if ($null -ne $Plain['TypeCounts']) {
+        if ($Plain['TypeCounts'] -isnot [hashtable]) { throw "Trait '$Trait': _IntuneAppProtection.TypeCounts must be a table of type name to count" }
+        foreach ($typeName in $Plain['TypeCounts'].Keys) {
+            $count = $Plain['TypeCounts'][$typeName]
+            if ($typeName -isnot [string] -or [string]::IsNullOrWhiteSpace($typeName) -or $count -isnot [int] -or $count -lt 1) {
+                throw "Trait '$Trait': _IntuneAppProtection.TypeCounts must map a type name to a whole number of 1 or more"
+            }
+            $typeCounts[$typeName] = $count
+            $typeTotal += $count
+        }
+    }
+    # One entry per assigned policy that reaches every user, each holding the UPNs of that policy's exclusion groups (an empty set when it excludes nobody).
+    # PossibleAllUsersExclusions has the same form: one entry per policy whose all-users target is filtered.
+    $addExclusionTables = {
+        param($Value, $Into, [string]$Field)
+        if ($null -eq $Value) { return }
+        if ($Value -isnot [array]) { throw "Trait '$Trait': _IntuneAppProtection.$Field must be an array of @{ ExcludedUpns = @(...) }" }
+        foreach ($policy in $Value) {
+            if ($policy -isnot [hashtable] -or $policy.Count -ne 1 -or -not $policy.ContainsKey('ExcludedUpns')) {
+                throw "Trait '$Trait': _IntuneAppProtection.$Field holds an entry that is not @{ ExcludedUpns = @(...) } and nothing else"
+            }
+            $excluded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            & $addStrings $policy['ExcludedUpns'] $excluded "$Field.ExcludedUpns" $true
+            $Into.Add($excluded)
+        }
+    }
+    $allUsers = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+    & $addExclusionTables $Plain['AllUsersPolicyExclusions'] $allUsers 'AllUsersPolicyExclusions'
+    $possibleAllUsers = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+    & $addExclusionTables $Plain['PossibleAllUsersExclusions'] $possibleAllUsers 'PossibleAllUsersExclusions'
+    # One entry per policy whose reach an unfinished read left open for every account except the ones in the entry (an empty set when nothing is known).
+    $unresolvedAll = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+    if ($null -ne $Plain['UnresolvedAllExcept']) {
+        if ($Plain['UnresolvedAllExcept'] -isnot [array]) { throw "Trait '$Trait': _IntuneAppProtection.UnresolvedAllExcept must be an array of @{ KnownNotReached = @(...) }" }
+        foreach ($policy in $Plain['UnresolvedAllExcept']) {
+            if ($policy -isnot [hashtable] -or $policy.Count -ne 1 -or -not $policy.ContainsKey('KnownNotReached')) {
+                throw "Trait '$Trait': _IntuneAppProtection.UnresolvedAllExcept holds an entry that is not @{ KnownNotReached = @(...) } and nothing else"
+            }
+            $known = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            & $addStrings $policy['KnownNotReached'] $known 'UnresolvedAllExcept.KnownNotReached' $true
+            $unresolvedAll.Add($known)
+        }
+    }
+    # The collector's own invariants, so a trait cannot state a state no run produces: a complete read has no failure reason, no unread list and no unsupported type; an
+    # incomplete one names why; the type counts add up to the policies observed; an all-users policy is one of those policies.
+    if ($Plain['Complete'] -and ($Plain['FailureReason'] -ne '' -or $unread.Count -gt 0 -or $unsupported.Count -gt 0)) {
+        throw "Trait '$Trait': _IntuneAppProtection is Complete but states a failure reason, an unread list or an unsupported type"
+    }
+    if (-not $Plain['Complete'] -and [string]::IsNullOrWhiteSpace($Plain['FailureReason'])) { throw "Trait '$Trait': _IntuneAppProtection is not Complete, so it must state a FailureReason" }
+    if ($typeTotal -ne $Plain['PolicyCount']) { throw "Trait '$Trait': _IntuneAppProtection.TypeCounts adds up to $typeTotal, but PolicyCount is $($Plain['PolicyCount'])" }
+    if (($allUsers.Count + $possibleAllUsers.Count) -gt $Plain['PolicyCount']) { throw "Trait '$Trait': _IntuneAppProtection states more all-users policies ($($allUsers.Count + $possibleAllUsers.Count)) than policies ($($Plain['PolicyCount']))" }
+    # The collector never reports a complete scope on a failed enumeration (ScopeComplete = scope read AND Complete).
+    if ($Plain['ScopeComplete'] -and -not $Plain['Complete']) { throw "Trait '$Trait': _IntuneAppProtection.ScopeComplete cannot be true when Complete is false" }
+    # A read that left an account's reach open is a read that did not finish: the collector reports a complete scope only when nothing is left open.
+    if ($Plain['ScopeComplete'] -and ($unresolved.Count -gt 0 -or $unresolvedAll.Count -gt 0)) { throw "Trait '$Trait': _IntuneAppProtection states unresolved accounts or policies, so ScopeComplete must be false" }
+    $registrationsRead = $false
+    if ($Plain.ContainsKey('RegistrationsRead')) { $registrationsRead = $Plain['RegistrationsRead'] }
+    return @{
+        Family                   = 'IntuneAppProtection'
+        Loaded                   = [bool]$Plain['Loaded']
+        Complete                 = [bool]$Plain['Complete']
+        FailureReason            = [string]$Plain['FailureReason']
+        UnreadSources            = [string[]]$unread.ToArray()
+        PolicyCount              = [int]$Plain['PolicyCount']
+        TypeCounts               = $typeCounts
+        UnsupportedTypes         = [string[]]$unsupported.ToArray()
+        ScopeComplete            = [bool]$Plain['ScopeComplete']
+        AllUsersPolicyExclusions = $allUsers
+        PossibleAllUsersExclusions = $possibleAllUsers
+        CoveredUpns              = $covered
+        PossiblyCoveredUpns      = $possible
+        UnresolvedUpns           = $unresolved
+        UnresolvedAllExcept      = $unresolvedAll
+        RegistrationsRead        = [bool]$registrationsRead
+    }
+}
+
 # What a trait's _Tenant may not set and its _TenantData may not add. The worker builds these per
 # seat from the swept tree's catalogue (SkuData), an axis (TenantFamily; the PstnData state's keys
-# and token) or another op (Lookups: _MacActivation; the two disabled-plan maps: _DisabledPlans),
+# and token) or another op (Lookups: _MacActivation; the two disabled-plan maps: _DisabledPlans; IntuneAppProtection: _IntuneAppProtection),
 # and AvailableData only ever grows, through _TenantData -- a _Tenant value would REPLACE the
 # grid's tokens and quietly turn every data-gated scenario off on that seat.
-$tenantOpReservedKeys = @('SkuData', 'TenantFamily', 'AvailableData', 'Lookups', 'UserDisabledPlansMap', 'UserLicenseOffTokensMap')
+$tenantOpReservedKeys = @('SkuData', 'TenantFamily', 'AvailableData', 'Lookups', 'UserDisabledPlansMap', 'UserLicenseOffTokensMap', 'IntuneAppProtection')
 if ($grid.ContainsKey('TenantWithPstn')) { $tenantOpReservedKeys += @($grid.TenantWithPstn.Keys) }
 $tenantOpReservedTokens = @('PstnData')
 
@@ -406,6 +544,9 @@ function New-SweepContext {
     # key wins, as for a property) and tokens unioned. Applied to the seat's tenant by the loop.
     $tenantData = @{}
     $tenantTokens = [System.Collections.Generic.List[string]]::new()
+    # The Intune app-protection evidence a trait states as plain data (the later trait wins, as for a property), and the trait that stated it; the loop converts it for each seat.
+    $intuneAppProtection = $null
+    $intuneAppProtectionTrait = ''
     # The shape's licence-state table (_LicenseStates): part number -> spec, merged across its traits, a later trait's value for the
     # same key winning. '*' stands for every held part number the table does not name. Case-insensitive like the maps it feeds.
     $licenseStates = @{}
@@ -434,6 +575,11 @@ function New-SweepContext {
                     if ($token -in $tenantOpReservedTokens) { throw "Trait '$traitName': _TenantData may not add '$token' -- a grid axis owns it" }
                     if ($tenantTokens -notcontains $token) { $tenantTokens.Add($token) }
                 }
+            }
+            elseif ($k -eq '_IntuneAppProtection') {
+                if ($bag[$k] -isnot [hashtable]) { throw "Trait '$traitName': _IntuneAppProtection must be a hashtable of the evidence's plain-data fields" }
+                $intuneAppProtection = $bag[$k]
+                $intuneAppProtectionTrait = $traitName
             }
             elseif ($k -eq '_LicenseStates') {
                 # A spec is an AGE in days (a number: the row's date is the run's instant less that many days, so a negative age is a date in the
@@ -574,7 +720,8 @@ function New-SweepContext {
     $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
     $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
     return @{ Ctx = $ctx; MacActivation = $mac; DisabledPlans = $disabledPlans; LicenseOffTokens = $licenseOffTokens
-              Tenant = $tenantData; TenantData = $tenantTokens.ToArray() }
+              Tenant = $tenantData; TenantData = $tenantTokens.ToArray()
+              IntuneAppProtection = $intuneAppProtection; IntuneAppProtectionTrait = $intuneAppProtectionTrait }
 }
 
 # The Dynamics 365 cost a Tier-1 sign-in route CLAIMED into the seat's figure (Metadata.ClaimsUnassessedCost, written by Helpers'
@@ -638,6 +785,11 @@ foreach ($family in $families) {
                         if (@($tenant.AvailableData) -notcontains $tok) { $tenant.AvailableData = @($tenant.AvailableData) + $tok }
                     }
                     $tenantDataSeats++
+                }
+                # The Intune app-protection evidence a trait stated (Lane B, B1), built fresh for this seat in the shape the collector returns it. A seat whose traits state none gets NO key:
+                # that is how every scenario reads a collector that never ran (the key is absent from the TenantContext of a tree from before the collector, and of this grid's older seats).
+                if ($null -ne $built.IntuneAppProtection) {
+                    $tenant['IntuneAppProtection'] = ConvertTo-SweepIntuneAppProtection -Plain $built.IntuneAppProtection -Trait $built.IntuneAppProtectionTrait
                 }
                 # The audit-log fields, stamped by the swept tree's own Set-AuditLogContextFields exactly as the orchestrator calls it
                 # (Invoke-M365LOA.ps1: the context, the account's UPN as the profile's lookup key, the TenantContext): after the tenant

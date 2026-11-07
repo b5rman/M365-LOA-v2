@@ -61,6 +61,7 @@ tenant is changed, apart from the usage-report privacy setting described under [
 | Admin and PIM roles | Graph v1.0 | Directory role assignments, eligible and active PIM roles |
 | Conditional Access | Graph v1.0 | Which policies cover which accounts, including guests |
 | Intune managed devices | Graph v1.0 | Enrolled and stale devices per user |
+| Intune app protection | Graph v1.0 and beta | App protection and app configuration policies and who they are assigned to, so a downgrade that removes Intune can see whether app protection without device enrollment depends on it |
 | Cloud PC | Graph v1.0 and beta | Provisioned Windows 365 Cloud PCs; remote connection hours over the report's own recent window (not scoped by `-ReportPeriod`) |
 | PSTN and Direct Routing calls | Graph v1.0 (`getPstnCalls`, `getDirectRoutingCalls`) | Domestic vs international call volume for calling-plan right-sizing |
 | Mailboxes, recipients, archives | Exchange Online | Mailbox type, litigation hold, archive status and size, auto-expanding archive, forwarding |
@@ -144,6 +145,7 @@ The setup script grants these application permissions; all are read-only except
 | RoleManagement.Read.Directory | Admin and PIM role assignments |
 | CloudLicensing.Read.All | Trial state, assignment errors, waiting members. A beta preview API: a 403 here does not by itself mean consent failed, and the run continues without it |
 | DeviceManagementManagedDevices.Read.All | Intune managed devices |
+| DeviceManagementApps.Read.All | Intune app protection and app configuration policies, read to see whether app protection without device enrollment depends on Intune. Without it the run continues with a warning, but the Business Premium to Business Standard, E3 to E1 and Exchange-only downgrade cards book no saving until consent is granted, because the app-protection dependency could not be checked |
 | CloudPC.Read.All | Windows 365 Cloud PCs and their usage |
 | CallRecords.Read.All | PSTN and Direct Routing call records; the calling-plan checks fall back without it |
 | AuditLogsQuery.Read.All | The Purview audit log searches. Counts activity only and keeps no file names, URLs, message content or raw audit records. Without it the collection is skipped with a warning and the audit-log columns stay blank. Microsoft's page for reading a search's status names `ThreatIntelligence.Read.All` instead, which is not requested: a refused status read shows as a warning naming the permission, never as a zero |
@@ -396,7 +398,7 @@ modules/
   AuditLogCollection.psm1                # Purview audit log (Graph Audit Search): Power Apps, Power Automate and Copilot activity counts
   SkuInventory.psm1                      # SKU maps, mailboxes and archives, Cloud PC usage, prices, licence assignment states
   ExoCollection.psm1                     # Defender for Office 365 policy coverage
-  EntraCollection.psm1                   # PIM and admin roles, Conditional Access, Intune devices
+  EntraCollection.psm1                   # PIM and admin roles, Conditional Access, Intune devices and app protection policies
   ComplianceCollection.psm1              # Purview: DLP policies, sensitivity labels, retention
   UserContext.psm1                       # Builds each account's UserContext from all lookups
   ExcelWriter.psm1                       # Internal XLSX workbook (up to 18 sheets)
@@ -428,7 +430,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 318,320 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 376,320 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes

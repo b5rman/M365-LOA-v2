@@ -963,6 +963,195 @@ Describe 'Orchestrator wiring -- the audit-log confirmation list (PR 2, keep sig
     }
 }
 
+Describe 'Orchestrator wiring -- the Intune app protection evidence (Lane B, B1)' {
+    # EntraCollection's Get-IntuneAppProtectionEvidence hands its result to Get-EntraData, which returns it as the key IntuneAppProtection; the orchestrator passes it on
+    # as the TenantContext key of the same name. Evidence first: until a later change reads the key, no assessment depends on it, so these pins are what keeps the
+    # plumbing honest. The value is computed into $_intuneAppProtection BEFORE the TenantContext table, which keeps one plain line for it (and no closing brace in
+    # column 1 for the regex pins elsewhere in this file to stop at). It is the collector's result when that is an IDictionary and otherwise the NOT-RUN default
+    # (Loaded and Complete $false, FailureReason 'NotRun'), so the key is always present and a missing result can never read as "no policies". The pins read the
+    # orchestrator's AST and run the real statement against stand-ins for $EntraData, so a statement that stops doing this is caught by what it DOES.
+    BeforeAll {
+        $ipTokens = $null
+        $ipErrors = $null
+        $script:ipOrchestratorAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot\..\Invoke-M365LOA.ps1").Path, [ref]$ipTokens, [ref]$ipErrors)
+        $script:ipParseErrors = @($ipErrors)
+        $script:ipTableAssignments = @($script:ipOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$TenantContext' -and $node.Right.Extent.Text.TrimStart().StartsWith('@{') }, $true))
+        $script:ipTable = $null
+        if ($script:ipTableAssignments.Count -eq 1) { $script:ipTable = $script:ipTableAssignments[0].Right.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true) }
+        $script:ipEntries = @()
+        if ($null -ne $script:ipTable) { $script:ipEntries = @($script:ipTable.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'IntuneAppProtection' }) }
+        # The computing statement: every assignment to $_intuneAppProtection anywhere in the file (exactly one is expected).
+        $script:ipComputations = @($script:ipOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$_intuneAppProtection' }, $true))
+        $script:ipStatementText = ''
+        if ($script:ipComputations.Count -eq 1) { $script:ipStatementText = $script:ipComputations[0].Extent.Text }
+        # The expression of a block that holds exactly one statement, which is one bare expression; $null for anything else.
+        $script:ipOnlyExpression = {
+            param($Block)
+            $statements = @($Block.Statements)
+            if ($statements.Count -ne 1 -or $statements[0] -isnot [System.Management.Automation.Language.PipelineAst]) { return $null }
+            if ($statements[0].PipelineElements.Count -ne 1 -or $statements[0].PipelineElements[0] -isnot [System.Management.Automation.Language.CommandExpressionAst]) { return $null }
+            return $statements[0].PipelineElements[0].Expression
+        }
+        # The ONE judge of the computing statement's shape: if (<read> -is [System.Collections.IDictionary]) { <read> } else { <a table> }, with <read> the plain
+        # $EntraData.IntuneAppProtection. The pin applies it to the real statement and the wrong-spelling rows apply it to sources that must be refused, so a weakened
+        # judge fails there.
+        $script:ipIsGuardedRead = {
+            param($Right)
+            $read = '$EntraData.IntuneAppProtection'
+            if ($Right -isnot [System.Management.Automation.Language.IfStatementAst]) { return $false }
+            if ($Right.Clauses.Count -ne 1 -or $null -eq $Right.ElseClause) { return $false }
+            $condition = $Right.Clauses[0].Item1
+            if ($condition -isnot [System.Management.Automation.Language.PipelineAst] -or $condition.PipelineElements.Count -ne 1) { return $false }
+            if ($condition.PipelineElements[0] -isnot [System.Management.Automation.Language.CommandExpressionAst]) { return $false }
+            $test = $condition.PipelineElements[0].Expression
+            if ($test -isnot [System.Management.Automation.Language.BinaryExpressionAst] -or $test.Operator -ne [System.Management.Automation.Language.TokenKind]::Is) { return $false }
+            if ($test.Left.Extent.Text -cne $read) { return $false }
+            if ($test.Right -isnot [System.Management.Automation.Language.TypeExpressionAst] -or $test.Right.TypeName.FullName -ne 'System.Collections.IDictionary') { return $false }
+            $then = & $script:ipOnlyExpression $Right.Clauses[0].Item2
+            if ($then -isnot [System.Management.Automation.Language.MemberExpressionAst] -or $then.Extent.Text -cne $read) { return $false }
+            $else = & $script:ipOnlyExpression $Right.ElseClause
+            return ($else -is [System.Management.Automation.Language.HashtableAst])
+        }
+        # Runs the computing statement against a stand-in for $EntraData and returns what it left in $_intuneAppProtection.
+        $script:ipEvaluate = {
+            param([string]$StatementText, $EntraData)
+            Invoke-Expression $StatementText
+            $_intuneAppProtection
+        }
+    }
+
+    It 'parses without an error, and the TenantContext table, its neighbour key and the one computing statement are found (non-vacuity)' {
+        $script:ipParseErrors.Count | Should -Be 0
+        $script:ipTableAssignments.Count | Should -Be 1 -Because 'one $TenantContext = @{ ... } table'
+        $script:ipTable | Should -Not -BeNullOrEmpty
+        @($script:ipTable.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'ManagedDevicesLoaded' }).Count | Should -Be 1 -Because 'the neighbouring Intune key must be found in the same table'
+        $script:ipComputations.Count | Should -Be 1 -Because 'exactly one statement assigns $_intuneAppProtection'
+    }
+    It 'gives the TenantContext table exactly one IntuneAppProtection entry: a plain read of $_intuneAppProtection on one line, and nothing else in the file writes the key' {
+        $script:ipEntries.Count | Should -Be 1
+        $value = $script:ipEntries[0].Item2
+        $value | Should -BeOfType ([System.Management.Automation.Language.PipelineAst])
+        $value.PipelineElements.Count | Should -Be 1
+        $value.PipelineElements[0] | Should -BeOfType ([System.Management.Automation.Language.CommandExpressionAst])
+        $expression = $value.PipelineElements[0].Expression
+        $expression | Should -BeOfType ([System.Management.Automation.Language.VariableExpressionAst])
+        $expression.VariablePath.UserPath | Should -BeExactly '_intuneAppProtection'
+        $script:ipEntries[0].Item1.Extent.StartLineNumber | Should -Be $value.Extent.EndLineNumber -Because 'the pins that read the table line by line expect a one-line entry'
+        $writes = @($script:ipOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -match 'IntuneAppProtection' -and $node.Left.Extent.Text -ne '$_intuneAppProtection' }, $true))
+        $writes.Count | Should -Be 0 -Because 'the table entry is the only route to the key: no index or member write after the table'
+    }
+    It 'computes the value BEFORE the TenantContext table, in a statement of its own, and reads $EntraData.IntuneAppProtection nowhere else' {
+        $script:ipComputations.Count | Should -Be 1
+        $script:ipTable | Should -Not -BeNullOrEmpty
+        $statement = $script:ipComputations[0]
+        $statement.Extent.EndOffset | Should -BeLessThan $script:ipTable.Extent.StartOffset -Because 'a value computed after the table would be read as $null by it'
+        $reads = @($script:ipOrchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Extent.Text -ceq '$EntraData.IntuneAppProtection' }, $true))
+        $reads.Count | Should -Be 2 -Because 'the type test and the plain read, both in the one statement'
+        foreach ($read in $reads) {
+            $read.Extent.StartOffset | Should -BeGreaterOrEqual $statement.Extent.StartOffset
+            $read.Extent.EndOffset | Should -BeLessOrEqual $statement.Extent.EndOffset
+        }
+    }
+    It 'feeds the key from $EntraData.IntuneAppProtection only when that is an IDictionary: the plain read when the type test holds, a table literal when it does not' {
+        $script:ipComputations.Count | Should -Be 1
+        (& $script:ipIsGuardedRead $script:ipComputations[0].Right) | Should -BeTrue
+    }
+    It 'rejects the obvious wrong spellings of the statement, so the pin can fail: <Name>' -ForEach @(
+        @{ Name = 'the shipped spelling'; Good = $true; Source = '$x = if ($EntraData.IntuneAppProtection -is [System.Collections.IDictionary]) { $EntraData.IntuneAppProtection } else { @{ Loaded = $false } }' }
+        @{ Name = 'a test for a hashtable only'; Good = $false; Source = '$x = if ($EntraData.IntuneAppProtection -is [hashtable]) { $EntraData.IntuneAppProtection } else { @{ Loaded = $false } }' }
+        @{ Name = 'a truthiness test'; Good = $false; Source = '$x = if ($EntraData.IntuneAppProtection) { $EntraData.IntuneAppProtection } else { @{ Loaded = $false } }' }
+        @{ Name = 'a test that something is not null'; Good = $false; Source = '$x = if ($null -ne $EntraData.IntuneAppProtection) { $EntraData.IntuneAppProtection } else { @{ Loaded = $false } }' }
+        @{ Name = 'a negated type test'; Good = $false; Source = '$x = if ($EntraData.IntuneAppProtection -isnot [System.Collections.IDictionary]) { $EntraData.IntuneAppProtection } else { @{ Loaded = $false } }' }
+        @{ Name = 'the two sides swapped'; Good = $false; Source = '$x = if ($EntraData.IntuneAppProtection -is [System.Collections.IDictionary]) { @{ Loaded = $false } } else { $EntraData.IntuneAppProtection }' }
+        @{ Name = 'no else side'; Good = $false; Source = '$x = if ($EntraData.IntuneAppProtection -is [System.Collections.IDictionary]) { $EntraData.IntuneAppProtection }' }
+        @{ Name = 'a copy of the result instead of the result'; Good = $false; Source = '$x = if ($EntraData.IntuneAppProtection -is [System.Collections.IDictionary]) { @{} + $EntraData.IntuneAppProtection } else { @{ Loaded = $false } }' }
+        @{ Name = 'an else side that is not a table'; Good = $false; Source = '$x = if ($EntraData.IntuneAppProtection -is [System.Collections.IDictionary]) { $EntraData.IntuneAppProtection } else { $null }' }
+        @{ Name = 'another property of EntraData'; Good = $false; Source = '$x = if ($EntraData.CaDataLoaded -is [System.Collections.IDictionary]) { $EntraData.CaDataLoaded } else { @{ Loaded = $false } }' }
+    ) {
+        $parseTokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$parseTokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'the fixture source must parse'
+        $assignments = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+        $assignments.Count | Should -Be 1
+        $verdict = & $script:ipIsGuardedRead $assignments[0].Right
+        $verdict | Should -Be $Good
+    }
+    It 'hands on the collector''s result itself, not a copy, when it is a dictionary of any kind: <Name>' -ForEach @(
+        @{ Name = 'a hashtable'; Value = @{ Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true } }
+        @{ Name = 'an ordered dictionary'; Value = [ordered]@{ Family = 'IntuneAppProtection'; Loaded = $true; Complete = $false } }
+        @{ Name = 'a generic dictionary'; Value = ([System.Collections.Generic.Dictionary[string, object]]::new()) }
+    ) {
+        $script:ipStatementText | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the computing statement must be found'
+        $result = & $script:ipEvaluate $script:ipStatementText @{ IntuneAppProtection = $Value }
+        [object]::ReferenceEquals($result, $Value) | Should -BeTrue -Because 'the result is passed on as it is: no copy, no default laid over it'
+    }
+    It 'does not take for a result what is not a dictionary: <Name> gives the NOT-RUN default (Loaded and Complete false, FailureReason NotRun)' -ForEach @(
+        @{ Name = 'an absent key'; EntraData = @{ ManagedDevicesLoaded = $true } }
+        @{ Name = 'a null value'; EntraData = @{ IntuneAppProtection = $null } }
+        @{ Name = 'the text True'; EntraData = @{ IntuneAppProtection = 'True' } }
+        @{ Name = 'a boolean'; EntraData = @{ IntuneAppProtection = $true } }
+        @{ Name = 'an empty array'; EntraData = @{ IntuneAppProtection = @() } }
+        @{ Name = 'an array holding a result'; EntraData = @{ IntuneAppProtection = @(@{ Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = '' }) } }
+        @{ Name = 'an object that looks like a result'; EntraData = @{ IntuneAppProtection = [pscustomobject]@{ Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = '' } } }
+        @{ Name = 'an EntraData that is null'; EntraData = $null }
+    ) {
+        $script:ipStatementText | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the computing statement must be found'
+        $result = & $script:ipEvaluate $script:ipStatementText $EntraData
+        $result | Should -BeOfType ([hashtable])
+        $result.Loaded | Should -BeOfType ([bool]); $result.Loaded | Should -BeFalse
+        $result.Complete | Should -BeOfType ([bool]); $result.Complete | Should -BeFalse
+        $result.FailureReason | Should -BeExactly 'NotRun'
+    }
+    It 'gives the NOT-RUN default the sixteen keys of the contract, each of its type and empty or false, built afresh by every evaluation' {
+        $script:ipStatementText | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the computing statement must be found'
+        $default = & $script:ipEvaluate $script:ipStatementText @{}
+        $default | Should -BeOfType ([hashtable])
+        $expectedKeys = @('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'PossibleAllUsersExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'RegistrationsRead')
+        $default.Count | Should -Be $expectedKeys.Count -Because 'no key beyond the contract''s sixteen'
+        foreach ($key in $expectedKeys) { $default.ContainsKey($key) | Should -BeTrue -Because "the default carries $key" }
+        $default.Family | Should -BeOfType ([string]); $default.Family | Should -BeExactly 'IntuneAppProtection'
+        $default.Loaded | Should -BeOfType ([bool]); $default.Loaded | Should -BeFalse
+        $default.Complete | Should -BeOfType ([bool]); $default.Complete | Should -BeFalse
+        $default.FailureReason | Should -BeOfType ([string]); $default.FailureReason | Should -BeExactly 'NotRun'
+        $default.UnreadSources.GetType().FullName | Should -Be 'System.String[]'; $default.UnreadSources.Count | Should -Be 0
+        $default.PolicyCount | Should -BeOfType ([int]); $default.PolicyCount | Should -Be 0
+        $default.TypeCounts | Should -BeOfType ([hashtable]); $default.TypeCounts.Count | Should -Be 0
+        $default.UnsupportedTypes.GetType().FullName | Should -Be 'System.String[]'; $default.UnsupportedTypes.Count | Should -Be 0
+        $default.ScopeComplete | Should -BeOfType ([bool]); $default.ScopeComplete | Should -BeFalse
+        ($default.AllUsersPolicyExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
+        $default.AllUsersPolicyExclusions.Count | Should -Be 0
+        ($default.PossibleAllUsersExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
+        $default.PossibleAllUsersExclusions.Count | Should -Be 0
+        ($default.CoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+        $default.CoveredUpns.Count | Should -Be 0
+        ($default.PossiblyCoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+        $default.PossiblyCoveredUpns.Count | Should -Be 0
+        ($default.UnresolvedUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+        $default.UnresolvedUpns.Count | Should -Be 0
+        ($default.UnresolvedAllExcept -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
+        $default.UnresolvedAllExcept.Count | Should -Be 0
+        $default.RegistrationsRead | Should -BeOfType ([bool]); $default.RegistrationsRead | Should -BeFalse
+        # The two sets compare user principal names without regard to case (the contract's OrdinalIgnoreCase), and the default is built afresh by every evaluation.
+        $second = & $script:ipEvaluate $script:ipStatementText @{}
+        $second.CoveredUpns.Add('A@X.TEST') | Should -BeTrue
+        $second.CoveredUpns.Contains('a@x.test') | Should -BeTrue -Because 'CoveredUpns ignores case'
+        $second.PossiblyCoveredUpns.Add('B@X.TEST') | Should -BeTrue
+        $second.PossiblyCoveredUpns.Contains('b@x.test') | Should -BeTrue -Because 'PossiblyCoveredUpns ignores case'
+        $second.UnresolvedUpns.Add('C@X.TEST') | Should -BeTrue
+        $second.UnresolvedUpns.Contains('c@x.test') | Should -BeTrue -Because 'UnresolvedUpns ignores case'
+        $second.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new())
+        $second.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new())
+        $second.PossibleAllUsersExclusions.Add([System.Collections.Generic.HashSet[string]]::new())
+        $default.CoveredUpns.Count | Should -Be 0 -Because 'a second evaluation must not share its collections with the first'
+        $default.PossiblyCoveredUpns.Count | Should -Be 0
+        $default.UnresolvedUpns.Count | Should -Be 0 -Because 'a second evaluation must not share UnresolvedUpns with the first'
+        $default.UnresolvedAllExcept.Count | Should -Be 0 -Because 'a second evaluation must not share UnresolvedAllExcept with the first'
+        $default.AllUsersPolicyExclusions.Count | Should -Be 0
+        $default.PossibleAllUsersExclusions.Count | Should -Be 0 -Because 'a second evaluation must not share PossibleAllUsersExclusions with the first'
+    }
+}
+
 Describe 'Invoke-M365LOA.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {
     # v0.7.1's monolith exposed -KeepHashedUPNs so an operator could opt OUT of the
     # automatic privacy-unhide behavior; the v0.8 orchestrator dropped the parameter but

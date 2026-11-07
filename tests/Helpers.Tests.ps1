@@ -11972,6 +11972,1470 @@ Describe 'Retired licences -- the catalogue retiredSkus map and its two readers 
     }
 }
 
+# ============================================================
+# Lane B, B1 -- Read-GraphListComplete and Test-EvidenceEnumerationComplete (the shared evidence reader and the one predicate)
+# ============================================================
+Describe 'Read-GraphListComplete -- a Graph list read that says whether it read ALL of the list' {
+    BeforeAll {
+        # The mocks run in Helpers' module scope, where a $script: variable of this file is not what they see: the fixtures live in GLOBAL
+        # variables with a unique prefix and are removed in AfterAll.
+        function script:New-GlcError {
+            # What the Graph SDK throws: an exception whose Response carries the status (none when -Status is 0, like a connection error).
+            param([int]$Status = 0, [string]$Message = 'ZZCANARY-glc-message alice@contoso.com 11111111-2222-3333-4444-555555555555')
+            $exception = [System.Exception]::new($Message)
+            if ($Status -gt 0) { Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $Status }) }
+            [System.Management.Automation.ErrorRecord]::new($exception, 'GlcTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        }
+        # Runs the reader with every stream merged into the output and returns the result (the one hashtable) and the console text apart.
+        function script:Invoke-Glc {
+            param([string]$Uri = 'v1.0/x/items', [int]$MaxPages = 0)
+            if ($MaxPages -gt 0) { $all = @(Read-GraphListComplete -Uri $Uri -MaxPages $MaxPages *>&1) } else { $all = @(Read-GraphListComplete -Uri $Uri *>&1) }
+            @{ Result = @($all | Where-Object { $_ -is [hashtable] })[0]; Console = @($all | Where-Object { $_ -isnot [hashtable] } | ForEach-Object { [string]$_ }) }
+        }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers {
+            $global:LoaGlcCalls.Add(@{ Method = [string]$Method; Uri = [string]$Uri })
+            if ($global:LoaGlcGenerate) {
+                # An endless list: page n links to page n + 1.
+                $n = [int](([string]$Uri) -replace '^.*page=', '')
+                return @{ value = @(@{ n = $n }); '@odata.nextLink' = "v1.0/x/items?page=$($n + 1)" }
+            }
+            if (-not $global:LoaGlcRoutes.ContainsKey([string]$Uri)) { throw "ZZ-glc-unrouted $Uri" }
+            $route = $global:LoaGlcRoutes[[string]$Uri]
+            if ($route -is [System.Management.Automation.ErrorRecord]) { throw $route }
+            , $route
+        }
+        Mock Write-Log -ModuleName Helpers { $global:LoaGlcLog.Add(@{ Message = [string]$Message; Level = [string]$Level }) }
+    }
+    BeforeEach {
+        $global:LoaGlcCalls = [System.Collections.Generic.List[object]]::new()
+        $global:LoaGlcLog = [System.Collections.Generic.List[object]]::new()
+        $global:LoaGlcRoutes = @{}
+        $global:LoaGlcGenerate = $false
+    }
+    AfterAll {
+        foreach ($name in 'LoaGlcCalls', 'LoaGlcLog', 'LoaGlcRoutes', 'LoaGlcGenerate') { Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'reads a single page with an empty value as a complete, empty read with every field typed' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @() }
+        $ran = Invoke-Glc
+        $r = $ran.Result
+        ($r -is [hashtable]) | Should -BeTrue
+        @($r.Keys | Sort-Object) | Should -Be @('Complete', 'FailedPage', 'FailureReason', 'Items', 'Pages', 'Status')
+        ($r.Complete -is [bool]) | Should -BeTrue; $r.Complete | Should -BeTrue
+        ($r.FailureReason -is [string]) | Should -BeTrue; $r.FailureReason | Should -BeExactly ''
+        $r.Status | Should -BeNullOrEmpty
+        ($r.Pages -is [int]) | Should -BeTrue; $r.Pages | Should -Be 1
+        ($r.FailedPage -is [int]) | Should -BeTrue; $r.FailedPage | Should -Be 0
+        ($r.Items -is [System.Collections.Generic.List[object]]) | Should -BeTrue
+        $r.Items.Count | Should -Be 0
+        $global:LoaGlcCalls.Count | Should -Be 1
+        $global:LoaGlcCalls[0].Method | Should -BeExactly 'GET'
+        $global:LoaGlcCalls[0].Uri | Should -BeExactly 'v1.0/x/items'
+        $ran.Console.Count | Should -Be 0 -Because 'a clean read prints nothing'
+    }
+    It 'follows @odata.nextLink verbatim across pages, keeps every item in page order and is complete on the last page' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }, @{ id = 'b' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p2' }
+        $global:LoaGlcRoutes['https://graph.microsoft.com/v1.0/x/items?$skiptoken=p2'] = @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p3' }
+        $global:LoaGlcRoutes['https://graph.microsoft.com/v1.0/x/items?$skiptoken=p3'] = @{ value = @(@{ id = 'c' }) }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.FailureReason | Should -BeExactly ''
+        $r.Pages | Should -Be 3
+        $r.FailedPage | Should -Be 0
+        @($r.Items | ForEach-Object { $_['id'] }) | Should -Be @('a', 'b', 'c')
+        @($global:LoaGlcCalls | ForEach-Object { $_.Uri }) | Should -Be @('v1.0/x/items', 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p2', 'https://graph.microsoft.com/v1.0/x/items?$skiptoken=p3') -Because 'an empty middle page with a next link is not the end of the list'
+    }
+    It 'treats an empty or blank @odata.nextLink as the end of the list' -ForEach @(@{ Link = $null }, @{ Link = '' }, @{ Link = '   ' }) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = $Link }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Pages | Should -Be 1
+        $global:LoaGlcCalls.Count | Should -Be 1
+    }
+
+    It 'page 1 refused with 403 is MissingScope: Status 403, no items, nothing read, failed at page 1, never complete' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status 403
+        $r = (Invoke-Glc).Result
+        ($r.Complete -is [bool]) | Should -BeTrue; $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'MissingScope'
+        ($r.Status -is [int]) | Should -BeTrue; $r.Status | Should -Be 403
+        $r.Items.Count | Should -Be 0
+        $r.Pages | Should -Be 0
+        $r.FailedPage | Should -Be 1
+        $global:LoaGlcCalls.Count | Should -Be 1 -Because 'nothing is retried or rethrown here'
+    }
+    It 'page 1 failing with status <Status> is Error, and the status is kept' -ForEach @(@{ Status = 400 }, @{ Status = 401 }, @{ Status = 404 }, @{ Status = 429 }, @{ Status = 500 }, @{ Status = 503 }) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status $Status
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'Error'
+        $r.Status | Should -Be $Status
+        $r.Pages | Should -Be 0
+        $r.FailedPage | Should -Be 1
+    }
+    It 'page 1 failing with no usable status (a plain exception, a response without a status, a status that is not a number: <Kind>) is Error with a null Status' -ForEach @(@{ Kind = 'plain' }, @{ Kind = 'noStatusCode' }, @{ Kind = 'textStatus' }) {
+        if ($Kind -eq 'plain') { $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError } else {
+            $exception = [System.Exception]::new('ZZCANARY-no-status')
+            $response = [pscustomobject]@{ Other = 1 }
+            if ($Kind -eq 'textStatus') { $response = [pscustomobject]@{ StatusCode = 'not a number' } }
+            Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue $response
+            $global:LoaGlcRoutes['v1.0/x/items'] = [System.Management.Automation.ErrorRecord]::new($exception, 'GlcTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        }
+        $r = (Invoke-Glc).Result
+        $r.FailureReason | Should -BeExactly 'Error'
+        ($null -eq $r.Status) | Should -BeTrue -Because 'no status is $null, never 0'
+        $r.Complete | Should -BeFalse
+    }
+    It 'a call that throws a bare string is Error with a null Status (the mock throws a string for an unrouted address)' {
+        $r = (Invoke-Glc -Uri 'v1.0/x/unrouted').Result
+        $r.FailureReason | Should -BeExactly 'Error'
+        ($null -eq $r.Status) | Should -BeTrue
+    }
+
+    It 'a later page failing is PagingFailure whatever its status, with page 1 kept (status <Status>)' -ForEach @(@{ Status = 403 }, @{ Status = 500 }, @{ Status = 0 }) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }, @{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = New-GlcError -Status $Status
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'PagingFailure' -Because 'a 403 on page 2 is not a missing scope: page 1 was readable'
+        if ($Status -gt 0) { $r.Status | Should -Be $Status } else { ($null -eq $r.Status) | Should -BeTrue }
+        $r.Items.Count | Should -Be 2 -Because 'what page 1 returned is positive evidence and is kept'
+        @($r.Items | ForEach-Object { $_['id'] }) | Should -Be @('a', 'b')
+        $r.Pages | Should -Be 1
+        $r.FailedPage | Should -Be 2
+    }
+
+    It 'page 1 that is <Name> is MalformedPage: not an empty page, nothing read' -ForEach @(
+        @{ Name = 'null'; Page = $null }
+        @{ Name = 'a page without a value key'; Page = @{ '@odata.context' = 'x' } }
+        @{ Name = 'a page whose value is text'; Page = @{ value = 'text' } }
+        @{ Name = 'a page whose value is a table'; Page = @{ value = @{ a = 1 } } }
+        @{ Name = 'a page whose value is null'; Page = @{ value = $null } }
+        @{ Name = 'a page whose value is a number'; Page = @{ value = 3 } }
+        @{ Name = 'an array instead of a page'; Page = @(1, 2) }
+        @{ Name = 'text instead of a page'; Page = 'not a page' }
+    ) {
+        $global:LoaGlcRoutes['v1.0/x/items'] = $Page
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'MalformedPage'
+        ($null -eq $r.Status) | Should -BeTrue
+        $r.Items.Count | Should -Be 0
+        $r.Pages | Should -Be 0
+        $r.FailedPage | Should -Be 1
+    }
+    It 'a malformed page 2 keeps page 1 and ends the read at page 2' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ '@odata.context' = 'x' }
+        $r = (Invoke-Glc).Result
+        $r.FailureReason | Should -BeExactly 'MalformedPage'
+        $r.Items.Count | Should -Be 1
+        $r.Pages | Should -Be 1
+        $r.FailedPage | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 2
+    }
+    It 'keeps every item of a page as it is, a null one included: judging an item is the caller''s business' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @($null, @{ id = 'a' }, 'text') }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Items.Count | Should -Be 3
+        ($null -eq $r.Items[0]) | Should -BeTrue
+        $r.Items[1]['id'] | Should -BeExactly 'a'
+        $r.Items[2] | Should -BeExactly 'text'
+    }
+    It 'accepts a list type other than an object array as the value (a typed list is a list)' {
+        $typed = [System.Collections.Generic.List[object]]::new(); $typed.Add(@{ id = 'a' })
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = $typed }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Items.Count | Should -Be 1
+    }
+    It 'accepts a page that is any kind of dictionary: an ordered one, a typed one with ordinal keys' {
+        $ordered = [ordered]@{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $typed = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        $typed['value'] = @(@{ id = 'b' })
+        $global:LoaGlcRoutes['v1.0/x/items'] = $ordered
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = $typed
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeTrue
+        $r.Pages | Should -Be 2
+        @($r.Items | ForEach-Object { $_['id'] }) | Should -Be @('a', 'b')
+    }
+    It 'a typed page whose key differs only in case is not a page with a value: MalformedPage, not an exception' {
+        $typed = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        $typed['Value'] = @(@{ id = 'b' })
+        $global:LoaGlcRoutes['v1.0/x/items'] = $typed
+        $ran = Invoke-Glc
+        $ran.Console.Count | Should -Be 0 -Because 'an exception inside the reader would surface here as an error record'
+        $ran.Result.FailureReason | Should -BeExactly 'MalformedPage'
+    }
+    It 'an @odata.nextLink that is not text cannot be followed: MalformedPage after the page that carried it is kept' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 5 }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'MalformedPage'
+        $r.Items.Count | Should -Be 1
+        $r.Pages | Should -Be 1
+        $r.FailedPage | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 1
+    }
+
+    It 'a next link that repeats itself ends the read as Partial without a third request' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ value = @(@{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $r = (Invoke-Glc).Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'Partial'
+        $r.Items.Count | Should -Be 2
+        $r.Pages | Should -Be 2
+        $r.FailedPage | Should -Be 3
+        ($null -eq $r.Status) | Should -BeTrue
+        $global:LoaGlcCalls.Count | Should -Be 2
+    }
+    It 'a next link that loops back to the first address is Partial too' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ value = @(@{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items' }
+        $r = (Invoke-Glc).Result
+        $r.FailureReason | Should -BeExactly 'Partial'
+        $r.Pages | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 2
+    }
+    It 'stops at -MaxPages with Partial and keeps the pages read; a list that ends exactly at the cap is complete' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=2'] = @{ value = @(@{ id = 'b' }); '@odata.nextLink' = 'v1.0/x/items?p=3' }
+        $global:LoaGlcRoutes['v1.0/x/items?p=3'] = @{ value = @(@{ id = 'c' }) }
+        $capped = (Invoke-Glc -MaxPages 2).Result
+        $capped.Complete | Should -BeFalse
+        $capped.FailureReason | Should -BeExactly 'Partial'
+        $capped.Pages | Should -Be 2
+        $capped.FailedPage | Should -Be 3
+        $capped.Items.Count | Should -Be 2
+        $global:LoaGlcCalls.Count | Should -Be 2 -Because 'the third page is not requested'
+        $global:LoaGlcCalls.Clear()
+        $exact = (Invoke-Glc -MaxPages 3).Result
+        $exact.Complete | Should -BeTrue -Because 'three pages under a cap of three is the whole list'
+        $exact.Pages | Should -Be 3
+        $exact.Items.Count | Should -Be 3
+    }
+    It 'defaults the page cap to a named constant of 1000: an endless list stops at page 1000 as Partial' {
+        (& (Get-Module Helpers) { $script:GraphListMaxPages }) | Should -Be 1000
+        $global:LoaGlcGenerate = $true
+        $r = (Invoke-Glc -Uri 'v1.0/x/items?page=1').Result
+        $r.Complete | Should -BeFalse
+        $r.FailureReason | Should -BeExactly 'Partial'
+        $r.Pages | Should -Be 1000
+        $r.FailedPage | Should -Be 1001
+        $r.Items.Count | Should -Be 1000
+        $global:LoaGlcCalls.Count | Should -Be 1000
+    }
+    It 'refuses a -MaxPages below 1 before any request' -ForEach @(@{ Pages = 0 }, @{ Pages = -1 }) {
+        { Read-GraphListComplete -Uri 'v1.0/x/items' -MaxPages $Pages } | Should -Throw -ExpectedMessage "*Cannot validate argument on parameter 'MaxPages'*"
+        $global:LoaGlcCalls.Count | Should -Be 0
+    }
+
+    It 'logs a failure at WARN and prints nothing: the exception message reaches neither the console nor the log (page 1 and a later page)' -ForEach @(@{ Where = 'page 1' }, @{ Where = 'page 2' }) {
+        $failure = New-GlcError -Status 500
+        if ($Where -eq 'page 1') { $global:LoaGlcRoutes['v1.0/x/items'] = $failure } else {
+            $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }); '@odata.nextLink' = 'v1.0/x/items?p=2' }
+            $global:LoaGlcRoutes['v1.0/x/items?p=2'] = $failure
+        }
+        $ran = Invoke-Glc
+        $ran.Result.Complete | Should -BeFalse
+        $ran.Console.Count | Should -Be 0 -Because 'Write-Host, Write-Warning, Write-Error and the other streams stay silent'
+        ($ran.Console -join "`n") | Should -Not -Match 'ZZCANARY|contoso|11111111'
+        $global:LoaGlcLog.Count | Should -Be 1
+        $global:LoaGlcLog[0].Level | Should -BeExactly 'WARN'
+        $global:LoaGlcLog[0].Message | Should -Not -Match 'ZZCANARY|contoso|11111111' -Because 'the message can carry a tenant, a person or a request id'
+        $global:LoaGlcLog[0].Message | Should -Match 'MissingScope|Error|PagingFailure' -Because 'the log line names the reason'
+    }
+    It 'a clean read writes no log line' {
+        $global:LoaGlcRoutes['v1.0/x/items'] = @{ value = @(@{ id = 'a' }) }
+        (Invoke-Glc).Result.Complete | Should -BeTrue -Because 'non-vacuity: the read ran and completed'
+        $global:LoaGlcLog.Count | Should -Be 0
+    }
+
+    It 'asks Invoke-GraphWithRetry for every page and never calls Invoke-MgGraphRequest or Set-MgRequestContext' {
+        $function = (Get-Command Read-GraphListComplete -Module Helpers).ScriptBlock.Ast
+        $names = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+        $names | Should -Contain 'Invoke-GraphWithRetry'
+        $names | Should -Not -Contain 'Invoke-MgGraphRequest'
+        $names | Should -Not -Contain 'Set-MgRequestContext'
+        $call = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-GraphWithRetry' }, $true))
+        $call.Count | Should -Be 1
+        $call[0].Extent.Text | Should -Match '-Method GET'
+    }
+    It 'is exported by Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Read-GraphListComplete') | Should -BeTrue
+    }
+}
+
+Describe 'Test-EvidenceEnumerationComplete -- the one predicate that says an evidence list was enumerated completely' {
+    It 'is a real $true for a loaded, complete dictionary whose failure reason is empty or null (<Name>)' -ForEach @(
+        @{ Name = 'an empty-text reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = '' } }
+        @{ Name = 'a null reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = $null } }
+        @{ Name = 'the whole collector shape, a zero policy count among it'; Evidence = @{ Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0; UnreadSources = [string[]]@() } }
+        @{ Name = 'an ordered dictionary'; Evidence = [ordered]@{ Loaded = $true; Complete = $true; FailureReason = '' } }
+        @{ Name = 'a typed dictionary'; Evidence = ([System.Collections.Generic.Dictionary[string, object]]::new()) }
+    ) {
+        if ($Name -eq 'a typed dictionary') { $Evidence['Loaded'] = $true; $Evidence['Complete'] = $true; $Evidence['FailureReason'] = '' }
+        $answer = Test-EvidenceEnumerationComplete -Evidence $Evidence
+        ($answer -is [bool]) | Should -BeTrue -Because 'a real boolean, never $null or a truthy object'
+        $answer | Should -BeTrue
+    }
+    It 'is a real $false for <Name>' -ForEach @(
+        @{ Name = 'null'; Evidence = $null }
+        @{ Name = 'text'; Evidence = 'True' }
+        @{ Name = 'a boolean'; Evidence = $true }
+        @{ Name = 'an array holding a good dictionary'; Evidence = @(@{ Loaded = $true; Complete = $true; FailureReason = '' }) }
+        @{ Name = 'an object (not a dictionary) with the right properties'; Evidence = ([pscustomobject]@{ Loaded = $true; Complete = $true; FailureReason = '' }) }
+        @{ Name = 'an empty dictionary'; Evidence = @{} }
+        @{ Name = 'Loaded as the text True'; Evidence = @{ Loaded = 'True'; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Complete as the text True'; Evidence = @{ Loaded = $true; Complete = 'True'; FailureReason = '' } }
+        @{ Name = 'Loaded as the number 1'; Evidence = @{ Loaded = 1; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Complete as the number 1'; Evidence = @{ Loaded = $true; Complete = 1; FailureReason = '' } }
+        @{ Name = 'Loaded $false'; Evidence = @{ Loaded = $false; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Loaded $null'; Evidence = @{ Loaded = $null; Complete = $true; FailureReason = '' } }
+        @{ Name = 'Complete $false'; Evidence = @{ Loaded = $true; Complete = $false; FailureReason = '' } }
+        @{ Name = 'Complete $null'; Evidence = @{ Loaded = $true; Complete = $null; FailureReason = '' } }
+        @{ Name = 'a missing Loaded key'; Evidence = @{ Complete = $true; FailureReason = '' } }
+        @{ Name = 'a missing Complete key'; Evidence = @{ Loaded = $true; FailureReason = '' } }
+        @{ Name = 'a missing FailureReason key'; Evidence = @{ Loaded = $true; Complete = $true } }
+        @{ Name = 'a failure reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = 'MissingScope' } }
+        @{ Name = 'a blank-but-not-empty failure reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = ' ' } }
+        @{ Name = 'a failure reason of 0 (0 -eq the empty text is true in PowerShell)'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = 0 } }
+        @{ Name = 'a failure reason of $false'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = $false } }
+        @{ Name = 'an empty array as the failure reason'; Evidence = @{ Loaded = $true; Complete = $true; FailureReason = @() } }
+        @{ Name = 'a zero policy count with Complete $false (a zero count never substitutes for completeness)'; Evidence = @{ Loaded = $true; Complete = $false; FailureReason = 'MissingScope'; PolicyCount = 0 } }
+        @{ Name = 'a zero policy count and no Complete key'; Evidence = @{ Loaded = $true; FailureReason = ''; PolicyCount = 0 } }
+        @{ Name = 'a positive policy count with Complete $false'; Evidence = @{ Loaded = $true; Complete = $false; FailureReason = 'PagingFailure'; PolicyCount = 4 } }
+        @{ Name = 'the not-run default'; Evidence = @{ Family = 'IntuneAppProtection'; Loaded = $false; Complete = $false; FailureReason = 'NotRun'; PolicyCount = 0 } }
+        @{ Name = 'a dictionary with other key types'; Evidence = ([System.Collections.Generic.Dictionary[int, string]]::new()) }
+    ) {
+        $answer = Test-EvidenceEnumerationComplete -Evidence $Evidence
+        ($answer -is [bool]) | Should -BeTrue -Because 'a real boolean, never $null'
+        $answer | Should -BeFalse
+    }
+    It 'answers false when called with no evidence at all' {
+        $answer = Test-EvidenceEnumerationComplete
+        ($answer -is [bool]) | Should -BeTrue
+        $answer | Should -BeFalse
+    }
+    It 'never reads a count: no policy count is named in its source, so a zero cannot stand in for completeness' {
+        $function = (Get-Command Test-EvidenceEnumerationComplete -Module Helpers).ScriptBlock.Ast
+        $function.Extent.Text | Should -Not -MatchExactly 'PolicyCount|\.Count\b|Count\s*-'
+    }
+    It 'is exported by Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-EvidenceEnumerationComplete') | Should -BeTrue
+    }
+}
+
+# =====================================================================================================================================
+# Lane B, B2 (2026-11-03): the Intune app-protection evidence reaches the assessments. The readers, in the order a scenario calls them:
+#   Get-IntuneAppProtectionState  -- NOT RUN / UNKNOWN / ABSENT / PRESENT, and for PRESENT whom the policies reach (the account's scope)
+#   Get-IntuneAppProtectionLeg    -- what a downgrade of the held licence takes away from this account, and what keeping it costs
+#   Get-IntuneAppProtectionSentence -- the ONE wording source for every sentence about it (260, 225, and 255 through the finding)
+#   Get-IntuneDependencyFinding   -- 255's Intune sentence, which folds the state in once the collector has run
+# A reader decides "completely enumerated" ONLY through Test-EvidenceEnumerationComplete: an empty list is an absence only when every
+# page was read, and a count of zero is never consulted before that question is answered. NOT RUN (no key, not a dictionary, Loaded not a
+# real $true) is today's behaviour, byte for byte.
+# =====================================================================================================================================
+Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, decided only through the one predicate' {
+    BeforeAll {
+        # The evidence a collector run returns (Lane B, B1 contract), by shape. Lower-case UPNs, as the collector stores them.
+        function script:New-B2hEvidence {
+            param([Parameter(Mandatory)][string]$Shape)
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                RegistrationsRead = $true
+            }
+            switch ($Shape) {
+                'Absent'     { $ev.PolicyCount = 0 }
+                'Covered'    { [void]$ev.CoveredUpns.Add('testuser@contoso.com') }
+                'NotCovered' { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+                'Possible'   { [void]$ev.PossiblyCoveredUpns.Add('testuser@contoso.com') }
+                # An unfinished read that left a policy's reach open for everybody (an entry that knows no exclusion).
+                'Unresolved' { $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+                # An unfinished read that left nothing open for this account: ScopeComplete is false and both new keys are present and empty.
+                'PartialRead' { $ev.ScopeComplete = $false; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+                'AllUsers'   { $ev.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+                'AllUsersExcluded' {
+                    $excluded = [System.Collections.Generic.HashSet[string]]::new($ci)
+                    [void]$excluded.Add('testuser@contoso.com')
+                    $ev.AllUsersPolicyExclusions.Add($excluded)
+                }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+        # A case is plain data (a shape, key overrides, keys to drop, named edits, and what the tenant holds); it is built into a tenant here, in the run phase.
+        function script:New-B2hTenant {
+            param([string]$Shape = 'Absent', [hashtable]$Set = @{}, [string[]]$Remove = @(), [string[]]$Do = @(), [string]$Kind = 'dictionary')
+            $ev = New-B2hEvidence $Shape
+            foreach ($key in @($Set.Keys)) { $ev[$key] = $Set[$key] }
+            foreach ($key in $Remove) { $ev.Remove($key) }
+            foreach ($op in $Do) {
+                switch ($op) {
+                    'AllUsersOpen' { $ev.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)) }
+                    'PossibleSelf' { [void]$ev.PossiblyCoveredUpns.Add('testuser@contoso.com') }
+                    'CoveredSelf'  { [void]$ev.CoveredUpns.Add('testuser@contoso.com') }
+                    'ExcludeOther' { [void]$ev.AllUsersPolicyExclusions[0].Add('someone.else@contoso.com') }
+                    'NullEntry'    { $ev.AllUsersPolicyExclusions = @($null) }
+                    # The per-account evidence of an unfinished read (owner 2026-11-07).
+                    'OpenAll'      { $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)) }
+                    'OpenExceptSelf' { $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('testuser@contoso.com'); $ev.UnresolvedAllExcept.Add($entry) }
+                    'OpenExceptOther' { $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('someone.else@contoso.com'); $ev.UnresolvedAllExcept.Add($entry) }
+                    'NamedSelf'    { [void]$ev.UnresolvedUpns.Add('testuser@contoso.com') }
+                    'NamedOther'   { [void]$ev.UnresolvedUpns.Add('someone.else@contoso.com') }
+                    'NullOpenEntry' { $ev.UnresolvedAllExcept = @($null) }
+                    # A filtered all-users policy (PossibleAllUsersExclusions): the key is absent from the base evidence, an older evidence object's shape.
+                    'PossibleAllEmpty' { if (-not $ev.ContainsKey('PossibleAllUsersExclusions')) { $ev.PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() }; $ev.PossibleAllUsersExclusions.Add([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)) }
+                    'PossibleAllOther' { if (-not $ev.ContainsKey('PossibleAllUsersExclusions')) { $ev.PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() }; $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('someone.else@contoso.com'); $ev.PossibleAllUsersExclusions.Add($entry) }
+                    'PossibleAllSelf' { if (-not $ev.ContainsKey('PossibleAllUsersExclusions')) { $ev.PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() }; $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('testuser@contoso.com'); $ev.PossibleAllUsersExclusions.Add($entry) }
+                    'PossibleAllNullEntry' { $ev.PossibleAllUsersExclusions = @($null) }
+                    default { throw "unknown edit $op" }
+                }
+            }
+            switch ($Kind) {
+                'dictionary' { return @{ IntuneAppProtection = $ev } }
+                'none'       { return @{} }
+                'null'       { return @{ IntuneAppProtection = $null } }
+                'text'       { return @{ IntuneAppProtection = 'True' } }
+                'object'     { return @{ IntuneAppProtection = [pscustomobject]@{ Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0 } } }
+                'array'      { return @{ IntuneAppProtection = @($ev) } }
+                'nottenant'  { return 'not a tenant' }
+                'nulltenant' { return $null }
+                default { throw "unknown tenant kind $Kind" }
+            }
+        }
+        $script:b2hCtx = [pscustomobject]@{ UPN = 'testuser@contoso.com' }
+    }
+
+    It 'reads NOT RUN, with no scope and no count, for <Name> (today''s behaviour: every figure and sentence as before the collector existed)' -ForEach @(
+        @{ Name = 'a tenant with no IntuneAppProtection key'; Case = @{ Kind = 'none' } }
+        @{ Name = 'the key set to $null'; Case = @{ Kind = 'null' } }
+        @{ Name = 'the key set to text'; Case = @{ Kind = 'text' } }
+        @{ Name = 'the key set to an object that is not a dictionary'; Case = @{ Kind = 'object' } }
+        @{ Name = 'the key set to an array holding a good dictionary'; Case = @{ Kind = 'array' } }
+        @{ Name = 'Loaded as the text True'; Case = @{ Set = @{ Loaded = 'True' } } }
+        @{ Name = 'Loaded as the number 1'; Case = @{ Set = @{ Loaded = 1 } } }
+        @{ Name = 'Loaded $false'; Case = @{ Set = @{ Loaded = $false } } }
+        @{ Name = 'Loaded $null'; Case = @{ Set = @{ Loaded = $null } } }
+        @{ Name = 'a missing Loaded key'; Case = @{ Remove = @('Loaded') } }
+        @{ Name = 'the orchestrator''s not-run default'; Case = @{ Set = @{ Loaded = $false; Complete = $false; FailureReason = 'NotRun'; PolicyCount = 0 } } }
+        @{ Name = 'a tenant that is not a dictionary (text)'; Case = @{ Kind = 'nottenant' } }
+        @{ Name = 'a null tenant'; Case = @{ Kind = 'nulltenant' } }
+    ) {
+        $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant @Case)
+        $s.State | Should -BeExactly 'NotRun'
+        $s.Scope | Should -BeExactly ''
+        $s.PolicyCount | Should -BeOfType ([int])
+        $s.PolicyCount | Should -Be 0
+        $s.FailureReason | Should -BeExactly 'NotRun'
+    }
+
+    It 'reads UNKNOWN, never ABSENT and never PRESENT, whenever the enumeration was not complete: <Name>' -ForEach @(
+        @{ Name = 'missing consent, no policies seen'; Case = @{ Set = @{ Complete = $false; FailureReason = 'MissingScope' } }; Reason = 'MissingScope'; Count = 0 }
+        @{ Name = 'a page that failed after three policies were seen (a lower bound is not a list)'; Case = @{ Shape = 'Covered'; Set = @{ Complete = $false; FailureReason = 'PagingFailure'; PolicyCount = 3 } }; Reason = 'PagingFailure'; Count = 3 }
+        @{ Name = 'a zero count with Complete $false (a zero never stands in for completeness)'; Case = @{ Set = @{ Complete = $false; FailureReason = 'Partial' } }; Reason = 'Partial'; Count = 0 }
+        @{ Name = 'Complete as the text True'; Case = @{ Set = @{ Complete = 'True' } }; Reason = 'Unknown'; Count = 0 }
+        @{ Name = 'Complete $true with a failure reason'; Case = @{ Set = @{ FailureReason = 'UnsupportedType' } }; Reason = 'UnsupportedType'; Count = 0 }
+        @{ Name = 'a missing Complete key'; Case = @{ Remove = @('Complete') }; Reason = 'Unknown'; Count = 0 }
+        @{ Name = 'a missing FailureReason key'; Case = @{ Remove = @('FailureReason') }; Reason = 'Unknown'; Count = 0 }
+        @{ Name = 'a failure reason of 0'; Case = @{ Set = @{ FailureReason = 0 } }; Reason = 'Unknown'; Count = 0 }
+    ) {
+        $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant @Case)
+        $s.State | Should -BeExactly 'Unknown'
+        $s.Scope | Should -BeExactly ''
+        $s.FailureReason | Should -BeExactly $Reason
+        $s.PolicyCount | Should -BeOfType ([int])
+        $s.PolicyCount | Should -Be $Count
+    }
+
+    It 'carries the unread sources of an UNKNOWN read, as strings' {
+        $tenant = New-B2hTenant -Set @{ Complete = $false; FailureReason = 'MissingScope'; UnreadSources = [string[]]@('managedAppPolicies', 'windowsManagedAppProtections') }
+        $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant $tenant
+        (@($s.UnreadSources) -join '|') | Should -BeExactly 'managedAppPolicies|windowsManagedAppProtections'
+    }
+
+    It 'reads ABSENT only for a complete read of zero policies, and says so with no scope' {
+        $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant)
+        $s.State | Should -BeExactly 'Absent'
+        $s.Scope | Should -BeExactly ''
+        $s.PolicyCount | Should -BeOfType ([int])
+        $s.PolicyCount | Should -Be 0
+        $s.FailureReason | Should -BeExactly ''
+        # a null failure reason is as good as the empty text, as the predicate reads it
+        (Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant -Set @{ FailureReason = $null })).State | Should -BeExactly 'Absent'
+    }
+
+    It 'reads a COMPLETE read whose policy count cannot be read as UNKNOWN, never as zero policies: <Name> ([int]$null and [int]'''' are both 0)' -ForEach @(
+        @{ Name = 'a missing PolicyCount'; Case = @{ Shape = 'Covered'; Remove = @('PolicyCount') } }
+        @{ Name = 'a null PolicyCount'; Case = @{ Shape = 'Covered'; Set = @{ PolicyCount = $null } } }
+        @{ Name = 'an empty-text PolicyCount'; Case = @{ Shape = 'Covered'; Set = @{ PolicyCount = '' } } }
+        @{ Name = 'the text 3'; Case = @{ Shape = 'Covered'; Set = @{ PolicyCount = '3' } } }
+        @{ Name = 'a negative count'; Case = @{ Shape = 'Covered'; Set = @{ PolicyCount = -1 } } }
+        @{ Name = 'a fraction'; Case = @{ Shape = 'Covered'; Set = @{ PolicyCount = 2.5 } } }
+    ) {
+        $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant @Case)
+        $s.State | Should -BeExactly 'Unknown'
+        $s.Scope | Should -BeExactly ''
+    }
+
+    It 'reads PRESENT for a complete read of at least one policy, and the count is the collector''s' {
+        $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant -Shape 'Covered' -Set @{ PolicyCount = 7 })
+        $s.State | Should -BeExactly 'Present'
+        $s.PolicyCount | Should -BeOfType ([int])
+        $s.PolicyCount | Should -Be 7
+        $s.FailureReason | Should -BeExactly ''
+    }
+
+    It 'places the account for PRESENT evidence: <Name> -> <Scope>' -ForEach @(
+        @{ Name = 'the account is in CoveredUpns'; Case = @{ Shape = 'Covered' }; Scope = 'Covered' }
+        @{ Name = 'an all-users policy that excludes nobody'; Case = @{ Shape = 'AllUsers' }; Scope = 'Covered' }
+        @{ Name = 'an all-users policy that excludes THIS account, scope fully read'; Case = @{ Shape = 'AllUsersExcluded' }; Scope = 'NotCovered' }
+        @{ Name = 'an all-users policy that excludes THIS account, scope not fully read, and a policy left open for everybody'; Case = @{ Shape = 'AllUsersExcluded'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll') }; Scope = 'Unresolved' }
+        @{ Name = 'two all-users policies, one excluding the account and one not (ANY entry that does not contain it)'; Case = @{ Shape = 'AllUsersExcluded'; Do = @('AllUsersOpen') }; Scope = 'Covered' }
+        @{ Name = 'an all-users policy that excludes only somebody else'; Case = @{ Shape = 'AllUsers'; Do = @('ExcludeOther') }; Scope = 'Covered' }
+        @{ Name = 'the account is only in PossiblyCoveredUpns (a filtered assignment)'; Case = @{ Shape = 'Possible' }; Scope = 'PossiblyCovered' }
+        @{ Name = 'the account is in both CoveredUpns and PossiblyCoveredUpns (certain wins)'; Case = @{ Shape = 'Covered'; Do = @('PossibleSelf') }; Scope = 'Covered' }
+        @{ Name = 'excluded from an all-users policy but possibly covered by a filtered one'; Case = @{ Shape = 'AllUsersExcluded'; Do = @('PossibleSelf') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'nobody listed and every assignment read'; Case = @{ Shape = 'NotCovered' }; Scope = 'NotCovered' }
+        @{ Name = 'nobody listed and the scope not fully read'; Case = @{ Shape = 'Unresolved' }; Scope = 'Unresolved' }
+        @{ Name = 'ScopeComplete as the text True (not a real boolean)'; Case = @{ Shape = 'NotCovered'; Set = @{ ScopeComplete = 'True' } }; Scope = 'Unresolved' }
+        @{ Name = 'ScopeComplete missing'; Case = @{ Shape = 'NotCovered'; Remove = @('ScopeComplete') }; Scope = 'Unresolved' }
+        @{ Name = 'CoveredUpns missing (the list that says NOT covered cannot be read)'; Case = @{ Shape = 'NotCovered'; Remove = @('CoveredUpns') }; Scope = 'Unresolved' }
+        @{ Name = 'PossiblyCoveredUpns null'; Case = @{ Shape = 'NotCovered'; Set = @{ PossiblyCoveredUpns = $null } }; Scope = 'Unresolved' }
+        @{ Name = 'CoveredUpns as text'; Case = @{ Shape = 'NotCovered'; Set = @{ CoveredUpns = 'testuser@contoso.com' } }; Scope = 'Unresolved' }
+        @{ Name = 'CoveredUpns as a dictionary where a set belongs (not read as a set of UPNs)'; Case = @{ Shape = 'NotCovered'; Set = @{ CoveredUpns = @{ 'testuser@contoso.com' = $true } } }; Scope = 'Unresolved' }
+        @{ Name = 'AllUsersPolicyExclusions missing'; Case = @{ Shape = 'NotCovered'; Remove = @('AllUsersPolicyExclusions') }; Scope = 'Unresolved' }
+        @{ Name = 'an all-users entry that cannot be read'; Case = @{ Shape = 'NotCovered'; Do = @('NullEntry') }; Scope = 'Unresolved' }
+        # Owner 2026-11-07, PER ACCOUNT: an unfinished read leaves THIS account open only when the evidence says so.
+        @{ Name = 'RULE 2: the read did not finish (ScopeComplete false) but nothing it left open reaches this account'; Case = @{ Shape = 'PartialRead' }; Scope = 'NotCovered' }
+        @{ Name = 'RULE 2: an open policy that is KNOWN not to reach this account (the entry names it) and no other'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptSelf') }; Scope = 'NotCovered' }
+        @{ Name = 'an open policy whose known exclusions name only somebody else'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptOther') }; Scope = 'Unresolved' }
+        @{ Name = 'two open policies, one known not to reach the account and one that knows nothing (ANY entry that does not name it)'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptSelf', 'OpenAll') }; Scope = 'Unresolved' }
+        @{ Name = 'two open policies that both exclude the account'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptSelf', 'OpenExceptSelf') }; Scope = 'NotCovered' }
+        @{ Name = 'the account is NAMED by an unfinished read (UnresolvedUpns)'; Case = @{ Shape = 'PartialRead'; Do = @('NamedSelf') }; Scope = 'Unresolved' }
+        @{ Name = 'somebody else is named by an unfinished read (rule 2: an unrelated incomplete read changes nothing for this account)'; Case = @{ Shape = 'PartialRead'; Do = @('NamedOther') }; Scope = 'NotCovered' }
+        @{ Name = 'an open-policy entry that cannot be read (a null)'; Case = @{ Shape = 'PartialRead'; Do = @('NullOpenEntry') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 3: Covered by CoveredUpns beside a policy left open for everybody (positive evidence stays established)'; Case = @{ Shape = 'Covered'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll') }; Scope = 'Covered' }
+        @{ Name = 'RULE 3: Covered by an all-users policy beside a policy left open for everybody and the account named'; Case = @{ Shape = 'AllUsers'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll', 'NamedSelf') }; Scope = 'Covered' }
+        @{ Name = 'RULE 1 before RULE 4: a filtered assignment beside a policy an unfinished read left open for everybody is Unresolved (the open read could make it covered for certain)'; Case = @{ Shape = 'Possible'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 1 before RULE 4: a filtered assignment of an account an unfinished read NAMED is Unresolved'; Case = @{ Shape = 'Possible'; Set = @{ ScopeComplete = $false }; Do = @('NamedSelf') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 4: a filtered assignment beside an open policy that does not concern the account stays PossiblyCovered'; Case = @{ Shape = 'Possible'; Set = @{ ScopeComplete = $false }; Do = @('OpenExceptSelf') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'RULE 4: a filtered assignment on a partial read that leaves nothing open stays PossiblyCovered'; Case = @{ Shape = 'Possible'; Set = @{ ScopeComplete = $false } }; Scope = 'PossiblyCovered' }
+        @{ Name = 'UnresolvedUpns missing on a partial read (an older evidence object: fail closed)'; Case = @{ Shape = 'PartialRead'; Remove = @('UnresolvedUpns') }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedAllExcept missing on a partial read (an older evidence object: fail closed)'; Case = @{ Shape = 'PartialRead'; Remove = @('UnresolvedAllExcept') }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedUpns null on a partial read'; Case = @{ Shape = 'PartialRead'; Set = @{ UnresolvedUpns = $null } }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedAllExcept as text on a partial read'; Case = @{ Shape = 'PartialRead'; Set = @{ UnresolvedAllExcept = 'x' } }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedAllExcept as a dictionary where a list belongs'; Case = @{ Shape = 'PartialRead'; Set = @{ UnresolvedAllExcept = @{ a = 1 } } }; Scope = 'Unresolved' }
+        @{ Name = 'a partial read with the scope flag missing is not trusted to have listed everything it left open'; Case = @{ Shape = 'PartialRead'; Remove = @('ScopeComplete') }; Scope = 'Unresolved' }
+        @{ Name = 'ScopeComplete true: the new keys are not read (a complete scope has nothing left open)'; Case = @{ Shape = 'NotCovered'; Remove = @('UnresolvedUpns', 'UnresolvedAllExcept') }; Scope = 'NotCovered' }
+        # A filtered all-users policy (PossibleAllUsersExclusions): possible coverage for every account its exclusions do not name.
+        @{ Name = 'PossibleAllUsersExclusions: an entry that excludes nobody, complete scope'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllEmpty') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: an entry that names only somebody else, complete scope'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllOther') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: the only entry names THIS account, complete scope'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllSelf') }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: two entries, one naming the account and one not (ANY entry that does not name it)'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllSelf', 'PossibleAllOther') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: an empty list (nothing filtered)'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() } }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions MISSING reads as an empty list (an older evidence object has no filtered all-users policy to name): complete scope'; Case = @{ Shape = 'NotCovered'; Remove = @('PossibleAllUsersExclusions') }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions MISSING on a partial read that leaves nothing open'; Case = @{ Shape = 'PartialRead'; Remove = @('PossibleAllUsersExclusions') }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions null: possible coverage unknown, complete scope, never NotCovered'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = $null } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions as text'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = 'testuser@contoso.com' } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions as a dictionary where a list belongs'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = @{ 'testuser@contoso.com' = $true } } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions holding a null entry'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllNullEntry') }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions holding a text entry'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = @('testuser@contoso.com') } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions: Covered still wins beside it (CoveredUpns)'; Case = @{ Shape = 'Covered'; Do = @('PossibleAllOther') }; Scope = 'Covered' }
+        @{ Name = 'PossibleAllUsersExclusions: Covered still wins beside it (an unfiltered all-users policy)'; Case = @{ Shape = 'AllUsers'; Do = @('PossibleAllOther') }; Scope = 'Covered' }
+        @{ Name = 'PossibleAllUsersExclusions: Covered beside an unreadable value'; Case = @{ Shape = 'Covered'; Set = @{ PossibleAllUsersExclusions = $null } }; Scope = 'Covered' }
+        @{ Name = 'RULE 1 before RULE 4: an entry that does not name the account beside a policy an unfinished read left open for everybody is Unresolved'; Case = @{ Shape = 'Unresolved'; Do = @('PossibleAllOther') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 1 before RULE 4: the same, with the account NAMED by an unfinished read'; Case = @{ Shape = 'PartialRead'; Do = @('PossibleAllOther', 'NamedSelf') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 4: an entry that does not name the account beside an open policy that does not concern it stays PossiblyCovered'; Case = @{ Shape = 'PartialRead'; Do = @('PossibleAllOther', 'OpenExceptSelf') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'an unreadable PossibleAllUsersExclusions on a partial read that leaves nothing else open is Unresolved'; Case = @{ Shape = 'PartialRead'; Set = @{ PossibleAllUsersExclusions = 'x' } }; Scope = 'Unresolved' }
+    ) {
+        $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant @Case)
+        $s.State | Should -BeExactly 'Present'
+        $s.Scope | Should -BeExactly $Scope
+    }
+
+    It 'matches the account''s UPN case-insensitively and trimmed, in every list that holds UPNs: <Where>' -ForEach @(
+        @{ Where = 'CoveredUpns'; Shape = 'Covered'; Scope = 'Covered' }
+        @{ Where = 'PossiblyCoveredUpns'; Shape = 'Possible'; Scope = 'PossiblyCovered' }
+        @{ Where = 'an all-users exclusion'; Shape = 'AllUsersExcluded'; Scope = 'NotCovered' }
+    ) {
+        $tenant = New-B2hTenant -Shape $Shape
+        foreach ($upn in @('TESTUSER@CONTOSO.COM', '  TestUser@Contoso.com  ', "`ttestuser@contoso.com")) {
+            $s = Get-IntuneAppProtectionState -Ctx ([pscustomobject]@{ UPN = $upn }) -Tenant $tenant
+            $s.Scope | Should -BeExactly $Scope -Because "[$upn] is the same account"
+        }
+        # ... and a list a collector filled with a case-sensitive comparer still matches a lower-case entry
+        $plain = New-B2hTenant -Shape $Shape
+        $caseSensitive = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        [void]$caseSensitive.Add('testuser@contoso.com')
+        $ev = $plain.IntuneAppProtection
+        if ($Shape -eq 'Covered') { $ev.CoveredUpns = $caseSensitive }
+        elseif ($Shape -eq 'Possible') { $ev.PossiblyCoveredUpns = $caseSensitive }
+        else { $ev.AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new(); $ev.AllUsersPolicyExclusions.Add($caseSensitive) }
+        (Get-IntuneAppProtectionState -Ctx ([pscustomobject]@{ UPN = 'TestUser@Contoso.com' }) -Tenant $plain).Scope | Should -BeExactly $Scope
+    }
+
+    It 'finds the account in a list the collector did not build as its own case-insensitive set, whatever the case or padding of the entry: <Where>' -ForEach @(
+        @{ Where = 'CoveredUpns'; Shape = 'Covered'; Scope = 'Covered' }
+        @{ Where = 'PossiblyCoveredUpns'; Shape = 'Possible'; Scope = 'PossiblyCovered' }
+        @{ Where = 'an all-users exclusion'; Shape = 'AllUsersExcluded'; Scope = 'NotCovered' }
+    ) {
+        $holders = @(
+            @{ Label = 'a plain array, other case'; Entry = 'TestUser@Contoso.com'; Make = 'array' }
+            @{ Label = 'a plain array, padded'; Entry = "  testuser@contoso.com`t"; Make = 'array' }
+            @{ Label = 'a list, other case and padded'; Entry = ' TESTUSER@CONTOSO.COM '; Make = 'list' }
+            @{ Label = 'a case-sensitive set, other case'; Entry = 'TestUser@Contoso.com'; Make = 'set' }
+        )
+        foreach ($holder in $holders) {
+            # the entry itself, then somebody else's (the control: the same holder must be able to say no)
+            foreach ($member in @($holder.Entry, 'someone.else@contoso.com')) {
+                if ($holder.Make -eq 'array') { $list = [string[]]@($member) }
+                elseif ($holder.Make -eq 'list') { $list = [System.Collections.Generic.List[string]]::new(); $list.Add($member) }
+                else { $list = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); [void]$list.Add($member) }
+                $tenant = New-B2hTenant -Shape $Shape
+                $ev = $tenant.IntuneAppProtection
+                if ($Shape -eq 'Covered') { $ev.CoveredUpns = $list }
+                elseif ($Shape -eq 'Possible') { $ev.PossiblyCoveredUpns = $list }
+                else { $ev.AllUsersPolicyExclusions = [System.Collections.Generic.List[object]]::new(); $ev.AllUsersPolicyExclusions.Add($list) }
+                # NOT $scope: PowerShell variables ignore case, so that name would overwrite the -ForEach value $Scope and the comparison would be with itself
+                $placed = (Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant $tenant).Scope
+                if ($member -eq 'someone.else@contoso.com') { $placed | Should -Not -BeExactly $Scope -Because "$($holder.Label) holding somebody else's entry does not place the account" }
+                else { $placed | Should -BeExactly $Scope -Because $holder.Label }
+            }
+        }
+    }
+    It 'reads the evidence the same when it arrives as a typed Dictionary[string,object], in the evidence, the tenant and the account (a member call on a cast variable throws for one): <Name>' -ForEach @(
+        @{ Name = 'COVERED'; Shape = 'Covered'; Over = @{}; State = 'Present'; Scope = 'Covered' }
+        @{ Name = 'POSSIBLY covered'; Shape = 'Possible'; Over = @{}; State = 'Present'; Scope = 'PossiblyCovered' }
+        @{ Name = 'NOT covered'; Shape = 'NotCovered'; Over = @{}; State = 'Present'; Scope = 'NotCovered' }
+        @{ Name = 'covered by an all-users policy'; Shape = 'AllUsers'; Over = @{}; State = 'Present'; Scope = 'Covered' }
+        @{ Name = 'ABSENT'; Shape = 'Absent'; Over = @{}; State = 'Absent'; Scope = '' }
+        @{ Name = 'UNKNOWN'; Shape = 'Covered'; Over = @{ Complete = $false; FailureReason = 'MissingScope' }; State = 'Unknown'; Scope = '' }
+        @{ Name = 'NOT RUN'; Shape = 'Covered'; Over = @{ Loaded = $false }; State = 'NotRun'; Scope = '' }
+    ) {
+        $plain = New-B2hTenant -Shape $Shape -Set $Over
+        $typedEvidence = [System.Collections.Generic.Dictionary[string, object]]::new()
+        foreach ($key in @($plain.IntuneAppProtection.Keys)) { $typedEvidence[$key] = $plain.IntuneAppProtection[$key] }
+        $typedTenant = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $typedTenant['IntuneAppProtection'] = $typedEvidence
+        $typedAccount = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $typedAccount['UPN'] = 'testuser@contoso.com'
+        $plainAnswer = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant $plain
+        $plainAnswer.State | Should -BeExactly $State -Because 'non-vacuity: the hashtable reading is the one this case names'
+        foreach ($variant in @(
+                @{ Label = 'a typed evidence in a hashtable tenant'; Account = $script:b2hCtx; Held = @{ IntuneAppProtection = $typedEvidence } }
+                @{ Label = 'a typed tenant'; Account = $script:b2hCtx; Held = $typedTenant }
+                @{ Label = 'a typed account'; Account = $typedAccount; Held = $plain })) {
+            { $script:answer = Get-IntuneAppProtectionState -Ctx $variant.Account -Tenant $variant.Held } | Should -Not -Throw -Because $variant.Label
+            $script:answer.State | Should -BeExactly $State -Because $variant.Label
+            $script:answer.Scope | Should -BeExactly $Scope -Because $variant.Label
+            $script:answer.PolicyCount | Should -BeOfType ([int])
+            $script:answer.PolicyCount | Should -Be $plainAnswer.PolicyCount -Because $variant.Label
+        }
+    }
+
+    It 'does not place an account it cannot identify: <Name> reads Unresolved (an all-users policy would otherwise "not contain" the empty text)' -ForEach @(
+        @{ Name = 'a blank UPN'; Ctx = ([pscustomobject]@{ UPN = '  ' }) }
+        @{ Name = 'no UPN property'; Ctx = ([pscustomobject]@{ ManagedDeviceCount = 0 }) }
+        @{ Name = 'a null context'; Ctx = $null }
+    ) {
+        $s = Get-IntuneAppProtectionState -Ctx $Ctx -Tenant (New-B2hTenant -Shape 'AllUsers')
+        $s.State | Should -BeExactly 'Present'
+        $s.Scope | Should -BeExactly 'Unresolved'
+    }
+
+    It 'reads the context the way a hand-built test holds it: a [hashtable] context with a UPN key places the account too' {
+        $s = Get-IntuneAppProtectionState -Ctx @{ UPN = 'testuser@contoso.com' } -Tenant (New-B2hTenant -Shape 'Covered')
+        $s.Scope | Should -BeExactly 'Covered'
+    }
+
+    It 'never throws inside an Evaluate block: hostile inputs under strict mode answer NOT RUN, UNKNOWN or an unresolved scope' {
+        Set-StrictMode -Version Latest
+        try {
+            { Get-IntuneAppProtectionState -Ctx $null -Tenant $null } | Should -Not -Throw
+            { Get-IntuneAppProtectionState -Ctx ([pscustomobject]@{}) -Tenant @{ IntuneAppProtection = @{ Loaded = $true } } } | Should -Not -Throw
+            { Get-IntuneAppProtectionState -Ctx 'text' -Tenant (New-B2hTenant -Shape 'Covered') } | Should -Not -Throw
+            (Get-IntuneAppProtectionState -Ctx ([pscustomobject]@{}) -Tenant @{ IntuneAppProtection = @{ Loaded = $true } }).State | Should -BeExactly 'Unknown'
+            (Get-IntuneAppProtectionState -Ctx 'text' -Tenant (New-B2hTenant -Shape 'Covered')).Scope | Should -BeExactly 'Unresolved'
+        } finally { Set-StrictMode -Off }
+    }
+
+    It 'decides completeness only by asking Test-EvidenceEnumerationComplete: it never reads the Complete flag itself' {
+        $function = (Get-Command Get-IntuneAppProtectionState -Module Helpers).ScriptBlock.Ast
+        $calls = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Test-EvidenceEnumerationComplete' }, $true))
+        $calls.Count | Should -BeGreaterThan 0 -Because 'completeness is decided only through the shared predicate'
+        $strings = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+        $strings | Should -Not -Contain 'Complete' -Because 'a second reading of the flag is a second predicate'
+    }
+
+    It 'is exported by Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-IntuneAppProtectionState') | Should -BeTrue
+    }
+}
+
+Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this account, and what keeping it costs' {
+    BeforeAll {
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:b2lSku = & (Get-Module Helpers) { $script:SkuData }
+        $script:b2lPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+        function script:New-B2lEvidence {
+            param([Parameter(Mandatory)][string]$Shape)
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                RegistrationsRead = $true
+            }
+            switch ($Shape) {
+                'NotRun'       { return $null }
+                'Absent'       { $ev.PolicyCount = 0 }
+                'Covered'      { [void]$ev.CoveredUpns.Add('testuser@contoso.com') }
+                'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+                'Possible'     { [void]$ev.PossiblyCoveredUpns.Add('testuser@contoso.com') }
+                'Unresolved'   { $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+                'PartialRead'  { $ev.ScopeComplete = $false; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+                'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false }
+                'UnknownOther' { $ev.Complete = $false; $ev.FailureReason = 'PagingFailure'; $ev.PolicyCount = 3; $ev.ScopeComplete = $false }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+        # One leg, the way a scenario asks for it.
+        function script:Get-B2lLeg {
+            param([string]$Shape = 'Covered', [string]$Removed = 'SPB', [string]$Target = 'O365_BUSINESS_PREMIUM', [string[]]$Pool = $null, $Monthly = $null, $LicenseOff = $null, $Disabled = $null, $SkuData = $script:b2lSku)
+            if ($null -eq $Pool) { $Pool = @($Removed) }
+            $t = @{ SkuData = $SkuData }
+            $ev = New-B2lEvidence $Shape
+            if ($null -ne $ev) { $t.IntuneAppProtection = $ev }
+            $splat = @{ Ctx = [pscustomobject]@{ UPN = 'testuser@contoso.com' }; Tenant = $t; RemovedSku = $Removed; TargetSku = $Target; SurvivorPool = [string[]]$Pool }
+            if ($null -ne $LicenseOff) { $splat.LicenseOffTokens = $LicenseOff }
+            if ($null -ne $Disabled) { $splat.DisabledPlans = $Disabled }
+            if ($null -ne $Monthly) { $splat.MonthlyBefore = [decimal]$Monthly }
+            return (Get-IntuneAppProtectionLeg @splat)
+        }
+    }
+
+    It 'is REQUIRED only when the policy reaches the account, the source carries Intune, the target does not and nothing else keeps it (Business Premium to Business Standard)' {
+        $leg = Get-B2lLeg 'Covered'
+        $leg.Required | Should -BeOfType ([bool])
+        $leg.Required | Should -BeTrue
+        $leg.Review | Should -BeTrue
+        $leg.SourceBundles | Should -BeTrue
+        $leg.TargetBundles | Should -BeFalse
+        $leg.Survives | Should -BeFalse
+        $leg.State | Should -BeExactly 'Present'
+        $leg.Scope | Should -BeExactly 'Covered'
+        $leg.MonthlyPrice | Should -BeOfType ([decimal])
+        $leg.MonthlyPrice | Should -Be $script:b2lPrice
+        $script:b2lPrice | Should -BeGreaterThan 0 -Because 'non-vacuity: the loaded catalogue prices Intune Plan 1'
+        $leg.PriceMissing | Should -BeFalse
+    }
+
+    It 'reads the price from the loaded catalogue (Get-SkuMonthlyPrice ''INTUNE_A''), never a literal, and the same for the E3 source' {
+        $function = (Get-Command Get-IntuneAppProtectionLeg -Module Helpers).ScriptBlock.Ast
+        $calls = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-SkuMonthlyPrice' }, $true))
+        $calls.Count | Should -Be 1
+        $calls[0].Extent.Text | Should -Match 'INTUNE_A'
+        $function.Extent.Text | Should -Not -Match '6[.,]9' -Because 'no price literal'
+        $survivors = @($function.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Test-ComplianceTokenSurvives' }, $true))
+        $survivors.Count | Should -Be 1 -Because 'survival is the shared survivor test and nothing re-derived'
+        $survivors[0].Extent.Text | Should -Match "-Token\s+'INTUNE_A'"
+        $e3Leg = Get-B2lLeg 'Covered' -Removed 'SPE_E3' -Target 'STANDARDPACK'
+        $e3Leg.MonthlyPrice | Should -BeOfType ([decimal])
+        $e3Leg.MonthlyPrice | Should -Be $script:b2lPrice
+    }
+
+    It 'is NOT required when the source suite carries no Intune (Office 365 E3 to Office 365 E1) whatever the policies say, and has no wording kind' -ForEach @('Covered', 'Absent', 'Possible', 'UnknownScope') {
+        $leg = Get-B2lLeg $_ -Removed 'ENTERPRISEPACK' -Target 'STANDARDPACK'
+        $leg.SourceBundles | Should -BeFalse
+        $leg.Required | Should -BeFalse
+        $leg.Review | Should -BeFalse
+        $leg.Kind | Should -BeExactly ''
+        $leg.Withhold | Should -BeFalse
+    }
+
+    It 'is NOT required when the target keeps Intune (a downgrade to a suite that carries it loses nothing)' {
+        $leg = Get-B2lLeg 'Covered' -Removed 'SPB' -Target 'SPE_E3'
+        $leg.TargetBundles | Should -BeTrue
+        $leg.Required | Should -BeFalse
+        $leg.Review | Should -BeFalse
+        $leg.Kind | Should -BeExactly 'Survivor'
+    }
+
+    It 'is NOT required, and says so, when another held licence keeps Intune after the swap: <Name>' -ForEach @(
+        @{ Name = 'a co-held EMS'; Pool = @('SPB', 'EMS') }
+        @{ Name = 'a co-held EMS E5'; Pool = @('SPB', 'EMSPREMIUM') }
+        @{ Name = 'a standalone Intune Plan 1'; Pool = @('SPB', 'INTUNE_A') }
+        @{ Name = 'a co-held Microsoft 365 E3'; Pool = @('SPB', 'SPE_E3') }
+    ) {
+        $leg = Get-B2lLeg 'Covered' -Pool $Pool
+        $leg.Survives | Should -BeTrue
+        $leg.Required | Should -BeFalse
+        $leg.Review | Should -BeFalse
+        $leg.Kind | Should -BeExactly 'Survivor'
+    }
+
+    It 'Survives is a fact about the pool alone: true beside an EMS even where the source carries no Intune (nothing is required there, and nothing is said)' {
+        $leg = Get-B2lLeg 'Covered' -Removed 'ENTERPRISEPACK' -Target 'STANDARDPACK' -Pool @('ENTERPRISEPACK', 'EMS')
+        $leg.Survives | Should -BeTrue
+        $leg.SourceBundles | Should -BeFalse
+        $leg.Required | Should -BeFalse
+        $leg.Kind | Should -BeExactly ''
+        (Get-B2lLeg 'Covered' -Removed 'ENTERPRISEPACK' -Target 'STANDARDPACK' -Pool @('ENTERPRISEPACK')).Survives | Should -BeFalse
+    }
+
+    It 'counts a survivor only from the pool it is given: a licence an earlier card claims for removal does not survive (the caller''s ASSIGN-then-filter)' {
+        $prior = @{ DUPLICATE = @([pscustomobject]@{ Priority = 70; Savings = [decimal]100; Metadata = @{ FlaggedSkus = [string[]]@('EMS') } }) }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        ($claimed -contains 'EMS') | Should -BeTrue -Because 'non-vacuity: the earlier card does claim EMS'
+        $pool = @(@('SPB', 'EMS') | Where-Object { $_ -notin $claimed })
+        $leg = Get-B2lLeg 'Covered' -Pool $pool
+        $leg.Survives | Should -BeFalse
+        $leg.Required | Should -BeTrue
+        # the control: the same seat with the claim not made keeps the survivor
+        (Get-B2lLeg 'Covered' -Pool @('SPB', 'EMS')).Survives | Should -BeTrue
+        # a Savings 0 stamp is no claim (the shared helper's rule), so that EMS still survives
+        $hedged = @{ DUPLICATE = @([pscustomobject]@{ Priority = 70; Savings = [decimal]0; Metadata = @{ FlaggedSkus = [string[]]@('EMS') } }) }
+        $notClaimed = Get-PriorClaimedSkus -PriorResults $hedged
+        (Get-B2lLeg 'Covered' -Pool @(@('SPB', 'EMS') | Where-Object { $_ -notin $notClaimed })).Survives | Should -BeTrue
+    }
+
+    It 'honours the switched-off plans: an EMS whose Intune plan is off for this account does not survive (per-licence map first, the flat set without it)' {
+        $off = @{ EMS = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+        $perLicence = Get-B2lLeg 'Covered' -Pool @('SPB', 'EMS') -LicenseOff $off
+        $perLicence.Survives | Should -BeFalse
+        $perLicence.Required | Should -BeTrue
+        $flat = Get-B2lLeg 'Covered' -Pool @('SPB', 'EMS') -Disabled ([string[]]@('INTUNE_A'))
+        $flat.Survives | Should -BeFalse
+        # the per-licence map wins over the flat set: INTUNE_A off on ANOTHER licence leaves the EMS copy live
+        $other = @{ SPE_E3 = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+        (Get-B2lLeg 'Covered' -Pool @('SPB', 'EMS') -LicenseOff $other -Disabled ([string[]]@('INTUNE_A'))).Survives | Should -BeTrue
+    }
+
+    It 'reads the source and the target from the held spelling''s own row, and falls back to the canonical row only for a spelling with no row of its own' {
+        $sku = $script:b2lSku.Clone()
+        $rows = @{}
+        foreach ($k in $script:b2lSku.SuiteIncludes.Keys) { $rows[$k] = $script:b2lSku.SuiteIncludes[$k] }
+        $rows['FAKE_BP_WITH_INTUNE_ROW'] = [string[]]@('EXCHANGESTANDARD', 'INTUNE_A')
+        $rows['FAKE_BP_NO_INTUNE_ROW'] = [string[]]@('EXCHANGESTANDARD')
+        $sku.SuiteIncludes = $rows
+        $aliases = @{}
+        foreach ($k in $script:b2lSku.PlanCapabilityAliases.Keys) { $aliases[$k] = $script:b2lSku.PlanCapabilityAliases[$k] }
+        $aliases['FAKE_BP_ROWLESS'] = 'SPB'              # no row of its own: the canonical row (Business Premium, Intune included) applies
+        $aliases['FAKE_BP_NO_INTUNE_ROW'] = 'SPB'        # a row of its own WITHOUT Intune: the canonical row must NOT be read
+        $sku.PlanCapabilityAliases = $aliases
+        (Get-B2lLeg 'Covered' -Removed 'FAKE_BP_WITH_INTUNE_ROW' -SkuData $sku).SourceBundles | Should -BeTrue
+        (Get-B2lLeg 'Covered' -Removed 'FAKE_BP_ROWLESS' -SkuData $sku).SourceBundles | Should -BeTrue -Because 'a rowless spelling reads its canonical family''s bundle'
+        (Get-B2lLeg 'Covered' -Removed 'FAKE_BP_NO_INTUNE_ROW' -SkuData $sku).SourceBundles | Should -BeFalse -Because 'spellings sharing a canonical base do not share its capabilities'
+        (Get-B2lLeg 'Covered' -Removed 'SPB' -Target 'FAKE_BP_ROWLESS' -SkuData $sku).TargetBundles | Should -BeTrue
+        (Get-B2lLeg 'Covered' -Removed 'SPB' -Target 'FAKE_BP_NO_INTUNE_ROW' -SkuData $sku).TargetBundles | Should -BeFalse
+        (Get-B2lLeg 'Covered' -Removed 'NOT_IN_ANY_CATALOGUE' -SkuData $sku).SourceBundles | Should -BeFalse -Because 'a spelling nobody has a row for claims nothing'
+    }
+
+    It 'reads a suiteIncludes table that is a typed Dictionary[string,string[]] the way it reads a hashtable, held row and rowless alike (a member call on a cast variable throws for one)' {
+        $sku = $script:b2lSku.Clone()
+        $typedRows = [System.Collections.Generic.Dictionary[string, string[]]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($k in $script:b2lSku.SuiteIncludes.Keys) { $typedRows[[string]$k] = [string[]]@($script:b2lSku.SuiteIncludes[$k]) }
+        $typedRows.ContainsKey('SPB') | Should -BeTrue -Because 'non-vacuity: the typed table holds the Business Premium row'
+        $typedRows['SPB'] | Should -Contain 'INTUNE_A' -Because 'non-vacuity: and it carries Intune'
+        $sku.SuiteIncludes = $typedRows
+        $script:typedRowsLeg = $null
+        { $script:typedRowsLeg = Get-B2lLeg 'Covered' -SkuData $sku -Monthly 10 } | Should -Not -Throw
+        $script:typedRowsLeg.SourceBundles | Should -BeTrue
+        $script:typedRowsLeg.TargetBundles | Should -BeFalse
+        $script:typedRowsLeg.Kind | Should -BeExactly 'Netted'
+        $script:typedRowsLeg.NetAnnual | Should -BeOfType ([decimal])
+        $script:typedRowsLeg.NetAnnual | Should -Be ([math]::Round((10 - $script:b2lPrice) * 12, 2))
+        { $script:typedRowsLeg = Get-B2lLeg 'Covered' -Removed 'NOT_IN_ANY_CATALOGUE' -SkuData $sku } | Should -Not -Throw
+        $script:typedRowsLeg.SourceBundles | Should -BeFalse -Because 'a spelling nobody has a row for claims nothing'
+    }
+
+    It 'asks for review, without requiring the deduction, when the policy may reach the account and nothing else keeps Intune: <Shape> -> <Kind> (withheld: <Withhold>)' -ForEach @(
+        @{ Shape = 'Possible'; Kind = 'Possible'; Withhold = $false }
+        # Owner 2026-11-07: an unresolved reach caused by an unfinished read follows B-Unknown: withheld, Review, its own wording.
+        @{ Shape = 'Unresolved'; Kind = 'UnknownReach'; Withhold = $true }
+    ) {
+        $leg = Get-B2lLeg $Shape
+        $leg.Required | Should -BeFalse
+        $leg.Review | Should -BeTrue
+        $leg.Kind | Should -BeExactly $Kind -Because 'an unfinished read establishes no reach (owner 2026-11-07): Unresolved is UnknownReach, a filtered assignment on a complete read stays Possible'
+        $leg.Withhold | Should -BeOfType ([bool])
+        $leg.Withhold | Should -Be $Withhold
+        $withSurvivor = Get-B2lLeg $Shape -Pool @('SPB', 'EMS')
+        $withSurvivor.Review | Should -BeFalse -Because 'a survivor means nothing is lost, whoever the policy reaches'
+        $withSurvivor.Required | Should -BeFalse
+        $withSurvivor.Withhold | Should -BeFalse
+        # ... and it is never a card that says nothing: a policy exists, its reach is open, and another licence keeps Intune whoever it reaches
+        $withSurvivor.Kind | Should -BeExactly 'PossibleSurvivor'
+        (Get-B2lLeg $Shape -Target 'SPE_E3').Kind | Should -BeExactly 'PossibleSurvivor' -Because 'a target that carries Intune keeps it too'
+    }
+
+    It 'withholds an UNRESOLVED reach like an Unknown state, never like a filtered assignment: Savings withheld, Review, no deduction required (owner 2026-11-07)' {
+        $unresolved = Get-B2lLeg 'Unresolved' -Monthly 10
+        $unresolved.Kind | Should -BeExactly 'UnknownReach' -Because 'with a measured saving the leg still withholds: the figure is the caller''s comparison only'
+        $unresolved.Withhold | Should -BeTrue
+        $unresolved.Review | Should -BeTrue
+        $unresolved.Required | Should -BeFalse
+        $unresolved.State | Should -BeExactly 'Present'
+        $unresolved.Scope | Should -BeExactly 'Unresolved'
+        $unresolved.NetAnnual | Should -BeNullOrEmpty -Because 'nothing is netted on a reach nobody established'
+        # Control (non-vacuity): a filtered assignment on a complete read keeps the figure at Review, not withheld.
+        $possible = Get-B2lLeg 'Possible' -Monthly 10
+        $possible.Kind | Should -BeExactly 'Possible'
+        $possible.Withhold | Should -BeFalse
+        $possible.Review | Should -BeTrue
+        # An unresolved reach beside a survivor is the PossibleSurvivor wording and withholds nothing.
+        $survivor = Get-B2lLeg 'Unresolved' -Pool @('SPB', 'EMS') -Monthly 10
+        $survivor.Kind | Should -BeExactly 'PossibleSurvivor'
+        $survivor.Withhold | Should -BeFalse
+        $survivor.Review | Should -BeFalse
+    }
+
+    It 'an account whose reach the partial read resolved is NotCovered, with nothing to withhold or review' {
+        $leg = Get-B2lLeg 'PartialRead' -Monthly 10
+        $leg.Scope | Should -BeExactly 'NotCovered' -Because 'owner 2026-11-07 rule 2: resolved despite the partial read'
+        $leg.Kind | Should -BeExactly 'NotCovered'
+        $leg.Withhold | Should -BeFalse
+        $leg.Review | Should -BeFalse
+        $leg.Required | Should -BeFalse
+    }
+
+    It 'gives every state of the evidence a wording kind whenever the source carries Intune: nothing falls through to "no kind" (a card with no kind says what it said before the collector ran)' -ForEach @(
+        @{ Shape = 'Absent' }, @{ Shape = 'NotCovered' }, @{ Shape = 'Possible' }, @{ Shape = 'Unresolved' }, @{ Shape = 'Covered' }, @{ Shape = 'UnknownScope' }, @{ Shape = 'UnknownOther' }
+    ) {
+        foreach ($pool in @(@('SPB'), @('SPB', 'EMS'))) {
+            foreach ($target in @('O365_BUSINESS_PREMIUM', 'SPE_E3')) {
+                $leg = Get-B2lLeg $Shape -Pool $pool -Target $target -Monthly 10
+                $leg.SourceBundles | Should -BeTrue -Because 'non-vacuity: the source carries Intune'
+                $leg.Kind | Should -Not -BeExactly '' -Because "$Shape beside [$($pool -join ' + ')] moving to $target"
+            }
+        }
+    }
+
+    It 'reads a typed Dictionary[string,object] tenant and evidence the way it reads hashtables' {
+        $typedEvidence = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $hashEvidence = New-B2lEvidence 'Covered'
+        foreach ($key in @($hashEvidence.Keys)) { $typedEvidence[$key] = $hashEvidence[$key] }
+        $typedTenant = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $typedTenant['SkuData'] = $script:b2lSku
+        $typedTenant['IntuneAppProtection'] = $typedEvidence
+        $typedAccount = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $typedAccount['UPN'] = 'testuser@contoso.com'
+        $plainLeg = Get-B2lLeg 'Covered' -Monthly 10
+        $plainLeg.Kind | Should -BeExactly 'Netted' -Because 'non-vacuity: the hashtable reading is the booked arm'
+        $script:typedLeg = $null
+        { $script:typedLeg = Get-IntuneAppProtectionLeg -Ctx $typedAccount -Tenant $typedTenant -RemovedSku 'SPB' -TargetSku 'O365_BUSINESS_PREMIUM' -SurvivorPool ([string[]]@('SPB')) -MonthlyBefore ([decimal]10) } | Should -Not -Throw
+        $script:typedLeg.Kind | Should -BeExactly 'Netted'
+        $script:typedLeg.Scope | Should -BeExactly 'Covered'
+        $script:typedLeg.NetAnnual | Should -BeOfType ([decimal])
+        $script:typedLeg.NetAnnual | Should -Be $plainLeg.NetAnnual
+        $script:typedLeg.Required | Should -BeTrue
+    }
+
+    It 'is neither required nor in review, and has its wording kind, for <Shape>' -ForEach @(
+        @{ Shape = 'NotCovered'; Kind = 'NotCovered' }
+        @{ Shape = 'Absent'; Kind = 'Absent' }
+        @{ Shape = 'NotRun'; Kind = '' }
+    ) {
+        $leg = Get-B2lLeg $Shape
+        $leg.Required | Should -BeFalse
+        $leg.Review | Should -BeFalse
+        $leg.Withhold | Should -BeFalse
+        $leg.Kind | Should -BeExactly $Kind
+    }
+
+    It 'withholds the saving (UNKNOWN, source carries Intune, nothing keeps it) and names why: <Shape> -> <Kind>' -ForEach @(
+        @{ Shape = 'UnknownScope'; Kind = 'UnknownScope' }
+        @{ Shape = 'UnknownOther'; Kind = 'UnknownOther' }
+    ) {
+        $leg = Get-B2lLeg $Shape
+        $leg.State | Should -BeExactly 'Unknown'
+        $leg.Withhold | Should -BeTrue
+        $leg.Required | Should -BeFalse -Because 'nothing is deducted on a guess'
+        $leg.Kind | Should -BeExactly $Kind
+        $leg.NetAnnual | Should -BeNullOrEmpty
+        # the exception: a licence that keeps Intune means the route's own result stands, with the gap disclosed
+        $kept = Get-B2lLeg $Shape -Pool @('SPB', 'EMS')
+        $kept.Withhold | Should -BeFalse
+        $kept.Kind | Should -BeExactly 'UnknownSurvivor'
+        (Get-B2lLeg $Shape -Target 'SPE_E3').Kind | Should -BeExactly 'UnknownSurvivor'
+        # ... and a source without Intune is no business of the evidence at all
+        (Get-B2lLeg $Shape -Removed 'ENTERPRISEPACK' -Target 'STANDARDPACK').Withhold | Should -BeFalse
+    }
+
+    It 'reports a missing Intune Plan 1 price as such, at zero, and never deducts a guess' {
+        $original = $script:b2lSku.MonthlyPrices['INTUNE_A']
+        try {
+            $script:b2lSku.MonthlyPrices.Remove('INTUNE_A')
+            (Get-SkuMonthlyPrice 'INTUNE_A') | Should -Be 0 -Because 'non-vacuity: the price is gone'
+            $leg = Get-B2lLeg 'Covered' -Monthly 10
+            $leg.PriceMissing | Should -BeTrue
+            $leg.MonthlyPrice | Should -BeOfType ([decimal])
+            $leg.MonthlyPrice | Should -Be 0
+            $leg.Required | Should -BeTrue -Because 'the dependency is real; only the price is missing'
+            $leg.Kind | Should -BeExactly 'NoPrice'
+            $leg.NetAnnual | Should -BeNullOrEmpty
+        } finally { $script:b2lSku.MonthlyPrices['INTUNE_A'] = $original }
+        (Get-SkuMonthlyPrice 'INTUNE_A') | Should -Be $original
+    }
+
+    It 'deducts the loaded price ONCE from the monthly saving before it and books what is left (the worked example: 10.00 a month, 120.00 a year)' {
+        $leg = Get-B2lLeg 'Covered' -Monthly 10
+        $leg.Kind | Should -BeExactly 'Netted'
+        $leg.NetAnnual | Should -BeOfType ([decimal])
+        $leg.NetAnnual | Should -Be ([math]::Round((10 - $script:b2lPrice) * 12, 2))
+        # the contract's own example, on a price list that prices Intune Plan 1 at 6.90: 120.00 a year becomes 37.20
+        $script:b2lPrice | Should -BeGreaterThan 0
+        if ($script:b2lPrice -eq [decimal]6.90) { $leg.NetAnnual | Should -Be ([decimal]37.20) }
+    }
+
+    It 'books nothing, and says so, when the deduction takes the whole saving (a net of zero is not a saving): <Monthly> a month' -ForEach @(
+        @{ Monthly = 6.36 }
+        @{ Monthly = 1 }
+        @{ Monthly = 0 }
+    ) {
+        $leg = Get-B2lLeg 'Covered' -Monthly $Monthly
+        $leg.Kind | Should -BeExactly 'Zero'
+        $leg.NetAnnual | Should -BeOfType ([decimal])
+        $leg.NetAnnual | Should -Be 0
+        $leg.Required | Should -BeTrue
+        # the boundary: exactly the price leaves nothing
+        $edge = Get-B2lLeg 'Covered' -Monthly $script:b2lPrice
+        $edge.Kind | Should -BeExactly 'Zero'
+        $edge.NetAnnual | Should -BeOfType ([decimal])
+        $edge.NetAnnual | Should -Be 0
+    }
+
+    It 'with no monthly saving measured (an unpriced source: there is no worth to compare with) says what keeping Intune takes and nets nothing: NeedsPlan1, never Netted and never Zero' {
+        $leg = Get-B2lLeg 'Covered'
+        $leg.Kind | Should -BeExactly 'NeedsPlan1'
+        $leg.NetAnnual | Should -BeNullOrEmpty
+        $leg.Required | Should -BeTrue -Because 'the dependency is real; only the saving is unmeasured'
+        $leg.Review | Should -BeTrue
+        $leg.MonthlyPrice | Should -BeOfType ([decimal])
+        $leg.MonthlyPrice | Should -Be $script:b2lPrice
+        # a saving the caller MEASURED is compared, whatever its sign: the caller owns "measured from a priced source"
+        (Get-B2lLeg 'Covered' -Monthly -3.5).Kind | Should -BeExactly 'Zero'
+        (Get-B2lLeg 'Covered' -Monthly 10).Kind | Should -BeExactly 'Netted'
+    }
+
+    It 'NeedsPlan1 gives way to every kind that is true without a saving: a licence that keeps Intune, a missing Intune price, and every state but a required deduction' {
+        (Get-B2lLeg 'Covered' -Pool @('SPB', 'EMS')).Kind | Should -BeExactly 'Survivor'
+        foreach ($case in @(
+                @{ Shape = 'Absent'; Kind = 'Absent' }, @{ Shape = 'NotCovered'; Kind = 'NotCovered' }, @{ Shape = 'Possible'; Kind = 'Possible' },
+                @{ Shape = 'Unresolved'; Kind = 'UnknownReach' }, @{ Shape = 'UnknownScope'; Kind = 'UnknownScope' }, @{ Shape = 'UnknownOther'; Kind = 'UnknownOther' }
+            )) {
+            (Get-B2lLeg $case.Shape).Kind | Should -BeExactly $case.Kind -Because "$($case.Shape) with no saving passed"
+        }
+        $original = $script:b2lSku.MonthlyPrices['INTUNE_A']
+        try {
+            $script:b2lSku.MonthlyPrices.Remove('INTUNE_A')
+            (Get-B2lLeg 'Covered').Kind | Should -BeExactly 'NoPrice' -Because 'no Intune price: the cost of keeping it cannot even be stated'
+        } finally { $script:b2lSku.MonthlyPrices['INTUNE_A'] = $original }
+    }
+
+    It 'never throws inside an Evaluate block: null inputs under strict mode answer a leg with nothing required' {
+        Set-StrictMode -Version Latest
+        try {
+            { Get-IntuneAppProtectionLeg -Ctx $null -Tenant $null -RemovedSku $null -TargetSku $null -SurvivorPool $null } | Should -Not -Throw
+            $leg = Get-IntuneAppProtectionLeg -Ctx $null -Tenant $null -RemovedSku '' -TargetSku '' -SurvivorPool @()
+            $leg.Required | Should -BeFalse
+            $leg.Review | Should -BeFalse
+            $leg.Withhold | Should -BeFalse
+            $leg.Kind | Should -BeExactly ''
+            $leg.State | Should -BeExactly 'NotRun'
+        } finally { Set-StrictMode -Off }
+    }
+
+    It 'is exported by Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-IntuneAppProtectionLeg') | Should -BeTrue
+    }
+}
+
+Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the audit knows about Intune app protection' {
+    BeforeAll {
+        $script:b2sEur = [string][char]0x20AC
+        $script:b2sP = $script:b2sEur + ([decimal]6.90).ToString('N2') + '/mo'
+        # A leg, as Get-IntuneAppProtectionLeg returns it, by its wording kind.
+        function script:New-B2sLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = [decimal]6.90 } }
+        function script:Get-B2sWords { param([string]$Text) @($Text -split '\s+' | Where-Object { $_ }).Count }
+        function script:Get-B2sSentences { param([string]$Text) @($Text.Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])') }
+        $script:b2sKinds = @('Absent', 'NotCovered', 'Possible', 'PossibleSurvivor', 'Survivor', 'Netted', 'Zero', 'NeedsPlan1', 'NoPrice', 'UnknownScope', 'UnknownOther', 'UnknownSurvivor')
+    }
+
+    It 'says exactly this for <Kind> (a sentence of its own: a leading space, a capital, a stop)' -ForEach @(
+        @{ Kind = 'Absent'; Text = ' No Intune app protection or app configuration policy is configured in this tenant.' }
+        @{ Kind = 'NotCovered'; Text = ' Intune app protection policies exist in this tenant, but none is assigned to this account.' }
+        @{ Kind = 'Possible'; Text = ' An Intune app protection policy exists in this tenant, and whether it applies to this account could not be determined, so confirm it before downgrading to Contoso Standard, which does not include Intune.' }
+        @{ Kind = 'PossibleSurvivor'; Text = ' An Intune app protection policy exists in this tenant, and another license on this account keeps providing Intune after this downgrade.' }
+        @{ Kind = 'Survivor'; Text = ' Intune app protection applies to this account, and another license on this account keeps providing Intune after this downgrade.' }
+        @{ Kind = 'Netted'; Text = ' Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 (<P>, netted out of the savings figure).' }
+        @{ Kind = 'Zero'; Text = ' Intune app protection applies to this account, and keeping it through Intune Plan 1 (<P>) would cost at least as much as this downgrade would be worth.' }
+        @{ Kind = 'NeedsPlan1'; Text = ' Intune app protection applies to this account, and keeping it after this downgrade would need Intune Plan 1 (<P>).' }
+        @{ Kind = 'NoPrice'; Text = ' Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.' }
+        @{ Kind = 'UnknownScope'; Text = ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.' }
+        @{ Kind = 'UnknownOther'; Text = ' Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.' }
+        @{ Kind = 'UnknownSurvivor'; Text = ' Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.' }
+    ) {
+        $got = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $Kind) -TargetName 'Contoso Standard'
+        $got | Should -BeExactly $Text.Replace('<P>', $script:b2sP)
+    }
+
+    It 'gives the owner''s text for a missing consent, word for word (two sentences, nothing added)' {
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown')) | Should -BeExactly ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
+    }
+
+    It 'says nothing when there is nothing to say: no leg, a leg with no kind, NOT RUN' -ForEach @(
+        @{ Name = 'a null leg'; Leg = $null }
+        @{ Name = 'a leg with an empty kind'; Leg = @{ State = 'Present'; Kind = '' } }
+        @{ Name = 'a NOT RUN state'; Leg = @{ State = 'NotRun' } }
+        @{ Name = 'text'; Leg = 'Absent' }
+    ) {
+        foreach ($form in @('Standalone', 'DevicesNone', 'DevicesFound')) {
+            (Get-IntuneAppProtectionSentence -Leg $Leg -Form $form -TargetName 'Contoso Standard') | Should -BeExactly '' -Because "$Name in the $form form"
+        }
+    }
+
+    It 'every standalone sentence is whole: <Kind> opens on a capital, ends on a stop, is within the 40-word bar, and says nothing the audit did not measure' -ForEach @(
+        @{ Kind = 'Absent' }, @{ Kind = 'NotCovered' }, @{ Kind = 'Possible' }, @{ Kind = 'PossibleSurvivor' }, @{ Kind = 'Survivor' }, @{ Kind = 'Netted' }, @{ Kind = 'Zero' }, @{ Kind = 'NeedsPlan1' },
+        @{ Kind = 'NoPrice' }, @{ Kind = 'UnknownScope' }, @{ Kind = 'UnknownOther' }, @{ Kind = 'UnknownSurvivor' }
+    ) {
+        # the longest target name a card carries: the Business Premium (no Teams) family's Business Standard spelling
+        $text = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $Kind) -TargetName 'Microsoft 365 Business Standard EEA (no Teams)'
+        $text | Should -Not -BeNullOrEmpty
+        $text | Should -BeLike ' *'
+        foreach ($sentence in (Get-B2sSentences $text)) {
+            $sentence | Should -MatchExactly '^[A-Z0-9]' -Because "a sentence opens on a capital (the dashboards split on a stop and a capital): $sentence"
+            $sentence | Should -Match '[.!?]$'
+            (Get-B2sWords $sentence) | Should -BeLessOrEqual 40 -Because "40 words at most: $sentence"
+        }
+        $text | Should -Not -Match '(?i)\bunused\b' -Because 'once the collector ran, Intune is never called unused'
+        $text | Should -Not -Match '(?i)every user|all users|this user is covered' -Because 'the evidence names whom a policy reaches, never everyone'
+        $text | Should -Not -Match ';' -Because 'a semicolon is cut into a lowercase sentence by the dashboards'
+    }
+
+    It 'names the target in the POSSIBLE sentence and in no other standalone sentence' {
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Possible') -TargetName 'Office 365 E1') | Should -BeLike '* before downgrading to Office 365 E1, which does not include Intune.'
+        foreach ($kind in @($script:b2sKinds | Where-Object { $_ -ne 'Possible' })) {
+            (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $kind) -TargetName 'ZZ_TARGET_ZZ') | Should -Not -BeLike '*ZZ_TARGET_ZZ*' -Because $kind
+        }
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Possible')) | Should -BeLike '* before downgrading to the target license, which does not include Intune.' -Because 'a blank name never leaves a hole in the sentence'
+    }
+
+    It 'carries no booking voice on a card that books nothing: the zero, no-price and unknown sentences say none of Potential annual savings, saves or frees' -ForEach @('Zero', 'NeedsPlan1', 'NoPrice', 'UnknownScope', 'UnknownOther', 'UnknownSurvivor') {
+        foreach ($form in @('Standalone', 'DevicesNone')) {
+            $text = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $_) -Form $form -TargetName 'Contoso Standard'
+            $text | Should -Not -BeNullOrEmpty
+            $text | Should -Not -Match '(?i)potential annual savings|\bsaves\b|\bfrees?\b|\bfreeing\b' -Because "$_ in the $form form"
+            $text | Should -Not -Match '/yr' -Because 'ZERO and NOPRICE carry NO annual figure at all'
+        }
+    }
+
+    It 'a card that prints no savings figure reads a netted leg without "netted out of the savings figure": -NoFigure turns Netted into the figure-free wording and moves nothing else' {
+        foreach ($form in @('Standalone', 'DevicesNone', 'DevicesFound')) {
+            $needs = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'NeedsPlan1') -Form $form -TargetName 'Contoso Standard'
+            $needs | Should -Not -BeNullOrEmpty -Because $form
+            (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Netted') -Form $form -TargetName 'Contoso Standard' -NoFigure) | Should -BeExactly $needs -Because "$form : a netted leg on a card with no figure IS the figure-free sentence"
+            (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Netted') -Form $form -TargetName 'Contoso Standard') | Should -Not -BeExactly $needs -Because 'non-vacuity: without the switch it is the netted sentence'
+            foreach ($kind in @($script:b2sKinds | Where-Object { $_ -ne 'Netted' })) {
+                (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $kind) -Form $form -TargetName 'Contoso Standard' -NoFigure) | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $kind) -Form $form -TargetName 'Contoso Standard') -Because "$kind in the $form form: the switch moves only the netted kind"
+            }
+        }
+        $unknown = New-B2sLeg 'UnknownScope' 'Unknown'
+        (Get-IntuneAppProtectionSentence -Leg $unknown -Form Conditional -Annual ([decimal]371.64) -NoFigure) | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $unknown -Form Conditional -Annual ([decimal]371.64))
+    }
+
+    It 'wording class guard: only the netted kind says "netted out of the savings figure" (and never with -NoFigure), only the zero kind sets the cost of Intune Plan 1 against what the downgrade would be worth' {
+        $seen = 0
+        foreach ($kind in $script:b2sKinds) {
+            foreach ($form in @('Standalone', 'DevicesNone', 'DevicesFound')) {
+                foreach ($noFigure in @($false, $true)) {
+                    $splat = @{ Leg = (New-B2sLeg $kind); Form = $form; TargetName = 'Contoso Standard'; NoFigure = $noFigure }
+                    $got = Get-IntuneAppProtectionSentence @splat
+                    $seen++
+                    if ($got -like '*netted out of the savings figure*') { ($kind -eq 'Netted' -and -not $noFigure) | Should -BeTrue -Because "$kind / $form / NoFigure=$noFigure says the netted words" }
+                    if ($got -like '*would be worth*') { $kind | Should -BeExactly 'Zero' -Because "$kind / $form / NoFigure=$noFigure compares the cost with a worth" }
+                }
+            }
+        }
+        $seen | Should -Be 72 -Because 'twelve kinds, three forms, both switch positions: nothing dropped out of the sweep'
+    }
+
+    It 'words the figure of a card that books nothing as a comparison, with no label the euro badge matches' {
+        $text = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown') -Form Conditional -Annual ([decimal]371.64)
+        $text | Should -BeExactly (' Once app-protection requirements are checked and none applies, this downgrade would be worth about ' + $script:b2sEur + ([decimal]371.64).ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+        $text | Should -Not -Match '(?i)potential annual savings|savings:|\bsaves\b'
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown') -Form Conditional) | Should -BeExactly '' -Because 'no figure, no sentence'
+        # only a saving that is withheld has a comparison figure: every other kind says what it says on its own, whatever figure is handed in
+        foreach ($other in @($script:b2sKinds | Where-Object { $_ -notin @('UnknownScope', 'UnknownOther') })) {
+            (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $other) -Form Conditional -Annual ([decimal]371.64)) | Should -BeExactly '' -Because "$other has no comparison figure"
+        }
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownOther' 'Unknown') -Form Conditional -Annual ([decimal]371.64)) | Should -BeLike ' Once app-protection requirements are checked and none applies, this downgrade would be worth about */yr -- shown for comparison only, not booked here.'
+    }
+
+    It 'words 225''s note by the state of the evidence, and keeps today''s text for NOT RUN' -ForEach @(
+        @{ State = 'NotRun'; Text = 'No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.' }
+        @{ State = 'Absent'; Text = 'No Intune device management (MDM) was found, and no Intune app protection or app configuration policy is configured in this tenant.' }
+        @{ State = 'Present'; Text = 'No Intune device management (MDM) was found, but Intune app protection policies exist in this tenant.' }
+        @{ State = 'Unknown'; Text = 'No Intune device management (MDM) was found, and Intune app protection could not be checked this run.' }
+    ) {
+        (Get-IntuneAppProtectionSentence -Leg @{ State = $State } -Form Shelfware) | Should -BeExactly $Text
+        # a null state and text read NOT RUN: the text of today
+        (Get-IntuneAppProtectionSentence -Leg $null -Form Shelfware) | Should -BeExactly 'No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.'
+    }
+
+    It 'folds the zero-device fact into ONE sentence where one fits, and into the owner''s text where it does not: <Kind>' -ForEach @(
+        @{ Kind = 'Absent'; Text = ' No Intune-enrolled devices were found for this account and no Intune app protection or app configuration policy is configured in this tenant, so no Intune dependency was detected.' }
+        @{ Kind = 'NotCovered'; Text = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but none is assigned to this account.' }
+        @{ Kind = 'Possible'; Text = ' No Intune-enrolled devices were found for this account, but an Intune app protection policy exists in this tenant and whether it applies to this account could not be determined, so confirm it before downgrading.' }
+        @{ Kind = 'PossibleSurvivor'; Text = ' No Intune-enrolled devices were found for this account, and an Intune app protection policy exists in this tenant, but another license on this account keeps providing Intune after this downgrade.' }
+        @{ Kind = 'Survivor'; Text = ' No Intune-enrolled devices were found for this account, and Intune app protection applies to it, but another license on this account keeps providing Intune after this downgrade.' }
+        @{ Kind = 'Netted'; Text = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, so this comparison keeps that protection through Intune Plan 1 (<P>, netted out of the savings figure).' }
+        @{ Kind = 'Zero'; Text = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and keeping that protection through Intune Plan 1 (<P>) would cost at least as much as this downgrade would be worth.' }
+        @{ Kind = 'NeedsPlan1'; Text = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and keeping that protection after this downgrade would need Intune Plan 1 (<P>).' }
+        @{ Kind = 'NoPrice'; Text = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.' }
+        @{ Kind = 'UnknownScope'; Text = ' No Intune-enrolled devices were found for this account. App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.' }
+        @{ Kind = 'UnknownOther'; Text = ' No Intune-enrolled devices were found for this account, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.' }
+        @{ Kind = 'UnknownSurvivor'; Text = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.' }
+    ) {
+        $got = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $Kind) -Form DevicesNone -TargetName 'Office 365 E1'
+        $got | Should -BeExactly $Text.Replace('<P>', $script:b2sP)
+        foreach ($sentence in (Get-B2sSentences $got)) {
+            $sentence | Should -MatchExactly '^[A-Z0-9]'
+            (Get-B2sWords $sentence) | Should -BeLessOrEqual 40 -Because $sentence
+        }
+    }
+
+    It 'folds the enrolled-device fact into the sentence of the netted and the figure-free card only; every other kind keeps the device sentence as it is' -ForEach @(
+        @{ Kind = 'Netted'; Text = ', and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 (<P>, netted out of the savings figure).' }
+        @{ Kind = 'NeedsPlan1'; Text = ', and Intune app protection also applies, so keeping both after this downgrade would need Intune Plan 1 (<P>).' }
+        @{ Kind = 'Absent'; Text = '' }
+        @{ Kind = 'NotCovered'; Text = '' }
+        @{ Kind = 'Possible'; Text = '' }
+        @{ Kind = 'PossibleSurvivor'; Text = '' }
+        @{ Kind = 'Survivor'; Text = '' }
+        @{ Kind = 'Zero'; Text = '' }
+        @{ Kind = 'NoPrice'; Text = '' }
+        @{ Kind = 'UnknownScope'; Text = '' }
+    ) {
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $Kind) -Form DevicesFound) | Should -BeExactly $Text.Replace('<P>', $script:b2sP)
+    }
+
+    It 'reads a leg that is a typed Dictionary[string,object] the way it reads a hashtable, in every form (a member call on a cast variable throws for one): <Kind>' -ForEach @(
+        @{ Kind = 'Absent' }, @{ Kind = 'Possible' }, @{ Kind = 'PossibleSurvivor' }, @{ Kind = 'Netted' }, @{ Kind = 'Zero' }, @{ Kind = 'NeedsPlan1' }, @{ Kind = 'UnknownScope' }, @{ Kind = 'UnknownOther' }, @{ Kind = 'UnknownSurvivor' }
+    ) {
+        $typedLeg = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $typedLeg['State'] = 'Present'; $typedLeg['Kind'] = $Kind; $typedLeg['MonthlyPrice'] = [decimal]6.90
+        $plainLeg = New-B2sLeg $Kind
+        (Get-IntuneAppProtectionSentence -Leg $plainLeg -TargetName 'Contoso Standard') | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the hashtable leg has a sentence'
+        foreach ($form in @('Standalone', 'DevicesNone', 'DevicesFound')) {
+            $script:typedAnswer = $null
+            { $script:typedAnswer = Get-IntuneAppProtectionSentence -Leg $typedLeg -Form $form -TargetName 'Contoso Standard' } | Should -Not -Throw -Because $form
+            $script:typedAnswer | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $plainLeg -Form $form -TargetName 'Contoso Standard') -Because "$Kind in the $form form"
+        }
+        $script:typedAnswer = $null
+        { $script:typedAnswer = Get-IntuneAppProtectionSentence -Leg $typedLeg -Form Conditional -Annual ([decimal]371.64) } | Should -Not -Throw
+        $script:typedAnswer | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $plainLeg -Form Conditional -Annual ([decimal]371.64))
+        $typedState = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $typedState['State'] = 'Absent'
+        (Get-IntuneAppProtectionSentence -Leg $typedState -Form Shelfware) | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg @{ State = 'Absent' } -Form Shelfware)
+    }
+
+    It 'words an UnknownReach in two sentences that name what is true and what to do: Standalone, DevicesNone, and the Conditional comparison (owner 2026-11-07)' {
+        $leg = New-B2sLeg 'UnknownReach'
+        $standalone = Get-IntuneAppProtectionSentence -Leg $leg -TargetName 'Contoso Standard'
+        $standalone | Should -BeExactly ' Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
+        $none = Get-IntuneAppProtectionSentence -Leg $leg -Form DevicesNone -TargetName 'Contoso Standard'
+        $none | Should -BeExactly ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
+        foreach ($text in @($standalone, $none)) {
+            foreach ($sentence in (Get-B2sSentences $text)) {
+                $sentence | Should -MatchExactly '^[A-Z0-9]'
+                (Get-B2sWords $sentence) | Should -BeLessOrEqual 40 -Because $sentence
+            }
+            $text | Should -Not -Match '(?i)potential annual savings|saves|frees?|/yr|;' -Because 'a card that books nothing carries no booking voice'
+        }
+        $conditional = Get-IntuneAppProtectionSentence -Leg $leg -Form Conditional -Annual ([decimal]371.64)
+        $conditional | Should -Match 'would be worth about .371[.,]64/yr -- shown for comparison only, not booked here\.$' -Because 'the figure of a withheld card is a comparison'
+        $conditional | Should -Not -Match '(?i)potential annual savings'
+        # Control: a kind that books keeps the Conditional form empty.
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Possible') -Form Conditional -Annual ([decimal]371.64)) | Should -BeExactly ''
+    }
+
+    It 'is exported by Helpers, and no scenario carries a second copy of its wording' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-IntuneAppProtectionSentence') | Should -BeTrue
+        foreach ($file in @('260-BizPremiumSecurityWaste.ps1', '255-E3ToE1Downgrade.ps1', '225-IntuneShelfware.ps1', '256-ExoOnlyDowngrade.ps1')) {
+            $source = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\scenarios\$file"
+            $source | Should -Match 'Get-IntuneAppProtectionSentence|Get-IntuneDependencyFinding' -Because "$file reads the wording source"
+            $source | Should -Not -Match 'app configuration policy is configured in this tenant' -Because "$file carries no copy of the wording"
+            $source | Should -Not -Match 'could not be checked because the required permission' -Because "$file carries no copy of the owner's text"
+        }
+    }
+}
+
+Describe 'Get-IntuneDependencyFinding -- the Intune sentence of the E3 to E1 card, with the app-protection state folded in once the collector ran' {
+    BeforeAll {
+        $script:b2fEur = [string][char]0x20AC
+        $script:b2fP = $script:b2fEur + ([decimal]6.90).ToString('N2') + '/mo'
+        function script:New-B2fLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = [decimal]6.90 } }
+        $script:b2fZero = ' No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed.'
+        $script:b2fPositive = ' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
+        $script:b2fOne = ' Office 365 E1 includes no Intune: 1 Intune-enrolled device was found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
+        $script:b2fFailed = ' The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading.'
+        $script:b2fDeviceOnly = ' No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected.'
+        $script:b2fCtx0 = [pscustomobject]@{ ManagedDeviceCount = 0 }
+        $script:b2fCtx3 = [pscustomobject]@{ ManagedDeviceCount = 3 }
+        $script:b2fCtx1 = [pscustomobject]@{ ManagedDeviceCount = 1 }
+    }
+
+    It 'keeps today''s three sentences byte for byte when the collector has not run: no leg, a NOT RUN leg, and a leg with no kind' -ForEach @(
+        @{ Name = 'no leg'; Leg = $null }
+        @{ Name = 'a NOT RUN leg'; Leg = @{ State = 'NotRun'; Kind = '' } }
+        @{ Name = 'a leg with no state at all'; Leg = @{ Kind = '' } }
+    ) {
+        $params = @{}
+        if ($null -ne $Leg) { $params.Leg = $Leg; $params.TargetName = 'Office 365 E1' }
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $true } @params) | Should -BeExactly $script:b2fZero
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{} @params) | Should -BeExactly $script:b2fZero -Because 'an absent ManagedDevicesLoaded key still reads as loaded'
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } @params) | Should -BeExactly $script:b2fPositive
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx1 -Tenant @{ ManagedDevicesLoaded = $true } @params) | Should -BeExactly $script:b2fOne
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $false } @params) | Should -BeExactly $script:b2fFailed
+    }
+
+    It 'with no devices, folds the state into the device sentence: <Kind>' -ForEach @(
+        @{ Kind = 'Absent' }, @{ Kind = 'NotCovered' }, @{ Kind = 'Possible' }, @{ Kind = 'PossibleSurvivor' }, @{ Kind = 'Survivor' }, @{ Kind = 'Netted' }, @{ Kind = 'Zero' }, @{ Kind = 'NeedsPlan1' }, @{ Kind = 'NoPrice' },
+        @{ Kind = 'UnknownScope' }, @{ Kind = 'UnknownOther' }, @{ Kind = 'UnknownSurvivor' }
+    ) {
+        $leg = New-B2fLeg $Kind
+        $got = Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1'
+        $got | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $leg -Form DevicesNone -TargetName 'Office 365 E1')
+        $got | Should -Not -BeLike '*without enrollment*' -Because 'the clause "not assessed" is false once the collector has run'
+        # a null count and an absent flag read the same way as ever
+        (Get-IntuneDependencyFinding -Ctx ([pscustomobject]@{ ManagedDeviceCount = $null }) -Tenant @{} -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly $got
+    }
+
+    It 'with enrolled devices, keeps the device sentence, and folds the app-protection fact into it only when the deduction is owed (Netted)' {
+        $netted = Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg (New-B2fLeg 'Netted') -TargetName 'Office 365 E1'
+        $netted | Should -BeExactly (' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 (' + $script:b2fP + ', netted out of the savings figure).')
+        $netted | Should -Not -BeLike '*would need to be replaced*'
+        (@($netted.Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])').Count) | Should -Be 1 -Because 'one sentence'
+        (@($netted -split '\s+' | Where-Object { $_ }).Count) | Should -BeLessOrEqual 40
+        $one = Get-IntuneDependencyFinding -Ctx $script:b2fCtx1 -Tenant @{ ManagedDevicesLoaded = $true } -Leg (New-B2fLeg 'Netted') -TargetName 'Office 365 E1'
+        $one | Should -BeLike ' Office 365 E1 includes no Intune: 1 Intune-enrolled device was found for this account, and Intune app protection also applies,*'
+        foreach ($kind in @('Absent', 'NotCovered', 'PossibleSurvivor', 'Survivor')) {
+            (Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg (New-B2fLeg $kind) -TargetName 'Office 365 E1') | Should -BeExactly $script:b2fPositive -Because "$kind adds nothing to a seat whose enrolled devices are the dependency"
+        }
+    }
+
+    It 'with enrolled devices, a figure-free leg folds into the device sentence without the netted words: NeedsPlan1 says what keeping Intune takes, and Netted on a card with no figure reads the same' {
+        foreach ($kind in @('NeedsPlan1', 'Netted')) {
+            $leg = New-B2fLeg $kind
+            $got = Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1'
+            if ($kind -eq 'NeedsPlan1') {
+                $got | Should -BeExactly (' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, and Intune app protection also applies, so keeping both after this downgrade would need Intune Plan 1 (' + $script:b2fP + ').')
+                $got | Should -Not -BeLike '*netted out of*'
+                (@($got.Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])').Count) | Should -Be 1 -Because 'one sentence'
+                (@($got -split '\s+' | Where-Object { $_ }).Count) | Should -BeLessOrEqual 40
+            } else {
+                $got | Should -BeLike '*netted out of the savings figure*' -Because 'non-vacuity: the netted leg of a card that prints a figure'
+            }
+        }
+    }
+
+    It 'with enrolled devices, adds the standalone sentence where the card''s figure or confidence moves on the evidence: <Kind>' -ForEach @(
+        @{ Kind = 'Possible' }, @{ Kind = 'Zero' }, @{ Kind = 'NoPrice' }, @{ Kind = 'UnknownScope' }, @{ Kind = 'UnknownOther' }, @{ Kind = 'UnknownSurvivor' }
+    ) {
+        $leg = New-B2fLeg $Kind
+        $got = Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1'
+        $got | Should -BeExactly ($script:b2fPositive + (Get-IntuneAppProtectionSentence -Leg $leg -TargetName 'Office 365 E1'))
+    }
+
+    It 'with enrolled devices or a failed inventory, an UnknownReach adds the standalone sentence (the figure and confidence move on it)' {
+        $leg = New-B2fLeg 'UnknownReach'
+        $standalone = Get-IntuneAppProtectionSentence -Leg $leg -TargetName 'Office 365 E1'
+        $standalone | Should -Not -BeNullOrEmpty
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly ($script:b2fPositive + $standalone)
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $false } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly ($script:b2fFailed + $standalone)
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $leg -Form DevicesNone -TargetName 'Office 365 E1')
+    }
+
+    It 'with a failed device inventory, keeps today''s sentence and appends the standalone sentence for every kind: <Kind>' -ForEach @(
+        @{ Kind = 'Absent' }, @{ Kind = 'NotCovered' }, @{ Kind = 'Possible' }, @{ Kind = 'PossibleSurvivor' }, @{ Kind = 'Survivor' }, @{ Kind = 'Netted' }, @{ Kind = 'Zero' }, @{ Kind = 'NeedsPlan1' }, @{ Kind = 'NoPrice' },
+        @{ Kind = 'UnknownScope' }, @{ Kind = 'UnknownOther' }, @{ Kind = 'UnknownSurvivor' }
+    ) {
+        $leg = New-B2fLeg $Kind
+        $got = Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $false } -Leg $leg -TargetName 'Office 365 E1'
+        $got | Should -BeExactly ($script:b2fFailed + (Get-IntuneAppProtectionSentence -Leg $leg -TargetName 'Office 365 E1'))
+    }
+
+    It 'folds in the state without ever throwing, under strict mode, for a leg that is a bare hashtable' {
+        Set-StrictMode -Version Latest
+        try {
+            { Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{} -Leg @{ State = 'Present' } } | Should -Not -Throw
+            (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{} -Leg @{ State = 'Present' }) | Should -BeExactly $script:b2fDeviceOnly
+        } finally { Set-StrictMode -Off }
+    }
+
+    It 'never falls back to "Intune app protection without enrollment (MAM) was not assessed" once the collector ran: no state but NOT RUN yields it, for any kind, any device count and a failed inventory' {
+        $notAssessed = '*was not assessed*'
+        $states = @('Absent', 'Present', 'Unknown')
+        $kinds = @('', 'Absent', 'NotCovered', 'Possible', 'PossibleSurvivor', 'Survivor', 'Netted', 'Zero', 'NeedsPlan1', 'NoPrice', 'UnknownScope', 'UnknownOther', 'UnknownSurvivor')
+        $cases = 0
+        foreach ($state in $states) {
+            foreach ($kind in $kinds) {
+                $leg = @{ State = $state; Kind = $kind; MonthlyPrice = [decimal]6.90 }
+                foreach ($tenant in @(@{ ManagedDevicesLoaded = $true }, @{}, @{ ManagedDevicesLoaded = $false })) {
+                    foreach ($account in @($script:b2fCtx0, $script:b2fCtx1, $script:b2fCtx3)) {
+                        $cases++
+                        (Get-IntuneDependencyFinding -Ctx $account -Tenant $tenant -Leg $leg -TargetName 'Office 365 E1') | Should -Not -BeLike $notAssessed -Because "state $state, kind [$kind], $($account.ManagedDeviceCount) devices, tenant [$($tenant.Keys -join ',')]"
+                    }
+                }
+            }
+        }
+        $cases | Should -Be 351 -Because 'nothing dropped out of the sweep (three states, thirteen kinds, three tenants, three accounts)'
+        # the control: the one state that does say it
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{} -Leg @{ State = 'NotRun'; Kind = '' }) | Should -BeLike $notAssessed
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{}) | Should -BeLike $notAssessed
+    }
+
+    It 'says only what is true when the collector ran and the leg has no kind (a source without Intune): the device finding, no claim about app protection' {
+        foreach ($state in @('Absent', 'Present', 'Unknown')) {
+            $leg = @{ State = $state; Kind = '' }
+            (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly $script:b2fDeviceOnly -Because $state
+            (Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly $script:b2fPositive -Because "$state with enrolled devices: the device sentence stands"
+            (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $false } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly $script:b2fFailed -Because "$state with the inventory failed"
+        }
+    }
+
+    It 'reads a leg that is a typed Dictionary[string,object] the way it reads a hashtable (a member call on a cast variable throws for one)' {
+        foreach ($kind in @('Netted', 'Possible', 'PossibleSurvivor', 'UnknownScope')) {
+            $typedLeg = [System.Collections.Generic.Dictionary[string, object]]::new()
+            $typedLeg['State'] = 'Present'; $typedLeg['Kind'] = $kind; $typedLeg['MonthlyPrice'] = [decimal]6.90
+            $plainLeg = New-B2fLeg $kind
+            foreach ($account in @($script:b2fCtx0, $script:b2fCtx3)) {
+                $script:typedFinding = $null
+                { $script:typedFinding = Get-IntuneDependencyFinding -Ctx $account -Tenant @{ ManagedDevicesLoaded = $true } -Leg $typedLeg -TargetName 'Office 365 E1' } | Should -Not -Throw -Because $kind
+                $script:typedFinding | Should -BeExactly (Get-IntuneDependencyFinding -Ctx $account -Tenant @{ ManagedDevicesLoaded = $true } -Leg $plainLeg -TargetName 'Office 365 E1') -Because "$kind, $($account.ManagedDeviceCount) devices"
+            }
+        }
+    }
+}
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Per-licence state evidence and the shared grace decision (owner policy 2026-11-02, "per window"): a licence whose OWN
 # assignment state changed less than the arm's window ago is deferred; an unknown date keeps today's decision. These

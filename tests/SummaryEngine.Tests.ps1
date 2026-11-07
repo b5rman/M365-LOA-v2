@@ -6189,6 +6189,606 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
     }
 }
 
+# ================================================================
+# Lane B (B2, 2026-11-03): the Intune app-protection leg reaches the headline as booked. 255 (Microsoft 365 E3 to Office 365 E1) and 260 (Business Premium to Business
+# Standard) run for real, their cards go through Build-UserRow, and the rows through Build-ExecutiveSummary: a PRESENT card books its NET (Intune Plan 1 deducted once), a card
+# the evidence withholds (UNKNOWN) or whose saving the deduction consumes books 0 and is still counted as a user of its category, and the tiers still add up to the headline.
+# ================================================================
+Describe 'Build-ExecutiveSummary -- the Intune app-protection leg: the netted figure is counted, a withheld card counts as 0, and Tier 1 + Tier 2 + Other still equal the headline (Lane B, B2)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:lbsScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+
+        function script:New-LbsEvidence {
+            param([Parameter(Mandatory)][string]$Shape, [string]$Upn)
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                RegistrationsRead = $true
+            }
+            switch ($Shape) {
+                'Absent'       { $ev.PolicyCount = 0 }
+                'Covered'      { [void]$ev.CoveredUpns.Add($Upn.ToLowerInvariant()) }
+                'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+        function script:New-LbsContext {
+            param([string]$Upn, [string]$Sku)
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Test User'; $ctx.Department = 'IT'; $ctx.UserType = 'Member'
+            $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
+            $ctx.AssignedSkus = $Sku; $ctx.LicenseFriendly = (Resolve-SkuFriendlyName $Sku); $ctx.SkuList = @($Sku)
+            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice $Sku); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            foreach ($field in 'LicenseAssignmentPath', 'LicenseGroups', 'LicenseErrors', 'AdminRoles', 'AdminPrivilegeLevel', 'PimEligibleRoles', 'PimActiveRoles', 'RiskPolicies', 'MdoPolicyCoverage', 'ActivatedPlatforms',
+                'ActivatedProducts', 'EmailClientsStr', 'TeamsPlatStr', 'ArchiveStatus', 'MissingDataSourcesStr', 'CopilotActiveApps', 'CpcStatus', 'MailboxType', 'OverlappingSkus') { $ctx.$field = '' }
+            $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false; $ctx.AutoExpandingArchive = $false
+            $ctx.UsesDesktop = $false; $ctx.MailboxSizeMB = 5000; $ctx.ManagedDeviceCount = 0
+            return $ctx
+        }
+        # One user: the real scenario, the real row. -Evidence '' is a tenant the collector never saw.
+        function script:Get-LbsRow {
+            param([string]$Upn, [string]$Sku, [ValidateSet('E3_TO_E1', 'BIZ_PREMIUM_WASTE')][string]$Tag, [string]$Evidence = '')
+            $ctx = New-LbsContext -Upn $Upn -Sku $Sku
+            $tenant = @{
+                SkuData = (& (Get-Module Helpers) { $script:SkuData })
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+                ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
+            }
+            if ($Evidence) { $tenant.IntuneAppProtection = New-LbsEvidence -Shape $Evidence -Upn $Upn }
+            $recs = @(Invoke-Scenarios -Scenarios @($script:lbsScenarios | Where-Object { $_.Tag -eq $Tag }) -Context $ctx -TenantContext $tenant)
+            $recs.Count | Should -Be 1 -Because "$Tag writes its card for $Upn in every state"
+            $skuInventory = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+            return (Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $skuInventory)
+        }
+        function script:Get-LbsSummaryRow {
+            param($Summary, [string]$Category)
+            $found = @($Summary | Where-Object { $_.Category -eq $Category })
+            $found.Count | Should -Be 1 -Because "the summary has exactly one '$Category' row"
+            return $found[0]
+        }
+        $script:lbsGross255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $script:lbsNet255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+        $script:lbsGross260 = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+    }
+
+    It 'books the NET of the PRESENT 255 card, counts the withheld 260 and 255 cards as 0, and the tiers add up to the headline' {
+        $rows = @(
+            (Get-LbsRow -Upn 'netted@contoso.com' -Sku 'SPE_E3' -Tag 'E3_TO_E1' -Evidence 'Covered')
+            (Get-LbsRow -Upn 'withheld260@contoso.com' -Sku 'SPB' -Tag 'BIZ_PREMIUM_WASTE' -Evidence 'UnknownScope')
+            (Get-LbsRow -Upn 'withheld255@contoso.com' -Sku 'SPE_E3' -Tag 'E3_TO_E1' -Evidence 'UnknownScope')
+        )
+        $rows[0].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[0].'Estimated Annual Savings (EUR)' | Should -Be $script:lbsNet255
+        $rows[1].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[1].'Estimated Annual Savings (EUR)' | Should -Be 0
+        $rows[2].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[2].'Estimated Annual Savings (EUR)' | Should -Be 0
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $headline = Get-LbsSummaryRow $summary 'Estimated Optimization Potential'
+        $tier1 = Get-LbsSummaryRow $summary 'TIER 1 SUBTOTAL'
+        $tier2 = Get-LbsSummaryRow $summary 'TIER 2 SUBTOTAL'
+        $headline.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $headline.'Annual Amount (EUR)' | Should -Be $script:lbsNet255 -Because 'the netted figure is counted and the two withheld cards add nothing'
+        $tier2.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $tier2.'Annual Amount (EUR)' | Should -Be $script:lbsNet255
+        $tier1.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $tier1.'Annual Amount (EUR)' | Should -Be 0
+        @($summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' }).Count | Should -Be 0 -Because 'the tier subtotals already reconcile'
+        ($tier1.'Annual Amount (EUR)' + $tier2.'Annual Amount (EUR)') | Should -Be $headline.'Annual Amount (EUR)'
+        # the category row counts both E3 cards as users of it (the count is tag-based) and books the net once
+        $e3 = Get-LbsSummaryRow $summary 'E3 to E1 (web/mobile only, mailbox <50 GB)'
+        $e3.Users | Should -Be 2
+        $e3.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $e3.'Annual Amount (EUR)' | Should -Be $script:lbsNet255
+        (Get-LbsSummaryRow $summary 'Business Premium Security Unused').Users | Should -Be 1 -Because 'the withheld 260 card is still counted where it is shown'
+    }
+
+    It 'CONTROL: the same three seats before the collector ran book master''s figures (255 the whole pair twice, 260 the whole pair), so the evidence is what moved the headline' {
+        $rows = @(
+            (Get-LbsRow -Upn 'netted@contoso.com' -Sku 'SPE_E3' -Tag 'E3_TO_E1')
+            (Get-LbsRow -Upn 'withheld260@contoso.com' -Sku 'SPB' -Tag 'BIZ_PREMIUM_WASTE')
+            (Get-LbsRow -Upn 'withheld255@contoso.com' -Sku 'SPE_E3' -Tag 'E3_TO_E1')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $headline = Get-LbsSummaryRow $summary 'Estimated Optimization Potential'
+        $expected = [math]::Round(2 * $script:lbsGross255 + $script:lbsGross260, 2)
+        $headline.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $headline.'Annual Amount (EUR)' | Should -Be $expected
+        (Get-LbsSummaryRow $summary 'TIER 2 SUBTOTAL').'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-LbsSummaryRow $summary 'TIER 2 SUBTOTAL').'Annual Amount (EUR)' | Should -Be $expected
+        $expected | Should -BeGreaterThan $script:lbsNet255 -Because 'non-vacuity: the evidence takes money out of the headline'
+    }
+
+    It 'a PRESENT 260 card (the visible zero card) and an ABSENT 255 card (master''s figure, nothing deducted) reconcile the same way: 0 and the whole pair' {
+        $rows = @(
+            (Get-LbsRow -Upn 'zero260@contoso.com' -Sku 'SPB' -Tag 'BIZ_PREMIUM_WASTE' -Evidence 'Covered')
+            (Get-LbsRow -Upn 'absent255@contoso.com' -Sku 'SPE_E3' -Tag 'E3_TO_E1' -Evidence 'Absent')
+        )
+        $rows[0].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[0].'Estimated Annual Savings (EUR)' | Should -Be 0
+        $rows[0].'Assessment Category' | Should -BeExactly 'Business Premium Review' -Because 'the zero card stays visible'
+        $rows[1].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[1].'Estimated Annual Savings (EUR)' | Should -Be $script:lbsGross255
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $headline = Get-LbsSummaryRow $summary 'Estimated Optimization Potential'
+        $headline.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $headline.'Annual Amount (EUR)' | Should -Be $script:lbsGross255 -Because 'only the 255 card books, and with the policies absent nothing is deducted'
+        ((Get-LbsSummaryRow $summary 'TIER 1 SUBTOTAL').'Annual Amount (EUR)' + (Get-LbsSummaryRow $summary 'TIER 2 SUBTOTAL').'Annual Amount (EUR)') | Should -Be $headline.'Annual Amount (EUR)'
+    }
+}
+
+# ================================================================
+# Lane B (B2, round 2, 2026-11-03): the 256 card (EXO_ONLY_DOWNGRADE, an email-only holder of an Intune-bearing suite swapped for a standalone Exchange plan) follows the same rule, and
+# reaches the headline as booked: a PRESENT card books its NET (Intune Plan 1 deducted once), a card the evidence withholds (UNKNOWN) or whose saving the deduction consumes books 0 and is
+# still a visible row, and Tier 1 + Tier 2 + Other still equal the headline. The cards run for real (the real Evaluate, the real Build-UserRow).
+# ================================================================
+Describe 'Build-ExecutiveSummary -- the Intune app-protection leg of the 256 card: the netted figure is counted, a withheld or consumed card counts as 0, and Tier 1 + Tier 2 + Other still equal the headline (Lane B, B2 round 2)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:lbtSku = (& (Get-Module Helpers) { $script:SkuData })
+        $script:lbtScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+
+        function script:New-LbtEvidence {
+            param([Parameter(Mandatory)][string]$Shape, [string]$Upn)
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                RegistrationsRead = $true
+            }
+            switch ($Shape) {
+                'Absent'       { $ev.PolicyCount = 0 }
+                'Covered'      { [void]$ev.CoveredUpns.Add($Upn.ToLowerInvariant()) }
+                'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+        # An account that shows email activity only (the 256 shape), holding one suite.
+        function script:New-LbtContext {
+            param([string]$Upn, [string]$Sku)
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Test User'; $ctx.Department = 'IT'; $ctx.UserType = 'Member'
+            $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
+            $ctx.AssignedSkus = $Sku; $ctx.LicenseFriendly = (Resolve-SkuFriendlyName $Sku); $ctx.SkuList = @($Sku)
+            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice $Sku); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            foreach ($field in 'LicenseAssignmentPath', 'LicenseGroups', 'LicenseErrors', 'AdminRoles', 'AdminPrivilegeLevel', 'PimEligibleRoles', 'PimActiveRoles', 'RiskPolicies', 'MdoPolicyCoverage', 'ActivatedPlatforms',
+                'ActivatedProducts', 'EmailClientsStr', 'TeamsPlatStr', 'ArchiveStatus', 'MissingDataSourcesStr', 'CopilotActiveApps', 'CpcStatus', 'MailboxType', 'OverlappingSkus') { $ctx.$field = '' }
+            $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false; $ctx.AutoExpandingArchive = $false
+            $ctx.ActiveUser = 'row'; $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.SPTotal = 0; $ctx.ODTotal = 0; $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'; $ctx.MailboxSizeMB = 1000; $ctx.ManagedDeviceCount = 0
+            return $ctx
+        }
+        # One user: the real scenario, the real row. -Evidence '' is a tenant the collector never saw.
+        function script:Get-LbtRow {
+            param([string]$Upn, [string]$Sku, [string]$Evidence = '')
+            $ctx = New-LbtContext -Upn $Upn -Sku $Sku
+            $tenant = @{
+                SkuData = $script:lbtSku
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+                ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
+            }
+            if ($Evidence) { $tenant.IntuneAppProtection = New-LbtEvidence -Shape $Evidence -Upn $Upn }
+            $recs = @(Invoke-Scenarios -Scenarios @($script:lbtScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }) -Context $ctx -TenantContext $tenant)
+            $recs.Count | Should -Be 1 -Because "EXO_ONLY_DOWNGRADE writes its card for $Upn in every state"
+            $skuInventory = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+            return (Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $skuInventory)
+        }
+        function script:Get-LbtSummaryRow {
+            param($Summary, [string]$Category)
+            $found = @($Summary | Where-Object { $_.Category -eq $Category })
+            $found.Count | Should -Be 1 -Because "the summary has exactly one '$Category' row"
+            return $found[0]
+        }
+        $script:lbtGross = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
+        $script:lbtNet = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+        $script:lbtGrossBp = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
+        $script:lbtNetBp = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+    }
+
+    It 'books the NET of the PRESENT cards (a Microsoft 365 E3 and a Business Premium holder), counts the withheld ones as 0, and the tiers add up to the headline' {
+        $rows = @(
+            (Get-LbtRow -Upn 'netted@contoso.com' -Sku 'SPE_E3' -Evidence 'Covered')
+            (Get-LbtRow -Upn 'nettedbp@contoso.com' -Sku 'SPB' -Evidence 'Covered')
+            (Get-LbtRow -Upn 'withheld@contoso.com' -Sku 'SPE_E3' -Evidence 'UnknownScope')
+            (Get-LbtRow -Upn 'withheldbp@contoso.com' -Sku 'SPB' -Evidence 'UnknownScope')
+        )
+        foreach ($i in 0..3) { $rows[$i].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because "row $i" }
+        $rows[0].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[0].'Estimated Annual Savings (EUR)' | Should -Be $script:lbtNet
+        $rows[1].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[1].'Estimated Annual Savings (EUR)' | Should -Be $script:lbtNetBp
+        $rows[2].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[2].'Estimated Annual Savings (EUR)' | Should -Be 0
+        $rows[3].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $rows[3].'Estimated Annual Savings (EUR)' | Should -Be 0
+        foreach ($i in 0..3) { $rows[$i].'Assessment Category' | Should -BeExactly 'Exchange-Only Downgrade' -Because "row $i : the withheld cards stay visible where they are shown" }
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $headline = Get-LbtSummaryRow $summary 'Estimated Optimization Potential'
+        $tier1 = Get-LbtSummaryRow $summary 'TIER 1 SUBTOTAL'
+        $tier2 = Get-LbtSummaryRow $summary 'TIER 2 SUBTOTAL'
+        $expected = [math]::Round($script:lbtNet + $script:lbtNetBp, 2)
+        $headline.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $headline.'Annual Amount (EUR)' | Should -Be $expected -Because 'the two netted figures are counted and the two withheld cards add nothing'
+        $tier2.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $tier2.'Annual Amount (EUR)' | Should -Be $expected
+        $tier1.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $tier1.'Annual Amount (EUR)' | Should -Be 0
+        @($summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' }).Count | Should -Be 0 -Because 'the tier subtotals already reconcile'
+        ($tier1.'Annual Amount (EUR)' + $tier2.'Annual Amount (EUR)') | Should -Be $headline.'Annual Amount (EUR)'
+    }
+
+    It 'CONTROL: the same four seats before the collector ran book master''s figures (the whole swap), so the evidence is what moved the headline' {
+        $rows = @(
+            (Get-LbtRow -Upn 'netted@contoso.com' -Sku 'SPE_E3')
+            (Get-LbtRow -Upn 'nettedbp@contoso.com' -Sku 'SPB')
+            (Get-LbtRow -Upn 'withheld@contoso.com' -Sku 'SPE_E3')
+            (Get-LbtRow -Upn 'withheldbp@contoso.com' -Sku 'SPB')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $headline = Get-LbtSummaryRow $summary 'Estimated Optimization Potential'
+        $expected = [math]::Round(2 * $script:lbtGross + 2 * $script:lbtGrossBp, 2)
+        $headline.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $headline.'Annual Amount (EUR)' | Should -Be $expected
+        (Get-LbtSummaryRow $summary 'TIER 2 SUBTOTAL').'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-LbtSummaryRow $summary 'TIER 2 SUBTOTAL').'Annual Amount (EUR)' | Should -Be $expected
+        $expected | Should -BeGreaterThan ([math]::Round($script:lbtNet + $script:lbtNetBp, 2)) -Because 'non-vacuity: the evidence takes money out of the headline'
+    }
+
+    It 'a card whose saving the deduction consumes (a SYNTHETIC price for Intune Plan 1) and an ABSENT card (master''s figure, nothing deducted) reconcile the same way: 0 and the whole swap' {
+        $saved = $script:lbtSku.MonthlyPrices['INTUNE_A']
+        try {
+            $script:lbtSku.MonthlyPrices['INTUNE_A'] = [decimal]100.00
+            $zero = Get-LbtRow -Upn 'zero@contoso.com' -Sku 'SPE_E3' -Evidence 'Covered'
+        } finally { $script:lbtSku.MonthlyPrices['INTUNE_A'] = $saved }
+        $absent = Get-LbtRow -Upn 'absent@contoso.com' -Sku 'SPE_E3' -Evidence 'Absent'
+        $zero.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $zero.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $zero.'Assessment Category' | Should -BeExactly 'Exchange-Only Downgrade' -Because 'the zero card stays visible'
+        $absent.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $absent.'Estimated Annual Savings (EUR)' | Should -Be $script:lbtGross
+        $summary = Build-ExecutiveSummary -UserRows @($zero, $absent) -SkuInventoryData @{}
+        $headline = Get-LbtSummaryRow $summary 'Estimated Optimization Potential'
+        $headline.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $headline.'Annual Amount (EUR)' | Should -Be $script:lbtGross -Because 'only the ABSENT card books, and with the policies absent nothing is deducted'
+        ((Get-LbtSummaryRow $summary 'TIER 1 SUBTOTAL').'Annual Amount (EUR)' + (Get-LbtSummaryRow $summary 'TIER 2 SUBTOTAL').'Annual Amount (EUR)') | Should -Be $headline.'Annual Amount (EUR)'
+    }
+}
+
+# ================================================================
+# Lane B (B2, per-account ruling of 2026-11-07): THE OWNER'S REGRESSION FIXTURE. An all-users app-protection policy whose exclusion group returns page 1 (zed) and fails on page 2
+# leaves the reach of every account the fetched portion does not name UNRESOLVED, and an unfinished read establishes no reach (B-Unknown): 255, 256 and 260 run TOGETHER through the real
+# Invoke-Scenarios on the real scenario files, every card they write books 0 at Review with no claim stamp, and the rows, the headline and TIER 2 SUBTOTAL book 0. The evidence is built by the REAL
+# collector (Get-IntuneAppProtectionEvidence) on a mocked Graph, never by hand. Controls in the same Describe: the account the read named as excluded (rule 2: resolved despite the partial
+# read) books the NOT-RUN figure, an account a SECOND fully read all-users policy reaches (rule 3) books the netted figure, a filtered assignment (rule 4) books the full figure at Review with
+# its stamp, and the same seats with no evidence book master's figures.
+# ================================================================
+Describe 'The owner''s regression fixture -- an all-users policy whose exclusion group fails on page 2: the account missing from the fetched portion books nothing, the account the read named stays resolved (Lane B, B2, per account)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\EntraCollection.psm1" -Force -DisableNameChecking
+        $script:yurSku = (& (Get-Module Helpers) { $script:SkuData })
+        $script:yurScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+        $script:yurTags = @('E3_TO_E1', 'EXO_ONLY_DOWNGRADE', 'BIZ_PREMIUM_WASTE')
+        $script:yurPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+
+        # -- the mocked Graph: a routing table of global state (a mock runs in module scope and cannot see this file's $script: variables) --
+        function script:New-YurError {
+            $exception = [System.Exception]::new('ZZCANARY-error')
+            Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = 500 })
+            [System.Management.Automation.ErrorRecord]::new($exception, 'YurTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        }
+        function script:Get-YurGroupUri {
+            param([string]$Id, [int]$Page = 1)
+            if ($Page -le 1) { return 'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999' }
+            return 'https://graph.microsoft.com/v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$skiptoken=p' + $Page
+        }
+        function script:Set-YurGroup {
+            # -Members are served one to a page; -FailAtPage N makes page N throw (the read stops there).
+            param([string]$Id, [string[]]$Members, [int]$FailAtPage = 0)
+            $pageCount = [math]::Max($Members.Count, $FailAtPage)
+            for ($page = 1; $page -le $pageCount; $page++) {
+                if ($page -eq $FailAtPage) { $global:LoaYurRoutes[(Get-YurGroupUri -Id $Id -Page $page)] = New-YurError; continue }
+                $route = @{ value = @(@{ userPrincipalName = $Members[$page - 1] }) }
+                if ($page -lt $pageCount) { $route['@odata.nextLink'] = (Get-YurGroupUri -Id $Id -Page ($page + 1)) }
+                $global:LoaYurRoutes[(Get-YurGroupUri -Id $Id -Page $page)] = $route
+            }
+        }
+        function script:New-YurAssign {
+            param([string]$Kind, [string]$GroupId = '', [string]$FilterType = 'none')
+            $target = @{ '@odata.type' = "#microsoft.graph.$Kind"; deviceAndAppManagementAssignmentFilterType = $FilterType; deviceAndAppManagementAssignmentFilterId = $null }
+            if ($GroupId -ne '') { $target['groupId'] = $GroupId }
+            @{ id = 'ZZCANARY-assignment'; target = $target }
+        }
+        function script:Build-YurEvidence {
+            # -Policies: one table per policy -- Type (the OData type's short name), Id, Assignments. Everything else the collector reads answers with an empty list.
+            param([Parameter(Mandatory)][hashtable[]]$Policies, [Parameter(Mandatory)][scriptblock]$Groups)
+            $typeUri = @{
+                iosManagedAppProtection               = 'beta/deviceAppManagement/iosManagedAppProtections?$expand=assignments'
+                androidManagedAppProtection           = 'beta/deviceAppManagement/androidManagedAppProtections?$expand=assignments'
+                targetedManagedAppConfiguration       = 'beta/deviceAppManagement/targetedManagedAppConfigurations?$expand=assignments'
+                mdmWindowsInformationProtectionPolicy = 'beta/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
+                defaultManagedAppProtection           = 'beta/deviceAppManagement/defaultManagedAppProtections'
+            }
+            $global:LoaYurRoutes = @{}
+            $global:LoaYurRoutes['v1.0/deviceAppManagement/managedAppPolicies'] = @{ value = @($Policies | ForEach-Object { @{ id = $_.Id; '@odata.type' = "#microsoft.graph.$($_.Type)" } }) }
+            $global:LoaYurRoutes['beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'] = @{ value = @() }
+            foreach ($type in $typeUri.Keys) {
+                $global:LoaYurRoutes[$typeUri[$type]] = @{ value = @($Policies | Where-Object { $_.Type -eq $type } | ForEach-Object { @{ id = $_.Id; '@odata.type' = "#microsoft.graph.$($_.Type)"; isAssigned = $true; assignments = @($_.Assignments) } }) }
+            }
+            $global:LoaYurRoutes['v1.0/deviceAppManagement/managedAppRegistrations?$expand=appliedPolicies'] = @{ value = @() }
+            & $Groups
+            $all = @(Get-IntuneAppProtectionEvidence -IdToUpn @{} *>&1)
+            return @($all | Where-Object { $_ -is [hashtable] })[0]
+        }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers {
+            if (-not $global:LoaYurRoutes.ContainsKey([string]$Uri)) { throw "ZZ-yur-unrouted $Uri" }
+            $route = $global:LoaYurRoutes[[string]$Uri]
+            if ($route -is [System.Management.Automation.ErrorRecord]) { throw $route }
+            , $route
+        }
+        Mock Write-Log -ModuleName EntraCollection { }
+
+        $g1 = 'aaaaaaaa-aaaa-aaaa-aaaa-000000000001'; $g2 = 'aaaaaaaa-aaaa-aaaa-aaaa-000000000002'; $g3 = 'aaaaaaaa-aaaa-aaaa-aaaa-000000000003'
+        # World A (the owner's fixture): ONE all-users policy; its exclusion group returns page 1 = zed and FAILS on page 2.
+        $script:yurWorldA = Build-YurEvidence -Policies @(
+            @{ Type = 'targetedManagedAppConfiguration'; Id = 'P-T-1'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget), (New-YurAssign exclusionGroupAssignmentTarget $g1)) }
+        ) -Groups { Set-YurGroup -Id $g1 -Members @('zed@contoso.com', 'yuri@contoso.com') -FailAtPage 2 }
+        # World B: the same policy beside a SECOND all-users policy (iOS) whose exclusion group was read to its end and holds yuri only.
+        $script:yurWorldB = Build-YurEvidence -Policies @(
+            @{ Type = 'targetedManagedAppConfiguration'; Id = 'P-T-1'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget), (New-YurAssign exclusionGroupAssignmentTarget $g1)) }
+            @{ Type = 'iosManagedAppProtection'; Id = 'P-I-1'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget), (New-YurAssign exclusionGroupAssignmentTarget $g2)) }
+        ) -Groups { Set-YurGroup -Id $g1 -Members @('zed@contoso.com', 'yuri@contoso.com') -FailAtPage 2; Set-YurGroup -Id $g2 -Members @('yuri@contoso.com') }
+        # World C: ONE policy assigned to a group through a FILTERED assignment, the scope read to its end.
+        $script:yurWorldC = Build-YurEvidence -Policies @(
+            @{ Type = 'iosManagedAppProtection'; Id = 'P-I-2'; Assignments = @(New-YurAssign groupAssignmentTarget $g3 'include') }
+        ) -Groups { Set-YurGroup -Id $g3 -Members @('filtered@contoso.com') }
+        # World D (review finding): World A beside a SECOND policy (iOS) that reaches yuri through a FILTERED include read to its end. The all-users
+        # policy may still reach yuri for certain once its exclusions are read, so the filter must not let the full figure through (rule 1 before rule 4).
+        $g4 = 'aaaaaaaa-aaaa-aaaa-aaaa-000000000004'
+        $script:yurWorldD = Build-YurEvidence -Policies @(
+            @{ Type = 'targetedManagedAppConfiguration'; Id = 'P-T-1'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget), (New-YurAssign exclusionGroupAssignmentTarget $g1)) }
+            @{ Type = 'iosManagedAppProtection'; Id = 'P-I-3'; Assignments = @(New-YurAssign groupAssignmentTarget $g4 'include') }
+        ) -Groups { Set-YurGroup -Id $g1 -Members @('zed@contoso.com', 'yuri@contoso.com') -FailAtPage 2; Set-YurGroup -Id $g4 -Members @('yuri@contoso.com') }
+
+        # World E (Codex review of PR #397): ONE all-users policy whose target is FILTERED, its exclusion group read to its end (it excludes yuri). A filter leaves the
+        # reach indeterminate on a COMPLETE read, so an account it does not exclude is possibly covered, never covered for certain.
+        $g5 = 'aaaaaaaa-aaaa-aaaa-aaaa-000000000005'
+        $script:yurWorldE = Build-YurEvidence -Policies @(
+            @{ Type = 'targetedManagedAppConfiguration'; Id = 'P-T-5'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget -FilterType 'include'), (New-YurAssign exclusionGroupAssignmentTarget $g5)) }
+        ) -Groups { Set-YurGroup -Id $g5 -Members @('yuri@contoso.com') }
+
+        function script:New-YurContext {
+            param([string]$Upn, [string]$Sku, [switch]$Idle)
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Test User'; $ctx.Department = 'IT'; $ctx.UserType = 'Member'
+            $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
+            $ctx.AssignedSkus = $Sku; $ctx.LicenseFriendly = (Resolve-SkuFriendlyName $Sku); $ctx.SkuList = @($Sku)
+            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice $Sku); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            foreach ($field in 'LicenseAssignmentPath', 'LicenseGroups', 'LicenseErrors', 'AdminRoles', 'AdminPrivilegeLevel', 'PimEligibleRoles', 'PimActiveRoles', 'RiskPolicies', 'MdoPolicyCoverage', 'ActivatedPlatforms',
+                'ActivatedProducts', 'EmailClientsStr', 'TeamsPlatStr', 'ArchiveStatus', 'MissingDataSourcesStr', 'CopilotActiveApps', 'CpcStatus', 'MailboxType', 'OverlappingSkus') { $ctx.$field = '' }
+            $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false; $ctx.AutoExpandingArchive = $false
+            $ctx.ActiveUser = 'row'; $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.SPTotal = 0; $ctx.ODTotal = 0; $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'; $ctx.MailboxSizeMB = 1000; $ctx.ManagedDeviceCount = 0
+            # -Idle: no email either, so 256 (an email-only card) stays out of the way and 260 reaches its card on a Business Premium seat
+            if ($Idle) { $ctx.EmailTotal = 0; $ctx.HasAnyActivity = $false }
+            return $ctx
+        }
+        # One seat through 255, 256 and 260 TOGETHER (the real files, in priority order), then the real row. -Evidence $null is a tenant the collector never saw.
+        function script:Get-YurSeat {
+            param([string]$Upn, [string]$Sku, $Evidence = $null, [switch]$Idle)
+            $ctx = New-YurContext -Upn $Upn -Sku $Sku -Idle:$Idle
+            $tenant = @{
+                SkuData = $script:yurSku
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+                ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
+            }
+            if ($null -ne $Evidence) { $tenant.IntuneAppProtection = $Evidence }
+            $recs = @(Invoke-Scenarios -Scenarios @($script:yurScenarios | Where-Object { $_.Tag -in $script:yurTags } | Sort-Object { [int]$_.Priority }) -Context $ctx -TenantContext $tenant)
+            $skuInventory = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+            $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $skuInventory
+            $state = Get-IntuneAppProtectionState -Ctx $ctx -Tenant $tenant
+            return @{ Recs = $recs; Row = $row; Scope = $state.Scope; State = $state.State }
+        }
+        function script:Get-YurSummaryRow {
+            param($Summary, [string]$Category)
+            $found = @($Summary | Where-Object { $_.Category -eq $Category })
+            $found.Count | Should -Be 1 -Because "the summary has exactly one '$Category' row"
+            return $found[0]
+        }
+        function script:Get-YurStamp { param($Rec) if ($Rec.Metadata.ContainsKey('FlaggedSkus')) { return (@($Rec.Metadata.FlaggedSkus) -join ',') } return '' }
+        # the seats of the fixture: yuri (missing from the fetched portion of the failed exclusion group) on both licences, and the NOT-RUN twin of each
+        $script:yurTwinE3 = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPE_E3'
+        $script:yurTwinSpb = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPB'
+        $script:yurE3 = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPE_E3' -Evidence $script:yurWorldA
+        $script:yurSpb = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPB' -Evidence $script:yurWorldA
+        $script:yurTwinIdleSpb = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPB' -Idle
+        $script:yurIdleSpb = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPB' -Evidence $script:yurWorldA -Idle
+    }
+    AfterAll { Remove-Variable -Name 'LoaYurRoutes' -Scope Global -ErrorAction SilentlyContinue }
+
+    It 'the evidence is the REAL collector''s: the all-users policy is no all-users entry, the open policy knows only zed, and nobody is named' {
+        $e = $script:yurWorldA
+        $e | Should -BeOfType ([hashtable])
+        $e.Complete | Should -BeTrue
+        $e.ScopeComplete | Should -BeFalse -Because 'an exclusion group was not read to its end'
+        $e.AllUsersPolicyExclusions.Count | Should -Be 0
+        @($e.UnresolvedAllExcept | ForEach-Object { (@($_ | Sort-Object)) -join '+' }) | Should -Be @('zed@contoso.com')
+        $e.UnresolvedUpns.Count | Should -Be 0
+        $e.CoveredUpns.Count | Should -Be 0
+    }
+
+    It 'YURI on <Sku>: the reach is Unresolved, and 255, 256 and 260 run together write only cards that book 0 at Review with no claim stamp (non-vacuity: the NOT-RUN twin books)' -ForEach @(
+        @{ Sku = 'SPE_E3'; Key = 'yurE3'; Twin = 'yurTwinE3'; MustFire = 'E3_TO_E1' }
+        @{ Sku = 'SPB'; Key = 'yurSpb'; Twin = 'yurTwinSpb'; MustFire = 'EXO_ONLY_DOWNGRADE' }
+        @{ Sku = 'SPB (no email, 260 reaches its card)'; Key = 'yurIdleSpb'; Twin = 'yurTwinIdleSpb'; MustFire = 'BIZ_PREMIUM_WASTE' }
+    ) {
+        $seat = Get-Variable -Name $Key -Scope Script -ValueOnly
+        $twin = Get-Variable -Name $Twin -Scope Script -ValueOnly
+        $seat.Scope | Should -BeExactly 'Unresolved' -Because 'yuri is missing from the fetched portion of the exclusion group'
+        @($twin.Recs | Where-Object { $_.Tag -eq $MustFire }).Count | Should -Be 1 -Because 'non-vacuity: the seat reaches the card without the evidence'
+        @($twin.Recs | Where-Object { $_.Tag -eq $MustFire })[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: and the card books there'
+        @($seat.Recs | Where-Object { $_.Tag -eq $MustFire }).Count | Should -Be 1
+        foreach ($rec in @($seat.Recs | Where-Object { $_.Tag -in $script:yurTags })) {
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 0 -Because "$($rec.Tag): an unfinished read establishes no reach, so no saving is booked"
+            $rec.Confidence | Should -BeExactly 'Review' -Because $rec.Tag
+            (Get-YurStamp $rec) | Should -BeExactly '' -Because "$($rec.Tag): a card that books nothing claims no licence"
+            $rec.Text | Should -BeLike '*whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.*' -Because "$($rec.Tag) names the gap"
+            $rec.Text | Should -Match 'would be worth about .[0-9.,]+/yr -- shown for comparison only, not booked here\.' -Because "$($rec.Tag): the figure is a comparison"
+            $rec.Text | Should -Not -Match 'Potential annual savings' -Because "$($rec.Tag): no label the euro badge matches"
+        }
+    }
+
+    It 'the rows and the headline book 0 for yuri on both licences: Savings typed [decimal] 0, Estimated Optimization Potential and TIER 2 SUBTOTAL 0, and the rows are still visible cards' {
+        $rows = @($script:yurE3.Row, $script:yurSpb.Row, $script:yurIdleSpb.Row)
+        foreach ($row in $rows) {
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+            $row.'Assessment' | Should -Not -BeNullOrEmpty -Because 'the card stays visible'
+        }
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $headline = Get-YurSummaryRow $summary 'Estimated Optimization Potential'
+        $tier2 = Get-YurSummaryRow $summary 'TIER 2 SUBTOTAL'
+        $headline.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $headline.'Annual Amount (EUR)' | Should -Be 0
+        $tier2.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $tier2.'Annual Amount (EUR)' | Should -Be 0
+        # control (non-vacuity): the twins of the same seats, before the collector ran, put money in the headline
+        $twinSummary = Build-ExecutiveSummary -UserRows @($script:yurTwinE3.Row, $script:yurTwinSpb.Row, $script:yurTwinIdleSpb.Row) -SkuInventoryData @{}
+        (Get-YurSummaryRow $twinSummary 'Estimated Optimization Potential').'Annual Amount (EUR)' | Should -BeGreaterThan 0
+    }
+
+    It 'CONTROL, rule 2: zed, the account the read NAMED as excluded, is resolved despite the partial read (NotCovered) and books exactly what the NOT-RUN seat books, card for card' -ForEach @(
+        @{ Sku = 'SPE_E3'; Twin = 'yurTwinE3'; Idle = $false }
+        @{ Sku = 'SPB'; Twin = 'yurTwinSpb'; Idle = $false }
+        @{ Sku = 'SPB (no email)'; Twin = 'yurTwinIdleSpb'; Idle = $true }
+    ) {
+        $seat = Get-YurSeat -Upn 'zed@contoso.com' -Sku ($Sku -replace ' .*$', '') -Evidence $script:yurWorldA -Idle:$Idle
+        $twin = Get-Variable -Name $Twin -Scope Script -ValueOnly
+        $seat.Scope | Should -BeExactly 'NotCovered'
+        @($seat.Recs).Count | Should -Be @($twin.Recs).Count
+        for ($i = 0; $i -lt @($seat.Recs).Count; $i++) {
+            $seat.Recs[$i].Tag | Should -BeExactly $twin.Recs[$i].Tag
+            $seat.Recs[$i].Savings | Should -BeOfType ([decimal])
+            $seat.Recs[$i].Savings | Should -Be $twin.Recs[$i].Savings -Because 'one failed group read does not make every account Unknown'
+            $seat.Recs[$i].Confidence | Should -BeExactly $twin.Recs[$i].Confidence
+            (Get-YurStamp $seat.Recs[$i]) | Should -BeExactly (Get-YurStamp $twin.Recs[$i])
+        }
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -Be $twin.Row.'Estimated Annual Savings (EUR)'
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because 'non-vacuity: the seat books'
+    }
+
+    It 'CONTROL, rule 3: an account a SECOND, fully read all-users policy reaches is Covered and books the NET figure (Intune Plan 1 deducted once), though a failed group sits beside it' -ForEach @(
+        @{ Sku = 'SPE_E3'; Twin = 'yurTwinE3'; Idle = $false }
+        @{ Sku = 'SPB'; Twin = 'yurTwinSpb'; Idle = $false }
+        @{ Sku = 'SPB (no email)'; Twin = 'yurTwinIdleSpb'; Idle = $true }
+    ) {
+        $seat = Get-YurSeat -Upn 'covered@contoso.com' -Sku ($Sku -replace ' .*$', '') -Evidence $script:yurWorldB -Idle:$Idle
+        $twin = Get-Variable -Name $Twin -Scope Script -ValueOnly
+        $seat.Scope | Should -BeExactly 'Covered' -Because 'the iOS policy reaches everyone but yuri, and its exclusions were read to the end'
+        $booked = @($seat.Recs | Where-Object { $_.Tag -in $script:yurTags })
+        $booked.Count | Should -BeGreaterThan 0
+        foreach ($rec in $booked) {
+            $twinRec = @($twin.Recs | Where-Object { $_.Tag -eq $rec.Tag })
+            $twinRec.Count | Should -Be 1
+            $net = [math]::Round($twinRec[0].Savings - 12 * $script:yurPrice, 2)
+            $expected = if ($net -gt 0) { $net } else { [decimal]0 }
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be $expected -Because "$($rec.Tag): the twin's $($twinRec[0].Savings) less Intune Plan 1 (12 x $($script:yurPrice)), once"
+            $rec.Confidence | Should -BeExactly 'Review'
+        }
+        # the account the SECOND policy excludes is open for the first (its open entry does not name it): Unresolved, not covered by a policy that excludes it
+        (Get-YurSeat -Upn 'yuri@contoso.com' -Sku ($Sku -replace ' .*$', '') -Evidence $script:yurWorldB -Idle:$Idle).Scope | Should -BeExactly 'Unresolved'
+    }
+
+    It 'CONTROL, rule 4: a FILTERED assignment read to its end keeps the figure at Review WITH the claim stamp, and says a policy exists' {
+        $seat = Get-YurSeat -Upn 'filtered@contoso.com' -Sku 'SPE_E3' -Evidence $script:yurWorldC
+        $seat.Scope | Should -BeExactly 'PossiblyCovered'
+        $e3 = @($seat.Recs | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $e3.Count | Should -Be 1
+        $twinE3 = @($script:yurTwinE3.Recs | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+        $e3[0].Savings | Should -BeOfType ([decimal])
+        $e3[0].Savings | Should -Be $twinE3.Savings -Because 'a reach left open on a COMPLETE read keeps the figure'
+        $e3[0].Savings | Should -BeGreaterThan 0
+        $e3[0].Confidence | Should -BeExactly 'Review'
+        (Get-YurStamp $e3[0]) | Should -BeExactly (Get-YurStamp $twinE3)
+        (Get-YurStamp $e3[0]) | Should -Not -BeExactly '' -Because 'non-vacuity: the twin stamps its claim'
+        $e3[0].Text | Should -BeLike '*An Intune app protection policy exists in this tenant*'
+    }
+
+    It 'CONTROL, rule 4 for a FILTERED ALL-USERS policy read in full (Codex review): an account it does not exclude keeps the twin''s full figure at Review with its claim stamp, through 255, 256 and 260 together and the row; the account it excludes is NotCovered' -ForEach @(
+        @{ Sku = 'SPE_E3'; Twin = 'yurTwinE3'; Idle = $false; MustFire = 'E3_TO_E1' }
+        @{ Sku = 'SPB'; Twin = 'yurTwinSpb'; Idle = $false; MustFire = 'EXO_ONLY_DOWNGRADE' }
+        @{ Sku = 'SPB (no email)'; Twin = 'yurTwinIdleSpb'; Idle = $true; MustFire = 'BIZ_PREMIUM_WASTE' }
+    ) {
+        $e = $script:yurWorldE
+        $e.ScopeComplete | Should -BeTrue
+        $e.AllUsersPolicyExclusions.Count | Should -Be 0 -Because 'a filtered all-users policy is not certain for anybody'
+        $e.PossibleAllUsersExclusions.Count | Should -Be 1
+        $skuName = ($Sku -replace ' .*$', '')
+        $seat = Get-YurSeat -Upn 'filtered@contoso.com' -Sku $skuName -Evidence $e -Idle:$Idle
+        $twin = Get-Variable -Name $Twin -Scope Script -ValueOnly
+        $seat.Scope | Should -BeExactly 'PossiblyCovered'
+        $card = @($seat.Recs | Where-Object { $_.Tag -eq $MustFire })
+        $twinCard = @($twin.Recs | Where-Object { $_.Tag -eq $MustFire })
+        $card.Count | Should -Be 1
+        $twinCard.Count | Should -Be 1 -Because 'non-vacuity: the NOT-RUN twin reaches the card'
+        $card[0].Savings | Should -BeOfType ([decimal])
+        $card[0].Savings | Should -Be $twinCard[0].Savings -Because 'a reach left open on a COMPLETE read keeps the figure'
+        $card[0].Savings | Should -BeGreaterThan 0
+        $card[0].Confidence | Should -BeExactly 'Review'
+        (Get-YurStamp $card[0]) | Should -BeExactly (Get-YurStamp $twinCard[0])
+        if ($MustFire -eq 'E3_TO_E1') { (Get-YurStamp $card[0]) | Should -Not -BeExactly '' -Because 'non-vacuity: 255 stamps its claim (256 and 260 stamp none)' }
+        $card[0].Text | Should -BeLike '*An Intune app protection policy exists in this tenant*'
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -Be $twin.Row.'Estimated Annual Savings (EUR)' -Because 'the row books the full figure'
+        $excluded = Get-YurSeat -Upn 'yuri@contoso.com' -Sku $skuName -Evidence $e -Idle:$Idle
+        $excluded.Scope | Should -BeExactly 'NotCovered' -Because 'the policy excludes her and every list was read to its end'
+    }
+
+    It 'REVIEW FINDING, rule 1 before rule 4: yuri, whose reach the unfinished read left open, books nothing although another policy''s FILTERED assignment possibly reaches her' {
+        $world = $script:yurWorldD
+        @($world.PossiblyCoveredUpns) | Should -Be @('yuri@contoso.com') -Because 'non-vacuity: the filtered policy does reach her'
+        $seat = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPE_E3' -Evidence $world
+        $seat.Scope | Should -BeExactly 'Unresolved'
+        @($seat.Recs | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 -Because 'non-vacuity: the card fires and is shown (a swallowed error would leave no card and a 0 row)'
+        foreach ($rec in @($seat.Recs | Where-Object { $_.Tag -in $script:yurTags })) {
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 0 -Because "$($rec.Tag): the all-users policy may reach her for certain once its exclusions are read"
+            (Get-YurStamp $rec) | Should -BeExactly ''
+        }
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $summary = Build-ExecutiveSummary -UserRows @($seat.Row) -SkuInventoryData @{}
+        (Get-YurSummaryRow $summary 'Estimated Optimization Potential').'Annual Amount (EUR)' | Should -Be 0
+    }
+
+    It 'CONTROL: the NOT-RUN seats book master''s figures (the whole pair), the evidence being what moved the headline' {
+        foreach ($twin in @($script:yurTwinE3, $script:yurTwinSpb, $script:yurTwinIdleSpb)) {
+            $twin.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $twin.Row.'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0
+            $twin.State | Should -BeExactly 'NotRun' -Because 'no IntuneAppProtection key: the collector never ran'
+        }
+    }
+}
+
 # =====================================================================================================================
 # The executive summary and its .txt twin -- the cards a licence's per-window grace holds back (Lane D, 2026-11-03, D3 part 3)
 #

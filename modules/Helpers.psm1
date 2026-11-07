@@ -304,6 +304,139 @@ function Invoke-GraphWithRetry {
     }
 }
 
+# The most pages one Read-GraphListComplete follows. A policy or governance list is a page or two; the cap only stops a runaway
+# next-link chain, and a read that hits it is reported as Partial, never as complete.
+$script:GraphListMaxPages = 1000
+
+function Read-GraphListComplete {
+    <#
+    .SYNOPSIS
+        Reads one Graph list to its last page and says whether it read ALL of it.
+    .DESCRIPTION
+        Evidence readers turn a list into "the tenant has none" or "the tenant has some", and an empty list is only an absence when
+        every page was read and was well formed. So this reader never hands back a bare list: it asks for each page through
+        Invoke-GraphWithRetry (GET; the first address as given, then each @odata.nextLink as given) and returns a hashtable:
+          Items          [List[object]]  every item of every page read, kept even when a later page fails (what was read is positive evidence)
+          Complete       [bool]          $true only when every page was read and well formed and the last page carried no next link
+          FailureReason  [string]        '' when Complete; otherwise exactly one of
+                           MissingScope   page 1 failed with HTTP 403
+                           Error          page 1 failed with any other status, or with none
+                           PagingFailure  a later page failed (any status)
+                           MalformedPage  a page was $null, was not a dictionary, had no 'value' key or a 'value' that is not a list, or
+                                          carried a next link that is not text. A null page and a page without 'value' are NOT empty
+                                          pages: the Graph SDK has answered a list read with nothing at all (seen live, 2026-11-03).
+                           Partial        the page cap was reached, or a next link pointed at an address already asked for
+          Status         [int] or $null  the HTTP status of the failure, when it had one (read as Invoke-GraphWithRetry reads it)
+          Pages          [int]           pages read successfully
+          FailedPage     [int]           when not Complete, the 1-based number of the first page NOT read (Pages + 1); 0 when Complete
+        A failure is caught and logged at WARN with its reason, page, status and exception TYPE. The exception MESSAGE is neither printed
+        nor logged: a Graph error message can carry a tenant, a person or a request id. Nothing is rethrown and nothing is written to
+        the console. Callers reach the SDK only through this reader and Invoke-GraphWithRetry, never through the SDK request context.
+    .PARAMETER Uri
+        The first address, relative ('v1.0/...') or absolute, as Invoke-GraphWithRetry takes it.
+    .PARAMETER MaxPages
+        The most pages to read before giving up as Partial. Default: the module's page cap (1000).
+    #>
+    [OutputType([hashtable])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages
+    )
+    $result = @{
+        Items         = [System.Collections.Generic.List[object]]::new()
+        Complete      = $false
+        FailureReason = ''
+        Status        = $null
+        Pages         = 0
+        FailedPage    = 0
+    }
+    # Every address asked for: a next link that points back at one of them would make the list endless.
+    $asked = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $next = $Uri
+    $reason = ''
+    $errorType = ''
+    while ($true) {
+        if ($result.Pages -ge $MaxPages -or -not $asked.Add($next)) { $reason = 'Partial'; break }
+        $page = $null
+        try {
+            $page = Invoke-GraphWithRetry -Method GET -Uri $next
+        } catch {
+            $exception = $_.Exception
+            $errorType = '(none)'
+            $response = $null
+            if ($null -ne $exception) {
+                $errorType = $exception.GetType().Name
+                if ($null -ne $exception.PSObject.Properties['Response']) { $response = $exception.Response }
+            }
+            # The status as Invoke-GraphWithRetry reads it ([int] of Response.StatusCode); no response, or one without a status, is no status.
+            if ($null -ne $response -and $null -ne $response.PSObject.Properties['StatusCode'] -and $null -ne $response.StatusCode) {
+                try { $result.Status = [int]$response.StatusCode } catch { $result.Status = $null }
+            }
+            if ($result.Pages -gt 0) { $reason = 'PagingFailure' }
+            elseif ($result.Status -eq 403) { $reason = 'MissingScope' }
+            else { $reason = 'Error' }
+            break
+        }
+        # The cast is repeated inline on purpose: Contains is an explicit interface member on a typed Dictionary, and PowerShell binds it
+        # only on a cast expression, not on a variable that holds the cast result.
+        $values = $null
+        $link = $null
+        if ($page -is [System.Collections.IDictionary]) {
+            if (([System.Collections.IDictionary]$page).Contains('value')) { $values = ([System.Collections.IDictionary]$page)['value'] }
+            if (([System.Collections.IDictionary]$page).Contains('@odata.nextLink')) { $link = ([System.Collections.IDictionary]$page)['@odata.nextLink'] }
+        }
+        if ($values -isnot [System.Collections.IList]) { $reason = 'MalformedPage'; break }
+        foreach ($item in $values) { $result.Items.Add($item) }
+        $result.Pages++
+        if ($null -eq $link) { $result.Complete = $true; break }
+        if ($link -isnot [string]) { $reason = 'MalformedPage'; break }
+        if ([string]::IsNullOrWhiteSpace($link)) { $result.Complete = $true; break }
+        $next = $link
+    }
+    if (-not $result.Complete) {
+        $result.FailureReason = $reason
+        $result.FailedPage = $result.Pages + 1
+        $statusText = 'none'
+        if ($null -ne $result.Status) { $statusText = [string]$result.Status }
+        $typeText = ''
+        if ($errorType) { $typeText = "; $errorType" }
+        Write-Log "Graph list read not complete: $reason at page $($result.FailedPage) after $($result.Pages) page(s); status $statusText$typeText" -Level WARN
+    }
+    return $result
+}
+
+function Test-EvidenceEnumerationComplete {
+    <#
+    .SYNOPSIS
+        THE one way a reader decides that an evidence list was enumerated completely.
+    .DESCRIPTION
+        True ONLY when Evidence is a dictionary that carries Loaded, Complete and FailureReason, Loaded and Complete are each a real [bool]
+        $true, and FailureReason is $null or the empty text. Everything else is a real $false: no evidence, the text 'True', a missing
+        key, a failure reason, an object that is not a dictionary. No count of anything is consulted: an empty list is an absence only
+        when the enumeration was complete, and this is the question that says so.
+    .PARAMETER Evidence
+        The evidence dictionary a collector returned (or anything else; it answers false).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][object]$Evidence)
+    if ($Evidence -isnot [System.Collections.IDictionary]) { return $false }
+    # The cast is repeated inline on purpose: Contains is an explicit interface member on a typed Dictionary, and PowerShell binds it
+    # only on a cast expression, not on a variable that holds the cast result.
+    foreach ($key in 'Loaded', 'Complete', 'FailureReason') {
+        if (-not ([System.Collections.IDictionary]$Evidence).Contains($key)) { return $false }
+    }
+    $loaded = ([System.Collections.IDictionary]$Evidence)['Loaded']
+    $complete = ([System.Collections.IDictionary]$Evidence)['Complete']
+    $reason = ([System.Collections.IDictionary]$Evidence)['FailureReason']
+    if ($loaded -isnot [bool] -or -not $loaded) { return $false }
+    if ($complete -isnot [bool] -or -not $complete) { return $false }
+    # Type first: 0 -eq '' is true in PowerShell, so a reason of 0 must not read as the empty text.
+    if ($null -ne $reason -and -not ($reason -is [string] -and $reason.Length -eq 0)) { return $false }
+    return $true
+}
+
 function Get-Intensity {
     param([int]$Value, [int]$Low, [int]$High)
     if ($Value -ge $High) { return "High" }
@@ -668,29 +801,522 @@ function Get-IntuneDependencyFinding {
     .PARAMETER Tenant
         TenantContext -- reads ManagedDevicesLoaded (absent key reads as loaded, for
         back-compat with fixtures predating the flag).
+    .PARAMETER Leg
+        Lane B (B2). The Intune app-protection leg of the card (Get-IntuneAppProtectionLeg): once the collector has run, the sentence folds in what it
+        found. Without a leg, with a NOT RUN leg, or with a leg whose Kind is '' (the source suite carries no Intune) the three sentences below are
+        exactly what they were before the collector existed. With one:
+          * no enrolled devices: ONE sentence that states the device fact and the app-protection fact together (Get-IntuneAppProtectionSentence
+            -Form DevicesNone), so the claim "app protection was not assessed" is gone once it was assessed; the owner's text for a missing consent
+            stays two sentences of its own;
+          * enrolled devices: the sentence stands, and the app-protection fact joins it only where the deduction is owed (both dependencies are kept
+            through Intune Plan 1) or where the card's figure or confidence moves on the evidence (the standalone sentence follows it);
+          * a device inventory that could not be collected: its sentence stands and the standalone sentence follows it.
+    .PARAMETER TargetName
+        The target's friendly name, for the sentences that name it.
     .OUTPUTS
-        [string] a single sentence (leading space) to append to the compliance note.
+        [string] a single sentence (leading space) to append to the compliance note; with a leg that has something to say, the sentence or sentences
+        that carry it.
     #>
     param(
         [Parameter(Mandatory)]$Ctx,
-        [Parameter(Mandatory)][hashtable]$Tenant
+        [Parameter(Mandatory)][hashtable]$Tenant,
+        [AllowNull()]$Leg = $null,
+        [AllowNull()][AllowEmptyString()][string]$TargetName = ''
     )
+    $legKind = ''
+    $legState = ''
+    if ($Leg -is [System.Collections.IDictionary]) {
+        if (([System.Collections.IDictionary]$Leg).Contains('Kind') -and ([System.Collections.IDictionary]$Leg)['Kind'] -is [string]) { $legKind = ([System.Collections.IDictionary]$Leg)['Kind'] }
+        if (([System.Collections.IDictionary]$Leg).Contains('State') -and ([System.Collections.IDictionary]$Leg)['State'] -is [string]) { $legState = ([System.Collections.IDictionary]$Leg)['State'] }
+    }
     $loaded = if ($Tenant.ContainsKey('ManagedDevicesLoaded')) { [bool]$Tenant.ManagedDevicesLoaded } else { $true }
     if (-not $loaded) {
-        return " The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading."
+        $failed = " The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading."
+        if ($legKind.Length -gt 0) { return $failed + (Get-IntuneAppProtectionSentence -Leg $Leg -TargetName $TargetName) }
+        return $failed
     }
     $count = 0
     if ($null -ne $Ctx.ManagedDeviceCount) { [void][int]::TryParse("$($Ctx.ManagedDeviceCount)", [ref]$count) }
     if ($count -gt 0) {
         $dev  = if ($count -eq 1) { 'device' } else { 'devices' }
         $verb = if ($count -eq 1) { 'was' } else { 'were' }
-        return " Office 365 E1 includes no Intune: $count Intune-enrolled $dev $verb found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade."
+        $found = " Office 365 E1 includes no Intune: $count Intune-enrolled $dev $verb found for this account"
+        if ($legKind -eq 'Netted' -or $legKind -eq 'NeedsPlan1') { return $found + (Get-IntuneAppProtectionSentence -Leg $Leg -Form DevicesFound -TargetName $TargetName) }
+        $foundText = "$found, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade."
+        # Where the figure or the confidence moves on the evidence the card has to say why; Absent, NotCovered and Survivor move neither, and the
+        # enrolled devices are the dependency on their own.
+        if ($legKind -in @('Possible', 'Zero', 'NoPrice', 'UnknownScope', 'UnknownOther', 'UnknownReach', 'UnknownSurvivor')) {
+            return $foundText + (Get-IntuneAppProtectionSentence -Leg $Leg -TargetName $TargetName)
+        }
+        return $foundText
+    }
+    if ($legKind.Length -gt 0) { return (Get-IntuneAppProtectionSentence -Leg $Leg -Form DevicesNone -TargetName $TargetName) }
+    # The collector ran (the leg's State is anything but NOT RUN) and this leg has no kind: the source carries no Intune to lose. The device fact is all there is to say; the
+    # sentence below ("... was not assessed") is only true of a tenant the collector never saw, so it is never what a leg that ran falls back to.
+    if ($legState.Length -gt 0 -and $legState -ne 'NotRun') {
+        return " No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected."
     }
     # What a zero count measures: the audit reads Intune ENROLLED devices (Graph managedDevices), so 0 proves that no device management (MDM) is in use.
     # Intune app protection without enrollment (MAM-WE) is never collected (the app has no DeviceManagementApps.Read.All), so the sentence says it was
     # not assessed instead of reading as a clean bill for everything Intune does. ONE sentence ON PURPOSE: 255 appends this to a card that already
     # renders 7, 8 or 9 bullets, so a second sentence would add a bullet to a card with none to spare (the 7-bullet budget).
     return " No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed."
+}
+
+function Get-LoaUpnSetMembership {
+    # Does an evidence collection hold this UPN? 'yes', 'no', or 'unreadable' (a null, text or non-collection value: what it holds cannot be said, which is
+    # NOT the same as "not in it"). The UPN arrives trimmed and lower-case, as the collector stores them. A set built with the case-insensitive comparer
+    # is answered by Contains alone (no scan of a few thousand members per account); any other collection is scanned, trimmed and case-insensitive.
+    param([AllowNull()]$Set, [AllowEmptyString()][string]$Upn)
+    if ($null -eq $Set -or $Set -is [string] -or $Set -is [System.Collections.IDictionary] -or $Set -isnot [System.Collections.IEnumerable]) { return 'unreadable' }
+    if ($Set -is [System.Collections.Generic.HashSet[string]]) {
+        if ($Set.Contains($Upn)) { return 'yes' }
+        if ($Set.Comparer.Equals([StringComparer]::OrdinalIgnoreCase)) { return 'no' }
+    }
+    foreach ($member in $Set) {
+        if ($member -is [string] -and [string]::Equals($member.Trim(), $Upn, [System.StringComparison]::OrdinalIgnoreCase)) { return 'yes' }
+    }
+    return 'no'
+}
+
+function Get-IntuneAppProtectionState {
+    <#
+    .SYNOPSIS
+        What the audit knows about the tenant's Intune app protection (MAM) policies, and for one account whom they reach.
+    .DESCRIPTION
+        Lane B (B2). Intune app protection works without device enrollment, so "no enrolled devices" never showed Intune unused; the collector
+        (EntraCollection's Get-IntuneAppProtectionEvidence) reads the tenant's app management policies and TenantContext carries the result as
+        IntuneAppProtection. This reads it, for ONE account, into a state a scenario can word and decide on:
+
+          NotRun    the TenantContext has no such key, it is not a dictionary, or Loaded is not a real $true: the collector has not run, and every
+                    figure, confidence and sentence is what it was before the collector existed
+          Unknown   the collector ran and Test-EvidenceEnumerationComplete says the enumeration was not complete (a refused read, a failed page, a
+                    type this audit does not know), or it was complete and the policy count cannot be read; never Absent, never Present
+          Absent    a complete enumeration that found no policy
+          Present   a complete enumeration that found at least one, and Scope says whether it reaches this account:
+                      Covered          the account is in CoveredUpns, or ANY all-users policy does not exclude it
+                      PossiblyCovered  not Covered, no unfinished read leaves its reach open (below), and the account is in PossiblyCoveredUpns (a
+                                       filtered include group) or some PossibleAllUsersExclusions entry (a policy whose all-users target is
+                                       filtered) does not name it
+                      NotCovered       none of the above and every assignment was read, OR (owner 2026-11-07, per account) the scope was not fully
+                                       read but the unfinished read leaves THIS account's reach resolved: it is not in UnresolvedUpns and every
+                                       UnresolvedAllExcept entry (a policy whose reach an unfinished read left open for everyone but the accounts
+                                       it is known not to reach) names it
+                      Unresolved       none of the above and an unfinished read left this account's reach open (it is in UnresolvedUpns, or some
+                                       UnresolvedAllExcept entry does not name it), or a list that decides it cannot be read (including either new
+                                       key missing: an older evidence object reads Unresolved; and a PossibleAllUsersExclusions that is present but
+                                       unreadable -- text, a dictionary, a null entry -- because whether a filtered all-users policy reaches the
+                                       account is then unknown), or the account cannot be identified
+
+        A MISSING PossibleAllUsersExclusions key reads as an empty list: no collector before the one that added the key emitted a filtered all-users
+        policy as such (it recorded it as certain), so an older evidence object has none to name.
+
+        Completeness is decided ONLY through Test-EvidenceEnumerationComplete: an empty list is an absence only when every page was read, and the count
+        is consulted after that question has been answered, never before. Property-guarded throughout: it runs inside scenario Evaluate blocks, where
+        ScenarioEngine swallows a thrown error and the assessment would vanish.
+    .PARAMETER Ctx
+        The account (a [UserContext], or anything that carries a UPN). Its UPN is compared trimmed and case-insensitively.
+    .PARAMETER Tenant
+        TenantContext; the evidence is its IntuneAppProtection key.
+    .OUTPUTS
+        Hashtable @{ State; Scope; PolicyCount [int]; FailureReason [string]; UnreadSources [string[]] }. Scope is '' unless Present. FailureReason is
+        'NotRun' for NotRun and '' for Absent and Present.
+    #>
+    [OutputType([hashtable])]
+    [CmdletBinding()]
+    param(
+        [AllowNull()]$Ctx,
+        [AllowNull()]$Tenant
+    )
+    $result = @{ State = 'NotRun'; Scope = ''; PolicyCount = 0; FailureReason = 'NotRun'; UnreadSources = [string[]]@() }
+    $evidence = $null
+    if ($Tenant -is [System.Collections.IDictionary] -and ([System.Collections.IDictionary]$Tenant).Contains('IntuneAppProtection')) {
+        $evidence = ([System.Collections.IDictionary]$Tenant)['IntuneAppProtection']
+    }
+    if ($evidence -isnot [System.Collections.IDictionary]) { return $result }
+    $ev = [System.Collections.IDictionary]$evidence
+    # Every member call below goes through the inline cast, never through $ev itself: the cast does not change what the variable holds, and a typed
+    # Dictionary[string,object] has no Contains on its own type (it only implements it through IDictionary), so a call on the variable throws for one.
+    $loaded = $null
+    if (([System.Collections.IDictionary]$ev).Contains('Loaded')) { $loaded = $ev['Loaded'] }
+    if ($loaded -isnot [bool] -or -not $loaded) { return $result }
+
+    # The count is read as a whole number or not at all: [int]$null and [int]'' are both 0, and a zero read that way would be an absence nobody measured.
+    $count = 0
+    $countKnown = $false
+    if (([System.Collections.IDictionary]$ev).Contains('PolicyCount')) {
+        $rawCount = $ev['PolicyCount']
+        if (($rawCount -is [int] -or $rawCount -is [long]) -and $rawCount -ge 0 -and $rawCount -le [int]::MaxValue) { $count = [int]$rawCount; $countKnown = $true }
+    }
+    $result.PolicyCount = $count
+
+    if (-not (Test-EvidenceEnumerationComplete -Evidence $ev) -or -not $countKnown) {
+        $result.State = 'Unknown'
+        $reason = $null
+        if (([System.Collections.IDictionary]$ev).Contains('FailureReason')) { $reason = $ev['FailureReason'] }
+        $result.FailureReason = 'Unknown'
+        if ($reason -is [string] -and $reason.Trim().Length -gt 0) { $result.FailureReason = $reason.Trim() }
+        $unread = [System.Collections.Generic.List[string]]::new()
+        if (([System.Collections.IDictionary]$ev).Contains('UnreadSources')) {
+            $rawUnread = $ev['UnreadSources']
+            if ($rawUnread -is [System.Collections.IEnumerable] -and $rawUnread -isnot [string]) {
+                foreach ($source in $rawUnread) { if ($source -is [string] -and $source.Trim().Length -gt 0) { [void]$unread.Add($source.Trim()) } }
+            }
+        }
+        $result.UnreadSources = $unread.ToArray()
+        return $result
+    }
+
+    $result.FailureReason = ''
+    if ($count -eq 0) { $result.State = 'Absent'; return $result }
+    $result.State = 'Present'
+
+    # Whom the policies reach. An account that cannot be identified cannot be placed: an all-users policy "does not exclude" the empty text.
+    $upn = ''
+    if ($Ctx -is [System.Collections.IDictionary]) {
+        if (([System.Collections.IDictionary]$Ctx).Contains('UPN')) { $upn = "$(([System.Collections.IDictionary]$Ctx)['UPN'])" }
+    } elseif ($null -ne $Ctx -and $null -ne $Ctx.PSObject.Properties['UPN']) {
+        $upn = "$($Ctx.UPN)"
+    }
+    $upn = $upn.Trim().ToLowerInvariant()
+    if ($upn.Length -eq 0) { $result.Scope = 'Unresolved'; return $result }
+
+    $coveredSet = $null
+    if (([System.Collections.IDictionary]$ev).Contains('CoveredUpns')) { $coveredSet = $ev['CoveredUpns'] }
+    $possibleSet = $null
+    if (([System.Collections.IDictionary]$ev).Contains('PossiblyCoveredUpns')) { $possibleSet = $ev['PossiblyCoveredUpns'] }
+    $allUsers = $null
+    if (([System.Collections.IDictionary]$ev).Contains('AllUsersPolicyExclusions')) { $allUsers = $ev['AllUsersPolicyExclusions'] }
+    # A missing key is an empty list (see the docstring); a PRESENT key holding anything but a list of sets is unreadable.
+    $possibleAll = @()
+    if (([System.Collections.IDictionary]$ev).Contains('PossibleAllUsersExclusions')) { $possibleAll = $ev['PossibleAllUsersExclusions'] }
+    $unresolvedSet = $null
+    if (([System.Collections.IDictionary]$ev).Contains('UnresolvedUpns')) { $unresolvedSet = $ev['UnresolvedUpns'] }
+    $unresolvedAll = $null
+    if (([System.Collections.IDictionary]$ev).Contains('UnresolvedAllExcept')) { $unresolvedAll = $ev['UnresolvedAllExcept'] }
+    $inCovered = Get-LoaUpnSetMembership -Set $coveredSet -Upn $upn
+    $inPossible = Get-LoaUpnSetMembership -Set $possibleSet -Upn $upn
+    $inUnresolved = Get-LoaUpnSetMembership -Set $unresolvedSet -Upn $upn
+    # An all-users policy reaches the account unless the account is in that policy's exclusions: ANY policy that does not exclude it covers it.
+    $reachedByAllUsers = $false
+    $allUsersReadable = ($allUsers -is [System.Collections.IEnumerable]) -and ($allUsers -isnot [string])
+    if ($allUsersReadable) {
+        foreach ($exclusions in $allUsers) {
+            $membership = Get-LoaUpnSetMembership -Set $exclusions -Upn $upn
+            if ($membership -eq 'no') { $reachedByAllUsers = $true }
+            elseif ($membership -eq 'unreadable') { $allUsersReadable = $false }
+        }
+    }
+    # A filtered all-users policy possibly reaches the account unless the account is in that policy's exclusions. A value or an entry that cannot be read
+    # leaves the account's possible coverage unknown (never NotCovered): it counts as open below.
+    $reachedByPossibleAll = $false
+    $possibleAllReadable = ($possibleAll -is [System.Collections.IEnumerable]) -and ($possibleAll -isnot [string]) -and ($possibleAll -isnot [System.Collections.IDictionary])
+    if ($possibleAllReadable) {
+        foreach ($exclusions in $possibleAll) {
+            $membership = Get-LoaUpnSetMembership -Set $exclusions -Upn $upn
+            if ($membership -eq 'no') { $reachedByPossibleAll = $true }
+            elseif ($membership -eq 'unreadable') { $possibleAllReadable = $false }
+        }
+    }
+    $scopeComplete = $false
+    $scopeReadable = $false
+    if (([System.Collections.IDictionary]$ev).Contains('ScopeComplete')) { $rawScope = $ev['ScopeComplete']; $scopeReadable = ($rawScope -is [bool]); $scopeComplete = ($scopeReadable -and $rawScope) }
+
+    # Whether an unfinished read leaves THIS account's reach open (owner, 2026-11-07, PER ACCOUNT): the evidence names the account (UnresolvedUpns), or a
+    # policy an unfinished read left open for every account but the ones it does not concern has not been shown not to concern it (UnresolvedAllExcept),
+    # or what decides that cannot be read. A ScopeComplete that is not a real boolean (missing, text) is a flag nobody can read, so the lists that depend on
+    # it cannot be trusted to be exhaustive: open.
+    $open = -not $scopeReadable -or ($inUnresolved -ne 'no') -or ($inCovered -eq 'unreadable') -or ($inPossible -eq 'unreadable') -or -not $allUsersReadable -or -not $possibleAllReadable
+    $openPolicyListReadable = ($unresolvedAll -is [System.Collections.IEnumerable]) -and ($unresolvedAll -isnot [string]) -and ($unresolvedAll -isnot [System.Collections.IDictionary])
+    if (-not $openPolicyListReadable) { $open = $true }
+    else {
+        foreach ($knownNotReached in $unresolvedAll) {
+            # A null or unreadable entry names nobody, so the account is not shown to be out of that policy's open reach: the 'unreadable' answer is open too.
+            if ((Get-LoaUpnSetMembership -Set $knownNotReached -Upn $upn) -ne 'yes') { $open = $true }
+        }
+    }
+    # The order is the owner's rules: positive evidence wins (rule 3); then a reach an unfinished read left open is Unresolved (rule 1) -- BEFORE a filtered
+    # assignment, because PossiblyCovered is the reach left open on a COMPLETE read (rule 4), and an unfinished read beside a filter can still make the
+    # account covered for certain; then PossiblyCovered; then NotCovered, on a complete read or one whose unfinished part does not concern the account (rule 2).
+    if ($inCovered -eq 'yes' -or $reachedByAllUsers) { $result.Scope = 'Covered' }
+    elseif (-not $scopeComplete -and $open) { $result.Scope = 'Unresolved' }
+    elseif ($inPossible -eq 'yes' -or $reachedByPossibleAll) { $result.Scope = 'PossiblyCovered' }
+    elseif ($scopeComplete -and $inCovered -eq 'no' -and $inPossible -eq 'no' -and $allUsersReadable -and $possibleAllReadable) { $result.Scope = 'NotCovered' }
+    elseif ($open) { $result.Scope = 'Unresolved' }
+    else { $result.Scope = 'NotCovered' }
+    return $result
+}
+
+function Test-LoaSkuRowCarriesToken {
+    # Does the HELD spelling's own suiteIncludes row carry this token? A spelling with no row of its own reads its canonical family's row instead
+    # (unknown capabilities must not read as "bundles nothing"); a spelling with a row of its own never borrows the canonical one, because spellings that
+    # share a canonical base do not share its capabilities (PR #153 rule (d)). The 255 / 260 idiom, in one place.
+    param([AllowNull()][AllowEmptyString()][string]$Sku, [string]$Token, [AllowNull()]$SkuData)
+    if ([string]::IsNullOrWhiteSpace($Sku) -or $SkuData -isnot [hashtable] -or -not $SkuData.ContainsKey('SuiteIncludes')) { return $false }
+    $rows = $SkuData.SuiteIncludes
+    if ($rows -isnot [System.Collections.IDictionary]) { return $false }
+    if (([System.Collections.IDictionary]$rows).Contains($Sku)) { return (@($rows[$Sku]) -contains $Token) }
+    $canonical = Resolve-SkuCanonicalBase -Sku $Sku -SkuData $SkuData
+    if ($canonical -and $canonical -ne $Sku -and ([System.Collections.IDictionary]$rows).Contains($canonical)) { return (@($rows[$canonical]) -contains $Token) }
+    return $false
+}
+
+function Get-IntuneAppProtectionLeg {
+    <#
+    .SYNOPSIS
+        What a downgrade of one held licence takes away from THIS account where Intune app protection is concerned, and what keeping it would cost.
+    .DESCRIPTION
+        Lane B (B2). 260 (Business Premium to Business Standard) and 255 (Microsoft 365 E3 to Office 365 E1) move an account off a suite that carries Intune
+        onto one that does not. Where a policy reaches the account that move would end its app protection, and keeping it costs Intune Plan 1. This returns
+        the facts the scenarios decide on, from Get-IntuneAppProtectionState and the licences:
+
+          SourceBundles  the removed licence's own suiteIncludes row carries INTUNE_A (a rowless spelling reads its canonical family's row)
+          TargetBundles  the target's does
+          Survives       another held licence still supplies INTUNE_A after the swap: Test-ComplianceTokenSurvives over -SurvivorPool, which the CALLER
+                         has already filtered by the licences earlier cards claim for removal (ASSIGN Get-PriorClaimedSkus, then filter: piping it nests
+                         the array); the per-licence switched-off map is read when it is passed, else the flat set
+          Required       PRESENT, the policy reaches the account (Covered), the source carries Intune, and neither the target nor a survivor keeps it:
+                         the loaded Intune Plan 1 price (Get-SkuMonthlyPrice 'INTUNE_A', never a literal) is deducted once
+          Review         Required, or PRESENT with the reach not resolved (PossiblyCovered / Unresolved) and nothing keeping Intune: the card is at
+                         Review; the figure is kept for PossiblyCovered (a filtered assignment on a complete read), and an Unresolved reach is also
+                         Withhold (below)
+          Withhold       UNKNOWN (the enumeration was not complete), or PRESENT with an Unresolved reach, the source carries Intune and nothing keeps
+                         it: the saving is not booked, and the card says why; no deduction is made on a guess
+          Kind           what the card says: '' (nothing: NOT RUN, or a source without Intune), Absent, NotCovered, Possible, PossibleSurvivor (a policy
+                         exists, its reach is open, and another licence keeps Intune whoever it reaches), Survivor, Netted, Zero, NeedsPlan1 (no saving was measured to set the
+                         cost against: the cost of keeping Intune is stated and nothing is netted or compared), NoPrice, UnknownScope,
+                         UnknownOther, UnknownReach (PRESENT, but the reach was not established because a read did not finish: withheld like
+                         UNKNOWN), UnknownSurvivor (Get-IntuneAppProtectionSentence words each). Once the collector ran and the source carries Intune,
+                         every state has a kind: a leg with no kind is never a leg that ran.
+          NetAnnual      with -MonthlyBefore (the monthly saving BEFORE this leg, after every other netting, measured from a PRICED source): Round((MonthlyBefore -
+                         price) * 12, 2) when that is above zero (Kind Netted), else 0 (Kind Zero: keeping Intune costs at least what the downgrade saves); $null
+                         otherwise. Without -MonthlyBefore (an unpriced source, or nothing measured) a required leg is Kind NeedsPlan1 and nothing is netted
+          MonthlyPrice / PriceMissing   the loaded price as a [decimal], and whether there is none (a missing price is Kind NoPrice: nothing is netted
+                         and no saving is counted)
+
+        TargetBundles counts as a licence that keeps Intune (it is "another license on this account after the downgrade" as far as the card is concerned);
+        neither shipped route has a target that carries it, so it is pinned on synthetic catalogue rows. UNKNOWN is never turned into a deduction and a
+        NOT RUN seat is never touched: Kind is '' and nothing else is set.
+    .PARAMETER Ctx
+        The account.
+    .PARAMETER Tenant
+        TenantContext: IntuneAppProtection and SkuData.
+    .PARAMETER RemovedSku
+        The held licence the downgrade removes (the held spelling).
+    .PARAMETER TargetSku
+        The licence it moves to.
+    .PARAMETER SurvivorPool
+        The account's held licences with the ones earlier cards claim for removal already left out.
+    .PARAMETER DisabledPlans
+        The account's flat set of switched-off plans (UserDisabledPlansMap), or $null.
+    .PARAMETER LicenseOffTokens
+        The account's per-licence switched-off map (Get-LoaUserLicenseOffEntry), or $null; it wins over the flat set.
+    .PARAMETER MonthlyBefore
+        The monthly saving before this leg, measured from a PRICED source (an unpriced source has no saving to measure: pass $null, and the leg says what
+        keeping Intune takes without netting or comparing anything).
+    .OUTPUTS
+        Hashtable of State, Scope, FailureReason, PolicyCount, SourceBundles, TargetBundles, Survives, Required, Review, Withhold, MonthlyPrice, PriceMissing,
+        Kind and NetAnnual.
+    #>
+    [OutputType([hashtable])]
+    [CmdletBinding()]
+    param(
+        [AllowNull()]$Ctx,
+        [AllowNull()]$Tenant,
+        [AllowNull()][AllowEmptyString()][string]$RemovedSku,
+        [AllowNull()][AllowEmptyString()][string]$TargetSku,
+        [AllowNull()][AllowEmptyCollection()][string[]]$SurvivorPool,
+        [AllowNull()]$DisabledPlans,
+        [AllowNull()]$LicenseOffTokens,
+        [AllowNull()][Nullable[decimal]]$MonthlyBefore = $null
+    )
+    $state = Get-IntuneAppProtectionState -Ctx $Ctx -Tenant $Tenant
+    $skuData = $null
+    if ($Tenant -is [System.Collections.IDictionary] -and ([System.Collections.IDictionary]$Tenant).Contains('SkuData')) { $skuData = ([System.Collections.IDictionary]$Tenant)['SkuData'] }
+    $sourceBundles = Test-LoaSkuRowCarriesToken -Sku $RemovedSku -Token 'INTUNE_A' -SkuData $skuData
+    $targetBundles = Test-LoaSkuRowCarriesToken -Sku $TargetSku -Token 'INTUNE_A' -SkuData $skuData
+    $survives = [bool](Test-ComplianceTokenSurvives -SkuList $SurvivorPool -RemovedSku $RemovedSku -Token 'INTUNE_A' -SkuData $skuData -DisabledPlans $DisabledPlans -LicenseOffTokens $LicenseOffTokens)
+    $price = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+    $priceMissing = ($price -le 0)
+    if ($priceMissing) { $price = [decimal]0 }
+
+    $keeps = ($targetBundles -or $survives)
+    $required = ($state.State -eq 'Present' -and $state.Scope -eq 'Covered' -and $sourceBundles -and -not $keeps)
+    # B-Unknown, clarified by the owner on 2026-11-07: an UNRESOLVED reach (a read that did not finish, so whether a policy applies to this account
+    # was not established) is withheld like an Unknown state; a reach left open on a complete read (PossiblyCovered: a filtered assignment) keeps the
+    # figure at Review.
+    $unresolved = ($state.State -eq 'Present' -and $state.Scope -eq 'PossiblyCovered' -and $sourceBundles -and -not $keeps)
+    $reachUnread = ($state.State -eq 'Present' -and $state.Scope -eq 'Unresolved' -and $sourceBundles -and -not $keeps)
+    $review = ($required -or $unresolved -or $reachUnread)
+    $withhold = (($state.State -eq 'Unknown' -or $reachUnread) -and $sourceBundles -and -not $keeps)
+
+    $kind = ''
+    $netAnnual = $null
+    if ($sourceBundles) {
+        if ($state.State -eq 'Absent') { $kind = 'Absent' }
+        elseif ($state.State -eq 'Unknown') {
+            if ($keeps) { $kind = 'UnknownSurvivor' }
+            elseif ($state.FailureReason -eq 'MissingScope') { $kind = 'UnknownScope' }
+            else { $kind = 'UnknownOther' }
+        }
+        elseif ($state.State -eq 'Present') {
+            if ($state.Scope -eq 'NotCovered') { $kind = 'NotCovered' }
+            elseif ($state.Scope -eq 'Covered') {
+                if ($keeps) { $kind = 'Survivor' }
+                elseif ($priceMissing) { $kind = 'NoPrice' }
+                elseif ($null -eq $MonthlyBefore) { $kind = 'NeedsPlan1' }
+                else {
+                    # Netted and Zero set the price of Intune Plan 1 against a saving the CALLER measured from a priced source: with none, nothing is netted and
+                    # nothing is said to be worth more or less than the cost of keeping Intune (NeedsPlan1).
+                    $net = [math]::Round(([decimal]$MonthlyBefore - $price) * 12, 2)
+                    if ($net -gt 0) { $kind = 'Netted'; $netAnnual = $net } else { $kind = 'Zero'; $netAnnual = [decimal]0 }
+                }
+            }
+            elseif ($keeps) { $kind = 'PossibleSurvivor' }
+            elseif ($state.Scope -eq 'Unresolved') { $kind = 'UnknownReach' }
+            else { $kind = 'Possible' }
+        }
+    }
+    return @{
+        State         = $state.State
+        Scope         = $state.Scope
+        FailureReason = $state.FailureReason
+        PolicyCount   = $state.PolicyCount
+        SourceBundles = $sourceBundles
+        TargetBundles = $targetBundles
+        Survives      = $survives
+        Required      = $required
+        Review        = $review
+        Withhold      = $withhold
+        MonthlyPrice  = $price
+        PriceMissing  = $priceMissing
+        Kind          = $kind
+        NetAnnual     = $netAnnual
+    }
+}
+
+function Get-IntuneAppProtectionSentence {
+    <#
+    .SYNOPSIS
+        THE wording source for every sentence about Intune app protection: 260's card, 225's note, and 255 through Get-IntuneDependencyFinding.
+    .DESCRIPTION
+        Lane B (B2). One place, so the three scenarios cannot drift apart and a reviewer reads the owner's wording once. Takes the leg
+        (Get-IntuneAppProtectionLeg: its Kind says which sentence) or, for -Form Shelfware, any state (Get-IntuneAppProtectionState). Every sentence a
+        card carries is a sentence of its own: a leading space, a capital, a stop, no semicolon, no "This" or "It" opener, at most 40 words (the dashboards
+        split prose into bullets on a stop and a capital, and a bullet over 40 words fails the budget). None says "unused" or "every user", and a
+        sentence of a card that books nothing carries no booking voice (no "saves", no "frees", no "Potential annual savings") and no annual figure.
+
+          Standalone    the sentence for the Kind (260's card; 255 appends it after a failed device inventory):
+                          Absent, NotCovered, Possible (names the target), PossibleSurvivor, Survivor, Netted (names the Intune Plan 1 price), Zero (the price),
+                          NeedsPlan1 (the price, and no figure to net it from), NoPrice, UnknownScope (the owner's text, two sentences, word for word), UnknownOther,
+                          UnknownReach (two sentences), UnknownSurvivor
+          Conditional   the comparison sentence of an UNKNOWN card that books nothing, quoting -Annual (the figure BEFORE any leg):
+                        "... would be worth about <EUR>X/yr -- shown for comparison only, not booked here." No label the euro badge matches
+          DevicesNone   255's Intune sentence when the account has no enrolled devices, with the Kind folded in: ONE sentence where one fits (every
+                        Kind but UnknownScope, UnknownOther and UnknownReach, which need a second), so the card gains no bullet
+          DevicesFound  255's Intune sentence when devices are enrolled: the tail that replaces "so device management would need to be replaced ..."
+                        for Netted (both dependencies kept through Intune Plan 1), '' for every other Kind (the device sentence stands as it was)
+          Shelfware     225's note: "No Intune device management (MDM) was found" and what the evidence says of app protection; the text of today for
+                        NotRun (a null, text or NOT RUN state)
+
+        -NoFigure is for a card that prints no savings figure: a Netted leg then reads as NeedsPlan1 (a card cannot say "netted out of the savings figure"
+        when it prints none). Every other kind is unchanged.
+
+        Returns '' when there is nothing to say (no leg, a Kind of '', or NOT RUN in the sentence forms).
+    .PARAMETER Leg
+        The leg or state.
+    .PARAMETER TargetName
+        The target's friendly name (Possible names it); a blank reads "the target license".
+    .PARAMETER Form
+        Standalone (default), Conditional, DevicesNone, DevicesFound or Shelfware.
+    .PARAMETER Annual
+        The annual figure the Conditional form quotes.
+    .PARAMETER NoFigure
+        The card prints no savings figure: a Netted leg reads as NeedsPlan1.
+    .OUTPUTS
+        [string]
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()]$Leg,
+        [AllowNull()][AllowEmptyString()][string]$TargetName = '',
+        [ValidateSet('Standalone', 'Conditional', 'DevicesNone', 'DevicesFound', 'Shelfware')][string]$Form = 'Standalone',
+        [AllowNull()][Nullable[decimal]]$Annual = $null,
+        [switch]$NoFigure
+    )
+    $state = ''
+    $kind = ''
+    $price = [decimal]0
+    if ($Leg -is [System.Collections.IDictionary]) {
+        $legMap = [System.Collections.IDictionary]$Leg
+        if (([System.Collections.IDictionary]$legMap).Contains('State') -and $legMap['State'] -is [string]) { $state = $legMap['State'] }
+        if (([System.Collections.IDictionary]$legMap).Contains('Kind') -and $legMap['Kind'] -is [string]) { $kind = $legMap['Kind'] }
+        if (([System.Collections.IDictionary]$legMap).Contains('MonthlyPrice')) {
+            $rawPrice = $legMap['MonthlyPrice']
+            if ($rawPrice -is [decimal] -or $rawPrice -is [int] -or $rawPrice -is [double]) { $price = [decimal]$rawPrice }
+        }
+    }
+    if ($Form -eq 'Shelfware') {
+        $stem = 'No Intune device management (MDM) was found'
+        switch ($state) {
+            'Absent'  { return "$stem, and no Intune app protection or app configuration policy is configured in this tenant." }
+            'Present' { return "$stem, but Intune app protection policies exist in this tenant." }
+            'Unknown' { return "$stem, and Intune app protection could not be checked this run." }
+            default   { return "$stem, and Intune app protection without enrollment (MAM) was not assessed." }
+        }
+    }
+    if ($kind.Length -eq 0) { return '' }
+    if ($NoFigure -and $kind -eq 'Netted') { $kind = 'NeedsPlan1' }
+    $priceText = [string][char]0x20AC + $price.ToString('N2') + '/mo'
+    $target = 'the target license'
+    if (-not [string]::IsNullOrWhiteSpace($TargetName)) { $target = $TargetName.Trim() }
+
+    if ($Form -eq 'Conditional') {
+        if (($kind -ne 'UnknownScope' -and $kind -ne 'UnknownOther' -and $kind -ne 'UnknownReach') -or $null -eq $Annual) { return '' }
+        return " Once app-protection requirements are checked and none applies, this downgrade would be worth about $([char]0x20AC)$(([decimal]$Annual).ToString('N2'))/yr -- shown for comparison only, not booked here."
+    }
+    if ($Form -eq 'DevicesFound') {
+        if ($kind -eq 'Netted') { return ", and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 ($priceText, netted out of the savings figure)." }
+        if ($kind -eq 'NeedsPlan1') { return ", and Intune app protection also applies, so keeping both after this downgrade would need Intune Plan 1 ($priceText)." }
+        return ''
+    }
+    if ($Form -eq 'DevicesNone') {
+        $none = ' No Intune-enrolled devices were found for this account'
+        switch ($kind) {
+            'Absent'          { return "$none and no Intune app protection or app configuration policy is configured in this tenant, so no Intune dependency was detected." }
+            'NotCovered'      { return "$none, and Intune app protection policies exist in this tenant, but none is assigned to this account." }
+            'Possible'        { return "$none, but an Intune app protection policy exists in this tenant and whether it applies to this account could not be determined, so confirm it before downgrading." }
+            'PossibleSurvivor' { return "$none, and an Intune app protection policy exists in this tenant, but another license on this account keeps providing Intune after this downgrade." }
+            'Survivor'        { return "$none, and Intune app protection applies to it, but another license on this account keeps providing Intune after this downgrade." }
+            'Netted'          { return "$none, but Intune app protection applies to it, so this comparison keeps that protection through Intune Plan 1 ($priceText, netted out of the savings figure)." }
+            'Zero'            { return "$none, but Intune app protection applies to it, and keeping that protection through Intune Plan 1 ($priceText) would cost at least as much as this downgrade would be worth." }
+            'NeedsPlan1'      { return "$none, but Intune app protection applies to it, and keeping that protection after this downgrade would need Intune Plan 1 ($priceText)." }
+            'NoPrice'         { return "$none, but Intune app protection applies to it, and Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted." }
+            # The owner's text stays two sentences of its own, so the device fact is a sentence of its own before it.
+            'UnknownScope'    { return "$none. App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade." }
+            'UnknownOther'    { return "$none, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade." }
+            'UnknownSurvivor' { return "$none, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade." }
+            'UnknownReach'    { return "$none, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade." }
+            default           { return '' }
+        }
+    }
+    switch ($kind) {
+        'Absent'          { return ' No Intune app protection or app configuration policy is configured in this tenant.' }
+        'NotCovered'      { return ' Intune app protection policies exist in this tenant, but none is assigned to this account.' }
+        'Possible'        { return " An Intune app protection policy exists in this tenant, and whether it applies to this account could not be determined, so confirm it before downgrading to $target, which does not include Intune." }
+        'PossibleSurvivor' { return ' An Intune app protection policy exists in this tenant, and another license on this account keeps providing Intune after this downgrade.' }
+        'Survivor'        { return ' Intune app protection applies to this account, and another license on this account keeps providing Intune after this downgrade.' }
+        'Netted'          { return " Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 ($priceText, netted out of the savings figure)." }
+        'Zero'            { return " Intune app protection applies to this account, and keeping it through Intune Plan 1 ($priceText) would cost at least as much as this downgrade would be worth." }
+        'NeedsPlan1'      { return " Intune app protection applies to this account, and keeping it after this downgrade would need Intune Plan 1 ($priceText)." }
+        'NoPrice'         { return ' Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.' }
+        'UnknownScope'    { return ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.' }
+        'UnknownOther'    { return ' Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.' }
+        'UnknownSurvivor' { return ' Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.' }
+        'UnknownReach'    { return ' Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.' }
+        default           { return '' }
+    }
 }
 
 function Get-ExoRetentionLicenseNote {
@@ -10415,6 +11041,8 @@ Export-ModuleMember -Function @(
     'Write-Log',
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',
+    'Read-GraphListComplete',
+    'Test-EvidenceEnumerationComplete',
     'Get-Intensity',
     'ConvertTo-NumericField',
     'ConvertTo-DoubleField',
@@ -10431,6 +11059,9 @@ Export-ModuleMember -Function @(
     'Get-IntuneStandaloneSkus',
     'Get-AipDependencyFinding',
     'Get-IntuneDependencyFinding',
+    'Get-IntuneAppProtectionState',
+    'Get-IntuneAppProtectionLeg',
+    'Get-IntuneAppProtectionSentence',
     'Get-MdoDependencyFinding',
     'Get-StandaloneEntraP1Note',
     'Get-CopilotCoHeldNote',

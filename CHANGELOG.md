@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back
+### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection
 
 - **Kiosk already held.** Where another held licence already includes an Exchange Online Kiosk
   mailbox (Microsoft 365 F3, Office 365 F3, their EEA editions without Teams, or a standalone
@@ -69,6 +69,47 @@ Pester test count the change was gated on. The current release is summarised in
   not be verified now starts with a capital letter, so the dashboard shows it as a bullet of its
   own. The card's figure, confidence and the licence it names are unchanged.
 
+- **New permission, admin consent needed again.** The audit now reads Intune app protection and app
+  configuration policies, who they are assigned to, and the app registrations that carry them, through
+  the read-only Microsoft Graph application permission `DeviceManagementApps.Read.All`. The app
+  registration setup script adds it. Existing customers must grant admin consent again for this
+  permission before the next run. Without it the run continues with a warning, and the three downgrade
+  cards below book no saving (held at Review, the figure shown for comparison only) until consent is
+  granted.
+
+- **Downgrade cards read Intune app protection.** Intune app protection works without device enrollment,
+  so an account with zero enrolled devices can still depend on Intune. Before this change, three
+  downgrade cards that take Intune away read "no enrolled devices" as "Intune unused": Microsoft 365 E3
+  to Office 365 E1 (`E3_TO_E1`), the Exchange-only downgrade (`EXO_ONLY_DOWNGRADE`, for a suite that
+  includes Intune) and Business Premium to Business Standard (`BIZ_PREMIUM_WASTE`). Where an Intune app
+  protection policy covers the account and no other held licence keeps Intune, the cost of keeping that
+  protection through Intune Plan 1 (EUR 6.90/mo, EUR 82.80/yr) is netted out of the figure once and the
+  card is held at Review. The Exchange-only card nets the same cost out of its Exchange Online Plan 2
+  comparison. Where that cost takes the whole difference, the card shows Review with no saving. Where the
+  Intune Plan 1 price is not on file, the card shows Review with no saving and says why. Where the
+  policies could not be read completely (consent missing, or a read that did not finish), the card is a
+  review with no booked saving and the figure is given for comparison only. The same holds account by
+  account where the policies were read but whether one applies to this account could not be established,
+  because their assignments or group members were only partly read; an account whose coverage the read
+  did settle keeps its normal outcome. Where a policy's assignment uses a filter, the figure is kept and
+  the card is held at Review, saying a policy exists in the tenant. Where another held licence keeps
+  Intune, nothing is netted or held back, whatever the policies show. When the app protection read did not
+  run at all, every card reads exactly as before. A downgrade held this way never lets a later downgrade
+  card book in its place; the
+  litigation-hold, archive and Cloud PC blockers are unchanged. Examples from the synthetic sweep:
+  Microsoft 365 E3 to E1 goes from EUR 371.64 to EUR 288.84 at Review; the Exchange-only downgrade of
+  Microsoft 365 E3 to Exchange Online Plan 2 goes from EUR 393.24 to EUR 310.44 at Review; Business
+  Premium to Business Standard goes from EUR 76.32 to no saving at Review, because the Intune cost takes
+  the whole difference.
+
+- **Intune shelfware card names app protection.** The `INTUNE_SHELFWARE` card now says whether Intune app
+  protection policies exist in the tenant, or that they could not be checked. No figure changes.
+
+- **Verified at scale.** Full Pester suite on the head (merged with master): 16,536 passed / 0 failed /
+  2 skipped of 16,538 tests across 84 files. Seat sweep against master over 376,320 synthetic seats:
+  Verdict PASS; 6,224 seats differ, all on the new app-protection shapes; rows higher 0, rows lower
+  2,030; 884 cards added, every one at Savings 0 / Review; no row above the account's cost.
+
 - **Recently assigned licences.** A licence whose own assignment state changed less than its
   shelfware card's window ago is held back instead of booked. The date is Graph's
   licenseAssignmentStates lastUpdatedDateTime; no new permission. A card whose every priced licence
@@ -82,6 +123,7 @@ Pester test count the change was gated on. The current release is summarised in
   held-back add-on also holds back the Pro-bearing licences under it when nothing else that stays
   includes Power BI Pro. A held-back Teams Premium, Visio, Project or Audio Conferencing card still
   claims its licence. The summary and remediation plan count it as before.
+
 ### v0.9.233 -- The old script name is removed
 
 - **The old script name `M365-LOA-v08.ps1` is gone.** The command is `.\Invoke-M365LOA.ps1`, with the

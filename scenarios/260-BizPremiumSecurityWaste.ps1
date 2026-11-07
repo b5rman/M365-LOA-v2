@@ -344,6 +344,13 @@
         # list (EUR 6.36 delta against Entra ID P1 at EUR 6.41), and the precaution still
         # introduces no new rendering shape of its own.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
+        # LANE B (B2) -- the Intune leg is READ here, before the note below that points at the figure: whether the card will quote a figure at all is decided first (the zero-fork
+        # rule). It is APPLIED further down, inside the card, after every gate, suppression and hedge; reading it earlier moves nothing and revives nothing.
+        $mamLeg260 = Get-IntuneAppProtectionLeg -Ctx $ctx -Tenant $tenant -RemovedSku $userBizPrem -TargetSku $stdSku260 -SurvivorPool $survivorPool260 -DisabledPlans $disabledPlans260 -LicenseOffTokens $licenseOff260 -MonthlyBefore ($delta - $compAddon)
+        $mamNoFigure260 = ($mamLeg260.Kind -eq 'Zero' -or $mamLeg260.Kind -eq 'NoPrice')
+        # What the replacement cost was netted out of: "the savings figure below" where the card prints one (an UNKNOWN card prints its comparison figure, as master's own hedged cards do),
+        # and the thing itself where the deduction has consumed the figure or Intune Plan 1 has no price, so the card prints none.
+        $nettedOutOf260 = if ($mamNoFigure260) { 'what this downgrade would be worth' } else { 'the savings figure below' }
         # Gated on the MEASURED amount only -- "appears to depend on" is a claim about observed
         # policy scope, and a precautionary netting has none behind it.
         # PRICE NOTE (2026-08-28): the CA half of DepParts is unreachable on the SHIPPED price
@@ -352,7 +359,7 @@
         # generic over DepParts on purpose: it is a price fact, not a logic one, and a cheaper
         # Entra ID P1 or a wider SPB->Standard gap re-opens it without a code change.
         $complianceNote = if ($compAddonMeasured260 -gt 0) {
-            " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddonMeasured260.ToString('N2'))/mo) has been netted out of the savings figure below."
+            " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddonMeasured260.ToString('N2'))/mo) has been netted out of $nettedOutOf260."
         } else { "" }
         # Derived from the amount ACTUALLY netted, never from the branch alone (256's rule, and
         # 050's BF-102 / 080's BF-135 narration rule verbatim): an unpriced ATP_ENTERPRISE row
@@ -474,23 +481,52 @@
             } elseif ($archiveSizeOpen260) {
                 " The archive size was not measured this run, so it is not known whether the archive fits $stdName260's 50 GB archive. Confirm its size before downgrading."
             } else { "" }
-            $moneyLine260 = if ($holdUnverified260) {
-                " Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr -- shown for comparison only, not booked here."
+            # LANE B (B2) -- THE INTUNE APP-PROTECTION LEG. Intune app protection (MAM) works without device enrollment, so "No managed devices were
+            # found" never showed Intune unused; where a policy reaches this account, a move to Business Standard ends its app protection or costs
+            # Intune Plan 1 to keep. The leg is applied HERE, after every gate, suppression and hedge above and after the Conditional Access / Defender
+            # for Office 365 netting, so it never revives a card another rule withholds (the netted-to-zero suppression, an enrolled device, scoped
+            # Conditional Access and the archive gates all returned before this line). Helpers' Get-IntuneAppProtectionLeg (read above, so that the add-on note knows whether a figure follows) decides, from the evidence
+            # and the licences, and Get-IntuneAppProtectionSentence words it: ONE reading and ONE wording, shared with 255 and 225.
+            #   NOT RUN (no collector run): Kind is '' and nothing below differs from master -- byte for byte, pinned by test.
+            #   Absent / NotCovered / Possible / Survivor: the figure is kept; Possible asks for Review; each adds its sentence.
+            #   Netted:  PRESENT, reaching the account, nothing keeping Intune -> Intune Plan 1 (the loaded price) is deducted ONCE from the monthly
+            #            saving after the netting above and the net is booked at Review (the shipped Business Premium pair saves less a month than
+            #            Intune Plan 1 costs, so on the shipped list this is the Zero card; the booked arm is tested on a synthetic list).
+            #   Zero / NoPrice: nothing is booked, the card stays VISIBLE at Review and says why, with no figure and no money label.
+            #   UNKNOWN: Savings 0 at Review, no deduction on a guess, the pre-leg figure only as a comparison, and the reason named; a licence that
+            #            keeps Intune leaves the route's own result standing (UnknownSurvivor).
+            # THE ZERO-FORK RULE: the figure is decided HERE, before the sentence that quotes it, so the voice and the booking agree.
+            $mamNote260 = Get-IntuneAppProtectionSentence -Leg $mamLeg260 -TargetName $stdName260
+            $mamWithhold260 = [bool]$mamLeg260.Withhold
+            $quotedAnnual260 = $netAnnualSave
+            if ($mamLeg260.Kind -eq 'Netted') { $quotedAnnual260 = [decimal]$mamLeg260.NetAnnual }
+            elseif ($mamNoFigure260) { $quotedAnnual260 = [decimal]0 }
+            $moneyLine260 = if ($mamNoFigure260) {
+                ""
+            } elseif ($mamWithhold260 -and -not $archiveHedged260) {
+                # Unknown on a card that would book: it books nothing, and its figure is the comparison sentence (no label the euro badge matches).
+                Get-IntuneAppProtectionSentence -Leg $mamLeg260 -Form Conditional -Annual $netAnnualSave
+            } elseif ($holdUnverified260) {
+                " Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($quotedAnnual260.ToString('N2'))/yr -- shown for comparison only, not booked here."
             } elseif ($archiveSizeOpen260) {
-                " Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr -- shown for comparison only, not booked here."
+                " Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($quotedAnnual260.ToString('N2'))/yr -- shown for comparison only, not booked here."
             } else {
-                " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+                " Potential annual savings: $([char]0x20AC)$($quotedAnnual260.ToString('N2'))"
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$moneyLine260"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote$mamNote260 If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$moneyLine260"
             # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
             # co-held add-on's licensing prerequisite needs a human decision on the pair.
             # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes
             # to Review exactly as a measured one already did. Confidence is EVIDENCE STRENGTH,
             # and a figure resting on an assumed dependency is weaker evidence than one resting
             # on an observed one -- never stronger. Pinned by test.
-            $rec.Savings = if ($archiveHedged260) { 0 } else { $netAnnualSave }
-            $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }
+            #
+            # Lane B (B2): an Intune Plan 1 deduction, a policy whose reach to this account is open, and an UNKNOWN read are each evidence of less strength
+            # than the figure alone, so the card is at Review ($mamLeg260.Review covers the first two); the quoted figure is the net after the deduction,
+            # and a withheld or fully consumed saving books nothing.
+            $rec.Savings = if ($archiveHedged260 -or $mamWithhold260 -or $mamNoFigure260) { 0 } else { $quotedAnnual260 }
+            $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260) { 'Review' } else { 'Medium' }
             $rec.Tier = 2
             $results.Add($rec)
         }

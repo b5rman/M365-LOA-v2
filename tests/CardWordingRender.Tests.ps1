@@ -1240,6 +1240,184 @@ BeforeAll {
     New-CwCase 'la-255-dev-caunk' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3) (New-La255Tenant -Labels -CaUnloaded)
     New-CwCase 'la-255-unloaded' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) (New-La255Tenant -DevicesUnloaded)
 
+    # -- Lane B (B2, 2026-11-03): 260, 255 and 225 read the Intune app-protection evidence. Every case is the REAL Evaluate output through Build-UserRow, rendered with the others (the
+    #    last Describe asserts them). The twin of each case is the same seat with NO evidence key (the card master writes, the NOT RUN card): the existing la-255-* and la-225-* cases, and the
+    #    lb-260-*-none cases below. 260: a plain seat and the longest realistic one (a -SkipEXO run: the hold hedge and the Defender for Office 365 precaution), each in every state of the evidence.
+    #    255: the plain, scoped (Conditional Access and Defender for Office 365 in scope, labels configured) and Conditional-Access-unloaded shapes in the states the owner's rules turn on, plus
+    #    the enrolled-devices and unloaded-inventory seats. 225: the standalone, EMS E3 and EMS E5 arms in the states that change its note.
+    function script:New-LbCwEvidence {
+        param([Parameter(Mandatory)][string]$Shape)
+        $ci = [StringComparer]::OrdinalIgnoreCase
+        $ev = @{
+            Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+            PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+            AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+            CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+            RegistrationsRead = $true
+        }
+        switch ($Shape) {
+            'Absent'       { $ev.PolicyCount = 0 }
+            'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+            'Possible'     { [void]$ev.PossiblyCoveredUpns.Add($script:cwUpn) }
+            # An unfinished read that left a policy's reach open for everybody (owner 2026-11-07): the account is unresolved, so the card is withheld like an Unknown one.
+            'Unresolved'   { $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+            'Covered'      { [void]$ev.CoveredUpns.Add($script:cwUpn) }
+            'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false; $ev.UnreadSources = [string[]]@('managedAppPolicies', 'windowsManagedAppProtections') }
+            'UnknownOther' { $ev.Complete = $false; $ev.FailureReason = 'PagingFailure'; $ev.PolicyCount = 3; $ev.ScopeComplete = $false; $ev.UnreadSources = [string[]]@('managedAppPolicies') }
+            default { throw "unknown evidence shape $Shape" }
+        }
+        return $ev
+    }
+    $lbCwStates = [ordered]@{ none = ''; absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; zero = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
+
+    # 260: a Business Premium seat with no managed device. 'long' is a -SkipEXO run: the hold and archive hedge and the Defender for Office 365 precaution are both on the card.
+    function script:New-Lb260Ctx {
+        $c = New-CwCtx @('SPB')
+        $c.ManagedDeviceCount = 0; $c.MatchedScopedCaPolicy = $false
+        return $c
+    }
+    function script:New-Lb260Tenant {
+        param([string]$Evidence = '', [switch]$Long)
+        $t = if ($Long) { New-CwTenant -ExoUnverified -MdoUnchecked } else { New-CwTenant }
+        $t.ManagedDevicesLoaded = $true
+        if ($Evidence) { $t.IntuneAppProtection = New-LbCwEvidence $Evidence }
+        return $t
+    }
+    foreach ($lbShape in @('plain', 'long')) {
+        foreach ($lbState in $lbCwStates.Keys) {
+            New-CwCase "lb-260-$lbShape-$lbState" '260-BizPremiumSecurityWaste.ps1' (New-Lb260Ctx) (New-Lb260Tenant -Evidence $lbCwStates[$lbState] -Long:($lbShape -eq 'long'))
+        }
+    }
+    # ... and the booked arm, which the shipped list cannot reach (the pair saves less a month than Intune Plan 1 costs): Business Premium priced so that the pair saves 10.00 a month.
+    $lbSavedPrices = @{ SPB = $script:cwSku.MonthlyPrices['SPB'] }
+    try {
+        $script:cwSku.MonthlyPrices['SPB'] = [decimal]22.74
+        New-CwCase 'lb-260-synthetic-none' '260-BizPremiumSecurityWaste.ps1' (New-Lb260Ctx) (New-Lb260Tenant)
+        New-CwCase 'lb-260-synthetic-netted' '260-BizPremiumSecurityWaste.ps1' (New-Lb260Ctx) (New-Lb260Tenant -Evidence 'Covered')
+    } finally { $script:cwSku.MonthlyPrices['SPB'] = $lbSavedPrices['SPB'] }
+
+    # 255: the seats of the Lane A cases (a Microsoft 365 E3 holder on the web and mobile apps), in the states the owner's rules turn on.
+    $lbCw255States = [ordered]@{ absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; netted = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
+    foreach ($lbState in $lbCw255States.Keys) {
+        $lbEv = $lbCw255States[$lbState]
+        $lbT = New-La255Tenant; $lbT.IntuneAppProtection = New-LbCwEvidence $lbEv
+        New-CwCase "lb-255-plain-$lbState" '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) $lbT
+        $lbT = New-La255Tenant -Labels; $lbT.IntuneAppProtection = New-LbCwEvidence $lbEv
+        New-CwCase "lb-255-scoped-$lbState" '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0 -Scoped) $lbT
+        $lbT = New-La255Tenant -Labels -CaUnloaded; $lbT.IntuneAppProtection = New-LbCwEvidence $lbEv
+        New-CwCase "lb-255-caunk-$lbState" '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) $lbT
+    }
+    foreach ($lbState in @('possible', 'netted', 'unknown', 'unreach')) {
+        $lbT = New-La255Tenant; $lbT.IntuneAppProtection = New-LbCwEvidence $lbCw255States[$lbState]
+        New-CwCase "lb-255-dev-$lbState" '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3) $lbT
+    }
+    foreach ($lbState in @('netted', 'unknown')) {
+        $lbT = New-La255Tenant -DevicesUnloaded; $lbT.IntuneAppProtection = New-LbCwEvidence $lbCw255States[$lbState]
+        New-CwCase "lb-255-unloaded-$lbState" '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) $lbT
+    }
+    # ... and the zero card, which the shipped list cannot reach for Microsoft 365 E3 either: Intune Plan 1 priced above what the downgrade saves.
+    $lbSavedPrices = @{ INTUNE_A = $script:cwSku.MonthlyPrices['INTUNE_A'] }
+    try {
+        $script:cwSku.MonthlyPrices['INTUNE_A'] = [decimal]35.00
+        $lbT = New-La255Tenant; $lbT.IntuneAppProtection = New-LbCwEvidence 'Covered'
+        New-CwCase 'lb-255-synthetic-zero' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) $lbT
+    } finally { $script:cwSku.MonthlyPrices['INTUNE_A'] = $lbSavedPrices['INTUNE_A'] }
+
+    # 225: the zero-device arms in the states that change the note.
+    foreach ($lbArm in @(@{ Key = 'std'; Sku = 'INTUNE_A' }, @{ Key = 'ems3'; Sku = 'EMS' }, @{ Key = 'ems5'; Sku = 'EMSPREMIUM' })) {
+        foreach ($lbState in @(@{ Key = 'absent'; Ev = 'Absent' }, @{ Key = 'present'; Ev = 'Covered' }, @{ Key = 'unknown'; Ev = 'UnknownScope' })) {
+            $lbT = New-La225Tenant; $lbT.IntuneAppProtection = New-LbCwEvidence $lbState.Ev
+            New-CwCase "lb-225-$($lbArm.Key)-$($lbState.Key)" '225-IntuneShelfware.ps1' (New-La225Ctx @($lbArm.Sku)) $lbT
+        }
+    }
+
+    # -- Lane B (B2, round 2, 2026-11-03): 256 (EXO_ONLY_DOWNGRADE) follows the same app-protection rule whenever its downgrade removes Intune entitlement. Every case (lc-256-*) is the REAL
+    #    Evaluate output through Build-UserRow, rendered with the others (the last Describe of the file asserts them). The twin of each case is the same seat with NO evidence key (lc-256-*-none: the
+    #    card master writes, the NOT RUN card). Seats: a Microsoft 365 E3 holder who shows email activity only (the plain card), Business Premium (the seat 260's rule never reached), the longest
+    #    realistic card (a -SkipEXO run: the Defender for Office 365 precaution, the unverified-Exchange note and the Plan 2 comparison), a litigation hold (the Plan 2 route), a desktop activation
+    #    (the review card), an EMS co-holder (the survivor), and two seats that must NOT move: Office 365 E3 (no Intune in its own row) and a Cloud PC holder (the prerequisite card returns before the leg).
+    function script:New-Lc256Ctx {
+        param([string[]]$Skus = @('SPE_E3'), [switch]$Hold, [switch]$Cpc, [switch]$Mdo)
+        $c = New-CwCtx $Skus
+        $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+        $c.SPTotal = 0; $c.ODTotal = 0
+        $c.EmailTotal = 20; $c.HasAnyActivity = $true
+        $c.HasArchiveMailbox = $false; $c.IsLitigationHold = [bool]$Hold; $c.ArchiveStatus = 'None'
+        $c.MailboxSizeMB = 1000
+        if ($Cpc) { $c.HasCpcEnterprise = $true }
+        if ($Mdo) { $c.MdoCoverageNonBuiltIn = $true }
+        return $c
+    }
+    function script:New-Lc256Tenant {
+        param([string]$Evidence = '', [switch]$Long, [switch]$Activation, [switch]$NoActivationsData)
+        $t = if ($Long) { New-CwTenant -ExoUnverified -MdoUnchecked } else { New-CwTenant }
+        if ($NoActivationsData) { $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'ActivationsData' }) }
+        if ($Activation) { $t.Lookups.Activations[$script:cwUpn] = @([pscustomobject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = '1'; 'Mac' = '0' }) }
+        if ($Evidence) { $t.IntuneAppProtection = New-LbCwEvidence $Evidence }
+        return $t
+    }
+    $lcCwStates = [ordered]@{ none = ''; absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; covered = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
+    foreach ($lcState in $lcCwStates.Keys) {
+        New-CwCase "lc-256-e3-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence $lcCwStates[$lcState])
+    }
+    foreach ($lcState in @('none', 'covered', 'unknown', 'unreach')) {
+        $lcEv = $lcCwStates[$lcState]
+        New-CwCase "lc-256-spb-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPB')) (New-Lc256Tenant -Evidence $lcEv)
+        New-CwCase "lc-256-long-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence $lcEv -Long)
+        New-CwCase "lc-256-hold-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx -Hold) (New-Lc256Tenant -Evidence $lcEv)
+        New-CwCase "lc-256-activ-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence $lcEv -Activation)
+        New-CwCase "lc-256-cpc-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc) (New-Lc256Tenant -Evidence $lcEv)
+        New-CwCase "lc-256-ent-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('ENTERPRISEPACK')) (New-Lc256Tenant -Evidence $lcEv)
+    }
+    foreach ($lcState in @('none', 'covered', 'unknown')) {
+        New-CwCase "lc-256-ems-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPE_E3', 'EMS')) (New-Lc256Tenant -Evidence $lcCwStates[$lcState])
+    }
+    # -- Lane B (B2, round 3, 2026-11-03): the cards the three review findings turned on. (B1) a source with no list price (the education A3 spelling): no saving was measured, so no card sets the cost of Intune
+    #    Plan 1 against a worth; a COVERED account reads the figure-free sentence. (B2) master's own figure-free review cards -- the activations report missing, Defender for Office 365 with no price (below) -- print no
+    #    savings figure, so a COVERED account reads the same figure-free sentence there and never "netted out of the savings figure". (B3) the Cloud PC prerequisite card, whose PROSE follows the leg: the net after the
+    #    deduction where one is owed, no figure where the deduction takes it all (below), the evidence's sentence after the figure (an EMS co-holder keeps Intune: the survivor sentence).
+    foreach ($lcState in @('none', 'covered', 'unknown')) {
+        New-CwCase "lc-256-unpriced-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('M365EDU_A3_FACULTY')) (New-Lc256Tenant -Evidence $lcCwStates[$lcState])
+    }
+    foreach ($lcState in @('none', 'covered')) {
+        New-CwCase "lc-256-noact-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence $lcCwStates[$lcState] -NoActivationsData)
+    }
+    foreach ($lcState in @('absent', 'possible')) {
+        New-CwCase "lc-256-cpc-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc) (New-Lc256Tenant -Evidence $lcCwStates[$lcState])
+    }
+    foreach ($lcState in @('none', 'covered')) {
+        New-CwCase "lc-256-cpcems-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPE_E3', 'EMS', 'CPC_E_2C_8GB_128GB') -Cpc) (New-Lc256Tenant -Evidence $lcCwStates[$lcState])
+    }
+    # ... and the cards the shipped price list cannot reach: Intune Plan 1 priced above what the downgrade saves (the zero card), at a price that leaves the primary figure positive and consumes the Plan 2
+    # comparison figure, and with no list price at all.
+    $lcSavedPrice = @{ Had = $script:cwSku.MonthlyPrices.ContainsKey('INTUNE_A'); Value = $script:cwSku.MonthlyPrices['INTUNE_A'] }
+    try {
+        $script:cwSku.MonthlyPrices['INTUNE_A'] = [decimal]100.00
+        New-CwCase 'lc-256-synthetic-zero' '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence 'Covered')
+        New-CwCase 'lc-256-synthetic-zero-long' '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence 'Covered' -Long)
+        New-CwCase 'lc-256-cpc-zero' '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc) (New-Lc256Tenant -Evidence 'Covered')
+        $script:cwSku.MonthlyPrices['INTUNE_A'] = [decimal]12.00
+        New-CwCase 'lc-256-synthetic-consumed' '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPB')) (New-Lc256Tenant -Evidence 'Covered' -Long)
+        [void]$script:cwSku.MonthlyPrices.Remove('INTUNE_A')
+        New-CwCase 'lc-256-synthetic-noprice' '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence 'Covered')
+        New-CwCase 'lc-256-cpc-noprice' '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc) (New-Lc256Tenant -Evidence 'Covered')
+    } finally {
+        if ($lcSavedPrice.Had) { $script:cwSku.MonthlyPrices['INTUNE_A'] = $lcSavedPrice.Value } else { [void]$script:cwSku.MonthlyPrices.Remove('INTUNE_A') }
+    }
+    # Defender for Office 365 with no list price while the account is in its scope: a required netting that cannot be priced, so master books nothing and writes a review card with no savings figure.
+    $lcSavedAtp = @{ Had = $script:cwSku.MonthlyPrices.ContainsKey('ATP_ENTERPRISE'); Value = $script:cwSku.MonthlyPrices['ATP_ENTERPRISE'] }
+    try {
+        [void]$script:cwSku.MonthlyPrices.Remove('ATP_ENTERPRISE')
+        foreach ($lcState in @('none', 'covered')) {
+            New-CwCase "lc-256-mdounp-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx -Mdo) (New-Lc256Tenant -Evidence $lcCwStates[$lcState])
+        }
+    } finally {
+        if ($lcSavedAtp.Had) { $script:cwSku.MonthlyPrices['ATP_ENTERPRISE'] = $lcSavedAtp.Value } else { [void]$script:cwSku.MonthlyPrices.Remove('ATP_ENTERPRISE') }
+    }
+
     # -- Lane D (2026-11-03), the per-window grace: a licence whose OWN assignment state changed less than its arm's window ago is held back -- the card stays, at Savings 0, in the conditional voice. Every case is the REAL Evaluate
     #    of 095 / 176 / 178 on a seat whose licence dates come from the REAL Get-LoaLicenseStateEvidence (one fixed instant), through Build-UserRow, rendered with the others (the last Describe asserts them).
     #    095, on four arms and ten forms: Teams Premium without and with attendee activity (gd-tp, gd-tp-att), Audio Conferencing on a 60-day call log, without and with ordinary phone calls on the account (gd-ac, gd-ac-calls), the activation arm for Visio and Project (gd-visio, gd-project), the generic arm
@@ -3341,6 +3519,740 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
             $script:cwTexts['la-255-unloaded'] | Should -Not -BeLike '*Intune-enrolled devices were found*'
             (@($card | Where-Object { $_ -cne $Failed }) -join "`n") | Should -BeExactly (@($plain | Where-Object { $_ -cne $Positive }) -join "`n") -Because 'only the Intune bullet differs from the plain card of the seat with enrolled devices'
             Assert-LaWholeBullets 'la-255-unloaded'
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------
+# Lane B (B2, 2026-11-03): scenarios 260, 255 and 225 read the Intune app-protection evidence the collector of B1 gathers. Each case (lb-*) is the REAL Evaluate output through
+# Build-UserRow, rendered through the heatmap's EMITTED JavaScript in node, and compared with its TWIN: the same seat with no evidence key (the NOT RUN card, which is the card
+# master writes -- the la-255-* and la-225-* cases above, and the lb-260-*-none cases). What this pins, per card:
+#   * the card is the twin's bullets with the evidence's sentences put where the scenario puts them and nothing else moved -- every added sentence is a whole bullet of its own
+#     (a capital, a stop, 40 words at most), none glued onto a neighbour;
+#   * the euro badge: the twin's, unchanged, wherever the figure is unchanged (ABSENT, NOT COVERED, POSSIBLE); the NET figure where the deduction is owed; NONE on a card that books
+#     nothing (the zero card, an UNKNOWN card), whose figure is a comparison in prose with no label the badge matches;
+#   * the callouts are the twin's, and the money and claim fields (Savings typed first, Confidence, the claim stamp) are the ones the owner's rules give;
+#   * the bullet count: the twin's plus exactly the bullets the evidence adds. Where a combination is over the 7-bullet budget the twin already was, or the owner's own text forces it, the
+#     row says so (Limit and Why) and asserts the MEASURED count; the report of the lane lists them.
+# Needs node, like the other rendered-chain tests; without it the cases are skipped -- and the first test of this Describe FAILS rather than skips, so a missing node is never a pass.
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------
+$lbRows260 = @(
+    foreach ($lbShape in @('plain', 'long')) {
+        $lbAnchor = 'If the security and device management features'
+        $lbHoldLine = if ($lbShape -eq 'long') { 'Once the hold and archive state is confirmed clear' } else { '' }
+        @{ Case = "lb-260-$lbShape-absent"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{Absent}'); Chip = 'same'; Savings = 'same'; Confidence = $(if ($lbShape -eq 'plain') { 'Medium' } else { 'Review' }); Limit = 7 }
+        @{ Case = "lb-260-$lbShape-notcovered"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{NotCovered}'); Chip = 'same'; Savings = 'same'; Confidence = $(if ($lbShape -eq 'plain') { 'Medium' } else { 'Review' }); Limit = 7 }
+        @{ Case = "lb-260-$lbShape-possible"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{Possible260}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Limit = 7 }
+        @{ Case = "lb-260-$lbShape-zero"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{Zero260}'); Drop = $lbHoldLine; Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
+        @{ Case = "lb-260-$lbShape-unknown"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{UnknownScope1}', '{UnknownScope2}'); Tail = $(if ($lbShape -eq 'plain') { @('{Conditional260}') } else { @() }); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
+        @{ Case = "lb-260-$lbShape-unknownother"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{UnknownOther1}', '{UnknownOther2}'); Tail = $(if ($lbShape -eq 'plain') { @('{Conditional260}') } else { @() }); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
+        # Owner 2026-11-07: an unresolved reach caused by an unfinished read is withheld like an UNKNOWN card (Savings 0, Review, the figure as prose, no badge)
+        @{ Case = "lb-260-$lbShape-unreach"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{UnknownReach1}', '{UnknownReach2}'); Tail = $(if ($lbShape -eq 'plain') { @('{Conditional260}') } else { @() }); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
+    }
+)
+$lbRows255 = @(
+    foreach ($lbShape in @('plain', 'scoped', 'caunk')) {
+        $lbTwin = @{ plain = 'la-255-nodev'; scoped = 'la-255-nodev-scoped'; caunk = 'la-255-nodev-caunk' }[$lbShape]
+        @{ Case = "lb-255-$lbShape-absent"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneAbsent}'); Chip = 'same'; Savings = 'same'; Confidence = $(if ($lbShape -eq 'scoped') { 'Review' } else { 'Medium' }); Limit = 9 }
+        @{ Case = "lb-255-$lbShape-notcovered"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneNotCovered}'); Chip = 'same'; Savings = 'same'; Confidence = $(if ($lbShape -eq 'scoped') { 'Review' } else { 'Medium' }); Limit = 9 }
+        @{ Case = "lb-255-$lbShape-possible"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNonePossible}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Limit = 9 }
+        @{ Case = "lb-255-$lbShape-netted"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneNetted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Limit = 9 }
+        @{ Case = "lb-255-$lbShape-unknown"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneScope0}', '{UnknownScope1}', '{UnknownScope2}'); Tail = @($(if ($lbShape -eq 'scoped') { '{Conditional255Scoped}' } else { '{Conditional255}' })); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
+        @{ Case = "lb-255-$lbShape-unknownother"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneOther1}', '{UnknownOther2}'); Tail = @($(if ($lbShape -eq 'scoped') { '{Conditional255Scoped}' } else { '{Conditional255}' })); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 11 }
+        @{ Case = "lb-255-$lbShape-unreach"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneReach1}', '{UnknownReach2}'); Tail = @($(if ($lbShape -eq 'scoped') { '{Conditional255Scoped}' } else { '{Conditional255}' })); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 11 }
+    }
+    @{ Case = 'lb-255-dev-netted'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @('{DevFoldNetted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Limit = 9 }
+    @{ Case = 'lb-255-dev-possible'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @($la255Positive, '{Possible255}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Limit = 9 }
+    @{ Case = 'lb-255-dev-unknown'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @($la255Positive, '{UnknownScope1}', '{UnknownScope2}'); Tail = @('{Conditional255}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
+    @{ Case = 'lb-255-dev-unreach'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @($la255Positive, '{UnknownReach1}', '{UnknownReach2}'); Tail = @('{Conditional255}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
+    @{ Case = 'lb-255-unloaded-netted'; Twin = 'la-255-unloaded'; Replaces = $la255Failed; With = @($la255Failed, '{Netted255}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Limit = 9 }
+    @{ Case = 'lb-255-unloaded-unknown'; Twin = 'la-255-unloaded'; Replaces = $la255Failed; With = @($la255Failed, '{UnknownScope1}', '{UnknownScope2}'); Tail = @('{Conditional255}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
+)
+$lbRows225 = @(
+    foreach ($lbArm in @(@{ Key = 'std'; Twin = 'la-225-std'; Confidence = 'Medium' }, @{ Key = 'ems3'; Twin = 'la-225-ems3'; Confidence = 'Review' }, @{ Key = 'ems5'; Twin = 'la-225-ems5'; Confidence = 'Review' })) {
+        @{ Case = "lb-225-$($lbArm.Key)-absent"; Twin = $lbArm.Twin; Replaces = $la225Mam; With = @('No Intune device management (MDM) was found, and no Intune app protection or app configuration policy is configured in this tenant.'); Offer225 = $true; Confidence = $lbArm.Confidence }
+        @{ Case = "lb-225-$($lbArm.Key)-present"; Twin = $lbArm.Twin; Replaces = $la225Mam; With = @('No Intune device management (MDM) was found, but Intune app protection policies exist in this tenant.'); Offer225 = $false; Confidence = $lbArm.Confidence }
+        @{ Case = "lb-225-$($lbArm.Key)-unknown"; Twin = $lbArm.Twin; Replaces = $la225Mam; With = @('No Intune device management (MDM) was found, and Intune app protection could not be checked this run.'); Offer225 = $false; Confidence = $lbArm.Confidence }
+    }
+)
+
+# THE MEASURED BULLET COUNTS (rendered through the real chain, 2026-11-03) of every card above, which each row asserts as its limit. The budget is 7 bullets; a row over it says why:
+#   * the twin already was: 260's longest realistic card (a -SkipEXO run: the hold hedge and the Defender for Office 365 precaution) renders 8 bullets on master, and 255's NOT RUN cards
+#     render 7 (plain), 8 (Conditional Access and Defender for Office 365 in scope) and 9 (the Conditional Access fetch failed), so a card that adds nothing is over by what it was;
+#   * the owner's own text forces it: a missing consent is TWO sentences of the owner's (260 adds both, and 255 a sentence of its own for the device fact before them), and an UNKNOWN card
+#     that books nothing quotes its figure as a sentence where the booked card wore it as a badge (+1 on the cards with no hold hedge to carry it).
+# The ABSENT, NOT COVERED, POSSIBLE and NETTED states add no bullet to 255 at all (the Intune sentence is one sentence for one sentence), and one to 260 (the sentence).
+$lbMeasured = @{
+    'lb-260-plain-absent' = 5; 'lb-260-plain-notcovered' = 5; 'lb-260-plain-possible' = 5; 'lb-260-plain-zero' = 5; 'lb-260-plain-unknown' = 7; 'lb-260-plain-unknownother' = 7; 'lb-260-plain-unreach' = 7
+    'lb-260-long-absent' = 9; 'lb-260-long-notcovered' = 9; 'lb-260-long-possible' = 9; 'lb-260-long-zero' = 8; 'lb-260-long-unknown' = 10; 'lb-260-long-unknownother' = 10; 'lb-260-long-unreach' = 10
+    'lb-255-plain-absent' = 7; 'lb-255-plain-notcovered' = 7; 'lb-255-plain-possible' = 7; 'lb-255-plain-netted' = 7; 'lb-255-plain-unknown' = 10; 'lb-255-plain-unknownother' = 9; 'lb-255-plain-unreach' = 9
+    'lb-255-scoped-absent' = 8; 'lb-255-scoped-notcovered' = 8; 'lb-255-scoped-possible' = 8; 'lb-255-scoped-netted' = 8; 'lb-255-scoped-unknown' = 11; 'lb-255-scoped-unknownother' = 10; 'lb-255-scoped-unreach' = 10
+    'lb-255-caunk-absent' = 9; 'lb-255-caunk-notcovered' = 9; 'lb-255-caunk-possible' = 9; 'lb-255-caunk-netted' = 9; 'lb-255-caunk-unknown' = 12; 'lb-255-caunk-unknownother' = 11; 'lb-255-caunk-unreach' = 11
+    'lb-255-dev-netted' = 7; 'lb-255-dev-possible' = 8; 'lb-255-dev-unknown' = 10; 'lb-255-dev-unreach' = 10; 'lb-255-unloaded-netted' = 8; 'lb-255-unloaded-unknown' = 10
+}
+foreach ($lbRow in (@($lbRows260) + @($lbRows255))) { $lbRow.Limit = $lbMeasured[$lbRow.Case] }
+Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows about Intune app protection, through the real dashboard chain' {
+    BeforeAll {
+        function script:Measure-LbWords { param([string]$Text) return @($Text -split '\s+' | Where-Object { $_ }).Count }
+        # The sentences, as the contract words them (this file's own copy), as the dashboards render them: {E} the euro sign, {PRICE} Intune Plan 1's monthly price, and so on.
+        $script:lbTokens = @{
+            Absent             = 'No Intune app protection or app configuration policy is configured in this tenant.'
+            NotCovered         = 'Intune app protection policies exist in this tenant, but none is assigned to this account.'
+            Possible260        = 'An Intune app protection policy exists in this tenant, and whether it applies to this account could not be determined, so confirm it before downgrading to Microsoft 365 Business Standard, which does not include Intune.'
+            Possible255        = 'An Intune app protection policy exists in this tenant, and whether it applies to this account could not be determined, so confirm it before downgrading to Office 365 E1, which does not include Intune.'
+            Zero260            = 'Intune app protection applies to this account, and keeping it through Intune Plan 1 ({E}{PRICE}/mo) would cost at least as much as this downgrade would be worth.'
+            Netted255          = 'Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
+            UnknownScope1      = 'App-protection requirements could not be checked because the required permission has not been consented.'
+            UnknownScope2      = 'Complete consent and rerun before acting on this downgrade.'
+            UnknownOther1      = 'Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked.'
+            UnknownOther2      = 'Rerun before acting on this downgrade.'
+            UnknownReach1      = 'Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read.'
+            UnknownReach2      = 'Rerun before acting on this downgrade.'
+            Conditional260     = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{GROSS260}/yr, shown for comparison only, not booked here.'
+            Conditional255     = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{GROSS255}/yr, shown for comparison only, not booked here.'
+            Conditional255Scoped = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{PRE255SCOPED}/yr, shown for comparison only, not booked here.'
+            DevicesNoneAbsent  = 'No Intune-enrolled devices were found for this account and no Intune app protection or app configuration policy is configured in this tenant, so no Intune dependency was detected.'
+            DevicesNoneNotCovered = 'No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but none is assigned to this account.'
+            DevicesNonePossible = 'No Intune-enrolled devices were found for this account, but an Intune app protection policy exists in this tenant and whether it applies to this account could not be determined, so confirm it before downgrading.'
+            DevicesNoneNetted  = 'No Intune-enrolled devices were found for this account, but Intune app protection applies to it, so this comparison keeps that protection through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
+            DevicesNoneScope0  = 'No Intune-enrolled devices were found for this account.'
+            DevicesNoneOther1  = 'No Intune-enrolled devices were found for this account, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked.'
+            DevicesNoneReach1  = 'No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read.'
+            DevFoldNetted      = 'Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
+        }
+        $script:lbPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+        $script:lbGross260 = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+        $script:lbGross255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $script:lbNet255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+        # the scoped shape (Conditional Access and Defender for Office 365 in scope): the figure before the leg is already net of their add-backs
+        $script:lbPre255Scoped = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'AAD_PREMIUM') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+        $script:lbNet255Scoped = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'AAD_PREMIUM') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+        # A token ({Name}) is a sentence of the table, {E} the euro sign, {PRICE} Intune Plan 1's monthly price, {GROSS260} / {GROSS255} the figures before the leg: all as the scenarios format them (N2, the host's culture).
+        function script:Expand-LbToken {
+            param([AllowEmptyString()][string]$Text)
+            $t = $Text
+            if ($script:lbTokens.ContainsKey($t.Trim('{', '}'))) { $t = $script:lbTokens[$t.Trim('{', '}')] }
+            return $t.Replace('{E}', [string]$script:cwEur).Replace('{PRICE}', $script:lbPrice.ToString('N2')).Replace('{GROSS260}', $script:lbGross260.ToString('N2')).Replace('{GROSS255}', $script:lbGross255.ToString('N2')).Replace('{PRE255SCOPED}', $script:lbPre255Scoped.ToString('N2'))
+        }
+        # The twin's bullets with the evidence's put where the scenario puts them.
+        function script:Get-LbExpectedBullets {
+            param([string[]]$Twin, [hashtable]$Row)
+            $out = [System.Collections.Generic.List[string]]::new()
+            $anchored = $false
+            foreach ($bullet in $Twin) {
+                $b = $bullet
+                if ($Row.ContainsKey('Drop') -and $Row.Drop -and $b -clike "$($Row.Drop)*") { continue }
+                if ($Row.ContainsKey('Replaces') -and $Row.Replaces -and $b -ceq $Row.Replaces) { foreach ($w in $Row.With) { [void]$out.Add((Expand-LbToken $w)) }; continue }
+                if ($Row.ContainsKey('Anchor') -and -not $anchored -and $b -clike "$($Row.Anchor)*") { foreach ($m in $Row.Mam) { [void]$out.Add((Expand-LbToken $m)) }; $anchored = $true }
+                if ($Row.ContainsKey('Offer225') -and $Row.Offer225) { $b = $b -creplace ' once app protection use is reviewed\.$', '.' }
+                [void]$out.Add($b)
+            }
+            if ($Row.ContainsKey('Tail')) { foreach ($t in $Row.Tail) { [void]$out.Add((Expand-LbToken $t)) } }
+            return , @($out)
+        }
+        function script:Assert-LbWholeBullets {
+            param([string]$Case)
+            $all = @(Get-CwBullets $script:cwCards[$Case])
+            $all.Count | Should -BeGreaterThan 1 -Because "$Case : the card renders as a bullet list"
+            foreach ($b in $all) {
+                $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Case : a bullet opens on a capital: $b"
+                $b | Should -Match '[.!?]$' -Because "$Case : a bullet is a whole sentence: $b"
+                (Measure-LbWords $b) | Should -BeLessOrEqual 40 -Because "$Case : rendered bullet over 40 words: $b"
+            }
+        }
+        # The chips and money fields of a case against its twin.
+        function script:Assert-LbMoney {
+            param([string]$Case, [string]$Twin, [hashtable]$Row)
+            $chips = @(Get-CwChips $script:cwCards[$Case])
+            $twinChips = @(Get-CwChips $script:cwCards[$Twin])
+            $caseRow = $script:cwRows[$Case]; $twinRow = $script:cwRows[$Twin]
+            $cell = $caseRow.'Estimated Annual Savings (EUR)'
+            $cell | Should -BeOfType ([decimal]) -Because "$Case : the savings cell is present and typed"
+            switch ($Row.Savings) {
+                'same' { $cell | Should -Be $twinRow.'Estimated Annual Savings (EUR)'; $chips.Count | Should -Be $twinChips.Count; if ($twinChips.Count -gt 0) { $chips[0] | Should -BeExactly $twinChips[0] } }
+                'net'  {
+                    $pre = $script:lbGross255; $net = $script:lbNet255
+                    if ($Case -like 'lb-255-scoped-*') { $pre = $script:lbPre255Scoped; $net = $script:lbNet255Scoped }
+                    $cell | Should -Be $net
+                    $chips.Count | Should -Be 1 -Because "$Case chips: $($chips -join ' | ')"
+                    $chips[0] | Should -BeExactly $twinChips[0].Replace($pre.ToString('N2'), $net.ToString('N2')) -Because 'the badge is the twin''s with the net figure'
+                }
+                'zero' { $cell | Should -Be 0; $chips.Count | Should -Be 0 -Because "$Case : a card that books nothing wears no euro badge" }
+            }
+            $got = @(Get-CwCallouts $script:cwCards[$Case]); $want = @(Get-CwCallouts $script:cwCards[$Twin])
+            $got.Count | Should -Be $want.Count
+            for ($i = 0; $i -lt $want.Count; $i++) { $got[$i] | Should -BeExactly $want[$i] -Because "$Case : callout $($i + 1) is the twin's" }
+            $caseRow.'Assessment Tier' | Should -Be $twinRow.'Assessment Tier'
+        }
+    }
+
+    It 'node is present, so no rendered-chain case of this Describe is skipped (a missing node fails here, it is never a pass)' {
+        # (the file-level $script:cwHasNode is a discovery-phase variable: the run phase asks again)
+        [bool](Get-Command node -ErrorAction SilentlyContinue) | Should -BeTrue -Because 'the cards below are rendered through the emitted dashboard JavaScript'
+        foreach ($name in @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' })) { $script:cwCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
+        @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' }).Count | Should -Be 55 -Because 'the 260, 255 and 225 cases below (46 before the unresolved-reach cases of 2026-11-07, six more, then the three 255 not-covered cases of the PR #397 review): nothing dropped out of the build'
+    }
+
+    It 'the cards over the 7-bullet budget are exactly the disclosed ones, each at its measured count (a limit cannot be raised without this list changing)' -ForEach @(@{ Measured = $lbMeasured }) {
+        $over = @($Measured.GetEnumerator() | Where-Object { $_.Value -gt 7 } | ForEach-Object { $_.Key } | Sort-Object)
+        $over.Count | Should -Be 29 -Because '22 before the five over-budget unresolved-reach cards of 2026-11-07 (260 long, 255 plain, scoped, caunk and dev), then the 255 scoped and caunk not-covered cards of the PR #397 review, at their absent twins'' counts'
+        @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-260-plain-*' -and $_.Value -gt 7 }).Count | Should -Be 0 -Because '260''s plain card stays within the budget in every state'
+        @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-255-*' -and $_.Value -gt 7 }).Count | Should -Be 22 -Because 'sixteen before the four unresolved-reach cards of 2026-11-07 (plain, scoped, caunk, dev), each withheld like an UNKNOWN card and over the budget by the same sentences, and the scoped and caunk not-covered cards of the PR #397 review (two more), at their absent twins'' counts'
+    }
+    It 'the checks can FAIL: a 45-word bullet and a card of eight sentences are both refused' -Skip:(-not $script:cwHasNode) {
+        { Assert-LbWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'
+        @(Get-CwBullets $script:cwCards['syn-eight']).Count | Should -Be 8 -Because 'non-vacuity of the bullet counter the rows below use'
+    }
+
+    Context '260 -- the Business Premium to Business Standard card, in every state of the evidence' {
+        It '260 <Case>: the twin''s bullets with the evidence''s sentences where the scenario puts them, every bullet whole and within 40 words, the budget measured' -Skip:(-not $script:cwHasNode) -ForEach $lbRows260 {
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $expected = Get-LbExpectedBullets -Twin $twinBullets -Row $PSItem
+            $got = @(Get-CwBullets $script:cwCards[$Case])
+            $got.Count | Should -Be $expected.Count -Because "$Case renders: $($got -join ' | ')"
+            for ($i = 0; $i -lt $expected.Count; $i++) { $got[$i] | Should -BeExactly $expected[$i] -Because "$Case : bullet $($i + 1) of $($expected.Count)" }
+            Assert-LbWholeBullets $Case
+            $got.Count | Should -BeLessOrEqual $Limit -Because "$Case : $($got.Count) bullets against the declared limit $Limit (the twin renders $($twinBullets.Count))"
+        }
+
+        It '260 <Case>: the money and claim fields are the owner''s: Savings (typed, then the value), <Confidence>, Tier 2, Priority 260, no claim stamp' -Skip:(-not $script:cwHasNode) -ForEach $lbRows260 {
+            Assert-LbMoney -Case $Case -Twin $Twin -Row $PSItem
+            $row = $script:cwRows[$Case]
+            $row.'Assessment Confidence' | Should -BeExactly $Confidence
+            $row.'Assessment Category' | Should -BeExactly 'Business Premium Review'
+            $rec = @($script:cwRecs[$Case])[0]
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Tier | Should -Be 2
+            $rec.Priority | Should -Be 260
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'the base card stamps nothing, as on master'
+            $script:cwTexts[$Case] | Should -Not -Match '(?i)\bunused\b|every user'
+        }
+
+        It '260 the zero and UNKNOWN cards carry no booking voice and no money label (the euro badge matches "Potential annual savings"), the figure of an UNKNOWN card is prose' -Skip:(-not $script:cwHasNode) -ForEach @('lb-260-plain-zero', 'lb-260-long-zero', 'lb-260-plain-unknown', 'lb-260-long-unknown', 'lb-260-plain-unknownother') {
+            $script:cwTexts[$_] | Should -Not -Match 'Potential annual savings'
+            $script:cwCards[$_] | Should -Not -Match 'Potential annual savings'
+            @(Get-CwChips $script:cwCards[$_]).Count | Should -Be 0
+            (@(Get-CwBullets $script:cwCards[$_]) -join ' | ') | Should -Not -Match '(?i)\bsaves\b|\bfrees?\b'
+        }
+
+        It '260 the booked arm on a synthetic price list (Business Premium priced so the pair saves 10.00 a month): the net, 37.20, is the badge, at Review, with the Netted sentence a bullet of its own' -Skip:(-not $script:cwHasNode) {
+            $row = $script:cwRows['lb-260-synthetic-netted']
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 37.20
+            $script:cwRows['lb-260-synthetic-none'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:cwRows['lb-260-synthetic-none'].'Estimated Annual Savings (EUR)' | Should -Be 120.00 -Because 'the twin books the whole pair'
+            $row.'Assessment Confidence' | Should -BeExactly 'Review'
+            @(Get-CwBullets $script:cwCards['lb-260-synthetic-netted']) | Should -Contain (Expand-LbToken '{Netted255}')
+            $chips = @(Get-CwChips $script:cwCards['lb-260-synthetic-netted'])
+            $chips.Count | Should -Be 1
+            $chips[0] | Should -BeLike ('*' + ([decimal]37.20).ToString('N2') + '*')
+            Assert-LbWholeBullets 'lb-260-synthetic-netted'
+        }
+    }
+
+    Context '255 -- the Microsoft 365 E3 to Office 365 E1 card, in the states the owner''s rules turn on' {
+        It '255 <Case>: master''s Intune bullet is replaced by the evidence''s, and the twin''s other bullets stand word for word' -Skip:(-not $script:cwHasNode) -ForEach $lbRows255 {
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $expected = Get-LbExpectedBullets -Twin $twinBullets -Row $PSItem
+            $got = @(Get-CwBullets $script:cwCards[$Case])
+            $got.Count | Should -Be $expected.Count -Because "$Case renders: $($got -join ' | ')"
+            for ($i = 0; $i -lt $expected.Count; $i++) { $got[$i] | Should -BeExactly $expected[$i] -Because "$Case : bullet $($i + 1) of $($expected.Count)" }
+            $got.Count | Should -BeLessOrEqual $Limit -Because "$Case : $($got.Count) bullets against the declared limit $Limit (the twin renders $($twinBullets.Count))"
+        }
+
+        It '255 <Case>: every bullet is a whole sentence (a capital, a stop, 40 words at most) except the one the card already rendered over the bar' -Skip:(-not $script:cwHasNode) -ForEach $lbRows255 {
+            foreach ($b in @(Get-CwBullets $script:cwCards[$Case])) {
+                $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Case : $b"
+                $b | Should -Match '[.!?]$' -Because "$Case : $b"
+                if ($b -match 'Intune|App-protection|app-protection|downgrade would be worth') { (Measure-LbWords $b) | Should -BeLessOrEqual 40 -Because "$Case : the bullets this lane wrote are held to 40: $b" }
+            }
+        }
+
+        It '255 <Case>: the callout is the twin''s, the badge and the money and claim fields are the owner''s (<Savings>), Review, Tier 2, Priority 255, the stamp follows the booking' -Skip:(-not $script:cwHasNode) -ForEach $lbRows255 {
+            Assert-LbMoney -Case $Case -Twin $Twin -Row $PSItem
+            $row = $script:cwRows[$Case]
+            $row.'Assessment Confidence' | Should -BeExactly $Confidence
+            $rec = @($script:cwRecs[$Case])[0]
+            $rec.Tag | Should -BeExactly 'E3_TO_E1'
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Tier | Should -Be 2
+            $rec.Priority | Should -Be 255
+            if ($Savings -eq 'zero') { $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card that books nothing claims nothing' }
+            else { (@($rec.Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'SPE_E3' }
+            $script:cwTexts[$Case] | Should -Not -Match '(?i)\bunused\b|every user'
+            $script:cwTexts[$Case] | Should -Not -BeLike '*without enrollment (MAM) was not assessed*' -Because 'the collector ran, so "not assessed" would be false'
+        }
+
+        It '255 the zero card (Intune Plan 1 priced above what the downgrade saves, a synthetic list): Savings 0, Review, no stamp, no badge, no booking voice, the reason in a bullet of its own' -Skip:(-not $script:cwHasNode) {
+            $row = $script:cwRows['lb-255-synthetic-zero']
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+            $row.'Assessment Confidence' | Should -BeExactly 'Review'
+            @(Get-CwChips $script:cwCards['lb-255-synthetic-zero']).Count | Should -Be 0
+            $script:cwTexts['lb-255-synthetic-zero'] | Should -Not -Match 'Potential annual savings|\bsaves\b|\bfrees?\b|freeing'
+            @(@(Get-CwBullets $script:cwCards['lb-255-synthetic-zero']) | Where-Object { $_ -like 'No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and keeping that protection through Intune Plan 1*' }).Count | Should -Be 1
+            @($script:cwRecs['lb-255-synthetic-zero'])[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            Assert-LbWholeBullets 'lb-255-synthetic-zero'
+        }
+    }
+
+    Context '225 -- the zero-enrolled-devices card: the note follows the evidence, the offer waits for a review wherever app protection was not measured absent' {
+        It '225 <Case>: the twin''s bullets with the note replaced (and the offer''s review clause dropped only where app protection was measured absent), every bullet whole' -Skip:(-not $script:cwHasNode) -ForEach $lbRows225 {
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $expected = Get-LbExpectedBullets -Twin $twinBullets -Row $PSItem
+            $got = @(Get-CwBullets $script:cwCards[$Case])
+            $got.Count | Should -Be $expected.Count -Because "$Case renders: $($got -join ' | ')"
+            for ($i = 0; $i -lt $expected.Count; $i++) { $got[$i] | Should -BeExactly $expected[$i] -Because "$Case : bullet $($i + 1) of $($expected.Count)" }
+            $got.Count | Should -Be $twinBullets.Count -Because 'the note is one sentence for one sentence: no bullet is added'
+            $got.Count | Should -BeLessOrEqual 7
+            foreach ($b in $got) {
+                $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Case : $b"
+                $b | Should -Match '[.!?]$' -Because "$Case : $b"
+                # the EMS E5 suite sentence is the one bullet that was already over the bar on master (44 words); every bullet this lane wrote is within it
+                if ($b -notlike 'Enterprise Mobility + Security E5 is a suite*') { (Measure-LbWords $b) | Should -BeLessOrEqual 40 -Because "$Case : $b" }
+            }
+            if (-not $Offer225) { $script:cwTexts[$Case] | Should -BeLike '*once app protection use is reviewed.*' -Because 'app protection was not measured absent, so the offer still waits for the review' }
+            else { $script:cwTexts[$Case] | Should -Not -BeLike '*app protection use is reviewed*' -Because 'app protection was measured absent, so there is nothing to review' }
+        }
+
+        It '225 <Case>: nothing is booked or claimed (Savings 0 as a decimal, Tier 2, <Confidence>, Priority 225, no stamp), no chip, no callout of its own' -Skip:(-not $script:cwHasNode) -ForEach $lbRows225 {
+            $row = $script:cwRows[$Case]
+            $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+            $row.'Assessment Confidence' | Should -BeExactly $Confidence
+            $rec = @($script:cwRecs[$Case])[0]
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Priority | Should -Be 225
+            @($rec.Metadata.Keys).Count | Should -Be 0
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count
+            $script:cwTexts[$Case] | Should -Not -Match '(?i)entirely unused|appears unused|MDM/MAM'
+        }
+    }
+
+    Context 'NOT RUN -- the existing cases are the cards master writes (the evidence changed nothing for a tenant the collector never saw)' {
+        It 'the twins carry the NOT RUN sentences: 255''s three Intune sentences and 225''s note are the ones of master, word for word' -Skip:(-not $script:cwHasNode) {
+            $script:cwTexts['la-255-nodev'] | Should -BeLike '*Intune app protection without enrollment (MAM) was not assessed.*'
+            $script:cwTexts['la-255-dev'] | Should -BeLike '*so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.*'
+            $script:cwTexts['la-255-unloaded'] | Should -BeLike '*The Intune device inventory could not be collected this run*'
+            $script:cwTexts['la-225-std'] | Should -BeLike '*No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.*'
+            foreach ($name in @('lb-260-plain-none', 'lb-260-long-none')) {
+                $script:cwTexts[$name] | Should -Not -BeLike '*Intune app protection*' -Because 'a 260 card says nothing about app protection until the collector has run'
+                $script:cwTexts[$name] | Should -BeLike '*No managed devices were found.*'
+            }
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------
+# Lane B (B2, round 2, 2026-11-03): scenario 256 (EXO_ONLY_DOWNGRADE) follows the same Intune app-protection rule as 255 and 260 whenever its downgrade removes Intune entitlement. Each case
+# (lc-256-*, built in the file-level BeforeAll) is the REAL Evaluate output through Build-UserRow, rendered through the heatmap's EMITTED JavaScript in node, and compared with its TWIN: the same
+# seat with no evidence key (lc-256-*-none, the card master writes). What this pins, per card:
+#   * the card is the twin's bullets with the evidence's sentences AFTER them and nothing else moved -- each sentence a whole bullet of its own (a capital, a stop, 40 words at most), the count
+#     measured (none is over the 7-bullet budget: the longest, an UNKNOWN card on a litigation hold or a -SkipEXO run, renders six);
+#   * the euro badge: the twin's wherever the figure is unchanged; the NET figure where the Intune Plan 1 deduction is owed; NONE on a card that books nothing and quotes no figure (the zero card,
+#     the no-price card) and none on an UNKNOWN card, whose comparison figure is prose with no label the badge matches;
+#   * the callouts are the twin's, except the Plan 2 comparison of an unverified-Exchange card, which nets the same Intune cost as the primary figure (and is figure-free on an UNKNOWN card);
+#   * the money and claim fields (Savings typed first, Confidence, the claim stamp): a card the evidence zeroes reserves no licence, master's own zero cards keep theirs;
+#   * the seat that must not move: Office 365 E3 (no Intune in its own row) is the twin's, byte for byte;
+#   * round 3 (2026-11-03): a source with no list price has no measured saving, so no card sets the cost of Intune Plan 1 against a worth (a COVERED account reads the figure-free sentence); master's own
+#     figure-free review cards (a desktop activation, the activations report missing, Defender for Office 365 with no price) print no savings figure, so a COVERED account reads that sentence there too and
+#     never "netted out of the savings figure"; and the Cloud PC prerequisite card, which books nothing and returns before the leg, follows the leg in its PROSE: the figure it quotes is the one after the
+#     deduction, none where the deduction takes it all, and the evidence's sentence stands after the figure with "Review whether the Cloud PC is still required" still last.
+# Needs node, like the other rendered-chain tests; without it the cases are skipped -- and the first test of this Describe FAILS rather than skips, so a missing node is never a pass.
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------
+$lcRows256 = @(
+    # the plain card: a Microsoft 365 E3 holder who shows email activity only, in every state of the evidence
+    @{ Case = 'lc-256-e3-absent'; Twin = 'lc-256-e3-none'; Tail = @('{Absent}'); Chip = 'same'; Savings = 'same'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
+    @{ Case = 'lc-256-e3-notcovered'; Twin = 'lc-256-e3-none'; Tail = @('{NotCovered}'); Chip = 'same'; Savings = 'same'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
+    @{ Case = 'lc-256-e3-possible'; Twin = 'lc-256-e3-none'; Tail = @('{Possible256}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
+    @{ Case = 'lc-256-e3-covered'; Twin = 'lc-256-e3-none'; Tail = @('{Netted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
+    @{ Case = 'lc-256-e3-unknown'; Twin = 'lc-256-e3-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'e3' }
+    @{ Case = 'lc-256-e3-unknownother'; Twin = 'lc-256-e3-none'; Tail = @('{UnknownOther1}', '{UnknownOther2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'e3' }
+    # Owner 2026-11-07: an unresolved reach from an unfinished read is withheld like an UNKNOWN card on every route of 256
+    @{ Case = 'lc-256-e3-unreach'; Twin = 'lc-256-e3-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'e3' }
+    # Business Premium: the seat 260's rule never reached
+    @{ Case = 'lc-256-spb-covered'; Twin = 'lc-256-spb-none'; Tail = @('{Netted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Stamp = 'SPB'; Bullets = 3; Fig = 'spb' }
+    @{ Case = 'lc-256-spb-unknown'; Twin = 'lc-256-spb-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'spb' }
+    @{ Case = 'lc-256-spb-unreach'; Twin = 'lc-256-spb-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'spb' }
+    # a -SkipEXO run: the Defender for Office 365 precaution, the unverified-Exchange note and the Plan 2 comparison (booking is zero on master already)
+    @{ Case = 'lc-256-long-covered'; Twin = 'lc-256-long-none'; Tail = @('{Netted}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'long1'; Callouts = 'plan2net' }
+    @{ Case = 'lc-256-long-unknown'; Twin = 'lc-256-long-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'long1'; Callouts = 'free' }
+    @{ Case = 'lc-256-long-unreach'; Twin = 'lc-256-long-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'long1'; Callouts = 'free' }
+    # a litigation hold: the Plan 2 route
+    @{ Case = 'lc-256-hold-covered'; Twin = 'lc-256-hold-none'; Tail = @('{Netted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'hold' }
+    @{ Case = 'lc-256-hold-unknown'; Twin = 'lc-256-hold-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'hold' }
+    @{ Case = 'lc-256-hold-unreach'; Twin = 'lc-256-hold-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'hold' }
+    # a desktop activation: master's own review card (Savings 0, the holder's annual cost as its badge, the claim stamp it always had)
+    @{ Case = 'lc-256-activ-covered'; Twin = 'lc-256-activ-none'; Tail = @('{NeedsPlan1}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'e3' }
+    @{ Case = 'lc-256-activ-unknown'; Twin = 'lc-256-activ-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 5; Fig = 'e3' }
+    @{ Case = 'lc-256-activ-unreach'; Twin = 'lc-256-activ-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 5; Fig = 'e3' }
+    # an EMS co-holder: another licence keeps Intune, so nothing is deducted and nothing is withheld
+    @{ Case = 'lc-256-ems-covered'; Twin = 'lc-256-ems-none'; Tail = @('{Survivor}'); Chip = 'same'; Savings = 'same'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
+    @{ Case = 'lc-256-ems-unknown'; Twin = 'lc-256-ems-none'; Tail = @('{UnknownSurvivor}'); Chip = 'same'; Savings = 'same'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
+    # round 3 (B2): master's other figure-free review cards -- the activations report missing, Defender for Office 365 with no list price: a COVERED account reads the figure-free sentence
+    @{ Case = 'lc-256-noact-covered'; Twin = 'lc-256-noact-none'; Tail = @('{NeedsPlan1}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'e3' }
+    @{ Case = 'lc-256-mdounp-covered'; Twin = 'lc-256-mdounp-none'; Tail = @('{NeedsPlan1}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'e3' }
+    # round 3 (B1): a source with no list price (Microsoft 365 A3 for Faculty): master's review card (Savings 0, no annual cost to show, the claim stamp it has); no worth was measured, so no worth comparison
+    @{ Case = 'lc-256-unpriced-covered'; Twin = 'lc-256-unpriced-none'; Tail = @('{NeedsPlan1}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'M365EDU_A3_FACULTY'; Bullets = 3; Fig = 'e3' }
+    @{ Case = 'lc-256-unpriced-unknown'; Twin = 'lc-256-unpriced-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'M365EDU_A3_FACULTY'; Bullets = 4; Fig = 'e3' }
+)
+# the seat the leg must not touch: Office 365 E3 holds no Intune in its own row, so the card is the twin's, in every state
+$lcRowsStill256 = @(
+    foreach ($lcSeat in @(@{ Key = 'ent'; Bullets = 2; Stamp = 'ENTERPRISEPACK' })) {
+        foreach ($lcState in @('covered', 'unknown', 'unreach')) {
+            @{ Case = "lc-256-$($lcSeat.Key)-$lcState"; Twin = "lc-256-$($lcSeat.Key)-none"; Bullets = $lcSeat.Bullets; Stamp = $lcSeat.Stamp }
+        }
+    }
+)
+# round 3 (B3): the Cloud PC prerequisite card books nothing and returns before the leg is applied, but its PROSE follows the leg. Rendered, the card is the twin's first three bullets, the figure bullet
+# (kept, or the NET figure where the deduction is owed, or none), the evidence's sentence(s), and "Review whether the Cloud PC is still required ..." last.
+$lcRowsCpc256 = @(
+    @{ Case = 'lc-256-cpc-absent'; Twin = 'lc-256-cpc-none'; Figure = 'keep'; Tail = @('{Absent}'); Bullets = 6 }
+    @{ Case = 'lc-256-cpc-possible'; Twin = 'lc-256-cpc-none'; Figure = 'keep'; Tail = @('{Possible256}'); Bullets = 6 }
+    @{ Case = 'lc-256-cpc-covered'; Twin = 'lc-256-cpc-none'; Figure = 'net'; Tail = @('{Netted}'); Bullets = 6 }
+    @{ Case = 'lc-256-cpc-unknown'; Twin = 'lc-256-cpc-none'; Figure = 'keep'; Tail = @('{UnknownScope1}', '{UnknownScope2}'); Bullets = 7 }
+    @{ Case = 'lc-256-cpc-unreach'; Twin = 'lc-256-cpc-none'; Figure = 'keep'; Tail = @('{UnknownReach1}', '{UnknownReach2}'); Bullets = 7 }
+    @{ Case = 'lc-256-cpcems-covered'; Twin = 'lc-256-cpcems-none'; Figure = 'keep'; Tail = @('{Survivor}'); Bullets = 6 }
+)
+Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows about Intune app protection, through the real dashboard chain' {
+    BeforeAll {
+        function script:Measure-LcWords { param([string]$Text) return @($Text -split '\s+' | Where-Object { $_ }).Count }
+        $script:lcEur = [string]$script:cwEur
+        function script:Get-LcPrice { param([string]$Sku) return [decimal](Get-SkuMonthlyPrice $Sku) }
+        $script:lcIntune = Get-LcPrice 'INTUNE_A'
+        # The figures before and after the Intune Plan 1 deduction (the scenario rounds the annual figure to 2 places): E3 and Business Premium to Exchange Online (Plan 1), E3 to Plan 2 (a hold),
+        # and the -SkipEXO card's two figures, each net of the Defender for Office 365 precaution (Plan 1 and the Plan 2 alternative).
+        function script:New-LcFigure {
+            param([decimal]$Monthly)
+            return @{ Pre = [math]::Round($Monthly * 12, 2); Net = [math]::Round(($Monthly - $script:lcIntune) * 12, 2) }
+        }
+        $script:lcFig = @{
+            e3    = New-LcFigure ((Get-LcPrice 'SPE_E3') - (Get-LcPrice 'EXCHANGESTANDARD'))
+            spb   = New-LcFigure ((Get-LcPrice 'SPB') - (Get-LcPrice 'EXCHANGESTANDARD'))
+            hold  = New-LcFigure ((Get-LcPrice 'SPE_E3') - (Get-LcPrice 'EXCHANGEENTERPRISE'))
+            long1 = New-LcFigure ((Get-LcPrice 'SPE_E3') - (Get-LcPrice 'EXCHANGESTANDARD') - (Get-LcPrice 'ATP_ENTERPRISE'))
+            long2 = New-LcFigure ((Get-LcPrice 'SPE_E3') - (Get-LcPrice 'EXCHANGEENTERPRISE') - (Get-LcPrice 'ATP_ENTERPRISE'))
+        }
+        # The sentences, as the contract words them (this file's own copy), as the dashboards render them (" -- " reads ", ").
+        $script:lcTokens = @{
+            Absent          = 'No Intune app protection or app configuration policy is configured in this tenant.'
+            NotCovered      = 'Intune app protection policies exist in this tenant, but none is assigned to this account.'
+            Possible256     = 'An Intune app protection policy exists in this tenant, and whether it applies to this account could not be determined, so confirm it before downgrading to Exchange Online (Plan 1), which does not include Intune.'
+            Netted          = 'Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
+            NeedsPlan1      = 'Intune app protection applies to this account, and keeping it after this downgrade would need Intune Plan 1 ({E}{PRICE}/mo).'
+            UnknownScope1   = 'App-protection requirements could not be checked because the required permission has not been consented.'
+            UnknownScope2   = 'Complete consent and rerun before acting on this downgrade.'
+            UnknownOther1   = 'Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked.'
+            UnknownOther2   = 'Rerun before acting on this downgrade.'
+            UnknownReach1   = 'Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read.'
+            UnknownReach2   = 'Rerun before acting on this downgrade.'
+            Conditional     = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{GROSS}/yr, shown for comparison only, not booked here.'
+            Survivor        = 'Intune app protection applies to this account, and another license on this account keeps providing Intune after this downgrade.'
+            UnknownSurvivor = 'Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
+        }
+        function script:Expand-LcToken {
+            param([string]$Token, [string]$Fig)
+            $t = $script:lcTokens[$Token.Trim('{', '}')]
+            if ($null -eq $t) { throw "no sentence for $Token" }
+            return $t.Replace('{E}', $script:lcEur).Replace('{PRICE}', $script:lcIntune.ToString('N2')).Replace('{GROSS}', $script:lcFig[$Fig].Pre.ToString('N2'))
+        }
+        function script:Assert-LcWholeBullets {
+            param([string]$Name)
+            $all = @(Get-CwBullets $script:cwCards[$Name])
+            $all.Count | Should -BeGreaterThan 1 -Because "$Name : the card renders as a bullet list"
+            foreach ($b in $all) {
+                $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Name : a bullet opens on a capital: $b"
+                $b | Should -Match '[.!?]$' -Because "$Name : a bullet is a whole sentence: $b"
+                (Measure-LcWords $b) | Should -BeLessOrEqual 40 -Because "$Name : rendered bullet over 40 words: $b"
+            }
+        }
+        # The callouts the card should carry: the twin's, except the Plan 2 comparison of the unverified-Exchange card.
+        function script:Get-LcExpectedCallouts {
+            param([string[]]$TwinCallouts, [string]$Mode)
+            $want = [System.Collections.Generic.List[string]]::new()
+            foreach ($callout in $TwinCallouts) { [void]$want.Add($callout) }
+            switch ($Mode) {
+                'plan2net' {
+                    $want.Count | Should -Be 2
+                    $one = $script:lcFig.long1; $two = $script:lcFig.long2
+                    $want[1] = $want[1].Replace($script:lcEur + $two.Pre.ToString('N2'), $script:lcEur + $two.Net.ToString('N2')).Replace($script:lcEur + $one.Pre.ToString('N2'), $script:lcEur + $one.Net.ToString('N2'))
+                    $want[1] | Should -Not -BeExactly $TwinCallouts[1] -Because 'non-vacuity: both figures of the Plan 2 comparison move'
+                }
+                'free' {
+                    $want.Count | Should -Be 2
+                    $want[1] = 'Note: Exchange Online mailbox data is not available for this account, litigation hold and archive status could not be verified.'
+                }
+            }
+            return , $want.ToArray()
+        }
+        # The chips and the money fields of a case against its twin.
+        function script:Assert-LcMoney {
+            param([string]$Name, [string]$TwinName, [hashtable]$Spec)
+            $gotChips = @(Get-CwChips $script:cwCards[$Name]); $twinChips = @(Get-CwChips $script:cwCards[$TwinName])
+            $caseRow = $script:cwRows[$Name]; $twinRow = $script:cwRows[$TwinName]
+            $cell = $caseRow.'Estimated Annual Savings (EUR)'
+            $cell | Should -BeOfType ([decimal]) -Because "$Name : the savings cell is present and typed"
+            switch ($Spec.Savings) {
+                'same' { $cell | Should -Be $twinRow.'Estimated Annual Savings (EUR)'; $gotChips.Count | Should -Be $twinChips.Count; if ($twinChips.Count -gt 0) { $gotChips[0] | Should -BeExactly $twinChips[0] } }
+                'net' {
+                    $f = $script:lcFig[$Spec.Fig]
+                    $cell | Should -Be $f.Net
+                    $twinRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+                    $twinRow.'Estimated Annual Savings (EUR)' | Should -Be $f.Pre -Because 'non-vacuity: the twin books the figure before the deduction'
+                    $gotChips.Count | Should -Be 1 -Because "$Name chips: $($gotChips -join ' | ')"
+                    $gotChips[0] | Should -BeExactly $twinChips[0].Replace($f.Pre.ToString('N2'), $f.Net.ToString('N2')) -Because 'the badge is the twin''s with the net figure'
+                }
+                'zero' { $cell | Should -Be 0; $gotChips.Count | Should -Be 0 -Because "$Name : a card that books nothing wears no euro badge" }
+            }
+            $got = @(Get-CwCallouts $script:cwCards[$Name]); $want = Get-LcExpectedCallouts -TwinCallouts @(Get-CwCallouts $script:cwCards[$TwinName]) -Mode $(if ($Spec.ContainsKey('Callouts')) { $Spec.Callouts } else { '' })
+            $got.Count | Should -Be $want.Count
+            for ($i = 0; $i -lt $want.Count; $i++) { $got[$i] | Should -BeExactly $want[$i] -Because "$Name : callout $($i + 1)" }
+            $caseRow.'Assessment Tier' | Should -Be $twinRow.'Assessment Tier'
+        }
+    }
+
+    It 'node is present, so no rendered-chain case of this Describe is skipped (a missing node fails here, it is never a pass)' {
+        [bool](Get-Command node -ErrorAction SilentlyContinue) | Should -BeTrue -Because 'the cards below are rendered through the emitted dashboard JavaScript'
+        foreach ($name in @($script:cwRows.Keys | Where-Object { $_ -like 'lc-256-*' })) { $script:cwCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
+        @($script:cwRows.Keys | Where-Object { $_ -like 'lc-256-*' }).Count | Should -Be 52 -Because 'the 256 cases (45 before the seven unresolved-reach cases of 2026-11-07): nothing dropped out of the build'
+    }
+
+    It 'the check can FAIL: a 45-word bullet is refused' -Skip:(-not $script:cwHasNode) {
+        { Assert-LcWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'
+    }
+
+    Context 'the twins carry master''s cards (the evidence changed nothing for a tenant the collector never saw)' {
+        It '<Name>: no sentence about app protection, and the money sentence of master''s card' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Name = 'lc-256-e3-none'; Savings = 'Potential annual savings' }
+            @{ Name = 'lc-256-spb-none'; Savings = 'Potential annual savings' }
+            @{ Name = 'lc-256-hold-none'; Savings = 'Potential annual savings' }
+            @{ Name = 'lc-256-ems-none'; Savings = 'Potential annual savings' }
+            @{ Name = 'lc-256-activ-none'; Savings = 'Annual cost' }
+            @{ Name = 'lc-256-long-none'; Savings = 'Potential annual savings' }
+            @{ Name = 'lc-256-cpc-none'; Savings = '' }
+            @{ Name = 'lc-256-cpcems-none'; Savings = '' }
+            @{ Name = 'lc-256-ent-none'; Savings = 'Potential annual savings' }
+            @{ Name = 'lc-256-unpriced-none'; Savings = '' }
+            @{ Name = 'lc-256-noact-none'; Savings = 'Annual cost' }
+            @{ Name = 'lc-256-mdounp-none'; Savings = 'Annual cost' }
+        ) {
+            $script:cwTexts[$Name] | Should -Not -Match '(?i)app.protection|Intune Plan 1|keeps providing Intune'
+            if ($Savings) { $script:cwTexts[$Name] | Should -BeLike ('*' + $Savings + ': *') }
+        }
+    }
+
+    Context '256 -- the card in every state of the evidence' {
+        It '256 <Case>: the twin''s bullets with the evidence''s sentences after them, every bullet whole and within 40 words, the count measured and inside the 7-bullet budget' -Skip:(-not $script:cwHasNode) -ForEach $lcRows256 {
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $wantBullets = [System.Collections.Generic.List[string]]::new()
+            foreach ($b in $twinBullets) { [void]$wantBullets.Add($b) }
+            foreach ($t in $Tail) { [void]$wantBullets.Add((Expand-LcToken $t $Fig)) }
+            $gotBullets = @(Get-CwBullets $script:cwCards[$Case])
+            $gotBullets.Count | Should -Be $wantBullets.Count -Because "$Case renders: $($gotBullets -join ' | ')"
+            for ($i = 0; $i -lt $wantBullets.Count; $i++) { $gotBullets[$i] | Should -BeExactly $wantBullets[$i] -Because "$Case : bullet $($i + 1) of $($wantBullets.Count)" }
+            Assert-LcWholeBullets $Case
+            $gotBullets.Count | Should -Be $Bullets -Because "$Case : the measured count (the twin renders $($twinBullets.Count))"
+            $gotBullets.Count | Should -BeLessOrEqual 7
+        }
+
+        It '256 <Case>: the badge, the callouts and the money and claim fields are the owner''s: Savings (typed, then the value) <Savings>, <Confidence>, Tier 2, Priority 256, the stamp follows the booking' -Skip:(-not $script:cwHasNode) -ForEach $lcRows256 {
+            Assert-LcMoney -Name $Case -TwinName $Twin -Spec $PSItem
+            $gotRow = $script:cwRows[$Case]
+            $gotRow.'Assessment Confidence' | Should -BeExactly $Confidence
+            $gotRow.'Assessment Category' | Should -BeExactly 'Exchange-Only Downgrade'
+            $gotRec = @($script:cwRecs[$Case])[0]
+            $gotRec.Tag | Should -BeExactly 'EXO_ONLY_DOWNGRADE'
+            $gotRec.Savings | Should -BeOfType ([decimal])
+            $gotRec.Tier | Should -Be 2
+            $gotRec.Priority | Should -Be 256
+            if ($Stamp) { (@($gotRec.Metadata.FlaggedSkus) -join '|') | Should -BeExactly $Stamp } else { $gotRec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card the evidence zeroes reserves no licence' }
+            $script:cwTexts[$Case] | Should -Not -BeLike '*was not assessed*' -Because 'the collector ran, so "not assessed" would be false'
+        }
+
+        It '256 <Case>: a card that books nothing from the evidence carries no booking voice and no money label (the euro badge matches "Potential annual savings")' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'lc-256-e3-unknown' }, @{ Case = 'lc-256-e3-unknownother' }, @{ Case = 'lc-256-spb-unknown' }, @{ Case = 'lc-256-hold-unknown' }, @{ Case = 'lc-256-long-unknown' }
+        ) {
+            $script:cwTexts[$Case] | Should -Not -Match 'Potential annual savings'
+            $script:cwCards[$Case] | Should -Not -Match 'Potential annual savings'
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            (@(Get-CwBullets $script:cwCards[$Case]) -join ' | ') | Should -Not -Match '(?i)\bsaves\b|\bfrees?\b'
+            @(@(Get-CwBullets $script:cwCards[$Case]) | Where-Object { $_ -like 'Once app-protection requirements are checked and none applies, this downgrade would be worth about*/yr, shown for comparison only, not booked here.' }).Count | Should -Be 1 -Because 'the comparison figure is one bullet of its own'
+        }
+    }
+
+    Context '256 -- the seats the leg must not touch' {
+        It '256 <Case>: the card is the twin''s, bullet for bullet, badge for badge, callout for callout and word for word' -Skip:(-not $script:cwHasNode) -ForEach $lcRowsStill256 {
+            $script:cwTexts[$Case] | Should -BeExactly $script:cwTexts[$Twin]
+            $script:cwCards[$Case] | Should -BeExactly $script:cwCards[$Twin]
+            @(Get-CwBullets $script:cwCards[$Case]).Count | Should -Be $Bullets
+            $gotRow = $script:cwRows[$Case]
+            $gotRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $gotRow.'Estimated Annual Savings (EUR)' | Should -Be $script:cwRows[$Twin].'Estimated Annual Savings (EUR)'
+            $gotRow.'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence'
+            $gotRec = @($script:cwRecs[$Case])[0]
+            (@($gotRec.Metadata.FlaggedSkus) -join '|') | Should -BeExactly $Stamp
+        }
+    }
+
+    Context '256 -- the Cloud PC prerequisite card follows the leg in its prose and nowhere else (round 3, B3)' {
+        It 'the twin is master''s card: five bullets, the figure sentence fourth and "Review whether the Cloud PC is still required" last' -Skip:(-not $script:cwHasNode) {
+            $twin = @(Get-CwBullets $script:cwCards['lc-256-cpc-none'])
+            $twin.Count | Should -Be 5
+            $twin[3] | Should -BeExactly ('If the Cloud PC dependency is ruled out, the change could free approximately ' + $script:lcEur + $script:lcFig.e3.Pre.ToString('N2') + '/yr.')
+            $twin[4] | Should -BeLike 'Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.'
+            @(Get-CwChips $script:cwCards['lc-256-cpc-none']).Count | Should -Be 0
+        }
+
+        It '256 <Case>: the twin''s bullets, the figure (<Figure>), the evidence''s sentence(s), then "Review whether ..." last; every bullet whole and within 40 words, <Bullets> bullets in the 7-bullet budget' -Skip:(-not $script:cwHasNode) -ForEach $lcRowsCpc256 {
+            $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
+            $twinBullets.Count | Should -Be 5 -Because 'non-vacuity: the twin is master''s five-bullet card'
+            $figureBullet = switch ($Figure) {
+                'keep' { $twinBullets[3] }
+                'net' {
+                    $f = $script:lcFig.e3
+                    $twinBullets[3] | Should -BeLike ('*' + $f.Pre.ToString('N2') + '/yr.') -Because 'non-vacuity: the twin quotes the figure before the deduction'
+                    $twinBullets[3].Replace($f.Pre.ToString('N2'), $f.Net.ToString('N2'))
+                }
+            }
+            $want = [System.Collections.Generic.List[string]]::new()
+            foreach ($b in $twinBullets[0..2]) { [void]$want.Add($b) }
+            [void]$want.Add($figureBullet)
+            foreach ($t in $Tail) { [void]$want.Add((Expand-LcToken $t 'e3')) }
+            [void]$want.Add($twinBullets[4])
+            $got = @(Get-CwBullets $script:cwCards[$Case])
+            $got.Count | Should -Be $want.Count -Because "$Case renders: $($got -join ' | ')"
+            for ($i = 0; $i -lt $want.Count; $i++) { $got[$i] | Should -BeExactly $want[$i] -Because "$Case : bullet $($i + 1) of $($want.Count)" }
+            $got.Count | Should -Be $Bullets -Because "$Case : the measured count (the twin renders $($twinBullets.Count))"
+            $got.Count | Should -BeLessOrEqual 7
+            $got[-1] | Should -BeLike 'Review whether the Cloud PC is still required*' -Because 'the closing action stays last'
+            Assert-LcWholeBullets $Case
+            if ($Figure -eq 'net') {
+                $script:cwTexts[$Case] | Should -Not -BeLike ('*' + $script:lcFig.e3.Pre.ToString('N2') + '*') -Because 'a figure quoted for a COVERED account is the figure after the deduction'
+            }
+        }
+
+        It '256 <Case>: the blocker''s money and claim fields are untouched: Savings 0 (typed first), Review, Tier 2, the stamp master gives it, no badge, no callout' -Skip:(-not $script:cwHasNode) -ForEach $lcRowsCpc256 {
+            Assert-LcMoney -Name $Case -TwinName $Twin -Spec @{ Savings = 'same'; Fig = 'e3' }
+            $gotRow = $script:cwRows[$Case]
+            $gotRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $gotRow.'Estimated Annual Savings (EUR)' | Should -Be 0
+            $gotRow.'Assessment Confidence' | Should -BeExactly 'Review'
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+            @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
+            $gotRec = @($script:cwRecs[$Case])[0]
+            $gotRec.Savings | Should -BeOfType ([decimal])
+            $gotRec.Savings | Should -Be 0
+            $gotRec.Tier | Should -Be 2
+            (@($gotRec.Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'SPE_E3'
+        }
+    }
+
+    Context '256 -- the cards the shipped price list cannot reach (a synthetic list for Intune Plan 1)' {
+        It 'the deduction takes the whole saving (Intune Plan 1 at 100.00): Savings 0 at Review, no stamp, no badge and no "Annual cost", no booking voice, the reason a bullet of its own' -Skip:(-not $script:cwHasNode) {
+            $holder = (Get-LcPrice 'SPE_E3').ToString('N2')
+            $reason = 'Intune app protection applies to this account, and keeping it through Intune Plan 1 (' + $script:lcEur + ([decimal]100).ToString('N2') + '/mo) would cost at least as much as this downgrade would be worth.'
+            $gotRow = $script:cwRows['lc-256-synthetic-zero']
+            $gotRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $gotRow.'Estimated Annual Savings (EUR)' | Should -Be 0
+            $gotRow.'Assessment Confidence' | Should -BeExactly 'Review'
+            $wantBullets = @(
+                "Holds Microsoft 365 E3 ($($script:lcEur)$holder/mo) but shows activity in email only (20 emails in the reporting period).",
+                'A standalone Exchange Online (Plan 1) may be worth reviewing.',
+                $reason
+            )
+            $gotBullets = @(Get-CwBullets $script:cwCards['lc-256-synthetic-zero'])
+            $gotBullets.Count | Should -Be $wantBullets.Count -Because ($gotBullets -join ' | ')
+            for ($i = 0; $i -lt $wantBullets.Count; $i++) { $gotBullets[$i] | Should -BeExactly $wantBullets[$i] -Because "bullet $($i + 1)" }
+            @(Get-CwChips $script:cwCards['lc-256-synthetic-zero']).Count | Should -Be 0
+            $script:cwTexts['lc-256-synthetic-zero'] | Should -Not -Match 'Potential annual savings|Annual cost|(?i)\bsaves\b|\bfrees?\b|\bfreeing\b'
+            @($script:cwRecs['lc-256-synthetic-zero'])[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            Assert-LcWholeBullets 'lc-256-synthetic-zero'
+        }
+
+        It 'the same on an unverified-Exchange run: the Defender for Office 365 precaution says what it was netted out of (not "the figure"), the callouts are master''s figure-free ones, and the card is four bullets' -Skip:(-not $script:cwHasNode) {
+            $bullets = @(Get-CwBullets $script:cwCards['lc-256-synthetic-zero-long'])
+            $bullets.Count | Should -Be 4
+            $bullets[2] | Should -BeExactly 'Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of what this downgrade would be worth as a precaution.'
+            $bullets[3] | Should -BeLike 'Intune app protection applies to this account, and keeping it through Intune Plan 1 (*/mo) would cost at least as much as this downgrade would be worth.'
+            @(Get-CwChips $script:cwCards['lc-256-synthetic-zero-long']).Count | Should -Be 0
+            $callouts = @(Get-CwCallouts $script:cwCards['lc-256-synthetic-zero-long'])
+            $callouts.Count | Should -Be 2
+            $callouts[1] | Should -BeExactly 'Note: Exchange Online mailbox data is not available for this account, litigation hold and archive status could not be verified.'
+            $script:cwRows['lc-256-synthetic-zero-long'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:cwRows['lc-256-synthetic-zero-long'].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (Measure-LcWords $bullets[2]) | Should -BeLessOrEqual 40
+            $script:cwTexts['lc-256-synthetic-zero-long'] | Should -Not -Match 'Potential annual savings|Annual cost'
+            Assert-LcWholeBullets 'lc-256-synthetic-zero-long'
+        }
+
+        It 'Intune Plan 1 has no list price: Savings 0 at Review, no stamp, no badge, the reason a bullet of its own' -Skip:(-not $script:cwHasNode) {
+            $bullets = @(Get-CwBullets $script:cwCards['lc-256-synthetic-noprice'])
+            $bullets.Count | Should -Be 3
+            $bullets[2] | Should -BeExactly 'Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
+            @(Get-CwChips $script:cwCards['lc-256-synthetic-noprice']).Count | Should -Be 0
+            $script:cwRows['lc-256-synthetic-noprice'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:cwRows['lc-256-synthetic-noprice'].'Estimated Annual Savings (EUR)' | Should -Be 0
+            $script:cwRows['lc-256-synthetic-noprice'].'Assessment Confidence' | Should -BeExactly 'Review'
+            @($script:cwRecs['lc-256-synthetic-noprice'])[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $script:cwTexts['lc-256-synthetic-noprice'] | Should -Not -Match 'Potential annual savings|Annual cost'
+            Assert-LcWholeBullets 'lc-256-synthetic-noprice'
+        }
+
+        It 'the Plan 2 comparison nets the same Intune cost, and a Plan 2 figure the deduction consumes is never quoted (Business Premium, Intune Plan 1 at 12.00, an unverified-Exchange run)' -Skip:(-not $script:cwHasNode) {
+            $callouts = @(Get-CwCallouts $script:cwCards['lc-256-synthetic-consumed'])
+            $callouts.Count | Should -Be 2
+            $callouts[1] | Should -BeLike '*downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference*'
+            $callouts[1] | Should -Not -Match ([regex]::Escape($script:lcEur)) -Because 'the callout quotes no Plan 2 figure'
+            @(Get-CwBullets $script:cwCards['lc-256-synthetic-consumed']) | Should -Contain ('Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 (' + $script:lcEur + ([decimal]12).ToString('N2') + '/mo, netted out of the savings figure).')
+            $script:cwRows['lc-256-synthetic-consumed'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:cwRows['lc-256-synthetic-consumed'].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because 'the unverified run books nothing, as on master'
+            Assert-LcWholeBullets 'lc-256-synthetic-consumed'
+        }
+
+        It 'the Cloud PC card when the deduction takes the whole saving (Intune Plan 1 at 100.00): no figure sentence, the reason in its place, "Review whether ..." still last' -Skip:(-not $script:cwHasNode) {
+            $twin = @(Get-CwBullets $script:cwCards['lc-256-cpc-none'])
+            $got = @(Get-CwBullets $script:cwCards['lc-256-cpc-zero'])
+            $want = @($twin[0], $twin[1], $twin[2], ('Intune app protection applies to this account, and keeping it through Intune Plan 1 (' + $script:lcEur + ([decimal]100).ToString('N2') + '/mo) would cost at least as much as this downgrade would be worth.'), $twin[4])
+            $got.Count | Should -Be $want.Count -Because ($got -join ' | ')
+            for ($i = 0; $i -lt $want.Count; $i++) { $got[$i] | Should -BeExactly $want[$i] -Because "bullet $($i + 1)" }
+            $script:cwTexts['lc-256-cpc-zero'] | Should -Not -Match 'could free approximately|Potential annual savings|Annual cost'
+            @(Get-CwChips $script:cwCards['lc-256-cpc-zero']).Count | Should -Be 0
+            $script:cwRows['lc-256-cpc-zero'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:cwRows['lc-256-cpc-zero'].'Estimated Annual Savings (EUR)' | Should -Be 0
+            $script:cwRows['lc-256-cpc-zero'].'Assessment Confidence' | Should -BeExactly 'Review'
+            (@(@($script:cwRecs['lc-256-cpc-zero'])[0].Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'SPE_E3' -Because 'master''s blocker keeps the stamp it has'
+            Assert-LcWholeBullets 'lc-256-cpc-zero'
+        }
+
+        It 'the Cloud PC card when Intune Plan 1 has no list price: no figure sentence, the reason in its place, "Review whether ..." still last' -Skip:(-not $script:cwHasNode) {
+            $twin = @(Get-CwBullets $script:cwCards['lc-256-cpc-none'])
+            $got = @(Get-CwBullets $script:cwCards['lc-256-cpc-noprice'])
+            $want = @($twin[0], $twin[1], $twin[2], 'Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.', $twin[4])
+            $got.Count | Should -Be $want.Count -Because ($got -join ' | ')
+            for ($i = 0; $i -lt $want.Count; $i++) { $got[$i] | Should -BeExactly $want[$i] -Because "bullet $($i + 1)" }
+            $script:cwTexts['lc-256-cpc-noprice'] | Should -Not -Match 'could free approximately|Potential annual savings|Annual cost'
+            @(Get-CwChips $script:cwCards['lc-256-cpc-noprice']).Count | Should -Be 0
+            $script:cwRows['lc-256-cpc-noprice'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:cwRows['lc-256-cpc-noprice'].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (@(@($script:cwRecs['lc-256-cpc-noprice'])[0].Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'SPE_E3'
+            Assert-LcWholeBullets 'lc-256-cpc-noprice'
+        }
+    }
+
+    Context '256 -- round 3 measured: the longest bullet and the longest card of every 256 case stay inside the bars (40 words, 7 bullets)' {
+        It 'every lc-256 case renders at most 7 bullets, none over 40 words (the longest card is the UNKNOWN Cloud PC card at seven)' -Skip:(-not $script:cwHasNode) {
+            $mostBullets = 0; $mostWords = 0
+            foreach ($name in @($script:cwRows.Keys | Where-Object { $_ -like 'lc-256-*' })) {
+                $all = @(Get-CwBullets $script:cwCards[$name])
+                $all.Count | Should -BeLessOrEqual 7 -Because "$name : $($all.Count) bullets"
+                if ($all.Count -gt $mostBullets) { $mostBullets = $all.Count }
+                foreach ($b in $all) { $w = Measure-LcWords $b; if ($w -gt $mostWords) { $mostWords = $w }; $w | Should -BeLessOrEqual 40 -Because "$name : $b" }
+            }
+            $mostBullets | Should -Be 7 -Because 'non-vacuity: the UNKNOWN Cloud PC card is at the budget'
+            $mostWords | Should -BeGreaterThan 30 -Because 'non-vacuity: the sweep reaches the long bullets'
         }
     }
 }

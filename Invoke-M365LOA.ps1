@@ -498,6 +498,32 @@ foreach ($sku in $SkuInventoryData.SubscribedSkus) {
     }
 }
 
+# Intune app protection evidence (EntraCollection's Get-IntuneAppProtectionEvidence, handed on by Get-EntraData): the collector's own result when that is a
+# dictionary, else the NOT-RUN default, so the key is always present. The default says nothing was read (Loaded and Complete $false, FailureReason
+# 'NotRun'); it never says that no policy exists, and a reader that finds the key absent reads it the same way. "Completely enumerated" is decided only by
+# Helpers' Test-EvidenceEnumerationComplete. Computed here, ahead of the tenant table below, so that the table gains one plain line and no closing brace in
+# column 1 (the pins in OrchestratorGuards.Tests.ps1 read the table up to its first one).
+$_intuneAppProtection = if ($EntraData.IntuneAppProtection -is [System.Collections.IDictionary]) { $EntraData.IntuneAppProtection } else {
+    @{
+        Family                   = 'IntuneAppProtection'
+        Loaded                   = $false
+        Complete                 = $false
+        FailureReason            = 'NotRun'
+        UnreadSources            = [string[]]@()
+        PolicyCount              = 0
+        TypeCounts               = @{}
+        UnsupportedTypes         = [string[]]@()
+        ScopeComplete            = $false
+        AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+        PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+        CoveredUpns              = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        PossiblyCoveredUpns      = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        UnresolvedUpns           = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        UnresolvedAllExcept      = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+        RegistrationsRead        = $false
+    }
+}
+
 $TenantContext = @{
     SkuData         = $SkuData
     Lookups         = $Lookups
@@ -622,6 +648,7 @@ $TenantContext = @{
     LkpCloudPcDaysSinceSignIn = $SkuInventoryData.LkpCloudPcDaysSinceSignIn
     # Intune device data
     ManagedDevicesLoaded = if ($EntraData.ManagedDevicesLoaded) { $true } else { $false }
+    IntuneAppProtection  = $_intuneAppProtection
     # PIM/admin-role/CA fetch success flags (RC2 finding #69) -- each $true only when that
     # specific Graph fetch reached its success point, so 200-EntraP2Downgrade can tell a
     # genuinely-empty result apart from a failed one instead of asserting confirmed absence.
