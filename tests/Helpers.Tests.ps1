@@ -11971,3 +11971,940 @@ Describe 'Retired licences -- the catalogue retiredSkus map and its two readers 
         (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-SkuRetiredMonth') | Should -BeTrue
     }
 }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Per-licence state evidence and the shared grace decision (owner policy 2026-11-02, "per window"): a licence whose OWN
+# assignment state changed less than the arm's window ago is deferred; an unknown date keeps today's decision. These
+# Describes pin the four helpers; nothing here changes a scenario or a figure.
+# ---------------------------------------------------------------------------------------------------------------------
+
+Describe 'Get-LoaLicenseStateEvidence -- each licence keeps the date of its OWN assignment state' {
+    BeforeAll {
+        # Every instant below is Kind=Utc, so no expectation depends on the zone of the machine running the suite.
+        $script:lseAsOf = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $script:lseMap = @{ 'g-tp' = 'M365_TEAMS_PREMIUM'; 'g-pbi' = 'POWER_BI_PRO'; 'g-e3' = 'SPE_E3' }
+        function script:New-LseRow {
+            # One licenseAssignmentStates row the way Graph hands it over: a hashtable.
+            param([string]$SkuId, $Updated, [string]$Group = '')
+            return @{ skuId = $SkuId; assignedByGroup = $(if ($Group) { $Group } else { $null }); state = 'Active'; error = 'None'; lastUpdatedDateTime = $Updated }
+        }
+        function script:Get-LseEvidence {
+            param($Rows, $Map = $script:lseMap, $AsOf = $script:lseAsOf)
+            return Get-LoaLicenseStateEvidence -AssignmentStates $Rows -SkuIdToPartNumber $Map -AsOfUtc $AsOf
+        }
+    }
+
+    It 'keeps one entry per licence with its own date: a recent add-on is not made mature by an old licence beside it' {
+        $ev = Get-LseEvidence @((New-LseRow 'g-tp' '2026-10-29T12:00:00Z'), (New-LseRow 'g-pbi' '2025-01-01T00:00:00Z'))
+        $ev.Count | Should -Be 2
+        $ev['M365_TEAMS_PREMIUM'].LastChangeUtc | Should -Be ([datetime]::new(2026, 10, 29, 12, 0, 0, [System.DateTimeKind]::Utc))
+        $ev['POWER_BI_PRO'].LastChangeUtc | Should -Be ([datetime]::new(2025, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc))
+        # CONTROL: the same two rows with the dates swapped swap the entries, so no date is shared or read from the wrong row.
+        $swapped = Get-LseEvidence @((New-LseRow 'g-tp' '2025-01-01T00:00:00Z'), (New-LseRow 'g-pbi' '2026-10-29T12:00:00Z'))
+        $swapped['M365_TEAMS_PREMIUM'].LastChangeUtc.Year | Should -Be 2025
+        $swapped['POWER_BI_PRO'].LastChangeUtc.Year | Should -Be 2026
+    }
+
+    It 'answers a lookup in any letter case, and two spellings of one part number are ONE entry' {
+        $ev = Get-LseEvidence @((New-LseRow 'a' '2026-01-01T00:00:00Z'), (New-LseRow 'b' '2026-02-01T00:00:00Z')) @{ 'a' = 'POWER_BI_PRO'; 'b' = 'power_bi_pro' }
+        $ev.Count | Should -Be 1 -Because 'the map keys case-insensitively, like ctx.LicenseGroupsBySku'
+        $ev['Power_Bi_Pro'].LastChangeUtc.Month | Should -Be 2 -Because 'of the two rows the newer state change counts'
+        $ev.ContainsKey('power_bi_pro') | Should -BeTrue
+        # CONTROL: a licence the rows do not name is not there.
+        $ev.ContainsKey('SPE_E3') | Should -BeFalse
+    }
+
+    It 'a licence held directly AND by group has two rows: the latest valid date wins, whatever the row order' {
+        $older = New-LseRow 'g-tp' '2024-01-01T00:00:00Z'
+        $newer = New-LseRow 'g-tp' '2026-11-01T00:00:00Z' 'group-1'
+        foreach ($rows in @(@($older, $newer), @($newer, $older))) {
+            $ev = Get-LseEvidence $rows
+            $ev.Count | Should -Be 1
+            $ev['M365_TEAMS_PREMIUM'].LastChangeUtc | Should -Be ([datetime]::new(2026, 11, 1, 0, 0, 0, [System.DateTimeKind]::Utc))
+        }
+        # CONTROL: either row alone gives its own date, so the winner is chosen and not simply the first or the last row.
+        (Get-LseEvidence @($older))['M365_TEAMS_PREMIUM'].LastChangeUtc.Year | Should -Be 2024
+        (Get-LseEvidence @($newer))['M365_TEAMS_PREMIUM'].LastChangeUtc.Year | Should -Be 2026
+    }
+
+    It 'empty and null input give an EMPTY MAP, never $null' {
+        foreach ($case in @(
+                @{ Name = 'null states'; States = $null; Map = $script:lseMap },
+                @{ Name = 'empty states'; States = @(); Map = $script:lseMap },
+                @{ Name = 'a list holding only $null'; States = @($null); Map = $null },
+                @{ Name = 'null states and a null map'; States = $null; Map = $null })) {
+            $ev = Get-LseEvidence $case.States $case.Map
+            ($ev -is [hashtable]) | Should -BeTrue -Because $case.Name
+            $ev.Count | Should -Be 0 -Because $case.Name
+        }
+        # CONTROL: one real row gives one entry.
+        (Get-LseEvidence @((New-LseRow 'g-tp' '2026-10-29T12:00:00Z'))).Count | Should -Be 1
+    }
+
+    It 'Missing, Invalid and Future are kept apart, and none of them carries a date' {
+        $ev = Get-LseEvidence @(
+            (New-LseRow 'g-tp' ''),
+            (New-LseRow 'g-pbi' 'not a date'),
+            (New-LseRow 'g-e3' '2027-01-01T00:00:00Z'),
+            (New-LseRow 'blank-spaces' '   '),
+            (New-LseRow 'blank-null' $null))
+        $ev['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Missing'
+        $ev['POWER_BI_PRO'].Quality | Should -Be 'Invalid'
+        $ev['SPE_E3'].Quality | Should -Be 'Future'
+        $ev['blank-spaces'].Quality | Should -Be 'Missing'
+        $ev['blank-null'].Quality | Should -Be 'Missing'
+        foreach ($key in $ev.Keys) { ($null -eq $ev[$key].LastChangeUtc) | Should -BeTrue -Because "$key is not Valid, so it holds no date" }
+        # CONTROL: a readable past date is Valid and carries it.
+        $valid = Get-LseEvidence @((New-LseRow 'g-tp' '2026-10-29T12:00:00Z'))
+        $valid['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Valid'
+        ($null -eq $valid['M365_TEAMS_PREMIUM'].LastChangeUtc) | Should -BeFalse
+    }
+
+    It 'several rows for one licence: Valid beats Future beats Invalid beats Missing (<Name>)' -ForEach @(
+        @{ Name = 'valid beside future'; Dates = @('2026-01-01T00:00:00Z', '2030-01-01T00:00:00Z'); Quality = 'Valid'; Year = 2026 }
+        @{ Name = 'future beside valid'; Dates = @('2030-01-01T00:00:00Z', '2026-01-01T00:00:00Z'); Quality = 'Valid'; Year = 2026 }
+        @{ Name = 'valid beside invalid'; Dates = @('garbage', '2026-01-01T00:00:00Z'); Quality = 'Valid'; Year = 2026 }
+        @{ Name = 'valid beside blank'; Dates = @('', '2026-01-01T00:00:00Z'); Quality = 'Valid'; Year = 2026 }
+        @{ Name = 'future beside invalid'; Dates = @('garbage', '2030-01-01T00:00:00Z'); Quality = 'Future'; Year = 0 }
+        @{ Name = 'invalid beside blank'; Dates = @('', 'garbage'); Quality = 'Invalid'; Year = 0 }
+        @{ Name = 'two blanks'; Dates = @('', $null); Quality = 'Missing'; Year = 0 }
+    ) {
+        $rows = @($Dates | ForEach-Object { New-LseRow 'g-tp' $_ })
+        $ev = Get-LseEvidence $rows
+        $ev['M365_TEAMS_PREMIUM'].Quality | Should -Be $Quality
+        if ($Year -gt 0) { $ev['M365_TEAMS_PREMIUM'].LastChangeUtc.Year | Should -Be $Year } else { ($null -eq $ev['M365_TEAMS_PREMIUM'].LastChangeUtc) | Should -BeTrue }
+    }
+
+    It 'a date AT the read instant is Valid and one second later is Future (the boundary and its controls)' {
+        (Get-LseEvidence @((New-LseRow 'g-tp' '2026-11-03T12:00:00Z')))['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Valid'
+        (Get-LseEvidence @((New-LseRow 'g-tp' '2026-11-03T11:59:59Z')))['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Valid'
+        (Get-LseEvidence @((New-LseRow 'g-tp' '2026-11-03T12:00:01Z')))['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Future'
+    }
+
+    It 'a text with an offset is read as the instant it names: <Text> is <Utc> UTC' -ForEach @(
+        @{ Text = '2026-10-04T14:00:00+02:00'; Utc = '2026-10-04 12:00:00' }
+        @{ Text = '2026-10-04T14:00:00-05:00'; Utc = '2026-10-04 19:00:00' }
+        @{ Text = '2026-10-04T14:00:00+05:30'; Utc = '2026-10-04 08:30:00' }
+        @{ Text = '2026-10-04T12:00:00Z'; Utc = '2026-10-04 12:00:00' }
+        @{ Text = '2026-10-04T12:00:00.5000000Z'; Utc = '2026-10-04 12:00:00.5' }
+        @{ Text = ' 2026-10-04T12:00:00Z '; Utc = '2026-10-04 12:00:00' }
+    ) {
+        # Offsets that differ from each other, so a parse that depends on the zone of the machine cannot pass for all of them.
+        $expected = [datetime]::SpecifyKind([datetime]::Parse($Utc, [System.Globalization.CultureInfo]::InvariantCulture), [System.DateTimeKind]::Utc)
+        $ev = Get-LseEvidence @((New-LseRow 'g-tp' $Text))
+        $ev['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Valid'
+        $ev['M365_TEAMS_PREMIUM'].LastChangeUtc | Should -Be $expected
+        $ev['M365_TEAMS_PREMIUM'].LastChangeUtc.Kind | Should -Be 'Utc'
+    }
+
+    It 'a text with no zone is UTC on every machine, never the local time' {
+        foreach ($case in @(
+                @{ Text = '2026-10-04T12:00:00'; Hour = 12 },
+                @{ Text = '2026-10-04 12:00:00'; Hour = 12 },
+                @{ Text = '2026-10-04'; Hour = 0 })) {
+            $got = (Get-LseEvidence @((New-LseRow 'g-tp' $case.Text)))['M365_TEAMS_PREMIUM'].LastChangeUtc
+            $got.Kind | Should -Be 'Utc' -Because $case.Text
+            $got.Hour | Should -Be $case.Hour -Because $case.Text
+            $got.Day | Should -Be 4 -Because $case.Text
+        }
+    }
+
+    It 'a [datetime] or [datetimeoffset] value (a deserialiser that already read the text) names the same instant whatever its Kind' {
+        $instant = [datetime]::new(2026, 10, 4, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $values = [ordered]@{
+            'Kind Utc'         = $instant
+            'Kind Local'       = $instant.ToLocalTime()
+            'Kind Unspecified' = [datetime]::SpecifyKind($instant, [System.DateTimeKind]::Unspecified)
+            'offset +05:30'    = [datetimeoffset]::new(2026, 10, 4, 17, 30, 0, [timespan]::FromHours(5.5))
+            'offset -08:00'    = [datetimeoffset]::new(2026, 10, 4, 4, 0, 0, [timespan]::FromHours(-8))
+        }
+        foreach ($name in $values.Keys) {
+            $got = (Get-LseEvidence @((New-LseRow 'g-tp' $values[$name])))['M365_TEAMS_PREMIUM']
+            $got.Quality | Should -Be 'Valid' -Because $name
+            $got.LastChangeUtc | Should -Be $instant -Because $name
+            $got.LastChangeUtc.Kind | Should -Be 'Utc' -Because $name
+        }
+    }
+
+    It 'the part number is the map entry; an unmapped skuId, a null map and a map that is not a dictionary keep the raw skuId' {
+        $row = New-LseRow 'g-tp' '2026-10-04T12:00:00Z'
+        $typed = [System.Collections.Generic.Dictionary[string, string]]::new()
+        $typed['g-tp'] = 'M365_TEAMS_PREMIUM'
+        foreach ($map in @($script:lseMap, $typed)) {
+            $ev = Get-LseEvidence @($row) $map
+            $ev.ContainsKey('M365_TEAMS_PREMIUM') | Should -BeTrue -Because $map.GetType().Name
+            $ev.ContainsKey('g-tp') | Should -BeFalse -Because 'CONTROL: a mapped skuId is keyed by its part number, not by the raw id'
+        }
+        foreach ($case in @(
+                @{ Name = 'a map without this skuId'; Map = @{ 'other-id' = 'SPE_E3' } },
+                @{ Name = 'a null map'; Map = $null },
+                @{ Name = 'a string'; Map = 'not a map' },
+                @{ Name = 'an array'; Map = @('g-tp', 'M365_TEAMS_PREMIUM') },
+                @{ Name = 'a map entry that is blank'; Map = @{ 'g-tp' = '  ' } })) {
+            $ev = Get-LseEvidence @($row) $case.Map
+            $ev.Count | Should -Be 1 -Because $case.Name
+            $ev.ContainsKey('g-tp') | Should -BeTrue -Because $case.Name
+        }
+    }
+
+    It 'rows that cannot be read are skipped without an error, and the readable row beside them is kept' {
+        $good = New-LseRow 'g-tp' '2026-10-04T12:00:00Z'
+        # Every odd row carries a LATER date, so one that leaked into the entry would move it.
+        $odd = @(
+            $null,
+            'a string',
+            42,
+            [pscustomobject]@{ skuId = 'g-tp'; lastUpdatedDateTime = '2026-10-05T00:00:00Z' },
+            @{ lastUpdatedDateTime = '2026-10-05T00:00:00Z' },
+            @{ skuId = ''; lastUpdatedDateTime = '2026-10-05T00:00:00Z' },
+            @{ skuId = '   '; lastUpdatedDateTime = '2026-10-05T00:00:00Z' },
+            @{ skuId = $null; lastUpdatedDateTime = '2026-10-05T00:00:00Z' })
+        $rows = @($odd) + @($good)
+        { Get-LseEvidence $rows } | Should -Not -Throw
+        $ev = Get-LseEvidence $rows
+        $ev.Count | Should -Be 1
+        $ev['M365_TEAMS_PREMIUM'].LastChangeUtc.Day | Should -Be 4
+        # CONTROL: the same odd rows alone leave an empty map.
+        (Get-LseEvidence $odd).Count | Should -Be 0
+    }
+
+    It 'takes the rows as an array, a typed list or one bare row' {
+        $row = New-LseRow 'g-tp' '2026-10-04T12:00:00Z'
+        $list = [System.Collections.Generic.List[hashtable]]::new()
+        $list.Add($row)
+        foreach ($rows in @(@($row), $list, $row)) {
+            $ev = Get-LseEvidence $rows
+            $ev.Count | Should -Be 1
+            $ev['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Valid'
+        }
+    }
+
+    It 'AsOfUtc is brought to UTC: a Local and an Unspecified value classify rows like the Utc one' {
+        $utc = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $asOfs = [ordered]@{
+            'Kind Utc'         = $utc
+            'Kind Local'       = $utc.ToLocalTime()
+            'Kind Unspecified' = [datetime]::SpecifyKind($utc, [System.DateTimeKind]::Unspecified)
+        }
+        foreach ($name in $asOfs.Keys) {
+            # Half an hour either side of the read instant: any zone offset beyond 30 minutes moves one of the rows across the line if Kind is ignored.
+            $ev = Get-LseEvidence @((New-LseRow 'g-tp' '2026-11-03T11:30:00Z'), (New-LseRow 'g-pbi' '2026-11-03T12:30:00Z')) $script:lseMap $asOfs[$name]
+            $ev['M365_TEAMS_PREMIUM'].Quality | Should -Be 'Valid' -Because $name
+            $ev['POWER_BI_PRO'].Quality | Should -Be 'Future' -Because $name
+        }
+    }
+
+    It 'an entry holds exactly LastChangeUtc and Quality, the date is Kind Utc, and the result is a hashtable' {
+        $ev = Get-LseEvidence @((New-LseRow 'g-tp' '2026-10-29T12:00:00Z'), (New-LseRow 'g-pbi' 'nope'))
+        ($ev -is [hashtable]) | Should -BeTrue
+        (($ev['M365_TEAMS_PREMIUM'].Keys | Sort-Object) -join ',') | Should -Be 'LastChangeUtc,Quality'
+        (($ev['POWER_BI_PRO'].Keys | Sort-Object) -join ',') | Should -Be 'LastChangeUtc,Quality'
+        $ev['M365_TEAMS_PREMIUM'].LastChangeUtc | Should -BeOfType ([datetime])
+        $ev['M365_TEAMS_PREMIUM'].LastChangeUtc.Kind | Should -Be 'Utc'
+        # A map of ONE entry stays a map (a function that returns a one-element collection unrolls it).
+        $one = Get-LseEvidence @((New-LseRow 'g-tp' '2026-10-29T12:00:00Z'))
+        ($one -is [hashtable]) | Should -BeTrue
+    }
+
+    It 'has no default for the instant it reads against: the function keeps no clock of its own' {
+        $parameter = (Get-Command Get-LoaLicenseStateEvidence).Parameters['AsOfUtc']
+        @($parameter.Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] } | Where-Object { $_.Mandatory }).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Get-LicenseGraceDecision -- a licence younger than its window is deferred; anything unknown is not' {
+    BeforeAll {
+        $script:lgdRun = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+        function script:New-LgdEvidence {
+            param([datetime]$Last)
+            return @{ LastChangeUtc = $Last; Quality = 'Valid' }
+        }
+    }
+
+    It 'a licence one second short of its window is deferred, with the days held and the days left' {
+        $d = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddDays(-90).AddSeconds(1)) -RunUtc $script:lgdRun -WindowDays '90'
+        $d.Deferred | Should -BeTrue
+        $d.Quality | Should -Be 'Valid'
+        $d.DaysHeld | Should -Be 89
+        $d.DaysRemaining | Should -Be 1
+        $d.WindowDays | Should -Be 90
+        $d.ElapsedDays | Should -BeLessThan 90
+        $d.ElapsedDays | Should -BeGreaterThan 89.99
+    }
+
+    It 'AT the full window it is no longer deferred, and past it neither (the controls beside the case above)' {
+        $at = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddDays(-90)) -RunUtc $script:lgdRun -WindowDays '90'
+        $at.Deferred | Should -BeFalse
+        ($null -eq $at.DaysRemaining) | Should -BeTrue
+        $at.DaysHeld | Should -Be 90
+        $at.ElapsedDays | Should -Be 90
+        $at.Quality | Should -Be 'Valid'
+        $after = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddDays(-90).AddSeconds(-1)) -RunUtc $script:lgdRun -WindowDays '90'
+        $after.Deferred | Should -BeFalse
+        $after.DaysHeld | Should -Be 90
+        ($null -eq $after.DaysRemaining) | Should -BeTrue
+    }
+
+    It 'a fraction of a day: 5.3 days of 90 is 5 held and 85 left (held rounds down, left rounds up)' {
+        $d = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddDays(-5.3)) -RunUtc $script:lgdRun -WindowDays 90
+        $d.DaysHeld | Should -Be 5
+        $d.DaysRemaining | Should -Be 85
+        $d.Deferred | Should -BeTrue
+    }
+
+    It 'a change at the run instant itself is held for no time: deferred, 0 days held, the whole window left' {
+        $d = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun) -RunUtc $script:lgdRun -WindowDays 90
+        $d.Quality | Should -Be 'Valid'
+        $d.Deferred | Should -BeTrue
+        $d.DaysHeld | Should -Be 0
+        $d.DaysRemaining | Should -Be 90
+        $d.ElapsedDays | Should -Be 0
+    }
+
+    It 'a window is read as whole days: <Label> is <Expected>' -ForEach @(
+        @{ Label = "'27'"; Window = '27'; Expected = 27 }
+        @{ Label = '27'; Window = 27; Expected = 27 }
+        @{ Label = "' 27 '"; Window = ' 27 '; Expected = 27 }
+        @{ Label = "'90'"; Window = '90'; Expected = 90 }
+        @{ Label = '1'; Window = 1; Expected = 1 }
+    ) {
+        $d = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddDays(-0.5)) -RunUtc $script:lgdRun -WindowDays $Window
+        $d.WindowDays | Should -Be $Expected
+        $d.WindowDays | Should -BeOfType ([int])
+        $d.Deferred | Should -BeTrue
+    }
+
+    It 'a window that is not a whole number of days is NO window and never defers: <Label>' -ForEach @(
+        @{ Label = '0'; Window = 0 }
+        @{ Label = "''"; Window = '' }
+        @{ Label = '$null'; Window = $null }
+        @{ Label = "'abc'"; Window = 'abc' }
+        @{ Label = '-5'; Window = -5 }
+        @{ Label = "'90 days'"; Window = '90 days' }
+        @{ Label = '27.5'; Window = 27.5 }
+        @{ Label = "'   '"; Window = '   ' }
+    ) {
+        $evidence = New-LgdEvidence $script:lgdRun.AddDays(-5)
+        $d = Get-LicenseGraceDecision -Evidence $evidence -RunUtc $script:lgdRun -WindowDays $Window
+        $d.Deferred | Should -BeFalse
+        ($null -eq $d.WindowDays) | Should -BeTrue
+        ($null -eq $d.DaysRemaining) | Should -BeTrue
+        $d.DaysHeld | Should -Be 5 -Because 'the evidence is still read; only the window is unknown'
+        # CONTROL: the same evidence under a real window defers.
+        (Get-LicenseGraceDecision -Evidence $evidence -RunUtc $script:lgdRun -WindowDays 27).Deferred | Should -BeTrue
+    }
+
+    It 'a window of one day defers a change 12 hours old and releases one 36 hours old' {
+        (Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddHours(-12)) -RunUtc $script:lgdRun -WindowDays 1).Deferred | Should -BeTrue
+        (Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddHours(-36)) -RunUtc $script:lgdRun -WindowDays 1).Deferred | Should -BeFalse
+    }
+
+    It 'a Valid date later than the run is Future: not deferred, no day counts (the run instant itself is the control)' {
+        $d = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddSeconds(1)) -RunUtc $script:lgdRun -WindowDays 90
+        $d.Quality | Should -Be 'Future'
+        $d.Deferred | Should -BeFalse
+        ($null -eq $d.ElapsedDays) | Should -BeTrue
+        ($null -eq $d.DaysHeld) | Should -BeTrue
+        ($null -eq $d.DaysRemaining) | Should -BeTrue
+        $d.WindowDays | Should -Be 90
+        (Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun) -RunUtc $script:lgdRun -WindowDays 90).Quality | Should -Be 'Valid'
+    }
+
+    It 'no evidence, and evidence that is not Valid, never defers; the quality is passed on (<Label>)' -ForEach @(
+        @{ Label = 'null'; Evidence = $null; Quality = 'Missing' }
+        @{ Label = 'Missing'; Evidence = @{ Quality = 'Missing'; LastChangeUtc = $null }; Quality = 'Missing' }
+        @{ Label = 'Invalid with a recent date beside it'; Evidence = @{ Quality = 'Invalid'; LastChangeUtc = [datetime]::new(2026, 11, 2, 12, 0, 0, [System.DateTimeKind]::Utc) }; Quality = 'Invalid' }
+        @{ Label = 'Future with a recent date beside it'; Evidence = @{ Quality = 'Future'; LastChangeUtc = [datetime]::new(2026, 11, 2, 12, 0, 0, [System.DateTimeKind]::Utc) }; Quality = 'Future' }
+        @{ Label = 'no Quality key'; Evidence = @{ LastChangeUtc = [datetime]::new(2026, 11, 2, 12, 0, 0, [System.DateTimeKind]::Utc) }; Quality = 'Missing' }
+        @{ Label = 'a blank Quality'; Evidence = @{ Quality = '  '; LastChangeUtc = [datetime]::new(2026, 11, 2, 12, 0, 0, [System.DateTimeKind]::Utc) }; Quality = 'Missing' }
+        @{ Label = 'an entry that is not a dictionary'; Evidence = 'Valid'; Quality = 'Missing' }
+    ) {
+        $d = Get-LicenseGraceDecision -Evidence $Evidence -RunUtc $script:lgdRun -WindowDays 90
+        $d.Quality | Should -Be $Quality
+        $d.Deferred | Should -BeFalse
+        ($null -eq $d.DaysRemaining) | Should -BeTrue
+        # CONTROL: a Valid entry with the same date defers, so it is the quality that decides.
+        (Get-LicenseGraceDecision -Evidence (New-LgdEvidence ([datetime]::new(2026, 11, 2, 12, 0, 0, [System.DateTimeKind]::Utc))) -RunUtc $script:lgdRun -WindowDays 90).Deferred | Should -BeTrue
+    }
+
+    It 'a Valid entry that carries no [datetime] is Invalid and never defers: <Label>' -ForEach @(
+        @{ Label = 'no LastChangeUtc key'; Evidence = @{ Quality = 'Valid' } }
+        @{ Label = 'a null date'; Evidence = @{ Quality = 'Valid'; LastChangeUtc = $null } }
+        @{ Label = 'a date written as text'; Evidence = @{ Quality = 'Valid'; LastChangeUtc = '2026-11-02T12:00:00Z' } }
+    ) {
+        $d = Get-LicenseGraceDecision -Evidence $Evidence -RunUtc $script:lgdRun -WindowDays 90
+        $d.Quality | Should -Be 'Invalid'
+        $d.Deferred | Should -BeFalse
+        ($null -eq $d.ElapsedDays) | Should -BeTrue
+    }
+
+    It 'Kind is not trusted: Local and Unspecified instants are brought to UTC before they are subtracted' {
+        $run = $script:lgdRun
+        $expected = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $run.AddDays(-10)) -RunUtc $run -WindowDays 90
+        $expected.DaysHeld | Should -Be 10
+        $expected.ElapsedDays | Should -Be 10
+        foreach ($case in @(
+                @{ Name = 'a Local run and a Utc date'; Run = $run.ToLocalTime(); Last = $run.AddDays(-10) },
+                @{ Name = 'a Utc run and a Local date'; Run = $run; Last = $run.AddDays(-10).ToLocalTime() },
+                @{ Name = 'both Local'; Run = $run.ToLocalTime(); Last = $run.AddDays(-10).ToLocalTime() },
+                @{ Name = 'both Unspecified'; Run = [datetime]::SpecifyKind($run, [System.DateTimeKind]::Unspecified); Last = [datetime]::SpecifyKind($run.AddDays(-10), [System.DateTimeKind]::Unspecified) })) {
+            $d = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $case.Last) -RunUtc $case.Run -WindowDays 90
+            $d.ElapsedDays | Should -Be 10 -Because $case.Name
+            $d.Deferred | Should -BeTrue -Because $case.Name
+        }
+    }
+
+    It 'reads no clock: the same distance gives the same answer in 2001 as in 2026' {
+        $run2001 = [datetime]::new(2001, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+        $d = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $run2001.AddDays(-5)) -RunUtc $run2001 -WindowDays 90
+        $d.Deferred | Should -BeTrue -Because 'a function that measured against the current time would see twenty-five years here'
+        $d.DaysHeld | Should -Be 5
+        $d.DaysRemaining | Should -Be 85
+        # CONTROL: the same distance in 2026.
+        $d2026 = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddDays(-5)) -RunUtc $script:lgdRun -WindowDays 90
+        $d2026.DaysHeld | Should -Be 5
+        $d2026.DaysRemaining | Should -Be 85
+    }
+
+    It 'returns a hashtable of exactly six keys, typed, for a deferred licence and for no evidence' {
+        $deferred = Get-LicenseGraceDecision -Evidence (New-LgdEvidence $script:lgdRun.AddDays(-5)) -RunUtc $script:lgdRun -WindowDays 90
+        $none = Get-LicenseGraceDecision -Evidence $null -RunUtc $script:lgdRun -WindowDays 90
+        foreach ($d in @($deferred, $none)) {
+            ($d -is [hashtable]) | Should -BeTrue
+            (($d.Keys | Sort-Object) -join ',') | Should -Be 'DaysHeld,DaysRemaining,Deferred,ElapsedDays,Quality,WindowDays'
+            $d.Deferred | Should -BeOfType ([bool])
+        }
+        $deferred.ElapsedDays | Should -BeOfType ([double])
+        $deferred.DaysHeld | Should -BeOfType ([int])
+        $deferred.DaysRemaining | Should -BeOfType ([int])
+        $deferred.WindowDays | Should -BeOfType ([int])
+        $none.Quality | Should -Be 'Missing'
+    }
+}
+
+Describe 'Get-LicenseGraceForSku -- reads the licence''s own entry and never throws' {
+    BeforeAll {
+        $script:lgaAsOf = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $script:lgaMap = Get-LoaLicenseStateEvidence -AsOfUtc $script:lgaAsOf -SkuIdToPartNumber @{ 'g-tp' = 'M365_TEAMS_PREMIUM'; 'g-pbi' = 'POWER_BI_PRO'; 'g-visio' = 'VISIOCLIENT' } -AssignmentStates @(
+            @{ skuId = 'g-tp'; lastUpdatedDateTime = '2026-10-29T12:00:00Z' },
+            @{ skuId = 'g-pbi'; lastUpdatedDateTime = '2025-01-01T00:00:00Z' },
+            @{ skuId = 'g-visio'; lastUpdatedDateTime = '2026-09-24T12:00:00Z' })
+        # A [pscustomobject] stand-in: this file does not import Classes.psm1 and the accessor is untyped by design.
+        $script:lgaCtx = [pscustomobject]@{ LicenseStateBySku = $script:lgaMap; LicenseStateAsOfUtc = $script:lgaAsOf }
+    }
+
+    It 'decides on THE LICENCE''S OWN date: the recent add-on is deferred, the old licence beside it is not' {
+        $tp = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'M365_TEAMS_PREMIUM' -WindowDays '90'
+        $tp.Quality | Should -Be 'Valid'
+        $tp.Deferred | Should -BeTrue
+        $tp.DaysHeld | Should -Be 5
+        $tp.DaysRemaining | Should -Be 85
+        $pbi = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'POWER_BI_PRO' -WindowDays '90'
+        $pbi.Quality | Should -Be 'Valid'
+        $pbi.Deferred | Should -BeFalse
+        $pbi.DaysHeld | Should -BeGreaterThan 600
+    }
+
+    It 'hands the arm''s window on: a licence held 40 days defers under 90 and 41, not under 27 or 40' {
+        (Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'VISIOCLIENT' -WindowDays '90').Deferred | Should -BeTrue
+        (Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'VISIOCLIENT' -WindowDays 41).Deferred | Should -BeTrue
+        (Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'VISIOCLIENT' -WindowDays '40').Deferred | Should -BeFalse -Because 'AT the full window it no longer defers'
+        (Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'VISIOCLIENT' -WindowDays 27).Deferred | Should -BeFalse
+        ($null -eq (Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'VISIOCLIENT' -WindowDays 'abc').WindowDays) | Should -BeTrue
+    }
+
+    It 'finds the licence whatever its spelling: <Label>' -ForEach @(
+        @{ Label = 'lower case'; Sku = 'm365_teams_premium' }
+        @{ Label = 'padded with spaces'; Sku = '  M365_TEAMS_PREMIUM  ' }
+        @{ Label = 'a zero-width space after'; Sku = "M365_TEAMS_PREMIUM$([char]0x200B)" }
+        @{ Label = 'a byte-order mark before'; Sku = "$([char]0xFEFF)M365_TEAMS_PREMIUM" }
+        @{ Label = 'a zero-width space inside'; Sku = "M365_TEAMS$([char]0x200B)_PREMIUM" }
+        @{ Label = 'both characters and padding'; Sku = " $([char]0xFEFF)M365_TEAMS_PREMIUM$([char]0x200B) " }
+    ) {
+        $d = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku $Sku -WindowDays 90
+        $d.Quality | Should -Be 'Valid'
+        $d.Deferred | Should -BeTrue
+        # CONTROL: a different part number is not the same licence.
+        (Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku ($Sku + 'X') -WindowDays 90).Quality | Should -Be 'Missing'
+    }
+
+    It 'gives the decision for NO evidence (Missing, not deferred) when it cannot read the context' {
+        $full = [pscustomobject]@{ LicenseStateBySku = $script:lgaMap; LicenseStateAsOfUtc = $script:lgaAsOf }
+        foreach ($case in @(
+                @{ Name = 'a null context'; Ctx = $null },
+                @{ Name = 'a context with neither property (a class from before the map)'; Ctx = [pscustomobject]@{ Other = 1 } },
+                @{ Name = 'a context with the map and no clock property'; Ctx = [pscustomobject]@{ LicenseStateBySku = $script:lgaMap } },
+                @{ Name = 'a context with the clock and no map property'; Ctx = [pscustomobject]@{ LicenseStateAsOfUtc = $script:lgaAsOf } },
+                @{ Name = 'a map that is a string'; Ctx = [pscustomobject]@{ LicenseStateBySku = 'text'; LicenseStateAsOfUtc = $script:lgaAsOf } },
+                @{ Name = 'a map that is an array'; Ctx = [pscustomobject]@{ LicenseStateBySku = @('M365_TEAMS_PREMIUM'); LicenseStateAsOfUtc = $script:lgaAsOf } },
+                @{ Name = 'a null map'; Ctx = [pscustomobject]@{ LicenseStateBySku = $null; LicenseStateAsOfUtc = $script:lgaAsOf } },
+                @{ Name = 'a null clock'; Ctx = [pscustomobject]@{ LicenseStateBySku = $script:lgaMap; LicenseStateAsOfUtc = $null } },
+                @{ Name = 'a clock that is text'; Ctx = [pscustomobject]@{ LicenseStateBySku = $script:lgaMap; LicenseStateAsOfUtc = '2026-11-03T12:00:00Z' } },
+                @{ Name = 'a clock that is a [datetimeoffset]'; Ctx = [pscustomobject]@{ LicenseStateBySku = $script:lgaMap; LicenseStateAsOfUtc = [datetimeoffset]::new($script:lgaAsOf) } },
+                @{ Name = 'a context that is a string'; Ctx = 'not a context' },
+                @{ Name = 'a context that is a number'; Ctx = 42 })) {
+            $d = Get-LicenseGraceForSku -Ctx $case.Ctx -Sku 'M365_TEAMS_PREMIUM' -WindowDays 90
+            $d.Quality | Should -Be 'Missing' -Because $case.Name
+            $d.Deferred | Should -BeFalse -Because $case.Name
+            ($null -eq $d.DaysHeld) | Should -BeTrue -Because $case.Name
+        }
+        # CONTROL: the complete context defers the same licence.
+        (Get-LicenseGraceForSku -Ctx $full -Sku 'M365_TEAMS_PREMIUM' -WindowDays 90).Deferred | Should -BeTrue
+    }
+
+    It 'a licence the account does not hold, and a null or empty part number, read as no evidence' {
+        foreach ($sku in @('NOT_HELD', '', $null, '   ', [string][char]0x200B)) {
+            $d = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku $sku -WindowDays 90
+            $d.Quality | Should -Be 'Missing' -Because "[$sku]"
+            $d.Deferred | Should -BeFalse -Because "[$sku]"
+        }
+    }
+
+    It 'an entry that is not a dictionary reads as no evidence' {
+        $ctx = [pscustomobject]@{ LicenseStateBySku = @{ 'M365_TEAMS_PREMIUM' = 'oops'; 'POWER_BI_PRO' = $null }; LicenseStateAsOfUtc = $script:lgaAsOf }
+        (Get-LicenseGraceForSku -Ctx $ctx -Sku 'M365_TEAMS_PREMIUM' -WindowDays 90).Quality | Should -Be 'Missing'
+        (Get-LicenseGraceForSku -Ctx $ctx -Sku 'POWER_BI_PRO' -WindowDays 90).Quality | Should -Be 'Missing'
+    }
+
+    It 'never throws, whatever it is handed' {
+        foreach ($ctx in @($null, 'text', 42, @(), @{}, [pscustomobject]@{}, [pscustomobject]@{ LicenseStateBySku = 7; LicenseStateAsOfUtc = 8 })) {
+            { Get-LicenseGraceForSku -Ctx $ctx -Sku 'X' -WindowDays 5 } | Should -Not -Throw
+            { Get-LicenseGraceForSku -Ctx $ctx -Sku $null -WindowDays $null } | Should -Not -Throw
+        }
+    }
+
+    # The part number is a [string] scalar and nothing else. The parameter is untyped on purpose: a [string] parameter throws at the
+    # binding for an array, and a throw inside a scenario Evaluate is swallowed, so the card would silently never appear. Where a value
+    # points at a licence, the map below holds that licence as a recent one, so a reader that unwrapped, joined or converted the value
+    # would find it and defer.
+    It 'a one-element array reads as no licence: no throw, Missing, not deferred, though the map holds that part number as recent' {
+        # CONTROL: as a plain string the same part number defers on the same context.
+        $control = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku 'M365_TEAMS_PREMIUM' -WindowDays 90
+        $control.Quality | Should -Be 'Valid'
+        $control.Deferred | Should -BeTrue
+        { Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku @('M365_TEAMS_PREMIUM') -WindowDays 90 } | Should -Not -Throw
+        $d = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku @('M365_TEAMS_PREMIUM') -WindowDays 90
+        $d.Quality | Should -Be 'Missing'
+        $d.Deferred | Should -BeFalse
+    }
+
+    It 'a two-element array reads as no licence: no throw, Missing, not deferred, whichever part number comes first' {
+        # M365_TEAMS_PREMIUM is held since last week and POWER_BI_PRO since long ago, so a reader that took the first or the last element
+        # would answer differently for the two orders; the Quality check catches either pick.
+        foreach ($pair in @(
+                @('M365_TEAMS_PREMIUM', 'POWER_BI_PRO'),
+                @('POWER_BI_PRO', 'M365_TEAMS_PREMIUM'))) {
+            $because = $pair -join ' then '
+            { Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku $pair -WindowDays 90 } | Should -Not -Throw -Because $because
+            $d = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku $pair -WindowDays 90
+            $d.Quality | Should -Be 'Missing' -Because $because
+            $d.Deferred | Should -BeFalse -Because $because
+        }
+    }
+
+    It 'an empty array reads as no licence: no throw, Missing, not deferred' {
+        { Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku @() -WindowDays 90 } | Should -Not -Throw
+        $d = Get-LicenseGraceForSku -Ctx $script:lgaCtx -Sku @() -WindowDays 90
+        $d.Quality | Should -Be 'Missing'
+        $d.Deferred | Should -BeFalse
+    }
+
+    It 'a value that is not a string reads as no licence even when the map holds its text as a recent licence: <Label>' -ForEach @(
+        @{ Label = 'a number'; Value = 42; Key = '42' }
+        @{ Label = 'a table'; Value = @{ Sku = 'M365_TEAMS_PREMIUM' }; Key = 'System.Collections.Hashtable' }
+    ) {
+        # Converting the value to a string would look up its text, so the map holds that text as a licence changed last week.
+        $map = Get-LoaLicenseStateEvidence -AsOfUtc $script:lgaAsOf -SkuIdToPartNumber @{ 'g-key' = $Key } -AssignmentStates @(
+            @{ skuId = 'g-key'; lastUpdatedDateTime = '2026-10-29T12:00:00Z' })
+        $ctx = [pscustomobject]@{ LicenseStateBySku = $map; LicenseStateAsOfUtc = $script:lgaAsOf }
+        # CONTROL: that text, handed over as a string, is that licence and defers.
+        $control = Get-LicenseGraceForSku -Ctx $ctx -Sku $Key -WindowDays 90
+        $control.Quality | Should -Be 'Valid'
+        $control.Deferred | Should -BeTrue
+        { Get-LicenseGraceForSku -Ctx $ctx -Sku $Value -WindowDays 90 } | Should -Not -Throw
+        $d = Get-LicenseGraceForSku -Ctx $ctx -Sku $Value -WindowDays 90
+        $d.Quality | Should -Be 'Missing'
+        $d.Deferred | Should -BeFalse
+    }
+}
+
+Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no booking voice' {
+    BeforeAll {
+        $script:lgtPhrase = 'the whole 90-day window this check reads'
+        function script:New-LgtDecision {
+            param([int]$Held, [int]$Remaining)
+            return @{ Quality = 'Valid'; Deferred = $true; ElapsedDays = [double]$Held + 0.25; DaysHeld = $Held; DaysRemaining = $Remaining; WindowDays = $Held + $Remaining }
+        }
+        function script:Split-LgtSentences {
+            # The dashboards' own splitter (formatRecBody): a boundary is a stop followed by whitespace and a capital or a digit.
+            param([string]$Text)
+            return , @($Text.Trim() -split '(?<=[.!?])\s+(?=[A-Z0-9])')
+        }
+    }
+
+    It 'is the empty string, a real [string], when the licence is not deferred: <Label>' -ForEach @(
+        @{ Label = 'a null decision'; Grace = $null }
+        @{ Label = 'an empty decision'; Grace = @{} }
+        @{ Label = 'Deferred false'; Grace = @{ Deferred = $false; DaysHeld = 3; DaysRemaining = 87 } }
+        @{ Label = 'Deferred null'; Grace = @{ Deferred = $null; DaysHeld = 3; DaysRemaining = 87 } }
+        @{ Label = 'a decision from no evidence'; Grace = @{ Quality = 'Missing'; Deferred = $false; ElapsedDays = $null; DaysHeld = $null; DaysRemaining = $null; WindowDays = 90 } }
+        @{ Label = 'a value that is not a decision'; Grace = 'Deferred' }
+    ) {
+        $text = Get-LicenseGraceDeferralText -Grace $Grace -WindowPhrase 'the whole 90-day window this check reads' -AnnualCost 100
+        ($text -is [string]) | Should -BeTrue
+        $text.Length | Should -Be 0
+        # CONTROL: a deferred decision gives text.
+        (Get-LicenseGraceDeferralText -Grace (New-LgtDecision 3 87) -WindowPhrase 'the whole 90-day window this check reads' -AnnualCost 100).Length | Should -BeGreaterThan 0
+    }
+
+    It 'is three sentences, each from a capital to a full stop and none over 40 words (held <Held>, left <Remaining>, cost <Cost>)' -ForEach @(
+        @{ Held = 0; Remaining = 90; Cost = 0 }
+        @{ Held = 0; Remaining = 90; Cost = 1234.5 }
+        @{ Held = 1; Remaining = 89; Cost = 0 }
+        @{ Held = 5; Remaining = 85; Cost = 20.76 }
+        @{ Held = 89; Remaining = 1; Cost = 0 }
+        @{ Held = 89; Remaining = 1; Cost = 1234567.89 }
+    ) {
+        $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision $Held $Remaining) -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$Cost)
+        $text.StartsWith(' ') | Should -BeTrue -Because 'the text is spliced after a full stop, so it brings its own space'
+        $text.StartsWith('  ') | Should -BeFalse
+        $text.EndsWith('.') | Should -BeTrue
+        $sentences = Split-LgtSentences $text
+        $sentences.Count | Should -Be 3
+        foreach ($sentence in $sentences) {
+            $sentence | Should -MatchExactly '^[A-Z]'
+            $sentence | Should -MatchExactly '\.$'
+            @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40
+        }
+    }
+
+    It 'says what the card is meant to say, in these words' {
+        $decision = New-LgtDecision 5 85
+        $head = " The license's assignment state last changed 5 days ago, so it may not yet have been held for the whole 90-day window this check reads." +
+            " The change is the most recent one to the assignment, which is not necessarily when the license was first assigned."
+        $without = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase
+        $without | Should -BeExactly ($head + ' No saving is counted yet; consider reviewing it again in 85 days.')
+        $amount = [decimal]1234.5
+        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2'))"
+        $with = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount
+        $with | Should -BeExactly ($head + " No saving is counted yet; consider reviewing it again in 85 days, and if it is still unused then, removing it would free about $euroAmount/yr.")
+    }
+
+    It 'names the licence when -LicenseName is given: only the first sentence changes, to "The (name) license''s assignment state ...", in these words' {
+        $decision = New-LgtDecision 5 85
+        $amount = [decimal]1234.5
+        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2'))"
+        $named = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount -LicenseName 'Power BI Pro'
+        $named | Should -BeExactly (" The Power BI Pro license's assignment state last changed 5 days ago, so it may not yet have been held for the whole 90-day window this check reads." +
+            " The change is the most recent one to the assignment, which is not necessarily when the license was first assigned." +
+            " No saving is counted yet; consider reviewing it again in 85 days, and if it is still unused then, removing it would free about $euroAmount/yr.")
+        # the other two sentences are the nameless text's, word for word
+        $plain = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount
+        $plainSentences = Split-LgtSentences $plain
+        $namedSentences = Split-LgtSentences $named
+        $namedSentences.Count | Should -Be 3
+        $namedSentences[0] | Should -Not -BeExactly $plainSentences[0]
+        $namedSentences[1] | Should -BeExactly $plainSentences[1]
+        $namedSentences[2] | Should -BeExactly $plainSentences[2]
+        # without an amount the name is still there and the amount clause is still absent
+        $named0 = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -LicenseName 'Power BI Pro'
+        $named0 | Should -BeExactly (" The Power BI Pro license's assignment state last changed 5 days ago, so it may not yet have been held for the whole 90-day window this check reads." +
+            " The change is the most recent one to the assignment, which is not necessarily when the license was first assigned." +
+            " No saving is counted yet; consider reviewing it again in 85 days.")
+    }
+
+    It 'a blank -LicenseName is the text of no -LicenseName at all, byte for byte, and says "The license": <Label>' -ForEach @(
+        @{ Label = 'an empty string'; Name = '' }
+        @{ Label = 'spaces only'; Name = '   ' }
+        @{ Label = 'a tab and a line break'; Name = "`t`r`n" }
+        @{ Label = '$null'; Name = $null }
+    ) {
+        $decision = New-LgtDecision 5 85
+        foreach ($cost in @(0, 1234.5)) {
+            $absent = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$cost)
+            $blank = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$cost) -LicenseName $Name
+            ($blank -is [string]) | Should -BeTrue
+            $blank | Should -BeExactly $absent
+            # non-vacuity: the text both share is the nameless one
+            $blank.StartsWith(" The license's assignment state last changed 5 days ago, so it may not yet") | Should -BeTrue
+            $blank | Should -Not -BeLike '*The * license''s*' -Because 'no name was given, so none is spoken'
+        }
+    }
+
+    It 'a name is trimmed, and a card with a name is still three capitalised sentences of at most 40 words with no booking voice (cost <Cost>)' -ForEach @(
+        @{ Cost = 0 }
+        @{ Cost = 1234.5 }
+    ) {
+        $bookingVoice = 'saves|Potential|Annual cost:|savings:'
+        # Names that are not add-ons: the plural and a name that only STARTS with the word keep the license wording (the add-on form has its own It).
+        foreach ($name in @('Power BI Premium Per User', '  Power BI Pro  ', 'Premium Per User add-ons', 'Add-on Pack')) {
+            $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 0 90) -WindowPhrase 'the whole 90-day activity log window this check reads' -AnnualCost ([decimal]$Cost) -LicenseName $name
+            $text | Should -Match ("^ The " + [regex]::Escape($name.Trim()) + " license's assignment state last changed less than a day ago, so it may not yet have been held for ")
+            $text.StartsWith('  ') | Should -BeFalse
+            $text | Should -Not -Match '  '
+            $sentences = Split-LgtSentences $text
+            $sentences.Count | Should -Be 3
+            foreach ($sentence in $sentences) {
+                $sentence | Should -MatchExactly '^[A-Z]'
+                $sentence | Should -MatchExactly '\.$'
+                @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40
+            }
+            $text | Should -Not -Match $bookingVoice
+        }
+    }
+
+    It 'a name that ends in add-on is not called a license: "The (name)''s assignment state ...", and the second sentence says the add-on, in these words (<Label>)' -ForEach @(
+        @{ Label = 'lower case'; Name = 'Premium Per User add-on'; Shown = 'Premium Per User add-on' }
+        @{ Label = 'the catalogue spelling'; Name = 'Power BI Premium Per User Add-On'; Shown = 'Power BI Premium Per User Add-On' }
+        @{ Label = 'upper case'; Name = 'PREMIUM PER USER ADD-ON'; Shown = 'PREMIUM PER USER ADD-ON' }
+        @{ Label = 'padded with white space, tested after the trim'; Name = "  Premium Per User add-on `t"; Shown = 'Premium Per User add-on' }
+        @{ Label = 'the word alone'; Name = 'add-on'; Shown = 'add-on' }
+    ) {
+        $decision = New-LgtDecision 5 85
+        $amount = [decimal]1234.5
+        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2'))"
+        $head = " The $Shown's assignment state last changed 5 days ago, so it may not yet have been held for the whole 90-day window this check reads." +
+            " The change is the most recent one to the assignment, which is not necessarily when the add-on was first assigned."
+        $with = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount -LicenseName $Name
+        $with | Should -BeExactly ($head + " No saving is counted yet; consider reviewing it again in 85 days, and if it is still unused then, removing it would free about $euroAmount/yr.")
+        $without = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -LicenseName $Name
+        $without | Should -BeExactly ($head + ' No saving is counted yet; consider reviewing it again in 85 days.')
+        foreach ($text in @($with, $without)) {
+            $text | Should -Not -Match 'license' -Because 'an add-on is not a license in its own right: neither the subject nor the closing clause says so'
+            $text.StartsWith('  ') | Should -BeFalse
+            $sentences = Split-LgtSentences $text
+            $sentences.Count | Should -Be 3
+            foreach ($sentence in $sentences) {
+                $sentence | Should -MatchExactly '^[A-Z]'
+                $sentence | Should -MatchExactly '\.$'
+                @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40
+            }
+            $text | Should -Not -Match 'saves|Potential|Annual cost:|savings:'
+        }
+        # only the first and the second sentence change; the third is the nameless text's, word for word
+        $plain = Split-LgtSentences (Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount)
+        $addon = Split-LgtSentences $with
+        $addon[0] | Should -Not -BeExactly $plain[0]
+        $addon[1] | Should -Not -BeExactly $plain[1]
+        $addon[2] | Should -BeExactly $plain[2]
+    }
+
+    It 'a name that does not END in add-on keeps the license wording, whole text: <Name>' -ForEach @(
+        @{ Name = 'Add-on Pack' }
+        @{ Name = 'Premium Per User add-ons' }
+        @{ Name = 'Power BI Pro' }
+        @{ Name = '  Power BI Premium Per User  ' }
+    ) {
+        $decision = New-LgtDecision 5 85
+        $text = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -LicenseName $Name
+        $text | Should -BeExactly (" The $($Name.Trim()) license's assignment state last changed 5 days ago, so it may not yet have been held for the whole 90-day window this check reads." +
+            " The change is the most recent one to the assignment, which is not necessarily when the license was first assigned." +
+            " No saving is counted yet; consider reviewing it again in 85 days.")
+    }
+
+    It 'a name does not make a licence that is not deferred speak: the empty string, name or none' {
+        foreach ($grace in @($null, @{}, @{ Deferred = $false; DaysHeld = 3; DaysRemaining = 87 }, @{ Deferred = $true })) {
+            $text = Get-LicenseGraceDeferralText -Grace $grace -WindowPhrase $script:lgtPhrase -AnnualCost 100 -LicenseName 'Power BI Pro'
+            ($text -is [string]) | Should -BeTrue
+            $text.Length | Should -Be 0
+        }
+    }
+
+    It 'counts days with the plural rule: 1 day, 2 days, and less than a day for none' {
+        foreach ($cost in @(0, 80)) {
+            $held0 = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 0 90) -WindowPhrase $script:lgtPhrase -AnnualCost $cost
+            $held1 = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 1 89) -WindowPhrase $script:lgtPhrase -AnnualCost $cost
+            $held2 = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 2 88) -WindowPhrase $script:lgtPhrase -AnnualCost $cost
+            $left1 = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 89 1) -WindowPhrase $script:lgtPhrase -AnnualCost $cost
+            $left2 = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 88 2) -WindowPhrase $script:lgtPhrase -AnnualCost $cost
+            $held0 | Should -Match 'state last changed less than a day ago, so it may not'
+            $held1 | Should -Match 'state last changed 1 day ago, so it may not'
+            $held2 | Should -Match 'state last changed 2 days ago, so it may not'
+            $left1 | Should -Match 'reviewing it again in 1 day[,.]'
+            $left2 | Should -Match 'reviewing it again in 2 days[,.]'
+            # CONTROL: the interpolation class this rule exists for ("1 days") never shows, and "0 days" is never said.
+            foreach ($text in @($held0, $held1, $held2, $left1, $left2)) { $text | Should -Not -Match '\b[01] days\b' }
+        }
+    }
+
+    It 'adds the amount only for a cost above zero: omitted, 0 and a negative cost add none' {
+        $decision = New-LgtDecision 5 85
+        $euro = [string][char]0x20AC
+        $omitted = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase
+        $zero = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost 0
+        $negative = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost -5
+        $positive = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost 0.01
+        foreach ($text in @($omitted, $zero, $negative)) {
+            $text.Contains($euro) | Should -BeFalse
+            $text.Contains('/yr') | Should -BeFalse
+            $text.EndsWith('in 85 days.') | Should -BeTrue
+        }
+        $positive.Contains($euro) | Should -BeTrue
+        $positive.EndsWith('/yr.') | Should -BeTrue
+        $omitted | Should -BeExactly $zero
+        $omitted | Should -BeExactly $negative
+    }
+
+    It 'writes the amount in the host culture like the scenario cards, and still splits into three sentences (<Culture>)' -ForEach @(
+        @{ Culture = 'en-US' }
+        @{ Culture = 'nl-NL' }
+        @{ Culture = 'fr-FR' }
+        @{ Culture = 'de-CH' }
+    ) {
+        $before = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+            $amount = [decimal]1234.5
+            $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase $script:lgtPhrase -AnnualCost $amount
+            $text | Should -Match ([regex]::Escape("about $([char]0x20AC)$($amount.ToString('N2'))/yr."))
+            (Split-LgtSentences $text).Count | Should -Be 3
+        } finally {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = $before
+        }
+    }
+
+    It 'never speaks in booking voice: no "saves", "Potential", "Annual cost:" or "savings:"' -ForEach @(
+        @{ Cost = 0 }
+        @{ Cost = 1234.5 }
+    ) {
+        $bookingVoice = 'saves|Potential|Annual cost:|savings:'
+        $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$Cost)
+        $text | Should -Not -Match $bookingVoice
+        # CONTROL: the pattern does match a booking sentence.
+        "Potential savings: $([char]0x20AC)10.00/mo ($([char]0x20AC)120.00/yr). Annual cost: $([char]0x20AC)120.00. It saves 120." | Should -Match $bookingVoice
+    }
+
+    It 'tidies the window phrase: surrounding spaces and a closing full stop are dropped, not doubled' -ForEach @(
+        @{ Phrase = 'the whole 90-day window this check reads.' }
+        @{ Phrase = '  the whole 90-day window this check reads  ' }
+        @{ Phrase = 'the whole 90-day window this check reads' }
+    ) {
+        $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase $Phrase
+        $text | Should -Match 'may not yet have been held for the whole 90-day window this check reads\. The change is'
+        $text | Should -Not -Match '\.\.'
+        $text | Should -Not -Match '  '
+    }
+
+    It 'gives the empty string for a deferred decision whose day counts cannot be read: <Label>' -ForEach @(
+        @{ Label = 'no counts at all'; Grace = @{ Deferred = $true } }
+        @{ Label = 'no days held'; Grace = @{ Deferred = $true; DaysRemaining = 3 } }
+        @{ Label = 'no days left'; Grace = @{ Deferred = $true; DaysHeld = 3 } }
+        @{ Label = 'no day left to wait'; Grace = @{ Deferred = $true; DaysHeld = 3; DaysRemaining = 0 } }
+        @{ Label = 'negative days held'; Grace = @{ Deferred = $true; DaysHeld = -1; DaysRemaining = 3 } }
+        @{ Label = 'counts that are text'; Grace = @{ Deferred = $true; DaysHeld = 'a few'; DaysRemaining = 'many' } }
+    ) {
+        $text = Get-LicenseGraceDeferralText -Grace $Grace -WindowPhrase 'the whole 90-day window this check reads'
+        ($text -is [string]) | Should -BeTrue
+        $text.Length | Should -Be 0 -Because 'a number is never guessed'
+        # CONTROL: with both counts the same decision gives text.
+        (Get-LicenseGraceDeferralText -Grace @{ Deferred = $true; DaysHeld = 3; DaysRemaining = 87 } -WindowPhrase 'the whole 90-day window this check reads').Length | Should -BeGreaterThan 0
+    }
+
+    It 'refuses a blank window phrase at the binding' {
+        { Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase '' } | Should -Throw
+        { Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase $null } | Should -Throw
+    }
+
+    It 'end to end: a licence assigned last week gets the three sentences, one assigned long ago gets none' {
+        $asOf = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $map = Get-LoaLicenseStateEvidence -AsOfUtc $asOf -SkuIdToPartNumber @{ 'g-new' = 'M365_TEAMS_PREMIUM'; 'g-old' = 'POWER_BI_PRO' } -AssignmentStates @(
+            @{ skuId = 'g-new'; lastUpdatedDateTime = '2026-10-27T12:00:00Z' },
+            @{ skuId = 'g-old'; lastUpdatedDateTime = '2024-06-01T00:00:00Z' })
+        $ctx = [pscustomobject]@{ LicenseStateBySku = $map; LicenseStateAsOfUtc = $asOf }
+        $newText = Get-LicenseGraceDeferralText -Grace (Get-LicenseGraceForSku -Ctx $ctx -Sku 'M365_TEAMS_PREMIUM' -WindowDays '90') -WindowPhrase $script:lgtPhrase -AnnualCost 104.4
+        $newText | Should -Match 'state last changed 7 days ago'
+        $newText | Should -Match 'again in 83 days, and if'
+        (Split-LgtSentences $newText).Count | Should -Be 3
+        $oldText = Get-LicenseGraceDeferralText -Grace (Get-LicenseGraceForSku -Ctx $ctx -Sku 'POWER_BI_PRO' -WindowDays '90') -WindowPhrase $script:lgtPhrase -AnnualCost 104.4
+        $oldText.Length | Should -Be 0
+    }
+}
+
+Describe 'The licence-state helpers -- exports, no clock of their own, and the zero-width strip written as escape text' {
+    BeforeAll {
+        $script:lsrcPath = Join-Path (Join-Path $PSScriptRoot '..\modules') 'Helpers.psm1'
+        $script:lsrcTokens = $null
+        $script:lsrcErrors = $null
+        $script:lsrcAst = [System.Management.Automation.Language.Parser]::ParseFile($script:lsrcPath, [ref]$script:lsrcTokens, [ref]$script:lsrcErrors)
+        $script:lsrcNames = @('ConvertTo-LoaUtcDateTime', 'Get-LoaLicenseStateEvidence', 'Get-LicenseGraceDecision', 'Get-LicenseGraceForSku', 'Get-LicenseGraceDeferralText')
+        function script:Find-LsrcClockUse {
+            # Every read of the current time in a piece of PowerShell: Get-Date, or a member named Now, UtcNow or Today.
+            param([Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast)
+            $commands = @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-Date' }, $true))
+            $members = @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Member.Value -in @('Now', 'UtcNow', 'Today') }, $true))
+            return , @(@($commands) + @($members))
+        }
+    }
+
+    It 'the file parses and the four functions are exported; the UTC helper is private' {
+        @($script:lsrcErrors).Count | Should -Be 0
+        foreach ($name in $script:lsrcNames[1..4]) { (Get-Module Helpers).ExportedFunctions.ContainsKey($name) | Should -BeTrue -Because $name }
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('ConvertTo-LoaUtcDateTime') | Should -BeFalse
+    }
+
+    It 'none of the five functions reads the current time (and the scan can see a clock read)' {
+        foreach ($name in $script:lsrcNames) {
+            $definition = @($script:lsrcAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true))
+            $definition.Count | Should -Be 1 -Because "$name is defined once"
+            $found = Find-LsrcClockUse -Ast $definition[0]
+            $found.Count | Should -Be 0 -Because "$name takes its instants as parameters"
+        }
+        # CONTROL: the same scan finds each form it is meant to ban.
+        foreach ($source in @('[datetime]::UtcNow', '[datetime]::Now', '[datetime]::Today', 'Get-Date')) {
+            $probe = [System.Management.Automation.Language.Parser]::ParseInput("function Probe { `$x = $source }", [ref]$null, [ref]$null)
+            (Find-LsrcClockUse -Ast $probe).Count | Should -BeGreaterThan 0 -Because $source
+        }
+    }
+
+    It 'the zero-width strip of the accessor is the escape TEXT, and the file holds no invisible character' {
+        $source = [System.IO.File]::ReadAllText($script:lsrcPath)
+        # The Edit and Write tools decode a backslash-u escape into the real character; a file that lost the escape still passes the behaviour
+        # tests (the character class matches the same two characters), so the text is pinned here. Built from char codes so this file holds no escape.
+        $escape = ([string][char]92) + 'u200B' + ([string][char]92) + 'uFEFF'
+        $source.IndexOf([char]0x200B) | Should -Be -1
+        $source.IndexOf([char]0xFEFF) | Should -Be -1
+        $accessor = @($script:lsrcAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-LicenseGraceForSku' }, $true))
+        $accessor.Count | Should -Be 1
+        $accessor[0].Extent.Text.Contains("'[$escape]'") | Should -BeTrue
+    }
+
+    It 'runs clean under Set-StrictMode -Version Latest on odd input: every property read is guarded' {
+        # The module scope is not strict, so a bare read of a missing property would pass the tests above. The five definitions are
+        # created again in a STRICT scope here, so that a read the guards missed throws.
+        $definitions = @($script:lsrcNames | ForEach-Object {
+                $name = $_
+                @($script:lsrcAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true))[0].Extent.Text
+            })
+        $definitions.Count | Should -Be 5
+        $strictRun = {
+            param([string[]]$Definitions)
+            Set-StrictMode -Version Latest
+            foreach ($definition in $Definitions) { . ([scriptblock]::Create($definition)) }
+            $asOf = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+            $calls = 0
+            foreach ($ctx in @($null, 'text', 42, @(), @{}, [pscustomobject]@{}, [pscustomobject]@{ LicenseStateBySku = 7; LicenseStateAsOfUtc = 8 },
+                    [pscustomobject]@{ LicenseStateBySku = @{} }, [pscustomobject]@{ LicenseStateAsOfUtc = $asOf },
+                    [pscustomobject]@{ LicenseStateBySku = @{ X = @{ Quality = 'Valid' } }; LicenseStateAsOfUtc = $asOf })) {
+                [void](Get-LicenseGraceForSku -Ctx $ctx -Sku 'X' -WindowDays 90)
+                $calls++
+            }
+            foreach ($evidence in @($null, 'text', @{}, @{ Quality = 'Valid' }, @{ LastChangeUtc = $asOf }, @{ Quality = 'Valid'; LastChangeUtc = $asOf })) {
+                [void](Get-LicenseGraceDecision -Evidence $evidence -RunUtc $asOf -WindowDays 90)
+                $calls++
+            }
+            foreach ($rows in @($null, @(), @($null), 'text', @{}, @{ skuId = 'a' }, @{ lastUpdatedDateTime = 'x' }, @(@{ skuId = 'a'; lastUpdatedDateTime = $asOf }))) {
+                [void](Get-LoaLicenseStateEvidence -AssignmentStates $rows -SkuIdToPartNumber $null -AsOfUtc $asOf)
+                $calls++
+            }
+            foreach ($grace in @($null, @{}, @{ Deferred = $true }, @{ Deferred = $true; DaysHeld = 1; DaysRemaining = 2 })) {
+                [void](Get-LicenseGraceDeferralText -Grace $grace -WindowPhrase 'a window')
+                $calls++
+            }
+            return $calls
+        }
+        { & $strictRun $definitions } | Should -Not -Throw
+        (& $strictRun $definitions) | Should -Be 28
+        # CONTROL: the scope really is strict -- a bare read of a missing property throws there.
+        { & { Set-StrictMode -Version Latest; $o = [pscustomobject]@{}; $o.Missing } } | Should -Throw
+    }
+}

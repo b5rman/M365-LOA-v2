@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds
+### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back
 
 - **Kiosk already held.** Where another held licence already includes an Exchange Online Kiosk
   mailbox (Microsoft 365 F3, Office 365 F3, their EEA editions without Teams, or a standalone
@@ -69,6 +69,19 @@ Pester test count the change was gated on. The current release is summarised in
   not be verified now starts with a capital letter, so the dashboard shows it as a bullet of its
   own. The card's figure, confidence and the licence it names are unchanged.
 
+- **Recently assigned licences.** A licence whose own assignment state changed less than its
+  shelfware card's window ago is held back instead of booked. The date is Graph's
+  licenseAssignmentStates lastUpdatedDateTime; no new permission. A card whose every priced licence
+  is held back stays visible at Savings 0 and Review confidence, with conditional wording, the days held and the days to
+  review, and says the date is the latest state change, not necessarily the first assignment.
+  Windows: report period (Teams Premium, generic shelfware); PSTN call-log window (Audio
+  Conferencing); 30 days (Visio, Project); Power BI activity-log window, up to 27 days (Power BI
+  Pro, Premium Per User). At the full window, or with a missing, blank, unreadable or future date,
+  the card books as before. The booked Audio Conferencing card names the PSTN window it read instead
+  of "90 days". Premium Per User judges each licence on its own date and books only the others; a
+  held-back add-on also holds back the Pro-bearing licences under it when nothing else that stays
+  includes Power BI Pro. A held-back Teams Premium, Visio, Project or Audio Conferencing card still
+  claims its licence. The summary and remediation plan count it as before.
 ### v0.9.233 -- The old script name is removed
 
 - **The old script name `M365-LOA-v08.ps1` is gone.** The command is `.\Invoke-M365LOA.ps1`, with the

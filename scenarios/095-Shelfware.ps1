@@ -52,6 +52,24 @@
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+        # Per-window grace (Lane D, owner policy "per window", 2026-11-02). A licence whose OWN assignment state changed less than the
+        # window its arm judges on ago has not had a whole window to show use, so an arm that would BOOK its absence defers instead: a
+        # Savings-0 / Review / Tier-2 card in the conditional voice that says how long the licence has been held and when to look again
+        # (Helpers' Get-LicenseGraceForSku and Get-LicenseGraceDeferralText). The date is per SKU -- that licence's own state change,
+        # never the account-wide LastLicenseChange, which would hold an old add-on young whenever another licence on the account was
+        # touched this morning -- and the window is the one the arm's own check reads: $rpDays for the Teams Premium organiser arm and
+        # the generic standalone-app arm, the call log window below for Audio Conferencing, the fixed grace below for the Visio/Project
+        # activation arm. A licence with no usable date (no row, blank, unparseable, in the future) is never deferred: its card keeps the
+        # decision it had before this rule existed (the owner's direction: a deferral that needs evidence, not a withholding that needs
+        # none). The Savings-0 hedge arms (unmeasured PSTN, activations unavailable) book nothing and carry no grace check. The deferred
+        # card keeps the measurement caveats of the booked card of the same arm (what these reports cannot show about a licence is as true
+        # of a new one as of an old one, and the deferral asks the reader to look again later) and drops only the booking sentences.
+        # The Audio Conferencing window is the REAL clamped getPstnCalls window (TenantContext.PstnWindowDays, read the way 106 and 250
+        # read it); 90 is the tenant contract's default when PSTN data was never collected, so an absent key keeps the 90 the card used.
+        $pstnWindowDays095 = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
+        # The activations report has no window of its own (it lists what an account has activated, not a period), so the Visio/Project
+        # activation arm alone takes a FIXED grace: owner decision 2026-11-02, 30 days.
+        $activationGraceDays095 = 30
         # The Visio/Project branch decides shelfware purely from the activations lookup. When
         # the activations report failed to download (ActivationsData token withheld), that
         # lookup is empty -- indistinguishable from "no activation" -- so booking full
@@ -125,6 +143,28 @@
                     $hasAttendeeActivity = ($ctx.TeamsTotal -gt 0)
                     $rec = [Recommendation]::new()
                     $rec.Tier = 2
+                    # Per-window grace: this licence's own state changed less than $rpDays days ago, so "organized N meetings in the window"
+                    # says nothing about it yet. BOTH booking sub-arms below (Review beside attendee activity, High without) would book
+                    # $shelfCost, so both defer to the one card here: the absence fact, the booked card's own sentences on organiser and
+                    # attendee use, the activity notes, then the three deferral sentences. The measurement caveats stay; only the booking
+                    # sentences go ("Annual cost:"). FlaggedSkus STAYS on it: 100's Teams Premium overlap, 175's Power BI paths, 220, 240 and
+                    # 160 read the stamp through Test-SkuClaimedByPrior, which reads presence and not savings, so they keep standing down
+                    # instead of booking this licence themselves. No date, or one at the full window, never reaches this block (Deferred is
+                    # false there).
+                    $grace095 = Get-LicenseGraceForSku -Ctx $ctx -Sku $sku -WindowDays $rpDays
+                    if ($grace095.Deferred) {
+                        $deferral095 = Get-LicenseGraceDeferralText -Grace $grace095 -WindowPhrase "the whole $rpDays-day window this check reads" -AnnualCost $shelfCost
+                        # The two sentences the booked cards below say, chosen by the same attendee test and spliced into ONE string, so the
+                        # activity note and the audit sentence stay a single adjacent pair. The attendee caveat follows them, as it does there.
+                        $tpFeatures095 = if ($hasAttendeeActivity) { ' Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.' } else { ' Premium features are organizer-driven.' }
+                        $tpCaveat095 = if ($hasAttendeeActivity) { ' Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing.' } else { '' }
+                        $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days.$tpFeatures095$swActNote$swAuditNote095$tpCaveat095$deferral095"
+                        $rec.Savings = 0; $rec.Confidence = 'Review'
+                        $rec.Tag = 'INACTIVE_ADDON'
+                        $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku); GraceDeferred = $true; GraceWindowDays = $grace095.WindowDays; GraceDaysHeld = $grace095.DaysHeld; GraceDaysRemaining = $grace095.DaysRemaining }
+                        $results.Add($rec)
+                        continue
+                    }
                     if ($hasAttendeeActivity) {
                         $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days. Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.$swActNote$swAuditNote095 Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                         $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
@@ -212,10 +252,24 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
                 if ($acAuthoritative) {
+                    # Per-window grace, on the arm that would BOOK (the authoritative call log); the Savings-0 hedge below books nothing and
+                    # is untouched. The window is the call log window actually queried -- not the report period and not a literal 90 --
+                    # because that is the span in which "no dial-in" was read. The measurement caveats stay; only the booking sentences go: the
+                    # phone-calls sentence ($acCallCtx, computed above) is kept, the reclaim wording and the cost are not. FlaggedSkus stays on
+                    # the deferred card, as on the other arms.
+                    $grace095 = Get-LicenseGraceForSku -Ctx $ctx -Sku $sku -WindowDays $pstnWindowDays095
+                    if ($grace095.Deferred) {
+                        $deferral095 = Get-LicenseGraceDeferralText -Grace $grace095 -WindowPhrase "the whole $pstnWindowDays095-day call log window this check reads" -AnnualCost $shelfCost
+                        $rec.Text = "$acName add-on assigned, but the PSTN call log (conference dial-in/out rows included) records no Audio Conferencing dial-in in the last $pstnWindowDays095 days.$acCallCtx$swActNote$swAuditNote095$deferral095"
+                        $rec.Savings = 0; $rec.Confidence = 'Review'
+                        $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku); GraceDeferred = $true; GraceWindowDays = $grace095.WindowDays; GraceDaysHeld = $grace095.DaysHeld; GraceDaysRemaining = $grace095.DaysRemaining }
+                        $results.Add($rec)
+                        continue
+                    }
                     # Authoritative confirmed-zero conference dial-in. Medium (not High): Audio
                     # Conferencing is sporadic and getPstnCalls is capped at ~90 days -- matching
                     # 250's Medium-on-authoritative stance.
-                    $rec.Text = "$acName add-on assigned, but the PSTN call log (conference dial-in/out rows included) records no Audio Conferencing dial-in in the last 90 days.$acCallCtx Audio Conferencing lets participants join Teams meetings by phone -- with none recorded, this add-on may be a candidate for reclaim.$swActNote$swAuditNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
+                    $rec.Text = "$acName add-on assigned, but the PSTN call log (conference dial-in/out rows included) records no Audio Conferencing dial-in in the last $pstnWindowDays095 days.$acCallCtx Audio Conferencing lets participants join Teams meetings by phone -- with none recorded, this add-on may be a candidate for reclaim.$swActNote$swAuditNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Medium'
                 } else {
                     # Proxy fallback or incomplete PSTN data: idle status is unverified, so
@@ -303,6 +357,25 @@
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
+                    # Per-window grace, only where this arm would BOOK: the activations report was read ($activationsVerifiable), so a missing
+                    # activation is a measured absence -- of a licence that may have been assigned days ago. Both booking sub-arms below (the
+                    # downgrade delta and the full cost) defer to the one card here; the unavailable-report hedge books nothing and is
+                    # untouched. The activations report has no window, so the window is the fixed grace declared above. The third sentence
+                    # quotes $shelfCost, what removing the licence frees: the deferred card does not propose the downgrade, so there is no
+                    # delta to quote. The measurement caveats stay; only the booking sentences go: the web-app caveat (a desktop activation
+                    # report cannot see web use) is kept, the Option 1 / Option 2 sentences, the already-held remedy and the cost are not.
+                    # FlaggedSkus stays on the deferred card, as on the other arms.
+                    if ($activationsVerifiable) {
+                        $grace095 = Get-LicenseGraceForSku -Ctx $ctx -Sku $sku -WindowDays $activationGraceDays095
+                        if ($grace095.Deferred) {
+                            $deferral095 = Get-LicenseGraceDeferralText -Grace $grace095 -WindowPhrase "the $activationGraceDays095 days this check allows before it reads a missing activation as unused" -AnnualCost $shelfCost
+                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Web-app usage cannot be independently verified with the reports this tool collects -- confirm before removing.$swActNote$swAuditNote095$deferral095"
+                            $rec.Savings = 0; $rec.Confidence = 'Review'
+                            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku); GraceDeferred = $true; GraceWindowDays = $grace095.WindowDays; GraceDaysHeld = $grace095.DaysHeld; GraceDaysRemaining = $grace095.DaysRemaining }
+                            $results.Add($rec)
+                            continue
+                        }
+                    }
                     if ($activationsVerifiable -and $dgPrice -gt 0 -and $dgAnnualSave -gt 0 -and -not $alreadyHoldsTarget) {
                         # Task C2 (item 7): the sentence splitter is (?<=[.!?])\s+(?=[A-Z]) --
                         # a sentence starting "(1)" can never split since "(" is not [A-Z].
@@ -400,6 +473,29 @@
                 }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
+                # Per-window grace: every booking sub-arm below (Power BI, Visio web, Project web and the general branch) books $shelfCost
+                # on "no app or SharePoint activity in the window", which says nothing about a licence younger than that window, so they
+                # share the one deferred card here. Its confidence is Review whatever the sub-arm would have said: the general branch's High
+                # is never kept on a card that books nothing. The measurement caveats stay; only the booking sentences go: the card keeps the
+                # caveat of the sub-arm the SKU would have taken (Power BI, Visio web, Project web; the general branch has none).
+                # FlaggedSkus stays on it, as on the other arms.
+                $grace095 = Get-LicenseGraceForSku -Ctx $ctx -Sku $sku -WindowDays $rpDays
+                if ($grace095.Deferred) {
+                    $deferral095 = Get-LicenseGraceDeferralText -Grace $grace095 -WindowPhrase "the whole $rpDays-day window this check reads" -AnnualCost $shelfCost
+                    # The sentence the booked sub-arm below says, chosen by the same SKU tests as that chain.
+                    $caveat095 = if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
+                        ' Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.'
+                    } elseif ($sku -eq 'VISIOONLINE_PLAN1') {
+                        ' Visio web app usage is not captured by the reports this tool collects -- verify before removing.'
+                    } elseif ($sku -eq 'PROJECTESSENTIALS') {
+                        ' Project Online web app usage is not captured by the reports this tool collects -- verify before removing.'
+                    } else { '' }
+                    $rec.Text = "Add-on license assigned but $appActivityClaim.$caveat095$swActNote$swAuditNote095$deferral095"
+                    $rec.Savings = 0; $rec.Confidence = 'Review'
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku); GraceDeferred = $true; GraceWindowDays = $grace095.WindowDays; GraceDaysHeld = $grace095.DaysHeld; GraceDaysRemaining = $grace095.DaysRemaining }
+                    $results.Add($rec)
+                    continue
+                }
                 if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
                     $rec.Text = "Add-on license assigned but $appActivityClaim. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote$swAuditNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'

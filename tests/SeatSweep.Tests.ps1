@@ -548,7 +548,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($t in $script:grid.Traits.Keys) {
             foreach ($k in $script:grid.Traits[$t].Keys) {
                 if (-not $k.StartsWith('_')) { $script:ctxProps | Should -Contain $k -Because "trait $t sets $k" }
-                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData') | Should -Contain $k -Because "the worker knows only these ops" }
+                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData', '_LicenseStates') | Should -Contain $k -Because "the worker knows only these ops" }
             }
         }
     }
@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 348
-        $script:grid.Stacks.Count | Should -Be 238
+        $script:grid.Shapes.Count | Should -Be 360
+        $script:grid.Stacks.Count | Should -Be 245
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 331296
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 352800
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -4778,5 +4778,603 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         $withCard | Should -BeGreaterThan 100 -Because 'non-vacuity: the plain F1-fit seat books an F1 card on most stacks of the grid (125 on 2026-10-24); a count near zero would mean the F1 cards moved and this check is reading nothing'
         @($eeaCovered | Sort-Object) | Should -Be @($eeaF3Sources | Sort-Object) -Because 'non-vacuity: an F1 card moves a seat from each EEA F3 spelling (the 2026-11-01 held-Kiosk stacks, Plan 1 beside each), and the control releases it there'
         @($uncovered).Count | Should -Be 0 -Because ("the control must release every source the F1 cards move a seat from: " + ($uncovered -join '; '))
+    }
+}
+
+# ============================================================================================
+# LANE D (2026-11-03): the seat sweep sees the per-licence assignment-state evidence (the sweep mirror of D2).
+# ============================================================================================
+Describe 'Seat sweep grid per-licence state traits, shapes and stacks (2026-11-03, Lane D, the per-licence grace window)' {
+    # Build-UserContext keeps, per held part number, when THAT licence's own assignment state last changed (ctx.LicenseStateBySku, read against the run's instant ctx.LicenseStateAsOfUtc), and
+    # this lane makes the cards of 095, 176 and 178 defer a licence whose own state changed less than the window their check reads ago. The grid reaches it through the worker op _LicenseStates: five traits that
+    # put every held licence at one age (a blank date and a future date among them), one that separates the add-ons from the rest, twelve shapes on the two seats the changed arms meet, and
+    # the three stacks that hold the add-ons 095 reads and no stack held. A spec that lost its type or a shape that lost a trait would still parse and still sweep, on another seat than the arm
+    # needs, so each is pinned exactly.
+    BeforeAll {
+        $script:lgGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:lgTraits = @('licRecent', 'licMid', 'licMature', 'licUnknown', 'licFuture', 'licMixed')
+        $script:lgAddOns = @('M365_TEAMS_PREMIUM', 'MCOMEETADV', 'VISIOCLIENT', 'PROJECTPROFESSIONAL', 'PROJECTESSENTIALS', 'VISIOONLINE_PLAN1', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+        $script:lgStacks = @($script:lgGrid.Stacks | ForEach-Object { @($_) -join '+' })
+    }
+    It 'carries the six licence-state traits, each the _LicenseStates op and nothing set on the seat, with the exact spec of each (a number is an age in days, a string is the date text)' {
+        $script:lgTraits.Count | Should -Be 6
+        @($script:lgGrid.Traits.Keys | Where-Object { $script:lgGrid.Traits[$_].ContainsKey('_LicenseStates') } | Sort-Object) | Should -Be @($script:lgTraits | Sort-Object) -Because 'exactly these six traits carry the op, so no other shape gains a licence-state map'
+        $mixed = @{ '*' = 400 }
+        foreach ($part in $script:lgAddOns) { $mixed[$part] = 5 }
+        $want = [ordered]@{
+            licRecent  = @{ '*' = 5 }
+            licMid     = @{ '*' = 45 }
+            licMature  = @{ '*' = 400 }
+            licUnknown = @{ '*' = '' }
+            licFuture  = @{ '*' = -3 }
+            licMixed   = $mixed
+        }
+        $want.Count | Should -Be 6
+        foreach ($name in $want.Keys) {
+            $trait = $script:lgGrid.Traits[$name]
+            @($trait.Keys) | Should -Be @('_LicenseStates') -Because "$name is the op and nothing else"
+            $table = $trait['_LicenseStates']
+            $table | Should -BeOfType ([hashtable]) -Because "$name's table"
+            @($table.Keys | Sort-Object) | Should -Be @($want[$name].Keys | Sort-Object) -Because "$name names exactly these part numbers"
+            foreach ($key in $want[$name].Keys) {
+                $table[$key] | Should -BeOfType $want[$name][$key].GetType() -Because "$name['$key'] keeps its type: a number is an age in days, a string is the lastUpdatedDateTime text ('' is a blank date)"
+                $table[$key] | Should -Be $want[$name][$key] -Because "$name['$key']"
+            }
+        }
+    }
+    It 'puts each age where the arms'' windows need it: 5 days inside every window, 45 inside the 90-day ones and past the 30-day and 27-day ones, 400 past all of them, and the future date AFTER the run''s instant' {
+        # The windows the owner's per-window policy (2026-11-02) gives the lane's arms: 90 days (095's report windows), 30 days (the activation arms) and 27 days (the Power BI arms of 176 and 178).
+        $windows = @(27, 30, 90)
+        $age = { param($trait) [double]$script:lgGrid.Traits[$trait]['_LicenseStates']['*'] }
+        (& $age 'licRecent') | Should -BeLessThan ($windows | Measure-Object -Minimum).Minimum -Because 'licRecent is inside every window'
+        (& $age 'licMid') | Should -BeGreaterThan 30 -Because 'licMid is past the 30-day activation window'
+        (& $age 'licMid') | Should -BeGreaterThan 27 -Because 'licMid is past the 27-day Power BI window'
+        (& $age 'licMid') | Should -BeLessThan 90 -Because 'licMid is inside the 90-day windows'
+        (& $age 'licMature') | Should -BeGreaterThan ($windows | Measure-Object -Maximum).Maximum -Because 'licMature is past every window'
+        (& $age 'licFuture') | Should -BeLessThan 0 -Because 'a negative age is a date AFTER the run''s instant'
+        $script:lgGrid.Traits['licUnknown']['_LicenseStates']['*'] | Should -BeOfType ([string])
+        $script:lgGrid.Traits['licUnknown']['_LicenseStates']['*'] | Should -BeExactly '' -Because 'a blank date: the row exists and carries no date'
+    }
+    It 'builds the twelve licence-state shapes from the two seats the changed arms meet plus the one trait their name ends in, and no other shape names a licence-state trait' {
+        $bases = [ordered]@{ nonGuestEmailOnly = @('emailOnly'); nonGuestActivePbiNoEvents = @('active', 'pbiNoEvents') }
+        $want = [ordered]@{}
+        foreach ($base in $bases.Keys) {
+            foreach ($trait in $script:lgTraits) { $want[$base + $trait.Substring(0, 1).ToUpperInvariant() + $trait.Substring(1)] = @($bases[$base]) + $trait }
+        }
+        $want.Count | Should -Be 12
+        foreach ($name in $want.Keys) {
+            $script:lgGrid.Shapes.ContainsKey($name) | Should -BeTrue -Because "the grid carries shape $name"
+            @($script:lgGrid.Shapes[$name]) | Should -Be @($want[$name]) -Because "$name is its base seat plus the trait its name ends in, in that order"
+        }
+        foreach ($base in $bases.Keys) { @($script:lgGrid.Shapes[$base]) | Should -Be @($bases[$base]) -Because "$base is the plain twin and stays as it was" }
+        $carriers = @($script:lgGrid.Shapes.Keys | Where-Object { @($script:lgGrid.Shapes[$_] | Where-Object { $_ -in $script:lgTraits }).Count -gt 0 } | Sort-Object)
+        $carriers | Should -Be @($want.Keys | Sort-Object) -Because 'no other shape carries a licence-state trait, so every other seat sweeps as before'
+    }
+    It 'holds Microsoft 365 E3 beside Audio Conferencing, Project Plan 3 and Project Online Essentials: three priced part numbers that no other stack holds' {
+        $want = @('SPE_E3+MCOMEETADV', 'SPE_E3+PROJECTPROFESSIONAL', 'SPE_E3+PROJECTESSENTIALS')
+        $want.Count | Should -Be 3
+        foreach ($key in $want) { @($script:lgStacks | Where-Object { $_ -ceq $key }).Count | Should -Be 1 -Because "stack $key is in the grid, once" }
+        $prices = @{}
+        foreach ($row in (Import-Csv -LiteralPath (Join-Path $script:repoRoot 'data\M365SkuPricing.csv'))) { $prices[[string]$row.SkuPartNumber] = [string]$row.MonthlyPriceEUR }
+        foreach ($part in @('MCOMEETADV', 'PROJECTPROFESSIONAL', 'PROJECTESSENTIALS')) {
+            $prices.ContainsKey($part) | Should -BeTrue -Because "$part is a priced catalogue part number"
+            [decimal]::Parse($prices[$part], [System.Globalization.CultureInfo]::InvariantCulture) | Should -BeGreaterThan 0 -Because "$part is a paid licence"
+            @($script:lgStacks | Where-Object { $_ -match "(^|\+)$part(\+|$)" }).Count | Should -Be 1 -Because "only the stack added for $part holds it: before this lane no stack did"
+        }
+    }
+    It 'holds the Premium Per User add-on in four stacks (beside a standalone Pro, beside the full licence, beside both, and beside a Pro-bearing suite), every part number priced and in the catalogue, and licMixed ages the add-on at 5 days and the rest at 400' {
+        $want = @('SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER_ADDON', 'SPE_E3+PBI_PREMIUM_PER_USER+PBI_PREMIUM_PER_USER_ADDON', 'SPE_E3+PBI_PREMIUM_PER_USER+PBI_PREMIUM_PER_USER_ADDON+POWER_BI_PRO', 'SPE_E5+PBI_PREMIUM_PER_USER+PBI_PREMIUM_PER_USER_ADDON')
+        $want.Count | Should -Be 4
+        foreach ($key in $want) { @($script:lgStacks | Where-Object { $_ -ceq $key }).Count | Should -Be 1 -Because "stack $key is in the grid, once" }
+        @($script:lgStacks | Where-Object { $_ -match '(^|\+)PBI_PREMIUM_PER_USER_ADDON(\+|$)' } | Sort-Object) | Should -Be @($want | Sort-Object) -Because 'non-vacuity: these four stacks and no other hold the add-on, so a fifth would need its own pin'
+        $names = (Get-Content -LiteralPath (Join-Path $script:repoRoot 'data\M365SkuData.json') -Raw | ConvertFrom-Json).skuFriendlyNames
+        $prices = @{}
+        foreach ($row in (Import-Csv -LiteralPath (Join-Path $script:repoRoot 'data\M365SkuPricing.csv'))) { $prices[[string]$row.SkuPartNumber] = [string]$row.MonthlyPriceEUR }
+        foreach ($part in @('SPE_E3', 'SPE_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')) {
+            $names.PSObject.Properties.Name | Should -Contain $part -Because "$part is a catalogue part number spelling"
+            $prices.ContainsKey($part) | Should -BeTrue -Because "$part is priced"
+            [decimal]::Parse($prices[$part], [System.Globalization.CultureInfo]::InvariantCulture) | Should -BeGreaterThan 0 -Because "$part is a paid licence"
+        }
+        $mixed = $script:lgGrid.Traits['licMixed']['_LicenseStates']
+        $mixed['PBI_PREMIUM_PER_USER_ADDON'] | Should -BeOfType ([int]) -Because 'the add-on carries an age in days'
+        $mixed['PBI_PREMIUM_PER_USER_ADDON'] | Should -Be 5 -Because 'licMixed puts the add-on inside every window'
+        $mixed.ContainsKey('POWER_BI_PRO') | Should -BeFalse -Because 'the standalone Pro takes the star age of 400 days: the add-on recent and the Pro mature is the seat 178''s hold-with rule reads'
+        $mixed['*'] | Should -Be 400
+    }
+    It 'names only part numbers that some stack of the grid holds, so a misspelt key cannot quietly cover nothing' {
+        $held = @($script:lgGrid.Stacks | ForEach-Object { $_ } | Sort-Object -Unique)
+        $named = @($script:lgTraits | ForEach-Object { @($script:lgGrid.Traits[$_]['_LicenseStates'].Keys) } | Where-Object { $_ -ne '*' } | Sort-Object -Unique)
+        $named | Should -Be @($script:lgAddOns | Sort-Object) -Because 'non-vacuity: the mixed trait names exactly the eight part numbers of $script:lgAddOns (the Teams Premium, Audio Conferencing, Visio, Project and Premium Per User licences that 095 words as add-ons, and the Premium Per User add-on that 178 holds back); the standalone Pro is read by 176 and 178 too but takes the trait''s ''*'' age of 400 days, so no key names it'
+        foreach ($part in $named) { $held | Should -Contain $part -Because "$part is named by a licence-state trait, so a stack must hold it" }
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the worker gives a seat the per-licence state evidence the way Build-UserContext gives it to every user: the rows a trait describes, read by the swept tree''s own Get-LoaLicenseStateEvidence against one instant (2026-11-03, Lane D)' {
+    # Build-UserContext fills ctx.LicenseStateBySku (part number -> @{ LastChangeUtc; Quality }) and ctx.LicenseStateAsOfUtc for every user from the licenseAssignmentStates rows. The worker's JSON carries
+    # no context field, so what it BUILT is observed the way the audit-log Describe observes the stamping: a probe scenario in a scratch tree writes what it finds on the context into the category the run
+    # records. Every date is written as its AGE against the context's own clock, never as an absolute instant: the two workers of a sweep read two different clocks, and an absolute value would make
+    # one seat differ between the trees. That is also the property under test -- the ages are exact (the row text is the run's instant less the age, read against that same instant), so the sweep of
+    # a tree against itself is a PASS although its two workers' instants differ. The one exception is a date given as TEXT, an absolute instant whose age does depend on the clock: it has a
+    # sweep of its own. The REAL grid supplies the twelve shapes and the stacks; a few test-only traits cover what the real ones do not (a date given as text, a lower-case key, two traits
+    # merging, a bad spec). The older-tree cases sweep scratch copies of the tree whose Helpers does not export the builder, or whose class does not declare the fields. The parity case runs the
+    # REAL Build-UserContext on the same rows in a child pwsh.
+    BeforeAll {
+        $script:lsSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:lsAddOns = @('M365_TEAMS_PREMIUM', 'MCOMEETADV', 'VISIOCLIENT', 'PROJECTPROFESSIONAL', 'PROJECTESSENTIALS', 'VISIOONLINE_PLAN1', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+        $script:lsStacks = @('SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER', 'SPE_E3+MCOMEETADV', 'SPE_E3')
+        $script:lsLicShapes = @('nonGuestEmailOnlyLicRecent', 'nonGuestEmailOnlyLicMid', 'nonGuestEmailOnlyLicMature', 'nonGuestEmailOnlyLicUnknown', 'nonGuestEmailOnlyLicFuture', 'nonGuestEmailOnlyLicMixed',
+            'nonGuestActivePbiNoEventsLicRecent', 'nonGuestActivePbiNoEventsLicMid', 'nonGuestActivePbiNoEventsLicMature', 'nonGuestActivePbiNoEventsLicUnknown', 'nonGuestActivePbiNoEventsLicFuture', 'nonGuestActivePbiNoEventsLicMixed')
+        $script:lsProbeText = @'
+@{
+    Tag        = 'ZZ_LICSTATE_PROBE'
+    Category   = 'Sweep Probe'
+    Tier       = 3
+    Confidence = 'Review'
+    Priority   = 999
+    Evaluate   = {
+        param($ctx, $priorResults, $tenant)
+        # What the worker put on the context, as text the run records in the rec's category. Every date is its AGE against the context's own clock, in ticks: an absolute instant
+        # would differ between the two workers of a sweep, which read two clocks.
+        $mapProperty = $ctx.PSObject.Properties['LicenseStateBySku']
+        $clockProperty = $ctx.PSObject.Properties['LicenseStateAsOfUtc']
+        $clock = $null
+        if ($clockProperty) { $clock = $clockProperty.Value }
+        $clockSet = $clock -is [datetime]
+        $clockKind = ''
+        if ($clockSet) { $clockKind = [string]$clock.Kind }
+        $entries = [ordered]@{}
+        if ($mapProperty -and $mapProperty.Value -is [System.Collections.IDictionary]) {
+            foreach ($key in @($mapProperty.Value.Keys | Sort-Object)) {
+                $entry = $mapProperty.Value[$key]
+                $ageTicks = $null
+                $dateKind = ''
+                if ($clockSet -and $entry['LastChangeUtc'] -is [datetime]) {
+                    $ageTicks = $clock.Ticks - $entry['LastChangeUtc'].Ticks
+                    $dateKind = [string]$entry['LastChangeUtc'].Kind
+                }
+                $entries[[string]$key] = [ordered]@{ quality = [string]$entry['Quality']; ageTicks = $ageTicks; dateKind = $dateKind; fields = (@($entry.Keys | Sort-Object) -join ',') }
+            }
+        }
+        $seen = [ordered]@{ mapProperty = [bool]$mapProperty; clockProperty = [bool]$clockProperty; clockSet = $clockSet; clockKind = $clockKind; map = $entries }
+        $rec = [Recommendation]::new()
+        $rec.Category = 'licprobe:' + ($seen | ConvertTo-Json -Depth 6 -Compress)
+        $rec.Text = 'Sweep probe: the licence-state evidence on this seat.'
+        return $rec
+    }
+}
+'@
+        function script:New-LsTree {
+            # A copy of the current tree's modules, scenarios and catalogue files plus the probe scenario. -DropExport takes the evidence builder out of Helpers' export list (a tree from before
+            # this lane); -DropClassFields takes the two properties out of the copy's [UserContext] (a class from before the fields).
+            param([Parameter(Mandatory)][string]$Name, [switch]$DropExport, [switch]$DropClassFields)
+            $root = Join-Path $TestDrive $Name
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            foreach ($sub in @('modules', 'scenarios')) { Copy-Item -Path (Join-Path $script:repoRoot $sub) -Destination (Join-Path $root $sub) -Recurse }
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            foreach ($file in @('M365SkuData.json', 'M365SkuPricing.csv')) { Copy-Item -Path (Join-Path $script:repoRoot "data\$file") -Destination (Join-Path $root 'data') }
+            [System.IO.File]::WriteAllText((Join-Path $root 'scenarios\999-ZzLicStateProbe.ps1'), $script:lsProbeText, [System.Text.Encoding]::ASCII)
+            if ($DropExport) {
+                $helpersPath = Join-Path $root 'modules\Helpers.psm1'
+                $text = [System.IO.File]::ReadAllText($helpersPath)
+                $exportLine = "(?m)^[ \t]*'Get-LoaLicenseStateEvidence',?[ \t]*\r?\n"
+                [regex]::Matches($text, $exportLine).Count | Should -Be 1 -Because 'Helpers exports the builder on a line of its own, which this copy removes'
+                [System.IO.File]::WriteAllText($helpersPath, [regex]::Replace($text, $exportLine, ''), [System.Text.UTF8Encoding]::new($false))
+            }
+            if ($DropClassFields) {
+                $classesPath = Join-Path $root 'modules\Classes.psm1'
+                $text = [System.IO.File]::ReadAllText($classesPath)
+                foreach ($field in @('(?m)^[ \t]*\[hashtable\]\$LicenseStateBySku\b[^\r\n]*\r?\n', '(?m)^[ \t]*\[object\]\$LicenseStateAsOfUtc\b[^\r\n]*\r?\n')) {
+                    [regex]::Matches($text, $field).Count | Should -Be 1 -Because "the class declares the field on a line of its own, which this copy removes: $field"
+                    $text = [regex]::Replace($text, $field, '')
+                }
+                [System.IO.File]::WriteAllText($classesPath, $text, [System.Text.UTF8Encoding]::new($false))
+            }
+            return $root
+        }
+        function script:Get-LsProbe {
+            # The probe's record of one seat of a run, as a hashtable.
+            param($Run, [string]$Shape, [string]$Stack)
+            $seat = @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })
+            $seat.Count | Should -Be 1 -Because "the run holds seat $Shape on $Stack"
+            $rec = @($seat[0].recs | Where-Object { $_.tag -eq 'ZZ_LICSTATE_PROBE' })
+            $rec.Count | Should -Be 1 -Because "the probe ran on $Shape on $Stack"
+            ([string]$rec[0].category).StartsWith('licprobe:') | Should -BeTrue -Because 'the probe writes its record into the category'
+            return (([string]$rec[0].category).Substring('licprobe:'.Length) | ConvertFrom-Json -AsHashtable)
+        }
+        function script:Get-LsSpecs {
+            # The spec each licence-state trait puts on each held part number, restated here so the worker is judged against this table and not against itself: a number is an
+            # age in days, '' a blank date. The grid's own table is pinned in the Describe on the grid.
+            param([string]$Trait, [string[]]$Held)
+            $specs = [ordered]@{}
+            foreach ($part in $Held) {
+                if ($Trait -eq 'licRecent') { $specs[$part] = 5 }
+                elseif ($Trait -eq 'licMid') { $specs[$part] = 45 }
+                elseif ($Trait -eq 'licMature') { $specs[$part] = 400 }
+                elseif ($Trait -eq 'licUnknown') { $specs[$part] = '' }
+                elseif ($Trait -eq 'licFuture') { $specs[$part] = -3 }
+                elseif ($Trait -eq 'licMixed') { if ($part -in $script:lsAddOns) { $specs[$part] = 5 } else { $specs[$part] = 400 } }
+                else { throw "no spec table for trait $Trait" }
+            }
+            return $specs
+        }
+        function script:Get-LsWant {
+            # What reading a spec must leave: an age in days is Valid and as old as that, a negative age is a date after the run's instant (Future, not believed), a blank date is Missing.
+            param($Specs)
+            $want = [ordered]@{}
+            foreach ($part in $Specs.Keys) {
+                $spec = $Specs[$part]
+                if ($spec -is [string]) { $want[$part] = @{ Quality = 'Missing'; AgeDays = $null } }
+                elseif ($spec -lt 0) { $want[$part] = @{ Quality = 'Future'; AgeDays = $null } }
+                else { $want[$part] = @{ Quality = 'Valid'; AgeDays = [int]$spec } }
+            }
+            return $want
+        }
+        function script:Assert-LsEntry {
+            # One probe entry against one wanted entry. A dated entry's age is the wanted whole days, to the tick; every entry holds the two keys and no others.
+            param($Got, $Want, [string]$What)
+            $Got | Should -Not -BeNullOrEmpty -Because "$What has an entry"
+            [string]$Got.quality | Should -BeExactly $Want.Quality -Because "$What reads $($Want.Quality)"
+            [string]$Got.fields | Should -BeExactly 'LastChangeUtc,Quality' -Because "${What}: an entry holds these two keys and no others"
+            if ($null -eq $Want.AgeDays) {
+                ($null -eq $Got.ageTicks) | Should -BeTrue -Because "$What carries no usable date"
+            } else {
+                $Got.ageTicks | Should -BeOfType ([long]) -Because "$What carries a date"
+                [long]$Got.ageTicks | Should -Be ([long]$Want.AgeDays * [TimeSpan]::TicksPerDay) -Because "$What is $($Want.AgeDays) days old to the tick: the run's instant less the age, read against that instant"
+                [string]$Got.dateKind | Should -BeExactly 'Utc' -Because "${What}: the date is an instant of Kind Utc"
+            }
+        }
+
+        # The real grid plus test-only traits and shapes: a date given as text (an offset, and text that is no date), a lower-case key that covers one licence only, two traits whose tables merge in either
+        # order, and the specs the worker must refuse.
+        $gridText = Get-GridCopyText
+        $eol = "`n"
+        if ($gridText.Contains("`r`n")) { $eol = "`r`n" }
+        $extraTraits = @'
+        licProbeText = @{ _LicenseStates = @{ '*' = '2020-01-02T03:04:05+02:00'; 'MCOMEETADV' = 'not a date' } }
+        licProbeCase = @{ _LicenseStates = @{ 'mcomeetadv' = 7 } }
+        licProbeA    = @{ _LicenseStates = @{ '*' = 5; 'SPE_E3' = 400 } }
+        licProbeB    = @{ _LicenseStates = @{ '*' = 45 } }
+        licBadBool   = @{ _LicenseStates = @{ '*' = $true } }
+        licBadNull   = @{ _LicenseStates = @{ 'SPE_E3' = $null } }
+        licBadTable  = @{ _LicenseStates = @('SPE_E3') }
+        licBadRange  = @{ _LicenseStates = @{ '*' = 1e300 } }
+        licBadOp     = @{ _LicenseState = @{ '*' = 5 } }
+'@
+        $extraShapes = @'
+        probeLicText  = @('licProbeText')
+        probeLicCase  = @('licProbeCase')
+        probeLicAB    = @('licProbeA', 'licProbeB')
+        probeLicBA    = @('licProbeB', 'licProbeA')
+        probeBadBool  = @('licBadBool')
+        probeBadNull  = @('licBadNull')
+        probeBadTable = @('licBadTable')
+        probeBadRange = @('licBadRange')
+        probeBadOp    = @('licBadOp')
+'@
+        $traitsAnchor = "    Traits = @{$eol"
+        $shapesAnchor = "    Shapes = @{$eol"
+        ($gridText.Split(@($traitsAnchor), [System.StringSplitOptions]::None).Count - 1) | Should -Be 1 -Because 'the grid copy is patched at its Traits list'
+        ($gridText.Split(@($shapesAnchor), [System.StringSplitOptions]::None).Count - 1) | Should -Be 1 -Because 'the grid copy is patched at its Shapes list'
+        $gridText = $gridText.Replace($traitsAnchor, $traitsAnchor + ($extraTraits -replace "\r?\n", $eol) + $eol).Replace($shapesAnchor, $shapesAnchor + ($extraShapes -replace "\r?\n", $eol) + $eol)
+        $script:lsGrid = Join-Path $TestDrive 'licstate-grid.psd1'
+        [System.IO.File]::WriteAllText($script:lsGrid, $gridText, [System.Text.Encoding]::ASCII)
+
+        # The current tree, swept against itself on the twelve licence-state shapes, their two plain twins and three test-only shapes, on three stacks: the mixed Power BI stack, the new Audio
+        # Conferencing stack and the suite alone. Every date of these shapes is an AGE, so no seat depends on which worker read it.
+        $script:lsTree = New-LsTree -Name 'licstate-tree'
+        $script:lsShapes = @($script:lsLicShapes) + @('nonGuestEmailOnly', 'nonGuestActivePbiNoEvents', 'probeLicCase', 'probeLicAB', 'probeLicBA')
+        $script:lsOut = Join-Path $TestDrive 'licstate-out'
+        $script:lsDiff = & $script:lsSweep -BaselinePath $script:lsTree -CandidatePath $script:lsTree -GridPath $script:lsGrid -Families 'Enterprise' -PstnData $false `
+            -Shapes $script:lsShapes -Stacks $script:lsStacks -OutputDirectory $script:lsOut -PassThru
+        $script:lsRun = Get-Content (Join-Path $script:lsOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        $script:lsBaseRun = Get-Content (Join-Path $script:lsOut 'run-baseline.json') -Raw | ConvertFrom-Json
+        # A date given as TEXT is an absolute instant, so its age depends on the clock of the worker that reads it and the two workers of a sweep read two clocks: that shape gets a sweep of its
+        # own, and its verdict is not asserted (the probe's category is the one thing that differs between its trees, by design).
+        $script:lsTextOut = Join-Path $TestDrive 'licstate-text-out'
+        $script:lsTextBefore = [datetime]::UtcNow
+        $null = & $script:lsSweep -BaselinePath $script:lsTree -CandidatePath $script:lsTree -GridPath $script:lsGrid -Families 'Enterprise' -PstnData $false `
+            -Shapes @('probeLicText') -Stacks $script:lsStacks -OutputDirectory $script:lsTextOut -PassThru
+        $script:lsTextAfter = [datetime]::UtcNow
+        $script:lsTextRun = Get-Content (Join-Path $script:lsTextOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        $script:lsTextBaseRun = Get-Content (Join-Path $script:lsTextOut 'run-baseline.json') -Raw | ConvertFrom-Json
+    }
+    It 'sweeps the tree against itself to a PASS over every seat with no scenario error, although the two workers read two different instants' {
+        $script:lsDiff.invariants.verdict | Should -Be 'PASS'
+        $script:lsDiff.seatsCompared | Should -Be ($script:lsShapes.Count * $script:lsStacks.Count)
+        $script:lsDiff.seatsDiffering | Should -Be 0 -Because 'a licence''s age is its row''s date read against the SAME instant, so no seat depends on which worker built it'
+        foreach ($run in @($script:lsRun, $script:lsBaseRun, $script:lsTextRun, $script:lsTextBaseRun)) { $run.scenarioErrors | Should -Be 0 -Because $run.label }
+    }
+    It 'reads <Shape> as <Trait> describes, on every stack: one entry per held part number, each quality, each date the run''s instant less the age to the tick' -ForEach @(
+        @{ Shape = 'nonGuestEmailOnlyLicRecent';             Trait = 'licRecent' }
+        @{ Shape = 'nonGuestEmailOnlyLicMid';                Trait = 'licMid' }
+        @{ Shape = 'nonGuestEmailOnlyLicMature';             Trait = 'licMature' }
+        @{ Shape = 'nonGuestEmailOnlyLicUnknown';            Trait = 'licUnknown' }
+        @{ Shape = 'nonGuestEmailOnlyLicFuture';             Trait = 'licFuture' }
+        @{ Shape = 'nonGuestEmailOnlyLicMixed';              Trait = 'licMixed' }
+        @{ Shape = 'nonGuestActivePbiNoEventsLicRecent';     Trait = 'licRecent' }
+        @{ Shape = 'nonGuestActivePbiNoEventsLicMid';        Trait = 'licMid' }
+        @{ Shape = 'nonGuestActivePbiNoEventsLicMature';     Trait = 'licMature' }
+        @{ Shape = 'nonGuestActivePbiNoEventsLicUnknown';    Trait = 'licUnknown' }
+        @{ Shape = 'nonGuestActivePbiNoEventsLicFuture';     Trait = 'licFuture' }
+        @{ Shape = 'nonGuestActivePbiNoEventsLicMixed';      Trait = 'licMixed' }
+    ) {
+        foreach ($stack in $script:lsStacks) {
+            $probe = Get-LsProbe $script:lsRun $Shape $stack
+            $want = Get-LsWant (Get-LsSpecs -Trait $Trait -Held @($stack -split '\+'))
+            $want.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the stack holds licences'
+            @($probe.map.Keys | Sort-Object) | Should -Be @($want.Keys | Sort-Object) -Because "$Shape on ${stack}: one entry per held part number, keyed by the part number"
+            foreach ($part in $want.Keys) { Assert-LsEntry -Got $probe.map[$part] -Want $want[$part] -What "$Shape on $stack, $part" }
+            $probe.clockSet | Should -BeTrue -Because "$Shape on ${stack}: the seat carries the instant its evidence is read against"
+            $probe.clockKind | Should -BeExactly 'Utc' -Because "$Shape on ${stack}: that instant is of Kind Utc"
+        }
+    }
+    It 'keeps the licences of the mixed seat on their own clocks: the add-on is recent and every other held licence is mature, and the same licences on licMature are all mature' {
+        $ppu = Get-LsProbe $script:lsRun 'nonGuestActivePbiNoEventsLicMixed' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER'
+        Assert-LsEntry -Got $ppu.map['PBI_PREMIUM_PER_USER'] -Want @{ Quality = 'Valid'; AgeDays = 5 } -What 'the Premium Per User licence'
+        Assert-LsEntry -Got $ppu.map['POWER_BI_PRO'] -Want @{ Quality = 'Valid'; AgeDays = 400 } -What 'the Pro licence beside it'
+        Assert-LsEntry -Got $ppu.map['SPE_E3'] -Want @{ Quality = 'Valid'; AgeDays = 400 } -What 'the suite beside it'
+        $audio = Get-LsProbe $script:lsRun 'nonGuestEmailOnlyLicMixed' 'SPE_E3+MCOMEETADV'
+        Assert-LsEntry -Got $audio.map['MCOMEETADV'] -Want @{ Quality = 'Valid'; AgeDays = 5 } -What 'Audio Conferencing'
+        Assert-LsEntry -Got $audio.map['SPE_E3'] -Want @{ Quality = 'Valid'; AgeDays = 400 } -What 'the suite beside Audio Conferencing'
+        $control = Get-LsProbe $script:lsRun 'nonGuestEmailOnlyLicMature' 'SPE_E3+MCOMEETADV'
+        Assert-LsEntry -Got $control.map['MCOMEETADV'] -Want @{ Quality = 'Valid'; AgeDays = 400 } -What 'CONTROL: Audio Conferencing on licMature, which is what the mixed seat''s recent add-on differs from'
+    }
+    It 'gives <Shape>, which names no _LicenseStates, an EMPTY map and still the run''s clock, on every stack' -ForEach @(
+        @{ Shape = 'nonGuestEmailOnly' }
+        @{ Shape = 'nonGuestActivePbiNoEvents' }
+    ) {
+        foreach ($stack in $script:lsStacks) {
+            $probe = Get-LsProbe $script:lsRun $Shape $stack
+            $probe.mapProperty | Should -BeTrue -Because 'non-vacuity: the class declares the map, so an empty one is the class default and not a missing field'
+            @($probe.map.Keys).Count | Should -Be 0 -Because "$Shape on ${stack}: a seat without the trait keeps the empty map, which reads Missing for every licence, today's decision"
+            $probe.clockSet | Should -BeTrue -Because "$Shape on ${stack}: the clock is set for every seat, as Build-UserContext sets it for every user"
+            $probe.clockKind | Should -BeExactly 'Utc'
+        }
+    }
+    It 'hands a string spec to the builder as written, and reads every seat of a run against ONE instant that is a real UtcNow taken during the run' {
+        $textInstant = [datetime]::new(2020, 1, 2, 1, 4, 5, [System.DateTimeKind]::Utc)   # 2020-01-02T03:04:05+02:00 as an instant
+        $ages = [System.Collections.Generic.List[long]]::new()
+        foreach ($stack in $script:lsStacks) {
+            $probe = Get-LsProbe $script:lsTextRun 'probeLicText' $stack
+            foreach ($part in @($stack -split '\+')) {
+                $entry = $probe.map[$part]
+                $entry | Should -Not -BeNullOrEmpty -Because "$part on $stack has an entry"
+                if ($part -eq 'MCOMEETADV') {
+                    [string]$entry.quality | Should -BeExactly 'Invalid' -Because 'text that is no date makes its row Invalid, and the licence carries no date'
+                    ($null -eq $entry.ageTicks) | Should -BeTrue
+                } else {
+                    [string]$entry.quality | Should -BeExactly 'Valid' -Because "$part on ${stack}: the offset text is a date"
+                    $ages.Add([long]$entry.ageTicks)
+                }
+            }
+        }
+        $ages.Count | Should -Be 5 -Because 'three stacks hold five licences that carry the text date (MCOMEETADV carries the text that is no date)'
+        # The date is the instant the text names, so the age is the run's instant less 2020-01-02T01:04:05Z: it must lie between the instants taken before and after the sweep,
+        $low = ($script:lsTextBefore - $textInstant).Ticks
+        $high = ($script:lsTextAfter - $textInstant).Ticks
+        foreach ($age in $ages) { $age | Should -BeGreaterOrEqual $low -Because 'the run''s instant is not before the sweep started'; $age | Should -BeLessOrEqual $high -Because 'and not after it finished' }
+        # and it is one number: a clock read per seat would give every seat its own.
+        @($ages | Sort-Object -Unique).Count | Should -Be 1 -Because 'every seat of the run reads its rows against the same instant'
+        # CONTROL: the two workers of the sweep read their own clocks, so their ages of the same fixed date differ (which is why this shape has a sweep of its own).
+        $baseAge = [long](Get-LsProbe $script:lsTextBaseRun 'probeLicText' 'SPE_E3').map['SPE_E3'].ageTicks
+        $baseAge | Should -Not -Be $ages[0] -Because 'non-vacuity: the baseline worker started its own run at its own instant, so the two ages of one fixed date differ'
+    }
+    It 'matches a table key to the held part number whatever its letter case, and covers only the licences a table names (no star, no entry)' {
+        $audio = Get-LsProbe $script:lsRun 'probeLicCase' 'SPE_E3+MCOMEETADV'
+        @($audio.map.Keys) | Should -Be @('MCOMEETADV') -Because 'the lower-case key covers the held MCOMEETADV and nothing else: the suite beside it has no row, so no entry'
+        Assert-LsEntry -Got $audio.map['MCOMEETADV'] -Want @{ Quality = 'Valid'; AgeDays = 7 } -What 'Audio Conferencing named in lower case'
+        foreach ($stack in @('SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER', 'SPE_E3')) {
+            @((Get-LsProbe $script:lsRun 'probeLicCase' $stack).map.Keys).Count | Should -Be 0 -Because "no held licence of $stack is named, so no row is written and the seat keeps the empty map"
+        }
+    }
+    It 'merges the tables of a shape''s traits per key, a later trait winning, and a named part number beats the star' {
+        # A = star 5 and the suite 400; B = star 45.
+        $ab = Get-LsProbe $script:lsRun 'probeLicAB' 'SPE_E3+MCOMEETADV'
+        Assert-LsEntry -Got $ab.map['SPE_E3'] -Want @{ Quality = 'Valid'; AgeDays = 400 } -What 'A then B: the suite, named by A alone, keeps A''s age'
+        Assert-LsEntry -Got $ab.map['MCOMEETADV'] -Want @{ Quality = 'Valid'; AgeDays = 45 } -What 'A then B: the star is B''s, the later trait''s'
+        $ba = Get-LsProbe $script:lsRun 'probeLicBA' 'SPE_E3+MCOMEETADV'
+        Assert-LsEntry -Got $ba.map['SPE_E3'] -Want @{ Quality = 'Valid'; AgeDays = 400 } -What 'B then A: the suite is A''s'
+        Assert-LsEntry -Got $ba.map['MCOMEETADV'] -Want @{ Quality = 'Valid'; AgeDays = 5 } -What 'B then A: the star is A''s, the later trait''s'
+        $wide = Get-LsProbe $script:lsRun 'probeLicAB' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER'
+        Assert-LsEntry -Got $wide.map['POWER_BI_PRO'] -Want @{ Quality = 'Valid'; AgeDays = 45 } -What 'A then B on the Power BI stack: the star covers a licence neither table names'
+        Assert-LsEntry -Got $wide.map['PBI_PREMIUM_PER_USER'] -Want @{ Quality = 'Valid'; AgeDays = 45 } -What 'A then B on the Power BI stack: and the other one'
+    }
+    It 'records in the run JSON that the tree resolved the evidence itself and how many seats carried a map' {
+        # 36 seats of the twelve licence-state shapes (the star covers every held licence), the merge-AB and merge-BA seats on all three stacks (6), and the case seat on the one stack that holds the
+        # licence it names: 43. The two plain twins and the other two stacks of the case shape carry the empty map and are not counted. The text shape's own sweep counts its three.
+        $expected = ($script:lsLicShapes.Count * $script:lsStacks.Count) + 3 + 3 + 1
+        $expected | Should -Be 43
+        foreach ($case in @(@{ Run = $script:lsRun; Seats = $expected }, @{ Run = $script:lsBaseRun; Seats = $expected }, @{ Run = $script:lsTextRun; Seats = 3 }, @{ Run = $script:lsTextBaseRun; Seats = 3 })) {
+            $runGrid = $case.Run.grid
+            $runGrid.PSObject.Properties['licenseStateResolver'] | Should -Not -BeNullOrEmpty -Because 'the run JSON carries the resolver'
+            $runGrid.PSObject.Properties['licenseStateSeats'] | Should -Not -BeNullOrEmpty -Because 'and the count'
+            $runGrid.licenseStateResolver | Should -BeExactly 'tree' -Because "$($case.Run.label): the swept tree exports the builder"
+            [int]$runGrid.licenseStateSeats | Should -Be $case.Seats -Because "$($case.Run.label): the seats that got a non-empty map"
+        }
+    }
+    It 'refuses <Case> with an error that names the trait' -ForEach @(
+        @{ Case = 'a spec that is neither a number nor a string (a boolean)'; Shape = 'probeBadBool'; Want = "Trait 'licBadBool': _LicenseStates['*'] must be a number (an age in days) or a string (the lastUpdatedDateTime text), not Boolean" }
+        @{ Case = 'a $null spec'; Shape = 'probeBadNull'; Want = "Trait 'licBadNull': _LicenseStates['SPE_E3'] must be a number (an age in days) or a string (the lastUpdatedDateTime text), not `$null" }
+        @{ Case = 'a table that is not a hashtable'; Shape = 'probeBadTable'; Want = "Trait 'licBadTable': _LicenseStates must be a hashtable of part number -> spec" }
+        @{ Case = 'an age that is no date'; Shape = 'probeBadRange'; Want = "Trait 'licBadRange': _LicenseStates['*'] is an age of 1" }
+        @{ Case = 'a misspelt op, as the worker refuses every unknown underscore op'; Shape = 'probeBadOp'; Want = "Unknown worker op '_LicenseState' in trait 'licBadOp'" }
+    ) {
+        $err = $null
+        try {
+            & $script:lsSweep -BaselinePath $script:lsTree -CandidatePath $script:lsTree -GridPath $script:lsGrid -Families 'Enterprise' -PstnData $false `
+                -Shapes @($Shape) -Stacks @('SPE_E3') -OutputDirectory (Join-Path $TestDrive "licstate-bad-$Shape") | Out-Null
+        } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty -Because 'the worker stops on the bad trait and the sweep reports it'
+        # The worker's error log wraps the message at the console width; fold the continuation lines back before matching.
+        ("$err" -replace '\r?\n\s*\|\s?', ' ') | Should -Match ([regex]::Escape($Want))
+    }
+    It 'sweeps a tree whose Helpers does not export Get-LoaLicenseStateEvidence (a baseline from before this lane) without an error: the resolver is none, no seat carries a map, and the clock is still set because the class declares it' {
+        $tree = New-LsTree -Name 'licstate-tree-nofunction' -DropExport
+        $out = Join-Path $TestDrive 'licstate-out-nofunction'
+        $diff = & $script:lsSweep -BaselinePath $tree -CandidatePath $tree -GridPath $script:lsGrid -Families 'Enterprise' -PstnData $false `
+            -Shapes @('nonGuestEmailOnlyLicRecent', 'nonGuestEmailOnlyLicMixed', 'nonGuestEmailOnly') -Stacks @('SPE_E3') -OutputDirectory $out -PassThru
+        $diff.invariants.verdict | Should -Be 'PASS'
+        $run = Get-Content (Join-Path $out 'run-candidate.json') -Raw | ConvertFrom-Json
+        $run.scenarioErrors | Should -Be 0
+        $run.grid.licenseStateResolver | Should -BeExactly 'none'
+        $run.grid.licenseStateSeats | Should -Be 0
+        foreach ($shape in @('nonGuestEmailOnlyLicRecent', 'nonGuestEmailOnlyLicMixed', 'nonGuestEmailOnly')) {
+            $probe = Get-LsProbe $run $shape 'SPE_E3'
+            $probe.mapProperty | Should -BeTrue -Because 'non-vacuity: this class declares the fields'
+            @($probe.map.Keys).Count | Should -Be 0 -Because "${shape}: a tree without the builder gets no map, whatever the trait says"
+            $probe.clockSet | Should -BeTrue -Because "${shape}: the clock is set whenever the class declares it"
+        }
+        # CONTROL: the same shape on the current tree does carry a map, so the empty one above is the missing builder and not the shape.
+        @((Get-LsProbe $script:lsRun 'nonGuestEmailOnlyLicRecent' 'SPE_E3').map.Keys).Count | Should -Be 1
+    }
+    It 'sweeps a tree whose class does not declare the two fields (a baseline from before this lane) without an error and sets nothing, although its Helpers exports the builder' {
+        $tree = New-LsTree -Name 'licstate-tree-nofields' -DropClassFields
+        $out = Join-Path $TestDrive 'licstate-out-nofields'
+        $diff = & $script:lsSweep -BaselinePath $tree -CandidatePath $tree -GridPath $script:lsGrid -Families 'Enterprise' -PstnData $false `
+            -Shapes @('nonGuestEmailOnlyLicRecent', 'nonGuestEmailOnlyLicMixed', 'nonGuestEmailOnly') -Stacks @('SPE_E3') -OutputDirectory $out -PassThru
+        $diff.invariants.verdict | Should -Be 'PASS'
+        $run = Get-Content (Join-Path $out 'run-candidate.json') -Raw | ConvertFrom-Json
+        $run.scenarioErrors | Should -Be 0
+        $run.grid.licenseStateResolver | Should -BeExactly 'tree' -Because 'the tree exports the builder; its class just has nowhere to put the result'
+        $run.grid.licenseStateSeats | Should -Be 0
+        @($run.grid.unsupportedTraitKeys).Count | Should -Be 0 -Because '_LicenseStates is a worker op, not a property key, so nothing is recorded as skipped'
+        foreach ($shape in @('nonGuestEmailOnlyLicRecent', 'nonGuestEmailOnlyLicMixed', 'nonGuestEmailOnly')) {
+            $probe = Get-LsProbe $run $shape 'SPE_E3'
+            $probe.mapProperty | Should -BeFalse -Because 'non-vacuity: this class declares neither field'
+            $probe.clockProperty | Should -BeFalse
+        }
+    }
+    It 'gives a seat the map the REAL Build-UserContext gives a user holding the same rows, key for key (quality and age), whether the skuIds are the part numbers or tenant ids the inventory maps to them' {
+        # The production side runs in a child pwsh (importing Helpers and UserContext here would reload the module state the rest of this file reads). Each case is one swept seat: the rows are
+        # derived HERE from the trait's spec and a fixed instant (a number is an age in days, so the row's date is that instant less the age; '' is a blank date), handed to Build-UserContext as
+        # licenseAssignmentStates rows with -Now at that instant, and the ages it reports are compared with the ages the worker's seat carries. A date text is passed behind a 'T:' marker: JSON would
+        # turn a bare ISO date into a [datetime] on the way in, and the rows must stay TEXT, as Graph sends them.
+        $parityNow = [datetime]::new(2031, 5, 5, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $cases = [System.Collections.Generic.List[object]]::new()
+        $traitOf = @{}
+        foreach ($shape in $script:lsLicShapes) { $traitOf[$shape] = 'lic' + ($shape -creplace '^.*Lic', '') }
+        foreach ($shape in $script:lsLicShapes) {
+            foreach ($stack in $script:lsStacks) {
+                $held = @($stack -split '\+')
+                $specs = Get-LsSpecs -Trait $traitOf[$shape] -Held $held
+                $rows = foreach ($part in $held) {
+                    $spec = $specs[$part]
+                    $text = ''
+                    if ($spec -isnot [string]) { $text = $parityNow.AddDays(-[double]$spec).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture) }
+                    [ordered]@{ part = $part; guid = [guid]::NewGuid().ToString(); updated = 'T:' + $text }
+                }
+                $cases.Add([ordered]@{ id = "$shape|$stack"; rows = @($rows) })
+            }
+        }
+        foreach ($shape in @('nonGuestEmailOnly', 'nonGuestActivePbiNoEvents')) {
+            foreach ($stack in $script:lsStacks) { $cases.Add([ordered]@{ id = "$shape|$stack"; parts = @($stack -split '\+'); rows = @() }) }
+        }
+        $inPath = Join-Path $TestDrive 'licstate-parity-in.json'
+        $outPath = Join-Path $TestDrive 'licstate-parity-out.json'
+        $childPath = Join-Path $TestDrive 'licstate-parity-child.ps1'
+        [System.IO.File]::WriteAllText($inPath, ([ordered]@{ nowTicks = $parityNow.Ticks; cases = @($cases) } | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
+        $child = @'
+using module '__CLASSES__'
+param([Parameter(Mandatory)][string]$InPath, [Parameter(Mandatory)][string]$OutPath, [Parameter(Mandatory)][string]$Repo)
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $Repo 'modules\Helpers.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $Repo 'modules\GraphCollection.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $Repo 'modules\UserContext.psm1') -Force -DisableNameChecking
+$skuData = Initialize-SkuData -ScriptRoot $Repo -WarningAction SilentlyContinue
+$in = Get-Content -LiteralPath $InPath -Raw | ConvertFrom-Json -AsHashtable
+$now = [datetime]::new([long]$in.nowTicks, [System.DateTimeKind]::Utc)
+$upn = 'user@contoso.com'
+function New-Inventory {
+    param([string]$Licenses, $Rows, $IdMap)
+    $inventory = @{
+        LkpUserObj = @{ $upn = [PSCustomObject]@{ DisplayName = 'Test User'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true } }
+        UserLicenseMap = @{ $upn = $Licenses }
+        UserDisabledPlansMap = @{}
+        LkpSignIn = @{}; SignInDataLoaded = $true
+        LkpMailboxType = @{}; LkpLitigationHold = @{}; LkpArchiveStatus = @{}
+        LkpAutoExpandingArchive = @{}; LkpForwardingTarget = @{}; LkpDeliverAndForward = @{}
+        LkpCloudPcUsageHours = @{}; LkpCloudPcDaysSinceSignIn = @{}
+        LkpCloudPcNeverSignedIn = @{}; LkpCloudPcStatus = @{}
+        HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        LkpLicAssignment = @{}
+        SkuIdToPartNumber = $IdMap; GroupNameCache = @{}
+    }
+    if ($Rows.Count -gt 0) { $inventory.LkpLicAssignment[$upn] = $Rows }
+    return $inventory
+}
+function Read-Map {
+    param($Ctx)
+    $map = [ordered]@{}
+    foreach ($key in @($Ctx.LicenseStateBySku.Keys | Sort-Object)) {
+        $entry = $Ctx.LicenseStateBySku[$key]
+        $age = $null
+        if ($entry['LastChangeUtc'] -is [datetime]) { $age = $Ctx.LicenseStateAsOfUtc.Ticks - $entry['LastChangeUtc'].Ticks }
+        $map[[string]$key] = [ordered]@{ quality = [string]$entry['Quality']; ageTicks = $age }
+    }
+    return $map
+}
+function Get-Context {
+    param($Inventory)
+    $lookups = @{
+        ActiveUser = @{ $upn = [PSCustomObject]@{ 'User Principal Name' = $upn; 'Is Deleted' = 'False' } }
+        M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Mailbox = @{}; EmailApp = @{}; ODUsage = @{}
+        TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{}
+    }
+    $entra = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
+    $exo = @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
+    $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
+    return (Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $Inventory -EntraData $entra -ExoData $exo -SkuData $skuData -Thresholds $thresholds -Now $now)
+}
+$out = [System.Collections.Generic.List[object]]::new()
+foreach ($case in $in.cases) {
+    $parts = @()
+    $same = @()
+    $mapped = @()
+    $idMap = @{}
+    foreach ($row in @($case.rows)) {
+        $text = ([string]$row.updated).Substring(2)
+        $parts += [string]$row.part
+        $same += @{ skuId = [string]$row.part; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = $text }
+        $mapped += @{ skuId = [string]$row.guid; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = $text }
+        $idMap[[string]$row.guid] = [string]$row.part
+    }
+    if ($parts.Count -eq 0) { $parts = @($case.parts) }
+    $licenses = $parts -join '; '
+    $sameCtx = Get-Context (New-Inventory -Licenses $licenses -Rows $same -IdMap @{})
+    $mappedCtx = Get-Context (New-Inventory -Licenses $licenses -Rows $mapped -IdMap $idMap)
+    $out.Add([ordered]@{ id = [string]$case.id; same = (Read-Map $sameCtx); mapped = (Read-Map $mappedCtx) })
+}
+[System.IO.File]::WriteAllText($OutPath, (@($out) | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+'@
+        [System.IO.File]::WriteAllText($childPath, $child.Replace('__CLASSES__', ((Join-Path $script:repoRoot 'modules\Classes.psm1') -replace "'", "''")), [System.Text.UTF8Encoding]::new($false))
+        $errLog = Join-Path $TestDrive 'licstate-parity-err.log'
+        $outLog = Join-Path $TestDrive 'licstate-parity-out.log'
+        $proc = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-NonInteractive', '-File', "`"$childPath`"", '-InPath', "`"$inPath`"", '-OutPath', "`"$outPath`"", '-Repo', "`"$($script:repoRoot)`"") `
+            -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru -NoNewWindow
+        if (-not $proc.WaitForExit(240000)) { try { $proc.Kill($true) } catch { }; throw 'the Build-UserContext child did not finish within 240 s' }
+        $proc.ExitCode | Should -Be 0 -Because ('the child ran Build-UserContext: ' + ((Get-Content -LiteralPath $errLog -ErrorAction SilentlyContinue | Select-Object -First 8) -join ' | '))
+        $production = @{}
+        foreach ($item in @(Get-Content -LiteralPath $outPath -Raw | ConvertFrom-Json -AsHashtable)) { $production[[string]$item.id] = $item }
+        $production.Count | Should -Be $cases.Count -Because 'the child answered every case'
+        $compared = 0
+        $dated = 0
+        foreach ($case in $cases) {
+            $shape, $stack = $case.id -split '\|'
+            $worker = (Get-LsProbe $script:lsRun $shape $stack).map
+            foreach ($variant in @('same', 'mapped')) {
+                $prod = $production[$case.id][$variant]
+                (@($prod.Keys | Sort-Object) -join ',') | Should -BeExactly (@($worker.Keys | Sort-Object) -join ',') -Because "$($case.id), $variant ids: Build-UserContext and the worker key the evidence by the same part numbers"
+                foreach ($part in $worker.Keys) {
+                    [string]$prod[$part].quality | Should -BeExactly ([string]$worker[$part].quality) -Because "$($case.id) $part ($variant ids): the same quality"
+                    if ($null -eq $worker[$part].ageTicks) { ($null -eq $prod[$part].ageTicks) | Should -BeTrue -Because "$($case.id) $part ($variant ids): no date on either side" }
+                    else { [long]$prod[$part].ageTicks | Should -Be ([long]$worker[$part].ageTicks) -Because "$($case.id) $part ($variant ids): the same age to the tick"; $dated++ }
+                    $compared++
+                }
+            }
+        }
+        $compared | Should -BeGreaterThan 100 -Because 'non-vacuity: dozens of entries were compared on both variants'
+        $dated | Should -BeGreaterThan 50 -Because 'non-vacuity: most of them carry a date'
+        # The plain twins: a user with NO assignment rows gets the empty map from production too.
+        @($production['nonGuestEmailOnly|SPE_E3'].same.Keys).Count | Should -Be 0
     }
 }

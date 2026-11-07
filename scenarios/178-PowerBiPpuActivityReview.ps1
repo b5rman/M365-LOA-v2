@@ -126,8 +126,15 @@
         # Single-claimant rule for the PPU's euros: SKU-precise AND SAVINGS-AWARE, and split
         # by WHAT the prior claimed rather than by tag alone (B3). 095's INACTIVE_ADDON,
         # 070's DUPLICATE/DUPLICATE_REVIEW, 026's NON_HUMAN_ADDON and 025's NON_HUMAN_PREMIUM
-        # all book the licence's WHOLE cost when they stamp it, so there is nothing left for
-        # this file to price and it stands down. 175 Path 2's priced arm is different in kind:
+        # book the licence's WHOLE cost when they book it, so there is nothing left for this
+        # file to price and it stands down on a stamp carried by a card with Savings above 0.
+        # A stamp at Savings 0 is no claim to the read below, and 095 does write such cards
+        # (its Savings-0 hedge cards, and since the per-window grace rule its deferred card for a
+        # recently changed licence). That is safe for the PPU only because 095 writes NO card for
+        # a PPU spelling, booked, deferred or hedged, whenever the Power BI activity token is
+        # present (095's Power BI skip: $pbiActivityMeasured095 with $pbiActivityOwned095, ahead
+        # of its generic arm), and this scenario DEPENDS on that same token, so on a run where it
+        # executes there is no 095 card for the PPU to read. 175 Path 2's priced arm is different in kind:
         # it books full-PPU-minus-add-on and leaves the add-on's price on the seat, so a
         # verdict here can be the stronger answer and the correct treatment is a RESIDUAL, not
         # a defer -- see $ppuPartialClaimed178 below.
@@ -255,7 +262,8 @@
         #   - the Pro is STANDALONE (in SkuList). A suite-supplied Pro cannot be removed on its
         #     own, so proposing it would be advice the reader cannot act on.
         #   - no prior card already booked it. 095's INACTIVE_ADDON, 070's DUPLICATE and 175
-        #     Path 3 all stamp POWER_BI_PRO at its full price when they claim it.
+        #     Path 3 all stamp POWER_BI_PRO and book its full price when they claim it (095 only
+        #     on a run without the Power BI token -- see the B4 paragraph below).
         #   - no Pro-bearing suite is co-held. 240-PowerBIProWaste (Priority 240, so it has
         #     not run yet) claims exactly those euros at Confidence High on SKU evidence
         #     alone, which is the stronger claim -- 176:83-88 stands down on the same read.
@@ -272,7 +280,11 @@
         # log holds two idle licences, and 175 Path 3 now stands down on exactly that shape
         # (175:53-70) so that this file can price both once, in one direction. The two claim
         # terms below are both live on the full spelling since then: 095's INACTIVE_ADDON
-        # stamps POWER_BI_PRO at full cost on a zero-activity Pro (without the token), and
+        # stamps POWER_BI_PRO and books its full cost on a zero-activity Pro, but only on a run
+        # WITHOUT the token (095's Power BI skip stands it down beside the token this file
+        # depends on, so on a run where this file executes 095 writes no Pro card at all --
+        # the Savings-0 card it writes for a recently changed licence included, which this
+        # savings-aware read would not count as a claim anyway), and
         # the PBI_OVERLAP term catches 175 Path 3 wherever it DID fire -- a truncated log,
         # where 175 keeps the SKU overlap and this file books nothing anyway, or a context
         # whose completeness key is absent. Either way the Pro's euros are claimed exactly
@@ -343,7 +355,10 @@
         # and Path 3, which stamps POWER_BI_PRO -- so a claim matching $ppuSku178 can only be
         # Path 2's swap to the add-on, and the sentence names it. Both are placed BEFORE the
         # money sentence, which always comes last.
-        $residualNote178 = " A separate Power BI overlap assessment already carries the swap to the Premium Per User add-on for this license, so only the remainder is counted here."
+        # The deferred card (per-window grace, below) says the same thing in the same words, naming
+        # the licence and ending on the amount it quotes, so the two share this opening.
+        $residualLead178 = " A separate Power BI overlap assessment already carries the swap to the Premium Per User add-on for"
+        $residualNote178 = "$residualLead178 this license, so only the remainder is counted here."
         # Two sentences rather than one joined by " -- ": cleanBody turns that separator into
         # a comma, which would render this as one long bullet with a comma splice in it.
         $claimedOutNote178 = " A separate Power BI overlap assessment already proposes a larger change for this seat, so no saving is counted here. This reading covers the workspace evidence that the other does not."
@@ -371,26 +386,39 @@
             # "its <name> license" reads wrong for the add-on, whose catalogue name already
             # ends in "Add-On" -- an add-on is not a licence in its own right. Where a second
             # licence's euros are in the figure it is named here, once.
-            $consider178 = if ($coHold178 -and $proLegBookable178) {
-                " Consider whether its Power BI Pro license, its $ppuName178 license and the Premium Per User add-on are still needed."
+            # The sentence is chosen by three facts, which licences it names: the Premium Per User
+            # licence (when it is the full one), the add-on (the Premium Per User licence itself,
+            # or the one held beside the full licence) and the standalone Pro. A card that books
+            # the whole stack names the whole stack; a card with a held-back leg (the per-window
+            # grace rule below) asks again for the legs that still book.
+            $considerFor178 = {
+                param([bool]$Full, [bool]$Addon, [bool]$Pro)
+                if ($Full -and $Addon -and $Pro) {
+                    " Consider whether its Power BI Pro license, its $ppuName178 license and the Premium Per User add-on are still needed."
+                }
+                elseif ($Full -and $Addon) {
+                    " Consider whether its $ppuName178 license and the Premium Per User add-on are still needed."
+                }
+                elseif ($Addon -and $Pro) {
+                    " Consider whether its Power BI Pro license and the Premium Per User add-on are still needed."
+                }
+                elseif ($Full -and $Pro) {
+                    # B4: the full PPU + standalone Pro seat with no events -- both are shelfware,
+                    # and the card says so in one direction instead of 175's "drop the Pro" beside
+                    # this file's old "keep the Pro".
+                    " Consider whether its Power BI Pro and Premium Per User licenses are still needed."
+                }
+                elseif ($Addon) {
+                    " Consider whether its $addonName178 is still needed."
+                }
+                elseif ($Pro) {
+                    " Consider whether its Power BI Pro license is still needed."
+                }
+                else {
+                    " Consider whether its $ppuName178 license is still needed."
+                }
             }
-            elseif ($coHold178) {
-                " Consider whether its $ppuName178 license and the Premium Per User add-on are still needed."
-            }
-            elseif ($proLegBookable178 -and $isAddon178) {
-                " Consider whether its Power BI Pro license and the Premium Per User add-on are still needed."
-            }
-            elseif ($proLegBookable178) {
-                # B4: the full PPU + standalone Pro seat with no events -- both are shelfware,
-                # and the card says so in one direction instead of 175's "drop the Pro" beside
-                # this file's old "keep the Pro".
-                " Consider whether its Power BI Pro and Premium Per User licenses are still needed."
-            }
-            elseif ($isAddon178) {
-                " Consider whether its $ppuName178 is still needed."
-            } else {
-                " Consider whether its $ppuName178 license is still needed."
-            }
+            $consider178 = & $considerFor178 (-not $isAddon178) ($isAddon178 -or $coHold178) $proLegBookable178
             # Both options (095's convention): the alternative to removal is the rung below.
             # For the add-on there is no rung below -- the Power BI Pro licence it sits on
             # stays either way -- so it states that instead, as a product fact rather than a
@@ -432,6 +460,8 @@
             if ($coHold178 -and -not $addonPriced178) { $shelfGaps178 += "the $addonName178" }
             if ($proLegBookable178 -and -not $proPriced178) { $shelfGaps178 += 'Power BI Pro' }
             $shelfGapNote178 = ''
+            $deferredGapNote178 = ''
+            $noFigureGapNote178 = ''
             if ($shelfGaps178.Count -gt 0) {
                 $gapList178 = if ($shelfGaps178.Count -le 2) { $shelfGaps178 -join ' and ' } else {
                     (@($shelfGaps178[0..($shelfGaps178.Count - 2)]) -join ', ') + ' and ' + $shelfGaps178[-1]
@@ -439,18 +469,44 @@
                 $gapLead178 = $gapList178.Substring(0, 1).ToUpperInvariant() + $gapList178.Substring(1)
                 $gapVerb178 = if ($shelfGaps178.Count -eq 1) { 'is' } else { 'are' }
                 $gapTail178 = if ($shelfGaps178.Count -eq 1) { 'that cost is' } else { 'those costs are' }
+                $gapReason178 = " $gapLead178 $gapVerb178 not in the current price list, so"
                 $shelfGapNote178 = if ($shelfPriced178) {
-                    " $gapLead178 $gapVerb178 not in the current price list, so $gapTail178 not included in the figure."
+                    "$gapReason178 $gapTail178 not included in the figure."
                 } else {
-                    " $gapLead178 $gapVerb178 not in the current price list, so no saving is quoted."
+                    "$gapReason178 no saving is quoted."
+                }
+                # The deferred card quotes an amount and has no figure, so its gap sentence points at the amount.
+                $deferredGapNote178 = if ($shelfPriced178) {
+                    "$gapReason178 $gapTail178 not included in that amount."
+                } else {
+                    $shelfGapNote178
+                }
+                # The claimed-out card with a held-back leg prints neither a figure nor an amount, so its gap sentence points at neither.
+                $noFigureGapNote178 = if ($shelfPriced178) {
+                    "$gapReason178 $gapTail178 not counted here."
+                } else {
+                    $shelfGapNote178
                 }
             }
             # Stamp only what carried money (160:209): a claim with no euros behind it must
-            # never suppress another scenario's finding.
+            # never suppress another scenario's finding. The same priced legs are kept as a list
+            # for the per-window grace rule below: each carries its licence, its yearly cost, the
+            # words the card uses for it in a sentence (Name) and the name the deferral sentence
+            # puts after "The" and before "license's" (Label).
             $shelfStamp178 = @()
-            if ($ppuPriced178) { $shelfStamp178 += $ppuSku178 }
-            if ($coHold178 -and $addonPriced178) { $shelfStamp178 += $addonSku178 }
-            if ($proLegBookable178 -and $proPriced178) { $shelfStamp178 += 'POWER_BI_PRO' }
+            $shelfLegs178 = [System.Collections.Generic.List[hashtable]]::new()
+            if ($ppuPriced178) {
+                $shelfStamp178 += $ppuSku178
+                $shelfLegs178.Add(@{ Sku = $ppuSku178; Annual = [decimal]$ppuAnnual178; Name = $(if ($isAddon178) { 'the Premium Per User add-on' } else { "the $ppuName178 license" }); Label = $(if ($isAddon178) { 'Premium Per User add-on' } else { $ppuName178 }) })
+            }
+            if ($coHold178 -and $addonPriced178) {
+                $shelfStamp178 += $addonSku178
+                $shelfLegs178.Add(@{ Sku = $addonSku178; Annual = [decimal]$addonAnnual178; Name = 'the Premium Per User add-on'; Label = 'Premium Per User add-on' })
+            }
+            if ($proLegBookable178 -and $proPriced178) {
+                $shelfStamp178 += 'POWER_BI_PRO'
+                $shelfLegs178.Add(@{ Sku = 'POWER_BI_PRO'; Annual = [decimal]$proAnnual178; Name = 'the Power BI Pro license'; Label = 'Power BI Pro' })
+            }
             $shelfCostNote178 = " Annual cost: $eur178$($shelfAnnual178.ToString('N2'))."
             # The truncated card names no licence (absence is unconfirmed, so it offers no
             # "consider whether ... needed"), yet its figure spans the Pro too whenever the
@@ -459,10 +515,227 @@
             # (PR #248 review round 1).
             $shelfProInCost178 = if ($proLegBookable178 -and $proPriced178) { " The annual cost includes its Power BI Pro license." } else { '' }
             $shelfBook178 = [math]::Round([math]::Max([decimal]0, [decimal]$shelfAnnual178 - $ppuPartialClaimed178), 2)
-            if ($complete178 -and $shelfPriced178 -and $shelfBook178 -gt 0) {
-                $rec.Text = "$lead178$consider178$alt178$groupNote178$shelfGapNote178$residualNote178 Potential annual savings: $eur178$($shelfBook178.ToString('N2'))."
+
+            # Per-window grace (Lane D, owner policy "per window", 2026-11-02), LEG BY LEG. The figure sums up to three licences and
+            # each has its own assignment state, so each has its own clock: the Premium Per User licence (the add-on, when that is the
+            # Premium Per User licence the seat holds), the add-on beside the full licence, and the standalone Pro. A leg whose OWN
+            # state changed less than the window ago has not had a whole window to show use, so its absence is not counted yet: it
+            # leaves the figure and the stamp, and the card says so. A mature leg stays -- a recent sibling does not hold it, with ONE
+            # exception (the last paragraph of this comment) -- and a recent leg takes no clock from a mature sibling (Helpers'
+            # Get-LicenseGraceForSku reads each licence's own date, never the account-wide LastLicenseChange). The window is the one
+            # this card prints and the collector read ($days178: the tenant's
+            # PbiActivityWindowDays, 27 under its clamp, shorter on a shorter run), never the report period or the days actually read.
+            # An unknown date (no row, blank, unparseable, in the future) is never deferred, so a leg without a usable date keeps the
+            # decision it had. Grace is read only on the arm that books today ($booksToday178, the condition the first arm below used
+            # to carry alone): the truncated, unpriced and claimed-out arms book nothing and are untouched, and a partial log is no more
+            # complete for a new licence. Only PRICED legs are legs: an unpriced one is named as a gap and has no euros to hold.
+            #
+            # Three results, none of which moves a card that has no recent leg:
+            #   - no leg deferred: nothing below runs, and the card is byte for byte what it was;
+            #   - some deferred: today's card for the legs that remain -- its figure, its stamp AND its advice name only what is booked:
+            #     the "consider" sentence names the legs that book, and the alternative ("keeping the Power BI Pro license ...") is
+            #     dropped, because it would name as the leg to keep or to remove one the figure does not describe. Each held-back leg gets
+            #     two sentences (when its state changed and that it may not yet have been held for the window; that the licence is not
+            #     counted, and when to look again; "not counted in this figure" where the card prints one, "not counted here" where the prior claim
+            #     leaves nothing to book and it prints none), one sentence after the last of them says what the date or dates are, and
+            #     Metadata.GraceDeferredSkus lists the legs. The prior-claim residual (175's partial claim on the Premium Per User licence) is subtracted only while that leg
+            #     itself books, and the group note follows the licence that books;
+            #   - every priced leg deferred: the deferred card (the lead sentence, the three deferral sentences naming the lead leg, one
+            #     sentence naming the others), Savings 0, no stamp, and the grace facts of the lead leg in Metadata. The lead is the
+            #     held-back leg with the MOST days left, so the review date the card gives is a date by which every leg has had its whole
+            #     window (a leg held back WITH the add-on, see the exception above, has no clock and never leads). The amount the third
+            #     deferral sentence quotes is what removing every held-back leg would free, less the part of
+            #     the Premium Per User cost that 175's partial claim already books (a card that counts nothing must not quote euros
+            #     another card counts), and a sentence says so. Like 176's, it stamps nothing: this file stamps only where money is booked
+            #     (160:209), and nothing later books these licences on absence of use.
+            # The held-back sentences say what the audit knows: the date is a state change, not the first assignment, so a leg MAY not
+            # yet have been held for the window; they never assert that it has not been.
+            #
+            # THE ONE EXCEPTION: a sibling DOES hold a mature leg when the add-on is held back and nothing else would carry the seat's
+            # Power BI Pro rights. The add-on "upgrades an existing Pro seat to PPU and grants nothing on its own" (Helpers'
+            # Test-SkuGrantsPowerBiPro), so booking the removal of the Pro-bearing licence under a held-back add-on is advice the seat
+            # cannot follow: the add-on stays and has nothing underneath it. The test is the one that function answers, asked of the
+            # licences the seat would still hold once the booked legs are removed (the held-back legs and whatever is no leg of this
+            # card): only a 'Yes' keeps the Pro (an unknown paid licence does not -- unknown must never be what lets the Pro's euros
+            # through). Three licences answer 'Yes' and still are no Pro base under the add-on, so they leave the kept set first:
+            #   - one an EARLIER card claimed (Get-PriorClaimedSkus, hold-safe like every call in this file; 205's held-Kiosk arm follows
+            #     the same rule: a survivor pool excludes what an earlier card books for removal or swap, because that licence does not
+            #     stay). 080 booking Microsoft 365 E5 down to F3 is the case: E5 stays on the seat as no Pro base. Accepted limit (the same as
+            #     205's D-K3): beside 090's Teams-unbundling swap, whose target still carries Pro, this holds back more than needed, which
+            #     is the safe direction;
+            #   - one whose Power BI Pro plan is switched OFF for this account (Get-LicensesWithPlanSwitchedOff, the per-licence reader):
+            #     the suite's row says 'Yes' but the plan that makes it a Pro base is not on. Only an observed switch-off removes it; an
+            #     unknown plan state keeps today's 'Yes';
+            #   - the self-service FREE TRIAL (POWER_BI_INDIVIDUAL_USER, no price): a free trial must not justify a paid claim (owner
+            #     ruling 2026-10-09), so it is no base the Pro's euros can rest on. Test-SkuGrantsPowerBiPro itself is unchanged.
+            # When none of what is left does, every booked leg is held back WITH the add-on: it has no clock of its own on this card, carries
+            # no days held or left, and takes the review date of the clock-deferred leg (the add-on). Every leg is then held back, so
+            # this is always the deferred card; where a held-back Pro-bearing licence or a Pro-bearing suite stays, nothing changes.
+            $booksToday178 = $complete178 -and $shelfPriced178 -and $shelfBook178 -gt 0
+            $shelfHeld178 = [System.Collections.Generic.List[hashtable]]::new()
+            if ($booksToday178) {
+                foreach ($graceLeg178 in $shelfLegs178) {
+                    $graceLeg178.HeldWithAddOn = $false
+                    $graceLeg178.Grace = Get-LicenseGraceForSku -Ctx $ctx -Sku $graceLeg178.Sku -WindowDays $days178
+                    if ($graceLeg178.Grace.Deferred) { $shelfHeld178.Add($graceLeg178) }
+                }
+                # The exception described above: the add-on leg is held back on its own clock, another leg would book, and no licence the seat
+                # keeps carries Power BI Pro. Then the booked legs (the Pro, the full Premium Per User licence: the add-on is the only leg that
+                # is no Pro-bearing licence) are held back with it. $shelfHeld178 is rebuilt in the legs' own order.
+                $clockHeldSkus178 = @($shelfHeld178 | ForEach-Object { $_.Sku })
+                if ($clockHeldSkus178 -contains $addonSku178 -and $clockHeldSkus178.Count -lt $shelfLegs178.Count) {
+                    $bookedSkus178 = @($shelfLegs178 | Where-Object { $_.Sku -notin $clockHeldSkus178 } | ForEach-Object { $_.Sku })
+                    $skuData178 = $null
+                    if ($null -ne $tenant -and $tenant.ContainsKey('SkuData')) { $skuData178 = $tenant.SkuData }
+                    # ASSIGN, then filter: Get-PriorClaimedSkus returns a leading-comma array that a pipe would nest.
+                    $laterClaimedSkus178 = Get-PriorClaimedSkus -PriorResults $priorResults -HoldSafe
+                    $proPlanOffSkus178 = @()
+                    if ($null -ne $tenant) { $proPlanOffSkus178 = @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'POWER_BI_PRO' -SkuData $skuData178) }
+                    $freeTrialProSkus178 = @('POWER_BI_INDIVIDUAL_USER')
+                    $keptSkus178 = @($held178 | Where-Object {
+                        $_ -notin $bookedSkus178 -and $_ -ne $addonSku178 -and
+                        $_ -notin @($laterClaimedSkus178) -and
+                        $_ -notin $proPlanOffSkus178 -and
+                        ($_ -replace "[$([char]0x200B)$([char]0xFEFF)]", '') -notin $freeTrialProSkus178
+                    })
+                    $proKept178 = $false
+                    foreach ($keptSku178 in $keptSkus178) {
+                        if ((Test-SkuGrantsPowerBiPro -Sku $keptSku178 -SkuData $skuData178 -SkuList $held178) -eq 'Yes') { $proKept178 = $true; break }
+                    }
+                    if (-not $proKept178) {
+                        $shelfHeld178.Clear()
+                        foreach ($graceLeg178 in $shelfLegs178) {
+                            if ($graceLeg178.Sku -notin $clockHeldSkus178) { $graceLeg178.HeldWithAddOn = $true }
+                            $shelfHeld178.Add($graceLeg178)
+                        }
+                    }
+                }
+            }
+            $heldBackSkus178 = [string[]]@()
+            $heldBackNotes178 = ''
+            [decimal]$heldAnnual178 = 0
+            if ($shelfHeld178.Count -gt 0) {
+                $heldBackSkus178 = [string[]]@($shelfHeld178 | ForEach-Object { $_.Sku })
+                foreach ($heldLeg178 in $shelfHeld178) { $heldAnnual178 += $heldLeg178.Annual }
+                # What remains after the held-back legs: the figure, the stamp, the residual and the advice. 175's partial claim is on the
+                # Premium Per User licence, so it is subtracted only while that leg is still in the figure; a held-back licence is not
+                # booked, so nothing is subtracted for it and the card does not say it was. The group note names the licence the card now
+                # proposes to change: the first leg that still books, not a held-back licence. The advice follows the same legs, and the
+                # alternative is dropped: "keep the Pro and remove only the Premium Per User licence" is a split of the stack that this
+                # card does not describe, whichever leg is held back.
+                $residual178 = $ppuPartialClaimed178
+                $bookedLegs178 = @($shelfLegs178 | Where-Object { $_.Sku -notin $heldBackSkus178 })
+                if ($heldBackSkus178 -contains $ppuSku178) {
+                    $residual178 = [decimal]0
+                    $residualNote178 = ''
+                    if ($bookedLegs178.Count -gt 0) { $groupNote178 = Get-LicenseGroupNote -Ctx $ctx -Sku $bookedLegs178[0].Sku }
+                }
+                $bookedSkus178 = @($bookedLegs178 | ForEach-Object { $_.Sku })
+                $consider178 = & $considerFor178 ((-not $isAddon178) -and ($bookedSkus178 -contains $ppuSku178)) ($bookedSkus178 -contains $addonSku178) ($bookedSkus178 -contains 'POWER_BI_PRO')
+                $alt178 = ''
+                $shelfAnnual178 = [math]::Round([decimal]$shelfAnnual178 - $heldAnnual178, 2)
+                $shelfStamp178 = @($shelfStamp178 | Where-Object { $_ -notin $heldBackSkus178 })
+                $shelfBook178 = [math]::Round([math]::Max([decimal]0, [decimal]$shelfAnnual178 - $residual178), 2)
+                # Each held-back leg's two sentences, written now that the card's figure is known: "It is not counted in this figure" is true
+                # only on a card that prints a Potential annual savings figure (what the legs that remain still book). Where the prior
+                # claim swallows them there is no figure, and the sentence says "here" instead of pointing at one.
+                $notCountedWhere178 = if ($shelfBook178 -gt 0) { 'in this figure' } else { 'here' }
+                $clockHeldCount178 = 0
+                foreach ($heldLeg178 in $shelfHeld178) {
+                    # A leg held back with the add-on has no clock of its own and its card is always the deferred one (every leg held back),
+                    # which does not use these sentences.
+                    if ($heldLeg178.HeldWithAddOn) { continue }
+                    $clockHeldCount178++
+                    $heldAgo178 = 'less than a day ago'
+                    if ($heldLeg178.Grace.DaysHeld -gt 0) { $heldAgo178 = (Get-LoaCountPhrase -Count $heldLeg178.Grace.DaysHeld -Singular 'day') + ' ago' }
+                    $heldAgain178 = Get-LoaCountPhrase -Count $heldLeg178.Grace.DaysRemaining -Singular 'day'
+                    $heldName178 = $heldLeg178.Name.Substring(0, 1).ToUpperInvariant() + $heldLeg178.Name.Substring(1)
+                    $heldBackNotes178 += " $heldName178 changed state $heldAgo178, so it may not yet have been held for the whole $days178-day activity log window. $heldName178 is not counted $notCountedWhere178; consider reviewing it again in $heldAgain178."
+                }
+                # The date of each leg is its most recent state change; the card says once what that is, after the last held-back leg. It
+                # names no licence (the leg may be the add-on), and says "The date" or "Each date" by how many legs it follows.
+                $heldBackNotes178 += if ($clockHeldCount178 -eq 1) {
+                    " The date is the most recent state change to that assignment, which is not necessarily when it was first assigned."
+                } else {
+                    " Each date is the most recent state change to its assignment, which is not necessarily when it was first assigned."
+                }
+            }
+
+            if ($booksToday178 -and $shelfHeld178.Count -gt 0 -and $shelfHeld178.Count -eq $shelfLegs178.Count) {
+                # Every priced leg is still inside its own window. The held-back leg with the MOST days left leads (on a tie the first
+                # of the Premium Per User licence, the add-on and the Pro, in that order): its days are the card's days and its metadata
+                # the card's metadata, so the review date the card gives is one by which every leg has had its whole window, and the
+                # deferral names that licence. The amount the third deferral sentence quotes is what removing every held-back leg would
+                # free. Each other held-back leg is named in one sentence of its own, so the amount is not read as the lead licence's
+                # alone.
+                # A leg held back WITH the add-on has no clock of its own and cannot lead: its days are not its own. (Its DaysRemaining is $null, so the
+                # comparison below would pass over it anyway; the skip states the rule instead of leaning on how PowerShell compares a $null.)
+                $leadLeg178 = $null
+                foreach ($candidateLeg178 in $shelfHeld178) {
+                    if ($candidateLeg178.HeldWithAddOn) { continue }
+                    if ($null -eq $leadLeg178 -or $candidateLeg178.Grace.DaysRemaining -gt $leadLeg178.Grace.DaysRemaining) { $leadLeg178 = $candidateLeg178 }
+                }
+                # 175's partial claim on the Premium Per User licence is euros another card already books, and this card counts nothing,
+                # so what it quotes is net of that claim and a sentence says so, in the booked card's own words. The claim is on that
+                # licence alone, so it comes off only while that licence is one of the held-back legs. (The booking gate above needs
+                # something left after the claim, so the net is above zero here; the deferral text would drop the amount at zero.)
+                $quoted178 = [decimal]$heldAnnual178
+                $deferredResidualNote178 = ''
+                if ($ppuPartialClaimed178 -gt 0 -and $heldBackSkus178 -contains $ppuSku178) {
+                    $quoted178 = [math]::Round([math]::Max([decimal]0, $heldAnnual178 - $ppuPartialClaimed178), 2)
+                    $ppuLegName178 = @($shelfHeld178 | Where-Object { $_.Sku -eq $ppuSku178 })[0].Name
+                    $deferredResidualNote178 = "$residualLead178 $ppuLegName178, so only the remainder is included in that amount."
+                }
+                $deferral178 = Get-LicenseGraceDeferralText -Grace $leadLeg178.Grace -WindowPhrase "the whole $days178-day activity log window this check reads" -AnnualCost $quoted178 -LicenseName $leadLeg178.Label
+                $otherLegs178 = @($shelfHeld178 | Where-Object { $_.Sku -ne $leadLeg178.Sku -and -not $_.HeldWithAddOn })
+                $withLegs178 = @($shelfHeld178 | Where-Object { $_.HeldWithAddOn })
+                $othersNote178 = ''
+                if ($otherLegs178.Count -gt 0) {
+                    $otherNames178 = (@($otherLegs178 | ForEach-Object { $_.Name }) -join ' and ')
+                    $otherLead178 = $otherNames178.Substring(0, 1).ToUpperInvariant() + $otherNames178.Substring(1)
+                    $otherDays178 = Get-LoaCountPhrase -Count $days178 -Singular 'day'
+                    $othersNote178 = if ($otherLegs178.Count -eq 1) {
+                        " $otherLead178 also changed state within the last $otherDays178, so it is held back too and its cost is included in that amount."
+                    } else {
+                        " $otherLead178 also changed state within the last $otherDays178, so they are held back too and their cost is included in that amount."
+                    }
+                }
+                # The legs held back with the add-on get their own sentence: "also changed state within the last N days" would be false for
+                # them. It names the legs, says why, and that their cost is in the amount; whole, capitalised and under 40 words.
+                if ($withLegs178.Count -gt 0) {
+                    $withNames178 = (@($withLegs178 | ForEach-Object { $_.Name }) -join ' and ')
+                    $withLead178 = $withNames178.Substring(0, 1).ToUpperInvariant() + $withNames178.Substring(1)
+                    $othersNote178 += if ($withLegs178.Count -eq 1) {
+                        " $withLead178 is held back too, because the Premium Per User add-on needs it underneath; its cost is included in that amount."
+                    } else {
+                        " $withLead178 are held back too, because the Premium Per User add-on needs a license that includes Power BI Pro underneath; their cost is included in that amount."
+                    }
+                }
+                $groupNote178 = Get-LicenseGroupNote -Ctx $ctx -Sku $leadLeg178.Sku
+                $rec.Text = "$lead178$deferral178$othersNote178$deferredResidualNote178$groupNote178$deferredGapNote178"
+                $rec.Savings = 0
+                $rec.Metadata = @{ GraceDeferred = $true; GraceWindowDays = $leadLeg178.Grace.WindowDays; GraceDaysHeld = $leadLeg178.Grace.DaysHeld; GraceDaysRemaining = $leadLeg178.Grace.DaysRemaining }
+                if ($withLegs178.Count -gt 0) {
+                    # Every held-back leg, and apart from them the ones held back with the add-on (a [string[]], in the legs' order).
+                    $rec.Metadata['GraceDeferredSkus'] = $heldBackSkus178
+                    $rec.Metadata['GraceHeldWithAddOnSkus'] = [string[]]@($withLegs178 | ForEach-Object { $_.Sku })
+                }
+            }
+            elseif ($booksToday178 -and $shelfBook178 -gt 0) {
+                # Today's booking card, for the legs that book: with no held-back leg every part below the money sentence is empty and
+                # the card is what it always was.
+                $rec.Text = "$lead178$consider178$alt178$groupNote178$shelfGapNote178$residualNote178$heldBackNotes178 Potential annual savings: $eur178$($shelfBook178.ToString('N2'))."
                 $rec.Savings = $shelfBook178
                 $rec.Metadata = @{ FlaggedSkus = [string[]]$shelfStamp178 }
+                if ($heldBackSkus178.Count -gt 0) { $rec.Metadata['GraceDeferredSkus'] = $heldBackSkus178 }
+            }
+            elseif ($booksToday178) {
+                # Reached only with a held-back leg: the prior claim swallows what the legs that remain would book. Zero-fork voice as
+                # the claimed-out card below, with the held-back sentences, no booking voice and no stamp. The card prints no figure, so its
+                # gap sentence and its held-back sentences say "here" where the booking card says "the figure" / "this figure".
+                $rec.Text = "$lead178$consider178$alt178$groupNote178$noFigureGapNote178$claimedOutNote178$heldBackNotes178"
+                $rec.Savings = 0
+                $rec.Metadata = @{ GraceDeferredSkus = $heldBackSkus178 }
             }
             elseif ($complete178 -and $shelfPriced178) {
                 # The prior claim swallowed the whole figure. Zero-fork voice, no booking

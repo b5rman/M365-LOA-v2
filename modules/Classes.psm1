@@ -80,6 +80,13 @@ class UserContext {
     [hashtable]$LicenseGroupsBySku = @{}
     [string]$LicenseErrors                    # Assignment errors
     [string]$LastLicenseChange                # yyyy-MM-dd
+    # Per held part number: the instant THAT licence's own assignment state last changed and how far it
+    # can be believed (Get-LoaLicenseStateEvidence: @{ LastChangeUtc; Quality = Valid | Missing | Invalid |
+    # Future }), keyed case-insensitively like LicenseGroupsBySku. LastLicenseChange above is the
+    # account-wide maximum and is unchanged; a card about ONE licence reads this map through
+    # Get-LicenseGraceForSku. Empty for an account with no assignment rows.
+    [hashtable]$LicenseStateBySku = @{}
+    [object]$LicenseStateAsOfUtc              # [datetime] UTC instant the evidence was read against; $null = no clock
     [bool]$HasUnknownSku
     [string[]]$UnknownSkus
     [hashtable]$Capabilities                  # From Merge-UserCapabilities

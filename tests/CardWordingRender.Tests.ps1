@@ -1240,6 +1240,95 @@ BeforeAll {
     New-CwCase 'la-255-dev-caunk' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3) (New-La255Tenant -Labels -CaUnloaded)
     New-CwCase 'la-255-unloaded' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) (New-La255Tenant -DevicesUnloaded)
 
+    # -- Lane D (2026-11-03), the per-window grace: a licence whose OWN assignment state changed less than its arm's window ago is held back -- the card stays, at Savings 0, in the conditional voice. Every case is the REAL Evaluate
+    #    of 095 / 176 / 178 on a seat whose licence dates come from the REAL Get-LoaLicenseStateEvidence (one fixed instant), through Build-UserRow, rendered with the others (the last Describe asserts them).
+    #    095, on four arms and ten forms: Teams Premium without and with attendee activity (gd-tp, gd-tp-att), Audio Conferencing on a 60-day call log, without and with ordinary phone calls on the account (gd-ac, gd-ac-calls), the activation arm for Visio and Project (gd-visio, gd-project), the generic arm
+    #    for Visio Plan 1, Project Online Essentials and Power BI Pro without the Power BI token (gd-visioweb, gd-projess, gd-pbi095); 176 (gd-176); 178 fully deferred on one licence
+    #    (gd-178-one), on three with the most days left on the add-on (gd-178-all), on the add-on spelling (gd-178-addon) and partly deferred (gd-178-part: the Premium Per User licence held back, the Pro booked; gd-178-part2: two legs held back,
+    #    one booked), and the add-on held back with the Pro-bearing licences under it held back too (gd-178-with1, gd-178-with2). The controls (-ctl) are the same seats with the evidence at 400 days: the booked card each arm wrote before the rule.
+    $script:cwGraceRun = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+    # The evidence of when each licence's own state changed, through the REAL builder: part number -> age in days.
+    function script:Set-GdEvidence {
+        param([UserContext]$Ctx, [hashtable]$Ages)
+        $rows = [System.Collections.Generic.List[object]]::new()
+        $partOf = @{}
+        $number = 0
+        foreach ($part in $Ages.Keys) {
+            $number++
+            $skuId = '00000000-0000-0000-0000-{0:D12}' -f $number
+            $partOf[$skuId] = $part
+            $stamp = $script:cwGraceRun.Subtract([timespan]::FromTicks([long][math]::Round([double]$Ages[$part] * [timespan]::TicksPerDay))).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            $rows.Add(@{ skuId = $skuId; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = $stamp })
+        }
+        $Ctx.LicenseStateAsOfUtc = $script:cwGraceRun
+        $Ctx.LicenseStateBySku = (Get-LoaLicenseStateEvidence -AssignmentStates $rows.ToArray() -SkuIdToPartNumber $partOf -AsOfUtc $script:cwGraceRun)
+        return $Ctx
+    }
+    function script:New-GdSeat {
+        param([string[]]$Skus, [hashtable]$Ages, [hashtable]$Set = @{})
+        $c = New-CwAddOnSeat $Skus $Set
+        $c.HasAnyActivity = $true
+        return (Set-GdEvidence $c $Ages)
+    }
+    # The tenant of the Audio Conferencing arm: the call log collected and whole, this account's profile an authoritative zero conference dial-in (with -Calls ordinary phone calls on it), read over -Window days.
+    function script:New-GdPstnTenant {
+        param([int]$Window, [int]$Calls = 0)
+        $t = New-CwTenant
+        $t.AvailableData = [string[]]@(@($t.AvailableData) + 'PstnData')
+        $t.PstnCallProfile = @{ $script:cwUpn = @{ Domestic = $Calls; International = 0; Unknown = 0; Total = $Calls; Conference = 0; DirectRouting = 0 } }
+        $t.PstnDataComplete = $true; $t.PstnDirectRoutingLoaded = $true; $t.PstnDirectRoutingComplete = $true; $t.PstnWindowDays = $Window
+        return $t
+    }
+    # The tenant of the Power BI cards: the activity token, a COMPLETE log over -Window days in which this account did nothing (no profile row), one shared workspace on an F64 capacity.
+    function script:New-GdPbiTenant {
+        param([int]$Window = 27)
+        $t = New-CwTenant
+        $t.AvailableData = [string[]]@(@($t.AvailableData) + 'PbiActivityData')
+        $t.PbiActivityLoaded = $true; $t.PbiActivityComplete = $true; $t.PbiActivityWindowDays = $Window; $t.PbiActivityDaysRead = $Window + 1
+        $t.PbiActivityProfile = @{}; $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true; $t.HasQualifyingPbiCapacity = $true
+        $t.PbiWorkspaceMap = @{ 'ws-f64' = @{ Name = 'Contoso Sales'; CapacityId = 'cap-1'; Sku = 'F64'; CapacityState = 'Active'; AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true }  }
+        return $t
+    }
+    $gdMature = 400
+    $gdQuiet = @{}
+    # 095, Teams Premium: the organiser arm, without and with attendee activity (the two booking sub-arms the rule defers)
+    New-CwCase 'gd-tp' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = 5 } @{ TeamsMeetingsOrganized = 0 }) (New-CwTenant)
+    New-CwCase 'gd-tp-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = $gdMature } @{ TeamsMeetingsOrganized = 0 }) (New-CwTenant)
+    New-CwCase 'gd-tp-att' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = 5 } @{ TeamsMeetingsOrganized = 0; TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-tp-att-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'Microsoft_Teams_Premium') @{ Microsoft_Teams_Premium = $gdMature } @{ TeamsMeetingsOrganized = 0; TeamsTotal = 45 }) (New-CwTenant)
+    # 095, Audio Conferencing on a 60-day call log (the window is the log's, not the report period's)
+    New-CwCase 'gd-ac' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'MCOMEETADV') @{ MCOMEETADV = 50 }) (New-GdPstnTenant 60)
+    New-CwCase 'gd-ac-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'MCOMEETADV') @{ MCOMEETADV = $gdMature }) (New-GdPstnTenant 60)
+    New-CwCase 'gd-ac-calls' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'MCOMEETADV') @{ MCOMEETADV = 50 }) (New-GdPstnTenant 60 -Calls 3)
+    New-CwCase 'gd-ac-calls-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'MCOMEETADV') @{ MCOMEETADV = $gdMature }) (New-GdPstnTenant 60 -Calls 3)
+    # 095, the activation arm (a fixed 30 days)
+    New-CwCase 'gd-visio' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'VISIOCLIENT') @{ VISIOCLIENT = 12 } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-visio-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'VISIOCLIENT') @{ VISIOCLIENT = $gdMature } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-project' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'PROJECTPROFESSIONAL') @{ PROJECTPROFESSIONAL = 12 } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-project-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'PROJECTPROFESSIONAL') @{ PROJECTPROFESSIONAL = $gdMature } @{ TeamsTotal = 45 }) (New-CwTenant)
+    # 095, the generic arm: the three named standalone sub-arms (no Power BI token for the Pro), and a priced standalone no named branch takes
+    New-CwCase 'gd-visioweb' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'VISIOONLINE_PLAN1') @{ VISIOONLINE_PLAN1 = 5 } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-visioweb-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'VISIOONLINE_PLAN1') @{ VISIOONLINE_PLAN1 = $gdMature } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-projess' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'PROJECTESSENTIALS') @{ PROJECTESSENTIALS = 5 } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-projess-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'PROJECTESSENTIALS') @{ PROJECTESSENTIALS = $gdMature } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-pbi095' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'POWER_BI_PRO') @{ POWER_BI_PRO = 5 } @{ TeamsTotal = 45 }) (New-CwTenant)
+    New-CwCase 'gd-pbi095-ctl' '095-Shelfware.ps1' (New-GdSeat @('SPE_E3', 'POWER_BI_PRO') @{ POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-CwTenant)
+    # 176, one Pro on a complete log (27 days)
+    New-CwCase 'gd-176' '176-PowerBiActivityRightsize.ps1' (New-GdSeat @('SPE_E3', 'POWER_BI_PRO') @{ POWER_BI_PRO = 5 } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-176-ctl' '176-PowerBiActivityRightsize.ps1' (New-GdSeat @('SPE_E3', 'POWER_BI_PRO') @{ POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    # 178, fully deferred on one licence, on three (the add-on has the most days left and leads) and on the add-on spelling; partly deferred on one and on two legs
+    New-CwCase 'gd-178-one' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER') @{ PBI_PREMIUM_PER_USER = 5 } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-one-ctl' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER') @{ PBI_PREMIUM_PER_USER = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-all' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER = 9; PBI_PREMIUM_PER_USER_ADDON = 3; POWER_BI_PRO = 20 } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-all-ctl' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER = $gdMature; PBI_PREMIUM_PER_USER_ADDON = $gdMature; POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-addon' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER_ADDON = 4; POWER_BI_PRO = 15 } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-part' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER = 5; POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-part-ctl' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER = $gdMature; POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-part2' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER = 6; PBI_PREMIUM_PER_USER_ADDON = $gdMature; POWER_BI_PRO = 14 } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    #    The add-on held back on its own clock with nothing Pro-bearing left under it (T4d): the mature Pro (gd-178-with1), or the mature Premium Per User licence and the mature Pro (gd-178-with2), are held back WITH it.
+    New-CwCase 'gd-178-with1' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER_ADDON = 5; POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+    New-CwCase 'gd-178-with2' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER = $gdMature; PBI_PREMIUM_PER_USER_ADDON = 5; POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
+
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
     # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
@@ -3253,5 +3342,273 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
             (@($card | Where-Object { $_ -cne $Failed }) -join "`n") | Should -BeExactly (@($plain | Where-Object { $_ -cne $Positive }) -join "`n") -Because 'only the Intune bullet differs from the plain card of the seat with enrolled devices'
             Assert-LaWholeBullets 'la-255-unloaded'
         }
+    }
+}
+
+# =====================================================================================================================
+# Lane D (2026-11-03), D3 part 3 -- the cards a licence's per-window grace holds back, through the REAL dashboard chain
+#
+# A licence whose OWN assignment state changed less than its arm's window ago is held back: 095 (four arms), 176 and 178 keep the card
+# visible at Savings 0, Review, Tier 2, in the conditional voice, and say when the licence's state last changed, that this is not necessarily
+# the first assignment, and when to look again (Get-LicenseGraceDeferralText). 178 can also book a card for the legs that remain and say why
+# the others are not in the figure. These Its render those cards the way the dashboard does (the real scenario, the real Build-UserRow, the
+# emitted page's cleanBody / extractAmount / formatRec in node) and pin what a reader sees:
+#   * the card is there at Savings 0 with no euro chip (a conditional figure in prose is never a chip), every bullet is a whole sentence
+#     (capital, full stop, 40 words at most), and the bullets are exactly these, in this order: the arm's lead, the measurement caveats the
+#     booked card of the arm carries (each a bullet of its own), the activity note, the three deferral sentences, and on 178's fully deferred
+#     card the sentence naming the other held-back licences;
+#   * the days held and the days left are the card's own metadata, in the words of the card;
+#   * the conditional figure ("would free about ...") is the licence's yearly price (the sum of the held-back legs on 178);
+#   * no booking voice anywhere: no "saves", "Potential annual savings", "Annual cost:", "Option 1", "Option 2", "candidate for reclaim";
+#   * 178's partly deferred card: the chip is the figure of the legs that book, each held-back leg is two bullets of its own (when its state
+#     changed, and that it is not counted), the one closing sentence about what the dates are is on the card exactly once, the advice names only
+#     what books, and there is no "keeping the ..." alternative.
+# THE STRICT RULE APPLIES: no bullet of these cards opens on It, Its, They, Their, This, That, These or Those (each rendered bullet stands alone, the
+# PR #107 and #200 class). The first deferral sentence opens "The license's assignment state ..." (095 and 176, a card about one licence) or "The <name>
+# license's ..." (178), the second "The change is the most recent one ...", and a held-back leg's second sentence on 178 names the licence ("The Power BI Pro
+# license is not counted ..."). A leg held back WITH the add-on gets a sentence of its own, not the "also changed state" one.
+# Without node the Its are skipped like the rest of this file; the first It of this Describe is not skipped and fails when node is absent, so a
+# skip is never read as a rendered pass.
+# =====================================================================================================================
+
+# The three deferral sentences as the dashboard renders them (cleanBody turns " -- " into ", "), with {E} for the euro sign and {amt} for the quoted amount.
+function New-GdDeferral {
+    param([int]$Held, [int]$Remaining, [string]$Phrase, [string]$Subject, [string]$Assigned)
+    $ago = if ($Held -eq 0) { 'less than a day ago' } elseif ($Held -eq 1) { '1 day ago' } else { "$Held days ago" }
+    $left = if ($Remaining -eq 1) { '1 day' } else { "$Remaining days" }
+    return @(
+        "$Subject's assignment state last changed $ago, so it may not yet have been held for $Phrase."
+        "The change is the most recent one to the assignment, which is not necessarily when the $Assigned was first assigned."
+        "No saving is counted yet, consider reviewing it again in $left, and if it is still unused then, removing it would free about {E}{amt}/yr."
+    )
+}
+# One deferred card's row: the bullets the dashboard renders, in order.
+function New-GdRow {
+    param(
+        [string]$Case, [string]$Ctl, [string]$Tag, [int]$Held, [int]$Remaining, [int]$Window, [string[]]$Parts, [string]$Lead,
+        [string[]]$Mid = @(), [string]$Notes = '', [string[]]$Tail = @(), [string]$Subject = 'The license', [string]$Assigned = 'license', [string]$Phrase, [string[]]$Others = @()
+    )
+    $bullets = @($Lead) + $Mid + @(if ($Notes) { $Notes }) + $Tail + (New-GdDeferral -Held $Held -Remaining $Remaining -Phrase $Phrase -Subject $Subject -Assigned $Assigned) + $Others
+    return @{ Case = $Case; Ctl = $Ctl; Tag = $Tag; Held = $Held; Remaining = $Remaining; Window = $Window; Parts = $Parts; Bullets = [string[]]$bullets; Mid = [string[]]$Mid; Tail = [string[]]$Tail; Subject = $Subject }
+}
+$gdMail = 'User is active elsewhere: 120 emails.'
+$gdTeams = 'User is active elsewhere: 120 emails, 45 Teams actions.'
+$gdReportPhrase = 'the whole 90-day window this check reads'
+$gdLogPhrase = 'the whole 27-day activity log window this check reads'
+$gdActivationPhrase = 'the 30 days this check allows before it reads a missing activation as unused'
+$gdTpFeatures = 'Premium features are organizer-driven.'
+$gdTpFeaturesAtt = 'Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.'
+$gdTpAttendee = 'Attendee-level usage cannot be confirmed with the reports this tool collects, verify before removing.'
+$gdActivationWeb = 'Web-app usage cannot be independently verified with the reports this tool collects, confirm before removing.'
+$gdAcCalls = 'The user does place phone calls (3 calling-plan/PSTN calls in the window), but phone calls do not use Audio Conferencing, only meeting dial-in does, and none was recorded.'
+$gdPpuLicense = 'The Power BI Premium Per User license'
+$gdAddOn = 'The Premium Per User add-on'
+$gdRows = @(
+    New-GdRow -Case 'gd-tp' -Ctl 'gd-tp-ctl' -Tag 'INACTIVE_ADDON' -Held 5 -Remaining 85 -Window 90 -Parts @('Microsoft_Teams_Premium') -Lead 'Add-on license assigned but organized 0 meetings in the last 90 days.' -Mid @($gdTpFeatures) -Notes $gdMail -Phrase $gdReportPhrase
+    New-GdRow -Case 'gd-tp-att' -Ctl 'gd-tp-att-ctl' -Tag 'INACTIVE_ADDON' -Held 5 -Remaining 85 -Window 90 -Parts @('Microsoft_Teams_Premium') -Lead 'Add-on license assigned but organized 0 meetings in the last 90 days.' -Mid @($gdTpFeaturesAtt) -Notes $gdTeams -Tail @($gdTpAttendee) -Phrase $gdReportPhrase
+    New-GdRow -Case 'gd-ac' -Ctl 'gd-ac-ctl' -Tag 'INACTIVE_ADDON' -Held 50 -Remaining 10 -Window 60 -Parts @('MCOMEETADV') -Lead 'Microsoft 365 Audio Conferencing add-on assigned, but the PSTN call log (conference dial-in/out rows included) records no Audio Conferencing dial-in in the last 60 days.' -Notes $gdMail -Phrase 'the whole 60-day call log window this check reads'
+    New-GdRow -Case 'gd-ac-calls' -Ctl 'gd-ac-calls-ctl' -Tag 'INACTIVE_ADDON' -Held 50 -Remaining 10 -Window 60 -Parts @('MCOMEETADV') -Lead 'Microsoft 365 Audio Conferencing add-on assigned, but the PSTN call log (conference dial-in/out rows included) records no Audio Conferencing dial-in in the last 60 days.' -Mid @($gdAcCalls) -Notes $gdMail -Phrase 'the whole 60-day call log window this check reads'
+    New-GdRow -Case 'gd-visio' -Ctl 'gd-visio-ctl' -Tag 'INACTIVE_ADDON' -Held 12 -Remaining 18 -Window 30 -Parts @('VISIOCLIENT') -Lead 'Add-on license assigned but no Visio desktop activation detected.' -Mid @($gdActivationWeb) -Notes $gdTeams -Phrase $gdActivationPhrase
+    New-GdRow -Case 'gd-project' -Ctl 'gd-project-ctl' -Tag 'INACTIVE_ADDON' -Held 12 -Remaining 18 -Window 30 -Parts @('PROJECTPROFESSIONAL') -Lead 'Add-on license assigned but no Project desktop activation detected.' -Mid @($gdActivationWeb) -Notes $gdTeams -Phrase $gdActivationPhrase
+    New-GdRow -Case 'gd-visioweb' -Ctl 'gd-visioweb-ctl' -Tag 'INACTIVE_ADDON' -Held 5 -Remaining 85 -Window 90 -Parts @('VISIOONLINE_PLAN1') -Lead 'Add-on license assigned but no app/SharePoint activity detected.' -Mid @('Visio web app usage is not captured by the reports this tool collects, verify before removing.') -Notes $gdTeams -Phrase $gdReportPhrase
+    New-GdRow -Case 'gd-projess' -Ctl 'gd-projess-ctl' -Tag 'INACTIVE_ADDON' -Held 5 -Remaining 85 -Window 90 -Parts @('PROJECTESSENTIALS') -Lead 'Add-on license assigned but no app/SharePoint activity detected.' -Mid @('Project Online web app usage is not captured by the reports this tool collects, verify before removing.') -Notes $gdTeams -Phrase $gdReportPhrase
+    New-GdRow -Case 'gd-pbi095' -Ctl 'gd-pbi095-ctl' -Tag 'INACTIVE_ADDON' -Held 5 -Remaining 85 -Window 90 -Parts @('POWER_BI_PRO') -Lead 'Add-on license assigned but no app/SharePoint activity detected.' -Mid @('Power BI Service usage is not captured by the reports this tool collects, verify in the Power BI admin usage metrics before removing.') -Notes $gdTeams -Phrase $gdReportPhrase
+    New-GdRow -Case 'gd-176' -Ctl 'gd-176-ctl' -Tag 'PBI_SHELFWARE' -Held 5 -Remaining 22 -Window 27 -Parts @('POWER_BI_PRO') -Lead 'No Power BI activity was recorded for this account in the last 27 days.' -Phrase $gdLogPhrase
+    New-GdRow -Case 'gd-178-one' -Ctl 'gd-178-one-ctl' -Tag 'PBI_PPU_SHELFWARE' -Held 5 -Remaining 22 -Window 27 -Parts @('PBI_PREMIUM_PER_USER') -Lead 'No Power BI activity was recorded for this account in the last 27 days.' -Subject $gdPpuLicense -Phrase $gdLogPhrase
+    New-GdRow -Case 'gd-178-all' -Ctl 'gd-178-all-ctl' -Tag 'PBI_PPU_SHELFWARE' -Held 3 -Remaining 24 -Window 27 -Parts @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') -Lead 'No Power BI activity was recorded for this account in the last 27 days.' -Subject $gdAddOn -Assigned 'add-on' -Phrase $gdLogPhrase `
+        -Others @('The Power BI Premium Per User license and the Power BI Pro license also changed state within the last 27 days, so they are held back too and their cost is included in that amount.')
+    New-GdRow -Case 'gd-178-addon' -Ctl '' -Tag 'PBI_PPU_SHELFWARE' -Held 4 -Remaining 23 -Window 27 -Parts @('PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') -Lead 'No Power BI activity was recorded for this account in the last 27 days.' -Subject $gdAddOn -Assigned 'add-on' -Phrase $gdLogPhrase `
+        -Others @('The Power BI Pro license also changed state within the last 27 days, so it is held back too and its cost is included in that amount.')
+    New-GdRow -Case 'gd-178-with1' -Ctl '' -Tag 'PBI_PPU_SHELFWARE' -Held 5 -Remaining 22 -Window 27 -Parts @('PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') -Lead 'No Power BI activity was recorded for this account in the last 27 days.' -Subject $gdAddOn -Assigned 'add-on' -Phrase $gdLogPhrase `
+        -Others @('The Power BI Pro license is held back too, because the Premium Per User add-on needs it underneath, its cost is included in that amount.')
+    New-GdRow -Case 'gd-178-with2' -Ctl '' -Tag 'PBI_PPU_SHELFWARE' -Held 5 -Remaining 22 -Window 27 -Parts @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') -Lead 'No Power BI activity was recorded for this account in the last 27 days.' -Subject $gdAddOn -Assigned 'add-on' -Phrase $gdLogPhrase `
+        -Others @('The Power BI Premium Per User license and the Power BI Pro license are held back too, because the Premium Per User add-on needs a license that includes Power BI Pro underneath, their cost is included in that amount.')
+)
+# 178's partly deferred cards: the legs that remain book (Booked, priced from the live list), each held-back leg is two bullets of its own, the closing sentence follows the last of them, and the advice
+# (rendered last by the dashboard's advisory partition) names only the legs that book. HeldBack is the Metadata.GraceDeferredSkus the card carries.
+$gdPartLead = 'No Power BI activity was recorded for this account in the last 27 days.'
+$gdPartDisclosure = 'The date is the most recent state change to that assignment, which is not necessarily when it was first assigned.'
+$gdPartDisclosure2 = 'Each date is the most recent state change to its assignment, which is not necessarily when it was first assigned.'
+$gdPartRows = @(
+    @{ Case = 'gd-178-part'; Disclosure = $gdPartDisclosure; Ctl = 'gd-178-part-ctl'; Booked = [string[]]@('POWER_BI_PRO'); HeldBack = [string[]]@('PBI_PREMIUM_PER_USER')
+       Bullets = [string[]]@($gdPartLead
+           'The Power BI Premium Per User license changed state 5 days ago, so it may not yet have been held for the whole 27-day activity log window.'
+           'The Power BI Premium Per User license is not counted in this figure, consider reviewing it again in 22 days.'
+           $gdPartDisclosure
+           'Consider whether its Power BI Pro license is still needed.') }
+    @{ Case = 'gd-178-part2'; Disclosure = $gdPartDisclosure2; Ctl = ''; Booked = [string[]]@('PBI_PREMIUM_PER_USER_ADDON'); HeldBack = [string[]]@('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+       Bullets = [string[]]@($gdPartLead
+           'The Power BI Premium Per User license changed state 6 days ago, so it may not yet have been held for the whole 27-day activity log window.'
+           'The Power BI Premium Per User license is not counted in this figure, consider reviewing it again in 21 days.'
+           'The Power BI Pro license changed state 14 days ago, so it may not yet have been held for the whole 27-day activity log window.'
+           'The Power BI Pro license is not counted in this figure, consider reviewing it again in 13 days.'
+           $gdPartDisclosure2
+           'Consider whether its Power BI Premium Per User Add-On is still needed.') }
+)
+
+Describe 'Lane D (2026-11-03) -- the cards a licence''s per-window grace holds back (095, 176, 178), through the real dashboard chain' {
+    BeforeAll {
+        # Names of their own: a helper parked in a sibling block is invisible when a filter runs this Describe alone.
+        function script:Measure-GdWords { param([string]$Text) return @($Text -split '\s+' | Where-Object { $_ }).Count }
+        # The euro sign, the quoted amount ("{amt}": the yearly list price of the parts, rendered with the host's N2 like the scenarios do) and nothing else.
+        function script:Expand-GdAmount {
+            param([string]$Template, [string[]]$Parts)
+            [decimal]$annual = 0
+            foreach ($part in $Parts) { $annual += [math]::Round([decimal](Get-SkuMonthlyPrice $part) * 12, 2) }
+            return $Template.Replace('{E}', [string]$script:cwEur).Replace('{amt}', $annual.ToString('N2'))
+        }
+        function script:Get-GdAnnual { param([string[]]$Parts) [decimal]$sum = 0; foreach ($part in $Parts) { $sum += [math]::Round([decimal](Get-SkuMonthlyPrice $part) * 12, 2) }; return $sum }
+        # Every bullet of one rendered card is a whole sentence: a capital or digit at the start, a full stop at the end, 40 words at most.
+        function script:Assert-GdWholeBullets {
+            param([string]$Case)
+            $all = @(Get-CwBullets $script:cwCards[$Case])
+            $all.Count | Should -BeGreaterThan 1 -Because "$Case : the card renders as a bullet list"
+            foreach ($b in $all) {
+                $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Case : a bullet opens on a capital: $b"
+                $b | Should -Match '\.$' -Because "$Case : a bullet is a whole sentence: $b"
+                $b | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Case : a pronoun subject must not become its own bullet, and these cards have no exception: $b"
+                (Measure-GdWords $b) | Should -BeLessOrEqual 40 -Because "$Case : rendered bullet over 40 words: $b"
+            }
+        }
+        # A card that books nothing speaks in the conditional voice: none of the words of a booked card, in the text the scenario wrote or in the card the dashboard drew.
+        function script:Assert-GdNoBookingVoice {
+            param([string]$Case)
+            foreach ($source in @($script:cwTexts[$Case], $script:cwCards[$Case])) {
+                $source | Should -Not -BeNullOrEmpty -Because "$Case : non-vacuity, there is text to scan"
+                $source | Should -Not -Match '(?i)\bsaves\b' -Because "$Case : no 'saves'"
+                foreach ($phrase in @('Potential annual savings', 'Annual cost:', 'Option 1', 'Option 2', 'candidate for reclaim')) {
+                    $source | Should -Not -BeLike "*$phrase*" -Because "$Case : no booking voice ($phrase)"
+                }
+            }
+        }
+        function script:Get-GdDays { param([int]$Count) if ($Count -eq 1) { return '1 day' } else { return "$Count days" } }
+    }
+
+    It 'the harness runs: node is present (this It is not skipped, so a skipped Describe is never read as a rendered pass), every gd case rendered a card, and the checks can FAIL (a booked control and a 45-word bullet are both refused)' {
+        # (asked again here: a top-level variable of this file is discovery-phase only)
+        [bool](Get-Command node -ErrorAction SilentlyContinue) | Should -BeTrue -Because 'the cards of this Describe are only proven through the emitted page in node'
+        $names = @($script:cwRows.Keys | Where-Object { $_ -like 'gd-*' })
+        $names.Count | Should -Be 30 -Because 'the cases of this Describe: 15 deferred cards (the two of them held back with the add-on included), 12 controls, the 2 partly deferred cards of 178 and the control of the first (a renamed or dropped case would otherwise drop out silently)'
+        foreach ($name in $names) { $script:cwCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
+        { Assert-GdNoBookingVoice 'gd-tp-ctl' } | Should -Throw -Because 'the control is the booked card, which has the booking voice: the scan can see it'
+        { Assert-GdNoBookingVoice 'gd-178-one-ctl' } | Should -Throw -Because 'the 178 control says "Potential annual savings"'
+        { Assert-GdWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'
+    }
+
+    It '<Case>: the control seat (the same licence at 400 days) books, and its card has the booked voice -- the deferred card below is the booked card held back, not a card that never booked' -Skip:(-not $script:cwHasNode) -ForEach @($gdRows + $gdPartRows | Where-Object { $_.Ctl }) {
+        $row = $script:cwRows[$Ctl]
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because "$Ctl : the savings cell is present and typed"
+        $row.'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Ctl : a mature licence books"
+        $script:cwTexts[$Ctl] | Should -Match '(?:Annual cost:|Option 1|Potential annual savings:)' -Because "$Ctl : the booked card carries the booking voice that the deferred card must not"
+        $recs = @($script:cwRecs[$Ctl])
+        $recs.Count | Should -Be 1
+        $recs[0].Metadata.ContainsKey('GraceDeferred') | Should -BeFalse -Because "$Ctl : a mature licence is not held back"
+    }
+
+    It '<Case>: a deferred card is visible at Savings 0 -- one card, its tag, Review, Tier 2, the savings cell a typed 0 and no euro chip' -Skip:(-not $script:cwHasNode) -ForEach $gdRows {
+        $script:cwCards[$Case] | Should -Not -BeNullOrEmpty -Because "$Case : the card is rendered"
+        @(Get-CwBullets $script:cwCards[$Case]).Count | Should -BeGreaterThan 3 -Because "$Case : the lead and the three deferral sentences, at least"
+        $row = $script:cwRows[$Case]
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because "$Case : the row's savings cell is present and typed"
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $row.'All Tags' | Should -BeExactly $Tag -Because "$Case : the tag is on the row"
+        $row.'Assessment Tier' | Should -Be 2
+        $row.'Assessment Confidence' | Should -BeExactly 'Review'
+        $recs = @($script:cwRecs[$Case])
+        $recs.Count | Should -Be 1 -Because "$Case : one assessment"
+        $rec = $recs[0]
+        $rec.Tag | Should -BeExactly $Tag
+        $rec.Savings | Should -BeOfType ([decimal])
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -BeExactly 'Review'
+        $rec.Metadata['GraceDeferred'] | Should -BeOfType ([bool])
+        $rec.Metadata['GraceDeferred'] | Should -Be $true
+        @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : a card that books nothing has no euro badge, and the conditional figure in the last sentence is prose"
+        if ($Tag -eq 'INACTIVE_ADDON') {
+            @($rec.Metadata['FlaggedSkus']).Count | Should -Be 1 -Because "$Case : 095 keeps the stamp on its deferred card, so the later readers stand down"
+        } else {
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because "$Case : 176 and 178 stamp only where money is booked"
+        }
+    }
+
+    It '<Case>: the bullets are exactly these, in this order -- the lead, the measurement caveats (each a bullet of its own), the activity note, the three deferral sentences and, on 178, the sentence naming the others -- and each is a whole sentence of 40 words at most' -Skip:(-not $script:cwHasNode) -ForEach $gdRows {
+        $expected = @($Bullets | ForEach-Object { Expand-GdAmount $_ $Parts })
+        $card = @(Get-CwBullets $script:cwCards[$Case])
+        $card.Count | Should -Be $expected.Count -Because "$Case renders: $($card -join ' | ')"
+        for ($i = 0; $i -lt $expected.Count; $i++) { $card[$i] | Should -BeExactly $expected[$i] -Because "$Case : bullet $($i + 1) of $($expected.Count)" }
+        Assert-GdWholeBullets $Case
+        # the caveats the booked card carries are bullets of their own on the deferred card
+        foreach ($caveat in @($Mid + $Tail)) { @($card | Where-Object { $_ -ceq $caveat }).Count | Should -Be 1 -Because "$Case : the measurement caveat is one bullet of its own: $caveat" }
+        # the callouts of a deferred card: none (the Visio seeded-suite note belongs to the booked downgrade card)
+        @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : a deferred card has no callout"
+    }
+
+    It '<Case>: the days held and the days left are the card''s own metadata, in the words of the card, on the one bullet that says each' -Skip:(-not $script:cwHasNode) -ForEach $gdRows {
+        $rec = @($script:cwRecs[$Case])[0]
+        $rec.Metadata['GraceDaysHeld'] | Should -BeOfType ([int]) -Because "$Case : days held is an [int]"
+        $rec.Metadata['GraceDaysRemaining'] | Should -BeOfType ([int])
+        $rec.Metadata['GraceWindowDays'] | Should -BeOfType ([int])
+        $rec.Metadata['GraceDaysHeld'] | Should -Be $Held -Because "$Case : days held (the lead leg's on a card of several)"
+        $rec.Metadata['GraceDaysRemaining'] | Should -Be $Remaining
+        $rec.Metadata['GraceWindowDays'] | Should -Be $Window
+        $card = @(Get-CwBullets $script:cwCards[$Case])
+        $heldWords = if ($rec.Metadata['GraceDaysHeld'] -eq 0) { 'less than a day ago' } else { "$(Get-GdDays $rec.Metadata['GraceDaysHeld']) ago" }
+        @($card | Where-Object { $_ -like "*last changed $heldWords, so it may not yet have been held for*" }).Count | Should -Be 1 -Because "$Case : the days held, once"
+        @($card | Where-Object { $_ -like "*consider reviewing it again in $(Get-GdDays $rec.Metadata['GraceDaysRemaining']),*" }).Count | Should -Be 1 -Because "$Case : the days left, once"
+        $script:cwTexts[$Case] | Should -BeLike "*last changed $heldWords, so it may not yet have been held for*" -Because "$Case : and the text the scenario wrote says the same"
+    }
+
+    It '<Case>: the conditional figure is the price of what is held back -- "would free about" once, in prose, and nowhere a chip' -Skip:(-not $script:cwHasNode) -ForEach $gdRows {
+        $amount = (Get-GdAnnual $Parts).ToString('N2')
+        $card = @(Get-CwBullets $script:cwCards[$Case])
+        $figure = @($card | Where-Object { $_ -like '*would free about*' })
+        $figure.Count | Should -Be 1 -Because "$Case : one conditional figure sentence"
+        $figure[0] | Should -BeLike "*would free about $($script:cwEur)$amount/yr." -Because "$Case : the sentence quotes the yearly price of the held-back licence(s)"
+        $script:cwTexts[$Case] | Should -BeLike "*removing it would free about $($script:cwEur)$amount/yr.*" -Because "$Case : the text the scenario wrote says it too"
+        (Get-GdAnnual $Parts) | Should -BeGreaterThan 0 -Because "$Case : non-vacuity, the licence has a price"
+        @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+    }
+
+    It '<Case>: no booking voice -- no "saves", no "Potential annual savings", no "Annual cost:", no "Option 1" / "Option 2", no "candidate for reclaim" (text and rendered card)' -Skip:(-not $script:cwHasNode) -ForEach $gdRows {
+        Assert-GdNoBookingVoice $Case
+    }
+
+    It '<Case>: the card names its lead licence in the first deferral sentence -- "The license" on a card about one licence, the licence''s own name on 178''s' -Skip:(-not $script:cwHasNode) -ForEach $gdRows {
+        $card = @(Get-CwBullets $script:cwCards[$Case])
+        $first = @($card | Where-Object { $_ -like '*assignment state last changed*' })
+        $first.Count | Should -Be 1
+        $first[0] | Should -BeLike "$Subject's assignment state last changed*"
+        $first[0] | Should -Not -BeLike 'This*' -Because "$Case : the first deferral sentence never opens on a pronoun"
+        if ($Tag -eq 'PBI_PPU_SHELFWARE') { $first[0] | Should -Not -BeLike "The license's*" -Because "$Case : a card of several licences names the licence, never just 'The license'" }
+    }
+
+    It '<Case> (partly deferred): the chip is the figure of the legs that book, each held-back leg is two bullets of its own, the closing sentence is on the card exactly once, the advice names only what books, and there is no alternative to keep a leg' -Skip:(-not $script:cwHasNode) -ForEach $gdPartRows {
+        $bookedAnnual = Get-GdAnnual $Booked
+        $bookedAnnual | Should -BeGreaterThan 0 -Because "$Case : non-vacuity, a leg books"
+        $row = $script:cwRows[$Case]
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because "$Case : the savings cell is present and typed"
+        $row.'Estimated Annual Savings (EUR)' | Should -Be $bookedAnnual -Because "$Case : the row books the legs that remain, not the held-back ones"
+        @(Get-CwChips $script:cwCards[$Case]) | Should -Be @("Potential annual savings: $($script:cwEur)$($bookedAnnual.ToString('N2'))") -Because "$Case : the chip is the booked figure"
+        $rec = @($script:cwRecs[$Case])[0]
+        $rec.Tag | Should -BeExactly 'PBI_PPU_SHELFWARE'
+        $rec.Savings | Should -BeOfType ([decimal])
+        $rec.Savings | Should -Be $bookedAnnual
+        $rec.Confidence | Should -BeExactly 'Review'
+        $rec.Tier | Should -Be 2
+        @($rec.Metadata['FlaggedSkus']) | Should -Be $Booked -Because "$Case : the stamp names only the legs that book"
+        @($rec.Metadata['GraceDeferredSkus']) | Should -Be $HeldBack -Because "$Case : and the held-back legs are listed apart"
+        $rec.Metadata.ContainsKey('GraceDeferred') | Should -BeFalse -Because "$Case : the card is not deferred, it books"
+        $card = @(Get-CwBullets $script:cwCards[$Case])
+        $card.Count | Should -Be $Bullets.Count -Because "$Case renders: $($card -join ' | ')"
+        for ($i = 0; $i -lt $Bullets.Count; $i++) { $card[$i] | Should -BeExactly $Bullets[$i] -Because "$Case : bullet $($i + 1) of $($Bullets.Count)" }
+        Assert-GdWholeBullets $Case
+        @($card | Where-Object { $_ -ceq $Disclosure }).Count | Should -Be 1 -Because "$Case : the closing sentence stands exactly once, however many legs are held back"
+        @($card | Where-Object { $_ -like '*changed state*, so it may not yet have been held for the whole 27-day activity log window.' }).Count | Should -Be $HeldBack.Count -Because "$Case : one held-back sentence per held-back leg, each a bullet of its own"
+        @($card | Where-Object { $_ -match '^The .+ (license|add-on) is not counted in this figure, consider reviewing it again in \d+ days?\.$' }).Count | Should -Be $HeldBack.Count -Because "$Case : and its second sentence, as its own bullet, naming the licence it is about"
+        $script:cwTexts[$Case] | Should -Not -BeLike '*keeping the*' -Because "$Case : no alternative that keeps a leg the figure does not describe"
+        $script:cwTexts[$Case] | Should -Not -BeLike '*Option 1*'
+        @($card | Where-Object { $_ -like 'Consider whether*' }).Count | Should -Be 1 -Because "$Case : one piece of advice"
+        @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
     }
 }
