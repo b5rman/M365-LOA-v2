@@ -9,7 +9,7 @@
 # held licences the catalogue understands), MonthlyCost / AnnualCost from the catalogue prices,
 # EffectiveSkuSet expanded through SuiteIncludes (the Set-CtxEffectiveFromRows idiom),
 # Capabilities from Merge-UserCapabilities, the ActiveUser row.
-# Six underscore keys are worker operations rather than properties:
+# Seven underscore keys are worker operations rather than properties:
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #   _DisabledPlans  = @{ licence = @(Microsoft plan names) }  switched off on that held licence;

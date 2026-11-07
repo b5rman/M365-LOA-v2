@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back
+### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection
 
 - **Kiosk already held.** Where another held licence already includes an Exchange Online Kiosk
   mailbox (Microsoft 365 F3, Office 365 F3, their EEA editions without Teams, or a standalone
@@ -105,10 +105,10 @@ Pester test count the change was gated on. The current release is summarised in
 - **Intune shelfware card names app protection.** The `INTUNE_SHELFWARE` card now says whether Intune app
   protection policies exist in the tenant, or that they could not be checked. No figure changes.
 
-- **Verified at scale.** Full Pester suite on the head: 15,724 passed / 0 failed / 2 skipped of 15,726
-  tests across 83 files. Seat sweep against master over 354,144 synthetic seats: Verdict PASS; 5,886
-  seats differ, all on the new app-protection shapes; rows higher 0, rows lower 1,848; 788 cards added,
-  every one at Savings 0 / Review; no row above the account's cost.
+- **Verified at scale.** Full Pester suite on the head (merged with master): 16,536 passed / 0 failed /
+  2 skipped of 16,538 tests across 84 files. Seat sweep against master over 376,320 synthetic seats:
+  Verdict PASS; 6,224 seats differ, all on the new app-protection shapes; rows higher 0, rows lower
+  2,030; 884 cards added, every one at Savings 0 / Review; no row above the account's cost.
 
 - **Recently assigned licences.** A licence whose own assignment state changed less than its
   shelfware card's window ago is held back instead of booked. The date is Graph's
