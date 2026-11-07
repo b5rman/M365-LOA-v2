@@ -2645,9 +2645,11 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             }
         }
 
-        # Eleven sites are reachable with the catalogue's real add-ons; the twelfth (the generic fall-through of the foot of the loop) holds no real SKU today, and the source pin of
-        # tests/AuditLogKeepSignals.Tests.ps1 reads every site, that one included. Each seat is active elsewhere (120 emails, 45 Teams actions) so every card carries the activity note the audit
-        # sentence follows; the Teams Premium seat that must stay organiser-silent has no Teams actions.
+        # 095 carries the audit sentence at sixteen sites: twelve booking or hedge sites and, since the per-window grace rule, four deferred cards (the Teams Premium organiser arm, Audio
+        # Conferencing, the Visio/Project activation arm and the generic arm). The rows below are eleven of the twelve, reachable with the catalogue's real add-ons; the twelfth (the generic
+        # fall-through of the foot of the loop) holds no real SKU today. The four deferred sites are pinned in tests/LicenseGrace.Tests.ps1 (the audit sentence right after the activity note
+        # on each deferred card), and the source pin of tests/AuditLogKeepSignals.Tests.ps1 reads all sixteen. Each seat is active elsewhere (120 emails, 45 Teams actions) so every card
+        # carries the activity note the audit sentence follows; the Teams Premium seat that must stay organiser-silent has no Teams actions.
         It '<Arm> (<Marker>): the confirmed log''s item is ONE sentence right after the activity note and nothing else of the card moves; the unconfirmed twin is master''s card byte for byte' -ForEach @(
             @{ Arm = 'tp-silent'; Sku = 'Microsoft_Teams_Premium'; Skus = @('SPE_E3', 'Microsoft_Teams_Premium'); Set = @{ TeamsMeetingsOrganized = 0; TeamsTotal = 0; EmailTotal = 120 }; With = @(); Without = @(); Extra = @{}; Marker = 'Premium features are organizer-driven.' }
             @{ Arm = 'tp-attendee'; Sku = 'Microsoft_Teams_Premium'; Skus = @('SPE_E3', 'Microsoft_Teams_Premium'); Set = @{ TeamsMeetingsOrganized = 2; TeamsTotal = 8; EmailTotal = 120 }; With = @(); Without = @(); Extra = @{}; Marker = 'Attendee-level usage cannot be confirmed' }

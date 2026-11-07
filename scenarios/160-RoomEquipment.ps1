@@ -265,9 +265,12 @@
         # every priced SKU on a premium-suite room at Priority 25, which suppressed 095
         # downstream; with 025 withdrawn, 160's own claim moved from BEFORE that consumer to
         # AFTER it (95 < 160), so 095's stamp has to be honoured here instead. It stamps
-        # Metadata.FlaggedSkus on SAVINGS-BEARING recs and its room guard is one loop only
-        # (095:132; 095:100-104 and 095:200-204 reach rooms), so without the term the same
-        # add-on's euros are booked twice, both Tier 2, summed at OutputWriter.psm1:89.
+        # Metadata.FlaggedSkus on EVERY INACTIVE_ADDON card it emits, its Savings-0 cards
+        # included (the activations-unavailable and unmeasured-PSTN hedges and, since the
+        # per-window grace rule, its deferred cards), and Test-SkuClaimedByPrior reads
+        # presence, not savings, so 160 stands down beside each of them. Its room guard is one
+        # loop only (095:132; 095:100-104 and 095:200-204 reach rooms), so without the term the
+        # same add-on's euros are booked twice, both Tier 2, summed at OutputWriter.psm1:89.
         # DELIBERATELY ABSENT, each verified rather than assumed:
         #   VISIO_SEEDED (220) and PBI_PRO_WASTE (240) contain no Metadata assignment at
         #   all, so a term for either could never match -- an unfalsifiable guard.

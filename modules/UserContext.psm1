@@ -686,6 +686,18 @@ function Build-UserContext {
         $ctx.LicenseErrors = ""
     }
 
+    # Per-licence state evidence: the SAME licenseAssignmentStates rows the loop above walks, read per held
+    # part number instead of folded into the one account-wide maximum that LastLicenseChange keeps. A card
+    # about ONE add-on needs that licence's own date: the account-wide maximum defers a licence assigned
+    # long ago whenever any other licence on the account changed lately, and releases a new one that sits
+    # beside an old neighbour. The map is empty (never $null) for an account with no rows. Its clock is the
+    # injected $Now as a UTC instant (Local converts, Unspecified is read as UTC), stored beside the map so
+    # a reader never needs a clock of its own. The part-number map goes in through its indexer: a fixture
+    # without that key reads $null here instead of throwing under a caller's StrictMode.
+    $licStateAsOf = if ($Now.Kind -eq [System.DateTimeKind]::Local) { $Now.ToUniversalTime() } else { [datetime]::SpecifyKind($Now, [System.DateTimeKind]::Utc) }
+    $ctx.LicenseStateAsOfUtc = $licStateAsOf
+    $ctx.LicenseStateBySku = Get-LoaLicenseStateEvidence -AssignmentStates $licAssignment -SkuIdToPartNumber $SkuInventoryData['SkuIdToPartNumber'] -AsOfUtc $licStateAsOf
+
     # ── Effective entitlements ──
     # Per licence when the inventory says which licence has a plan off (2026-10-03,
     # Get-LoaEffectiveSkuSet): a row loses only what its own licence has switched off.

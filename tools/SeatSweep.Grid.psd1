@@ -9,7 +9,7 @@
 # held licences the catalogue understands), MonthlyCost / AnnualCost from the catalogue prices,
 # EffectiveSkuSet expanded through SuiteIncludes (the Set-CtxEffectiveFromRows idiom),
 # Capabilities from Merge-UserCapabilities, the ActiveUser row.
-# Five underscore keys are worker operations rather than properties:
+# Six underscore keys are worker operations rather than properties:
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #   _DisabledPlans  = @{ licence = @(Microsoft plan names) }  switched off on that held licence;
@@ -20,11 +20,22 @@
 #                     the keys the worker builds itself -- SkuData, TenantFamily, AvailableData,
 #                     Lookups, the two disabled-plan maps, every TenantWithPstn key -- are refused
 #   _TenantData     = @(tokens)       added to the seat's AvailableData ('PstnData' is the axis's)
+#   _LicenseStates  = @{ part number = spec }  when each held licence's own assignment state last changed, as Build-UserContext keeps it (ctx.LicenseStateBySku): the worker
+#                     writes one licenseAssignmentStates row per held part number the table covers and the swept tree's Get-LoaLicenseStateEvidence reads the rows against the
+#                     run's one instant. A spec is a NUMBER, an age in days (the row's lastUpdatedDateTime is that instant less the age, so a negative age is a date in the
+#                     future), or a STRING, the lastUpdatedDateTime text as written ('' is a blank date); '*' stands for every held part number the table does not name. Traits
+#                     merge per key, a later trait winning; a shape that names none keeps an empty map (every licence reads Missing). Any other spec is an error naming the trait
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 331,296 seats
-# (348 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-02 (the EEA F3 spellings join the plan-off traits: Learn's service-plan reference lists
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 347,040 seats
+# (360 shapes x 241 stacks x 2 families x 2 PstnData states) -- 2026-11-03 (Lane D, the per-licence grace window: the worker gives a seat the evidence of when EACH held licence's own
+# assignment state last changed, through the new _LicenseStates op, so a sweep can show which arms of 095, 176 and 178 the change reaches) added six traits, twelve shapes and
+# three stacks: licRecent, licMid, licMature, licUnknown and licFuture put every held licence at one age (5 days, 45 days, 400 days, a blank date, a date 3 days ahead) and licMixed
+# puts the add-ons at 5 days and every other held licence at 400; each is crossed with the two seats the changed arms meet, the email-only member (095's Teams Premium, activation
+# and generic arms) and the active member with a Power BI activity log of no events (176 and 178), twelve shapes in all; the stacks hold Microsoft 365 E3 beside Audio
+# Conferencing, Project Plan 3 and Project Online Essentials, which no grid stack held, so 095's Audio Conferencing, Project Plan 3 and Project Online Essentials branches were
+# reached by no seat. A shape without a licence-state trait keeps an empty map, which reads Missing, so every seat that existed before sweeps as it did) -- 2026-11-02 (the EEA F3 spellings join the plan-off traits: Learn's service-plan reference lists
 # EXCHANGE_S_DESKLESS and POWER_VIRTUAL_AGENTS_O365_F1 on Microsoft 365 F3 EEA (no Teams) and Office 365 F3 EEA (no Teams) under the same plan ids as on their
 # with-Teams twins, so disF3Kiosk and disPvaO365 switch them off there too and the ServicePlans table lists both plans on both spellings; no trait, shape or
 # stack was added) -- 2026-11-01 (the Kiosk the seat already holds: scenario 205 books removing the whole Exchange Online Plan 1
@@ -981,6 +992,25 @@
         emailOnlyEntitled = @{ EmailSend = 50; EmailReceive = 100; EmailTotal = 150; HasAnyActivity = $true }
         # Three real Teams events (three chat messages): the seat a Teams-hosted Copilot interaction must be read as, because 090, 091 and 256 all treat any of them as Teams activity.
         teamsChat3 = @{ TeamsTotal = 3; TeamsChatMsg = 3 }
+        # 2026-11-03, Lane D (the per-licence grace window): the per-licence assignment-state evidence. Build-UserContext keeps, for every held part number, the instant THAT licence's own
+        # assignment state last changed and how far it can be believed (ctx.LicenseStateBySku, read against the run's instant ctx.LicenseStateAsOfUtc), and this lane makes the cards of
+        # 095, 176 and 178 defer a licence whose own state changed less than the window their check reads ago (the owner's "per window" policy of 2026-11-02); a licence with no usable
+        # date is never deferred. Each trait sets ONE age for every held licence ('*' = every held part number the table does not name), so a shape differs from its twin by that one fact. The windows
+        # of the lane's arms are 90 days (095) and 30 and 27 days (the activation and Power BI arms):
+        #   licRecent  -- 5 days: inside every window;
+        #   licMid     -- 45 days: inside the 90-day windows and past the 30-day and 27-day ones, the seat where a rule per window and a single flat one part;
+        #   licMature  -- 400 days: past every window, the control that the evidence alone defers nothing;
+        #   licUnknown -- a blank date: the row exists and carries no date, so the quality is Missing and the licence keeps the decision it had before this evidence existed;
+        #   licFuture  -- a date 3 days AFTER the run's instant (a negative age): a skewed clock, quality Future, not believed, never deferred;
+        #   licMixed   -- the add-on licences at 5 days and every other held licence at 400: on SPE_E3 + POWER_BI_PRO + PBI_PREMIUM_PER_USER the Premium Per User licence is recent and the
+        #                 Pro licence mature, the mixed-licence seat that a per-licence date separates and the account-wide maximum cannot.
+        # A shape that carries none of these keeps the empty map the class declares: every licence reads Missing, which is the decision the cards made before.
+        licRecent  = @{ _LicenseStates = @{ '*' = 5 } }
+        licMid     = @{ _LicenseStates = @{ '*' = 45 } }
+        licMature  = @{ _LicenseStates = @{ '*' = 400 } }
+        licUnknown = @{ _LicenseStates = @{ '*' = '' } }
+        licFuture  = @{ _LicenseStates = @{ '*' = -3 } }
+        licMixed   = @{ _LicenseStates = @{ '*' = 400; 'M365_TEAMS_PREMIUM' = 5; 'MCOMEETADV' = 5; 'VISIOCLIENT' = 5; 'PROJECTPROFESSIONAL' = 5; 'PROJECTESSENTIALS' = 5; 'VISIOONLINE_PLAN1' = 5; 'PBI_PREMIUM_PER_USER' = 5 } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -1541,6 +1571,21 @@
         disabledPlainAlZeroMeasured         = @('disabled', 'alZeroMeasured')
         nonGuestDormantHoldAlZeroMeasured   = @('dormant', 'hold', 'alZeroMeasured')
         nonGuestActiveAdminAlZeroMeasured   = @('active', 'admin', 'alZeroMeasured')
+        # 2026-11-03, Lane D (the per-licence grace window): the two seats the changed arms meet, each crossed with the six licence-state traits, so a shape differs from its plain twin
+        # by that one fact. The email-only member (nonGuestEmailOnly) is where 095's Teams Premium, activation and generic arms book; the active member whose Power BI activity log holds
+        # no events (nonGuestActivePbiNoEvents) is where 176 and 178 reach their no-use arms. Twelve shapes.
+        nonGuestEmailOnlyLicRecent                = @('emailOnly', 'licRecent')
+        nonGuestEmailOnlyLicMid                   = @('emailOnly', 'licMid')
+        nonGuestEmailOnlyLicMature                = @('emailOnly', 'licMature')
+        nonGuestEmailOnlyLicUnknown               = @('emailOnly', 'licUnknown')
+        nonGuestEmailOnlyLicFuture                = @('emailOnly', 'licFuture')
+        nonGuestEmailOnlyLicMixed                 = @('emailOnly', 'licMixed')
+        nonGuestActivePbiNoEventsLicRecent        = @('active', 'pbiNoEvents', 'licRecent')
+        nonGuestActivePbiNoEventsLicMid           = @('active', 'pbiNoEvents', 'licMid')
+        nonGuestActivePbiNoEventsLicMature        = @('active', 'pbiNoEvents', 'licMature')
+        nonGuestActivePbiNoEventsLicUnknown       = @('active', 'pbiNoEvents', 'licUnknown')
+        nonGuestActivePbiNoEventsLicFuture        = @('active', 'pbiNoEvents', 'licFuture')
+        nonGuestActivePbiNoEventsLicMixed         = @('active', 'pbiNoEvents', 'licMixed')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -2083,7 +2128,12 @@
         # Power Apps per User Plan": flows in an app's context; Microsoft's Power Automate licensing FAQ). The stack came in before the catalogue fix,
         # so the sweep shows the withdrawn duplicate.
         @('SPE_E3', 'POWERAUTOMATE_ATTENDED_RPA'),
-        @('SPE_E3', 'POWERAPPS_PER_USER', 'FLOW_PER_USER')
+        @('SPE_E3', 'POWERAPPS_PER_USER', 'FLOW_PER_USER'),
+        # 2026-11-03, Lane D (the per-licence grace window): Microsoft 365 E3 beside each of three priced add-ons that 095 reads and no grid stack held, so the Audio Conferencing, Project
+        # Plan 3 and Project Online Essentials branches of 095 were reached by no seat. They are the stacks the licence-state shapes need to show the change on those branches.
+        @('SPE_E3', 'MCOMEETADV'),
+        @('SPE_E3', 'PROJECTPROFESSIONAL'),
+        @('SPE_E3', 'PROJECTESSENTIALS')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

@@ -1305,6 +1305,14 @@ Describe 'Invoke-M365LOA.ps1 stale-[UserContext]-class probe stays in step with 
         $script:probeList | Should -Contain 'LicenseGroupsBySku'
     }
 
+    It 'Includes the two licence-state evidence fields (2026-11-03)' {
+        # Build-UserContext ASSIGNS ctx.LicenseStateBySku and ctx.LicenseStateAsOfUtc for every user (the per-licence state evidence behind
+        # the shared grace decision), so a long-lived session holding the older class throws "The property 'LicenseStateBySku' cannot be
+        # found on this object" on the first user and aborts the whole audit -- the abort the probe exists to pre-empt.
+        $script:probeList | Should -Contain 'LicenseStateBySku'
+        $script:probeList | Should -Contain 'LicenseStateAsOfUtc'
+    }
+
     It 'Includes the B2B-invited guest fields (2026-09-07)' {
         # Build-UserContext ASSIGNS ctx.IsB2BInvitedGuest and ctx.ExternalUserState for every
         # user, so a long-lived session holding the older class throws on the first user and

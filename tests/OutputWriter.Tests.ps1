@@ -1825,3 +1825,224 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
         [decimal]::Parse($back.'Unassessed Licence Claimed (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) | Should -Be 1092.00
     }
 }
+
+# =====================================================================================================================
+# Build-UserRow -- the rows of the cards a licence's per-window grace holds back (Lane D, 2026-11-03, D3 part 3)
+#
+# 095 (and 176 and 178) hold a recently changed licence back: the card stays at Savings 0, Review, Tier 2, with its tag and (095) its
+# FlaggedSkus stamp. Build-UserRow adds up the Tier 1-2 figures of a row and writes 'Savings Breakdown' (column 98) from the cards that book
+# money (Savings above 0), so a deferred card must add nothing to the row, appear in no breakdown pair, and still be listed in 'All Tags'.
+# The cards here are the REAL Evaluate of 095 and 178 on seats whose licence dates come from the REAL Get-LoaLicenseStateEvidence (one fixed
+# instant), then Build-UserRow's row. Every control is the same seat with the licence 400 days old: it books, so the zeros below are not a
+# row that never booked. The booked figures are the live price list's (Teams Premium 104.40 a year, Visio Plan 2 beside a suite 104.40 as
+# the downgrade delta, Project Plan 3 241.92 as the downgrade delta, the 178 legs 249.60 and 145.20), so every pin that matters is a
+# different number from its neighbour: a row that booked the wrong card's figure shows.
+# =====================================================================================================================
+Describe 'Build-UserRow -- the row of a card a licence''s per-window grace holds back books nothing, names no figure and keeps its tag (Lane D, 2026-11-03)' {
+    BeforeAll {
+
+        # -- the kit: REAL cards of 095, 176 and 178 on seats whose licence dates come from the REAL Get-LoaLicenseStateEvidence, through the real Build-UserRow --
+        # (a test file that imported none of the modules below gets Helpers here; one that did keeps its own instance)
+        if (-not (Get-Command Initialize-SkuData -ErrorAction SilentlyContinue)) { Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -DisableNameChecking }
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:gdRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $script:gdSku = Initialize-SkuData -ScriptRoot $script:gdRoot -WarningAction SilentlyContinue
+        $script:gdDefs = @(Import-Scenarios -Path (Join-Path $script:gdRoot 'scenarios') | Where-Object { $_._SourceFile -like '*095-Shelfware.ps1' -or $_._SourceFile -like '*176-PowerBiActivityRightsize.ps1' -or $_._SourceFile -like '*178-PowerBiPpuActivityReview.ps1' })
+        if ($script:gdDefs.Count -ne 3) { throw "expected scenarios 095, 176 and 178, found $($script:gdDefs.Count)" }
+        # The audit run's one instant: every licence's age is measured back from it.
+        $script:gdRun = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+
+        # A licensed, enabled member who is active elsewhere (120 emails, 45 Teams actions), holding $Skus. $Ages: part number -> how many days ago that licence's own
+        # state changed, written into the evidence by the real builder (a licence without an age has no row: its date is unknown).
+        function script:New-GdSeat {
+            param([string]$Upn, [string[]]$Skus, [hashtable]$Ages)
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Contoso User'; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true; $ctx.UserType = 'Member'
+            [decimal]$monthly = 0
+            foreach ($sku in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $sku) }
+            $ctx.SkuList = [string[]]$Skus
+            $ctx.AssignedSkus = ($Skus -join '; ')
+            $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:gdSku.SuiteIncludes -DisabledPlans $null
+            $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+            $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:gdSku)
+            $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+            $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2026-10-25'; $ctx.DaysSinceSignIn = 9
+            $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 1500
+            $ctx.HasExchangeEntitlement = $true; $ctx.HasTeamsEntitlement = $true
+            $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 120; $ctx.TeamsTotal = 45
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $Upn }
+            $ctx.MissingDataSources = [string[]]@()
+            $rows = [System.Collections.Generic.List[object]]::new()
+            $partOf = @{}
+            $number = 0
+            foreach ($part in $Ages.Keys) {
+                $number++
+                $skuId = '00000000-0000-0000-0000-{0:D12}' -f $number
+                $partOf[$skuId] = $part
+                $stamp = $script:gdRun.Subtract([timespan]::FromTicks([long][math]::Round([double]$Ages[$part] * [timespan]::TicksPerDay))).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+                $rows.Add(@{ skuId = $skuId; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = $stamp })
+            }
+            $ctx.LicenseStateAsOfUtc = $script:gdRun
+            $ctx.LicenseStateBySku = (Get-LoaLicenseStateEvidence -AssignmentStates $rows.ToArray() -SkuIdToPartNumber $partOf -AsOfUtc $script:gdRun)
+            return $ctx
+        }
+        # The tenant: the reports 095 reads; -Pbi adds the Power BI activity token and a COMPLETE 27-day log in which this account did nothing (176's and 178's shape).
+        function script:New-GdTenant {
+            param([string]$Upn, [switch]$Pbi, [string[]]$DropToken = @(), [switch]$Truncated)
+            $t = @{
+                SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
+                AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData')
+                Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{ $Upn = @() }
+                ExoConnected = $true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+            }
+            if ($Pbi) {
+                $t.AvailableData = [string[]]@(@($t.AvailableData) + 'PbiActivityData')
+                $t.PbiActivityLoaded = $true; $t.PbiActivityComplete = $true; $t.PbiActivityWindowDays = 27; $t.PbiActivityDaysRead = 28
+                $t.PbiActivityProfile = @{}; $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true; $t.HasQualifyingPbiCapacity = $true
+                $t.PbiWorkspaceMap = @{ 'ws-f64' = @{ Name = 'Contoso Sales'; CapacityId = 'cap-1'; Sku = 'F64'; CapacityState = 'Active'; AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+            }
+            if ($Truncated) { $t.PbiActivityComplete = $false; $t.PbiActivityDaysRead = 12 }
+            $t.AvailableData = [string[]]@($t.AvailableData | Where-Object { $_ -notin $DropToken })
+            return $t
+        }
+        # One seat through the real chain: the scenario's REAL Evaluate (via the engine), then the row Build-UserRow writes for what it returned.
+        function script:New-GdUser {
+            param([string]$Upn, [string[]]$Skus, [hashtable]$Ages, [ValidateSet('095', '176', '178')][string]$Scenario, [string[]]$DropToken = @(), [switch]$Truncated, [object[]]$ExtraRecs = @())
+            $ctx = New-GdSeat -Upn $Upn -Skus $Skus -Ages $Ages
+            $tenant = New-GdTenant -Upn $Upn -Pbi:($Scenario -ne '095') -DropToken $DropToken -Truncated:$Truncated
+            $def = @($script:gdDefs | Where-Object { $_._SourceFile -like "*$Scenario-*" })
+            $recs = @(Invoke-Scenarios -Scenarios $def -Context $ctx -TenantContext $tenant)
+            if ($recs.Count -eq 0) { throw "$Upn : scenario $Scenario wrote no card" }
+            $recs = @($recs) + @($ExtraRecs | Where-Object { $null -ne $_ })
+            $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
+            return [PSCustomObject]@{ Recs = $recs; Row = $row; Ctx = $ctx }
+        }
+        # The seats of this Describe, each once.
+        $script:gwUser = @{}
+        $script:gwUser['gwTpRecent'] = New-GdUser -Upn 'tp-recent@contoso.com' -Skus @('SPE_E3', 'Microsoft_Teams_Premium') -Ages @{ Microsoft_Teams_Premium = 5 } -Scenario '095'
+        $script:gwUser['gwTpMature'] = New-GdUser -Upn 'tp-mature@contoso.com' -Skus @('SPE_E3', 'Microsoft_Teams_Premium') -Ages @{ Microsoft_Teams_Premium = 400 } -Scenario '095'
+        $script:gwUser['gwTpVisio'] = New-GdUser -Upn 'tp-visio@contoso.com' -Skus @('SPE_E3', 'Microsoft_Teams_Premium', 'VISIOCLIENT') -Ages @{ Microsoft_Teams_Premium = 5; VISIOCLIENT = 400 } -Scenario '095'
+        $script:gwUser['gwTpVisioBoth'] = New-GdUser -Upn 'tp-visio-both@contoso.com' -Skus @('SPE_E3', 'Microsoft_Teams_Premium', 'VISIOCLIENT') -Ages @{ Microsoft_Teams_Premium = 400; VISIOCLIENT = 400 } -Scenario '095'
+        $script:gwUser['gwTpProject'] = New-GdUser -Upn 'tp-project@contoso.com' -Skus @('SPE_E3', 'Microsoft_Teams_Premium', 'PROJECTPROFESSIONAL') -Ages @{ Microsoft_Teams_Premium = 5; PROJECTPROFESSIONAL = 400 } -Scenario '095'
+        $script:gwUser['gwProjectTp'] = New-GdUser -Upn 'project-tp@contoso.com' -Skus @('SPE_E3', 'Microsoft_Teams_Premium', 'PROJECTPROFESSIONAL') -Ages @{ Microsoft_Teams_Premium = 400; PROJECTPROFESSIONAL = 5 } -Scenario '095'
+        $script:gwUser['gwBothRecent'] = New-GdUser -Upn 'tp-visio-recent@contoso.com' -Skus @('SPE_E3', 'Microsoft_Teams_Premium', 'VISIOCLIENT') -Ages @{ Microsoft_Teams_Premium = 5; VISIOCLIENT = 5 } -Scenario '095'
+        $script:gwUser['gwPpuRecent'] = New-GdUser -Upn 'ppu-recent@contoso.com' -Skus @('SPE_E3', 'PBI_PREMIUM_PER_USER') -Ages @{ PBI_PREMIUM_PER_USER = 5 } -Scenario '178'
+        $script:gwUser['gwPpuProPart'] = New-GdUser -Upn 'ppu-pro-part@contoso.com' -Skus @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO') -Ages @{ PBI_PREMIUM_PER_USER = 5; POWER_BI_PRO = 400 } -Scenario '178'
+        $script:gwUser['gwPpuProMature'] = New-GdUser -Upn 'ppu-pro-mature@contoso.com' -Skus @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO') -Ages @{ PBI_PREMIUM_PER_USER = 400; POWER_BI_PRO = 400 } -Scenario '178'
+        $script:gwProAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+        $script:gwPpuAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
+    }
+
+    It 'the harness: every seat wrote the cards it is named for, and the deferred cards are deferred and the controls are not (non-vacuity of every pin below)' {
+        foreach ($case in @(
+                @{ Seat = $script:gwUser['gwTpRecent']; Recs = 1; Deferred = 1 }
+                @{ Seat = $script:gwUser['gwTpMature']; Recs = 1; Deferred = 0 }
+                @{ Seat = $script:gwUser['gwTpVisio']; Recs = 2; Deferred = 1 }
+                @{ Seat = $script:gwUser['gwTpVisioBoth']; Recs = 2; Deferred = 0 }
+                @{ Seat = $script:gwUser['gwTpProject']; Recs = 2; Deferred = 1 }
+                @{ Seat = $script:gwUser['gwProjectTp']; Recs = 2; Deferred = 1 }
+                @{ Seat = $script:gwUser['gwBothRecent']; Recs = 2; Deferred = 2 }
+                @{ Seat = $script:gwUser['gwPpuRecent']; Recs = 1; Deferred = 1 }
+                @{ Seat = $script:gwUser['gwPpuProPart']; Recs = 1; Deferred = 0 }
+                @{ Seat = $script:gwUser['gwPpuProMature']; Recs = 1; Deferred = 0 })) {
+            @($case.Seat.Recs).Count | Should -Be $case.Recs -Because "$($case.Seat.Row.'User Principal Name') : the cards the scenario wrote"
+            @($case.Seat.Recs | Where-Object { $_.Metadata.ContainsKey('GraceDeferred') -and $_.Metadata['GraceDeferred'] }).Count | Should -Be $case.Deferred -Because "$($case.Seat.Row.'User Principal Name') : the deferred cards"
+        }
+        @($script:gwUser['gwPpuProPart'].Recs[0].Metadata['GraceDeferredSkus']) | Should -Be @('PBI_PREMIUM_PER_USER') -Because 'the partly deferred 178 card holds the Premium Per User leg back'
+    }
+
+    It 'a row with ONE deferred card (<Name>) books a typed 0, names no figure in Savings Breakdown, and still lists the tag in All Tags' -ForEach @(
+        @{ Name = 'Teams Premium, 095'; Seat = 'gwTpRecent'; Tag = 'INACTIVE_ADDON'; Control = 'gwTpMature'; ControlSavings = 104.40d; ControlBreakdown = 'INACTIVE_ADDON=104.40' }
+        @{ Name = 'Premium Per User alone, 178 fully deferred'; Seat = 'gwPpuRecent'; Tag = 'PBI_PPU_SHELFWARE'; Control = ''; ControlSavings = 0d; ControlBreakdown = '' }
+    ) {
+        $row = $script:gwUser[$Seat].Row
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because 'the cell is present and typed: a blank would pass a bare "Should -Be 0"'
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $row.'Savings Breakdown' | Should -BeOfType ([string]) -Because 'the cell is present and typed'
+        $row.'Savings Breakdown' | Should -BeExactly '' -Because 'a card that books nothing is in no TAG=amount pair'
+        $row.'Savings Breakdown' | Should -Not -BeLike "*$Tag=*" -Because 'the deferred tag is named with no figure, not even 0.00'
+        $row.'All Tags' | Should -BeExactly $Tag -Because 'the card is still on the row, in All Tags'
+        $row.'Assessment' | Should -Not -BeNullOrEmpty -Because 'and its text is on the row'
+        $row.'Assessment' | Should -BeLike '*assignment state last changed*' -Because 'it is the deferred text, not a booked one'
+        $row.'Assessment Tier' | Should -Be 2
+        $row.'Assessment Confidence' | Should -BeExactly 'Review'
+        if ($Control) {
+            # CONTROL: the same seat with the licence 400 days old books the figure and names it in the breakdown, so the empty cell above is the deferral
+            $controlRow = $script:gwUser[$Control].Row
+            $controlRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $controlRow.'Estimated Annual Savings (EUR)' | Should -Be $ControlSavings
+            $controlRow.'Savings Breakdown' | Should -BeExactly $ControlBreakdown
+            $controlRow.'All Tags' | Should -BeExactly $Tag
+        }
+    }
+
+    It 'a row with two deferred cards books a typed 0 and no pair, and lists the tag once per card' {
+        $row = $script:gwUser['gwBothRecent'].Row
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $row.'Savings Breakdown' | Should -BeOfType ([string])
+        $row.'Savings Breakdown' | Should -BeExactly ''
+        @($row.'All Tags' -split ';\s*').Count | Should -Be 2 -Because 'one INACTIVE_ADDON entry per card'
+        @($row.'All Tags' -split ';\s*' | Where-Object { $_ -ceq 'INACTIVE_ADDON' }).Count | Should -Be 2
+    }
+
+    It 'a deferred Teams Premium card beside a booked <Booked> card books exactly the booked card''s figure: the deferred card adds nothing, and names no pair' -ForEach @(
+        @{ Booked = 'Visio Plan 2'; Seat = 'gwTpVisio'; Stamp = 'VISIOCLIENT'; Figure = 104.40d; Both = 'gwTpVisioBoth'; BothFigure = 208.80d; BothBreakdown = 'INACTIVE_ADDON=104.40;INACTIVE_ADDON=104.40' }
+        @{ Booked = 'Project Plan 3'; Seat = 'gwTpProject'; Stamp = 'PROJECTPROFESSIONAL'; Figure = 241.92d; Both = ''; BothFigure = 0d; BothBreakdown = '' }
+    ) {
+        $user = $script:gwUser[$Seat]
+        $row = $user.Row
+        $booked = @($user.Recs | Where-Object { @($_.Metadata['FlaggedSkus']) -contains $Stamp })
+        $held = @($user.Recs | Where-Object { @($_.Metadata['FlaggedSkus']) -contains 'Microsoft_Teams_Premium' })
+        $booked.Count | Should -Be 1 -Because "the $Booked card"
+        $held.Count | Should -Be 1 -Because 'the Teams Premium card'
+        $booked[0].Savings | Should -BeOfType ([decimal])
+        $booked[0].Savings | Should -Be $Figure -Because "the $Booked card books its figure"
+        $held[0].Savings | Should -BeOfType ([decimal])
+        $held[0].Savings | Should -Be 0 -Because 'the Teams Premium card is held back'
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $row.'Estimated Annual Savings (EUR)' | Should -Be $Figure -Because "the row books exactly the $Booked figure and not a cent for the held-back Teams Premium"
+        $row.'Savings Breakdown' | Should -BeExactly ('INACTIVE_ADDON={0}' -f $Figure.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)) -Because 'one pair, the booked card; the held-back card is in none'
+        @($row.'All Tags' -split ';\s*').Count | Should -Be 2 -Because 'both cards are listed'
+        if ($Both) {
+            # CONTROL: with the Teams Premium licence mature as well, both book and the row is their sum
+            $bothRow = $script:gwUser[$Both].Row
+            $bothRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $bothRow.'Estimated Annual Savings (EUR)' | Should -Be $BothFigure
+            $bothRow.'Savings Breakdown' | Should -BeExactly $BothBreakdown
+        }
+    }
+
+    It 'the other way round: a deferred Project card beside a booked Teams Premium card books the Teams Premium figure (104.40) and not the Project one (241.92)' {
+        $user = $script:gwUser['gwProjectTp']
+        $row = $user.Row
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 104.40
+        $row.'Savings Breakdown' | Should -BeExactly 'INACTIVE_ADDON=104.40'
+        $projectCard = @($user.Recs | Where-Object { @($_.Metadata['FlaggedSkus']) -contains 'PROJECTPROFESSIONAL' })
+        $projectCard.Count | Should -Be 1
+        $projectCard[0].Savings | Should -BeOfType ([decimal])
+        $projectCard[0].Savings | Should -Be 0
+        $projectCard[0].Metadata['GraceDeferred'] | Should -Be $true
+    }
+
+    It 'the 178 row with a held-back leg books only the legs that book: the Pro leg, not the Premium Per User leg, in the cell and in the breakdown' {
+        $row = $script:gwUser['gwPpuProPart'].Row
+        $script:gwPpuAnnual | Should -BeGreaterThan 0 -Because 'non-vacuity: the held-back leg has a price'
+        $script:gwProAnnual | Should -BeGreaterThan 0
+        $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $row.'Estimated Annual Savings (EUR)' | Should -Be $script:gwProAnnual -Because 'only the Pro leg books'
+        $row.'Savings Breakdown' | Should -BeExactly ('PBI_PPU_SHELFWARE={0}' -f $script:gwProAnnual.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture))
+        $row.'All Tags' | Should -BeExactly 'PBI_PPU_SHELFWARE'
+        @($script:gwUser['gwPpuProPart'].Recs[0].Metadata['FlaggedSkus']) | Should -Be @('POWER_BI_PRO') -Because 'and the card''s stamp names only that leg'
+        # CONTROL: both legs mature, the row books both
+        $control = $script:gwUser['gwPpuProMature'].Row
+        $control.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $control.'Estimated Annual Savings (EUR)' | Should -Be ($script:gwPpuAnnual + $script:gwProAnnual)
+        ($control.'Estimated Annual Savings (EUR)' - $row.'Estimated Annual Savings (EUR)') | Should -Be $script:gwPpuAnnual -Because 'the difference is exactly the held-back leg'
+    }
+}

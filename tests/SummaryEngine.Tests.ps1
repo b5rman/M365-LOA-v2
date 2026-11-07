@@ -6188,3 +6188,318 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
         @($run.Summary | Where-Object { $_.Category -like '*zero usage, active in M365*' -or $_.Category -like 'Watchlist (zero Copilot*' }).Count | Should -Be 0
     }
 }
+
+# =====================================================================================================================
+# The executive summary and its .txt twin -- the cards a licence's per-window grace holds back (Lane D, 2026-11-03, D3 part 3)
+#
+# 095, 176 and 178 hold a recently changed licence back: the card stays at Savings 0 with its tag, and the row's 'Savings Breakdown' (column
+# 98) names no figure for it. The summary books money from two places -- the per-user figure of the user's PRIMARY category (the Tier 1 row
+# 'Unused Premium Add-Ons') and the per-tag slices of column 98 (the Tier 2 rows 'Power BI Pro Unused ...' and 'Power BI PPU Right-Sizing')
+# -- and adds both into 'Estimated Optimization Potential'. A held-back card therefore adds 0 to all three and to the headline, while the COUNT
+# columns (Users, and the Product rows) count tags and so count the held-back user: DISCLOSED CURRENT BEHAVIOUR, the same as the Savings-0
+# cards these scenarios already wrote (095's activations-unavailable hedge, 176's truncated-log card), which the Its below set beside it.
+# The cards are the REAL Evaluate of 095, 176 and 178 on seats whose licence dates come from the REAL Get-LoaLicenseStateEvidence, through the
+# real Build-UserRow; the controls are the same seats with the licence 400 days old.
+# =====================================================================================================================
+Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-window grace holds back adds 0 to every amount and the headline, and is counted like the other Savings-0 cards (Lane D, 2026-11-03)' {
+    BeforeAll {
+
+        # -- the kit: REAL cards of 095, 176 and 178 on seats whose licence dates come from the REAL Get-LoaLicenseStateEvidence, through the real Build-UserRow --
+        # (a test file that imported none of the modules below gets Helpers here; one that did keeps its own instance)
+        if (-not (Get-Command Initialize-SkuData -ErrorAction SilentlyContinue)) { Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -DisableNameChecking }
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:gdRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $script:gdSku = Initialize-SkuData -ScriptRoot $script:gdRoot -WarningAction SilentlyContinue
+        $script:gdDefs = @(Import-Scenarios -Path (Join-Path $script:gdRoot 'scenarios') | Where-Object { $_._SourceFile -like '*095-Shelfware.ps1' -or $_._SourceFile -like '*176-PowerBiActivityRightsize.ps1' -or $_._SourceFile -like '*178-PowerBiPpuActivityReview.ps1' })
+        if ($script:gdDefs.Count -ne 3) { throw "expected scenarios 095, 176 and 178, found $($script:gdDefs.Count)" }
+        # The audit run's one instant: every licence's age is measured back from it.
+        $script:gdRun = [datetime]::new(2026, 11, 3, 12, 0, 0, [System.DateTimeKind]::Utc)
+
+        # A licensed, enabled member who is active elsewhere (120 emails, 45 Teams actions), holding $Skus. $Ages: part number -> how many days ago that licence's own
+        # state changed, written into the evidence by the real builder (a licence without an age has no row: its date is unknown).
+        function script:New-GdSeat {
+            param([string]$Upn, [string[]]$Skus, [hashtable]$Ages)
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Contoso User'; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true; $ctx.UserType = 'Member'
+            [decimal]$monthly = 0
+            foreach ($sku in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $sku) }
+            $ctx.SkuList = [string[]]$Skus
+            $ctx.AssignedSkus = ($Skus -join '; ')
+            $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:gdSku.SuiteIncludes -DisabledPlans $null
+            $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+            $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:gdSku)
+            $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+            $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2026-10-25'; $ctx.DaysSinceSignIn = 9
+            $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 1500
+            $ctx.HasExchangeEntitlement = $true; $ctx.HasTeamsEntitlement = $true
+            $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 120; $ctx.TeamsTotal = 45
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $Upn }
+            $ctx.MissingDataSources = [string[]]@()
+            $rows = [System.Collections.Generic.List[object]]::new()
+            $partOf = @{}
+            $number = 0
+            foreach ($part in $Ages.Keys) {
+                $number++
+                $skuId = '00000000-0000-0000-0000-{0:D12}' -f $number
+                $partOf[$skuId] = $part
+                $stamp = $script:gdRun.Subtract([timespan]::FromTicks([long][math]::Round([double]$Ages[$part] * [timespan]::TicksPerDay))).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+                $rows.Add(@{ skuId = $skuId; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = $stamp })
+            }
+            $ctx.LicenseStateAsOfUtc = $script:gdRun
+            $ctx.LicenseStateBySku = (Get-LoaLicenseStateEvidence -AssignmentStates $rows.ToArray() -SkuIdToPartNumber $partOf -AsOfUtc $script:gdRun)
+            return $ctx
+        }
+        # The tenant: the reports 095 reads; -Pbi adds the Power BI activity token and a COMPLETE 27-day log in which this account did nothing (176's and 178's shape).
+        function script:New-GdTenant {
+            param([string]$Upn, [switch]$Pbi, [string[]]$DropToken = @(), [switch]$Truncated)
+            $t = @{
+                SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
+                AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData')
+                Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{ $Upn = @() }
+                ExoConnected = $true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+            }
+            if ($Pbi) {
+                $t.AvailableData = [string[]]@(@($t.AvailableData) + 'PbiActivityData')
+                $t.PbiActivityLoaded = $true; $t.PbiActivityComplete = $true; $t.PbiActivityWindowDays = 27; $t.PbiActivityDaysRead = 28
+                $t.PbiActivityProfile = @{}; $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true; $t.HasQualifyingPbiCapacity = $true
+                $t.PbiWorkspaceMap = @{ 'ws-f64' = @{ Name = 'Contoso Sales'; CapacityId = 'cap-1'; Sku = 'F64'; CapacityState = 'Active'; AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+            }
+            if ($Truncated) { $t.PbiActivityComplete = $false; $t.PbiActivityDaysRead = 12 }
+            $t.AvailableData = [string[]]@($t.AvailableData | Where-Object { $_ -notin $DropToken })
+            return $t
+        }
+        # One seat through the real chain: the scenario's REAL Evaluate (via the engine), then the row Build-UserRow writes for what it returned.
+        function script:New-GdUser {
+            param([string]$Upn, [string[]]$Skus, [hashtable]$Ages, [ValidateSet('095', '176', '178')][string]$Scenario, [string[]]$DropToken = @(), [switch]$Truncated, [object[]]$ExtraRecs = @())
+            $ctx = New-GdSeat -Upn $Upn -Skus $Skus -Ages $Ages
+            $tenant = New-GdTenant -Upn $Upn -Pbi:($Scenario -ne '095') -DropToken $DropToken -Truncated:$Truncated
+            $def = @($script:gdDefs | Where-Object { $_._SourceFile -like "*$Scenario-*" })
+            $recs = @(Invoke-Scenarios -Scenarios $def -Context $ctx -TenantContext $tenant)
+            if ($recs.Count -eq 0) { throw "$Upn : scenario $Scenario wrote no card" }
+            $recs = @($recs) + @($ExtraRecs | Where-Object { $null -ne $_ })
+            $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
+            return [PSCustomObject]@{ Recs = $recs; Row = $row; Ctx = $ctx }
+        }
+        $tpSeat = @{ Skus = @('SPE_E3', 'Microsoft_Teams_Premium'); Part = 'Microsoft_Teams_Premium'; Scenario = '095' }
+        $proSeat = @{ Skus = @('SPE_E3', 'POWER_BI_PRO'); Part = 'POWER_BI_PRO'; Scenario = '176' }
+        $ppuSeat = @{ Skus = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Part = 'PBI_PREMIUM_PER_USER'; Scenario = '178' }
+        # One user per card form at the given age (days).
+        $script:sgRows = @{}
+        foreach ($age in @(5, 400)) {
+            $kind = if ($age -eq 5) { 'held' } else { 'booked' }
+            foreach ($seat in @($tpSeat, $proSeat, $ppuSeat)) {
+                $name = "$($seat.Scenario)-$kind"
+                $script:sgRows[$name] = (New-GdUser -Upn "$name@contoso.com" -Skus $seat.Skus -Ages @{ $seat.Part = $age } -Scenario $seat.Scenario)
+            }
+        }
+        # The Savings-0 cards these scenarios wrote before the rule (mature licences): 095's activations-unavailable hedge and 176's truncated-log card.
+        $script:sgRows['095-hedge'] = New-GdUser -Upn '095-hedge@contoso.com' -Skus @('SPE_E3', 'VISIOCLIENT') -Ages @{ VISIOCLIENT = 400 } -Scenario '095' -DropToken @('ActivationsData')
+        $script:sgRows['176-hedge'] = New-GdUser -Upn '176-hedge@contoso.com' -Skus @('SPE_E3', 'POWER_BI_PRO') -Ages @{ POWER_BI_PRO = 400 } -Scenario '176' -Truncated
+        # A finding of a later priority that books money on the same row, as a scenario after 095 would leave it.
+        $stub = [Recommendation]::new()
+        $stub.Tag = 'E3_TO_E1'; $stub.Category = 'E3 to E1 Review'; $stub.Priority = 255; $stub.Tier = 2; $stub.Confidence = 'Review'; $stub.Savings = [decimal]50; $stub.Text = 'stub'
+        $script:sgRows['095-held-stub'] = New-GdUser -Upn '095-held-stub@contoso.com' -Skus $tpSeat.Skus -Ages @{ Microsoft_Teams_Premium = 5 } -Scenario '095' -ExtraRecs @($stub)
+        $script:sgRows['095-hedge-stub'] = New-GdUser -Upn '095-hedge-stub@contoso.com' -Skus @('SPE_E3', 'VISIOCLIENT') -Ages @{ VISIOCLIENT = 400 } -Scenario '095' -DropToken @('ActivationsData') -ExtraRecs @($stub)
+        $script:sgRows['176-held-stub'] = New-GdUser -Upn '176-held-stub@contoso.com' -Skus $proSeat.Skus -Ages @{ POWER_BI_PRO = 5 } -Scenario '176' -ExtraRecs @($stub)
+        $script:sgRows['178-held-stub'] = New-GdUser -Upn '178-held-stub@contoso.com' -Skus $ppuSeat.Skus -Ages @{ PBI_PREMIUM_PER_USER = 5 } -Scenario '178' -ExtraRecs @($stub)
+        $script:sgClean = New-MockUserRow -UPN 'clean@contoso.com' -Category 'No Findings' -AnnualCost 400 -Savings 0
+
+        $script:sgAddOns = 'Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)'
+        $script:sgPro = 'Power BI Pro Unused / Viewer on Capacity -> Fabric (Free)'
+        $script:sgPpu = 'Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)'
+        $script:sgProAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+        $script:sgPpuAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
+        $script:sgTpAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') * 12, 2)
+
+        # The summary rows and the .txt lines of a set of users, in the invariant culture (the .txt formats every euro with the host's N2).
+        function script:New-SgRun {
+            param([string[]]$Keys, [string]$Stamp)
+            $userRows = @(foreach ($key in $Keys) { $script:sgRows[$key].Row }) + @($script:sgClean)
+            $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+                $summary = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData @{}
+                $path = Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture }
+            return [PSCustomObject]@{ Summary = $summary; Lines = @(Get-Content -LiteralPath $path -Encoding UTF8) }
+        }
+        function script:Get-SgRow {
+            param($Run, [string]$Tier, [string]$Category)
+            $found = @($Run.Summary | Where-Object { $_.Tier -eq $Tier -and $_.Category -ceq $Category })
+            if ($found.Count -ne 1) { throw "expected one summary row '$Tier / $Category', found $($found.Count)" }
+            return $found[0]
+        }
+        function script:Get-SgHeadline {
+            param($Run)
+            $found = @($Run.Summary | Where-Object { $_.Category -ceq 'Estimated Optimization Potential' })
+            if ($found.Count -ne 1) { throw "expected one headline row, found $($found.Count)" }
+            return $found[0]
+        }
+        function script:Get-SgLines {
+            param($Run, [string]$Pattern)
+            return , @($Run.Lines | Where-Object { $_ -match $Pattern })
+        }
+        $script:sgHeld = New-SgRun -Keys @('095-held', '176-held', '178-held') -Stamp 'SGHELD'
+        $script:sgBooked = New-SgRun -Keys @('095-booked', '176-booked', '178-booked') -Stamp 'SGBOOKED'
+        $script:sgMixed = New-SgRun -Keys @('095-held', '176-held', '178-held', '095-booked', '176-booked', '178-booked') -Stamp 'SGMIXED'
+        $script:sgHedge = New-SgRun -Keys @('095-hedge', '176-hedge') -Stamp 'SGHEDGE'
+    }
+
+    It 'the harness: each user wrote the card it is named for -- held back at Savings 0 and the control booking -- and the hedge users book nothing (non-vacuity of every pin below)' {
+        foreach ($case in @(
+                @{ Key = '095-held'; Tag = 'INACTIVE_ADDON'; Held = $true }
+                @{ Key = '176-held'; Tag = 'PBI_SHELFWARE'; Held = $true }
+                @{ Key = '178-held'; Tag = 'PBI_PPU_SHELFWARE'; Held = $true }
+                @{ Key = '095-booked'; Tag = 'INACTIVE_ADDON'; Held = $false }
+                @{ Key = '176-booked'; Tag = 'PBI_SHELFWARE'; Held = $false }
+                @{ Key = '178-booked'; Tag = 'PBI_PPU_SHELFWARE'; Held = $false })) {
+            $user = $script:sgRows[$case.Key]
+            @($user.Recs).Count | Should -Be 1 -Because "$($case.Key) : one card"
+            $user.Recs[0].Tag | Should -BeExactly $case.Tag
+            $user.Recs[0].Savings | Should -BeOfType ([decimal])
+            $user.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            if ($case.Held) {
+                $user.Recs[0].Metadata['GraceDeferred'] | Should -Be $true -Because "$($case.Key) : held back"
+                $user.Recs[0].Savings | Should -Be 0
+                $user.Row.'Estimated Annual Savings (EUR)' | Should -Be 0
+            } else {
+                $user.Recs[0].Metadata.ContainsKey('GraceDeferred') | Should -BeFalse -Because "$($case.Key) : the control is not held back"
+                $user.Recs[0].Savings | Should -BeGreaterThan 0
+            }
+        }
+        foreach ($key in @('095-hedge', '176-hedge')) {
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$key : the existing Savings-0 card"
+            $script:sgRows[$key].Recs[0].Metadata.ContainsKey('GraceDeferred') | Should -BeFalse
+        }
+    }
+
+    It 'CONTROL: the same three users with the licence 400 days old book the three figures, in the three rows and in the headline' {
+        (Get-SgRow $script:sgBooked 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgBooked 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)' | Should -Be $script:sgTpAnnual
+        (Get-SgRow $script:sgBooked 'Tier 2' $script:sgPro).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgBooked 'Tier 2' $script:sgPro).'Annual Amount (EUR)' | Should -Be $script:sgProAnnual
+        (Get-SgRow $script:sgBooked 'Tier 2' $script:sgPpu).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgBooked 'Tier 2' $script:sgPpu).'Annual Amount (EUR)' | Should -Be $script:sgPpuAnnual
+        (Get-SgHeadline $script:sgBooked).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgHeadline $script:sgBooked).'Annual Amount (EUR)' | Should -Be ($script:sgTpAnnual + $script:sgProAnnual + $script:sgPpuAnnual) -Because 'the headline is the sum of the three booked figures'
+    }
+
+    It 'users with held-back cards add 0 to the Unused Premium Add-Ons amount (blank, as for any zero), to the two Power BI amounts (a typed 0.00) and to the headline' {
+        $addOns = (Get-SgRow $script:sgHeld 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)'
+        $addOns | Should -BeOfType ([string]) -Because 'the cell is present: a zero amount is the blank text, not a number (the existing count-only wording)'
+        $addOns | Should -BeExactly ''
+        (Get-SgRow $script:sgHeld 'Tier 1' 'TIER 1 SUBTOTAL').'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgHeld 'Tier 1' 'TIER 1 SUBTOTAL').'Annual Amount (EUR)' | Should -Be 0
+        (Get-SgRow $script:sgHeld 'Tier 2' $script:sgPro).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgHeld 'Tier 2' $script:sgPro).'Annual Amount (EUR)' | Should -Be 0
+        (Get-SgRow $script:sgHeld 'Tier 2' $script:sgPpu).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgHeld 'Tier 2' $script:sgPpu).'Annual Amount (EUR)' | Should -Be 0
+        (Get-SgRow $script:sgHeld 'Tier 2' 'TIER 2 SUBTOTAL').'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgHeld 'Tier 2' 'TIER 2 SUBTOTAL').'Annual Amount (EUR)' | Should -Be 0
+        (Get-SgHeadline $script:sgHeld).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgHeadline $script:sgHeld).'Annual Amount (EUR)' | Should -Be 0 -Because 'a tenant whose only findings are held back shows no saving'
+    }
+
+    It 'beside booked users the held-back ones change no amount and not the headline: the mixed tenant shows exactly the booked tenant''s figures' {
+        foreach ($case in @(@{ Tier = 'Tier 1'; Category = $script:sgAddOns }, @{ Tier = 'Tier 2'; Category = $script:sgPro }, @{ Tier = 'Tier 2'; Category = $script:sgPpu },
+                @{ Tier = 'Tier 1'; Category = 'TIER 1 SUBTOTAL' }, @{ Tier = 'Tier 2'; Category = 'TIER 2 SUBTOTAL' })) {
+            $mixed = (Get-SgRow $script:sgMixed $case.Tier $case.Category).'Annual Amount (EUR)'
+            $booked = (Get-SgRow $script:sgBooked $case.Tier $case.Category).'Annual Amount (EUR)'
+            $mixed | Should -BeOfType ([decimal]) -Because "$($case.Category) : present and typed"
+            $mixed | Should -Be $booked -Because "$($case.Category) : the held-back users add nothing"
+            $mixed | Should -BeGreaterThan 0 -Because "$($case.Category) : non-vacuity, there is a booked figure to add to"
+        }
+        (Get-SgHeadline $script:sgMixed).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgHeadline $script:sgMixed).'Annual Amount (EUR)' | Should -Be (Get-SgHeadline $script:sgBooked).'Annual Amount (EUR)'
+    }
+
+    It 'DISCLOSED CURRENT BEHAVIOUR: the COUNT columns count tags, so a held-back user is counted -- like the Savings-0 cards these scenarios already wrote (095''s activations-unavailable hedge, 176''s truncated-log card)' {
+        # held back only: one user in each row, no amount
+        [int](Get-SgRow $script:sgHeld 'Tier 1' $script:sgAddOns).Users | Should -Be 1
+        [int](Get-SgRow $script:sgHeld 'Tier 2' $script:sgPro).Users | Should -Be 1
+        [int](Get-SgRow $script:sgHeld 'Tier 2' $script:sgPpu).Users | Should -Be 1
+        # beside the booked users: counted too (two users in each row, one amount)
+        [int](Get-SgRow $script:sgMixed 'Tier 1' $script:sgAddOns).Users | Should -Be 2
+        [int](Get-SgRow $script:sgMixed 'Tier 2' $script:sgPro).Users | Should -Be 2
+        [int](Get-SgRow $script:sgMixed 'Tier 2' $script:sgPpu).Users | Should -Be 2
+        # the Product rows (count-only by decision D7) count them as well
+        [int](Get-SgRow $script:sgHeld 'Product' 'Power BI Pro Unused (no activity recorded in the collected log)').Users | Should -Be 1
+        [int](Get-SgRow $script:sgHeld 'Product' 'Power BI PPU Unused (no activity recorded in the collected log)').Users | Should -Be 1
+        # the existing Savings-0 cards are counted the same way, in the same rows, with the same blank or typed zero
+        [int](Get-SgRow $script:sgHedge 'Tier 1' $script:sgAddOns).Users | Should -Be 1 -Because 'the activations-unavailable hedge is counted in the same row'
+        (Get-SgRow $script:sgHedge 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)' | Should -BeExactly '' -Because 'and shows the same blank'
+        [int](Get-SgRow $script:sgHedge 'Tier 2' $script:sgPro).Users | Should -Be 1 -Because 'the truncated-log card is counted in the same row'
+        (Get-SgRow $script:sgHedge 'Tier 2' $script:sgPro).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $script:sgHedge 'Tier 2' $script:sgPro).'Annual Amount (EUR)' | Should -Be 0 -Because 'and shows the same typed zero'
+    }
+
+    It 'DISCLOSED CURRENT BEHAVIOUR: a held-back card that is its row''s primary finding carries the row''s other euros under Unused Premium Add-Ons -- exactly as the Savings-0 hedge does (the Tier 1 amount follows the user''s primary category, and the .txt says so)' {
+        $held = New-SgRun -Keys @('095-held-stub') -Stamp 'SGSTUBHELD'
+        $hedge = New-SgRun -Keys @('095-hedge-stub') -Stamp 'SGSTUBHEDGE'
+        foreach ($key in @('095-held-stub', '095-hedge-stub')) {
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -Be 50 -Because "$key : only the other finding books"
+            $script:sgRows[$key].Row.'Assessment Category' | Should -BeExactly 'Shelfware' -Because "$key : the Savings-0 add-on card is the primary finding (priority 95 against 255)"
+        }
+        (Get-SgRow $held 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgRow $held 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)' | Should -Be 50
+        (Get-SgRow $held 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)' | Should -Be (Get-SgRow $hedge 'Tier 1' $script:sgAddOns).'Annual Amount (EUR)' -Because 'the same as the hedge card'
+        [int](Get-SgRow $held 'Tier 1' $script:sgAddOns).Users | Should -Be ([int](Get-SgRow $hedge 'Tier 1' $script:sgAddOns).Users)
+        (Get-SgHeadline $held).'Annual Amount (EUR)' | Should -Be 50 -Because 'the headline books the other finding once'
+        (Get-SgHeadline $held).'Annual Amount (EUR)' | Should -Be (Get-SgHeadline $hedge).'Annual Amount (EUR)'
+    }
+
+    It 'a held-back Power BI card beside another finding that books money: the two Power BI rows keep to the card''s own column-98 slice (0) and the other finding''s euros stay under its own row, on the CSV and in the .txt' {
+        $run = New-SgRun -Keys @('176-held-stub', '178-held-stub') -Stamp 'SGSLICE'
+        foreach ($key in @('176-held-stub', '178-held-stub')) {
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -Be 50 -Because "$key : only the other finding books"
+            $script:sgRows[$key].Row.'Savings Breakdown' | Should -BeExactly 'E3_TO_E1=50.00' -Because "$key : the held-back card has no slice"
+        }
+        $pro = Get-SgRow $run 'Tier 2' $script:sgPro
+        $pro.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $pro.'Annual Amount (EUR)' | Should -Be 0 -Because 'the Power BI Pro row reads the tag''s own slice, not the whole row of its carrier'
+        [int]$pro.Users | Should -Be 1
+        $ppu = Get-SgRow $run 'Tier 2' $script:sgPpu
+        $ppu.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $ppu.'Annual Amount (EUR)' | Should -Be 0 -Because 'and so does the Premium Per User row'
+        [int]$ppu.Users | Should -Be 1
+        $other = Get-SgRow $run 'Tier 2' 'E3 to E1 (web/mobile only, mailbox <50 GB)'
+        $other.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $other.'Annual Amount (EUR)' | Should -Be 100 -Because 'the other finding books its own 50 for each of the two users'
+        (Get-SgHeadline $run).'Annual Amount (EUR)' | Should -Be 100 -Because 'once, in the headline'
+        $euro = [string][char]0x20AC
+        (Get-SgLines $run '^\s+Power BI Pro unused / viewer on capacity\s+:')[0] | Should -Match ":\s+$([regex]::Escape($euro))0\.00\s+\(1 users\)"
+        (Get-SgLines $run '^\s+Power BI PPU right-sizing \(unused / no PPU work\)\s+:')[0] | Should -Match ":\s+$([regex]::Escape($euro))0\.00\s+\(1 users\)"
+    }
+
+    It 'the .txt twin agrees: held-back users print a zero amount (or the count-only line) and count one user in each line, beside booked users it prints the booked amounts and counts both, and the headline is the same as the CSV''s' {
+        $euro = [string][char]0x20AC
+        # held back only
+        (Get-SgLines $script:sgHeld '^\s+Estimated Optimization Potential\s+:').Count | Should -Be 1
+        (Get-SgLines $script:sgHeld '^\s+Estimated Optimization Potential\s+:')[0] | Should -Match ":\s+$([regex]::Escape($euro))0\.00\s+\(0%"
+        $addOnLines = Get-SgLines $script:sgHeld '^\s+Unused premium add-ons\s+:'
+        $addOnLines.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the line is there'
+        foreach ($line in $addOnLines) { $line | Should -Match ':\s+1 flagged \(no separate amount is shown here' -Because 'a zero amount is the count-only line, as for the Savings-0 hedge' }
+        $proLine = Get-SgLines $script:sgHeld '^\s+Power BI Pro unused / viewer on capacity\s+:'
+        $proLine.Count | Should -Be 1
+        $proLine[0] | Should -Match ":\s+$([regex]::Escape($euro))0\.00\s+\(1 users\)"
+        $ppuLine = Get-SgLines $script:sgHeld '^\s+Power BI PPU right-sizing \(unused / no PPU work\)\s+:'
+        $ppuLine.Count | Should -Be 1
+        $ppuLine[0] | Should -Match ":\s+$([regex]::Escape($euro))0\.00\s+\(1 users\)"
+        # beside the booked users
+        (Get-SgLines $script:sgMixed '^\s+Estimated Optimization Potential\s+:')[0] | Should -Match ":\s+$([regex]::Escape($euro))$(($script:sgTpAnnual + $script:sgProAnnual + $script:sgPpuAnnual).ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture))\s+\("
+        foreach ($line in (Get-SgLines $script:sgMixed '^\s+Unused premium add-ons\s+:')) { $line | Should -Match ":\s+$([regex]::Escape($euro))$($script:sgTpAnnual.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture))\s+\(2 flagged\)" }
+        (Get-SgLines $script:sgMixed '^\s+Power BI Pro unused / viewer on capacity\s+:')[0] | Should -Match ":\s+$([regex]::Escape($euro))$($script:sgProAnnual.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture))\s+\(2 users\)"
+        (Get-SgLines $script:sgMixed '^\s+Power BI PPU right-sizing \(unused / no PPU work\)\s+:')[0] | Should -Match ":\s+$([regex]::Escape($euro))$($script:sgPpuAnnual.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture))\s+\(2 users\)"
+        # the CSV and the .txt print the same headline
+        $csvHeadline = (Get-SgHeadline $script:sgMixed).'Annual Amount (EUR)'
+        (Get-SgLines $script:sgMixed '^\s+Estimated Optimization Potential\s+:')[0] | Should -Match ([regex]::Escape($csvHeadline.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture)))
+    }
+}
