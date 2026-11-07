@@ -6558,6 +6558,13 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
         $script:yurWorldC = Build-YurEvidence -Policies @(
             @{ Type = 'iosManagedAppProtection'; Id = 'P-I-2'; Assignments = @(New-YurAssign groupAssignmentTarget $g3 'include') }
         ) -Groups { Set-YurGroup -Id $g3 -Members @('filtered@contoso.com') }
+        # World D (review finding): World A beside a SECOND policy (iOS) that reaches yuri through a FILTERED include read to its end. The all-users
+        # policy may still reach yuri for certain once its exclusions are read, so the filter must not let the full figure through (rule 1 before rule 4).
+        $g4 = 'aaaaaaaa-aaaa-aaaa-aaaa-000000000004'
+        $script:yurWorldD = Build-YurEvidence -Policies @(
+            @{ Type = 'targetedManagedAppConfiguration'; Id = 'P-T-1'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget), (New-YurAssign exclusionGroupAssignmentTarget $g1)) }
+            @{ Type = 'iosManagedAppProtection'; Id = 'P-I-3'; Assignments = @(New-YurAssign groupAssignmentTarget $g4 'include') }
+        ) -Groups { Set-YurGroup -Id $g1 -Members @('zed@contoso.com', 'yuri@contoso.com') -FailAtPage 2; Set-YurGroup -Id $g4 -Members @('yuri@contoso.com') }
 
         function script:New-YurContext {
             param([string]$Upn, [string]$Sku, [switch]$Idle)
@@ -6718,6 +6725,22 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
         (Get-YurStamp $e3[0]) | Should -BeExactly (Get-YurStamp $twinE3)
         (Get-YurStamp $e3[0]) | Should -Not -BeExactly '' -Because 'non-vacuity: the twin stamps its claim'
         $e3[0].Text | Should -BeLike '*An Intune app protection policy exists in this tenant*'
+    }
+
+    It 'REVIEW FINDING, rule 1 before rule 4: yuri, whose reach the unfinished read left open, books nothing although another policy''s FILTERED assignment possibly reaches her' {
+        $world = $script:yurWorldD
+        @($world.PossiblyCoveredUpns) | Should -Be @('yuri@contoso.com') -Because 'non-vacuity: the filtered policy does reach her'
+        $seat = Get-YurSeat -Upn 'yuri@contoso.com' -Sku 'SPE_E3' -Evidence $world
+        $seat.Scope | Should -BeExactly 'Unresolved'
+        foreach ($rec in @($seat.Recs | Where-Object { $_.Tag -in $script:yurTags })) {
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 0 -Because "$($rec.Tag): the all-users policy may reach her for certain once its exclusions are read"
+            (Get-YurStamp $rec) | Should -BeExactly ''
+        }
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $summary = Build-ExecutiveSummary -UserRows @($seat.Row) -SkuInventoryData @{}
+        (Get-YurSummaryRow $summary 'Estimated Optimization Potential').'Annual Amount (EUR)' | Should -Be 0
     }
 
     It 'CONTROL: the NOT-RUN seats book master''s figures (the whole pair), the evidence being what moved the headline' {

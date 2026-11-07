@@ -1167,6 +1167,44 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             (Get-IntuneAppProtectionState -Ctx @{ UPN = 'alice@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'PossiblyCovered'
             (Get-IntuneAppProtectionState -Ctx @{ UPN = 'carol@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved'
         }
+        It 'RULE 1 before RULE 4 (review finding, two policies): a filtered assignment of another policy does not release an account an unfinished read left open' {
+            # P1: unfiltered include {alice}, its exclusion group fails on page 1. P2: a FILTERED include of the same group, read to its end.
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamUnion] = @{ value = @((New-MamPolicy -Type iosManagedAppProtection -Id 'P-I-1'), (New-MamPolicy -Type androidManagedAppProtection -Id 'P-A-1')) }
+            $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = @{ value = @(New-MamPolicy -Type iosManagedAppProtection -Id 'P-I-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))) }
+            $global:LoaMamRoutes[$script:mamTypeUri.androidManagedAppProtection] = @{ value = @(New-MamPolicy -Type androidManagedAppProtection -Id 'P-A-1' -IsAssigned $true -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1] -FilterType 'include')) }
+            $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            Set-MamGroup -Id $script:mamG[2] -Members @() -FailAtPage 1
+            $e = (Invoke-Mam).Evidence
+            @($e.UnresolvedUpns) | Should -Be @('alice@contoso.com')
+            @($e.PossiblyCoveredUpns) | Should -Be @('alice@contoso.com') -Because 'P2 reaches her through a filter'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'alice@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved' -Because 'P1 may reach her for certain once its exclusions are read: the filter of P2 must not let the full figure through'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'carol@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'NotCovered' -Because 'carol is in neither include group, both read to their end: the unfinished exclusion read cannot concern her'
+        }
+        It 'RULE 1 before RULE 4 (review finding): an all-users policy with an unread exclusion group beside another policy''s filtered include leaves both accounts open' {
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamUnion] = @{ value = @((New-MamPolicy -Type targetedManagedAppConfiguration -Id 'P-T-1'), (New-MamPolicy -Type iosManagedAppProtection -Id 'P-I-2')) }
+            $global:LoaMamRoutes[$script:mamTypeUri.targetedManagedAppConfiguration] = @{ value = @(New-MamPolicy -Type targetedManagedAppConfiguration -Id 'P-T-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))) }
+            $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = @{ value = @(New-MamPolicy -Type iosManagedAppProtection -Id 'P-I-2' -IsAssigned $true -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[3] -FilterType 'include')) }
+            $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
+            Set-MamGroup -Id $script:mamG[2] -Members @() -FailAtPage 1
+            Set-MamGroup -Id $script:mamG[3] -Members 'alice@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'alice@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved' -Because 'the all-users policy may reach her for certain'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'bob@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved'
+        }
+        It 'RULE 1 before RULE 4 (review finding, one policy): a filtered group read to its end beside an UNFILTERED group of the same policy that failed leaves its member open; a FILTERED failed group does not (control)' -ForEach @(
+            @{ SecondFilter = 'none'; Alice = 'Unresolved'; Why = 'the unread page of the unfiltered group could make her covered for certain' }
+            @{ SecondFilter = 'include'; Alice = 'PossiblyCovered'; Why = 'both groups are filtered: whatever the unread page holds, she is possibly covered' }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1] -FilterType 'include'), (New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[2] -FilterType $SecondFilter))
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            Set-MamGroup -Id $script:mamG[2] -Members @() -FailAtPage 1
+            $e = (Invoke-Mam).Evidence
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'alice@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly $Alice -Because $Why
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'carol@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved' -Because 'carol may be on the unread page'
+        }
         It 'registrations that carry an applied policy stay positive evidence whatever else failed: the user is covered beside a failed group' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com' -FailAtPage 1

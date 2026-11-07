@@ -529,19 +529,22 @@ function Get-IntuneAppProtectionEvidence {
                                     (the whole group, or the pages read before a failure) whose assignment has no filter, of a policy whose
                                     exclusions were all read, less that policy's exclusions, plus the users of registrations that carry an
                                     applied policy
-          PossiblyCoveredUpns       [HashSet[string]]  the members filtered include groups returned, of a policy whose exclusions were all
-                                    read, less those exclusions, and not in CoveredUpns: the reach left open on a complete read. A member of
+          PossiblyCoveredUpns       [HashSet[string]]  the members filtered include groups returned (the whole group, or the pages read
+                                    before a failure), of a policy whose exclusions were all read, less those exclusions, and not in
+                                    CoveredUpns; a reader takes it as the reach left open on a complete read only when no unfinished read
+                                    leaves the account open (UnresolvedUpns / UnresolvedAllExcept). A member of
                                     a policy whose exclusions were NOT all read is in neither set: it is in UnresolvedUpns (B-Unknown, owner
                                     2026-11-07: an unfinished read establishes no reach)
           UnresolvedUpns            [HashSet[string]]  lower-case UPNs NAMED by a read whose reach an unfinished read left open: the members an
                                     include group returned for a policy whose exclusions were not all read, less the exclusions that were read
           UnresolvedAllExcept       [List[HashSet[string]]]  one entry per policy whose reach an unfinished read left open for EVERY account
-                                    except the ones in the entry (the accounts that policy is KNOWN not to reach: its known exclusions; an empty
-                                    set when nothing is known). Recorded for: no carrier, assignments that are not a list or are themselves paged,
-                                    a policy flagged assigned with nothing to read, an assignment this audit cannot read, an all-users policy whose
-                                    exclusions were not all read, and an include group not read to its end (the accounts it never listed). A
-                                    reader says an account's reach is unresolved when it is in UnresolvedUpns or in no entry's set of known
-                                    exclusions; an account every entry names, and no set names, is resolved despite the partial read
+                                    except the ones in the entry (the accounts that read cannot concern: its known exclusions, and, when every
+                                    exclusion was read and no unfiltered include group failed, the filtered members its include groups returned;
+                                    an empty set when nothing is known). Recorded for: no carrier, assignments that are not a list or are
+                                    themselves paged, a policy flagged assigned with nothing to read, an assignment this audit cannot read, an
+                                    all-users policy whose exclusions were not all read, and an include group not read to its end. A reader says
+                                    an account's reach is unresolved when it is in UnresolvedUpns, or when ANY entry does not name it; an account
+                                    in neither (named by every entry, or with no entry at all) is resolved despite the partial read
           RegistrationsRead         [bool]  read 4 attempted and complete
         A policy flagged not assigned with no assignments reaches nobody. NOTHING else is stored: no policy or group name, description or id,
         no user id, no app or device name, no exception message. An error message is neither printed nor logged.
@@ -723,13 +726,14 @@ function Get-IntuneAppProtectionEvidence {
             $certain = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             $possible = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             $includeFailed = $false
+            $unfilteredIncludeFailed = $false
             foreach ($include in $includes) {
                 $group = Get-IntuneAppGroupMember -GroupId $include.GroupId
-                if ($group.Failed) { $scopeOk = $false; $includeFailed = $true }
+                if ($group.Failed) { $scopeOk = $false; $includeFailed = $true; if (-not $include.Filtered) { $unfilteredIncludeFailed = $true } }
                 foreach ($member in $group.Members) {
                     # Owner, 2026-11-07 (B-Unknown clarified): a member the group returned IS in it, so with no filter and every exclusion of this
-                    # policy known the policy reaches it for certain, even when a later page failed (the accounts the group never listed read as
-                    # unresolved, because ScopeComplete is false). Where an exclusion group was not read to its end, a member may sit on the
+                    # policy known the policy reaches it for certain, even when a later page failed (the accounts the group never listed are this
+                    # policy's open reach: the UnresolvedAllExcept entry below). Where an exclusion group was not read to its end, a member may sit on the
                     # unread page: its reach is not established, so it goes in neither set and reads as unresolved. A filter leaves the reach
                     # open on a complete read: possibly covered. The member is NAMED by the unfinished read, so it is recorded as unresolved unless an
                     # exclusion that was read already settles it.
@@ -743,10 +747,15 @@ function Get-IntuneAppProtectionEvidence {
             if ($reachesAll -and $exclusionsKnown) { $evidence.AllUsersPolicyExclusions.Add($excluded) }
             # An all-users policy whose exclusions are not all known reaches an unknown set: a partial exclusion list would read every account it does
             # not name as covered for certain, so it is NOT an all-users entry. And an include group not read to its end never listed some accounts.
-            # Either way the policy's reach is open for every account except the ones it is known not to reach (the exclusions that were read; a
-            # known-excluded account is resolved: this policy does not reach it). One entry per policy.
+            # Either way the policy's reach is open for every account except the ones its unread part cannot concern: the exclusions that were read
+            # (a known-excluded account is resolved: this policy does not reach it) and, when every exclusion was read and no UNFILTERED include
+            # group failed, the members its include groups returned -- the unread pages can only add accounts, and a returned filtered member is
+            # possibly covered whatever they hold (an unread page of an unfiltered group could make it covered for certain, so then it stays open).
+            # One entry per policy.
             if (($reachesAll -and -not $exclusionsKnown) -or $includeFailed) {
-                $evidence.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($excluded, [StringComparer]::OrdinalIgnoreCase))
+                $notConcerned = [System.Collections.Generic.HashSet[string]]::new($excluded, [StringComparer]::OrdinalIgnoreCase)
+                if ($exclusionsKnown -and -not $unfilteredIncludeFailed) { foreach ($member in $possible) { [void]$notConcerned.Add($member) } }
+                $evidence.UnresolvedAllExcept.Add($notConcerned)
             }
         }
         foreach ($member in $possibleUpns) { if (-not $evidence.CoveredUpns.Contains($member)) { [void]$evidence.PossiblyCoveredUpns.Add($member) } }

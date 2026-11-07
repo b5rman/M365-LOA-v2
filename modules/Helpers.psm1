@@ -895,7 +895,8 @@ function Get-IntuneAppProtectionState {
           Absent    a complete enumeration that found no policy
           Present   a complete enumeration that found at least one, and Scope says whether it reaches this account:
                       Covered          the account is in CoveredUpns, or ANY all-users policy does not exclude it
-                      PossiblyCovered  not Covered, and the account is in PossiblyCoveredUpns (a filtered assignment)
+                      PossiblyCovered  not Covered, no unfinished read leaves its reach open (below), and the account is in PossiblyCoveredUpns (a
+                                       filtered assignment)
                       NotCovered       none of the above and every assignment was read, OR (owner 2026-11-07, per account) the scope was not fully
                                        read but the unfinished read leaves THIS account's reach resolved: it is not in UnresolvedUpns and every
                                        UnresolvedAllExcept entry (a policy whose reach an unfinished read left open for everyone but the accounts
@@ -1001,26 +1002,28 @@ function Get-IntuneAppProtectionState {
     $scopeReadable = $false
     if (([System.Collections.IDictionary]$ev).Contains('ScopeComplete')) { $rawScope = $ev['ScopeComplete']; $scopeReadable = ($rawScope -is [bool]); $scopeComplete = ($scopeReadable -and $rawScope) }
 
+    # Whether an unfinished read leaves THIS account's reach open (owner, 2026-11-07, PER ACCOUNT): the evidence names the account (UnresolvedUpns), or a
+    # policy an unfinished read left open for every account but the ones it does not concern has not been shown not to concern it (UnresolvedAllExcept),
+    # or what decides that cannot be read. A ScopeComplete that is not a real boolean (missing, text) is a flag nobody can read, so the lists that depend on
+    # it cannot be trusted to be exhaustive: open.
+    $open = -not $scopeReadable -or ($inUnresolved -ne 'no') -or ($inCovered -eq 'unreadable') -or ($inPossible -eq 'unreadable') -or -not $allUsersReadable
+    $openPolicyListReadable = ($unresolvedAll -is [System.Collections.IEnumerable]) -and ($unresolvedAll -isnot [string]) -and ($unresolvedAll -isnot [System.Collections.IDictionary])
+    if (-not $openPolicyListReadable) { $open = $true }
+    else {
+        foreach ($knownNotReached in $unresolvedAll) {
+            # A null or unreadable entry names nobody, so the account is not shown to be out of that policy's open reach: the 'unreadable' answer is open too.
+            if ((Get-LoaUpnSetMembership -Set $knownNotReached -Upn $upn) -ne 'yes') { $open = $true }
+        }
+    }
+    # The order is the owner's rules: positive evidence wins (rule 3); then a reach an unfinished read left open is Unresolved (rule 1) -- BEFORE a filtered
+    # assignment, because PossiblyCovered is the reach left open on a COMPLETE read (rule 4), and an unfinished read beside a filter can still make the
+    # account covered for certain; then PossiblyCovered; then NotCovered, on a complete read or one whose unfinished part does not concern the account (rule 2).
     if ($inCovered -eq 'yes' -or $reachedByAllUsers) { $result.Scope = 'Covered' }
+    elseif (-not $scopeComplete -and $open) { $result.Scope = 'Unresolved' }
     elseif ($inPossible -eq 'yes') { $result.Scope = 'PossiblyCovered' }
     elseif ($scopeComplete -and $inCovered -eq 'no' -and $inPossible -eq 'no' -and $allUsersReadable) { $result.Scope = 'NotCovered' }
-    else {
-        # The scope was not fully read (or a list cannot be read). Owner, 2026-11-07, PER ACCOUNT: an unfinished read leaves THIS account's reach open
-        # only when the evidence says so -- it names the account (UnresolvedUpns), or a policy it left open for everyone has not been shown to
-        # exclude it (UnresolvedAllExcept) -- or when what decides that cannot be read. Otherwise the account's reach is resolved despite the
-        # partial read, and nothing reaches it: NotCovered. Positive evidence (Covered, above) always wins. A ScopeComplete that is not a real boolean
-        # (missing, text) is a flag nobody can read, so the lists that depend on it cannot be trusted to be exhaustive: Unresolved.
-        $open = -not $scopeReadable -or ($inUnresolved -ne 'no') -or ($inCovered -eq 'unreadable') -or ($inPossible -eq 'unreadable') -or -not $allUsersReadable
-        $openPolicyListReadable = ($unresolvedAll -is [System.Collections.IEnumerable]) -and ($unresolvedAll -isnot [string]) -and ($unresolvedAll -isnot [System.Collections.IDictionary])
-        if (-not $openPolicyListReadable) { $open = $true }
-        else {
-            foreach ($knownNotReached in $unresolvedAll) {
-                # A null or unreadable entry names nobody, so the account is not shown to be excluded: the 'unreadable' answer is open too.
-                if ((Get-LoaUpnSetMembership -Set $knownNotReached -Upn $upn) -ne 'yes') { $open = $true }
-            }
-        }
-        if ($open) { $result.Scope = 'Unresolved' } else { $result.Scope = 'NotCovered' }
-    }
+    elseif ($open) { $result.Scope = 'Unresolved' }
+    else { $result.Scope = 'NotCovered' }
     return $result
 }
 
@@ -1054,9 +1057,9 @@ function Get-IntuneAppProtectionLeg {
                          the array); the per-licence switched-off map is read when it is passed, else the flat set
           Required       PRESENT, the policy reaches the account (Covered), the source carries Intune, and neither the target nor a survivor keeps it:
                          the loaded Intune Plan 1 price (Get-SkuMonthlyPrice 'INTUNE_A', never a literal) is deducted once
-          Review         Required, or PRESENT with the reach not resolved (PossiblyCovered / Unresolved) and nothing keeping Intune: the figure is kept
-                         for PossiblyCovered (a filtered assignment on a complete read); an Unresolved reach is also Withhold (below)
-                         but the card is at Review
+          Review         Required, or PRESENT with the reach not resolved (PossiblyCovered / Unresolved) and nothing keeping Intune: the card is at
+                         Review; the figure is kept for PossiblyCovered (a filtered assignment on a complete read), and an Unresolved reach is also
+                         Withhold (below)
           Withhold       UNKNOWN (the enumeration was not complete), or PRESENT with an Unresolved reach, the source carries Intune and nothing keeps
                          it: the saving is not booked, and the card says why; no deduction is made on a guess
           Kind           what the card says: '' (nothing: NOT RUN, or a source without Intune), Absent, NotCovered, Possible, PossibleSurvivor (a policy
@@ -1190,7 +1193,7 @@ function Get-IntuneAppProtectionSentence {
           Conditional   the comparison sentence of an UNKNOWN card that books nothing, quoting -Annual (the figure BEFORE any leg):
                         "... would be worth about <EUR>X/yr -- shown for comparison only, not booked here." No label the euro badge matches
           DevicesNone   255's Intune sentence when the account has no enrolled devices, with the Kind folded in: ONE sentence where one fits (every
-                        Kind but the two the owner's wording needs more for), so the card gains no bullet
+                        Kind but UnknownScope, UnknownOther and UnknownReach, which need a second), so the card gains no bullet
           DevicesFound  255's Intune sentence when devices are enrolled: the tail that replaces "so device management would need to be replaced ..."
                         for Netted (both dependencies kept through Intune Plan 1), '' for every other Kind (the device sentence stands as it was)
           Shelfware     225's note: "No Intune device management (MDM) was found" and what the evidence says of app protection; the text of today for
