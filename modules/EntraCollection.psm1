@@ -942,7 +942,7 @@ function Get-EntraGovernanceEvidence {
         $openGroups[$feature] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     }
 
-    function Set-GovReason {
+    function Register-GovReason {
         # The first reason a feature is not complete is the one it reports.
         param([string]$Feature, [string]$Reason)
         if ($evidence.FeatureReasons[$Feature] -eq '') { $evidence.FeatureReasons[$Feature] = $Reason }
@@ -950,7 +950,7 @@ function Get-EntraGovernanceEvidence {
     function Add-GovOpenAll {
         # An unfinished read that could concern any account: the feature is open for everyone.
         param([string]$Feature, [string]$Reason)
-        Set-GovReason $Feature $Reason
+        Register-GovReason $Feature $Reason
         $evidence.UnresolvedAllExcept.Add(@{ Feature = $Feature; Except = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) })
     }
     function Get-GovListReason {
@@ -981,12 +981,12 @@ function Get-EntraGovernanceEvidence {
         }
         return ''
     }
-    function Add-GovGroupMembers {
+    function Add-GovGroupMember {
         # A group's transitive user members are positives; a group whose members were not all read is open for the accounts it might hold.
         param([string]$Feature, [string]$GroupId)
         $group = Get-IntuneAppGroupMember -GroupId $GroupId
         foreach ($member in $group.Members) { [void]$evidence.DependentUpns[$Feature].Add($member) }
-        if ($group.Failed) { Set-GovReason $Feature 'Partial'; [void]$openGroups[$Feature].Add($GroupId) }
+        if ($group.Failed) { Register-GovReason $Feature 'Partial'; [void]$openGroups[$Feature].Add($GroupId) }
     }
     function Add-GovPrincipal {
         # One PIM for Groups instance's principal: a user counts, a group counts its members, a service principal or another directory object counts nobody.
@@ -999,9 +999,9 @@ function Get-EntraGovernanceEvidence {
         # A user IdToUpn does not hold is not audited; a service principal or other object is no person. An unknown kind is read as a group: a principal that
         # is not one leaves its group read unfinished, and the subjects' own memberships settle it.
         if ($kind -ieq 'user' -or ($kind -ne '' -and $kind -ine 'group')) { return }
-        Add-GovGroupMembers $Feature $principalId
+        Add-GovGroupMember $Feature $principalId
     }
-    function Add-GovApprovers {
+    function Add-GovApprover {
         # The approvers of one role management policy's Approval_EndUser_Assignment rule, when approval is required.
         param($Policy)
         $rules = Get-IntuneAppItemValue -Item $Policy -Key 'rules'
@@ -1029,7 +1029,7 @@ function Get-EntraGovernanceEvidence {
                         } elseif ($kind -ieq 'groupMembers') {
                             $groupId = Get-GovId (Get-IntuneAppItemValue -Item $approver -Key 'groupId')
                             if ($groupId -eq '') { Add-GovOpenAll 'Approvers' 'Unidentified'; continue }
-                            Add-GovGroupMembers 'Approvers' $groupId
+                            Add-GovGroupMember 'Approvers' $groupId
                         } else {
                             Add-GovOpenAll 'Approvers' 'UnresolvedApprover'
                         }
@@ -1089,7 +1089,7 @@ function Get-EntraGovernanceEvidence {
         # -- Approvers: directory roles, then every PIM-managed group with an eligible assignment --
         $directoryPolicies = Read-GraphListComplete -Uri 'v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''/'' and scopeType eq ''DirectoryRole''&$expand=rules'
         if ($directoryPolicies.Complete -ne $true) { Add-GovOpenAll 'Approvers' (Get-GovListReason $directoryPolicies $true) }
-        foreach ($policy in $directoryPolicies.Items) { Add-GovApprovers $policy }
+        foreach ($policy in $directoryPolicies.Items) { Add-GovApprover $policy }
         # Approvers of a PIM-managed group nobody found are approvers nobody read.
         if (-not $discoveryOk) { Add-GovOpenAll 'Approvers' 'GroupDiscovery' }
         $policyFirst = $true
@@ -1101,7 +1101,7 @@ function Get-EntraGovernanceEvidence {
                 if ($reason -eq 'MissingScope') { break }
             }
             $policyFirst = $false
-            foreach ($policy in $read.Items) { Add-GovApprovers $policy }
+            foreach ($policy in $read.Items) { Add-GovApprover $policy }
         }
         [void]$finished.Add('Approvers')
 

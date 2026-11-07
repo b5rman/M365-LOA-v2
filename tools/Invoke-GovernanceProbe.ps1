@@ -272,7 +272,7 @@ function Add-ProbeOutcome {
     if ($Read.Outcome -ne 'complete' -and $null -eq $Tally.FirstFailure) { $Tally.FirstFailure = $Read }
 }
 
-function New-ProbeTally { return @{ Reads = 0; Pages = 0; Items = 0; Outcomes = @{}; FirstFailure = $null } }
+function Get-EmptyProbeTally { return @{ Reads = 0; Pages = 0; Items = 0; Outcomes = @{}; FirstFailure = $null } }
 
 function Format-ProbeTally {
     param([hashtable]$Tally)
@@ -283,7 +283,7 @@ function Format-ProbeTally {
     return $text
 }
 
-function Get-ProbeApprovers {
+function Add-ProbeApproverCount {
     # The approver subject types of one policy's Approval_EndUser_Assignment rule, and whether approval is required. Counts only.
     param($Policy, [hashtable]$Types, [hashtable]$Facts)
     $rules = Get-ProbeValue $Policy 'rules'
@@ -369,8 +369,8 @@ try {
     $toRead = $candidates
     $limited = $false
     if ($MaxGroups -gt 0 -and $candidates.Count -gt $MaxGroups) { $toRead = $candidates.GetRange(0, $MaxGroups); $limited = $true }
-    $eligTally = New-ProbeTally
-    $assignTally = New-ProbeTally
+    $eligTally = Get-EmptyProbeTally
+    $assignTally = Get-EmptyProbeTally
     $elig = @{ GroupsWith = 0; AccessId = @{}; MemberType = @{}; PrincipalNoId = 0 }
     $assign = @{ GroupsWith = 0; GroupsWithTimeBound = 0; AccessId = @{}; MemberType = @{}; AssignmentType = @{}; TimeBound = 0; Permanent = 0 }
     # principal -> the groups the group-by-group read found it eligible or time-bound in (for the cross-check)
@@ -430,7 +430,7 @@ try {
     $step = 'cross-check'
     $sample = @($foundByGroup.Keys | Sort-Object | Select-Object -First $PrincipalSample)
     $cross = @{ Principals = 0; BothWays = 0; MissedByGroupRead = 0; MissedNonCandidate = 0; OnlyByGroupRead = 0; Unreadable = 0 }
-    $crossTally = New-ProbeTally
+    $crossTally = Get-EmptyProbeTally
     foreach ($principal in $sample) {
         $own = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $readOk = $true
@@ -461,7 +461,7 @@ try {
     # -- Which groups hold a directory role (a PIM-for-Groups eligible member of such a group reaches the role on activation) --
     $step = 'role-groups'
     $roleGroups = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $roleTally = New-ProbeTally
+    $roleTally = Get-EmptyProbeTally
     $roleMemberType = @{}
     foreach ($list in 'roleEligibilityScheduleInstances', 'roleAssignmentScheduleInstances') {
         $read = Read-ProbeList -Uri "v1.0/roleManagement/directory/$list`?`$select=principalId,memberType" -OnItem {
@@ -478,12 +478,12 @@ try {
     # -- Activation approvers: directory-role policies, then the policies of every group with an eligible assignment --
     $step = 'approvers'
     $dirTypes = @{}; $dirFacts = @{ Required = 0; NotRequired = 0; RequiredNoApprover = 0; NoRules = 0 }
-    $read = Read-ProbeList -Uri "v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '/' and scopeType eq 'DirectoryRole'&`$expand=rules" -OnItem { param($policy) Get-ProbeApprovers $policy $dirTypes $dirFacts }
+    $read = Read-ProbeList -Uri "v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '/' and scopeType eq 'DirectoryRole'&`$expand=rules" -OnItem { param($policy) Add-ProbeApproverCount -Policy $policy -Types $dirTypes -Facts $dirFacts }
     Write-Host "Governance probe: directory-role policies: $(Format-ProbeRead $read); approval required $($dirFacts.Required) (of which with no approver named $($dirFacts.RequiredNoApprover)), not required $($dirFacts.NotRequired), without a rules list $($dirFacts.NoRules); approvers by type: $(Format-ProbeCount $dirTypes)."
     $grpTypes = @{}; $grpFacts = @{ Required = 0; NotRequired = 0; RequiredNoApprover = 0; NoRules = 0 }
-    $grpTally = New-ProbeTally
+    $grpTally = Get-EmptyProbeTally
     foreach ($groupId in $eligibleGroups) {
-        $read = Read-ProbeList -Uri "v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '$groupId' and scopeType eq 'Group'&`$expand=rules" -OnItem { param($policy) Get-ProbeApprovers $policy $grpTypes $grpFacts }
+        $read = Read-ProbeList -Uri "v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '$groupId' and scopeType eq 'Group'&`$expand=rules" -OnItem { param($policy) Add-ProbeApproverCount -Policy $policy -Types $grpTypes -Facts $grpFacts }
         Add-ProbeOutcome $grpTally $read
     }
     Write-Host "Governance probe: group policies (groups with an eligible assignment): $(Format-ProbeTally $grpTally); approval required $($grpFacts.Required) (of which with no approver named $($grpFacts.RequiredNoApprover)), not required $($grpFacts.NotRequired), without a rules list $($grpFacts.NoRules); approvers by type: $(Format-ProbeCount $grpTypes)."
@@ -499,7 +499,7 @@ try {
         if ($id -ne '') { $definitions.Add($id) }
     }
     Write-Host "Governance probe: access review definitions: $(Format-ProbeRead $read); by status: $(Format-ProbeCount $defStatus)."
-    $instTally = New-ProbeTally
+    $instTally = Get-EmptyProbeTally
     $instStatus = @{}
     $inProgress = [System.Collections.Generic.List[hashtable]]::new()
     foreach ($definitionId in @($definitions | Select-Object -First $ReviewDefinitionLimit)) {
@@ -513,7 +513,7 @@ try {
         Add-ProbeOutcome $instTally $read
     }
     Write-Host "Governance probe: access review instances (of up to $ReviewDefinitionLimit definitions): $(Format-ProbeTally $instTally); by status: $(Format-ProbeCount $instStatus)."
-    $revTally = New-ProbeTally; $decTally = New-ProbeTally
+    $revTally = Get-EmptyProbeTally; $decTally = Get-EmptyProbeTally
     $reviewerFacts = @{ WithUpn = 0; WithoutUpn = 0 }
     $decisionTypes = @{}
     foreach ($pair in @($inProgress | Select-Object -First $ReviewInstanceSample)) {
