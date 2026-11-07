@@ -93,8 +93,9 @@ Pester test count the change was gated on. The current release is summarised in
   because their assignments or group members were only partly read; an account whose coverage the read
   did settle keeps its normal outcome. Where a policy's assignment uses a filter, the figure is kept and
   the card is held at Review, saying a policy exists in the tenant. Where another held licence keeps
-  Intune, nothing is netted. When the app protection read did not run at all, every card reads exactly as
-  before. A downgrade held this way never lets a later downgrade card book in its place; the
+  Intune, nothing is netted or held back, whatever the policies show. When the app protection read did not
+  run at all, every card reads exactly as before. A downgrade held this way never lets a later downgrade
+  card book in its place; the
   litigation-hold, archive and Cloud PC blockers are unchanged. Examples from the synthetic sweep:
   Microsoft 365 E3 to E1 goes from EUR 371.64 to EUR 288.84 at Review; the Exchange-only downgrade of
   Microsoft 365 E3 to Exchange Online Plan 2 goes from EUR 393.24 to EUR 310.44 at Review; Business
