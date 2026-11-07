@@ -708,7 +708,7 @@ Describe 'Every card that opted in reads the stamp -- the real Evaluate with han
         $optedIn.Count | Should -Be 25 -Because 'the ruling names 25 cards'
         $inClass = @($calls | Where-Object { $_.File -in $optedIn })
         $outside = @($calls | Where-Object { $_.File -notin $optedIn })
-        @($inClass | Where-Object { $_.Name -eq 'Get-PriorClaimedSkus' }).Count | Should -Be 3 -Because 'non-vacuity: 185 (one call) and 210 (two) are the cards that net claimed SKUs out of their own figure'
+        @($inClass | Where-Object { $_.Name -eq 'Get-PriorClaimedSkus' }).Count | Should -Be 4 -Because 'non-vacuity: 185 (one call), 210 (two) and 178 (one: the licences that stay under a held-back Premium Per User add-on) are the cards that net claimed SKUs out of their own figure'
         @($inClass | Where-Object { $_.Name -eq 'Test-SkuClaimedByPrior' }).Count | Should -BeGreaterThan 20 -Because 'non-vacuity: the single-claimant defers are the bulk of the class'
         $bare = @($inClass | Where-Object { -not $_.HoldSafe } | ForEach-Object { "$($_.File) $($_.Name) -> $($_.Target)" })
         ($bare -join '; ') | Should -Be '210 Get-PriorClaimedSkus -> $emptyPriorClaimed210' -Because 'every call in an opted-in file passes -HoldSafe except 210''s Plan 1 empty-archive route (its remedy is not hold-safe)'

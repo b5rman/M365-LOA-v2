@@ -581,9 +581,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 360
-        $script:grid.Stacks.Count | Should -Be 241
+        $script:grid.Stacks.Count | Should -Be 245
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 347040
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 352800
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -4793,7 +4793,7 @@ Describe 'Seat sweep grid per-licence state traits, shapes and stacks (2026-11-0
     BeforeAll {
         $script:lgGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:lgTraits = @('licRecent', 'licMid', 'licMature', 'licUnknown', 'licFuture', 'licMixed')
-        $script:lgAddOns = @('M365_TEAMS_PREMIUM', 'MCOMEETADV', 'VISIOCLIENT', 'PROJECTPROFESSIONAL', 'PROJECTESSENTIALS', 'VISIOONLINE_PLAN1', 'PBI_PREMIUM_PER_USER')
+        $script:lgAddOns = @('M365_TEAMS_PREMIUM', 'MCOMEETADV', 'VISIOCLIENT', 'PROJECTPROFESSIONAL', 'PROJECTESSENTIALS', 'VISIOONLINE_PLAN1', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
         $script:lgStacks = @($script:lgGrid.Stacks | ForEach-Object { @($_) -join '+' })
     }
     It 'carries the six licence-state traits, each the _LicenseStates op and nothing set on the seat, with the exact spec of each (a number is an age in days, a string is the date text)' {
@@ -4862,10 +4862,29 @@ Describe 'Seat sweep grid per-licence state traits, shapes and stacks (2026-11-0
             @($script:lgStacks | Where-Object { $_ -match "(^|\+)$part(\+|$)" }).Count | Should -Be 1 -Because "only the stack added for $part holds it: before this lane no stack did"
         }
     }
+    It 'holds the Premium Per User add-on in four stacks (beside a standalone Pro, beside the full licence, beside both, and beside a Pro-bearing suite), every part number priced and in the catalogue, and licMixed ages the add-on at 5 days and the rest at 400' {
+        $want = @('SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER_ADDON', 'SPE_E3+PBI_PREMIUM_PER_USER+PBI_PREMIUM_PER_USER_ADDON', 'SPE_E3+PBI_PREMIUM_PER_USER+PBI_PREMIUM_PER_USER_ADDON+POWER_BI_PRO', 'SPE_E5+PBI_PREMIUM_PER_USER+PBI_PREMIUM_PER_USER_ADDON')
+        $want.Count | Should -Be 4
+        foreach ($key in $want) { @($script:lgStacks | Where-Object { $_ -ceq $key }).Count | Should -Be 1 -Because "stack $key is in the grid, once" }
+        @($script:lgStacks | Where-Object { $_ -match '(^|\+)PBI_PREMIUM_PER_USER_ADDON(\+|$)' } | Sort-Object) | Should -Be @($want | Sort-Object) -Because 'non-vacuity: these four stacks and no other hold the add-on, so a fifth would need its own pin'
+        $names = (Get-Content -LiteralPath (Join-Path $script:repoRoot 'data\M365SkuData.json') -Raw | ConvertFrom-Json).skuFriendlyNames
+        $prices = @{}
+        foreach ($row in (Import-Csv -LiteralPath (Join-Path $script:repoRoot 'data\M365SkuPricing.csv'))) { $prices[[string]$row.SkuPartNumber] = [string]$row.MonthlyPriceEUR }
+        foreach ($part in @('SPE_E3', 'SPE_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')) {
+            $names.PSObject.Properties.Name | Should -Contain $part -Because "$part is a catalogue part number spelling"
+            $prices.ContainsKey($part) | Should -BeTrue -Because "$part is priced"
+            [decimal]::Parse($prices[$part], [System.Globalization.CultureInfo]::InvariantCulture) | Should -BeGreaterThan 0 -Because "$part is a paid licence"
+        }
+        $mixed = $script:lgGrid.Traits['licMixed']['_LicenseStates']
+        $mixed['PBI_PREMIUM_PER_USER_ADDON'] | Should -BeOfType ([int]) -Because 'the add-on carries an age in days'
+        $mixed['PBI_PREMIUM_PER_USER_ADDON'] | Should -Be 5 -Because 'licMixed puts the add-on inside every window'
+        $mixed.ContainsKey('POWER_BI_PRO') | Should -BeFalse -Because 'the standalone Pro takes the star age of 400 days: the add-on recent and the Pro mature is the seat 178''s hold-with rule reads'
+        $mixed['*'] | Should -Be 400
+    }
     It 'names only part numbers that some stack of the grid holds, so a misspelt key cannot quietly cover nothing' {
         $held = @($script:lgGrid.Stacks | ForEach-Object { $_ } | Sort-Object -Unique)
         $named = @($script:lgTraits | ForEach-Object { @($script:lgGrid.Traits[$_]['_LicenseStates'].Keys) } | Where-Object { $_ -ne '*' } | Sort-Object -Unique)
-        $named | Should -Be @($script:lgAddOns | Sort-Object) -Because 'non-vacuity: the mixed trait names exactly the seven standalone part numbers of $script:lgAddOns (the Teams Premium, Audio Conferencing, Visio, Project and Premium Per User licences that 095 words as add-ons); the standalone Pro is read by 176 and 178 too but takes the trait''s ''*'' age of 400 days, so no key names it'
+        $named | Should -Be @($script:lgAddOns | Sort-Object) -Because 'non-vacuity: the mixed trait names exactly the eight part numbers of $script:lgAddOns (the Teams Premium, Audio Conferencing, Visio, Project and Premium Per User licences that 095 words as add-ons, and the Premium Per User add-on that 178 holds back); the standalone Pro is read by 176 and 178 too but takes the trait''s ''*'' age of 400 days, so no key names it'
         foreach ($part in $named) { $held | Should -Contain $part -Because "$part is named by a licence-state trait, so a stack must hold it" }
     }
 }
@@ -4881,7 +4900,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker gives a seat the per-licence state 
     # REAL Build-UserContext on the same rows in a child pwsh.
     BeforeAll {
         $script:lsSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
-        $script:lsAddOns = @('M365_TEAMS_PREMIUM', 'MCOMEETADV', 'VISIOCLIENT', 'PROJECTPROFESSIONAL', 'PROJECTESSENTIALS', 'VISIOONLINE_PLAN1', 'PBI_PREMIUM_PER_USER')
+        $script:lsAddOns = @('M365_TEAMS_PREMIUM', 'MCOMEETADV', 'VISIOCLIENT', 'PROJECTPROFESSIONAL', 'PROJECTESSENTIALS', 'VISIOONLINE_PLAN1', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
         $script:lsStacks = @('SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER', 'SPE_E3+MCOMEETADV', 'SPE_E3')
         $script:lsLicShapes = @('nonGuestEmailOnlyLicRecent', 'nonGuestEmailOnlyLicMid', 'nonGuestEmailOnlyLicMature', 'nonGuestEmailOnlyLicUnknown', 'nonGuestEmailOnlyLicFuture', 'nonGuestEmailOnlyLicMixed',
             'nonGuestActivePbiNoEventsLicRecent', 'nonGuestActivePbiNoEventsLicMid', 'nonGuestActivePbiNoEventsLicMature', 'nonGuestActivePbiNoEventsLicUnknown', 'nonGuestActivePbiNoEventsLicFuture', 'nonGuestActivePbiNoEventsLicMixed')

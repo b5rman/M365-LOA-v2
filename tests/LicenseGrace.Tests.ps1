@@ -2330,6 +2330,29 @@ Describe 'Per-window grace on 176 and 178 -- the Power BI shelfware cards' {
             }
         }
 
+        It '178, <Name>: a free-trial part number polluted with a zero-width character is still no Pro base -- the add-on is held back and the Pro is held WITH it' -ForEach @(@{
+                Name = 'the only Pro-bearing licence is the self-service free trial, its part number carrying a zero-width space'
+                Skus = [string[]]@('SPE_E3', ('POWER_BI_INDIVIDUAL_USER' + [char]0x200B), 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')
+                Ages = @{ ('POWER_BI_INDIVIDUAL_USER' + [char]0x200B) = 400; POWER_BI_INDIVIDUAL_USER = 400; POWER_BI_PRO = 400; PBI_PREMIUM_PER_USER_ADDON = 5 }
+                Set = @{ EmailTotal = 120; TeamsTotal = 80; TeamsPrivateMsg = 30; UsesDesktop = $true; TeamsUsesDesktop = $true }
+                OffSku = ''; OffPlans = [string[]]@() }) {
+            $seat = New-LkSeat $_
+            # non-vacuity: the polluted name still answers 'Yes' (the helper strips the character itself), so only 178's own strip keeps it out of the kept set
+            $held = @($seat.Ctx.SkuList)
+            $polluted = @($held | Where-Object { $_ -match 'INDIVIDUAL_USER' })
+            $polluted.Count | Should -Be 1
+            # compared by length: PowerShell's own string comparison ignores a zero-width character, so -BeExactly would call the two names equal
+            $polluted[0].Length | Should -Be ('POWER_BI_INDIVIDUAL_USER'.Length + 1) -Because 'non-vacuity: the part number really carries the zero-width character'
+            [int]$polluted[0][-1] | Should -Be 0x200B
+            Test-SkuGrantsPowerBiPro -Sku $polluted[0] -SkuData $script:lgSkuData -SkuList $held | Should -BeExactly 'Yes'
+            $card = Get-LkCard (Invoke-LkCatalogue $seat)
+            $card.Savings | Should -BeOfType ([decimal])
+            $card.Savings | Should -Be 0 -Because 'the trial is no Pro base, so no leg books'
+            $card.Metadata['GraceDeferred'] | Should -Be $true
+            $card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a deferred card stamps nothing'
+            @($card.Metadata['GraceHeldWithAddOnSkus']) | Should -Be @('POWER_BI_PRO') -Because 'the Pro is held back WITH the add-on'
+        }
+
         It '178, <Name>: a licence that really stays keeps today''s card -- the legs that remain book, the add-on is held back on its clock, nothing is held with it' -ForEach $lkStaysRows {
             $recs = Invoke-LkCatalogue (New-LkSeat $_)
             $card = Get-LkCard $recs
