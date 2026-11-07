@@ -1009,13 +1009,37 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.CoveredUpns.Count | Should -Be 0 -Because 'who is excluded is not known'
             @($e.PossiblyCoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com')
         }
-        It 'an exclusion group that fails keeps the known exclusions of an all-users policy, and the scope is unread' {
+        It 'an exclusion group that fails leaves the all-users policy''s exclusions unknown (a null entry), and the scope is unread' {
             Initialize-MamTypeWorld -Type targetedManagedAppConfiguration -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
             Set-MamGroup -Id $script:mamG[1] -Members 'zed@contoso.com', 'yuri@contoso.com' -PageSize 1 -FailAtPage 2
             $e = (Invoke-Mam).Evidence
             $e.ScopeComplete | Should -BeFalse
             $e.AllUsersPolicyExclusions.Count | Should -Be 1
-            @($e.AllUsersPolicyExclusions[0]) | Should -Be @('zed@contoso.com') -Because 'the first page named zed; yuri is on the page that failed'
+            $null -eq $e.AllUsersPolicyExclusions[0] | Should -BeTrue -Because 'the first page named zed but yuri is on the page that failed: a partial list would read yuri, and everyone else it never reached, as covered for certain'
+        }
+        It 'through the state reader, a failed exclusion group of an all-users policy places nobody as covered: <Upn> -> Unresolved' -ForEach @(
+            @{ Upn = 'yuri@contoso.com' }
+            @{ Upn = 'anybody@contoso.com' }
+            @{ Upn = 'zed@contoso.com' }
+        ) {
+            Initialize-MamTypeWorld -Type targetedManagedAppConfiguration -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'zed@contoso.com', 'yuri@contoso.com' -PageSize 1 -FailAtPage 2
+            $e = (Invoke-Mam).Evidence
+            $s = Get-IntuneAppProtectionState -Ctx @{ UPN = $Upn } -Tenant @{ IntuneAppProtection = $e }
+            $s.State | Should -BeExactly 'Present'
+            $s.Scope | Should -BeExactly 'Unresolved' -Because 'who the policy excludes was not read to its end'
+        }
+        It 'through the state reader, a second all-users policy whose exclusions WERE read still places an account it does not exclude as covered (control)' {
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamUnion] = @{ value = @((New-MamPolicy -Type targetedManagedAppConfiguration -Id 'P-T-1'), (New-MamPolicy -Type iosManagedAppProtection -Id 'P-I-1')) }
+            $global:LoaMamRoutes[$script:mamTypeUri.targetedManagedAppConfiguration] = @{ value = @(New-MamPolicy -Type targetedManagedAppConfiguration -Id 'P-T-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))) }
+            $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = @{ value = @(New-MamPolicy -Type iosManagedAppProtection -Id 'P-I-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))) }
+            $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
+            Set-MamGroup -Id $script:mamG[1] -Members 'zed@contoso.com', 'yuri@contoso.com' -PageSize 1 -FailAtPage 2
+            Set-MamGroup -Id $script:mamG[2] -Members 'yuri@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'anybody@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Covered' -Because 'the iOS policy reaches every user but yuri, and its exclusions were read to the end'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'yuri@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved' -Because 'the iOS policy excludes yuri and the other policy''s exclusions are unknown'
         }
     }
 

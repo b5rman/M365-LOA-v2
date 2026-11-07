@@ -522,7 +522,8 @@ function Get-IntuneAppProtectionEvidence {
                                     in its type's list by id with its assignments, every group read to its end; $true when PolicyCount is 0
                                     and the enumeration is Complete
           AllUsersPolicyExclusions  [List[HashSet[string]]]  one entry per assigned policy that reaches every user (an all-users or all-devices
-                                    target, or ANY default policy): the lower-case UPNs of its exclusion groups
+                                    target, or ANY default policy): the lower-case UPNs of its exclusion groups, or $null when an
+                                    exclusion group was not read to its end (who it excludes is unknown, so it places nobody for certain)
           CoveredUpns               [HashSet[string]]  lower-case UPNs a policy reaches for certain: members of an include group read to its end
                                     whose assignment has no filter, less the SAME policy's exclusions, plus the users of registrations that
                                     carry an applied policy
@@ -707,7 +708,11 @@ function Get-IntuneAppProtectionEvidence {
             }
             foreach ($member in $certain) { if (-not $excluded.Contains($member)) { [void]$evidence.CoveredUpns.Add($member) } }
             foreach ($member in $possible) { if (-not $excluded.Contains($member)) { [void]$possibleUpns.Add($member) } }
-            if ($reachesAll) { $evidence.AllUsersPolicyExclusions.Add($excluded) }
+            # An all-users policy whose exclusions are not all known reaches an unknown set of accounts: a partial exclusion list would read
+            # every account it does not name as covered for certain, so its entry is $null, which the state reader takes as unresolved.
+            if ($reachesAll) {
+                if ($exclusionsKnown) { $evidence.AllUsersPolicyExclusions.Add($excluded) } else { $evidence.AllUsersPolicyExclusions.Add($null) }
+            }
         }
         foreach ($member in $possibleUpns) { if (-not $evidence.CoveredUpns.Contains($member)) { [void]$evidence.PossiblyCoveredUpns.Add($member) } }
         # A failed enumeration never reports a complete scope: a policy the lists could not show may carry assignments nobody read.
