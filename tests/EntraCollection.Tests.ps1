@@ -135,12 +135,12 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         $script:mamWindows = 'beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'
         $script:mamRegistrations = 'v1.0/deviceAppManagement/managedAppRegistrations?$expand=appliedPolicies'
         $script:mamTypeUri = @{
-            iosManagedAppProtection               = 'v1.0/deviceAppManagement/iosManagedAppProtections?$expand=assignments'
-            androidManagedAppProtection           = 'v1.0/deviceAppManagement/androidManagedAppProtections?$expand=assignments'
-            targetedManagedAppConfiguration       = 'v1.0/deviceAppManagement/targetedManagedAppConfigurations?$expand=assignments'
-            windowsInformationProtectionPolicy    = 'v1.0/deviceAppManagement/windowsInformationProtectionPolicies?$expand=assignments'
-            mdmWindowsInformationProtectionPolicy = 'v1.0/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
-            defaultManagedAppProtection           = 'v1.0/deviceAppManagement/defaultManagedAppProtections'
+            iosManagedAppProtection               = 'beta/deviceAppManagement/iosManagedAppProtections?$expand=assignments'
+            androidManagedAppProtection           = 'beta/deviceAppManagement/androidManagedAppProtections?$expand=assignments'
+            targetedManagedAppConfiguration       = 'beta/deviceAppManagement/targetedManagedAppConfigurations?$expand=assignments'
+            windowsInformationProtectionPolicy    = 'beta/deviceAppManagement/windowsInformationProtectionPolicies?$expand=assignments'
+            mdmWindowsInformationProtectionPolicy = 'beta/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
+            defaultManagedAppProtection           = 'beta/deviceAppManagement/defaultManagedAppProtections'
             windowsManagedAppProtection           = $script:mamWindows
         }
         # The per-type lists read on EVERY run, in reading order (windowsInformationProtectionPolicies, read only when the union list returned that
@@ -169,11 +169,12 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $policy
         }
         function script:New-MamAssign {
-            # One assignment. A null -FilterType leaves the filter key out; -Raw is a target that is not a dictionary.
-            param([string]$Kind, [string]$GroupId = '', $FilterType = 'none')
+            # One assignment. A null -FilterType leaves the filter type key out (what an assignment read without the filter properties looks like: it is
+            # FILTERED to the collector); -FilterId is the filter id written beside a type (none by default).
+            param([string]$Kind, [string]$GroupId = '', $FilterType = 'none', $FilterId = $null)
             $target = @{ '@odata.type' = "#microsoft.graph.$Kind" }
             if ($GroupId -ne '') { $target['groupId'] = $GroupId }
-            if ($null -ne $FilterType) { $target['deviceAndAppManagementAssignmentFilterType'] = $FilterType; $target['deviceAndAppManagementAssignmentFilterId'] = $null }
+            if ($null -ne $FilterType) { $target['deviceAndAppManagementAssignmentFilterType'] = $FilterType; $target['deviceAndAppManagementAssignmentFilterId'] = $FilterId }
             @{ id = "ZZCANARY-assignment-$Kind"; target = $target }
         }
         function script:Get-MamGroupUri {
@@ -262,7 +263,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         function script:Assert-MamShape {
             # The contract: every key always present, each of its declared type.
             param($Evidence)
-            @($Evidence.Keys | Sort-Object) | Should -Be @(@('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'RegistrationsRead') | Sort-Object)
+            @($Evidence.Keys | Sort-Object) | Should -Be @(@('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'PossibleAllUsersExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'RegistrationsRead') | Sort-Object)
             ($Evidence.Family -is [string]) | Should -BeTrue
             ($Evidence.Loaded -is [bool]) | Should -BeTrue
             ($Evidence.Complete -is [bool]) | Should -BeTrue
@@ -273,6 +274,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             ($Evidence.UnsupportedTypes -is [string[]]) | Should -BeTrue
             ($Evidence.ScopeComplete -is [bool]) | Should -BeTrue
             ($Evidence.AllUsersPolicyExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
+            ($Evidence.PossibleAllUsersExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
             ($Evidence.CoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
             ($Evidence.PossiblyCoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
             ($Evidence.UnresolvedUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
@@ -282,6 +284,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $Evidence.PossiblyCoveredUpns.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue
             $Evidence.UnresolvedUpns.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue
             foreach ($entry in $Evidence.UnresolvedAllExcept) { $entry.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue }
+            foreach ($entry in $Evidence.PossibleAllUsersExclusions) { $entry.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue }
         }
 
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
@@ -714,7 +717,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             @{ Name = 'a failing second page'; Kind = 'secondPage'; Reason = 'PagingFailure' }
         ) {
             Initialize-MamTypeWorld -Type androidManagedAppProtection -Assignments @()
-            $next = 'https://graph.microsoft.com/v1.0/deviceAppManagement/androidManagedAppProtections?$expand=assignments&$skiptoken=p2'
+            $next = 'https://graph.microsoft.com/beta/deviceAppManagement/androidManagedAppProtections?$expand=assignments&$skiptoken=p2'
             if ($Kind -eq 'null') { $route = $null }
             elseif ($Kind -eq 'noValue') { $route = @{ '@odata.context' = 'x' } }
             elseif ($Kind -eq 'error500') { $route = New-MamError -Status 500 }
@@ -778,16 +781,102 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e = (Invoke-Mam).Evidence
             @($e.CoveredUpns) | Should -Be @('bob@contoso.com') -Because 'an exclusion belongs to its own policy'
         }
-        It 'an include group is covered with filter type <Filter> only when it names no filter (none, absent and empty); any other value makes it possibly covered' -ForEach @(
-            @{ Filter = 'none'; Covered = $true }, @{ Filter = $null; Covered = $true }, @{ Filter = ''; Covered = $true }, @{ Filter = 'NONE'; Covered = $true }
-            @{ Filter = 'include'; Covered = $false }, @{ Filter = 'exclude'; Covered = $false }, @{ Filter = 'someFutureValue'; Covered = $false }
+        It 'an include group is covered with filter type <Filter> and filter id <FilterId> only when the type key says none (or is empty) and no filter id is named; every other shape, an ABSENT type key included, makes it possibly covered' -ForEach @(
+            @{ Filter = 'none'; FilterId = $null; Covered = $true }, @{ Filter = ''; FilterId = $null; Covered = $true }, @{ Filter = 'NONE'; FilterId = $null; Covered = $true }, @{ Filter = ' none '; FilterId = '  '; Covered = $true }
+            @{ Filter = $null; FilterId = $null; Covered = $false }
+            @{ Filter = 'none'; FilterId = '00000000-0000-0000-0000-000000000000'; Covered = $false }, @{ Filter = ''; FilterId = '00000000-0000-0000-0000-000000000000'; Covered = $false }
+            @{ Filter = 'include'; FilterId = $null; Covered = $false }, @{ Filter = 'exclude'; FilterId = $null; Covered = $false }, @{ Filter = 'someFutureValue'; FilterId = $null; Covered = $false }
         ) {
-            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1] -FilterType $Filter)
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1] -FilterType $Filter -FilterId $FilterId)
             Set-MamGroup -Id $script:mamG[1] -Members 'dave@contoso.com'
             $e = (Invoke-Mam).Evidence
             $e.Complete | Should -BeTrue
             $e.CoveredUpns.Contains('dave@contoso.com') | Should -Be $Covered
             $e.PossiblyCoveredUpns.Contains('dave@contoso.com') | Should -Be (-not $Covered)
+        }
+        It 'a filter key of another shape (a number, a list) is filtered, never unfiltered' -ForEach @(
+            @{ Shape = 'a number'; Value = 0 }, @{ Shape = 'a list'; Value = @('none') }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1] -FilterType $Value)
+            Set-MamGroup -Id $script:mamG[1] -Members 'dave@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.CoveredUpns.Contains('dave@contoso.com') | Should -BeFalse -Because "a filter type that is $Shape is not the text none"
+            $e.PossiblyCoveredUpns.Contains('dave@contoso.com') | Should -BeTrue
+        }
+        It 'reads the per-type lists from BETA (the union list and the registrations stay v1.0), because only the beta assignment target documents the filter properties' {
+            Initialize-MamWorld
+            $e = (Invoke-Mam).Evidence
+            $e.Complete | Should -BeTrue
+            @($global:LoaMamCalls) | Should -BeExactly @(
+                'v1.0/deviceAppManagement/managedAppPolicies'
+                'beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'
+                'beta/deviceAppManagement/iosManagedAppProtections?$expand=assignments'
+                'beta/deviceAppManagement/androidManagedAppProtections?$expand=assignments'
+                'beta/deviceAppManagement/targetedManagedAppConfigurations?$expand=assignments'
+                'beta/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
+                'beta/deviceAppManagement/defaultManagedAppProtections'
+            )
+            Initialize-MamTypeWorld -Type windowsInformationProtectionPolicy -Assignments @()
+            (Invoke-Mam).Evidence.Complete | Should -BeTrue
+            @($global:LoaMamCalls) | Should -Contain 'beta/deviceAppManagement/windowsInformationProtectionPolicies?$expand=assignments'
+            @($global:LoaMamCalls) | Should -Contain 'v1.0/deviceAppManagement/managedAppRegistrations?$expand=appliedPolicies'
+            @($global:LoaMamCalls | Where-Object { $_ -like 'v1.0/*' }).Count | Should -Be 2 -Because 'only the union list and the registrations are read from v1.0'
+        }
+        It 'a FILTERED all-users or all-devices target is possible coverage: one PossibleAllUsersExclusions entry holding the exclusions, and no AllUsersPolicyExclusions entry' -ForEach @(
+            @{ Kind = 'allLicensedUsersAssignmentTarget'; Filter = 'include'; FilterId = $null }
+            @{ Kind = 'allDevicesAssignmentTarget'; Filter = 'exclude'; FilterId = $null }
+            @{ Kind = 'allLicensedUsersAssignmentTarget'; Filter = $null; FilterId = $null }
+            @{ Kind = 'allLicensedUsersAssignmentTarget'; Filter = 'none'; FilterId = '00000000-0000-0000-0000-000000000000' }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind $Kind -FilterType $Filter -FilterId $FilterId), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'frank@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.Complete | Should -BeTrue
+            $e.ScopeComplete | Should -BeTrue
+            $e.AllUsersPolicyExclusions.Count | Should -Be 0 -Because 'a filtered all-users policy is not certain for anybody'
+            $e.PossibleAllUsersExclusions.Count | Should -Be 1
+            @($e.PossibleAllUsersExclusions[0]) | Should -Be @('frank@contoso.com')
+            $e.UnresolvedAllExcept.Count | Should -Be 0
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'zed@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'PossiblyCovered'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'frank@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'NotCovered' -Because 'the exclusion names her'
+        }
+        It 'a filtered all-users target whose exclusion group was not read to its end is an UnresolvedAllExcept entry (its known exclusions), with no PossibleAllUsersExclusions entry' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget -FilterType 'include'), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'frank@contoso.com', 'gina@contoso.com' -PageSize 1 -FailAtPage 2
+            Set-MamGroup -Id $script:mamG[2] -Members 'hal@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            $e.PossibleAllUsersExclusions.Count | Should -Be 0
+            $e.AllUsersPolicyExclusions.Count | Should -Be 0
+            $e.UnresolvedAllExcept.Count | Should -Be 1
+            @($e.UnresolvedAllExcept[0] | Sort-Object) | Should -Be @('frank@contoso.com', 'hal@contoso.com') -Because 'the exclusions that were read; her page never arrived'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'zed@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved'
+        }
+        It 'a policy with a filtered AND an unfiltered all-users target is certain: the unfiltered one decides, in either order' -ForEach @(
+            @{ Order = 'filtered first'; First = 'include'; Second = 'none' }, @{ Order = 'unfiltered first'; First = 'none'; Second = 'include' }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget -FilterType $First), (New-MamAssign -Kind allDevicesAssignmentTarget -FilterType $Second), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'frank@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.AllUsersPolicyExclusions.Count | Should -Be 1 -Because $Order
+            $e.PossibleAllUsersExclusions.Count | Should -Be 0 -Because $Order
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'zed@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Covered'
+        }
+        It 'a filtered all-users policy beside an unfiltered all-users policy of ANOTHER one keeps both entries and the account Covered' {
+            Initialize-MamWorld
+            $global:LoaMamRoutes[$script:mamUnion] = @{ value = @((New-MamPolicy -Type iosManagedAppProtection -Id 'P-1'), (New-MamPolicy -Type androidManagedAppProtection -Id 'P-2')) }
+            $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = @{ value = @(New-MamPolicy -Type iosManagedAppProtection -Id 'P-1' -IsAssigned $true -Assignments @(New-MamAssign -Kind allLicensedUsersAssignmentTarget -FilterType 'include')) }
+            $global:LoaMamRoutes[$script:mamTypeUri.androidManagedAppProtection] = @{ value = @(New-MamPolicy -Type androidManagedAppProtection -Id 'P-2' -IsAssigned $true -Assignments @(New-MamAssign -Kind allLicensedUsersAssignmentTarget)) }
+            $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @() }
+            $e = (Invoke-Mam).Evidence
+            $e.AllUsersPolicyExclusions.Count | Should -Be 1
+            $e.PossibleAllUsersExclusions.Count | Should -Be 1
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'zed@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Covered' -Because 'Covered wins over PossiblyCovered'
+        }
+        It 'a filter id the read returns is never stored or printed' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind allLicensedUsersAssignmentTarget -FilterType 'include' -FilterId 'ZZCANARY-filter-id')
+            $r = Invoke-Mam
+            ((ConvertTo-MamText $r.Evidence) + ';' + ($r.Console -join ';') + ';' + ($r.Warnings -join ';')) | Should -Not -Match 'ZZCANARY'
         }
         It 'a filtered include loses the same policy''s exclusions and never lists a member that is covered for certain elsewhere' {
             Initialize-MamWorld
@@ -882,7 +971,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         }
         It 'a type list that fails after its first page leaves the enumeration incomplete and the scope unread, though the policy was found on that page, and keeps what the page gave' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
-            $next = 'https://graph.microsoft.com/v1.0/deviceAppManagement/iosManagedAppProtections?$skiptoken=p2'
+            $next = 'https://graph.microsoft.com/beta/deviceAppManagement/iosManagedAppProtections?$skiptoken=p2'
             $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection].'@odata.nextLink' = $next
             $global:LoaMamRoutes[$next] = New-MamError -Status 500
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
@@ -1248,7 +1337,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
                     (New-MamPolicy -Type windowsInformationProtectionPolicy -Id 'P-WIP-1'),
                     (New-MamPolicy -Type mdmWindowsInformationProtectionPolicy -Id 'P-MDM-1')
                 ) }
-            $global:LoaMamRoutes[$script:mamWindows] = @{ value = @(New-MamPolicy -Type windowsManagedAppProtection -Id 'P-WIN-1' -IsAssigned $true -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $g[7] -FilterType $null)) }
+            $global:LoaMamRoutes[$script:mamWindows] = @{ value = @(New-MamPolicy -Type windowsManagedAppProtection -Id 'P-WIN-1' -IsAssigned $true -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $g[7])) }
             $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection] = @{ value = @(New-MamPolicy -Type iosManagedAppProtection -Id 'P-IOS-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $g[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $g[2]))) }
             $global:LoaMamRoutes[$script:mamTypeUri.androidManagedAppProtection] = @{ value = @(New-MamPolicy -Type androidManagedAppProtection -Id 'P-AND-1' -IsAssigned $true -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $g[3] -FilterType 'include')) }
             $global:LoaMamRoutes[$script:mamTypeUri.targetedManagedAppConfiguration] = @{ value = @(New-MamPolicy -Type targetedManagedAppConfiguration -Id 'P-TGT-1' -IsAssigned $true -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $g[4]))) }
@@ -1302,7 +1391,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             )
         }
         It 'covers a member of an include group with no filter, less the same policy''s exclusion, plus the user of a registration with an applied policy' {
-            @($script:rich.Evidence.CoveredUpns | Sort-Object) | Should -BeExactly @('alice@contoso.com', 'carol@contoso.com', 'ivan@contoso.com', 'judy@contoso.com', 'ken@contoso.com') -Because 'bob is excluded; heidi is excluded from the MDM policy that includes her; ivan comes from the Windows list with no filter key; judy has a registration with an applied policy'
+            @($script:rich.Evidence.CoveredUpns | Sort-Object) | Should -BeExactly @('alice@contoso.com', 'carol@contoso.com', 'ivan@contoso.com', 'judy@contoso.com', 'ken@contoso.com') -Because 'bob is excluded; heidi is excluded from the MDM policy that includes her; ivan comes from the Windows list with filter type none and no filter id; judy has a registration with an applied policy'
         }
         It 'a registration of an unmapped user adds nothing, and so do one with no applied policy and one that does not say' {
             $script:rich.Evidence.CoveredUpns.Contains('kevin@contoso.com') | Should -BeFalse
@@ -1641,22 +1730,48 @@ Describe 'tools/Invoke-MamPolicyProbe.ps1' {
             Find-MamProbeLine $script:present.Lines 'beta managedAppPolicies' | Should -Match '\(not a label\) 1\.$'
         }
         It 'counts assignments expanded on the list: targets by type, distinct target groups and assignments with a filter' {
-            Find-MamProbeLine $script:present.Lines 'v1.0 iosManagedAppProtections:' | Should -BeExactly 'MAM probe: v1.0 iosManagedAppProtections: read complete: 1 page(s), 1 item(s), 0 page(s) without a value key, 0 page(s) with an empty value; by type: ''#microsoft.graph.iosManagedAppProtection'' 1; isAssigned true 1, false 0, absent 0; assignments expanded on the list; targets by type: ''#microsoft.graph.exclusionGroupAssignmentTarget'' 1, ''#microsoft.graph.groupAssignmentTarget'' 1; distinct target groups 2; assignments with a filter 1.'
-            Find-MamProbeLine $script:present.Lines 'v1.0 iosManagedAppProtections holds' | Should -BeExactly 'MAM probe: v1.0 iosManagedAppProtections holds 1; the v1.0 union list holds 1 of type ''#microsoft.graph.iosManagedAppProtection''.'
+            Find-MamProbeLine $script:present.Lines 'beta iosManagedAppProtections:' | Should -BeExactly 'MAM probe: beta iosManagedAppProtections: read complete: 1 page(s), 1 item(s), 0 page(s) without a value key, 0 page(s) with an empty value; by type: ''#microsoft.graph.iosManagedAppProtection'' 1; isAssigned true 1, false 0, absent 0; assignments expanded on the list; targets by type: ''#microsoft.graph.exclusionGroupAssignmentTarget'' 1, ''#microsoft.graph.groupAssignmentTarget'' 1; distinct target groups 2; assignments with a filter 1; filter type key absent 0, none 1, include 1, exclude 0, (other) 0; filter id present yes 0, no 2.'
+            Find-MamProbeLine $script:present.Lines 'beta iosManagedAppProtections holds' | Should -BeExactly 'MAM probe: beta iosManagedAppProtections holds 1; the beta union list holds 1 of type ''#microsoft.graph.iosManagedAppProtection''.'
+        }
+        It 'prints for every assignment target whether the filter type key is there, its value only when it is none, include or exclude, and whether a filter id is there, never the id or an unknown value' {
+            Reset-MamProbe
+            $targets = @(
+                @{ '@odata.type' = '#microsoft.graph.allLicensedUsersAssignmentTarget' },
+                @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'ZZCANARY-g1'; deviceAndAppManagementAssignmentFilterType = 'none'; deviceAndAppManagementAssignmentFilterId = $null },
+                @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'ZZCANARY-g2'; deviceAndAppManagementAssignmentFilterType = 'Exclude'; deviceAndAppManagementAssignmentFilterId = 'ZZCANARY-filter-id-1' },
+                @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'ZZCANARY-g3'; deviceAndAppManagementAssignmentFilterType = 'ZZCANARY-future-value'; deviceAndAppManagementAssignmentFilterId = '' },
+                @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'ZZCANARY-g4'; deviceAndAppManagementAssignmentFilterType = 'include'; deviceAndAppManagementAssignmentFilterId = 'ZZCANARY-filter-id-2' }
+            )
+            $policy = @{ '@odata.type' = '#microsoft.graph.targetedManagedAppConfiguration'; id = 'ZZCANARY-t1'; isAssigned = $true; assignments = @($targets | ForEach-Object { @{ target = $_ } }) }
+            Add-MamProbeRoute 'targetedManagedAppConfigurations\?\$expand' @{ value = @($policy) }
+            $ran = Invoke-MamProbeTool
+            $line = Find-MamProbeLine $ran.Lines 'beta targetedManagedAppConfigurations:'
+            $line | Should -Match 'filter type key absent 1, none 1, include 1, exclude 1, \(other\) 1; filter id present yes 2, no 3\.$'
+            ($ran.Lines -join "`n") | Should -Not -Match $script:mamLeakPattern
+            ($ran.Lines -join "`n") | Should -Not -Match 'future-value'
+        }
+        It 'asks for the per-type lists from beta and the union list and the registrations from v1.0' {
+            Reset-MamProbe
+            $null = Invoke-MamProbeTool
+            foreach ($name in 'iosManagedAppProtections', 'androidManagedAppProtections', 'targetedManagedAppConfigurations', 'windowsInformationProtectionPolicies', 'mdmWindowsInformationProtectionPolicies') {
+                @($global:LoaMamProbeCalls) | Should -Contain "beta/deviceAppManagement/$name`?`$expand=assignments"
+            }
+            @($global:LoaMamProbeCalls) | Should -Contain 'beta/deviceAppManagement/defaultManagedAppProtections'
+            @($global:LoaMamProbeCalls | Where-Object { $_ -like 'v1.0/*' }) | Should -Be @('v1.0/deviceAppManagement/managedAppPolicies', 'v1.0/deviceAppManagement/managedAppRegistrations?$expand=appliedPolicies')
         }
         It 'when an expand is refused with 400 it says so, reads the plain list, then each policy''s own assignments' {
-            $refused = Find-MamProbeLine $script:present.Lines 'v1.0 androidManagedAppProtections with expanded assignments'
+            $refused = Find-MamProbeLine $script:present.Lines 'beta androidManagedAppProtections with expanded assignments'
             $refused | Should -Match 'NOT complete, failed at page 1 after 0 page\(s\) and 0 item\(s\): status 400, exception Exception, body read from error details, the whole body is JSON, error code ''BadRequest'', error keys \[code,innerError,message\], inner error keys \[request-id\]'
             $refused | Should -Match 'names the DeviceManagementApps scope: no; says not authorized: no; nests a JSON message: no; reading the plain list instead\.$'
-            $plain = Find-MamProbeLine $script:present.Lines 'v1.0 androidManagedAppProtections:'
+            $plain = Find-MamProbeLine $script:present.Lines 'beta androidManagedAppProtections:'
             $plain | Should -Match 'read complete: 1 page\(s\), 1 item\(s\)'
-            $plain | Should -Match 'assignments read per policy: 1 complete, 0 not complete, 0 beyond the limit; targets by type: ''#microsoft.graph.allLicensedUsersAssignmentTarget'' 1; distinct target groups 0; assignments with a filter 0\.$'
-            $script:presentCalls | Should -Contain 'v1.0/deviceAppManagement/androidManagedAppProtections/ZZCANARY-p2/assignments'
+            $plain | Should -Match 'assignments read per policy: 1 complete, 0 not complete, 0 beyond the limit; targets by type: ''#microsoft.graph.allLicensedUsersAssignmentTarget'' 1; distinct target groups 0; assignments with a filter 0; filter type key absent 1, none 0, include 0, exclude 0, \(other\) 0; filter id present yes 0, no 1\.$'
+            $script:presentCalls | Should -Contain 'beta/deviceAppManagement/androidManagedAppProtections/ZZCANARY-p2/assignments'
         }
         It 'a page without a value key and a null page are counted as pages without a value key, never as empty lists, and their shape is named' {
-            Find-MamProbeLine $script:present.Lines 'v1.0 defaultManagedAppProtections:' | Should -Match 'read complete: 1 page\(s\), 0 item\(s\), 1 page\(s\) without a value key, 0 page\(s\) with an empty value \(pages without a value key came back as: Hashtable \[@odata\.context\]\); by type: none;'
-            Find-MamProbeLine $script:present.Lines 'v1.0 mdmWindowsInformationProtectionPolicies:' | Should -Match 'read complete: 1 page\(s\), 0 item\(s\), 1 page\(s\) without a value key, 0 page\(s\) with an empty value \(pages without a value key came back as: \(null\) \[\]\);'
-            Find-MamProbeLine $script:present.Lines 'v1.0 windowsInformationProtectionPolicies:' | Should -Match '0 page\(s\) without a value key, 1 page\(s\) with an empty value;' -Because 'a page whose value is an empty array is an empty page'
+            Find-MamProbeLine $script:present.Lines 'beta defaultManagedAppProtections:' | Should -Match 'read complete: 1 page\(s\), 0 item\(s\), 1 page\(s\) without a value key, 0 page\(s\) with an empty value \(pages without a value key came back as: Hashtable \[@odata\.context\]\); by type: none;'
+            Find-MamProbeLine $script:present.Lines 'beta mdmWindowsInformationProtectionPolicies:' | Should -Match 'read complete: 1 page\(s\), 0 item\(s\), 1 page\(s\) without a value key, 0 page\(s\) with an empty value \(pages without a value key came back as: \(null\) \[\]\);'
+            Find-MamProbeLine $script:present.Lines 'beta windowsInformationProtectionPolicies:' | Should -Match '0 page\(s\) without a value key, 1 page\(s\) with an empty value;' -Because 'a page whose value is an empty array is an empty page'
         }
         It 'reads the Windows app protection list from beta and the registrations with the applied policies, falling back to a sample when the expand is refused' {
             Find-MamProbeLine $script:present.Lines 'beta windowsManagedAppProtections:' | Should -Match 'read complete: 1 page\(s\), 0 item\(s\)'
@@ -1774,7 +1889,7 @@ Describe 'tools/Invoke-MamPolicyProbe.ps1' {
             Add-MamProbeRoute 'managedAppRegistrations$' @{ value = @(@{ id = 'R1'; userId = 'U1' }, @{ id = 'R2'; userId = 'U2' }) }
             Add-MamProbeRoute 'managedAppRegistrations/R\d/appliedPolicies' @{ value = @(@{ '@odata.type' = '#microsoft.graph.iosManagedAppProtection' }) }
             $ran = Invoke-MamProbeTool @{ AssignmentPolicyLimit = 1; RegistrationSample = 1 }
-            Find-MamProbeLine $ran.Lines 'v1.0 androidManagedAppProtections:' | Should -Match 'assignments read per policy: 1 complete, 0 not complete, 1 beyond the limit'
+            Find-MamProbeLine $ran.Lines 'beta androidManagedAppProtections:' | Should -Match 'assignments read per policy: 1 complete, 0 not complete, 1 beyond the limit'
             Find-MamProbeLine $ran.Lines 'v1.0 managedAppRegistrations:' | Should -Match 'applied policies read per registration for a sample: 1 of 1 sampled registration\(s\) carry at least one applied policy'
             @($global:LoaMamProbeCalls | Where-Object { $_ -match '/A\d/assignments$' }).Count | Should -Be 1
             @($global:LoaMamProbeCalls | Where-Object { $_ -match '/R\d/appliedPolicies$' }).Count | Should -Be 1

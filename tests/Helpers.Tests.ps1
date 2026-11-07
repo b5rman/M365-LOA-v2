@@ -12395,6 +12395,11 @@ Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, 
                     'NamedSelf'    { [void]$ev.UnresolvedUpns.Add('testuser@contoso.com') }
                     'NamedOther'   { [void]$ev.UnresolvedUpns.Add('someone.else@contoso.com') }
                     'NullOpenEntry' { $ev.UnresolvedAllExcept = @($null) }
+                    # A filtered all-users policy (PossibleAllUsersExclusions): the key is absent from the base evidence, an older evidence object's shape.
+                    'PossibleAllEmpty' { if (-not $ev.ContainsKey('PossibleAllUsersExclusions')) { $ev.PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() }; $ev.PossibleAllUsersExclusions.Add([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)) }
+                    'PossibleAllOther' { if (-not $ev.ContainsKey('PossibleAllUsersExclusions')) { $ev.PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() }; $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('someone.else@contoso.com'); $ev.PossibleAllUsersExclusions.Add($entry) }
+                    'PossibleAllSelf' { if (-not $ev.ContainsKey('PossibleAllUsersExclusions')) { $ev.PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() }; $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('testuser@contoso.com'); $ev.PossibleAllUsersExclusions.Add($entry) }
+                    'PossibleAllNullEntry' { $ev.PossibleAllUsersExclusions = @($null) }
                     default { throw "unknown edit $op" }
                 }
             }
@@ -12534,6 +12539,26 @@ Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, 
         @{ Name = 'UnresolvedAllExcept as a dictionary where a list belongs'; Case = @{ Shape = 'PartialRead'; Set = @{ UnresolvedAllExcept = @{ a = 1 } } }; Scope = 'Unresolved' }
         @{ Name = 'a partial read with the scope flag missing is not trusted to have listed everything it left open'; Case = @{ Shape = 'PartialRead'; Remove = @('ScopeComplete') }; Scope = 'Unresolved' }
         @{ Name = 'ScopeComplete true: the new keys are not read (a complete scope has nothing left open)'; Case = @{ Shape = 'NotCovered'; Remove = @('UnresolvedUpns', 'UnresolvedAllExcept') }; Scope = 'NotCovered' }
+        # A filtered all-users policy (PossibleAllUsersExclusions): possible coverage for every account its exclusions do not name.
+        @{ Name = 'PossibleAllUsersExclusions: an entry that excludes nobody, complete scope'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllEmpty') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: an entry that names only somebody else, complete scope'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllOther') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: the only entry names THIS account, complete scope'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllSelf') }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: two entries, one naming the account and one not (ANY entry that does not name it)'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllSelf', 'PossibleAllOther') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'PossibleAllUsersExclusions: an empty list (nothing filtered)'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new() } }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions MISSING reads as an empty list (an older evidence object has no filtered all-users policy to name): complete scope'; Case = @{ Shape = 'NotCovered'; Remove = @('PossibleAllUsersExclusions') }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions MISSING on a partial read that leaves nothing open'; Case = @{ Shape = 'PartialRead'; Remove = @('PossibleAllUsersExclusions') }; Scope = 'NotCovered' }
+        @{ Name = 'PossibleAllUsersExclusions null: possible coverage unknown, complete scope, never NotCovered'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = $null } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions as text'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = 'testuser@contoso.com' } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions as a dictionary where a list belongs'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = @{ 'testuser@contoso.com' = $true } } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions holding a null entry'; Case = @{ Shape = 'NotCovered'; Do = @('PossibleAllNullEntry') }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions holding a text entry'; Case = @{ Shape = 'NotCovered'; Set = @{ PossibleAllUsersExclusions = @('testuser@contoso.com') } }; Scope = 'Unresolved' }
+        @{ Name = 'PossibleAllUsersExclusions: Covered still wins beside it (CoveredUpns)'; Case = @{ Shape = 'Covered'; Do = @('PossibleAllOther') }; Scope = 'Covered' }
+        @{ Name = 'PossibleAllUsersExclusions: Covered still wins beside it (an unfiltered all-users policy)'; Case = @{ Shape = 'AllUsers'; Do = @('PossibleAllOther') }; Scope = 'Covered' }
+        @{ Name = 'PossibleAllUsersExclusions: Covered beside an unreadable value'; Case = @{ Shape = 'Covered'; Set = @{ PossibleAllUsersExclusions = $null } }; Scope = 'Covered' }
+        @{ Name = 'RULE 1 before RULE 4: an entry that does not name the account beside a policy an unfinished read left open for everybody is Unresolved'; Case = @{ Shape = 'Unresolved'; Do = @('PossibleAllOther') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 1 before RULE 4: the same, with the account NAMED by an unfinished read'; Case = @{ Shape = 'PartialRead'; Do = @('PossibleAllOther', 'NamedSelf') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 4: an entry that does not name the account beside an open policy that does not concern it stays PossiblyCovered'; Case = @{ Shape = 'PartialRead'; Do = @('PossibleAllOther', 'OpenExceptSelf') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'an unreadable PossibleAllUsersExclusions on a partial read that leaves nothing else open is Unresolved'; Case = @{ Shape = 'PartialRead'; Set = @{ PossibleAllUsersExclusions = 'x' } }; Scope = 'Unresolved' }
     ) {
         $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant @Case)
         $s.State | Should -BeExactly 'Present'

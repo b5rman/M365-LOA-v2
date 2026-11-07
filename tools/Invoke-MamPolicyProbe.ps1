@@ -17,8 +17,10 @@
     same way as for Invoke-M365LOA.ps1) and reads the organization record. After that only GET requests under /deviceAppManagement, through
     Invoke-GraphWithRetry, each list read to its last page:
       - v1.0 and beta managedAppPolicies (the union list);
-      - v1.0 iosManagedAppProtections, androidManagedAppProtections, targetedManagedAppConfigurations, windowsInformationProtectionPolicies and
-        mdmWindowsInformationProtectionPolicies with $expand=assignments, and v1.0 defaultManagedAppProtections (no assignments);
+      - beta iosManagedAppProtections, androidManagedAppProtections, targetedManagedAppConfigurations, windowsInformationProtectionPolicies and
+        mdmWindowsInformationProtectionPolicies with $expand=assignments, and beta defaultManagedAppProtections (no assignments): beta, because
+        only the beta assignment target documents the filter properties (deviceAndAppManagementAssignmentFilterType and ...FilterId), which the
+        collector reads from the same lists;
       - beta windowsManagedAppProtections with $expand=assignments (Windows app protection has no v1.0 collection);
       - when an expand is refused, the plain list, then each policy's own assignments, at most -AssignmentPolicyLimit policies per collection;
       - v1.0 managedAppRegistrations with $expand=appliedPolicies; when that is refused, the plain list, then the applied policies of at most
@@ -36,6 +38,8 @@
         objects, and yes/no for whether the body names the DeviceManagementApps scope, says "not authorized" and nests a second JSON document;
       - per policy collection: items by @odata.type, isAssigned true/false/absent, assignment targets by @odata.type, the number of distinct
         target groups and of assignments that carry an assignment filter, and how the assignments were read (expanded, per policy, or not read);
+      - per policy collection, over every assignment target seen: how many have NO assignment filter type key, how many carry one whose value is
+        none, include or exclude (any other value is counted as (other)), and how many carry a filter id (yes) or none (no) -- never the id itself;
       - the union lists by @odata.type, and for each per-type collection its count beside the union's count of the same type;
       - registrations by @odata.type, the number of distinct users and of registrations without a user, and how many carry at least one applied
         policy (all of them when the expand works, otherwise a sample) with the applied policies by @odata.type.
@@ -105,12 +109,12 @@ $scopeNames = @('DeviceManagementApps.Read.All', 'DeviceManagementApps.ReadWrite
 # The per-type policy collections. Type is the @odata.type the union list uses for the same policies; Assignments says whether the type has an
 # assignments relationship. Windows app protection exists only in beta.
 $policyCollections = @(
-    @{ Name = 'iosManagedAppProtections'; Version = 'v1.0'; Type = '#microsoft.graph.iosManagedAppProtection'; Assignments = $true }
-    @{ Name = 'androidManagedAppProtections'; Version = 'v1.0'; Type = '#microsoft.graph.androidManagedAppProtection'; Assignments = $true }
-    @{ Name = 'defaultManagedAppProtections'; Version = 'v1.0'; Type = '#microsoft.graph.defaultManagedAppProtection'; Assignments = $false }
-    @{ Name = 'targetedManagedAppConfigurations'; Version = 'v1.0'; Type = '#microsoft.graph.targetedManagedAppConfiguration'; Assignments = $true }
-    @{ Name = 'windowsInformationProtectionPolicies'; Version = 'v1.0'; Type = '#microsoft.graph.windowsInformationProtectionPolicy'; Assignments = $true }
-    @{ Name = 'mdmWindowsInformationProtectionPolicies'; Version = 'v1.0'; Type = '#microsoft.graph.mdmWindowsInformationProtectionPolicy'; Assignments = $true }
+    @{ Name = 'iosManagedAppProtections'; Version = 'beta'; Type = '#microsoft.graph.iosManagedAppProtection'; Assignments = $true }
+    @{ Name = 'androidManagedAppProtections'; Version = 'beta'; Type = '#microsoft.graph.androidManagedAppProtection'; Assignments = $true }
+    @{ Name = 'defaultManagedAppProtections'; Version = 'beta'; Type = '#microsoft.graph.defaultManagedAppProtection'; Assignments = $false }
+    @{ Name = 'targetedManagedAppConfigurations'; Version = 'beta'; Type = '#microsoft.graph.targetedManagedAppConfiguration'; Assignments = $true }
+    @{ Name = 'windowsInformationProtectionPolicies'; Version = 'beta'; Type = '#microsoft.graph.windowsInformationProtectionPolicy'; Assignments = $true }
+    @{ Name = 'mdmWindowsInformationProtectionPolicies'; Version = 'beta'; Type = '#microsoft.graph.mdmWindowsInformationProtectionPolicy'; Assignments = $true }
     @{ Name = 'windowsManagedAppProtections'; Version = 'beta'; Type = '#microsoft.graph.windowsManagedAppProtection'; Assignments = $true }
 )
 
@@ -325,7 +329,7 @@ try {
         $targetCounts = @{}
         $assigned = @{ 'true' = 0; 'false' = 0; 'absent' = 0 }
         $groups = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $state = @{ Filtered = 0; Ids = [System.Collections.Generic.List[string]]::new() }
+        $state = @{ Filtered = 0; Ids = [System.Collections.Generic.List[string]]::new(); KeyAbsent = 0; Kinds = @{ none = 0; include = 0; exclude = 0; '(other)' = 0 }; IdYes = 0; IdNo = 0 }
         $countAssignment = {
             param($assignment)
             $target = Get-ProbeValue $assignment 'target'
@@ -334,6 +338,15 @@ try {
             if ($groupId) { [void]$groups.Add($groupId) }
             $filterType = [string](Get-ProbeValue $target 'deviceAndAppManagementAssignmentFilterType')
             if ($filterType -and $filterType -ne 'none') { $state.Filtered++ }
+            # The filter facts the collector reads: whether the type key is there, its value only when it is one of the three Microsoft names, whether an id is there.
+            if (-not (Test-ProbeKey $target 'deviceAndAppManagementAssignmentFilterType')) {
+                $state.KeyAbsent++
+            } else {
+                $valueLabel = $filterType.Trim().ToLowerInvariant()
+                if (-not $state.Kinds.ContainsKey($valueLabel) -or $valueLabel -eq '(other)') { $valueLabel = '(other)' }
+                $state.Kinds[$valueLabel]++
+            }
+            if ([string](Get-ProbeValue $target 'deviceAndAppManagementAssignmentFilterId')) { $state.IdYes++ } else { $state.IdNo++ }
         }
         $onPolicy = {
             param($item)
@@ -355,6 +368,7 @@ try {
             if ($read.Outcome -eq 'failed' -and $read.Pages -eq 0) {
                 Write-Host "MAM probe: $($collection.Version) $($collection.Name) with expanded assignments: $(Format-ProbeRead $read); reading the plain list instead."
                 $typeCounts.Clear(); $targetCounts.Clear(); $groups.Clear(); $state.Filtered = 0; $state.Ids.Clear()
+                $state.KeyAbsent = 0; $state.IdYes = 0; $state.IdNo = 0; foreach ($valueLabel in @($state.Kinds.Keys)) { $state.Kinds[$valueLabel] = 0 }
                 $assigned['true'] = 0; $assigned['false'] = 0; $assigned['absent'] = 0
                 $read = Read-ProbeList -Uri $base -OnItem $onPolicy
                 $how = 'not read'
@@ -375,7 +389,7 @@ try {
         if ($read.Pages -eq 0 -and $read.Outcome -ne 'complete') {
             $line = "MAM probe: $($collection.Version) $($collection.Name): $(Format-ProbeRead $read)"
         } elseif ($collection.Assignments) {
-            $line += "; assignments $how; targets by type: $(Format-ProbeCount $targetCounts); distinct target groups $($groups.Count); assignments with a filter $($state.Filtered)"
+            $line += "; assignments $how; targets by type: $(Format-ProbeCount $targetCounts); distinct target groups $($groups.Count); assignments with a filter $($state.Filtered); filter type key absent $($state.KeyAbsent), none $($state.Kinds['none']), include $($state.Kinds['include']), exclude $($state.Kinds['exclude']), (other) $($state.Kinds['(other)']); filter id present yes $($state.IdYes), no $($state.IdNo)"
         }
         Write-Host "$line."
         $unionVersion = $unionCounts[$collection.Version]

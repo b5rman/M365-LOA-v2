@@ -423,8 +423,9 @@ $script:IntuneAppSupportedTypes = @(
     'iosManagedAppProtection', 'androidManagedAppProtection', 'defaultManagedAppProtection', 'targetedManagedAppConfiguration',
     'windowsInformationProtectionPolicy', 'mdmWindowsInformationProtectionPolicy', 'windowsManagedAppProtection'
 )
-# The v1.0 collections read after the union list and Windows app protection (beta only, read by the collector's second list), in the order they
-# are read. The union list is not trusted to return every derived type (that was not observed live), so each of these lists is a complete list
+# The BETA collections read after the union list and Windows app protection (also beta, read by the collector's second list), in the order they
+# are read. Beta, not v1.0 (Codex review of PR #397): Learn documents NO property on v1.0's deviceAndAppManagementAssignmentTarget, while the beta type
+# documents deviceAndAppManagementAssignmentFilterId and deviceAndAppManagementAssignmentFilterType, so a v1.0 read cannot show a filter at all. The union list is not trusted to return every derived type (that was not observed live), so each of these lists is a complete list
 # of its own type, read on EVERY run: its items join the policy set, it must be read to its end for the enumeration to be complete, and its
 # expanded assignments are the assignment carriers (no second read of the same list). The default policy has no assignments (it applies to
 # every user without a targeted policy), so its list carries no expand. windowsInformationProtectionPolicies is the one list read ONLY when the
@@ -468,6 +469,25 @@ function ConvertTo-IntuneAppTypeInfo {
     return @{ Name = $short; Supported = $false }
 }
 
+function Test-IntuneAppTargetFiltered {
+    # Is an assignment target filtered? Unfiltered ONLY when the target carries the key deviceAndAppManagementAssignmentFilterType with the value 'none'
+    # (trimmed, any case) or an empty / null value, AND its deviceAndAppManagementAssignmentFilterId is absent, null or blank. Every other shape is
+    # filtered: the type key absent, include, exclude, an unknown or non-text value, a filter id present. A filter this audit cannot read must never
+    # become certainty: an ABSENT key is not "no filter" (a read that cannot return the properties would show it for every assignment).
+    param($Target)
+    if (-not (Test-IntuneAppItemKey -Item $Target -Key 'deviceAndAppManagementAssignmentFilterType')) { return $true }
+    $filterType = Get-IntuneAppItemValue -Item $Target -Key 'deviceAndAppManagementAssignmentFilterType'
+    if ($null -ne $filterType) {
+        if ($filterType -isnot [string]) { return $true }
+        $filterType = $filterType.Trim()
+        if ($filterType -ne '' -and $filterType -ine 'none') { return $true }
+    }
+    $filterId = Get-IntuneAppItemValue -Item $Target -Key 'deviceAndAppManagementAssignmentFilterId'
+    if ($null -eq $filterId) { return $false }
+    if ($filterId -isnot [string]) { return $true }
+    return (-not [string]::IsNullOrWhiteSpace($filterId))
+}
+
 function Get-IntuneAppGroupMember {
     # The transitive USER members of one group as a NEW lower-case set, and whether the read failed. A group is read like every other list,
     # through Read-GraphListComplete, never through Resolve-GroupMembersWithCache: that loop takes a null page, or a page without members, for the
@@ -497,7 +517,7 @@ function Get-IntuneAppProtectionEvidence {
         Intune app protection works WITHOUT device enrollment, so zero enrolled devices does not show Intune unused. This collector reads the
         policies, each list through Read-GraphListComplete (a failed, paged-out or malformed read is never an empty one):
           1. v1.0 managedAppPolicies (the union list)  2. beta windowsManagedAppProtections with its assignments (beta only)
-          3. the v1.0 collection of each supported type, with $expand=assignments (the default policy's has no assignments): the iOS, Android,
+          3. the beta collection of each supported type, with $expand=assignments (the default policy's has no assignments): the iOS, Android,
              targeted app configuration, MDM Windows information protection and default lists on EVERY run, because the union list is not
              trusted to return every type, and windowsInformationProtectionPolicies only when the union list returned that type (on an empty
              tenant it answers with nothing at all, which would make every tenant Unknown)
@@ -525,6 +545,10 @@ function Get-IntuneAppProtectionEvidence {
                                     target, or ANY default policy) whose exclusion groups were ALL read to their end: the lower-case UPNs
                                     of its exclusion groups. A policy whose exclusions were not all read has NO entry here (who it excludes is
                                     unknown, so it is certain for nobody); it is an UnresolvedAllExcept entry instead
+          PossibleAllUsersExclusions [List[HashSet[string]]]  the same shape for a policy whose all-users or all-devices target is FILTERED
+                                    (and none of its all-users targets is unfiltered): a filter leaves the reach indeterminate on a complete
+                                    read, so the policy possibly reaches every account its exclusion groups do not name. A policy whose exclusions
+                                    were not all read has NO entry here; it is an UnresolvedAllExcept entry, as an unfiltered one is
           CoveredUpns               [HashSet[string]]  lower-case UPNs a policy reaches for certain: the members an include group returned
                                     (the whole group, or the pages read before a failure) whose assignment has no filter, of a policy whose
                                     exclusions were all read, less that policy's exclusions, plus the users of registrations that carry an
@@ -547,7 +571,10 @@ function Get-IntuneAppProtectionEvidence {
                                     in neither (named by every entry, or with no entry at all) is resolved despite the partial read
           RegistrationsRead         [bool]  read 4 attempted and complete
         A policy flagged not assigned with no assignments reaches nobody. NOTHING else is stored: no policy or group name, description or id,
-        no user id, no app or device name, no exception message. An error message is neither printed nor logged.
+        no user id, no app or device name, no filter id, no exception message. An error message is neither printed nor logged.
+        A FILTER IS UNREAD UNLESS PROVEN ABSENT: an assignment is unfiltered only when its target carries the key
+        deviceAndAppManagementAssignmentFilterType with the value none (or an empty value) and no filter id; a missing key, include, exclude, an unknown
+        value or a filter id is a filtered assignment (Test-IntuneAppTargetFiltered).
     .PARAMETER IdToUpn
         User object id -> lower-case UPN (SkuInventory's hashtable; any dictionary, or $null, is accepted so that the collector can never fail
         at binding). A registration's userId is read through it; an id it lacks adds nothing.
@@ -573,6 +600,7 @@ function Get-IntuneAppProtectionEvidence {
         UnsupportedTypes         = [string[]]@()
         ScopeComplete            = $false
         AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+        PossibleAllUsersExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
         CoveredUpns              = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         PossiblyCoveredUpns      = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         UnresolvedUpns           = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -597,7 +625,7 @@ function Get-IntuneAppProtectionEvidence {
         }
         foreach ($list in $script:IntuneAppTypeLists) {
             if (-not $list.Always -and -not $unionTypes.Contains($list.Type)) { continue }
-            $listUri = 'v1.0/deviceAppManagement/' + $list.Collection
+            $listUri = 'beta/deviceAppManagement/' + $list.Collection
             if ($list.Expand) { $listUri += '?$expand=assignments' }
             $reads.Add(@{ Name = $list.Collection; Read = (Read-GraphListComplete -Uri $listUri); IsUnion = $false; CarrierType = $list.Type })
         }
@@ -692,19 +720,24 @@ function Get-IntuneAppProtectionEvidence {
             $includes = [System.Collections.Generic.List[hashtable]]::new()
             $excludes = [System.Collections.Generic.List[string]]::new()
             $reachesAll = $false
+            $reachesAllCertain = $false
             $readable = $true
             foreach ($assignment in $assignments) {
                 $target = Get-IntuneAppItemValue -Item $assignment -Key 'target'
                 if ($target -isnot [System.Collections.IDictionary]) { $readable = $false; continue }
                 $kind = ([string](Get-IntuneAppItemValue -Item $target -Key '@odata.type')).Trim() -replace '^#microsoft\.graph\.', ''
-                if ($kind -ieq 'allLicensedUsersAssignmentTarget' -or $kind -ieq 'allDevicesAssignmentTarget') { $reachesAll = $true; continue }
+                if ($kind -ieq 'allLicensedUsersAssignmentTarget' -or $kind -ieq 'allDevicesAssignmentTarget') {
+                    # A filtered all-users target is possible coverage, not certain: one unfiltered all-users target of the policy decides (certain).
+                    $reachesAll = $true
+                    if (-not (Test-IntuneAppTargetFiltered -Target $target)) { $reachesAllCertain = $true }
+                    continue
+                }
                 if ($kind -ine 'groupAssignmentTarget' -and $kind -ine 'exclusionGroupAssignmentTarget') { $readable = $false; continue }
                 $groupId = Get-IntuneAppItemValue -Item $target -Key 'groupId'
                 # A group id goes into a request address: only a GUID is looked up.
                 if ($groupId -isnot [string] -or $groupId.Trim() -notmatch '^[0-9a-fA-F-]{36}$') { $readable = $false; continue }
                 if ($kind -ieq 'exclusionGroupAssignmentTarget') { $excludes.Add($groupId.Trim()); continue }
-                $filterType = ([string](Get-IntuneAppItemValue -Item $target -Key 'deviceAndAppManagementAssignmentFilterType')).Trim()
-                $includes.Add(@{ GroupId = $groupId.Trim(); Filtered = ($filterType -ne '' -and $filterType -ine 'none') })
+                $includes.Add(@{ GroupId = $groupId.Trim(); Filtered = (Test-IntuneAppTargetFiltered -Target $target) })
             }
             # An assignment this audit cannot read might be an exclusion, so nothing of the policy is taken as certain.
             if (-not $readable) {
@@ -744,7 +777,10 @@ function Get-IntuneAppProtectionEvidence {
             foreach ($member in $certain) { if (-not $excluded.Contains($member)) { [void]$evidence.CoveredUpns.Add($member) } }
             foreach ($member in $possible) { if (-not $excluded.Contains($member)) { [void]$possibleUpns.Add($member) } }
             # An all-users policy whose exclusions are all known reaches every account but those.
-            if ($reachesAll -and $exclusionsKnown) { $evidence.AllUsersPolicyExclusions.Add($excluded) }
+            # One whose all-users target is only FILTERED possibly reaches them (the reach is indeterminate on a complete read): its own list.
+            if ($reachesAll -and $exclusionsKnown) {
+                if ($reachesAllCertain) { $evidence.AllUsersPolicyExclusions.Add($excluded) } else { $evidence.PossibleAllUsersExclusions.Add($excluded) }
+            }
             # An all-users policy whose exclusions are not all known reaches an unknown set: a partial exclusion list would read every account it does
             # not name as covered for certain, so it is NOT an all-users entry. And an include group not read to its end never listed some accounts.
             # Either way the policy's reach is open for every account except the ones its unread part cannot concern: the exclusions that were read

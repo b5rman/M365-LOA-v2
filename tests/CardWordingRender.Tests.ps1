@@ -1300,7 +1300,7 @@ BeforeAll {
     } finally { $script:cwSku.MonthlyPrices['SPB'] = $lbSavedPrices['SPB'] }
 
     # 255: the seats of the Lane A cases (a Microsoft 365 E3 holder on the web and mobile apps), in the states the owner's rules turn on.
-    $lbCw255States = [ordered]@{ absent = 'Absent'; possible = 'Possible'; netted = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
+    $lbCw255States = [ordered]@{ absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; netted = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
     foreach ($lbState in $lbCw255States.Keys) {
         $lbEv = $lbCw255States[$lbState]
         $lbT = New-La255Tenant; $lbT.IntuneAppProtection = New-LbCwEvidence $lbEv
@@ -3465,6 +3465,7 @@ $lbRows255 = @(
     foreach ($lbShape in @('plain', 'scoped', 'caunk')) {
         $lbTwin = @{ plain = 'la-255-nodev'; scoped = 'la-255-nodev-scoped'; caunk = 'la-255-nodev-caunk' }[$lbShape]
         @{ Case = "lb-255-$lbShape-absent"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneAbsent}'); Chip = 'same'; Savings = 'same'; Confidence = $(if ($lbShape -eq 'scoped') { 'Review' } else { 'Medium' }); Limit = 9 }
+        @{ Case = "lb-255-$lbShape-notcovered"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneNotCovered}'); Chip = 'same'; Savings = 'same'; Confidence = $(if ($lbShape -eq 'scoped') { 'Review' } else { 'Medium' }); Limit = 9 }
         @{ Case = "lb-255-$lbShape-possible"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNonePossible}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Limit = 9 }
         @{ Case = "lb-255-$lbShape-netted"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneNetted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Limit = 9 }
         @{ Case = "lb-255-$lbShape-unknown"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneScope0}', '{UnknownScope1}', '{UnknownScope2}'); Tail = @($(if ($lbShape -eq 'scoped') { '{Conditional255Scoped}' } else { '{Conditional255}' })); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
@@ -3495,9 +3496,9 @@ $lbRows225 = @(
 $lbMeasured = @{
     'lb-260-plain-absent' = 5; 'lb-260-plain-notcovered' = 5; 'lb-260-plain-possible' = 5; 'lb-260-plain-zero' = 5; 'lb-260-plain-unknown' = 7; 'lb-260-plain-unknownother' = 7; 'lb-260-plain-unreach' = 7
     'lb-260-long-absent' = 9; 'lb-260-long-notcovered' = 9; 'lb-260-long-possible' = 9; 'lb-260-long-zero' = 8; 'lb-260-long-unknown' = 10; 'lb-260-long-unknownother' = 10; 'lb-260-long-unreach' = 10
-    'lb-255-plain-absent' = 7; 'lb-255-plain-possible' = 7; 'lb-255-plain-netted' = 7; 'lb-255-plain-unknown' = 10; 'lb-255-plain-unknownother' = 9; 'lb-255-plain-unreach' = 9
-    'lb-255-scoped-absent' = 8; 'lb-255-scoped-possible' = 8; 'lb-255-scoped-netted' = 8; 'lb-255-scoped-unknown' = 11; 'lb-255-scoped-unknownother' = 10; 'lb-255-scoped-unreach' = 10
-    'lb-255-caunk-absent' = 9; 'lb-255-caunk-possible' = 9; 'lb-255-caunk-netted' = 9; 'lb-255-caunk-unknown' = 12; 'lb-255-caunk-unknownother' = 11; 'lb-255-caunk-unreach' = 11
+    'lb-255-plain-absent' = 7; 'lb-255-plain-notcovered' = 7; 'lb-255-plain-possible' = 7; 'lb-255-plain-netted' = 7; 'lb-255-plain-unknown' = 10; 'lb-255-plain-unknownother' = 9; 'lb-255-plain-unreach' = 9
+    'lb-255-scoped-absent' = 8; 'lb-255-scoped-notcovered' = 8; 'lb-255-scoped-possible' = 8; 'lb-255-scoped-netted' = 8; 'lb-255-scoped-unknown' = 11; 'lb-255-scoped-unknownother' = 10; 'lb-255-scoped-unreach' = 10
+    'lb-255-caunk-absent' = 9; 'lb-255-caunk-notcovered' = 9; 'lb-255-caunk-possible' = 9; 'lb-255-caunk-netted' = 9; 'lb-255-caunk-unknown' = 12; 'lb-255-caunk-unknownother' = 11; 'lb-255-caunk-unreach' = 11
     'lb-255-dev-netted' = 7; 'lb-255-dev-possible' = 8; 'lb-255-dev-unknown' = 10; 'lb-255-dev-unreach' = 10; 'lb-255-unloaded-netted' = 8; 'lb-255-unloaded-unknown' = 10
 }
 foreach ($lbRow in (@($lbRows260) + @($lbRows255))) { $lbRow.Limit = $lbMeasured[$lbRow.Case] }
@@ -3522,6 +3523,7 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
             Conditional255     = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{GROSS255}/yr, shown for comparison only, not booked here.'
             Conditional255Scoped = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{PRE255SCOPED}/yr, shown for comparison only, not booked here.'
             DevicesNoneAbsent  = 'No Intune-enrolled devices were found for this account and no Intune app protection or app configuration policy is configured in this tenant, so no Intune dependency was detected.'
+            DevicesNoneNotCovered = 'No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but none is assigned to this account.'
             DevicesNonePossible = 'No Intune-enrolled devices were found for this account, but an Intune app protection policy exists in this tenant and whether it applies to this account could not be determined, so confirm it before downgrading.'
             DevicesNoneNetted  = 'No Intune-enrolled devices were found for this account, but Intune app protection applies to it, so this comparison keeps that protection through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
             DevicesNoneScope0  = 'No Intune-enrolled devices were found for this account.'
@@ -3599,14 +3601,14 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
         # (the file-level $script:cwHasNode is a discovery-phase variable: the run phase asks again)
         [bool](Get-Command node -ErrorAction SilentlyContinue) | Should -BeTrue -Because 'the cards below are rendered through the emitted dashboard JavaScript'
         foreach ($name in @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' })) { $script:cwCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
-        @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' }).Count | Should -Be 52 -Because 'the 260, 255 and 225 cases below (46 before the unresolved-reach cases of 2026-11-07, six more): nothing dropped out of the build'
+        @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' }).Count | Should -Be 55 -Because 'the 260, 255 and 225 cases below (46 before the unresolved-reach cases of 2026-11-07, six more, then the three 255 not-covered cases of the PR #397 review): nothing dropped out of the build'
     }
 
     It 'the cards over the 7-bullet budget are exactly the disclosed ones, each at its measured count (a limit cannot be raised without this list changing)' -ForEach @(@{ Measured = $lbMeasured }) {
         $over = @($Measured.GetEnumerator() | Where-Object { $_.Value -gt 7 } | ForEach-Object { $_.Key } | Sort-Object)
-        $over.Count | Should -Be 27 -Because '22 before the five over-budget unresolved-reach cards of 2026-11-07 (260 long, 255 plain, scoped, caunk and dev)'
+        $over.Count | Should -Be 29 -Because '22 before the five over-budget unresolved-reach cards of 2026-11-07 (260 long, 255 plain, scoped, caunk and dev), then the 255 scoped and caunk not-covered cards of the PR #397 review, at their absent twins'' counts'
         @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-260-plain-*' -and $_.Value -gt 7 }).Count | Should -Be 0 -Because '260''s plain card stays within the budget in every state'
-        @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-255-*' -and $_.Value -gt 7 }).Count | Should -Be 20 -Because 'sixteen before the four unresolved-reach cards of 2026-11-07 (plain, scoped, caunk, dev), each of which is withheld like an UNKNOWN card and over the budget by the same sentences'
+        @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-255-*' -and $_.Value -gt 7 }).Count | Should -Be 22 -Because 'sixteen before the four unresolved-reach cards of 2026-11-07 (plain, scoped, caunk, dev), each withheld like an UNKNOWN card and over the budget by the same sentences, and the scoped and caunk not-covered cards of the PR #397 review (two more), at their absent twins'' counts'
     }
     It 'the checks can FAIL: a 45-word bullet and a card of eight sentences are both refused' -Skip:(-not $script:cwHasNode) {
         { Assert-LbWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'

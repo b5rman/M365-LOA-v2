@@ -896,14 +896,20 @@ function Get-IntuneAppProtectionState {
           Present   a complete enumeration that found at least one, and Scope says whether it reaches this account:
                       Covered          the account is in CoveredUpns, or ANY all-users policy does not exclude it
                       PossiblyCovered  not Covered, no unfinished read leaves its reach open (below), and the account is in PossiblyCoveredUpns (a
-                                       filtered assignment)
+                                       filtered include group) or some PossibleAllUsersExclusions entry (a policy whose all-users target is
+                                       filtered) does not name it
                       NotCovered       none of the above and every assignment was read, OR (owner 2026-11-07, per account) the scope was not fully
                                        read but the unfinished read leaves THIS account's reach resolved: it is not in UnresolvedUpns and every
                                        UnresolvedAllExcept entry (a policy whose reach an unfinished read left open for everyone but the accounts
                                        it is known not to reach) names it
                       Unresolved       none of the above and an unfinished read left this account's reach open (it is in UnresolvedUpns, or some
                                        UnresolvedAllExcept entry does not name it), or a list that decides it cannot be read (including either new
-                                       key missing: an older evidence object reads Unresolved), or the account cannot be identified
+                                       key missing: an older evidence object reads Unresolved; and a PossibleAllUsersExclusions that is present but
+                                       unreadable -- text, a dictionary, a null entry -- because whether a filtered all-users policy reaches the
+                                       account is then unknown), or the account cannot be identified
+
+        A MISSING PossibleAllUsersExclusions key reads as an empty list: no collector before the one that added the key emitted a filtered all-users
+        policy as such (it recorded it as certain), so an older evidence object has none to name.
 
         Completeness is decided ONLY through Test-EvidenceEnumerationComplete: an empty list is an absence only when every page was read, and the count
         is consulted after that question has been answered, never before. Property-guarded throughout: it runs inside scenario Evaluate blocks, where
@@ -981,6 +987,9 @@ function Get-IntuneAppProtectionState {
     if (([System.Collections.IDictionary]$ev).Contains('PossiblyCoveredUpns')) { $possibleSet = $ev['PossiblyCoveredUpns'] }
     $allUsers = $null
     if (([System.Collections.IDictionary]$ev).Contains('AllUsersPolicyExclusions')) { $allUsers = $ev['AllUsersPolicyExclusions'] }
+    # A missing key is an empty list (see the docstring); a PRESENT key holding anything but a list of sets is unreadable.
+    $possibleAll = @()
+    if (([System.Collections.IDictionary]$ev).Contains('PossibleAllUsersExclusions')) { $possibleAll = $ev['PossibleAllUsersExclusions'] }
     $unresolvedSet = $null
     if (([System.Collections.IDictionary]$ev).Contains('UnresolvedUpns')) { $unresolvedSet = $ev['UnresolvedUpns'] }
     $unresolvedAll = $null
@@ -998,6 +1007,17 @@ function Get-IntuneAppProtectionState {
             elseif ($membership -eq 'unreadable') { $allUsersReadable = $false }
         }
     }
+    # A filtered all-users policy possibly reaches the account unless the account is in that policy's exclusions. A value or an entry that cannot be read
+    # leaves the account's possible coverage unknown (never NotCovered): it counts as open below.
+    $reachedByPossibleAll = $false
+    $possibleAllReadable = ($possibleAll -is [System.Collections.IEnumerable]) -and ($possibleAll -isnot [string]) -and ($possibleAll -isnot [System.Collections.IDictionary])
+    if ($possibleAllReadable) {
+        foreach ($exclusions in $possibleAll) {
+            $membership = Get-LoaUpnSetMembership -Set $exclusions -Upn $upn
+            if ($membership -eq 'no') { $reachedByPossibleAll = $true }
+            elseif ($membership -eq 'unreadable') { $possibleAllReadable = $false }
+        }
+    }
     $scopeComplete = $false
     $scopeReadable = $false
     if (([System.Collections.IDictionary]$ev).Contains('ScopeComplete')) { $rawScope = $ev['ScopeComplete']; $scopeReadable = ($rawScope -is [bool]); $scopeComplete = ($scopeReadable -and $rawScope) }
@@ -1006,7 +1026,7 @@ function Get-IntuneAppProtectionState {
     # policy an unfinished read left open for every account but the ones it does not concern has not been shown not to concern it (UnresolvedAllExcept),
     # or what decides that cannot be read. A ScopeComplete that is not a real boolean (missing, text) is a flag nobody can read, so the lists that depend on
     # it cannot be trusted to be exhaustive: open.
-    $open = -not $scopeReadable -or ($inUnresolved -ne 'no') -or ($inCovered -eq 'unreadable') -or ($inPossible -eq 'unreadable') -or -not $allUsersReadable
+    $open = -not $scopeReadable -or ($inUnresolved -ne 'no') -or ($inCovered -eq 'unreadable') -or ($inPossible -eq 'unreadable') -or -not $allUsersReadable -or -not $possibleAllReadable
     $openPolicyListReadable = ($unresolvedAll -is [System.Collections.IEnumerable]) -and ($unresolvedAll -isnot [string]) -and ($unresolvedAll -isnot [System.Collections.IDictionary])
     if (-not $openPolicyListReadable) { $open = $true }
     else {
@@ -1020,8 +1040,8 @@ function Get-IntuneAppProtectionState {
     # account covered for certain; then PossiblyCovered; then NotCovered, on a complete read or one whose unfinished part does not concern the account (rule 2).
     if ($inCovered -eq 'yes' -or $reachedByAllUsers) { $result.Scope = 'Covered' }
     elseif (-not $scopeComplete -and $open) { $result.Scope = 'Unresolved' }
-    elseif ($inPossible -eq 'yes') { $result.Scope = 'PossiblyCovered' }
-    elseif ($scopeComplete -and $inCovered -eq 'no' -and $inPossible -eq 'no' -and $allUsersReadable) { $result.Scope = 'NotCovered' }
+    elseif ($inPossible -eq 'yes' -or $reachedByPossibleAll) { $result.Scope = 'PossiblyCovered' }
+    elseif ($scopeComplete -and $inCovered -eq 'no' -and $inPossible -eq 'no' -and $allUsersReadable -and $possibleAllReadable) { $result.Scope = 'NotCovered' }
     elseif ($open) { $result.Scope = 'Unresolved' }
     else { $result.Scope = 'NotCovered' }
     return $result

@@ -6519,11 +6519,11 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
             # -Policies: one table per policy -- Type (the OData type's short name), Id, Assignments. Everything else the collector reads answers with an empty list.
             param([Parameter(Mandatory)][hashtable[]]$Policies, [Parameter(Mandatory)][scriptblock]$Groups)
             $typeUri = @{
-                iosManagedAppProtection               = 'v1.0/deviceAppManagement/iosManagedAppProtections?$expand=assignments'
-                androidManagedAppProtection           = 'v1.0/deviceAppManagement/androidManagedAppProtections?$expand=assignments'
-                targetedManagedAppConfiguration       = 'v1.0/deviceAppManagement/targetedManagedAppConfigurations?$expand=assignments'
-                mdmWindowsInformationProtectionPolicy = 'v1.0/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
-                defaultManagedAppProtection           = 'v1.0/deviceAppManagement/defaultManagedAppProtections'
+                iosManagedAppProtection               = 'beta/deviceAppManagement/iosManagedAppProtections?$expand=assignments'
+                androidManagedAppProtection           = 'beta/deviceAppManagement/androidManagedAppProtections?$expand=assignments'
+                targetedManagedAppConfiguration       = 'beta/deviceAppManagement/targetedManagedAppConfigurations?$expand=assignments'
+                mdmWindowsInformationProtectionPolicy = 'beta/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
+                defaultManagedAppProtection           = 'beta/deviceAppManagement/defaultManagedAppProtections'
             }
             $global:LoaYurRoutes = @{}
             $global:LoaYurRoutes['v1.0/deviceAppManagement/managedAppPolicies'] = @{ value = @($Policies | ForEach-Object { @{ id = $_.Id; '@odata.type' = "#microsoft.graph.$($_.Type)" } }) }
@@ -6565,6 +6565,13 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
             @{ Type = 'targetedManagedAppConfiguration'; Id = 'P-T-1'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget), (New-YurAssign exclusionGroupAssignmentTarget $g1)) }
             @{ Type = 'iosManagedAppProtection'; Id = 'P-I-3'; Assignments = @(New-YurAssign groupAssignmentTarget $g4 'include') }
         ) -Groups { Set-YurGroup -Id $g1 -Members @('zed@contoso.com', 'yuri@contoso.com') -FailAtPage 2; Set-YurGroup -Id $g4 -Members @('yuri@contoso.com') }
+
+        # World E (Codex review of PR #397): ONE all-users policy whose target is FILTERED, its exclusion group read to its end (it excludes yuri). A filter leaves the
+        # reach indeterminate on a COMPLETE read, so an account it does not exclude is possibly covered, never covered for certain.
+        $g5 = 'aaaaaaaa-aaaa-aaaa-aaaa-000000000005'
+        $script:yurWorldE = Build-YurEvidence -Policies @(
+            @{ Type = 'targetedManagedAppConfiguration'; Id = 'P-T-5'; Assignments = @((New-YurAssign allLicensedUsersAssignmentTarget -FilterType 'include'), (New-YurAssign exclusionGroupAssignmentTarget $g5)) }
+        ) -Groups { Set-YurGroup -Id $g5 -Members @('yuri@contoso.com') }
 
         function script:New-YurContext {
             param([string]$Upn, [string]$Sku, [switch]$Idle)
@@ -6725,6 +6732,35 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
         (Get-YurStamp $e3[0]) | Should -BeExactly (Get-YurStamp $twinE3)
         (Get-YurStamp $e3[0]) | Should -Not -BeExactly '' -Because 'non-vacuity: the twin stamps its claim'
         $e3[0].Text | Should -BeLike '*An Intune app protection policy exists in this tenant*'
+    }
+
+    It 'CONTROL, rule 4 for a FILTERED ALL-USERS policy read in full (Codex review): an account it does not exclude keeps the twin''s full figure at Review with its claim stamp, through 255, 256 and 260 together and the row; the account it excludes is NotCovered' -ForEach @(
+        @{ Sku = 'SPE_E3'; Twin = 'yurTwinE3'; Idle = $false; MustFire = 'E3_TO_E1' }
+        @{ Sku = 'SPB'; Twin = 'yurTwinSpb'; Idle = $false; MustFire = 'EXO_ONLY_DOWNGRADE' }
+        @{ Sku = 'SPB (no email)'; Twin = 'yurTwinIdleSpb'; Idle = $true; MustFire = 'BIZ_PREMIUM_WASTE' }
+    ) {
+        $e = $script:yurWorldE
+        $e.ScopeComplete | Should -BeTrue
+        $e.AllUsersPolicyExclusions.Count | Should -Be 0 -Because 'a filtered all-users policy is not certain for anybody'
+        $e.PossibleAllUsersExclusions.Count | Should -Be 1
+        $skuName = ($Sku -replace ' .*$', '')
+        $seat = Get-YurSeat -Upn 'filtered@contoso.com' -Sku $skuName -Evidence $e -Idle:$Idle
+        $twin = Get-Variable -Name $Twin -Scope Script -ValueOnly
+        $seat.Scope | Should -BeExactly 'PossiblyCovered'
+        $card = @($seat.Recs | Where-Object { $_.Tag -eq $MustFire })
+        $twinCard = @($twin.Recs | Where-Object { $_.Tag -eq $MustFire })
+        $card.Count | Should -Be 1
+        $twinCard.Count | Should -Be 1 -Because 'non-vacuity: the NOT-RUN twin reaches the card'
+        $card[0].Savings | Should -BeOfType ([decimal])
+        $card[0].Savings | Should -Be $twinCard[0].Savings -Because 'a reach left open on a COMPLETE read keeps the figure'
+        $card[0].Savings | Should -BeGreaterThan 0
+        $card[0].Confidence | Should -BeExactly 'Review'
+        (Get-YurStamp $card[0]) | Should -BeExactly (Get-YurStamp $twinCard[0])
+        if ($MustFire -eq 'E3_TO_E1') { (Get-YurStamp $card[0]) | Should -Not -BeExactly '' -Because 'non-vacuity: 255 stamps its claim (256 and 260 stamp none)' }
+        $card[0].Text | Should -BeLike '*An Intune app protection policy exists in this tenant*'
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -Be $twin.Row.'Estimated Annual Savings (EUR)' -Because 'the row books the full figure'
+        $excluded = Get-YurSeat -Upn 'yuri@contoso.com' -Sku $skuName -Evidence $e -Idle:$Idle
+        $excluded.Scope | Should -BeExactly 'NotCovered' -Because 'the policy excludes her and every list was read to its end'
     }
 
     It 'REVIEW FINDING, rule 1 before rule 4: yuri, whose reach the unfinished read left open, books nothing although another policy''s FILTERED assignment possibly reaches her' {

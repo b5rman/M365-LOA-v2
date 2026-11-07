@@ -1103,12 +1103,12 @@ Describe 'Orchestrator wiring -- the Intune app protection evidence (Lane B, B1)
         $result.Complete | Should -BeOfType ([bool]); $result.Complete | Should -BeFalse
         $result.FailureReason | Should -BeExactly 'NotRun'
     }
-    It 'gives the NOT-RUN default the fifteen keys of the contract, each of its type and empty or false, built afresh by every evaluation' {
+    It 'gives the NOT-RUN default the sixteen keys of the contract, each of its type and empty or false, built afresh by every evaluation' {
         $script:ipStatementText | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the computing statement must be found'
         $default = & $script:ipEvaluate $script:ipStatementText @{}
         $default | Should -BeOfType ([hashtable])
-        $expectedKeys = @('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'RegistrationsRead')
-        $default.Count | Should -Be $expectedKeys.Count -Because 'no key beyond the contract''s fifteen'
+        $expectedKeys = @('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'PossibleAllUsersExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'RegistrationsRead')
+        $default.Count | Should -Be $expectedKeys.Count -Because 'no key beyond the contract''s sixteen'
         foreach ($key in $expectedKeys) { $default.ContainsKey($key) | Should -BeTrue -Because "the default carries $key" }
         $default.Family | Should -BeOfType ([string]); $default.Family | Should -BeExactly 'IntuneAppProtection'
         $default.Loaded | Should -BeOfType ([bool]); $default.Loaded | Should -BeFalse
@@ -1121,6 +1121,8 @@ Describe 'Orchestrator wiring -- the Intune app protection evidence (Lane B, B1)
         $default.ScopeComplete | Should -BeOfType ([bool]); $default.ScopeComplete | Should -BeFalse
         ($default.AllUsersPolicyExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
         $default.AllUsersPolicyExclusions.Count | Should -Be 0
+        ($default.PossibleAllUsersExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
+        $default.PossibleAllUsersExclusions.Count | Should -Be 0
         ($default.CoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
         $default.CoveredUpns.Count | Should -Be 0
         ($default.PossiblyCoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
@@ -1140,11 +1142,13 @@ Describe 'Orchestrator wiring -- the Intune app protection evidence (Lane B, B1)
         $second.UnresolvedUpns.Contains('c@x.test') | Should -BeTrue -Because 'UnresolvedUpns ignores case'
         $second.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new())
         $second.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new())
+        $second.PossibleAllUsersExclusions.Add([System.Collections.Generic.HashSet[string]]::new())
         $default.CoveredUpns.Count | Should -Be 0 -Because 'a second evaluation must not share its collections with the first'
         $default.PossiblyCoveredUpns.Count | Should -Be 0
         $default.UnresolvedUpns.Count | Should -Be 0 -Because 'a second evaluation must not share UnresolvedUpns with the first'
         $default.UnresolvedAllExcept.Count | Should -Be 0 -Because 'a second evaluation must not share UnresolvedAllExcept with the first'
         $default.AllUsersPolicyExclusions.Count | Should -Be 0
+        $default.PossibleAllUsersExclusions.Count | Should -Be 0 -Because 'a second evaluation must not share PossibleAllUsersExclusions with the first'
     }
 }
 

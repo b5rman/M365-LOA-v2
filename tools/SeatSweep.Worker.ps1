@@ -322,14 +322,15 @@ function ConvertTo-SweepIntuneAppProtection {
     #   Required   Loaded, Complete, ScopeComplete [bool]; FailureReason [string]; PolicyCount [int]
     #   Optional   RegistrationsRead [bool] (false); UnreadSources, UnsupportedTypes, CoveredUpns, PossiblyCoveredUpns, UnresolvedUpns [array of string] (empty);
     #              TypeCounts [table of type name -> [int] count] (empty); AllUsersPolicyExclusions [array of @{ ExcludedUpns = @(UPNs) }] (none), one table per assigned
-    #              policy that reaches every user whose exclusions were all read; UnresolvedAllExcept [array of @{ KnownNotReached = @(UPNs) }] (none), one table per
+    #              policy that reaches every user whose exclusions were all read; PossibleAllUsersExclusions [array of @{ ExcludedUpns = @(UPNs) }] (none), the same
+    #              table for a policy whose all-users target is FILTERED (possible coverage, not certain); UnresolvedAllExcept [array of @{ KnownNotReached = @(UPNs) }] (none), one table per
     #              policy whose reach an unfinished read left open for every account except those. The sets hold lower-case UPNs, as the collector's do.
     param(
         [Parameter(Mandatory)][hashtable]$Plain,
         [Parameter(Mandatory)][string]$Trait
     )
     $fields = @('Loaded', 'Complete', 'FailureReason', 'PolicyCount', 'ScopeComplete', 'RegistrationsRead', 'UnreadSources', 'TypeCounts', 'UnsupportedTypes',
-                'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept')
+                'AllUsersPolicyExclusions', 'PossibleAllUsersExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept')
     foreach ($key in $Plain.Keys) {
         if ($key -notin $fields) { throw "Trait '$Trait': _IntuneAppProtection names '$key', which is not a field of the evidence (the fields: $($fields -join ', '))" }
     }
@@ -378,18 +379,24 @@ function ConvertTo-SweepIntuneAppProtection {
         }
     }
     # One entry per assigned policy that reaches every user, each holding the UPNs of that policy's exclusion groups (an empty set when it excludes nobody).
-    $allUsers = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
-    if ($null -ne $Plain['AllUsersPolicyExclusions']) {
-        if ($Plain['AllUsersPolicyExclusions'] -isnot [array]) { throw "Trait '$Trait': _IntuneAppProtection.AllUsersPolicyExclusions must be an array of @{ ExcludedUpns = @(...) }" }
-        foreach ($policy in $Plain['AllUsersPolicyExclusions']) {
+    # PossibleAllUsersExclusions has the same form: one entry per policy whose all-users target is filtered.
+    $addExclusionTables = {
+        param($Value, $Into, [string]$Field)
+        if ($null -eq $Value) { return }
+        if ($Value -isnot [array]) { throw "Trait '$Trait': _IntuneAppProtection.$Field must be an array of @{ ExcludedUpns = @(...) }" }
+        foreach ($policy in $Value) {
             if ($policy -isnot [hashtable] -or $policy.Count -ne 1 -or -not $policy.ContainsKey('ExcludedUpns')) {
-                throw "Trait '$Trait': _IntuneAppProtection.AllUsersPolicyExclusions holds an entry that is not @{ ExcludedUpns = @(...) } and nothing else"
+                throw "Trait '$Trait': _IntuneAppProtection.$Field holds an entry that is not @{ ExcludedUpns = @(...) } and nothing else"
             }
             $excluded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            & $addStrings $policy['ExcludedUpns'] $excluded 'AllUsersPolicyExclusions.ExcludedUpns' $true
-            $allUsers.Add($excluded)
+            & $addStrings $policy['ExcludedUpns'] $excluded "$Field.ExcludedUpns" $true
+            $Into.Add($excluded)
         }
     }
+    $allUsers = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+    & $addExclusionTables $Plain['AllUsersPolicyExclusions'] $allUsers 'AllUsersPolicyExclusions'
+    $possibleAllUsers = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+    & $addExclusionTables $Plain['PossibleAllUsersExclusions'] $possibleAllUsers 'PossibleAllUsersExclusions'
     # One entry per policy whose reach an unfinished read left open for every account except the ones in the entry (an empty set when nothing is known).
     $unresolvedAll = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
     if ($null -ne $Plain['UnresolvedAllExcept']) {
@@ -410,7 +417,7 @@ function ConvertTo-SweepIntuneAppProtection {
     }
     if (-not $Plain['Complete'] -and [string]::IsNullOrWhiteSpace($Plain['FailureReason'])) { throw "Trait '$Trait': _IntuneAppProtection is not Complete, so it must state a FailureReason" }
     if ($typeTotal -ne $Plain['PolicyCount']) { throw "Trait '$Trait': _IntuneAppProtection.TypeCounts adds up to $typeTotal, but PolicyCount is $($Plain['PolicyCount'])" }
-    if ($allUsers.Count -gt $Plain['PolicyCount']) { throw "Trait '$Trait': _IntuneAppProtection states more all-users policies ($($allUsers.Count)) than policies ($($Plain['PolicyCount']))" }
+    if (($allUsers.Count + $possibleAllUsers.Count) -gt $Plain['PolicyCount']) { throw "Trait '$Trait': _IntuneAppProtection states more all-users policies ($($allUsers.Count + $possibleAllUsers.Count)) than policies ($($Plain['PolicyCount']))" }
     # The collector never reports a complete scope on a failed enumeration (ScopeComplete = scope read AND Complete).
     if ($Plain['ScopeComplete'] -and -not $Plain['Complete']) { throw "Trait '$Trait': _IntuneAppProtection.ScopeComplete cannot be true when Complete is false" }
     # A read that left an account's reach open is a read that did not finish: the collector reports a complete scope only when nothing is left open.
@@ -428,6 +435,7 @@ function ConvertTo-SweepIntuneAppProtection {
         UnsupportedTypes         = [string[]]$unsupported.ToArray()
         ScopeComplete            = [bool]$Plain['ScopeComplete']
         AllUsersPolicyExclusions = $allUsers
+        PossibleAllUsersExclusions = $possibleAllUsers
         CoveredUpns              = $covered
         PossiblyCoveredUpns      = $possible
         UnresolvedUpns           = $unresolved
