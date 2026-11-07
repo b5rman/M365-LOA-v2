@@ -614,6 +614,7 @@
         }
 
         [decimal]$compAddon = 0; $complianceNote = ""
+        $mamLeg255 = $null   # Lane B (B2): set only by the Microsoft 365 E3 branch below; Office 365 E3 has no Intune to lose
         if ($userE3Family -in @('SPE_E3', 'MICROSOFT365_E3')) {
             # cubic PR #153 (round 3): SOURCE CAPABILITY and OBSERVED DEPENDENCY are two
             # different facts and must never share a variable.
@@ -639,7 +640,20 @@
             # AIP is genuinely unmeasurable -- there is no per-user label-usage signal in any
             # report this tool collects -- so it is the only item left as an ask, and it now
             # says WHY rather than implying the reader should have expected an answer.
-            $intuneFinding = Get-IntuneDependencyFinding -Ctx $ctx -Tenant $tenant
+            #
+            # LANE B (B2) -- THE INTUNE APP-PROTECTION LEG. "No enrolled devices" is a statement about device management only: Intune app protection
+            # (MAM) works without enrollment, and Office 365 E1 carries no Intune at all. Once the collector has run (TenantContext.IntuneAppProtection)
+            # Helpers' Get-IntuneAppProtectionLeg reads it for THIS account, and the sentence below folds the result in. Computed here, AFTER the Conditional
+            # Access / Defender for Office 365 netting above ($compAddon stays exactly what it was, so the CA / MDO prose is untouched) and after every gate
+            # and hedge of the file, which is why it can never revive a card another rule withholds. Only this branch: Office 365 E3 carries no Intune, so
+            # the ENTERPRISEPACK branch has no leg and its text is unchanged. Survival is the shared test over the prior-claim-filtered pool, read per
+            # licence when the inventory says which licence has a plan off (the CA / MDO survivors above keep the flat reading they always had).
+            $licenseOff255 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+            $mamLeg255 = Get-IntuneAppProtectionLeg -Ctx $ctx -Tenant $tenant -RemovedSku $userE3 -TargetSku $e1Sku -SurvivorPool $survivorPool255 -DisabledPlans $disabledPlans255 -LicenseOffTokens $licenseOff255 -MonthlyBefore ($delta - $compAddon)
+            $intuneFinding = Get-IntuneDependencyFinding -Ctx $ctx -Tenant $tenant -Leg $mamLeg255 -TargetName $e1Name
+            # What the compliance add-on cost was netted out of: "the savings figure below" where the card prints one (an UNKNOWN card prints its comparison figure, as master's own hedged
+            # cards do), and the thing itself where the deduction has consumed the figure or Intune Plan 1 has no price, so the card prints none.
+            $nettedOutOf255 = if ($mamLeg255.Kind -eq 'Zero' -or $mamLeg255.Kind -eq 'NoPrice') { 'what this downgrade would be worth' } else { 'the savings figure below' }
             # AIP: label USAGE per user is genuinely unmeasurable (audit-log only), but label
             # EXISTENCE is already collected every run and was going unused here. On a tenant
             # with no labels configured the hedge disappears entirely -- nobody can be
@@ -693,7 +707,7 @@
                 default { ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1] }
             }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of $nettedOutOf255.$intuneFinding$caUnknownNote$aipAsk"
             } else {
                 $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
@@ -727,6 +741,28 @@
         # euro (verified live on this expression shape, PS 7.5). See 256-ExoOnlyDowngrade's
         # identical NOTE.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
+
+        # LANE B (B2) -- what the Intune leg does to the figure and the card, decided HERE, before any sentence that quotes the figure (the zero-fork
+        # rule: the voice and the booking agree). $netBeforeMam255 is the figure as the Conditional Access / Defender for Office 365 netting left it.
+        #   NOT RUN, ABSENT, NOT COVERED, POSSIBLE, a licence that keeps Intune: the figure stands (POSSIBLE asks for Review).
+        #   Netted:         the loaded Intune Plan 1 price is deducted once from the monthly saving, in addition to the CA / MDO add-back above, and the net is
+        #                   booked at Review.
+        #   Zero / NoPrice: nothing is booked (the deduction takes the whole saving, or Intune Plan 1 has no price on file); the card is visible at Review
+        #                   and quotes no figure at all. On the shipped list Zero is unreachable for Microsoft 365 E3 (the pair saves at least 30.55 a month,
+        #                   the CA, MDO and Intune add-backs come to 15.04 at most); a synthetic price list reaches it, and the tests pin it.
+        #   UNKNOWN:        Savings 0 at Review, no deduction on a guess, the figure only as a comparison, no claim stamp (the stamp follows Savings > 0).
+        $netBeforeMam255 = $netAnnualSave
+        $mamKind255 = ''
+        $mamWithhold255 = $false
+        $mamNoFigure255 = $false
+        $mamForcesReview255 = $false
+        if ($null -ne $mamLeg255) {
+            $mamKind255 = [string]$mamLeg255.Kind
+            $mamWithhold255 = [bool]$mamLeg255.Withhold
+            $mamForcesReview255 = ([bool]$mamLeg255.Review -or $mamWithhold255)
+            if ($mamKind255 -eq 'Netted') { $netAnnualSave = [decimal]$mamLeg255.NetAnnual }
+            elseif ($mamKind255 -eq 'Zero' -or $mamKind255 -eq 'NoPrice') { $netAnnualSave = [decimal]0; $mamNoFigure255 = $true }
+        }
 
         # $e1Name (resolved just below $e3Name above -- BF-092 moved it up so the compliance
         # notes share the one resolution) is what the measured-mailbox branch of $mbxNote
@@ -809,6 +845,10 @@
         $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku $e1Sku -SkuData $tenant.SkuData -RequireSourceHadTeams
         $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $e1Sku -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
+        # Lane B (B2): the two hedged arms below quote the figure as prose ("freeing approximately ..."), so they follow the Intune leg too: the net
+        # after the deduction, and no figure at all where the deduction consumed it (UNKNOWN keeps the pre-leg figure: it is a comparison already).
+        $freeClause255 = if ($mamNoFigure255) { "" } else { ", freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr" }
+
         $rec = [Recommendation]::new()
         # PR S4: the booked branch below interpolates $actNote255 itself, ahead of its
         # trailing money sentence; the two hedged branches have no trailing money sentence
@@ -847,6 +887,9 @@
             #     delta is 13.91/mo (Office 365 E3 (no Teams) 19.79 -> Office 365 E1 (no
             #     Teams) 5.88) against at most 8.14/mo of add-back (Entra ID P1 6.41 + MDO P1
             #     1.73), so the floor is unreachable and a guard would be unfalsifiable code.
+            #     (Lane B, B2: the Intune Plan 1 deduction can consume a figure the same way, and
+            #     $mamNoFigure255 (set above) handles it -- that arm is reachable on a synthetic
+            #     price list, where this floor still is not.)
             #     260's IS reachable (6.36 delta vs the same 8.14) -- and since the
             #     2026-08-28 owner decision, 260 SUPPRESSES that whole card rather than
             #     guarding the label: a fully netted seat is correctly licensed and
@@ -860,9 +903,21 @@
             #     the bullet list: "Desktop app access and Plan 2 features may" is a near-miss
             #     against the renderers' closed isAdvisory set ("Desktop app access may"),
             #     pinned as such in tests/HeatmapHtml.Tests.ps1.
-            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255 ${e5Xref255}Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))."
+            #
+            # Lane B (B2): the last sentence follows the Intune leg. With no leg (or one that moves nothing) it is the money sentence above, byte for
+            # byte. An UNKNOWN read withholds the saving, so the figure is a comparison and carries no label the euro badge matches; a deduction that
+            # takes the whole saving (or has no price to deduct) leaves no figure to quote, only the reason in $complianceNote. The splice of the E5
+            # cross-reference stays ONE (the braced form the pin on "every arm" counts), whatever the last sentence is.
+            $moneyTail255 = "Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))."
+            if ($mamWithhold255) {
+                $moneyTail255 = (Get-IntuneAppProtectionSentence -Leg $mamLeg255 -Form Conditional -Annual $netBeforeMam255).TrimStart()
+            } elseif ($mamNoFigure255) {
+                $moneyTail255 = ""
+            }
+            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255 ${e5Xref255}$moneyTail255"
+            if ($mamNoFigure255) { $rec.Text = $rec.Text.TrimEnd() }   # no money sentence: nothing trails the last one
             $bookedPath255 = $true
-            $rec.Savings = $netAnnualSave
+            $rec.Savings = if ($mamWithhold255) { [decimal]0 } else { $netAnnualSave }
         } elseif ($exoDataVerified255 -or $holdAnswered255) {
             # Code-review follow-up (cubic): reached only when EXO IS verified (mailbox
             # data is real, so this branch cannot ALSO be the determined-no-mailbox case --
@@ -876,10 +931,10 @@
             # EXO-unverified branch below -- $mailboxSizeUnknown is ALSO true whenever EXO
             # itself is unverified (a null size with no verified data at all), and that
             # broader, genuinely-unmeasured case must keep the original wording.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote ${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote ${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         } else {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. ${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. ${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         }
         # FU-12: the twin of 190-Arbitrage's identical addition, byte-identical wording. This
@@ -897,7 +952,8 @@
         # sentence (the renderer chips only a trailing figure). The wording is untouched --
         # it is byte-identical with 190-Arbitrage's twin and drift-guarded as such.
         if (-not $bookedPath255) { $rec.Text += $actNote255 }
-        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255)) { 'Review' } else { 'Medium' }
+        # Lane B (B2): a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone.
+        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255) -or $mamForcesReview255) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         # BF-146 producer stamp (batch-B class (b)). $userE3 is the FIRST held E3Suites
         # spelling (:36) and everything downstream -- price, target, netting, name -- keys on

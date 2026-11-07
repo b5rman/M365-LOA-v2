@@ -26,8 +26,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 344,624 seats
-# (362 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-03 (the Intune app-protection evidence of Lane B, B1: the TenantContext key IntuneAppProtection, which
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 350,336 seats
+# (368 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-03, later (Lane B, B2: scenario 256's Exchange-only downgrade reads the Intune app-protection evidence
+# too, on routes the email-only evidence seats never take) added one trait, exoUnverified (Exchange Online not connected on the seat's own tenant), and six shapes: the email-only
+# member on a litigation hold (256's Plan 2 route) and with Exchange unverified (256's Plan 1 vs Plan 2 comparison at Savings 0), each without the evidence, covered by a policy,
+# and refused for lack of consent; no stack -- 2026-11-03 (the Intune app-protection evidence of Lane B, B1: the TenantContext key IntuneAppProtection, which
 # scenarios 260 and 255 will read to decide whether taking Intune away -- Business Premium -> Business Standard, Microsoft 365 E3 -> Office 365 E1 -- is safe for an account with no
 # enrolled device; at this change nothing reads it, so each new seat books exactly as its base seat) added the worker op _IntuneAppProtection, seven traits (mamAbsent, mamCovered,
 # mamPossible, mamUnresolved, mamNotCovered, mamUnknownScope, mamUnknownPaging) and fourteen shapes, each trait on the two base seats that book the arms the evidence decides,
@@ -1036,6 +1039,10 @@
             UnreadSources = @('managedAppPolicies')
             TypeCounts = @{ iosManagedAppProtection = 1 }
             AllUsersPolicyExclusions = @( @{ ExcludedUpns = @() } ) } }
+        # 2026-11-03, Lane B (B2): Exchange Online not connected this run (a -SkipEXO run, or a failed connection) on the seat's own tenant, so Test-ExoDataVerified reads false and
+        # 256 reaches the arm where hold and archive could not be checked and it compares Plan 1 with Plan 2 at Savings 0. No other seat could reach that arm: the shared tenant is
+        # connected.
+        exoUnverified = @{ _Tenant = @{ ExoConnected = $false } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -1617,6 +1624,15 @@
         nonGuestEmailOnlyMamNotCovered = @('emailOnly', 'mamNotCovered')
         nonGuestEmailOnlyMamUnknownScope = @('emailOnly', 'mamUnknownScope')
         nonGuestEmailOnlyMamUnknownPaging = @('emailOnly', 'mamUnknownPaging')
+        # 2026-11-03, Lane B (B2): 256 (Exchange-only downgrade) reads the same evidence on two routes the email-only seat above never takes. A litigation hold routes it to Exchange
+        # Online Plan 2; Exchange not connected (exoUnverified) puts it on the arm that compares Plan 1 with Plan 2 and books 0. Each route carries the covered account (the Intune
+        # Plan 1 deduction, on the Plan 2 comparison too) and the refused read (UNKNOWN: Savings 0, no claim stamp), beside the route without the evidence as its control.
+        nonGuestEmailOnlyHold = @('emailOnly', 'hold')
+        nonGuestEmailOnlyHoldMamCovered = @('emailOnly', 'hold', 'mamCovered')
+        nonGuestEmailOnlyHoldMamUnknownScope = @('emailOnly', 'hold', 'mamUnknownScope')
+        nonGuestEmailOnlyExoUnv = @('emailOnly', 'exoUnverified')
+        nonGuestEmailOnlyExoUnvMamCovered = @('emailOnly', 'exoUnverified', 'mamCovered')
+        nonGuestEmailOnlyExoUnvMamUnknownScope = @('emailOnly', 'exoUnverified', 'mamUnknownScope')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

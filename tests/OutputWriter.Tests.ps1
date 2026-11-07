@@ -1825,3 +1825,259 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
         [decimal]::Parse($back.'Unassessed Licence Claimed (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) | Should -Be 1092.00
     }
 }
+
+Describe 'Build-UserRow -- the Intune app-protection leg reaches the row as booked: the net counts, a withheld or consumed saving counts as 0 (Lane B, B2, 2026-11-03)' {
+    BeforeAll {
+        # 255 (Microsoft 365 E3 to Office 365 E1) and 260 (Business Premium to Business Standard) run for real; the cards they write go through Build-UserRow and the CSV writer.
+        # The evidence is the collector's shape (Lane B, B1); the states are the ones whose money differs: NOT RUN (master's figure), PRESENT and reaching the account (the net, or the
+        # zero card), UNKNOWN (nothing booked, the figure only as prose).
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:lbwScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+        $script:lbwInv = [System.Globalization.CultureInfo]::InvariantCulture
+
+        function script:New-LbwEvidence {
+            param([Parameter(Mandatory)][string]$Shape)
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                RegistrationsRead = $true
+            }
+            switch ($Shape) {
+                'Absent'       { $ev.PolicyCount = 0 }
+                'Covered'      { [void]$ev.CoveredUpns.Add('test@contoso.com') }
+                'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+        # A seat, a tenant, the real scenario, the real row.
+        function script:Get-LbwRow {
+            param([Parameter(Mandatory)][ValidateSet('E3_TO_E1', 'BIZ_PREMIUM_WASTE')][string]$Tag, [string]$Evidence = '')
+            $sku = if ($Tag -eq 'E3_TO_E1') { 'SPE_E3' } else { 'SPB' }
+            $annual = [math]::Round(([decimal](Get-SkuMonthlyPrice $sku)) * 12, 2)
+            $ctx = New-MinimalUserContext -AssignedSkus $sku -AnnualCost $annual -MonthlyCost ([decimal](Get-SkuMonthlyPrice $sku)) -LicenseFriendly (Resolve-SkuFriendlyName $sku)
+            $ctx.IsAccountEnabled = $true; $ctx.UsesDesktop = $false; $ctx.MailboxSizeMB = 5000; $ctx.ManagedDeviceCount = 0; $ctx.MatchedScopedCaPolicy = $false
+            $tenant = @{
+                SkuData = (& (Get-Module Helpers) { $script:SkuData })
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+                ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
+            }
+            if ($Evidence) { $tenant.IntuneAppProtection = New-LbwEvidence $Evidence }
+            $scenario = @($script:lbwScenarios | Where-Object { $_.Tag -eq $Tag })
+            $scenario.Count | Should -Be 1
+            $recs = @(Invoke-Scenarios -Scenarios $scenario -Context $ctx -TenantContext $tenant)
+            $recs.Count | Should -Be 1 -Because "the $Tag card is visible in every state, the zero card included"
+            $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData (New-MinimalSkuInventoryData)
+            return @{ Row = $row; Recs = $recs; Annual = $annual }
+        }
+        $script:lbwE3Gross = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $script:lbwE3Net = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+        $script:lbwBpGross = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+    }
+
+    It '255 before the collector ran books master''s figure: the whole pair (the control every other row is read against)' {
+        $r = Get-LbwRow -Tag 'E3_TO_E1'
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:lbwE3Gross
+        $script:lbwE3Gross | Should -BeGreaterThan $script:lbwE3Net -Because 'non-vacuity: the deduction moves the figure'
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Medium'
+    }
+
+    It '255 PRESENT and reaching the account books the NET on the row (Intune Plan 1 deducted once), at Review, in the card''s own category' {
+        $r = Get-LbwRow -Tag 'E3_TO_E1' -Evidence 'Covered'
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:lbwE3Net
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeLessThan $r.Annual -Because 'the net is inside the account''s cost, so the row cap does not cut it'
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Review'
+        $r.Row.'Assessment Category' | Should -BeExactly 'E3 to E1 Review'
+        $r.Row.'All Tags' | Should -BeLike '*E3_TO_E1*'
+        $r.Recs[0].Savings | Should -BeOfType ([decimal])
+        $r.Recs[0].Savings | Should -Be $script:lbwE3Net
+        (@($r.Recs[0].Metadata.FlaggedSkus) -join '|') | Should -BeExactly 'SPE_E3' -Because 'a booked card keeps its claim stamp'
+    }
+
+    It '255 ABSENT books master''s figure at master''s confidence (the card states the bounded absence and nothing moves)' {
+        $r = Get-LbwRow -Tag 'E3_TO_E1' -Evidence 'Absent'
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:lbwE3Gross
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Medium'
+    }
+
+    It '255 UNKNOWN books nothing: the row counts 0 (a decimal), the card stays visible at Review, and it claims nothing' {
+        $r = Get-LbwRow -Tag 'E3_TO_E1' -Evidence 'UnknownScope'
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Review'
+        $r.Row.'Assessment Category' | Should -BeExactly 'E3 to E1 Review'
+        $r.Recs[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r.Row.Assessment | Should -BeLike '*shown for comparison only, not booked here.*'
+    }
+
+    It '260 before the collector ran books master''s figure; PRESENT and reaching the account is the visible zero card (the shipped pair saves less a month than Intune Plan 1 costs): the row counts 0; UNKNOWN counts 0 too' {
+        $before = Get-LbwRow -Tag 'BIZ_PREMIUM_WASTE'
+        $before.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $before.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:lbwBpGross
+        foreach ($shape in @('Covered', 'UnknownScope')) {
+            $r = Get-LbwRow -Tag 'BIZ_PREMIUM_WASTE' -Evidence $shape
+            $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because $shape
+            $r.Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because $shape
+            $r.Row.'Assessment Confidence' | Should -BeExactly 'Review' -Because $shape
+            $r.Row.'Assessment Category' | Should -BeExactly 'Business Premium Review' -Because "$shape : the card stays visible"
+            $r.Row.Assessment | Should -Not -Match 'Potential annual savings' -Because $shape
+        }
+    }
+
+    It 'the figures survive the CSV: the net is written as text 288.84-shaped (two decimals, invariant), the zero cards as 0, and a header-less money column does not appear' {
+        $folder = Join-Path $TestDrive 'lane-b-b2'
+        $rows = @(
+            (Get-LbwRow -Tag 'E3_TO_E1' -Evidence 'Covered').Row
+            (Get-LbwRow -Tag 'BIZ_PREMIUM_WASTE' -Evidence 'UnknownScope').Row
+        )
+        $rows[0].'User Principal Name' = 'netted@contoso.com'
+        $rows[1].'User Principal Name' = 'withheld@contoso.com'
+        $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $folder -Timestamp '20261103_120000'
+        $back = @(Import-Csv -LiteralPath $path)
+        $back.Count | Should -Be 2
+        $back[0].'Estimated Annual Savings (EUR)' | Should -BeExactly $script:lbwE3Net.ToString('0.00', $script:lbwInv)
+        $back[1].'Estimated Annual Savings (EUR)' | Should -BeExactly '0'
+        [decimal]::Parse($back[0].'Estimated Annual Savings (EUR)', $script:lbwInv) | Should -Be $script:lbwE3Net
+    }
+}
+
+Describe 'Build-UserRow -- the Intune app-protection leg of the 256 card reaches the row as booked: the net counts, a withheld or consumed saving counts as 0 (Lane B, B2 round 2, 2026-11-03)' {
+    BeforeAll {
+        # 256 (an email-only holder of an Intune-bearing suite swapped for a standalone Exchange plan) runs for real; its card goes through Build-UserRow and the CSV writer. The evidence is the
+        # collector's shape (Lane B, B1); the states are the ones whose money differs: NOT RUN (master's figure), ABSENT (master's figure), PRESENT and reaching the account (the net, or the zero
+        # card on a synthetic price), UNKNOWN (nothing booked, the figure only as prose).
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        $script:lbxSku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:lbxScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+        $script:lbxInv = [System.Globalization.CultureInfo]::InvariantCulture
+
+        function script:New-LbxEvidence {
+            param([Parameter(Mandatory)][string]$Shape)
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                RegistrationsRead = $true
+            }
+            switch ($Shape) {
+                'Absent'       { $ev.PolicyCount = 0 }
+                'Covered'      { [void]$ev.CoveredUpns.Add('test@contoso.com') }
+                'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+        # A seat that shows email activity only, a tenant, the real scenario, the real row.
+        function script:Get-LbxRow {
+            param([string]$Sku = 'SPE_E3', [string]$Evidence = '')
+            $annual = [math]::Round(([decimal](Get-SkuMonthlyPrice $Sku)) * 12, 2)
+            $ctx = New-MinimalUserContext -AssignedSkus $Sku -AnnualCost $annual -MonthlyCost ([decimal](Get-SkuMonthlyPrice $Sku)) -LicenseFriendly (Resolve-SkuFriendlyName $Sku)
+            $ctx.IsAccountEnabled = $true
+            $ctx.ActiveUser = 'row'; $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.SPTotal = 0; $ctx.ODTotal = 0; $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'; $ctx.MailboxSizeMB = 1000
+            $tenant = @{
+                SkuData = (& (Get-Module Helpers) { $script:SkuData })
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+                ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
+            }
+            if ($Evidence) { $tenant.IntuneAppProtection = New-LbxEvidence $Evidence }
+            $scenario = @($script:lbxScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $scenario.Count | Should -Be 1
+            $recs = @(Invoke-Scenarios -Scenarios $scenario -Context $ctx -TenantContext $tenant)
+            $recs.Count | Should -Be 1 -Because 'the 256 card is visible in every state, the zero card included'
+            $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData (New-MinimalSkuInventoryData)
+            return @{ Row = $row; Recs = $recs; Annual = $annual }
+        }
+        $script:lbxE3Gross = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
+        $script:lbxE3Net = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+        $script:lbxBpGross = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
+        $script:lbxBpNet = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+    }
+
+    It '256 before the collector ran books master''s figure: the whole swap (the control every other row is read against)' {
+        $r = Get-LbxRow
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:lbxE3Gross
+        $script:lbxE3Gross | Should -BeGreaterThan $script:lbxE3Net -Because 'non-vacuity: the deduction moves the figure'
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Medium'
+        $r.Row.'Assessment Category' | Should -BeExactly 'Exchange-Only Downgrade'
+    }
+
+    It '256 PRESENT and reaching the account books the NET on the row (Intune Plan 1 deducted once) for a Microsoft 365 E3 and a Business Premium holder, at Review, in the card''s own category, still claiming the suite' {
+        foreach ($spec in @(@{ Sku = 'SPE_E3'; Net = $script:lbxE3Net }, @{ Sku = 'SPB'; Net = $script:lbxBpNet })) {
+            $r = Get-LbxRow -Sku $spec.Sku -Evidence 'Covered'
+            $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because $spec.Sku
+            $r.Row.'Estimated Annual Savings (EUR)' | Should -Be $spec.Net -Because $spec.Sku
+            $r.Row.'Estimated Annual Savings (EUR)' | Should -BeLessThan $r.Annual -Because "$($spec.Sku) : the net is inside the account's cost, so the row cap does not cut it"
+            $r.Row.'Assessment Confidence' | Should -BeExactly 'Review' -Because $spec.Sku
+            $r.Row.'Assessment Category' | Should -BeExactly 'Exchange-Only Downgrade' -Because $spec.Sku
+            $r.Row.'All Tags' | Should -BeLike '*EXO_ONLY_DOWNGRADE*'
+            $r.Recs[0].Savings | Should -BeOfType ([decimal])
+            $r.Recs[0].Savings | Should -Be $spec.Net
+            (@($r.Recs[0].Metadata.FlaggedSkus) -join '|') | Should -BeExactly $spec.Sku -Because 'a booked card keeps its claim stamp'
+        }
+    }
+
+    It '256 ABSENT books master''s figure at master''s confidence (the card states the bounded absence and nothing moves)' {
+        $r = Get-LbxRow -Evidence 'Absent'
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:lbxE3Gross
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Medium'
+    }
+
+    It '256 UNKNOWN books nothing: the row counts 0 (a decimal), the card stays visible at Review, it claims nothing and its text quotes the figure as a comparison only' {
+        $r = Get-LbxRow -Evidence 'UnknownScope'
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Review'
+        $r.Row.'Assessment Category' | Should -BeExactly 'Exchange-Only Downgrade'
+        $r.Recs[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r.Row.Assessment | Should -BeLike '*shown for comparison only, not booked here.*'
+        $r.Row.Assessment | Should -Not -Match 'Potential annual savings'
+    }
+
+    It '256 PRESENT where the deduction consumes the whole saving (a SYNTHETIC price for Intune Plan 1): the row counts 0, the card stays visible, it claims nothing and quotes no figure' {
+        $saved = $script:lbxSku.MonthlyPrices['INTUNE_A']
+        try {
+            $script:lbxSku.MonthlyPrices['INTUNE_A'] = [decimal]100.00
+            $r = Get-LbxRow -Evidence 'Covered'
+        } finally { $script:lbxSku.MonthlyPrices['INTUNE_A'] = $saved }
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $r.Row.'Assessment Confidence' | Should -BeExactly 'Review'
+        $r.Row.'Assessment Category' | Should -BeExactly 'Exchange-Only Downgrade' -Because 'the zero card stays visible'
+        $r.Recs[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r.Row.Assessment | Should -Not -Match 'Potential annual savings|Annual cost'
+        $script:lbxSku.MonthlyPrices['INTUNE_A'] | Should -Be $saved -Because 'the price list is put back'
+    }
+
+    It 'the figures survive the CSV: the net is written as text (two decimals, invariant), the zero card as 0' {
+        $folder = Join-Path $TestDrive 'lane-b-b2-256'
+        $rows = @(
+            (Get-LbxRow -Evidence 'Covered').Row
+            (Get-LbxRow -Evidence 'UnknownScope').Row
+        )
+        $rows[0].'User Principal Name' = 'netted@contoso.com'
+        $rows[1].'User Principal Name' = 'withheld@contoso.com'
+        $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $folder -Timestamp '20261103_130000'
+        $back = @(Import-Csv -LiteralPath $path)
+        $back.Count | Should -Be 2
+        $back[0].'Estimated Annual Savings (EUR)' | Should -BeExactly $script:lbxE3Net.ToString('0.00', $script:lbxInv)
+        $back[1].'Estimated Annual Savings (EUR)' | Should -BeExactly '0'
+        [decimal]::Parse($back[0].'Estimated Annual Savings (EUR)', $script:lbxInv) | Should -Be $script:lbxE3Net
+    }
+}

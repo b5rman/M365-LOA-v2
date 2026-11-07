@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 362
+        $script:grid.Shapes.Count | Should -Be 368
         $script:grid.Stacks.Count | Should -Be 238
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 344624
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 350336
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -1786,7 +1786,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
                             'alCopilotPrompt', 'alCopilotPromptC', 'alCopilotTeams', 'alCopilotTeamsC', 'alCopilotWord', 'alCopilotWordC',
                             'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgent', 'alMsAgentC', 'alZeroMeasuredCopilot', 'alZeroMeasuredMsAgent')
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
-            Should -Be @(@('cpcIdle', 'cpcLowUse', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
+            Should -Be @(@('cpcIdle', 'cpcLowUse', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
     }
     It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
         foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
@@ -4812,8 +4812,33 @@ Describe 'SeatSweep.Grid.psd1 -- the Intune app-protection evidence traits and s
             @($script:miGrid.Shapes[$base]) | Should -Be @($bases[$base]) -Because "$base itself is the no-trait control of its family (the collector never ran)"
         }
         $shapes.Count | Should -Be 14 -Because 'two base seats, seven states each'
-        @($script:miGrid.Shapes.Keys | Where-Object { $_ -cmatch 'Mam[A-Z]' } | Sort-Object) | Should -Be @($shapes | Sort-Object) -Because 'no other shape carries a mam trait'
-        @($script:miGrid.Shapes.Keys | Where-Object { @($script:miGrid.Shapes[$_]) -match '^mam[A-Z]' }).Count | Should -Be 14
+        # Lane B (B2): 256's two routes carry two of the states each (the next It pins them)
+        $routeShapes = @('nonGuestEmailOnlyHoldMamCovered', 'nonGuestEmailOnlyHoldMamUnknownScope', 'nonGuestEmailOnlyExoUnvMamCovered', 'nonGuestEmailOnlyExoUnvMamUnknownScope')
+        @($script:miGrid.Shapes.Keys | Where-Object { $_ -cmatch 'Mam[A-Z]' } | Sort-Object) | Should -Be @(@($shapes) + $routeShapes | Sort-Object) -Because 'no other shape carries a mam trait'
+        @($script:miGrid.Shapes.Keys | Where-Object { @($script:miGrid.Shapes[$_]) -match '^mam[A-Z]' }).Count | Should -Be 18
+    }
+    It 'puts the covered account and the refused read on 256''s two other routes, the hold (Plan 2) and Exchange unverified (the Plan 1 vs Plan 2 comparison), each beside its control without the evidence (2026-11-03, Lane B, B2)' {
+        @($script:miGrid.Traits['exoUnverified'].Keys) | Should -Be @('_Tenant') -Because 'the trait sets the seat''s own tenant and nothing on the seat'
+        @($script:miGrid.Traits['exoUnverified']['_Tenant'].Keys) | Should -Be @('ExoConnected')
+        $script:miGrid.Traits['exoUnverified']['_Tenant'].ExoConnected | Should -BeOfType ([bool])
+        $script:miGrid.Traits['exoUnverified']['_Tenant'].ExoConnected | Should -BeFalse -Because 'Test-ExoDataVerified reads a tenant that was not connected as unverified'
+        $script:miGrid.Tenant.ExoConnected | Should -BeTrue -Because 'every other seat stays on a connected tenant'
+        @($script:miGrid.Traits['hold'].Keys) | Should -Be @('IsLitigationHold')
+        $expected = [ordered]@{
+            nonGuestEmailOnlyHold                  = @('emailOnly', 'hold')
+            nonGuestEmailOnlyHoldMamCovered        = @('emailOnly', 'hold', 'mamCovered')
+            nonGuestEmailOnlyHoldMamUnknownScope   = @('emailOnly', 'hold', 'mamUnknownScope')
+            nonGuestEmailOnlyExoUnv                = @('emailOnly', 'exoUnverified')
+            nonGuestEmailOnlyExoUnvMamCovered      = @('emailOnly', 'exoUnverified', 'mamCovered')
+            nonGuestEmailOnlyExoUnvMamUnknownScope = @('emailOnly', 'exoUnverified', 'mamUnknownScope')
+        }
+        $expected.Count | Should -Be 6 -Because 'the self-check: two routes, each with its control and two states'
+        foreach ($name in $expected.Keys) {
+            $script:miGrid.Shapes.ContainsKey($name) | Should -BeTrue -Because "the grid carries shape $name"
+            @($script:miGrid.Shapes[$name]) | Should -Be @($expected[$name]) -Because "$name is exactly these traits, in this order"
+        }
+        @($script:miGrid.Shapes.Keys | Where-Object { @($script:miGrid.Shapes[$_]) -contains 'exoUnverified' } | Sort-Object) |
+            Should -Be @('nonGuestEmailOnlyExoUnv', 'nonGuestEmailOnlyExoUnvMamCovered', 'nonGuestEmailOnlyExoUnvMamUnknownScope') -Because 'no other seat is unverified'
     }
     It 'states each trait''s evidence as its name says: the flags, the count, the failure reason, the lists, and who is in which set' {
         # Each row is one state of the collector's result for the Base account. The five fields a reader decides on are required; AllUsers lists the all-users policies as the UPNs each

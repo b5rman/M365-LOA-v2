@@ -83965,3 +83965,2598 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
         }
     }
 }
+
+# =====================================================================================================================================
+# Lane B (B2, 2026-11-03): 260 (Business Premium to Business Standard), 255 (Microsoft 365 E3 to Office 365 E1) and 225 (Intune shelfware) read
+# the Intune app-protection evidence the collector of B1 gathers. Intune app protection works WITHOUT device enrollment, so "no enrolled devices"
+# never showed Intune unused. THE OWNER RULES, each pinned below through the REAL Evaluate (no hand-built card text):
+#   * NOT RUN (the TenantContext has no IntuneAppProtection key, or it is not a dictionary, or Loaded is not a real $true): every figure,
+#     confidence, claim stamp AND sentence is master's, byte for byte. The values are captured from master (df3ec40c, before the change) and
+#     pinned literally, so a card zeroed or demoted before the collector ran fails here.
+#   * ABSENT: figure and confidence unchanged, the card states the bounded absence.  NOT COVERED: the same, and says policies exist but none
+#     is assigned to this account.
+#   * PRESENT and reaching the account, the source carrying Intune, nothing else keeping it: the loaded Intune Plan 1 price is deducted ONCE,
+#     at Review; a net of zero or less is a visible Savings-0 card with no money label; no price on file is Savings 0 with the reason.
+#   * PRESENT and not resolved (a filtered assignment, or a scope not fully read): the figure is kept, Review, and the card says it could not be determined.
+#   * UNKNOWN (the enumeration was not complete): Savings 0 at Review, the card visible, no claim stamp, no deduction, the figure as a comparison only
+#     ("shown for comparison only, not booked here"), and a sentence naming why. A licence that keeps Intune after the swap leaves the route's result standing.
+#   * The MAM leg is applied AFTER every gate, suppression and Conditional Access / Defender for Office 365 netting of the card, and never revives a card another rule withholds.
+# 260's price pair has a delta (6.36 a month) below Intune Plan 1's price, so on the shipped list a covered seat is always the zero card: the booked arm is exercised on a
+# synthetic price list (and labelled so), and 255's pair (30.97 a month) books the net on the shipped one.
+# =====================================================================================================================================
+Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence, through the real Evaluate' {
+    BeforeAll {
+        # Lane B B2 fixtures: the Intune app-protection evidence in every shape the readers tell apart, and the seats of 260 and 255 (ONE copy, used by every Context below).
+        # The evidence a collector run returns (Lane B, B1 contract), by SHAPE. Lower-case UPNs, as the collector stores them.
+        function script:New-LbEvidence {
+            param([Parameter(Mandatory)][string]$Shape, [string]$Upn = 'testuser@contoso.com')
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family                   = 'IntuneAppProtection'
+                Loaded                   = $true
+                Complete                 = $true
+                FailureReason            = ''
+                UnreadSources            = [string[]]@()
+                PolicyCount              = 0
+                TypeCounts               = @{}
+                UnsupportedTypes         = [string[]]@()
+                ScopeComplete            = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns              = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns      = [System.Collections.Generic.HashSet[string]]::new($ci)
+                RegistrationsRead        = $true
+            }
+            switch ($Shape) {
+                'Absent'       { }
+                'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+                'Possible'     { $ev.PolicyCount = 1; [void]$ev.PossiblyCoveredUpns.Add($Upn.ToLowerInvariant()) }
+                'Unresolved'   { $ev.PolicyCount = 1; $ev.ScopeComplete = $false }
+                'Covered'      { $ev.PolicyCount = 1; [void]$ev.CoveredUpns.Add($Upn.ToLowerInvariant()) }
+                'AllUsers'     { $ev.PolicyCount = 1; $ev.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+                'AllUsersExcluded' {
+                    $ev.PolicyCount = 1
+                    $excluded = [System.Collections.Generic.HashSet[string]]::new($ci)
+                    [void]$excluded.Add($Upn.ToLowerInvariant())
+                    $ev.AllUsersPolicyExclusions.Add($excluded)
+                }
+                'UnknownScope' {
+                    $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.ScopeComplete = $false
+                    $ev.UnreadSources = [string[]]@('managedAppPolicies', 'windowsManagedAppProtections')
+                }
+                'UnknownOther' {
+                    $ev.Complete = $false; $ev.FailureReason = 'PagingFailure'; $ev.ScopeComplete = $false; $ev.PolicyCount = 3
+                    $ev.UnreadSources = [string[]]@('managedAppPolicies')
+                }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+
+        # 260: a Business Premium seat that reaches the base card (no devices, no scoped Conditional Access, no security add-ons).
+        function script:New-LbSeat260 {
+            param([string[]]$Skus = @('SPB'), [switch]$Mdo, [switch]$Ca, [switch]$HoldUnverified, [int]$Devices = 0, [string]$Evidence = '')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = $Devices
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true }
+            if ($Ca) { $ctx.CaPolicies = 'CA: Require MFA (all users)' }
+            $null = Set-CtxEffectiveFromRows -Ctx $ctx
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            if ($HoldUnverified) { $tenant.ExoConnected = $false }
+            if ($Evidence) { $tenant.IntuneAppProtection = New-LbEvidence -Shape $Evidence }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        # 255: a Microsoft 365 E3 (or Office 365 E3) seat on the web and mobile apps only, with a small mailbox and no archive.
+        function script:New-LbSeat255 {
+            param(
+                [string[]]$Skus = @('SPE_E3'), [switch]$Ca, [switch]$Mdo, [int]$Devices = 0, [switch]$DevicesUnloaded, [switch]$ExoUnverified,
+                [switch]$SizeUnknown, [switch]$Cpc, [switch]$AppsUnmeasured, [switch]$Hold, [switch]$Archive, [string]$Evidence = ''
+            )
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.UsesDesktop = $false
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.ManagedDeviceCount = $Devices
+            if ($SizeUnknown) { $ctx.MailboxSizeMB = $null }
+            if ($Ca) { $ctx.CaPolicies = 'Require MFA for all users' }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true }
+            if ($Cpc) { $ctx.HasCpcEnterprise = $true }
+            if ($Hold) { $ctx.IsLitigationHold = $true }
+            if ($Archive) { $ctx.ArchiveStatus = 'Active' }
+            $tenant = New-TestTenantContext
+            if ($Devices -gt 0 -or $DevicesUnloaded) { $tenant.ManagedDevicesLoaded = (-not $DevicesUnloaded) }
+            if ($ExoUnverified) { $tenant.ExoConnected = $false }
+            if ($AppsUnmeasured) { $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+            if ($Evidence) { $tenant.IntuneAppProtection = New-LbEvidence -Shape $Evidence }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        # One scenario, run for real; the cards it wrote (its own tag only), as a leading-comma array.
+        function script:Invoke-LbScenario {
+            param([Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)]$Seat, [object[]]$Stubs = @())
+            $def = @($script:allScenarios | Where-Object { $_.Tag -eq $Tag })
+            if ($def.Count -ne 1) { throw "expected one scenario tagged $Tag, found $($def.Count)" }
+            $stubTags = @($Stubs | ForEach-Object { $_.Tag })
+            # ScenarioEngine SWALLOWS an exception thrown inside an Evaluate block (and counts it): a crash must fail the test, never read as "no card".
+            $errorsBefore = Get-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios (@($Stubs) + $def) -Context $Seat.Ctx -TenantContext $Seat.Tenant | Where-Object { $_.Tag -notin $stubTags })
+            if ((Get-ScenarioErrorTotal) -ne $errorsBefore) { throw "scenario $Tag threw inside Evaluate (the engine swallowed it)" }
+            return , $recs
+        }
+
+        # What a rec is, for a byte-for-byte comparison: the figure, the confidence, the stamp and the text.
+        function script:Get-LbSnapshot {
+            param([Parameter(Mandatory)]$Recs)
+            $list = @($Recs)
+            if ($list.Count -eq 0) { return [ordered]@{ Count = 0; Savings = $null; Confidence = ''; Stamp = ''; Text = '' } }
+            $rec = $list[0]
+            $stamp = ''
+            if ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus')) { $stamp = (@($rec.Metadata.FlaggedSkus) -join ',') }
+            return [ordered]@{ Count = $list.Count; Savings = [decimal]$rec.Savings; Confidence = [string]$rec.Confidence; Stamp = $stamp; Text = [string]$rec.Text }
+        }
+
+        # The master-pinned NOT RUN seats: name -> scenario tag and a seat builder (no evidence key at all).
+        function script:Get-LbNotRunSeats {
+            return [ordered]@{
+                'p260-base'          = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-LbSeat260 } }
+                'p260-mdo'           = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-LbSeat260 -Mdo } }
+                'p260-hold'          = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-LbSeat260 -HoldUnverified } }
+                'p260-ems'           = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-LbSeat260 -Skus @('SPB', 'EMS') } }
+                'p260-ca'            = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-LbSeat260 -Ca } }
+                'p260-devices'       = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-LbSeat260 -Devices 2 } }
+                'p255-plain'         = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 } }
+                'p255-scoped'        = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Ca -Mdo } }
+                'p255-devices'       = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Devices 3 } }
+                'p255-unloaded'      = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -DevicesUnloaded } }
+                'p255-exo'           = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -ExoUnverified } }
+                'p255-size'          = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -SizeUnknown } }
+                'p255-ems'           = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Skus @('SPE_E3', 'EMS') } }
+                'p255-ent'           = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Skus @('ENTERPRISEPACK') } }
+                'p255-ent-mdo'       = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Skus @('ENTERPRISEPACK') -Mdo } }
+                'p255-cpc'           = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc } }
+                'p255-apps'          = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -AppsUnmeasured } }
+                'p255-hold'          = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Hold } }
+                'p255-archive'       = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Archive } }
+            }
+        }
+        # The NOT RUN cards master (df3ec40c, before this lane) writes for the seats above, captured by running the same fixtures on the unmodified tree. Money is a {n:12.34} token (the host formats it
+        # with N2, as the scenarios do), the euro sign <EUR>. Pinned literally: nothing here is computed from the code under test.
+        $script:lbMaster = [ordered]@{
+            'p260-base' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }
+            'p260-mdo' = @{ Count = 1; Savings = '55.56'; Confidence = 'Review'; Stamp = ''
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. This user appears to depend on Defender for Office 365 coverage (MDO P1), which Microsoft 365 Business Standard does not include; the replacement add-on cost (<EUR>{n:1.73}/mo) has been netted out of the savings figure below. Potential annual savings: <EUR>{n:55.56}' }
+            'p260-hold' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since Microsoft 365 Business Standard supports none of these. Once the hold and archive state is confirmed clear, this downgrade would be worth about <EUR>{n:76.32}/yr -- shown for comparison only, not booked here.' }
+            'p260-ems' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }
+            'p260-ca' = @{ Count = 0; Savings = ''; Confidence = ''; Stamp = ''
+                Text = '' }
+            'p260-devices' = @{ Count = 0; Savings = ''; Confidence = ''; Stamp = ''
+                Text = '' }
+            'p255-plain' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p255-scoped' = @{ Count = 1; Savings = '273.96'; Confidence = 'Review'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. This user appears to depend on Conditional Access (Entra ID P1) and Defender for Office 365 coverage (MDO P1); compliance add-on cost (<EUR>{n:8.14}/mo) has been netted out of the savings figure below. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:273.96}.' }
+            'p255-devices' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p255-unloaded' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p255-exo' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit). Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately <EUR>{n:371.64}/yr. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either.' }
+            'p255-size' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop) -- mailbox size could not be measured; verify it is under Office 365 E1''s 50 GB quota before downgrading. If mailbox size is confirmed under 50 GB, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately <EUR>{n:371.64}/yr. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either.' }
+            'p255-ems' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p255-ent' = @{ Count = 1; Savings = '226.56'; Confidence = 'Medium'; Stamp = 'ENTERPRISEPACK'
+                Text = 'Holds Office 365 E3 (<EUR>{n:27.58}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. No Safe Links, Safe Attachments or anti-phishing policy was found targeting this account, so no Defender for Office 365 dependency was detected -- Office 365 E1 keeps the built-in mailbox protection (anti-spam, anti-malware, spoof protection) of every Exchange Online plan. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:226.56}.' }
+            'p255-ent-mdo' = @{ Count = 1; Savings = '205.80'; Confidence = 'Review'; Stamp = 'ENTERPRISEPACK'
+                Text = 'Holds Office 365 E3 (<EUR>{n:27.58}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. The replacement MDO P1 add-on cost (<EUR>{n:1.73}/mo) has been netted out of the savings figure below. The dependency is confirmed, not assumed: this account is in Defender for Office 365 scope. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:205.80}.' }
+            'p255-cpc' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and Microsoft 365 E3 supplies its Microsoft Intune, Entra ID P1 and Windows 10/11 Enterprise prerequisites. Office 365 E1 does not include them, so acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately <EUR>{n:371.64}/yr (before any compliance add-on netting). No desktop Office activations are recorded for this account either.' }
+            'p255-apps' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to Office 365 E1 rests on this account using only web and mobile apps -- verify desktop app usage before considering it. If desktop apps are confirmed unused, the change would free up to approximately <EUR>{n:371.64}/yr (before any compliance add-on netting).' }
+            'p255-hold' = @{ Count = 0; Savings = ''; Confidence = ''; Stamp = ''
+                Text = '' }
+            'p255-archive' = @{ Count = 0; Savings = ''; Confidence = ''; Stamp = ''
+                Text = '' }
+        }
+        $script:lbEur = [string][char]0x20AC
+        $script:lbInvariant = [System.Globalization.CultureInfo]::InvariantCulture
+        $script:lbZ255 = ' No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed.'
+        $script:lbP255 = ' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
+        $script:lbF255 = ' The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading.'
+
+        # The sentences, as the contract words them (the test's own copy: the scenarios' text is compared with THIS, never with itself).
+        $script:lbStandalone = @{
+            Absent          = ' No Intune app protection or app configuration policy is configured in this tenant.'
+            NotCovered      = ' Intune app protection policies exist in this tenant, but none is assigned to this account.'
+            Possible        = ' An Intune app protection policy exists in this tenant, and whether it applies to this account could not be determined, so confirm it before downgrading to <T>, which does not include Intune.'
+            Survivor        = ' Intune app protection applies to this account, and another license on this account keeps providing Intune after this downgrade.'
+            Netted          = ' Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 (<P>, netted out of the savings figure).'
+            Zero            = ' Intune app protection applies to this account, and keeping it through Intune Plan 1 (<P>) would cost at least as much as this downgrade would be worth.'
+            NoPrice         = ' Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
+            UnknownScope    = ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
+            UnknownOther    = ' Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownSurvivor = ' Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
+        }
+        $script:lbDevicesNone = @{
+            Absent          = ' No Intune-enrolled devices were found for this account and no Intune app protection or app configuration policy is configured in this tenant, so no Intune dependency was detected.'
+            NotCovered      = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but none is assigned to this account.'
+            Possible        = ' No Intune-enrolled devices were found for this account, but an Intune app protection policy exists in this tenant and whether it applies to this account could not be determined, so confirm it before downgrading.'
+            Survivor        = ' No Intune-enrolled devices were found for this account, and Intune app protection applies to it, but another license on this account keeps providing Intune after this downgrade.'
+            Netted          = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, so this comparison keeps that protection through Intune Plan 1 (<P>, netted out of the savings figure).'
+            Zero            = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and keeping that protection through Intune Plan 1 (<P>) would cost at least as much as this downgrade would be worth.'
+            NoPrice         = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
+            UnknownScope    = ' No Intune-enrolled devices were found for this account. App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
+            UnknownOther    = ' No Intune-enrolled devices were found for this account, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownSurvivor = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
+        }
+        function script:Get-LbPriceText { $script:lbEur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2') + '/mo' }
+        function script:Get-LbSentence {
+            param([Parameter(Mandatory)][string]$Kind, [string]$Target = 'Microsoft 365 Business Standard', [string]$Price = '')
+            if (-not $Price) { $Price = Get-LbPriceText }
+            return $script:lbStandalone[$Kind].Replace('<T>', $Target).Replace('<P>', $Price)
+        }
+        function script:Get-LbDevicesNone {
+            param([Parameter(Mandatory)][string]$Kind, [string]$Price = '')
+            if (-not $Price) { $Price = Get-LbPriceText }
+            return $script:lbDevicesNone[$Kind].Replace('<P>', $Price)
+        }
+        $script:lbConditional = ' Once app-protection requirements are checked and none applies, this downgrade would be worth about <EUR>{n:<X>}/yr -- shown for comparison only, not booked here.'
+        function script:Get-LbConditional {
+            param([Parameter(Mandatory)][decimal]$Annual)
+            return $script:lbConditional.Replace('<X>', $Annual.ToString($script:lbInvariant))
+        }
+        # A master template ({n:12.34} money tokens, <EUR>) in the host's own N2 text, the way the scenarios format a figure.
+        function script:Expand-LbText {
+            param([Parameter(Mandatory)][AllowEmptyString()][string]$Template)
+            $t = $Template.Replace('<EUR>', $script:lbEur)
+            return [regex]::Replace($t, '\{n:(\d+(?:\.\d+)?)\}', { param($m) ([decimal]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)).ToString('N2') })
+        }
+        function script:Get-LbPin {
+            param([Parameter(Mandatory)][string]$Name)
+            $pin = $script:lbMaster[$Name]
+            $savings = $null
+            if ($pin.Savings -ne '') { $savings = [decimal]::Parse($pin.Savings, $script:lbInvariant) }
+            return [pscustomobject]@{ Count = [int]$pin.Count; Savings = $savings; Confidence = [string]$pin.Confidence; Stamp = [string]$pin.Stamp; Template = [string]$pin.Text; Text = (Expand-LbText $pin.Text) }
+        }
+        function script:Format-LbToken { param([decimal]$Value) '{n:' + $Value.ToString($script:lbInvariant) + '}' }
+        # What master's money sentence becomes: keep it, drop it, quote another figure, or turn it into the comparison sentence (booked arms only).
+        function script:Edit-LbMoney {
+            param([Parameter(Mandatory)][string]$Template, [Parameter(Mandatory)][ValidateSet('keep', 'drop', 'figure', 'conditional')][string]$Mode, [decimal]$Figure = 0)
+            if ($Mode -eq 'keep') { return $Template }
+            $booked = [regex]'( Potential annual savings: <EUR>)\{n:([\d.]+)\}(\.?)$'
+            $hold260 = [regex]'( Once the hold and archive state is confirmed clear, this downgrade would be worth about <EUR>)\{n:([\d.]+)\}(/yr -- shown for comparison only, not booked here\.)$'
+            $hedged255 = [regex]'(, freeing approximately <EUR>)\{n:([\d.]+)\}(/yr\.)'
+            if ($booked.IsMatch($Template)) {
+                switch ($Mode) {
+                    'drop'        { return $booked.Replace($Template, '') }
+                    'figure'      { return $booked.Replace($Template, ('$1' + (Format-LbToken $Figure) + '$3')) }
+                    'conditional' {
+                        $gross = [decimal]::Parse($booked.Match($Template).Groups[2].Value, $script:lbInvariant)
+                        return $booked.Replace($Template, '') + (Get-LbConditional -Annual $gross)
+                    }
+                }
+            }
+            if ($hold260.IsMatch($Template)) {
+                switch ($Mode) {
+                    'drop'   { return $hold260.Replace($Template, '') }
+                    'figure' { return $hold260.Replace($Template, ('$1' + (Format-LbToken $Figure) + '$3')) }
+                }
+            }
+            if ($hedged255.IsMatch($Template)) {
+                switch ($Mode) {
+                    'drop'   { return $hedged255.Replace($Template, '.') }
+                    'figure' { return $hedged255.Replace($Template, ('$1' + (Format-LbToken $Figure) + '$3')) }
+                }
+            }
+            throw "the master template has no money sentence to $Mode"
+        }
+        # Master's 260 card with the evidence sentence where the scenario puts it (after the Conditional Access note, before "If the security ...").
+        function script:Get-LbExpected260 {
+            param([Parameter(Mandatory)][string]$Pin, [string]$Mam = '', [string]$Money = 'keep', [decimal]$Figure = 0)
+            $t = (Get-LbPin $Pin).Template
+            if ($Mam) {
+                $anchor = ' If the security and device management features are not planned,'
+                if (-not $t.Contains($anchor)) { throw 'the 260 anchor is not in the master card' }
+                $t = $t.Replace($anchor, $Mam.Replace($script:lbEur, '<EUR>') + $anchor)
+            }
+            return (Expand-LbText (Edit-LbMoney -Template $t -Mode $Money -Figure $Figure))
+        }
+        # Master's 255 card with one of master's three Intune sentences swapped for the evidence's, and the money sentence as the evidence leaves it.
+        function script:Get-LbExpected255 {
+            param([Parameter(Mandatory)][string]$Pin, [string]$Replace = '', [string]$With = '', [string]$Money = 'keep', [decimal]$Figure = 0)
+            $t = (Get-LbPin $Pin).Template
+            if ($Replace) {
+                if (-not $t.Contains($Replace)) { throw 'the master sentence to replace is not in the master card' }
+                $t = $t.Replace($Replace, $With.Replace($script:lbEur, '<EUR>'))
+            }
+            return (Expand-LbText (Edit-LbMoney -Template $t -Mode $Money -Figure $Figure))
+        }
+        # Prices held for a synthetic list, put back in the finally of the caller.
+        function script:Use-LbPrices {
+            param([hashtable]$Prices, [scriptblock]$Body)
+            $saved = @{}
+            foreach ($key in $Prices.Keys) {
+                $saved[$key] = if ($script:minimalSkuData.MonthlyPrices.ContainsKey($key)) { @{ Had = $true; Value = $script:minimalSkuData.MonthlyPrices[$key] } } else { @{ Had = $false; Value = $null } }
+            }
+            try {
+                foreach ($key in $Prices.Keys) {
+                    if ($null -eq $Prices[$key]) { $script:minimalSkuData.MonthlyPrices.Remove($key) } else { $script:minimalSkuData.MonthlyPrices[$key] = [decimal]$Prices[$key] }
+                }
+                & $Body
+            } finally {
+                foreach ($key in $saved.Keys) {
+                    if ($saved[$key].Had) { $script:minimalSkuData.MonthlyPrices[$key] = $saved[$key].Value } else { $script:minimalSkuData.MonthlyPrices.Remove($key) }
+                }
+            }
+        }
+        function script:Get-LbChip { param([string]$Text) (& $script:atxAmount $Text).Chip }
+    }
+
+    Context 'the fixtures tell the states apart (non-vacuity: each shape is the state the case names it for)' {
+        It 'the evidence shape <Shape> reads <State> / <Scope> for the test account' -ForEach @(
+            @{ Shape = 'Absent'; State = 'Absent'; Scope = '' }
+            @{ Shape = 'NotCovered'; State = 'Present'; Scope = 'NotCovered' }
+            @{ Shape = 'Possible'; State = 'Present'; Scope = 'PossiblyCovered' }
+            @{ Shape = 'Unresolved'; State = 'Present'; Scope = 'Unresolved' }
+            @{ Shape = 'Covered'; State = 'Present'; Scope = 'Covered' }
+            @{ Shape = 'AllUsers'; State = 'Present'; Scope = 'Covered' }
+            @{ Shape = 'AllUsersExcluded'; State = 'Present'; Scope = 'NotCovered' }
+            @{ Shape = 'UnknownScope'; State = 'Unknown'; Scope = '' }
+            @{ Shape = 'UnknownOther'; State = 'Unknown'; Scope = '' }
+        ) {
+            $seat = New-LbSeat260 -Evidence $Shape
+            $s = Get-IntuneAppProtectionState -Ctx $seat.Ctx -Tenant $seat.Tenant
+            $s.State | Should -BeExactly $State
+            $s.Scope | Should -BeExactly $Scope
+        }
+
+        It 'a seat with no evidence key reads NOT RUN, and the pinned seats are the cards master wrote (each exists, books what it books)' {
+            (Get-IntuneAppProtectionState -Ctx (New-LbSeat260).Ctx -Tenant (New-LbSeat260).Tenant).State | Should -BeExactly 'NotRun'
+            (Get-LbPin 'p260-base').Savings | Should -BeOfType ([decimal])
+            (Get-LbPin 'p260-base').Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)) -Because 'non-vacuity: the pin is the shipped price pair'
+            (Get-LbPin 'p255-plain').Savings | Should -BeOfType ([decimal])
+            (Get-LbPin 'p255-plain').Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        }
+    }
+
+    Context 'NOT RUN -- no evidence: the cards are master''s, byte for byte (figure, confidence, claim stamp and every sentence)' {
+        It '<Name>: master''s card, pinned' -ForEach @(
+            @{ Name = 'p260-base' }, @{ Name = 'p260-mdo' }, @{ Name = 'p260-hold' }, @{ Name = 'p260-ems' }, @{ Name = 'p260-ca' }, @{ Name = 'p260-devices' },
+            @{ Name = 'p255-plain' }, @{ Name = 'p255-scoped' }, @{ Name = 'p255-devices' }, @{ Name = 'p255-unloaded' }, @{ Name = 'p255-exo' }, @{ Name = 'p255-size' },
+            @{ Name = 'p255-ems' }, @{ Name = 'p255-ent' }, @{ Name = 'p255-ent-mdo' }, @{ Name = 'p255-cpc' }, @{ Name = 'p255-apps' }, @{ Name = 'p255-hold' }, @{ Name = 'p255-archive' }
+        ) {
+            $def = (Get-LbNotRunSeats)[$Name]
+            $pin = Get-LbPin $Name
+            $recs = Invoke-LbScenario -Tag $def.Tag -Seat (& $def.Make)
+            $recs.Count | Should -Be $pin.Count
+            if ($pin.Count -gt 0) {
+                $snap = Get-LbSnapshot -Recs $recs
+                $snap.Savings | Should -BeOfType ([decimal])
+                $snap.Savings | Should -Be $pin.Savings
+                $snap.Confidence | Should -BeExactly $pin.Confidence
+                $snap.Stamp | Should -BeExactly $pin.Stamp
+                $snap.Text | Should -BeExactly $pin.Text
+            }
+        }
+
+        It '<Name>: every spelling of NOT RUN gives the same card (no key; the key null; text; an object; the orchestrator''s default; Loaded as the text True)' -ForEach @(
+            @{ Name = 'p260-base' }, @{ Name = 'p260-hold' }, @{ Name = 'p255-plain' }, @{ Name = 'p255-devices' }, @{ Name = 'p255-ent' }, @{ Name = 'p255-exo' }
+        ) {
+            $def = (Get-LbNotRunSeats)[$Name]
+            $pin = Get-LbPin $Name
+            $spellings = @(
+                @{ Label = 'null'; Value = $null }
+                @{ Label = 'text'; Value = 'True' }
+                @{ Label = 'object'; Value = [pscustomobject]@{ Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0 } }
+                @{ Label = 'default'; Value = @{ Family = 'IntuneAppProtection'; Loaded = $false; Complete = $false; FailureReason = 'NotRun'; PolicyCount = 0 } }
+                @{ Label = 'Loaded as text'; Value = @{ Family = 'IntuneAppProtection'; Loaded = 'True'; Complete = $true; FailureReason = ''; PolicyCount = 0 } }
+            )
+            foreach ($spelling in $spellings) {
+                $seat = & $def.Make
+                $seat.Tenant.IntuneAppProtection = $spelling.Value
+                $snap = Get-LbSnapshot -Recs (Invoke-LbScenario -Tag $def.Tag -Seat $seat)
+                $snap.Text | Should -BeExactly $pin.Text -Because "the key as $($spelling.Label) is NOT RUN"
+                $snap.Savings | Should -BeOfType ([decimal])
+                $snap.Savings | Should -Be $pin.Savings -Because $spelling.Label
+                $snap.Confidence | Should -BeExactly $pin.Confidence -Because $spelling.Label
+                $snap.Stamp | Should -BeExactly $pin.Stamp -Because $spelling.Label
+            }
+        }
+
+        It 'the pin can fail: the card of an UNKNOWN run is not master''s, so a card zeroed or demoted before the collector ran would not match its pin' {
+            $seat = New-LbSeat260 -Evidence 'UnknownScope'
+            $snap = Get-LbSnapshot -Recs (Invoke-LbScenario -Tag 'BIZ_PREMIUM_WASTE' -Seat $seat)
+            $snap.Savings | Should -Not -Be (Get-LbPin 'p260-base').Savings
+            $snap.Confidence | Should -Not -BeExactly (Get-LbPin 'p260-base').Confidence
+            $seat255 = New-LbSeat255 -Evidence 'UnknownScope'
+            $snap255 = Get-LbSnapshot -Recs (Invoke-LbScenario -Tag 'E3_TO_E1' -Seat $seat255)
+            $snap255.Savings | Should -Not -Be (Get-LbPin 'p255-plain').Savings
+            $snap255.Stamp | Should -Not -BeExactly (Get-LbPin 'p255-plain').Stamp
+        }
+    }
+
+    Context '260 -- Business Premium to Business Standard: the base card reads the evidence (the Defender and Purview Suite cards beside it do not)' {
+        BeforeAll {
+            $script:lbGross260 = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+            $script:lbPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            function script:Get-Lb260Card {
+                param([Parameter(Mandatory)]$Seat, [object[]]$Stubs = @())
+                $recs = Invoke-LbScenario -Tag 'BIZ_PREMIUM_WASTE' -Seat $Seat -Stubs $Stubs
+                return @($recs | Where-Object { $_.Text -notlike 'User has both Business Premium and Defender Suite*' })
+            }
+        }
+
+        It 'prices the pair below Intune Plan 1, so on the shipped list a covered seat can only be the zero card (the booked arm below uses a synthetic list)' {
+            $monthly = (Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')
+            $script:lbPrice | Should -BeGreaterThan 0
+            $monthly | Should -BeLessThan $script:lbPrice -Because 'no shipped Business Premium to Business Standard pair outprices Intune Plan 1'
+            foreach ($pair in @(@('SPB', 'O365_BUSINESS_PREMIUM'), @('SPB', 'M365_BUSINESS_STANDARD'), @('Microsoft_365_Business_Premium_(no_Teams)', 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'), @('Office_365_w/o_Teams_Bundle_Business_Premium', 'Office_365_w/o_Teams_Bundle_Business_Standard'))) {
+                $source = [decimal](Get-SkuMonthlyPrice $pair[0]); $target = [decimal](Get-SkuMonthlyPrice $pair[1])
+                if ($source -gt 0 -and $target -gt 0) { ($source - $target) | Should -BeLessThan $script:lbPrice -Because "$($pair[0]) -> $($pair[1])" }
+            }
+        }
+
+        It '<Name>: the figure and confidence are the card''s own, the sentence stands where the Conditional Access note ends, and the rest is master''s word for word' -ForEach @(
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Kind = 'Absent'; Confidence = 'Medium' }
+            @{ Name = 'NOT COVERED (policies exist, none assigned to the account)'; Evidence = 'NotCovered'; Kind = 'NotCovered'; Confidence = 'Medium' }
+            @{ Name = 'excluded from an all-users policy'; Evidence = 'AllUsersExcluded'; Kind = 'NotCovered'; Confidence = 'Medium' }
+            @{ Name = 'POSSIBLY covered (a filtered assignment)'; Evidence = 'Possible'; Kind = 'Possible'; Confidence = 'Review' }
+            @{ Name = 'UNRESOLVED (the scope was not fully read)'; Evidence = 'Unresolved'; Kind = 'Possible'; Confidence = 'Review' }
+        ) {
+            $card = @(Get-Lb260Card (New-LbSeat260 -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross260
+            $card[0].Confidence | Should -BeExactly $Confidence
+            $card[0].Tier | Should -Be 2
+            $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-base' -Mam (Get-LbSentence $Kind))
+            (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + $script:lbGross260.ToString('N2')) -Because 'the booked figure still wears its badge'
+            $card[0].Text | Should -Not -Match '(?i)\bunused\b|every user'
+        }
+
+        It '<Name>: PRESENT and reaching the account on the shipped list is the visible zero card -- Savings 0 at Review, the reason in words, no money label, no badge' -ForEach @(
+            @{ Name = 'a policy that names the account'; Evidence = 'Covered' }
+            @{ Name = 'an all-users policy that excludes nobody'; Evidence = 'AllUsers' }
+        ) {
+            $card = @(Get-Lb260Card (New-LbSeat260 -Evidence $Evidence))
+            $card.Count | Should -Be 1 -Because 'the card stays visible'
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Tier | Should -Be 2
+            $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-base' -Mam (Get-LbSentence 'Zero') -Money 'drop')
+            $card[0].Text | Should -Not -Match 'Potential annual savings'
+            (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty -Because 'no euro badge on a card that books nothing'
+            $card[0].Text | Should -Not -Match '(?i)\bsaves\b|\bfrees?\b|/yr' -Because 'no booking voice and no annual figure'
+            $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+
+        It 'books the net once the deduction leaves something (a SYNTHETIC list: Business Premium priced so the pair saves 10.00 a month): 120.00 a year becomes 37.20, at Review' {
+            Use-LbPrices -Prices @{ SPB = 22.74; O365_BUSINESS_PREMIUM = 12.74; INTUNE_A = 6.90 } -Body {
+                $gross = [math]::Round((22.74 - 12.74) * 12, 2)
+                $gross | Should -Be 120.00
+                $none = @(Get-Lb260Card (New-LbSeat260))
+                $none[0].Savings | Should -BeOfType ([decimal])
+                $none[0].Savings | Should -Be 120.00 -Because 'the same seat before the collector books the whole pair'
+                $card = @(Get-Lb260Card (New-LbSeat260 -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 37.20
+                $card[0].Confidence | Should -BeExactly 'Review'
+                # master's card on this list, with the Netted sentence where the scenario puts it and the quoted figure the net
+                $template = (Get-LbPin 'p260-base').Template.Replace('{n:19.10}', '{n:22.74}').Replace('{n:76.32}', '{n:37.20}')
+                $anchor = ' If the security and device management features are not planned,'
+                $template = $template.Replace($anchor, (Get-LbSentence 'Netted').Replace($script:lbEur, '<EUR>') + $anchor)
+                $card[0].Text | Should -BeExactly (Expand-LbText $template)
+                (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + ([decimal]37.20).ToString('N2'))
+            }
+        }
+
+        It 'nets the Defender for Office 365 replacement AND Intune Plan 1 once each (SYNTHETIC list: 10.00 a month, less 1.73 and 6.90, is 16.44 a year)' {
+            Use-LbPrices -Prices @{ SPB = 22.74; O365_BUSINESS_PREMIUM = 12.74; INTUNE_A = 6.90 } -Body {
+                $card = @(Get-Lb260Card (New-LbSeat260 -Mdo -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be ([math]::Round((10.00 - [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE') - 6.90) * 12, 2))
+                $card[0].Savings | Should -BeGreaterThan 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Text | Should -BeLike '*Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1*the replacement add-on cost (*/mo) has been netted out of the savings figure below.*'
+            }
+        }
+
+        It 'leaves the card alone when another held licence keeps Intune: a co-held EMS (figure and confidence as before, one sentence says so)' {
+            $card = @(Get-Lb260Card (New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross260
+            $card[0].Confidence | Should -BeExactly 'Medium'
+            $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-ems' -Mam (Get-LbSentence 'Survivor'))
+        }
+
+        It 'deducts it after all when the licence that would keep Intune is claimed for removal by an earlier card (the survivor pool is filtered by the claim)' {
+            $card = @(Get-Lb260Card (New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered') -Stubs @(New-B2wClaim -Tag 'ZZ_CLAIM' -Sku 'EMS' -Savings 100))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Text | Should -BeLike '*Intune app protection applies to this account, and keeping it through Intune Plan 1*'
+            $card[0].Text | Should -Not -BeLike '*another license on this account keeps providing Intune*'
+            # the control: a claim that books nothing is no claim, so the EMS still keeps Intune
+            $kept = @(Get-Lb260Card (New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered') -Stubs @(New-B2wClaim -Tag 'ZZ_CLAIM' -Sku 'EMS' -Savings 0))
+            $kept[0].Savings | Should -BeOfType ([decimal])
+            $kept[0].Savings | Should -Be $script:lbGross260
+            $kept[0].Text | Should -BeLike '*another license on this account keeps providing Intune after this downgrade.*'
+        }
+
+        It 'reads the switched-off plans per licence: an EMS whose Intune plan is off for this account keeps nothing (the zero card), and the same plan off on the Business Premium leaves the live EMS copy as the survivor' {
+            $offMap = { param($sku) @{ 'testuser@contoso.com' = @{ $sku = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) } } }
+            $emsOff = New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered'
+            $emsOff.Tenant.UserLicenseOffTokensMap = & $offMap 'EMS'
+            $card = @(Get-Lb260Card $emsOff)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Text | Should -BeLike '*keeping it through Intune Plan 1*'
+            $ownOff = New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered'
+            $ownOff.Tenant.UserLicenseOffTokensMap = & $offMap 'SPB'
+            $card = @(Get-Lb260Card $ownOff)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross260
+            $card[0].Text | Should -BeLike '*another license on this account keeps providing Intune after this downgrade.*'
+        }
+        It 'reads the flat switched-off set when the inventory has no per-licence map: a co-held EMS whose Intune plan is off for this account keeps nothing (the zero card)' {
+            $seat = New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered'
+            $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
+            $card = @(Get-Lb260Card $seat)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Text | Should -BeLike '*keeping it through Intune Plan 1*'
+            $card[0].Text | Should -Not -BeLike '*another license on this account keeps providing Intune*'
+        }
+        It 'books nothing and says why when Intune Plan 1 has no list price on file: Savings 0 at Review, no figure, no money label' {
+            Use-LbPrices -Prices @{ INTUNE_A = $null } -Body {
+                (Get-SkuMonthlyPrice 'INTUNE_A') | Should -Be 0 -Because 'non-vacuity: the price is gone'
+                $card = @(Get-Lb260Card (New-LbSeat260 -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-base' -Mam (Get-LbSentence 'NoPrice') -Money 'drop')
+                (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
+            }
+        }
+
+        It '<Name>: UNKNOWN withholds the saving -- Savings 0 at Review, the card visible, the figure as a comparison only, and the reason named' -ForEach @(
+            @{ Name = 'the consent has not been given'; Evidence = 'UnknownScope'; Kind = 'UnknownScope' }
+            @{ Name = 'a read failed part way'; Evidence = 'UnknownOther'; Kind = 'UnknownOther' }
+        ) {
+            $card = @(Get-Lb260Card (New-LbSeat260 -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Tier | Should -Be 2
+            $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-base' -Mam (Get-LbSentence $Kind) -Money 'conditional')
+            $card[0].Text | Should -BeLike ('*' + $script:lbEur + $script:lbGross260.ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+            $card[0].Text | Should -Not -Match 'Potential annual savings'
+            (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
+            $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $card[0].Text | Should -Not -Match '(?i)\bunused\b|every user'
+        }
+
+        It 'gives the owner''s text for a missing consent, word for word' {
+            $card = @(Get-Lb260Card (New-LbSeat260 -Evidence 'UnknownScope'))
+            $card[0].Text | Should -BeLike '* App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade. *'
+        }
+
+        It 'lets a licence that keeps Intune leave the route''s own result standing when the evidence is UNKNOWN (the figure, the confidence and the badge are the seat''s, the gap is disclosed)' {
+            $card = @(Get-Lb260Card (New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'UnknownScope'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross260
+            $card[0].Confidence | Should -BeExactly 'Medium'
+            $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-ems' -Mam (Get-LbSentence 'UnknownSurvivor'))
+            $card[0].Text | Should -Not -BeLike '*could not be checked because the required permission*'
+        }
+
+        It 'never revives a card another rule withholds: <Name> -- no base card, whatever the evidence says' -ForEach @(
+            @{ Name = 'an enrolled device'; Rule = 'devices' }
+            @{ Name = 'a tenant-wide Conditional Access policy whose replacement outprices the pair (the netted-to-zero suppression)'; Rule = 'ca' }
+            @{ Name = 'a litigation hold (the base card stays off a mailbox that needs Business Premium''s archiving)'; Rule = 'hold' }
+            @{ Name = 'an auto-expanding archive'; Rule = 'autoexp' }
+            @{ Name = 'an earlier dormancy card (the seat is on its way out)'; Rule = 'dormant' }
+            @{ Name = 'a booked guest review (the whole stack is already counted)'; Rule = 'guest' }
+        ) {
+            # non-vacuity: the rule is what removes the card, so the same seat with no rule and the same evidence DOES get one
+            @(Get-Lb260Card (New-LbSeat260 -Evidence 'Covered')).Count | Should -Be 1
+            foreach ($shape in @('Absent', 'NotCovered', 'Possible', 'Covered', 'UnknownScope', 'UnknownOther')) {
+                $stubs = @()
+                $seat = switch ($Rule) {
+                    'devices' { New-LbSeat260 -Devices 2 -Evidence $shape }
+                    'ca'      { New-LbSeat260 -Ca -Evidence $shape }
+                    'hold'    { $s = New-LbSeat260 -Evidence $shape; $s.Ctx.IsLitigationHold = $true; $s }
+                    'autoexp' { $s = New-LbSeat260 -Evidence $shape; $s.Ctx.AutoExpandingArchive = $true; $s }
+                    default   { New-LbSeat260 -Evidence $shape }
+                }
+                if ($Rule -eq 'dormant') { $stubs = @(New-B3wTagStub -Tag 'DORMANT' -Savings 100) }
+                if ($Rule -eq 'guest') { $stubs = @(New-B3wTagStub -Tag 'GUEST_REVIEW' -Savings 100) }
+                @(Get-Lb260Card $seat -Stubs $stubs).Count | Should -Be 0 -Because "evidence $shape must not bring the card back"
+            }
+        }
+        It 'keeps the hold hedge''s zero and its comparison sentence, and adds the evidence to it: <Name>' -ForEach @(
+            @{ Name = 'ABSENT: the hedge as master wrote it, plus the sentence'; Evidence = 'Absent'; Kind = 'Absent'; Money = 'keep' }
+            @{ Name = 'POSSIBLE: Review was already there, the sentence is added'; Evidence = 'Possible'; Kind = 'Possible'; Money = 'keep' }
+            @{ Name = 'UNKNOWN: the sentence naming why is added and nothing else changes (no second comparison sentence)'; Evidence = 'UnknownScope'; Kind = 'UnknownScope'; Money = 'keep' }
+            @{ Name = 'COVERED on the shipped list: the comparison figure would be gone, so it is dropped'; Evidence = 'Covered'; Kind = 'Zero'; Money = 'drop' }
+        ) {
+            $card = @(Get-Lb260Card (New-LbSeat260 -HoldUnverified -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-hold' -Mam (Get-LbSentence $Kind) -Money $Money)
+            (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
+        }
+
+        It 'quotes the NET in the hold hedge''s comparison sentence when the deduction leaves something (SYNTHETIC list)' {
+            Use-LbPrices -Prices @{ SPB = 22.74; O365_BUSINESS_PREMIUM = 12.74; INTUNE_A = 6.90 } -Body {
+                $card = @(Get-Lb260Card (New-LbSeat260 -HoldUnverified -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + ([decimal]37.20).ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+                $card[0].Text | Should -BeLike '*Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1*'
+            }
+        }
+
+        It 'quotes the NET in the archive hedge''s comparison sentence when the deduction leaves something (SYNTHETIC list), and the figure as it was when nothing is deducted' {
+            Use-LbPrices -Prices @{ SPB = 22.74; O365_BUSINESS_PREMIUM = 12.74; INTUNE_A = 6.90 } -Body {
+                foreach ($case in @(@{ Evidence = 'Covered'; Figure = 37.20 }, @{ Evidence = 'Absent'; Figure = 120.00 })) {
+                    $seat = New-LbSeat260 -Evidence $case.Evidence
+                    $seat.Ctx.ArchiveStatus = 'Active'
+                    $card = @(Get-Lb260Card $seat)
+                    $card.Count | Should -Be 1 -Because "evidence $($case.Evidence)"
+                    $card[0].Savings | Should -BeOfType ([decimal])
+                    $card[0].Savings | Should -Be 0
+                    $card[0].Confidence | Should -BeExactly 'Review'
+                    $card[0].Text | Should -BeLike '*The archive size was not measured this run*' -Because 'non-vacuity: the archive hedge is the arm in play'
+                    $card[0].Text | Should -BeLike ('*Once the archive is confirmed to fit, this downgrade would be worth about ' + $script:lbEur + ([decimal]$case.Figure).ToString('N2') + '/yr -- shown for comparison only, not booked here.') -Because "evidence $($case.Evidence)"
+                    (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
+                }
+            }
+        }
+        It 'leaves the Defender Suite and Purview Suite cards beside the base card exactly as they were, in every state' {
+            $skus = @('SPB', 'M365_DEFENDER_SUITE_BUSINESS', 'M365_PURVIEW_SUITE_BUSINESS')
+            $compliance = @{ Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false }
+            $make = { param($shape) $s = New-LbSeat260 -Skus $skus -Evidence $shape; $s.Tenant.ComplianceData = $compliance; $s }
+            $others = { param($recs) @($recs | Where-Object { $_.Tag -ne 'BIZ_PREMIUM_WASTE' -or $_.Text -like 'User has both Business Premium and Defender Suite*' } | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Tag, $_.Savings, $_.Confidence, $_.Text }) }
+            $master = @(& $others (Invoke-LbScenario -Tag 'BIZ_PREMIUM_WASTE' -Seat (& $make '')))
+            $master.Count | Should -BeGreaterThan 1 -Because 'non-vacuity: the seat reaches the Defender Suite card and the Purview Suite card'
+            foreach ($shape in @('Absent', 'NotCovered', 'Possible', 'Covered', 'UnknownScope', 'UnknownOther')) {
+                $got = @(& $others (Invoke-LbScenario -Tag 'BIZ_PREMIUM_WASTE' -Seat (& $make $shape)))
+                ($got -join "`n") | Should -BeExactly ($master -join "`n") -Because "evidence $shape touches the base card only"
+            }
+        }
+    }
+
+    Context '255 -- Microsoft 365 E3 to Office 365 E1: the Intune sentence and the figure read the evidence (the Office 365 E3 branch does not)' {
+        BeforeAll {
+            $script:lbGross255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+            $script:lbNet255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+            function script:Get-Lb255Card {
+                param([Parameter(Mandatory)]$Seat, [object[]]$Stubs = @())
+                return @(Invoke-LbScenario -Tag 'E3_TO_E1' -Seat $Seat -Stubs $Stubs)
+            }
+        }
+
+        It 'books the net of the pair on the shipped list, so the booked arm needs no synthetic price (the pair saves far more than Intune Plan 1 costs)' {
+            $script:lbGross255 | Should -BeGreaterThan 0
+            $script:lbNet255 | Should -BeGreaterThan 0
+            $script:lbNet255 | Should -BeLessThan $script:lbGross255
+            $script:lbNet255 | Should -Be ([math]::Round($script:lbGross255 - ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2))
+        }
+
+        It '<Name>: the figure, confidence and claim stamp are the card''s own, and only master''s Intune sentence is replaced' -ForEach @(
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Kind = 'Absent'; Confidence = 'Medium' }
+            @{ Name = 'NOT COVERED'; Evidence = 'NotCovered'; Kind = 'NotCovered'; Confidence = 'Medium' }
+            @{ Name = 'excluded from an all-users policy'; Evidence = 'AllUsersExcluded'; Kind = 'NotCovered'; Confidence = 'Medium' }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'Possible'; Confidence = 'Review' }
+            @{ Name = 'UNRESOLVED'; Evidence = 'Unresolved'; Kind = 'Possible'; Confidence = 'Review' }
+        ) {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross255
+            $card[0].Confidence | Should -BeExactly $Confidence
+            $card[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-plain' -Replace $script:lbZ255 -With (Get-LbDevicesNone $Kind))
+        }
+
+        It 'PRESENT and reaching the account: deducts Intune Plan 1 ONCE from the pair''s saving and books the net at Review, stamped as ever' {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Evidence 'Covered'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbNet255
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Tier | Should -Be 2
+            $card[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-plain' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Netted') -Money 'figure' -Figure $script:lbNet255)
+            (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + $script:lbNet255.ToString('N2'))
+            # reached through an all-users policy too
+            $viaAllUsers = @(Get-Lb255Card (New-LbSeat255 -Evidence 'AllUsers'))
+            $viaAllUsers.Count | Should -Be 1
+            $viaAllUsers[0].Savings | Should -BeOfType ([decimal])
+            $viaAllUsers[0].Savings | Should -Be $script:lbNet255
+        }
+
+        It 'nets the Conditional Access and Defender for Office 365 replacements AND Intune Plan 1, each once, and keeps the CA / MDO sentence as it was' {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Ca -Mdo -Evidence 'Covered'))
+            $card.Count | Should -Be 1
+            $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'AAD_PREMIUM') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $expected
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-scoped' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Netted') -Money 'figure' -Figure $expected)
+            $card[0].Text | Should -BeLike '*compliance add-on cost (*/mo) has been netted out of the savings figure below.*'
+        }
+
+        It 'leaves the card alone when another held licence keeps Intune: a co-held EMS (the figure, the confidence and the stamp as before)' {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'Covered'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross255
+            $card[0].Confidence | Should -BeExactly 'Medium'
+            $card[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-ems' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Survivor'))
+        }
+
+        It 'deducts it after all when the licence that would keep Intune is claimed for removal by an earlier card' {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'Covered') -Stubs @(New-B2wClaim -Tag 'ZZ_CLAIM' -Sku 'EMS' -Savings 100))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbNet255
+            $card[0].Confidence | Should -BeExactly 'Review'
+        }
+
+        It 'reads the switched-off plans per licence: an EMS whose Intune plan is off for this account keeps nothing (the net is booked), and the same plan off on the Microsoft 365 E3 leaves the live EMS copy as the survivor' {
+            $offMap = { param($sku) @{ 'testuser@contoso.com' = @{ $sku = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) } } }
+            $emsOff = New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'Covered'
+            $emsOff.Tenant.UserLicenseOffTokensMap = & $offMap 'EMS'
+            $card = @(Get-Lb255Card $emsOff)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbNet255
+            $ownOff = New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'Covered'
+            $ownOff.Tenant.UserLicenseOffTokensMap = & $offMap 'SPE_E3'
+            $card = @(Get-Lb255Card $ownOff)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross255
+            $card[0].Text | Should -BeLike '*another license on this account keeps providing Intune after this downgrade.*'
+        }
+        It 'reads the flat switched-off set when the inventory has no per-licence map: a co-held EMS whose Intune plan is off for this account keeps nothing (the net is booked)' {
+            $seat = New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'Covered'
+            $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
+            $card = @(Get-Lb255Card $seat)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbNet255
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Text | Should -Not -BeLike '*another license on this account keeps providing Intune*'
+        }
+        It 'books nothing and says why when keeping Intune costs as much as the downgrade saves (a SYNTHETIC price for Intune Plan 1): Savings 0, Review, no stamp, no figure, no money label' {
+            Use-LbPrices -Prices @{ INTUNE_A = 35.00 } -Body {
+                $gross = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+                (((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) - (Get-SkuMonthlyPrice 'INTUNE_A')) | Should -BeLessThan 0 -Because 'non-vacuity: at the synthetic price the deduction outweighs the pair''s saving'
+                $card = @(Get-Lb255Card (New-LbSeat255 -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card that books nothing claims nothing'
+                $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-plain' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Zero') -Money 'drop')
+                $card[0].Text | Should -Not -Match 'Potential annual savings|freeing|\bfrees?\b|\bsaves\b'
+                (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
+            }
+        }
+
+        It 'books nothing and says why when Intune Plan 1 has no list price on file' {
+            Use-LbPrices -Prices @{ INTUNE_A = $null } -Body {
+                $card = @(Get-Lb255Card (New-LbSeat255 -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-plain' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'NoPrice') -Money 'drop')
+                (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
+            }
+        }
+
+        It 'the E5 cross-reference sentence still stands once before the last sentence, and a card that books nothing never ends on a space (UNKNOWN, and the zero card on a synthetic list)' {
+            $stub = New-B3wTagStub -Tag 'E5_CONSOLIDATION' -Savings 0
+            $xref = 'A separate E5 consolidation option appears in this assessment -- that option and this downgrade are alternative directions for this account''s suite licensing, not additive actions.'
+            # the control: before the collector ran the cross-reference sits before the money sentence, as it always did
+            $control = @(Get-Lb255Card (New-LbSeat255) -Stubs @($stub))
+            $control[0].Text | Should -BeLike ("* $xref Potential annual savings: *")
+            # UNKNOWN: the comparison sentence follows it, and the cross-reference is spliced once
+            $unknown = @(Get-Lb255Card (New-LbSeat255 -Evidence 'UnknownScope') -Stubs @($stub))
+            $unknown[0].Text | Should -BeLike ("* $xref Once app-protection requirements are checked and none applies, this downgrade would be worth about *shown for comparison only, not booked here.")
+            @([regex]::Matches($unknown[0].Text, [regex]::Escape('A separate E5 consolidation option'))).Count | Should -Be 1
+            # the zero card: the cross-reference is the last sentence and nothing trails it
+            Use-LbPrices -Prices @{ INTUNE_A = 35.00 } -Body {
+                $zero = @(Get-Lb255Card (New-LbSeat255 -Evidence 'Covered') -Stubs @($stub))
+                $zero[0].Savings | Should -BeOfType ([decimal])
+                $zero[0].Savings | Should -Be 0
+                $zero[0].Text | Should -BeLike ("* $xref")
+                $zero[0].Text | Should -Not -Match '\s$'
+                $zero[0].Text | Should -Not -Match 'Potential annual savings'
+            }
+        }
+
+        It '<Name>: UNKNOWN withholds the saving -- Savings 0 at Review, no claim stamp, the figure as a comparison only, and the reason named' -ForEach @(
+            @{ Name = 'the consent has not been given'; Evidence = 'UnknownScope'; Kind = 'UnknownScope' }
+            @{ Name = 'a read failed part way'; Evidence = 'UnknownOther'; Kind = 'UnknownOther' }
+        ) {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Tier | Should -Be 2
+            $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-plain' -Replace $script:lbZ255 -With (Get-LbDevicesNone $Kind) -Money 'conditional')
+            $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + $script:lbGross255.ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+            $card[0].Text | Should -Not -Match 'Potential annual savings'
+            (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
+            $card[0].Text | Should -Not -Match '(?i)\bunused\b|every user'
+        }
+
+        It 'lets a licence that keeps Intune leave the route''s own result standing when the evidence is UNKNOWN (figure, confidence and stamp as on a seat the collector never saw)' {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'UnknownScope'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $script:lbGross255
+            $card[0].Confidence | Should -BeExactly 'Medium'
+            $card[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-ems' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'UnknownSurvivor'))
+        }
+
+        It 'enrolled devices keep their sentence; the evidence folds into it when the deduction is owed, and is added where the figure or confidence moves: <Name>' -ForEach @(
+            @{ Name = 'NETTED folds into the device sentence'; Evidence = 'Covered'; Savings = 'net'; Confidence = 'Review'; Stamp = 'SPE_E3'; Money = 'figure'
+               With = ' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 (<P>, netted out of the savings figure).' }
+            @{ Name = 'ABSENT adds nothing'; Evidence = 'Absent'; Savings = 'gross'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Money = 'keep'; With = '<P255>' }
+            @{ Name = 'NOT COVERED adds nothing'; Evidence = 'NotCovered'; Savings = 'gross'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Money = 'keep'; With = '<P255>' }
+            @{ Name = 'POSSIBLE adds its sentence and asks for review'; Evidence = 'Possible'; Savings = 'gross'; Confidence = 'Review'; Stamp = 'SPE_E3'; Money = 'keep'; With = '<P255><S:Possible>' }
+            @{ Name = 'UNKNOWN (consent) adds the owner''s text and withholds'; Evidence = 'UnknownScope'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Money = 'conditional'; With = '<P255><S:UnknownScope>' }
+        ) {
+            $card = @(Get-Lb255Card (New-LbSeat255 -Devices 3 -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $expectedSavings = switch ($Savings) { 'net' { $script:lbNet255 } 'gross' { $script:lbGross255 } default { [decimal]0 } }
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $expectedSavings
+            $card[0].Confidence | Should -BeExactly $Confidence
+            # NOT $stamp / $with: PowerShell variables ignore case, so those names would overwrite the -ForEach values $Stamp and $With (and a check against itself passes)
+            $gotStamp = if ($card[0].Metadata.ContainsKey('FlaggedSkus')) { @($card[0].Metadata.FlaggedSkus) -join ',' } else { '' }
+            $gotStamp | Should -BeExactly $Stamp
+            $withText = $With.Replace('<P255>', $script:lbP255).Replace('<S:Possible>', (Get-LbSentence 'Possible' -Target 'Office 365 E1')).Replace('<S:UnknownScope>', (Get-LbSentence 'UnknownScope')).Replace('<P>', (Get-LbPriceText))
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-devices' -Replace $script:lbP255 -With $withText -Money $Money -Figure $script:lbNet255)
+        }
+
+        It 'a device inventory that could not be collected keeps its sentence and the evidence is appended: <Name>' -ForEach @(
+            @{ Name = 'NETTED'; Evidence = 'Covered'; Kind = 'Netted'; Savings = 'net'; Confidence = 'Review'; Money = 'figure' }
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Kind = 'Absent'; Savings = 'gross'; Confidence = 'Medium'; Money = 'keep' }
+            @{ Name = 'UNKNOWN (read failure)'; Evidence = 'UnknownOther'; Kind = 'UnknownOther'; Savings = 'zero'; Confidence = 'Review'; Money = 'conditional' }
+        ) {
+            $card = @(Get-Lb255Card (New-LbSeat255 -DevicesUnloaded -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $expectedSavings = switch ($Savings) { 'net' { $script:lbNet255 } 'gross' { $script:lbGross255 } default { [decimal]0 } }
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $expectedSavings
+            $card[0].Confidence | Should -BeExactly $Confidence
+            $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-unloaded' -Replace $script:lbF255 -With ($script:lbF255 + (Get-LbSentence $Kind -Target 'Office 365 E1')) -Money $Money -Figure $script:lbNet255)
+        }
+
+        It '<Name>: a card that already books nothing quotes the figure as prose, and that figure follows the evidence' -ForEach @(
+            @{ Name = 'EXO unverified'; Seat = 'exo'; Pin = 'p255-exo' }
+            @{ Name = 'mailbox size unmeasured'; Seat = 'size'; Pin = 'p255-size' }
+        ) {
+            $make = { param($shape) if ($Seat -eq 'exo') { New-LbSeat255 -ExoUnverified -Evidence $shape } else { New-LbSeat255 -SizeUnknown -Evidence $shape } }
+            # NETTED: the prose figure is the net; Savings stays 0 and the confidence stays Review
+            $netted = @(Get-Lb255Card (& $make 'Covered'))
+            $netted[0].Savings | Should -BeOfType ([decimal])
+            $netted[0].Savings | Should -Be 0
+            $netted[0].Confidence | Should -BeExactly 'Review'
+            $netted[0].Text | Should -BeExactly (Get-LbExpected255 -Pin $Pin -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Netted') -Money 'figure' -Figure $script:lbNet255)
+            # ABSENT: nothing but the sentence changes
+            $absent = @(Get-Lb255Card (& $make 'Absent'))
+            $absent[0].Text | Should -BeExactly (Get-LbExpected255 -Pin $Pin -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Absent'))
+            # UNKNOWN: the sentence naming why is added, the prose figure is the gross one, and no second comparison sentence appears
+            $unknown = @(Get-Lb255Card (& $make 'UnknownScope'))
+            $unknown[0].Savings | Should -BeOfType ([decimal])
+            $unknown[0].Savings | Should -Be 0
+            $unknown[0].Text | Should -BeExactly (Get-LbExpected255 -Pin $Pin -Replace $script:lbZ255 -With (Get-LbDevicesNone 'UnknownScope'))
+            @([regex]::Matches($unknown[0].Text, 'shown for comparison only')).Count | Should -Be 0
+        }
+
+        It 'a hedged card whose net the deduction takes away quotes no figure at all (a SYNTHETIC price for Intune Plan 1): the freeing clause is gone' {
+            Use-LbPrices -Prices @{ INTUNE_A = 35.00 } -Body {
+                $card = @(Get-Lb255Card (New-LbSeat255 -ExoUnverified -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-exo' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Zero' -Price ($script:lbEur + ([decimal]35.00).ToString('N2') + '/mo')) -Money 'drop')
+                $card[0].Text | Should -Not -Match 'freeing|\bfrees?\b|Potential annual savings'
+            }
+        }
+
+        It '<Name> is untouched by every state of the evidence: the Office 365 E3 branch carries no Intune, and the cards another rule withholds stay as they were' -ForEach @(
+            @{ Name = 'Office 365 E3'; Pin = 'p255-ent'; Make = { param($shape) New-LbSeat255 -Skus @('ENTERPRISEPACK') -Evidence $shape } }
+            @{ Name = 'Office 365 E3 in Defender for Office 365 scope'; Pin = 'p255-ent-mdo'; Make = { param($shape) New-LbSeat255 -Skus @('ENTERPRISEPACK') -Mdo -Evidence $shape } }
+            @{ Name = 'the Cloud PC prerequisite card'; Pin = 'p255-cpc'; Make = { param($shape) New-LbSeat255 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence $shape } }
+            @{ Name = 'the Microsoft 365 Apps usage-unmeasured card'; Pin = 'p255-apps'; Make = { param($shape) New-LbSeat255 -AppsUnmeasured -Evidence $shape } }
+            @{ Name = 'a litigation hold (no card)'; Pin = 'p255-hold'; Make = { param($shape) New-LbSeat255 -Hold -Evidence $shape } }
+            @{ Name = 'an active archive (no card)'; Pin = 'p255-archive'; Make = { param($shape) New-LbSeat255 -Archive -Evidence $shape } }
+        ) {
+            $pinned = Get-LbPin $Pin
+            foreach ($shape in @('Absent', 'NotCovered', 'Possible', 'Unresolved', 'Covered', 'AllUsers', 'UnknownScope', 'UnknownOther')) {
+                $recs = Invoke-LbScenario -Tag 'E3_TO_E1' -Seat (& $Make $shape)
+                $recs.Count | Should -Be $pinned.Count -Because "evidence $shape"
+                if ($pinned.Count -gt 0) {
+                    $snap = Get-LbSnapshot -Recs $recs
+                    $snap.Text | Should -BeExactly $pinned.Text -Because "evidence $shape"
+                    $snap.Savings | Should -BeOfType ([decimal])
+                    $snap.Savings | Should -Be $pinned.Savings -Because "evidence $shape"
+                    $snap.Confidence | Should -BeExactly $pinned.Confidence -Because "evidence $shape"
+                    $snap.Stamp | Should -BeExactly $pinned.Stamp -Because "evidence $shape"
+                }
+            }
+        }
+
+        It 'every card of every state is made of whole sentences within the 40-word bar the dashboards hold them to' {
+            $seats = @(
+                { param($shape) New-LbSeat255 -Evidence $shape }
+                { param($shape) New-LbSeat255 -Devices 3 -Evidence $shape }
+                { param($shape) New-LbSeat255 -DevicesUnloaded -Evidence $shape }
+                { param($shape) New-LbSeat255 -Ca -Mdo -Evidence $shape }
+            )
+            foreach ($make in $seats) {
+                foreach ($shape in @('Absent', 'NotCovered', 'Possible', 'Covered', 'UnknownScope', 'UnknownOther')) {
+                    $text = (Invoke-LbScenario -Tag 'E3_TO_E1' -Seat (& $make $shape))[0].Text
+                    foreach ($sentence in (& $script:atxSentences $text)) {
+                        $sentence | Should -MatchExactly '^[A-Z0-9]' -Because "$shape : $sentence"
+                        # master's own Cloud-PC-free cards already carry one 45-word AIP sentence of master's; only the sentences this lane wrote are held to 40
+                        if ($sentence -match 'Intune|app-protection|App-protection') { (& $script:atxWordCount $sentence) | Should -BeLessOrEqual 40 -Because "$shape : $sentence" }
+                    }
+                }
+            }
+        }
+    }
+
+    Context '225 -- Intune shelfware: the note follows the evidence (wording only: Savings, Tier and Confidence are what they were)' {
+        BeforeAll {
+            function script:Get-Lb225Rec {
+                param([Parameter(Mandatory)][string]$Sku, [string]$Evidence = '', [int]$Devices = 0)
+                $ctx = New-BaseUserContext
+                $ctx.ManagedDeviceCount = $Devices
+                $ctx.SkuList = @($Sku)
+                $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+                $ctx.EffectiveSkuSet.Add($Sku) | Out-Null
+                $tenant = New-TestTenantContext
+                $tenant.ManagedDevicesLoaded = $true
+                if ($Evidence) { $tenant.IntuneAppProtection = New-LbEvidence -Shape $Evidence }
+                $recs = Invoke-LbScenario -Tag 'INTUNE_SHELFWARE' -Seat @{ Ctx = $ctx; Tenant = $tenant }
+                $recs.Count | Should -Be 1 -Because "$Sku with $Devices enrolled devices produces exactly one INTUNE_SHELFWARE card"
+                return $recs[0]
+            }
+            $script:lbNote225 = @{
+                NotRun  = 'No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.'
+                Absent  = 'No Intune device management (MDM) was found, and no Intune app protection or app configuration policy is configured in this tenant.'
+                Present = 'No Intune device management (MDM) was found, but Intune app protection policies exist in this tenant.'
+                Unknown = 'No Intune device management (MDM) was found, and Intune app protection could not be checked this run.'
+            }
+        }
+
+        It '<Name>: the note follows the state, and the offer waits for an app-protection review everywhere except where app protection was measured absent' -ForEach @(
+            @{ Name = 'standalone, no key (NOT RUN)'; Sku = 'INTUNE_A'; Evidence = ''; Note = 'NotRun'; Review = $true }
+            @{ Name = 'standalone, ABSENT'; Sku = 'INTUNE_A'; Evidence = 'Absent'; Note = 'Absent'; Review = $false }
+            @{ Name = 'standalone, PRESENT (covered)'; Sku = 'INTUNE_A'; Evidence = 'Covered'; Note = 'Present'; Review = $true }
+            @{ Name = 'standalone, PRESENT (none assigned to the account)'; Sku = 'INTUNE_A'; Evidence = 'NotCovered'; Note = 'Present'; Review = $true }
+            @{ Name = 'standalone, UNKNOWN (consent)'; Sku = 'INTUNE_A'; Evidence = 'UnknownScope'; Note = 'Unknown'; Review = $true }
+            @{ Name = 'standalone, UNKNOWN (read failure)'; Sku = 'INTUNE_A'; Evidence = 'UnknownOther'; Note = 'Unknown'; Review = $true }
+            @{ Name = 'EMS E3, no key (NOT RUN)'; Sku = 'EMS'; Evidence = ''; Note = 'NotRun'; Review = $true }
+            @{ Name = 'EMS E3, ABSENT'; Sku = 'EMS'; Evidence = 'Absent'; Note = 'Absent'; Review = $false }
+            @{ Name = 'EMS E3, PRESENT'; Sku = 'EMS'; Evidence = 'Possible'; Note = 'Present'; Review = $true }
+            @{ Name = 'EMS E3, UNKNOWN'; Sku = 'EMS'; Evidence = 'UnknownScope'; Note = 'Unknown'; Review = $true }
+            @{ Name = 'EMS E5, ABSENT'; Sku = 'EMSPREMIUM'; Evidence = 'Absent'; Note = 'Absent'; Review = $false }
+            @{ Name = 'EMS E5, PRESENT'; Sku = 'EMSPREMIUM'; Evidence = 'Covered'; Note = 'Present'; Review = $true }
+            @{ Name = 'EMS E5, UNKNOWN'; Sku = 'EMSPREMIUM'; Evidence = 'UnknownOther'; Note = 'Unknown'; Review = $true }
+        ) {
+            $master = (Get-Lb225Rec $Sku).Text
+            $master | Should -BeLike ('*' + $script:lbNote225['NotRun'] + '*') -Because 'non-vacuity: the master card carries the NOT RUN note'
+            $rec = Get-Lb225Rec $Sku $Evidence
+            $expected = $master.Replace($script:lbNote225['NotRun'], $script:lbNote225[$Note])
+            if (-not $Review) {
+                $expected = $expected.Replace(' once app protection use is reviewed.', '.')
+                $expected | Should -Not -BeLike '*once app protection use is reviewed*'
+            }
+            $rec.Text | Should -BeExactly $expected
+            $rec.Text | Should -Not -Match '(?i)entirely unused|appears unused|MDM/MAM'
+            if ($Note -eq 'Absent') { $rec.Text | Should -Not -Match 'app protection use is reviewed' -Because 'app protection was measured absent, so the card does not ask to review it' }
+            $rec.Savings | Should -BeOfType ([decimal])
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -BeExactly (Get-Lb225Rec $Sku).Confidence
+            @($rec.Metadata.Keys).Count | Should -Be 0 -Because '225 stamps nothing, as on master'
+        }
+
+        It 'the per-device licence and the enrolled-device branch say nothing about app protection, whatever the evidence' -ForEach @('Absent', 'Covered', 'UnknownScope') {
+            $perDevice = Get-Lb225Rec 'INTUNE_A_D' $_
+            $perDevice.Text | Should -BeExactly (Get-Lb225Rec 'INTUNE_A_D').Text
+            $perDevice.Text | Should -Not -Match 'app protection'
+            $ctx = New-BaseUserContext
+            $ctx.ManagedDeviceCount = 2
+            $ctx.SkuList = @('INTUNE_A'); $ctx.Capabilities = @{ 'IntunePlan1' = $true }; $ctx.EffectiveSkuSet.Add('INTUNE_A') | Out-Null; $ctx.UsesWeb = $true
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            $tenant.IntuneAppProtection = New-LbEvidence -Shape $_
+            $recs = Invoke-LbScenario -Tag 'INTUNE_SHELFWARE' -Seat @{ Ctx = $ctx; Tenant = $tenant }
+            $recs.Count | Should -Be 1
+            $recs[0].Text | Should -Not -Match 'app protection'
+        }
+    }
+}
+
+# ----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+# Lane B, round 2 (2026-11-03). Three things, each through the REAL Evaluate (and, for the cascade, through every scenario in the real order):
+#  (1) 256 (EXO_ONLY_DOWNGRADE) follows the app-protection rule 255 and 260 follow, whenever its downgrade takes an Intune entitlement away; a source licence without INTUNE_A in its own
+#      row gets no leg and stays byte-identical. Its Plan 2 comparison nets the same Intune Plan 1 cost, and a figure the deduction consumes is never quoted.
+#  (2) the add-on notes of a card that books nothing and quotes no figure stop pointing at "the savings figure below" (260, 255, 256).
+#  (3) 255 -> 256 -> 260: zeroing one recommendation must not let a later route book the same unsupported downgrade.
+# The NOT RUN pins of 256 were captured from the unmodified scenario (a git archive of HEAD gave the same bytes) BEFORE 256 was edited.
+# ----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on notes stop pointing at a figure that is not there, and 255 -> 256 -> 260 never book the same unsupported downgrade' {
+    # Discovery-time data: the Intune-bearing sources of 256 crossed with the states of the evidence (the expectations are worked out in the It from the pinned master card and the loaded prices).
+    $r2Sources = @(
+        @{ Src = 'Microsoft 365 E3'; Pin = 'p256-e3'; Skus = @('SPE_E3') }
+        @{ Src = 'Microsoft 365 E5'; Pin = 'p256-e5'; Skus = @('SPE_E5') }
+        @{ Src = 'Microsoft 365 Business Premium'; Pin = 'p256-spb'; Skus = @('SPB') }
+        @{ Src = 'Microsoft 365 Business Premium (no Teams)'; Pin = 'p256-bpnt'; Skus = @('Microsoft_365_Business_Premium_(no_Teams)') }
+    )
+    $r2States = @(
+        @{ State = 'ABSENT'; Evidence = 'Absent'; Kind = 'Absent'; Mode = 'keep'; Conf = 'keep' }
+        @{ State = 'NOT COVERED'; Evidence = 'NotCovered'; Kind = 'NotCovered'; Mode = 'keep'; Conf = 'keep' }
+        @{ State = 'excluded from an all-users policy'; Evidence = 'AllUsersExcluded'; Kind = 'NotCovered'; Mode = 'keep'; Conf = 'keep' }
+        @{ State = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'Possible'; Mode = 'keep'; Conf = 'Review' }
+        @{ State = 'UNRESOLVED'; Evidence = 'Unresolved'; Kind = 'Possible'; Mode = 'keep'; Conf = 'Review' }
+        @{ State = 'COVERED'; Evidence = 'Covered'; Kind = 'Netted'; Mode = 'net'; Conf = 'Review' }
+        @{ State = 'covered by an all-users policy'; Evidence = 'AllUsers'; Kind = 'Netted'; Mode = 'net'; Conf = 'Review' }
+        @{ State = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Kind = 'UnknownScope'; Mode = 'withhold'; Conf = 'Review' }
+        @{ State = 'UNKNOWN (read failure)'; Evidence = 'UnknownOther'; Kind = 'UnknownOther'; Mode = 'withhold'; Conf = 'Review' }
+    )
+    $r2Rows256 = @(foreach ($r2Source in $r2Sources) { foreach ($r2State in $r2States) { $r2Source + $r2State } })
+    BeforeAll {
+        $script:r2Eur = [string][char]0x20AC
+        $script:r2Inv = [System.Globalization.CultureInfo]::InvariantCulture
+
+        # The evidence a collector run returns (Lane B, B1 contract), by SHAPE. Lower-case UPNs, as the collector stores them.
+        function script:New-R2Evidence {
+            param([Parameter(Mandatory)][string]$Shape, [string]$Upn = 'testuser@contoso.com')
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $ev = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 0; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                RegistrationsRead = $true
+            }
+            switch ($Shape) {
+                'Absent'       { }
+                'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+                'Possible'     { $ev.PolicyCount = 1; [void]$ev.PossiblyCoveredUpns.Add($Upn.ToLowerInvariant()) }
+                'Unresolved'   { $ev.PolicyCount = 1; $ev.ScopeComplete = $false }
+                'Covered'      { $ev.PolicyCount = 1; [void]$ev.CoveredUpns.Add($Upn.ToLowerInvariant()) }
+                'AllUsers'     { $ev.PolicyCount = 1; $ev.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+                'AllUsersExcluded' {
+                    $ev.PolicyCount = 1
+                    $excluded = [System.Collections.Generic.HashSet[string]]::new($ci)
+                    [void]$excluded.Add($Upn.ToLowerInvariant())
+                    $ev.AllUsersPolicyExclusions.Add($excluded)
+                }
+                'UnknownScope' {
+                    $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.ScopeComplete = $false
+                    $ev.UnreadSources = [string[]]@('managedAppPolicies', 'windowsManagedAppProtections')
+                }
+                'UnknownOther' {
+                    $ev.Complete = $false; $ev.FailureReason = 'PagingFailure'; $ev.ScopeComplete = $false; $ev.PolicyCount = 3
+                    $ev.UnreadSources = [string[]]@('managedAppPolicies')
+                }
+                default { throw "unknown evidence shape $Shape" }
+            }
+            return $ev
+        }
+        # The same evidence as a typed Dictionary[string,object] (what a caller that types its table hands over).
+        function script:ConvertTo-R2Typed {
+            param([Parameter(Mandatory)]$Table)
+            $typed = [System.Collections.Generic.Dictionary[string, object]]::new()
+            foreach ($key in @($Table.Keys)) { $typed[[string]$key] = $Table[$key] }
+            return $typed
+        }
+
+        # 260: a Business Premium seat that reaches the base card (no devices, no scoped Conditional Access, no security add-ons).
+        function script:New-R2Seat260 {
+            param([string[]]$Skus = @('SPB'), [switch]$Mdo, [switch]$Ca, [string]$Evidence = '')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true }
+            if ($Ca) { $ctx.CaPolicies = 'CA: Require MFA (all users)' }
+            $null = Set-CtxEffectiveFromRows -Ctx $ctx
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            if ($Evidence) { $tenant.IntuneAppProtection = New-R2Evidence -Shape $Evidence }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+        # 255: a Microsoft 365 E3 seat on the web and mobile apps only, with a small mailbox and no archive.
+        function script:New-R2Seat255 {
+            param([string[]]$Skus = @('SPE_E3'), [switch]$Ca, [switch]$Mdo, [int]$Devices = 0, [switch]$DevicesUnloaded, [switch]$ExoUnverified, [string]$Evidence = '')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.UsesDesktop = $false
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.ManagedDeviceCount = $Devices
+            if ($Ca) { $ctx.CaPolicies = 'Require MFA for all users' }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true }
+            $tenant = New-TestTenantContext
+            if ($Devices -gt 0 -or $DevicesUnloaded) { $tenant.ManagedDevicesLoaded = (-not $DevicesUnloaded) }
+            if ($ExoUnverified) { $tenant.ExoConnected = $false }
+            if ($Evidence) { $tenant.IntuneAppProtection = New-R2Evidence -Shape $Evidence }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+        # 256: an email-only suite holder (the file's own qualifying shape, as New-B256Ctx builds it): nothing but email, a small measured mailbox, no hold, no archive.
+        function script:New-R2Seat256 {
+            param(
+                [string[]]$Skus = @('SPE_E3'), [switch]$Ca, [switch]$Mdo, [switch]$Hold, [switch]$Archive, [switch]$Big, [switch]$SizeUnknown,
+                [switch]$ExoUnverified, [switch]$Cpc, [switch]$DesktopActivation, [switch]$NoActivationsData, [string]$Evidence = ''
+            )
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.ActiveUser = 'row'
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 20; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
+            if ($Ca) { $c.CaPolicies = 'Require MFA for all users' }
+            if ($Mdo) { $c.MdoCoverageNonBuiltIn = $true }
+            if ($Hold) { $c.IsLitigationHold = $true }
+            if ($Archive) { $c.ArchiveStatus = 'Active'; $c.HasArchiveMailbox = $true }
+            if ($Big) { $c.MailboxSizeMB = 51500 }
+            if ($SizeUnknown) { $c.MailboxSizeMB = $null; $c.MissingDataSources = @('MailboxUsage') }
+            if ($Cpc) { $c.HasCpcEnterprise = $true }
+            $t = New-TestTenantContext
+            if ($ExoUnverified) { $t.ExoConnected = $false }
+            if ($NoActivationsData) { $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'ActivationsData' }) }
+            if ($DesktopActivation) { $t.Lookups.Activations['testuser@contoso.com'] = @([pscustomobject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = '1'; 'Mac' = '0' }) }
+            if ($Evidence) { $t.IntuneAppProtection = New-R2Evidence -Shape $Evidence }
+            return @{ Ctx = $c; Tenant = $t }
+        }
+        # A prior card that claims one licence at a booked saving, as an earlier scenario would leave it.
+        function script:New-R2Claim {
+            param([string]$Sku, [decimal]$Savings = 100, [string]$Tag = 'ZZ_CLAIM')
+            @{
+                Tag = $Tag; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = $Tag; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'
+                    $r.Metadata.FlaggedSkus = [string[]]@($Sku)
+                    $r
+                }.GetNewClosure()
+            }
+        }
+
+        # One scenario, run for real; the cards it wrote (its own tag only), as a leading-comma array. The engine SWALLOWS an exception thrown inside an Evaluate block (and counts it): a crash fails the test.
+        function script:Invoke-R2One {
+            param([Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)]$Seat, [object[]]$Stubs = @())
+            $def = @($script:allScenarios | Where-Object { $_.Tag -eq $Tag })
+            if ($def.Count -ne 1) { throw "expected one scenario tagged $Tag, found $($def.Count)" }
+            $stubTags = @($Stubs | ForEach-Object { $_.Tag })
+            $errorsBefore = Get-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios (@($Stubs) + $def) -Context $Seat.Ctx -TenantContext $Seat.Tenant | Where-Object { $_.Tag -notin $stubTags })
+            if ((Get-ScenarioErrorTotal) -ne $errorsBefore) { throw "scenario $Tag threw inside Evaluate (the engine swallowed it)" }
+            return , $recs
+        }
+        # EVERY scenario, in the real order, over one seat: what a run writes for it (a stub, if any, is a prior card and is not part of the answer).
+        function script:Invoke-R2Chain {
+            param([Parameter(Mandatory)]$Seat, [object[]]$Stubs = @())
+            $stubTags = @($Stubs | ForEach-Object { $_.Tag })
+            $errorsBefore = Get-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios (@($Stubs) + @($script:allScenarios)) -Context $Seat.Ctx -TenantContext $Seat.Tenant | Where-Object { $_.Tag -notin $stubTags })
+            if ((Get-ScenarioErrorTotal) -ne $errorsBefore) { throw 'a scenario threw inside Evaluate (the engine swallowed it)' }
+            return , $recs
+        }
+        function script:Get-R2Stamp { param($Rec) if ($Rec.Metadata -and $Rec.Metadata.ContainsKey('FlaggedSkus')) { return (@($Rec.Metadata.FlaggedSkus) -join ',') } return '' }
+        # What a rec is, for a byte-for-byte comparison: the figure, the confidence, the stamp and the text.
+        function script:Get-R2Snapshot {
+            param([Parameter(Mandatory)]$Recs)
+            $list = @($Recs)
+            if ($list.Count -eq 0) { return [ordered]@{ Count = 0; Savings = $null; Confidence = ''; Stamp = ''; Text = '' } }
+            $rec = $list[0]
+            return [ordered]@{ Count = $list.Count; Savings = [decimal]$rec.Savings; Confidence = [string]$rec.Confidence; Stamp = (Get-R2Stamp $rec); Text = [string]$rec.Text }
+        }
+        # The cards of the chain by tag: tag -> [Recommendation[]]
+        function script:Get-R2ChainCard { param($Recs, [string]$Tag) return @(@($Recs) | Where-Object { $_.Tag -eq $Tag }) }
+
+        # The NOT RUN cards master writes, captured on the unmodified tree (256 BEFORE this round's edit; a git archive of HEAD gave the same bytes) for the seats of this Describe. Money is a {n:12.34}
+        # token (the host formats it with N2, as the scenarios do), the euro sign <EUR>. Pinned literally: nothing here is computed from the code under test.
+        $script:r2Master = [ordered]@{
+            'p260-base' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }
+            'p260-mdo' = @{ Count = 1; Savings = '55.56'; Confidence = 'Review'; Stamp = ''
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. This user appears to depend on Defender for Office 365 coverage (MDO P1), which Microsoft 365 Business Standard does not include; the replacement add-on cost (<EUR>{n:1.73}/mo) has been netted out of the savings figure below. Potential annual savings: <EUR>{n:55.56}' }
+            'p260-ems' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }
+            'p255-plain' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p255-scoped' = @{ Count = 1; Savings = '273.96'; Confidence = 'Review'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. This user appears to depend on Conditional Access (Entra ID P1) and Defender for Office 365 coverage (MDO P1); compliance add-on cost (<EUR>{n:8.14}/mo) has been netted out of the savings figure below. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:273.96}.' }
+            'p255-ems' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p255-devices' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p255-unloaded' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
+            'p256-e3' = @{ Count = 1; Savings = '434.04'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:434.04}' }
+            'p256-e3-mdo' = @{ Count = 1; Savings = '413.28'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:413.28}' }
+            'p256-e3-ca' = @{ Count = 1; Savings = '357.12'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E3 also bundles identity and security add-ons (Conditional Access) not included in a standalone Exchange plan; that cost (<EUR>{n:6.41}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:357.12}' }
+            'p256-e3-camdo' = @{ Count = 1; Savings = '336.36'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E3 also bundles identity and security add-ons (Conditional Access and Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:8.14}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:336.36}' }
+            'p256-e3-ems' = @{ Count = 1; Savings = '413.28'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Another license on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this change. Potential annual savings: <EUR>{n:413.28}' }
+            'p256-e5' = @{ Count = 1; Savings = '690.48'; Confidence = 'Medium'; Stamp = 'SPE_E5'
+                Text = 'Holds Microsoft 365 E5 (<EUR>{n:61.04}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:690.48}' }
+            'p256-e5-camdo' = @{ Count = 1; Savings = '560.04'; Confidence = 'Medium'; Stamp = 'SPE_E5'
+                Text = 'Holds Microsoft 365 E5 (<EUR>{n:61.04}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E5 also bundles identity and security add-ons (Conditional Access and Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:10.87}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:560.04}' }
+            'p256-spb' = @{ Count = 1; Savings = '187.20'; Confidence = 'Medium'; Stamp = 'SPB'
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:187.20}' }
+            'p256-spb-mdo' = @{ Count = 1; Savings = '166.44'; Confidence = 'Medium'; Stamp = 'SPB'
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 Business Premium also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:166.44}' }
+            'p256-spb-ca' = @{ Count = 1; Savings = '110.28'; Confidence = 'Medium'; Stamp = 'SPB'
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 Business Premium also bundles identity and security add-ons (Conditional Access) not included in a standalone Exchange plan; that cost (<EUR>{n:6.41}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:110.28}' }
+            'p256-bpnt' = @{ Count = 1; Savings = '153.36'; Confidence = 'Medium'; Stamp = 'Microsoft_365_Business_Premium_(no_Teams)'
+                Text = 'Holds Microsoft 365 Business Premium (no Teams) (<EUR>{n:16.28}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:153.36}' }
+            'p256-ent' = @{ Count = 1; Savings = '288.96'; Confidence = 'Medium'; Stamp = 'ENTERPRISEPACK'
+                Text = 'Holds Office 365 E3 (<EUR>{n:27.58}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:288.96}' }
+            'p256-ent-mdo' = @{ Count = 1; Savings = '268.20'; Confidence = 'Medium'; Stamp = 'ENTERPRISEPACK'
+                Text = 'Holds Office 365 E3 (<EUR>{n:27.58}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Office 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:268.20}' }
+            'p256-std' = @{ Count = 1; Savings = '62.40'; Confidence = 'Medium'; Stamp = 'STANDARDPACK'
+                Text = 'Holds Office 365 E1 (<EUR>{n:8.70}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:62.40}' }
+            'p256-bstd' = @{ Count = 1; Savings = '110.88'; Confidence = 'Medium'; Stamp = 'O365_BUSINESS_PREMIUM'
+                Text = 'Holds Microsoft 365 Business Standard (<EUR>{n:12.74}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:110.88}' }
+            'p256-bbasic' = @{ Count = 1; Savings = '34.44'; Confidence = 'Medium'; Stamp = 'O365_BUSINESS_ESSENTIALS'
+                Text = 'Holds Microsoft 365 Business Basic (<EUR>{n:6.37}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Potential annual savings: <EUR>{n:34.44}' }
+            'p256-e3-hold' = @{ Count = 1; Savings = '393.24'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 2) (<EUR>{n:6.90}/mo) may be worth considering. Plan 2 is the suggested target because the user has an active litigation hold -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB. Potential annual savings: <EUR>{n:393.24}' }
+            'p256-e3-archive' = @{ Count = 1; Savings = '393.24'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 2) (<EUR>{n:6.90}/mo) may be worth considering. Plan 2 is the suggested target because the user has an active archive mailbox -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB. Potential annual savings: <EUR>{n:393.24}' }
+            'p256-e3-big' = @{ Count = 1; Savings = '393.24'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 2) (<EUR>{n:6.90}/mo) may be worth considering. Plan 2 is the suggested target because the user has a mailbox at or above the 50 GB Plan 1 limit -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB. Potential annual savings: <EUR>{n:393.24}' }
+            'p256-e3-sizeunk' = @{ Count = 1; Savings = '393.24'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 2) (<EUR>{n:6.90}/mo) may be worth considering. Plan 2 is the suggested target because the user has a mailbox whose size could not be measured this run -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB. Potential annual savings: <EUR>{n:393.24}' }
+            'p256-e3-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:413.28} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:372.48} rather than <EUR>{n:413.28}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+            'p256-e3-mdo-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:413.28} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:372.48} rather than <EUR>{n:413.28}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+            'p256-e5-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E5'
+                Text = 'Holds Microsoft 365 E5 (<EUR>{n:61.04}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E5 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:669.72} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:628.92} rather than <EUR>{n:669.72}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+            'p256-spb-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPB'
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 Business Premium also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:166.44} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+            'p256-e3-hold-exounv' = @{ Count = 1; Savings = '372.48'; Confidence = 'Medium'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 2) (<EUR>{n:6.90}/mo) may be worth considering. Plan 2 is the suggested target because the user has an active litigation hold -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:372.48}' }
+            'p256-e3-activ' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period). A standalone Exchange Online (Plan 1) may be worth reviewing. Desktop Office is activated on at least one Windows/Mac device despite zero desktop app usage in the report window -- a real dependency the activity report cannot see may exist; verify before any change. Annual cost: <EUR>{n:476.04}.' }
+            'p256-e3-noactdata' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period). A standalone Exchange Online (Plan 1) may be worth reviewing. The Office activations report was unavailable for this run, so a desktop Office dependency could not be ruled out -- verify the user''s activation count before any change. Annual cost: <EUR>{n:476.04}.' }
+            'p256-cpc' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period). This account also holds Windows 365 Enterprise (Cloud PC), and Microsoft 365 E3 supplies its Microsoft Intune, Entra ID P1 and Windows 10/11 Enterprise prerequisites. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the change could free approximately <EUR>{n:434.04}/yr.' }
+        }
+        function script:Expand-R2Text {
+            param([Parameter(Mandatory)][AllowEmptyString()][string]$Template)
+            $t = $Template.Replace('<EUR>', $script:r2Eur)
+            return [regex]::Replace($t, '\{n:(\d+(?:\.\d+)?)\}', { param($m) ([decimal]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)).ToString('N2') })
+        }
+        function script:Get-R2Pin {
+            param([Parameter(Mandatory)][string]$Name)
+            $pin = $script:r2Master[$Name]
+            $savings = $null
+            if ($pin.Savings -ne '') { $savings = [decimal]::Parse($pin.Savings, $script:r2Inv) }
+            return [pscustomobject]@{ Count = [int]$pin.Count; Savings = $savings; Confidence = [string]$pin.Confidence; Stamp = [string]$pin.Stamp; Template = [string]$pin.Text; Text = (Expand-R2Text $pin.Text) }
+        }
+        function script:Format-R2Token { param([decimal]$Value) '{n:' + $Value.ToString('F2', $script:r2Inv) + '}' }
+        # Prices held for a synthetic list, put back in the finally of the caller.
+        function script:Use-R2Prices {
+            param([hashtable]$Prices, [scriptblock]$Body)
+            $saved = @{}
+            foreach ($key in $Prices.Keys) {
+                $saved[$key] = if ($script:minimalSkuData.MonthlyPrices.ContainsKey($key)) { @{ Had = $true; Value = $script:minimalSkuData.MonthlyPrices[$key] } } else { @{ Had = $false; Value = $null } }
+            }
+            try {
+                foreach ($key in $Prices.Keys) {
+                    if ($null -eq $Prices[$key]) { $script:minimalSkuData.MonthlyPrices.Remove($key) } else { $script:minimalSkuData.MonthlyPrices[$key] = [decimal]$Prices[$key] }
+                }
+                & $Body
+            } finally {
+                foreach ($key in $saved.Keys) {
+                    if ($saved[$key].Had) { $script:minimalSkuData.MonthlyPrices[$key] = $saved[$key].Value } else { $script:minimalSkuData.MonthlyPrices.Remove($key) }
+                }
+            }
+        }
+
+        # The sentences, as the contract words them (the test's own copy: the scenarios' text is compared with THIS, never with itself).
+        $script:r2Standalone = @{
+            Absent           = ' No Intune app protection or app configuration policy is configured in this tenant.'
+            NotCovered       = ' Intune app protection policies exist in this tenant, but none is assigned to this account.'
+            Possible         = ' An Intune app protection policy exists in this tenant, and whether it applies to this account could not be determined, so confirm it before downgrading to <T>, which does not include Intune.'
+            PossibleSurvivor = ' An Intune app protection policy exists in this tenant, and another license on this account keeps providing Intune after this downgrade.'
+            Survivor         = ' Intune app protection applies to this account, and another license on this account keeps providing Intune after this downgrade.'
+            Netted           = ' Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 (<P>, netted out of the savings figure).'
+            Zero             = ' Intune app protection applies to this account, and keeping it through Intune Plan 1 (<P>) would cost at least as much as this downgrade would be worth.'
+            NeedsPlan1       = ' Intune app protection applies to this account, and keeping it after this downgrade would need Intune Plan 1 (<P>).'
+            NoPrice          = ' Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
+            UnknownScope     = ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
+            UnknownOther     = ' Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownSurvivor  = ' Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
+        }
+        $script:r2DevicesNone = @{
+            Absent           = ' No Intune-enrolled devices were found for this account and no Intune app protection or app configuration policy is configured in this tenant, so no Intune dependency was detected.'
+            NotCovered       = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but none is assigned to this account.'
+            Possible         = ' No Intune-enrolled devices were found for this account, but an Intune app protection policy exists in this tenant and whether it applies to this account could not be determined, so confirm it before downgrading.'
+            PossibleSurvivor = ' No Intune-enrolled devices were found for this account, and an Intune app protection policy exists in this tenant, but another license on this account keeps providing Intune after this downgrade.'
+            Survivor         = ' No Intune-enrolled devices were found for this account, and Intune app protection applies to it, but another license on this account keeps providing Intune after this downgrade.'
+            Netted           = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, so this comparison keeps that protection through Intune Plan 1 (<P>, netted out of the savings figure).'
+            Zero             = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and keeping that protection through Intune Plan 1 (<P>) would cost at least as much as this downgrade would be worth.'
+            NeedsPlan1       = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and keeping that protection after this downgrade would need Intune Plan 1 (<P>).'
+            NoPrice          = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
+            UnknownScope     = ' No Intune-enrolled devices were found for this account. App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
+            UnknownOther     = ' No Intune-enrolled devices were found for this account, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownSurvivor  = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
+        }
+        function script:Get-R2Price { $script:r2Eur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2') + '/mo' }
+        function script:Get-R2Sentence {
+            param([Parameter(Mandatory)][string]$Kind, [string]$Target = 'Exchange Online (Plan 1)', [string]$Price = '')
+            if (-not $Price) { $Price = Get-R2Price }
+            return $script:r2Standalone[$Kind].Replace('<T>', $Target).Replace('<P>', $Price)
+        }
+        function script:Get-R2DevicesNone {
+            param([Parameter(Mandatory)][string]$Kind, [string]$Price = '')
+            if (-not $Price) { $Price = Get-R2Price }
+            return $script:r2DevicesNone[$Kind].Replace('<P>', $Price)
+        }
+        # The comparison sentence of an UNKNOWN card that books nothing, as a token the master template can carry.
+        function script:Get-R2ConditionalToken {
+            param([Parameter(Mandatory)][decimal]$Annual)
+            return ' Once app-protection requirements are checked and none applies, this downgrade would be worth about <EUR>' + (Format-R2Token $Annual) + '/yr -- shown for comparison only, not booked here.'
+        }
+        # Master's 256 card with the evidence's sentence where the scenario puts it, and the money sentence as the evidence leaves it.
+        #   keep         the card books what master books; the evidence sentence goes after the compliance and survivor notes, before the money sentence (or the annual-cost sentence of a review card)
+        #   figure       as keep, with another number wherever master quoted one (-Figures maps the master amount to the new one)
+        #   conditional  as keep, with the money sentence turned into the comparison sentence (UNKNOWN: nothing is booked)
+        #   review       the card that books nothing and quotes no figure: master's confident text becomes its review text ("A standalone ... may be worth reviewing."), the evidence sentence stands
+        #                before the annual-cost sentence
+        function script:Get-R2Expected256 {
+            param(
+                [Parameter(Mandatory)][string]$Pin, [string]$Mam = '', [ValidateSet('keep', 'figure', 'conditional', 'review')][string]$Mode = 'keep',
+                [hashtable]$Figures = @{}, [string]$Rest = $null, [hashtable]$Wording = @{}, [string]$Tail
+            )
+            $t = (Get-R2Pin $Pin).Template
+            $mamT = $Mam.Replace($script:r2Eur, '<EUR>')
+            foreach ($key in $Wording.Keys) {
+                if (-not $t.Contains($key)) { throw "the master card has no wording to change: $key" }
+                $t = $t.Replace($key, $Wording[$key])
+            }
+            if ($Mode -eq 'review') {
+                $pattern = '^(?<head>Holds .+? \(<EUR>\{n:(?<price>[\d.]+)\}/mo\) but shows activity in email only \([^)]*\)) -- zero Teams, desktop apps, SharePoint, or OneDrive\. (?<target>.+?) \(<EUR>\{n:[\d.]+\}/mo\) may be worth considering\.(?<tail>.*?) Potential annual savings: <EUR>\{n:[\d.]+\}(?<rest>.*)$'
+                $m = [regex]::Match($t, $pattern)
+                if (-not $m.Success) { throw "the master card is not a confident 256 card: $Pin" }
+                # the card the evidence zeroes with no figure (Zero / NoPrice): the reason in words and NOTHING that a euro badge could lift -- master's own review cards (-Mode keep) keep their "Annual cost"
+                $restText = if ($null -ne $Rest -and $Rest -ne '') { $Rest } else { $m.Groups['rest'].Value }
+                return (Expand-R2Text ($m.Groups['head'].Value + '. A standalone ' + $m.Groups['target'].Value + ' may be worth reviewing.' + $m.Groups['tail'].Value + $mamT + $restText))
+            }
+            $moneyPattern = ' Potential annual savings: <EUR>\{n:([\d.]+)\}'
+            $money = [regex]::Match($t, $moneyPattern)
+            if ($money.Success) {
+                $replacement = $mamT + $money.Value
+                if ($Mode -eq 'conditional') { $replacement = $mamT + (Get-R2ConditionalToken ([decimal]::Parse($money.Groups[1].Value, $script:r2Inv))) }
+                $after = $t.Substring($money.Index + $money.Length)
+                if ($PSBoundParameters.ContainsKey('Tail')) { $after = $Tail }
+                $t = $t.Substring(0, $money.Index) + $replacement + $after
+            } elseif ($t.Contains(' Annual cost: ')) {
+                $at = $t.IndexOf(' Annual cost: ')
+                $t = $t.Substring(0, $at) + $mamT + $t.Substring($at)
+            } else {
+                $t = $t + $mamT
+            }
+            foreach ($from in $Figures.Keys) {
+                $token = '{n:' + $from + '}'
+                if (-not $t.Contains($token)) { throw "the master card quotes no $from" }
+                $t = $t.Replace($token, '{n:' + $Figures[$from] + '}')
+            }
+            return (Expand-R2Text $t)
+        }
+        $script:r2Z255 = ' No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed.'
+        $script:r2Points = 'netted out of the savings figure below.'
+        $script:r2NoFigure = 'netted out of what this downgrade would be worth.'
+        function script:Get-R2Chip { param([string]$Text) (& $script:atxAmount $Text).Chip }
+
+        # The NOT RUN seats: name -> scenario tag and a seat builder (no evidence key at all). 256: every arm the fixtures reach.
+        function script:Get-R2NotRunSeats {
+            return [ordered]@{
+                'p256-e3'             = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 } }
+                'p256-e3-mdo'         = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Mdo } }
+                'p256-e3-ca'          = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Ca } }
+                'p256-e3-camdo'       = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Ca -Mdo } }
+                'p256-e3-ems'         = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Ca -Mdo } }
+                'p256-e5'             = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPE_E5') } }
+                'p256-e5-camdo'       = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPE_E5') -Ca -Mdo } }
+                'p256-spb'            = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPB') } }
+                'p256-spb-mdo'        = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPB') -Mdo } }
+                'p256-spb-ca'         = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPB') -Ca } }
+                'p256-bpnt'           = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('Microsoft_365_Business_Premium_(no_Teams)') } }
+                'p256-ent'            = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('ENTERPRISEPACK') } }
+                'p256-ent-mdo'        = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('ENTERPRISEPACK') -Mdo } }
+                'p256-std'            = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('STANDARDPACK') } }
+                'p256-bstd'           = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('O365_BUSINESS_PREMIUM') } }
+                'p256-bbasic'         = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('O365_BUSINESS_ESSENTIALS') } }
+                'p256-e3-hold'        = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Hold } }
+                'p256-e3-archive'     = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Archive } }
+                'p256-e3-big'         = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Big } }
+                'p256-e3-sizeunk'     = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -SizeUnknown } }
+                'p256-e3-exounv'      = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -ExoUnverified } }
+                'p256-e3-mdo-exounv'  = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Mdo -ExoUnverified } }
+                'p256-e5-exounv'      = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPE_E5') -ExoUnverified } }
+                'p256-spb-exounv'     = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPB') -ExoUnverified } }
+                'p256-e3-hold-exounv' = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Hold -ExoUnverified } }
+                'p256-e3-activ'       = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -DesktopActivation } }
+                'p256-e3-noactdata'   = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -NoActivationsData } }
+                'p256-cpc'            = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Make = { New-R2Seat256 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc } }
+                'p260-base'           = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-R2Seat260 } }
+                'p260-mdo'            = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-R2Seat260 -Mdo } }
+                'p260-ems'            = @{ Tag = 'BIZ_PREMIUM_WASTE'; Make = { New-R2Seat260 -Skus @('SPB', 'EMS') } }
+                'p255-plain'          = @{ Tag = 'E3_TO_E1'; Make = { New-R2Seat255 } }
+                'p255-scoped'         = @{ Tag = 'E3_TO_E1'; Make = { New-R2Seat255 -Ca -Mdo } }
+                'p255-ems'            = @{ Tag = 'E3_TO_E1'; Make = { New-R2Seat255 -Skus @('SPE_E3', 'EMS') } }
+                'p255-devices'        = @{ Tag = 'E3_TO_E1'; Make = { New-R2Seat255 -Devices 3 } }
+                'p255-unloaded'       = @{ Tag = 'E3_TO_E1'; Make = { New-R2Seat255 -DevicesUnloaded } }
+            }
+        }
+        # Master's 260 card with the evidence's sentence where the scenario puts it (after the Conditional Access note, before "If the security ..."), the money sentence as the evidence leaves it,
+        # and -Wording: the swaps of master's own wording a card without a figure needs.
+        function script:Get-R2Expected260 {
+            param([Parameter(Mandatory)][string]$Pin, [string]$Mam = '', [ValidateSet('keep', 'drop', 'conditional')][string]$Money = 'keep', [switch]$NoFigureNote)
+            $t = (Get-R2Pin $Pin).Template
+            if ($Mam) {
+                $anchor = ' If the security and device management features are not planned,'
+                if (-not $t.Contains($anchor)) { throw 'the 260 anchor is not in the master card' }
+                $t = $t.Replace($anchor, $Mam.Replace($script:r2Eur, '<EUR>') + $anchor)
+            }
+            if ($NoFigureNote) {
+                if (-not $t.Contains($script:r2Points)) { throw 'the master card has no compliance note to reword' }
+                $t = $t.Replace($script:r2Points, $script:r2NoFigure)
+            }
+            $booked = [regex]'( Potential annual savings: <EUR>)\{n:([\d.]+)\}$'
+            if ($Money -eq 'drop') { $t = $booked.Replace($t, '') }
+            elseif ($Money -eq 'conditional') {
+                $gross = [decimal]::Parse($booked.Match($t).Groups[2].Value, $script:r2Inv)
+                $t = $booked.Replace($t, '') + (Get-R2ConditionalToken $gross)
+            }
+            return (Expand-R2Text $t)
+        }
+        # Master's 255 card with its Intune sentence swapped for the evidence's, the money sentence as the evidence leaves it, and -NoFigureNote the wording a card without a figure needs.
+        function script:Get-R2Expected255 {
+            param([Parameter(Mandatory)][string]$Pin, [string]$Replace = '', [string]$With = '', [ValidateSet('keep', 'drop', 'conditional')][string]$Money = 'keep', [switch]$NoFigureNote)
+            $t = (Get-R2Pin $Pin).Template
+            if ($Replace) {
+                if (-not $t.Contains($Replace)) { throw 'the master sentence to replace is not in the master card' }
+                $t = $t.Replace($Replace, $With.Replace($script:r2Eur, '<EUR>'))
+            }
+            if ($NoFigureNote) {
+                if (-not $t.Contains($script:r2Points)) { throw 'the master card has no compliance note to reword' }
+                $t = $t.Replace($script:r2Points, $script:r2NoFigure)
+            }
+            $booked = [regex]'( Potential annual savings: <EUR>)\{n:([\d.]+)\}\.$'
+            if ($Money -eq 'drop') { $t = $booked.Replace($t, '') }
+            elseif ($Money -eq 'conditional') {
+                $gross = [decimal]::Parse($booked.Match($t).Groups[2].Value, $script:r2Inv)
+                $t = $booked.Replace($t, '') + (Get-R2ConditionalToken $gross)
+            }
+            return (Expand-R2Text $t)
+        }
+
+    }
+
+    Context 'the fixtures tell the states apart, and every 256 seat reaches the card (non-vacuity)' {
+        It 'the evidence shape <Shape> reads <State> / <Scope> for the 256 test account' -ForEach @(
+            @{ Shape = 'Absent'; State = 'Absent'; Scope = '' }
+            @{ Shape = 'NotCovered'; State = 'Present'; Scope = 'NotCovered' }
+            @{ Shape = 'Possible'; State = 'Present'; Scope = 'PossiblyCovered' }
+            @{ Shape = 'Unresolved'; State = 'Present'; Scope = 'Unresolved' }
+            @{ Shape = 'Covered'; State = 'Present'; Scope = 'Covered' }
+            @{ Shape = 'AllUsers'; State = 'Present'; Scope = 'Covered' }
+            @{ Shape = 'AllUsersExcluded'; State = 'Present'; Scope = 'NotCovered' }
+            @{ Shape = 'UnknownScope'; State = 'Unknown'; Scope = '' }
+            @{ Shape = 'UnknownOther'; State = 'Unknown'; Scope = '' }
+        ) {
+            $seat = New-R2Seat256 -Evidence $Shape
+            $answer = Get-IntuneAppProtectionState -Ctx $seat.Ctx -Tenant $seat.Tenant
+            $answer.State | Should -BeExactly $State
+            $answer.Scope | Should -BeExactly $Scope
+        }
+
+        It 'a 256 seat with no evidence key reads NOT RUN, and the Intune price and the pairs it nets are what the pins assume' {
+            $seat = New-R2Seat256
+            (Get-IntuneAppProtectionState -Ctx $seat.Ctx -Tenant $seat.Tenant).State | Should -BeExactly 'NotRun'
+            ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')) | Should -Be 6.90
+            ([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) | Should -Be 3.50
+            ([decimal](Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) | Should -Be 6.90
+            (Get-R2Pin 'p256-e3').Savings | Should -BeOfType ([decimal])
+            (Get-R2Pin 'p256-e3').Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) -Because 'non-vacuity: the pin is the shipped price pair'
+            (Get-R2Pin 'p256-spb').Savings | Should -BeOfType ([decimal])
+            (Get-R2Pin 'p256-spb').Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+        }
+    }
+
+    Context 'NOT RUN -- no evidence: every arm of 256 is the card master writes, byte for byte (figure, confidence, claim stamp and every sentence)' {
+        It '<Name>: master''s card, pinned' -ForEach @(
+            @{ Name = 'p256-e3' }, @{ Name = 'p256-e3-mdo' }, @{ Name = 'p256-e3-ca' }, @{ Name = 'p256-e3-camdo' }, @{ Name = 'p256-e3-ems' }, @{ Name = 'p256-e5' }, @{ Name = 'p256-e5-camdo' },
+            @{ Name = 'p256-spb' }, @{ Name = 'p256-spb-mdo' }, @{ Name = 'p256-spb-ca' }, @{ Name = 'p256-bpnt' }, @{ Name = 'p256-ent' }, @{ Name = 'p256-ent-mdo' }, @{ Name = 'p256-std' },
+            @{ Name = 'p256-bstd' }, @{ Name = 'p256-bbasic' }, @{ Name = 'p256-e3-hold' }, @{ Name = 'p256-e3-archive' }, @{ Name = 'p256-e3-big' }, @{ Name = 'p256-e3-sizeunk' },
+            @{ Name = 'p256-e3-exounv' }, @{ Name = 'p256-e3-mdo-exounv' }, @{ Name = 'p256-e5-exounv' }, @{ Name = 'p256-spb-exounv' }, @{ Name = 'p256-e3-hold-exounv' },
+            @{ Name = 'p256-e3-activ' }, @{ Name = 'p256-e3-noactdata' }, @{ Name = 'p256-cpc' },
+            @{ Name = 'p260-base' }, @{ Name = 'p260-mdo' }, @{ Name = 'p260-ems' }, @{ Name = 'p255-plain' }, @{ Name = 'p255-scoped' }, @{ Name = 'p255-ems' }, @{ Name = 'p255-devices' }, @{ Name = 'p255-unloaded' }
+        ) {
+            $def = (Get-R2NotRunSeats)[$Name]
+            $pin = Get-R2Pin $Name
+            $recs = Invoke-R2One $def.Tag (& $def.Make)
+            $recs.Count | Should -Be $pin.Count
+            $snap = Get-R2Snapshot $recs
+            $snap.Savings | Should -BeOfType ([decimal])
+            $snap.Savings | Should -Be $pin.Savings
+            $snap.Confidence | Should -BeExactly $pin.Confidence
+            $snap.Stamp | Should -BeExactly $pin.Stamp
+            $snap.Text | Should -BeExactly $pin.Text
+        }
+
+        It '<Name>: every spelling of NOT RUN gives the same card (the key null; text; an object that is not a dictionary; the orchestrator''s default; Loaded as the text True)' -ForEach @(
+            @{ Name = 'p256-e3' }, @{ Name = 'p256-spb' }, @{ Name = 'p256-e5-exounv' }, @{ Name = 'p256-cpc' }
+        ) {
+            $def = (Get-R2NotRunSeats)[$Name]
+            $pin = Get-R2Pin $Name
+            $spellings = @(
+                @{ Label = 'null'; Value = $null }
+                @{ Label = 'text'; Value = 'True' }
+                @{ Label = 'object'; Value = [pscustomobject]@{ Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 0 } }
+                @{ Label = 'default'; Value = @{ Family = 'IntuneAppProtection'; Loaded = $false; Complete = $false; FailureReason = 'NotRun'; PolicyCount = 0 } }
+                @{ Label = 'Loaded as text'; Value = @{ Family = 'IntuneAppProtection'; Loaded = 'True'; Complete = $true; FailureReason = ''; PolicyCount = 0 } }
+            )
+            foreach ($spelling in $spellings) {
+                $seat = & $def.Make
+                $seat.Tenant.IntuneAppProtection = $spelling.Value
+                $snap = Get-R2Snapshot (Invoke-R2One $def.Tag $seat)
+                $snap.Text | Should -BeExactly $pin.Text -Because "the key as $($spelling.Label) is NOT RUN"
+                $snap.Savings | Should -BeOfType ([decimal])
+                $snap.Savings | Should -Be $pin.Savings -Because $spelling.Label
+                $snap.Confidence | Should -BeExactly $pin.Confidence -Because $spelling.Label
+                $snap.Stamp | Should -BeExactly $pin.Stamp -Because $spelling.Label
+            }
+        }
+
+        It 'the pin can fail: the card of an UNKNOWN run is not the pinned one, so a card zeroed or demoted before the collector ran would not match its pin' {
+            $snap = Get-R2Snapshot (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence 'UnknownScope'))
+            $snap.Text | Should -Not -BeExactly (Get-R2Pin 'p256-e3').Text
+            $snap.Savings | Should -Not -Be (Get-R2Pin 'p256-e3').Savings
+        }
+    }
+
+    Context 'a typed Dictionary[string,object] evidence reaches the same card as the hashtable (a member call on a cast variable threw, and the card vanished)' {
+        It '<Name>: the card is the hashtable evidence''s card, byte for byte, and not the NOT RUN card' -ForEach @(
+            @{ Name = '260 / COVERED'; Route = '260'; Evidence = 'Covered' }
+            @{ Name = '260 / UNKNOWN'; Route = '260'; Evidence = 'UnknownScope' }
+            @{ Name = '255 / COVERED'; Route = '255'; Evidence = 'Covered' }
+            @{ Name = '255 / ABSENT'; Route = '255'; Evidence = 'Absent' }
+            @{ Name = '256 / COVERED'; Route = '256'; Evidence = 'Covered' }
+            @{ Name = '256 / UNKNOWN'; Route = '256'; Evidence = 'UnknownScope' }
+        ) {
+            $tag = @{ '260' = 'BIZ_PREMIUM_WASTE'; '255' = 'E3_TO_E1'; '256' = 'EXO_ONLY_DOWNGRADE' }[$Route]
+            $make = @{
+                '260' = { param($e) New-R2Seat260 -Evidence $e }
+                '255' = { param($e) New-R2Seat255 -Evidence $e }
+                '256' = { param($e) New-R2Seat256 -Evidence $e }
+            }[$Route]
+            $plain = Get-R2Snapshot (Invoke-R2One $tag (& $make $Evidence))
+            $typedSeat = & $make $Evidence
+            $typedSeat.Tenant.IntuneAppProtection = ConvertTo-R2Typed $typedSeat.Tenant.IntuneAppProtection
+            $typedSeat.Tenant.IntuneAppProtection.GetType().Name | Should -Be 'Dictionary`2' -Because 'non-vacuity: the evidence really is a typed dictionary'
+            $typed = Get-R2Snapshot (Invoke-R2One $tag $typedSeat)
+            $typed.Count | Should -Be 1 -Because 'the card does not vanish'
+            $typed.Savings | Should -BeOfType ([decimal])
+            $typed.Savings | Should -Be $plain.Savings
+            $typed.Confidence | Should -BeExactly $plain.Confidence
+            $typed.Stamp | Should -BeExactly $plain.Stamp
+            $typed.Text | Should -BeExactly $plain.Text
+            $notRun = Get-R2Snapshot (Invoke-R2One $tag (& $make ''))
+            $typed.Text | Should -Not -BeExactly $notRun.Text -Because 'non-vacuity: the evidence was read'
+        }
+    }
+
+    Context 'a policy exists, its reach is open, and another licence keeps Intune: the card says so; and no state but NOT RUN says "not assessed" on a 255, 256 or 260 card' {
+        It '255 / <Name>, no enrolled device: the figure, the confidence and the stamp are the route''s, and the card says a licence keeps Intune whoever the policy reaches' -ForEach @(
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible' }
+            @{ Name = 'UNRESOLVED (the scope was not fully read)'; Evidence = 'Unresolved' }
+        ) {
+            $pin = Get-R2Pin 'p255-ems'
+            $card = @(Invoke-R2One 'E3_TO_E1' (New-R2Seat255 -Skus @('SPE_E3', 'EMS') -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $pin.Savings
+            $card[0].Confidence | Should -BeExactly $pin.Confidence
+            (Get-R2Stamp $card[0]) | Should -BeExactly $pin.Stamp
+            $card[0].Text | Should -BeExactly (Get-R2Expected255 -Pin 'p255-ems' -Replace $script:r2Z255 -With (Get-R2DevicesNone 'PossibleSurvivor'))
+            $card[0].Text | Should -Not -BeLike '*was not assessed*'
+        }
+
+        It '255 / <Name>, enrolled devices: the device sentence stands and nothing is appended (the figure and the confidence do not move)' -ForEach @(
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible' }
+            @{ Name = 'UNRESOLVED'; Evidence = 'Unresolved' }
+        ) {
+            $pin = Get-R2Pin 'p255-devices'
+            $card = @(Invoke-R2One 'E3_TO_E1' (New-R2Seat255 -Skus @('SPE_E3', 'EMS') -Devices 3 -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $pin.Savings
+            $card[0].Confidence | Should -BeExactly 'Medium'
+            $card[0].Text | Should -BeLike '* Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.*'
+            $card[0].Text | Should -Not -BeLike '*was not assessed*'
+            $card[0].Text | Should -Not -BeLike '*An Intune app protection policy exists*' -Because 'a licence that keeps Intune adds no sentence to a seat whose enrolled devices are the dependency'
+        }
+
+        It '260 / <Name>: the figure and the confidence are the route''s (nothing is lost, whoever the policy reaches), and the card says a licence keeps Intune' -ForEach @(
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible' }
+            @{ Name = 'UNRESOLVED'; Evidence = 'Unresolved' }
+        ) {
+            $pin = Get-R2Pin 'p260-ems'
+            $card = @(Invoke-R2One 'BIZ_PREMIUM_WASTE' (New-R2Seat260 -Skus @('SPB', 'EMS') -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $pin.Savings
+            $card[0].Confidence | Should -BeExactly $pin.Confidence
+            $card[0].Text | Should -BeExactly (Get-R2Expected260 -Pin 'p260-ems' -Mam (Get-R2Sentence 'PossibleSurvivor'))
+        }
+
+        It '256 / <Name>: the figure, the confidence and the stamp are the route''s, and the card says a licence keeps Intune' -ForEach @(
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible' }
+            @{ Name = 'UNRESOLVED'; Evidence = 'Unresolved' }
+        ) {
+            $pin = Get-R2Pin 'p256-e3-mdo'
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $pin.Savings
+            $card[0].Confidence | Should -BeExactly $pin.Confidence
+            (Get-R2Stamp $card[0]) | Should -BeExactly $pin.Stamp
+            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-mdo' -Mam (Get-R2Sentence 'PossibleSurvivor') -Mode keep)
+        }
+
+        It 'no state of the evidence but NOT RUN says "was not assessed" on a 255 card, whoever the policy reaches and whatever else the seat holds' {
+            $cards = 0
+            foreach ($shape in @('Absent', 'NotCovered', 'AllUsersExcluded', 'Possible', 'Unresolved', 'Covered', 'AllUsers', 'UnknownScope', 'UnknownOther')) {
+                foreach ($skus in @(@('SPE_E3'), @('SPE_E3', 'EMS'))) {
+                    foreach ($devices in @('none', 'three', 'unloaded')) {
+                        $seat = switch ($devices) {
+                            'none'     { New-R2Seat255 -Skus $skus -Evidence $shape }
+                            'three'    { New-R2Seat255 -Skus $skus -Devices 3 -Evidence $shape }
+                            'unloaded' { New-R2Seat255 -Skus $skus -DevicesUnloaded -Evidence $shape }
+                        }
+                        $card = @(Invoke-R2One 'E3_TO_E1' $seat)
+                        $card.Count | Should -Be 1 -Because "$shape / $($skus -join '+') / devices $devices"
+                        $card[0].Text | Should -Not -BeLike '*was not assessed*' -Because "$shape / $($skus -join '+') / devices $devices"
+                        $cards++
+                    }
+                }
+            }
+            $cards | Should -Be 54 -Because 'nothing dropped out of the sweep'
+            # the control: the state that does say it
+            (Invoke-R2One 'E3_TO_E1' (New-R2Seat255))[0].Text | Should -BeLike '*Intune app protection without enrollment (MAM) was not assessed.*'
+        }
+
+        It 'no state of the evidence but NOT RUN says "was not assessed" on a 256 or a 260 card (they never carry that sentence at all)' {
+            foreach ($shape in @('', 'Absent', 'Possible', 'Covered', 'UnknownScope')) {
+                (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence $shape))[0].Text | Should -Not -BeLike '*was not assessed*' -Because "256 / [$shape]"
+                (Invoke-R2One 'BIZ_PREMIUM_WASTE' (New-R2Seat260 -Evidence $shape))[0].Text | Should -Not -BeLike '*was not assessed*' -Because "260 / [$shape]"
+            }
+        }
+    }
+
+    Context 'a card that books nothing and quotes no figure does not point at one ("the savings figure below"); every card that still prints a figure keeps master''s bytes' {
+        It '260 / <Name>: the add-on note says what the replacement cost was netted out of without pointing at a figure the card does not carry' -ForEach @(
+            @{ Name = 'the deduction takes the whole saving (the shipped list)'; Prices = @{}; Kind = 'Zero' }
+            @{ Name = 'Intune Plan 1 has no list price'; Prices = @{ INTUNE_A = $null }; Kind = 'NoPrice' }
+        ) {
+            Use-R2Prices -Prices $Prices -Body {
+                $card = @(Invoke-R2One 'BIZ_PREMIUM_WASTE' (New-R2Seat260 -Mdo -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Text | Should -Not -BeLike '*figure below*' -Because 'the card quotes no figure'
+                $card[0].Text | Should -BeLike '*the replacement add-on cost (*/mo) has been netted out of what this downgrade would be worth.*'
+                $card[0].Text | Should -BeExactly (Get-R2Expected260 -Pin 'p260-mdo' -Mam (Get-R2Sentence $Kind) -Money drop -NoFigureNote)
+            }
+        }
+
+        It '260 / <Name>: a card that still prints a figure keeps master''s note word for word' -ForEach @(
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Kind = 'Absent'; Money = 'keep' }
+            @{ Name = 'NOT COVERED'; Evidence = 'NotCovered'; Kind = 'NotCovered'; Money = 'keep' }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'Possible'; Money = 'keep' }
+            @{ Name = 'UNKNOWN (the figure is a comparison and follows)'; Evidence = 'UnknownScope'; Kind = 'UnknownScope'; Money = 'conditional' }
+        ) {
+            $card = @(Invoke-R2One 'BIZ_PREMIUM_WASTE' (New-R2Seat260 -Mdo -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Text | Should -BeLike '*has been netted out of the savings figure below.*'
+            $card[0].Text | Should -BeExactly (Get-R2Expected260 -Pin 'p260-mdo' -Mam (Get-R2Sentence $Kind -Target 'Microsoft 365 Business Standard') -Money $Money)
+        }
+
+        It '255 / <Name>: the add-on note of a card in Conditional Access and Defender for Office 365 scope no longer points at a figure the card does not carry' -ForEach @(
+            @{ Name = 'the deduction takes the whole saving (a SYNTHETIC price for Intune Plan 1)'; Prices = @{ INTUNE_A = 35.00 }; Kind = 'Zero' }
+            @{ Name = 'Intune Plan 1 has no list price'; Prices = @{ INTUNE_A = $null }; Kind = 'NoPrice' }
+        ) {
+            Use-R2Prices -Prices $Prices -Body {
+                $price = if ($Kind -eq 'Zero') { $script:r2Eur + ([decimal]35.00).ToString('N2') + '/mo' } else { '' }
+                $card = @(Invoke-R2One 'E3_TO_E1' (New-R2Seat255 -Ca -Mdo -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Text | Should -Not -BeLike '*figure below*'
+                $card[0].Text | Should -BeLike '*compliance add-on cost (*/mo) has been netted out of what this downgrade would be worth.*'
+                $card[0].Text | Should -BeExactly (Get-R2Expected255 -Pin 'p255-scoped' -Replace $script:r2Z255 -With (Get-R2DevicesNone $Kind -Price $price) -Money drop -NoFigureNote)
+            }
+        }
+
+        It '255 / <Name>: a card that still prints a figure keeps master''s note word for word' -ForEach @(
+            @{ Name = 'COVERED (the net is booked)'; Evidence = 'Covered'; Kind = 'Netted'; Money = 'figure' }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'Possible'; Money = 'keep' }
+            @{ Name = 'UNKNOWN (the figure is a comparison and follows)'; Evidence = 'UnknownScope'; Kind = 'UnknownScope'; Money = 'conditional' }
+        ) {
+            $card = @(Invoke-R2One 'E3_TO_E1' (New-R2Seat255 -Ca -Mdo -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Text | Should -BeLike '*compliance add-on cost (*/mo) has been netted out of the savings figure below.*'
+            if ($Money -eq 'figure') {
+                $net = (Get-R2Pin 'p255-scoped').Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+                $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $net.ToString('N2') + '.')
+            } else {
+                $card[0].Text | Should -BeExactly (Get-R2Expected255 -Pin 'p255-scoped' -Replace $script:r2Z255 -With (Get-R2DevicesNone $Kind) -Money $Money)
+            }
+        }
+
+        It '256 / the Defender for Office 365 precaution note of a card that books nothing and quotes no figure says what it was netted out of, not "the figure"; a card that quotes one keeps it' {
+            $precaution = 'so its replacement cost has been netted out of the figure as a precaution.'
+            $changed = 'so its replacement cost has been netted out of what this downgrade would be worth as a precaution.'
+            # the pin has the sentence in its master form
+            (Get-R2Pin 'p256-e3-exounv').Text | Should -BeLike "*$precaution*"
+            Use-R2Prices -Prices @{ INTUNE_A = 100.00 } -Body {
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -ExoUnverified -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Text | Should -BeLike "*$changed*"
+                $card[0].Text | Should -Not -BeLike "*$precaution*"
+            }
+            $kept = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -ExoUnverified -Evidence 'Covered'))
+            $kept[0].Text | Should -BeLike "*$precaution*" -Because 'the card quotes the net figure'
+        }
+    }
+
+    Context '256 -- an Intune-bearing suite swapped for a standalone Exchange plan: the same rule as 255 and 260, in every state of the evidence' {
+        It '<Src> / <State>: the figure, the confidence, the claim stamp and the badge are the owner''s, and the evidence sentence stands where the scenario puts it' -ForEach $r2Rows256 {
+            $pinned = Get-R2Pin $Pin
+            $price = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus $Skus -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Tier | Should -Be 2
+            $card[0].Priority | Should -Be 256
+            $chip = Get-R2Chip $card[0].Text
+            switch ($Mode) {
+                'keep' {
+                    $card[0].Savings | Should -Be $pinned.Savings
+                    $card[0].Confidence | Should -BeExactly $(if ($Conf -eq 'keep') { $pinned.Confidence } else { $Conf })
+                    $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence $Kind) -Mode keep)
+                    $chip | Should -BeExactly ('Potential annual savings: ' + $script:r2Eur + $pinned.Savings.ToString('N2'))
+                    (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
+                }
+                'net' {
+                    $net = $pinned.Savings - 12 * $price
+                    $net | Should -BeGreaterThan 0 -Because 'non-vacuity: on the shipped list this pair saves more than Intune Plan 1 costs'
+                    $card[0].Savings | Should -Be $net
+                    $card[0].Confidence | Should -BeExactly 'Review'
+                    $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Netted') -Mode figure -Figures @{ ($pinned.Savings.ToString('F2', $script:r2Inv)) = $net.ToString('F2', $script:r2Inv) })
+                    $chip | Should -BeExactly ('Potential annual savings: ' + $script:r2Eur + $net.ToString('N2'))
+                    (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
+                }
+                'withhold' {
+                    $card[0].Savings | Should -Be 0
+                    $card[0].Confidence | Should -BeExactly 'Review'
+                    $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence $Kind) -Mode conditional)
+                    $card[0].Text | Should -Not -Match 'Potential annual savings'
+                    $chip | Should -BeNullOrEmpty -Because 'a card that books nothing wears no euro badge'
+                    $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card that books nothing reserves no licence'
+                }
+            }
+            $card[0].Text | Should -Not -Match '(?i)\bunused\b|every user'
+        }
+
+        It '<Name> carries no Intune in its own row, so it gets no leg: master''s card, byte for byte, in every state of the evidence' -ForEach @(
+            @{ Name = 'Office 365 E3'; Pin = 'p256-ent'; Skus = @('ENTERPRISEPACK'); Mdo = $false }
+            @{ Name = 'Office 365 E3 in Defender for Office 365 scope'; Pin = 'p256-ent-mdo'; Skus = @('ENTERPRISEPACK'); Mdo = $true }
+            @{ Name = 'Office 365 E1'; Pin = 'p256-std'; Skus = @('STANDARDPACK'); Mdo = $false }
+            @{ Name = 'Microsoft 365 Business Standard'; Pin = 'p256-bstd'; Skus = @('O365_BUSINESS_PREMIUM'); Mdo = $false }
+            @{ Name = 'Microsoft 365 Business Basic'; Pin = 'p256-bbasic'; Skus = @('O365_BUSINESS_ESSENTIALS'); Mdo = $false }
+        ) {
+            $pinned = Get-R2Pin $Pin
+            $cards = 0
+            foreach ($shape in @('Absent', 'NotCovered', 'AllUsersExcluded', 'Possible', 'Unresolved', 'Covered', 'AllUsers', 'UnknownScope', 'UnknownOther')) {
+                $snap = Get-R2Snapshot (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus $Skus -Mdo:$Mdo -Evidence $shape))
+                $snap.Count | Should -Be 1 -Because $shape
+                $snap.Savings | Should -BeOfType ([decimal])
+                $snap.Savings | Should -Be $pinned.Savings -Because $shape
+                $snap.Confidence | Should -BeExactly $pinned.Confidence -Because $shape
+                $snap.Stamp | Should -BeExactly $pinned.Stamp -Because $shape
+                $snap.Text | Should -BeExactly $pinned.Text -Because "evidence $shape on a source without Intune"
+                $cards++
+            }
+            $cards | Should -Be 9
+            # the control: the leg itself would have read this seat, were the source an Intune-bearing one (non-vacuity of the evidence)
+            (Get-IntuneAppProtectionLeg -Ctx ([pscustomobject]@{ UPN = 'testuser@contoso.com' }) -Tenant (New-R2Seat256 -Skus $Skus -Evidence 'Covered').Tenant -RemovedSku $Skus[0] -TargetSku 'EXCHANGESTANDARD' -SurvivorPool ([string[]]$Skus) -MonthlyBefore ([decimal]10)).SourceBundles | Should -BeFalse
+        }
+
+        It 'a licence that keeps Intune after the swap leaves the route''s own result standing and says so: <Name>' -ForEach @(
+            @{ Name = 'COVERED'; Evidence = 'Covered'; Kind = 'Survivor' }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'PossibleSurvivor' }
+            @{ Name = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Kind = 'UnknownSurvivor' }
+            @{ Name = 'UNKNOWN (read failure)'; Evidence = 'UnknownOther'; Kind = 'UnknownSurvivor' }
+        ) {
+            $pinned = Get-R2Pin 'p256-e3-mdo'
+            # non-vacuity: the co-held EMS changes nothing about master's card for this seat
+            $bare = Get-R2Snapshot (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo))
+            $bare.Text | Should -BeExactly $pinned.Text
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $pinned.Savings
+            $card[0].Confidence | Should -BeExactly $pinned.Confidence
+            (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
+            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-mdo' -Mam (Get-R2Sentence $Kind) -Mode keep)
+        }
+
+        It 'counts a survivor only from the pool the earlier cards leave: an EMS an earlier card claims for removal keeps nothing, so the deduction is made' {
+            $pinned = Get-R2Pin 'p256-e3-mdo'
+            $net = $pinned.Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered') -Stubs @(New-R2Claim -Sku 'EMS'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $net
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Text | Should -Not -BeLike '*another license on this account keeps providing Intune*'
+            # the control: a claim that books nothing is no claim, so the EMS still keeps Intune
+            $kept = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered') -Stubs @(New-R2Claim -Sku 'EMS' -Savings 0))
+            $kept[0].Savings | Should -BeOfType ([decimal])
+            $kept[0].Savings | Should -Be $pinned.Savings
+            $kept[0].Text | Should -BeLike '*another license on this account keeps providing Intune after this downgrade.*'
+        }
+
+        It 'reads the switched-off plans per licence: an EMS whose Intune plan is off for this account keeps nothing, and the same plan off on the suite leaves the live EMS copy as the survivor' {
+            $pinned = Get-R2Pin 'p256-e3-mdo'
+            $net = $pinned.Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $offMap = { param($sku) @{ 'testuser@contoso.com' = @{ $sku = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) } } }
+            $emsOff = New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered'
+            $emsOff.Tenant.UserLicenseOffTokensMap = & $offMap 'EMS'
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' $emsOff)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $net
+            $ownOff = New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered'
+            $ownOff.Tenant.UserLicenseOffTokensMap = & $offMap 'SPE_E3'
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' $ownOff)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $pinned.Savings
+            $card[0].Text | Should -BeLike '*another license on this account keeps providing Intune after this downgrade.*'
+        }
+
+        It 'reads the flat switched-off set when the inventory has no per-licence map: an EMS whose Intune plan is off for this account keeps nothing' {
+            $pinned = Get-R2Pin 'p256-e3-mdo'
+            $net = $pinned.Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $seat = New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered'
+            $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' $seat)
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $net
+            $card[0].Text | Should -Not -BeLike '*another license on this account keeps providing Intune*'
+        }
+
+        It 'a plain suite and its Plan 2 route: <Name> -- the Plan 2 saving is netted once, the evidence sentence names Plan 2, and a withheld saving is a comparison' -ForEach @(
+            @{ Name = 'an active litigation hold'; Pin = 'p256-e3-hold'; Hold = $true; Archive = $false; Big = $false; SizeUnknown = $false }
+            @{ Name = 'an active archive mailbox'; Pin = 'p256-e3-archive'; Hold = $false; Archive = $true; Big = $false; SizeUnknown = $false }
+            @{ Name = 'a mailbox at or above the Plan 1 limit'; Pin = 'p256-e3-big'; Hold = $false; Archive = $false; Big = $true; SizeUnknown = $false }
+            @{ Name = 'a mailbox whose size could not be measured'; Pin = 'p256-e3-sizeunk'; Hold = $false; Archive = $false; Big = $false; SizeUnknown = $true }
+        ) {
+            $pinned = Get-R2Pin $Pin
+            $price = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $planTwo = 'Exchange Online (Plan 2)'
+            # COVERED: the Plan 2 saving less Intune Plan 1, booked at Review
+            $net = $pinned.Savings - 12 * $price
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Hold:$Hold -Archive:$Archive -Big:$Big -SizeUnknown:$SizeUnknown -Evidence 'Covered'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be $net
+            $card[0].Confidence | Should -BeExactly 'Review'
+            (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
+            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Netted') -Mode figure -Figures @{ ($pinned.Savings.ToString('F2', $script:r2Inv)) = $net.ToString('F2', $script:r2Inv) })
+            # POSSIBLY covered names Plan 2 as the thing that does not include Intune
+            $possible = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Hold:$Hold -Archive:$Archive -Big:$Big -SizeUnknown:$SizeUnknown -Evidence 'Possible'))
+            $possible[0].Savings | Should -BeOfType ([decimal])
+            $possible[0].Savings | Should -Be $pinned.Savings
+            $possible[0].Confidence | Should -BeExactly 'Review'
+            $possible[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Possible' -Target $planTwo) -Mode keep)
+            # UNKNOWN: nothing is booked, the pre-leg Plan 2 figure is the comparison
+            $unknown = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Hold:$Hold -Archive:$Archive -Big:$Big -SizeUnknown:$SizeUnknown -Evidence 'UnknownScope'))
+            $unknown[0].Savings | Should -BeOfType ([decimal])
+            $unknown[0].Savings | Should -Be 0
+            $unknown[0].Confidence | Should -BeExactly 'Review'
+            $unknown[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $unknown[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'UnknownScope') -Mode conditional)
+        }
+
+        It 'the Plan 2 comparison of a card on an unverified Exchange run nets the same Intune Plan 1 cost as the primary figure, and the primary figure is the net: <Name>' -ForEach @(
+            @{ Name = 'Microsoft 365 E3'; Pin = 'p256-e3-exounv'; Skus = @('SPE_E3'); Mdo = $false }
+            @{ Name = 'Microsoft 365 E3 in Defender for Office 365 scope'; Pin = 'p256-e3-mdo-exounv'; Skus = @('SPE_E3'); Mdo = $true }
+            @{ Name = 'Microsoft 365 E5'; Pin = 'p256-e5-exounv'; Skus = @('SPE_E5'); Mdo = $false }
+            @{ Name = 'Microsoft 365 Business Premium'; Pin = 'p256-spb-exounv'; Skus = @('SPB'); Mdo = $false }
+        ) {
+            $pinned = Get-R2Pin $Pin
+            $price = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $both = [regex]::Match($pinned.Template, 'annual saving approximately <EUR>\{n:([\d.]+)\} rather than <EUR>\{n:([\d.]+)\}')
+            $both.Success | Should -BeTrue -Because 'non-vacuity: master''s card quotes both figures'
+            $planTwoMaster = [decimal]::Parse($both.Groups[1].Value, $script:r2Inv); $planOneMaster = [decimal]::Parse($both.Groups[2].Value, $script:r2Inv)
+            $planOneMaster | Should -BeGreaterThan $planTwoMaster -Because 'the Plan 2 saving is the smaller one'
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus $Skus -Mdo:$Mdo -ExoUnverified -Evidence 'Covered'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0 -Because 'the unverified run books nothing until the hold and archive state is confirmed (master''s rule)'
+            $card[0].Confidence | Should -BeExactly 'Review'
+            (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
+            $figures = @{ ($planOneMaster.ToString('F2', $script:r2Inv)) = ($planOneMaster - 12 * $price).ToString('F2', $script:r2Inv); ($planTwoMaster.ToString('F2', $script:r2Inv)) = ($planTwoMaster - 12 * $price).ToString('F2', $script:r2Inv) }
+            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Netted') -Mode figure -Figures $figures)
+        }
+
+        It 'a figure the deduction consumes is never quoted: when Intune Plan 1 outprices the Plan 2 saving but not the Plan 1 saving, the comparison says Plan 2 may not be worthwhile and quotes no Plan 2 figure (a SYNTHETIC price)' {
+            $pinned = Get-R2Pin 'p256-spb-exounv'
+            Use-R2Prices -Prices @{ INTUNE_A = 12.00 } -Body {
+                $planOneNet = [decimal]22.44     # (19.10 - 3.50 - 1.73 - 12.00) a month, a year
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPB') -ExoUnverified -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $planOneNet.ToString('N2') + ' NOTE: *')
+                $card[0].Text | Should -BeLike '*downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.'
+                $card[0].Text | Should -Not -BeLike '*annual saving approximately*' -Because 'the Plan 2 figure the deduction consumed is not quoted'
+                $card[0].Text | Should -Not -BeLike ('*' + ([decimal]125.64).ToString('N2') + '*') -Because 'nor is the Plan 2 figure before the deduction'
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-spb-exounv' -Mam (Get-R2Sentence 'Netted' -Price ($script:r2Eur + ([decimal]12).ToString('N2') + '/mo')) -Mode figure -Figures @{ '166.44' = '22.44' } -Wording @{ ' could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) --' = ' could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference --' })
+            }
+        }
+
+        It 'the Cloud PC prerequisite card is a blocker in every state of the evidence: it books nothing, stays at Review and keeps the stamp master gives it; only its prose follows the leg (round 3, B3 below)' {
+            $pinned = Get-R2Pin 'p256-cpc'
+            $cards = 0
+            foreach ($shape in @('Absent', 'NotCovered', 'Possible', 'Unresolved', 'Covered', 'AllUsers', 'UnknownScope', 'UnknownOther')) {
+                $snap = Get-R2Snapshot (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence $shape))
+                $snap.Count | Should -Be 1 -Because $shape
+                $snap.Savings | Should -BeOfType ([decimal])
+                $snap.Savings | Should -Be 0
+                $snap.Confidence | Should -BeExactly 'Review'
+                $snap.Stamp | Should -BeExactly $pinned.Stamp -Because "$shape : the blocker card keeps the stamp master gives it"
+                $cards++
+            }
+            $cards | Should -Be 8
+        }
+
+        It 'a card master already writes at Savings 0 (the desktop activation, the activations report missing) keeps its figure-free shape and gains the evidence sentence (a covered account reads the figure-free wording: the card prints no savings figure): <Name>' -ForEach @(
+            @{ Name = 'COVERED'; Evidence = 'Covered'; Kind = 'NeedsPlan1' }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'Possible' }
+            @{ Name = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Kind = 'UnknownScope' }
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Kind = 'Absent' }
+        ) {
+            foreach ($arm in @(@{ Pin = 'p256-e3-activ'; Desktop = $true; NoData = $false }, @{ Pin = 'p256-e3-noactdata'; Desktop = $false; NoData = $true })) {
+                $pinned = Get-R2Pin $arm.Pin
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -DesktopActivation:$arm.Desktop -NoActivationsData:$arm.NoData -Evidence $Evidence))
+                $card.Count | Should -Be 1 -Because $arm.Pin
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0 -Because $arm.Pin
+                $card[0].Confidence | Should -BeExactly 'Review'
+                (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp -Because "$($arm.Pin) : master's own zero card keeps its stamp"
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $arm.Pin -Mam (Get-R2Sentence $Kind) -Mode keep) -Because $arm.Pin
+                $card[0].Text | Should -Not -Match 'Potential annual savings'
+                $card[0].Text | Should -Not -BeLike '*netted out of the savings figure*' -Because "$($arm.Pin) : the card prints no savings figure"
+            }
+        }
+
+        It 'the deduction can consume the whole saving: Savings 0 at Review, the reason in words, no figure, no money label, no claim stamp (a SYNTHETIC price for Intune Plan 1): <Name>' -ForEach @(
+            @{ Name = 'Microsoft 365 E3'; Pin = 'p256-e3'; Skus = @('SPE_E3') }
+            @{ Name = 'Microsoft 365 Business Premium'; Pin = 'p256-spb'; Skus = @('SPB') }
+            @{ Name = 'Microsoft 365 Business Premium (no Teams)'; Pin = 'p256-bpnt'; Skus = @('Microsoft_365_Business_Premium_(no_Teams)') }
+        ) {
+            Use-R2Prices -Prices @{ INTUNE_A = 100.00 } -Body {
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus $Skus -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Tier | Should -Be 2
+                $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card that books nothing reserves no licence'
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Zero' -Price ($script:r2Eur + ([decimal]100).ToString('N2') + '/mo')) -Mode review)
+                $card[0].Text | Should -Not -Match 'Potential annual savings|(?i)\bsaves\b|\bfrees?\b|\bfreeing\b'
+                (Get-R2Chip $card[0].Text) | Should -BeNullOrEmpty -Because 'a card that books nothing and quotes no figure wears no euro badge (not a savings label, not the holder''s annual cost either)'
+                $card[0].Text | Should -Not -BeLike '*Annual cost*'
+            }
+        }
+
+        It 'books nothing and says why when Intune Plan 1 has no list price on file: Savings 0 at Review, no figure, no money label, no claim stamp' {
+            Use-R2Prices -Prices @{ INTUNE_A = $null } -Body {
+                (Get-SkuMonthlyPrice 'INTUNE_A') | Should -Be 0 -Because 'non-vacuity: the price is gone'
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3' -Mam (Get-R2Sentence 'NoPrice') -Mode review)
+                (Get-R2Chip $card[0].Text) | Should -BeNullOrEmpty -Because 'a card that books nothing and quotes no figure wears no euro badge'
+                $card[0].Text | Should -Not -BeLike '*Annual cost*'
+            }
+        }
+
+        It 'a card master already writes at Savings 0 (a desktop activation, an activations report that is missing) keeps its own "Annual cost" and its claim stamp beside the Zero and NoPrice sentences: the evidence adds its sentence and nothing else' {
+            foreach ($arm in @(
+                    @{ Pin = 'p256-e3-activ'; Seat = { New-R2Seat256 -DesktopActivation -Evidence 'Covered' } }
+                    @{ Pin = 'p256-e3-noactdata'; Seat = { New-R2Seat256 -NoActivationsData -Evidence 'Covered' } }
+                )) {
+                foreach ($variant in @(
+                        @{ Kind = 'Zero'; Prices = @{ INTUNE_A = 100.00 }; Price = ($script:r2Eur + ([decimal]100).ToString('N2') + '/mo') }
+                        @{ Kind = 'NoPrice'; Prices = @{ INTUNE_A = $null }; Price = '' }
+                    )) {
+                    Use-R2Prices -Prices $variant.Prices -Body {
+                        $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (& $arm.Seat))
+                        $card.Count | Should -Be 1 -Because "$($arm.Pin) / $($variant.Kind)"
+                        $card[0].Savings | Should -BeOfType ([decimal])
+                        $card[0].Savings | Should -Be 0
+                        $card[0].Confidence | Should -BeExactly 'Review'
+                        (Get-R2Stamp $card[0]) | Should -BeExactly 'SPE_E3' -Because "$($arm.Pin) / $($variant.Kind) : master's own zero card keeps the stamp it had"
+                        $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $arm.Pin -Mam (Get-R2Sentence $variant.Kind -Price $variant.Price) -Mode keep) -Because "$($arm.Pin) / $($variant.Kind)"
+                        $card[0].Text | Should -BeLike '*Annual cost: *' -Because "$($arm.Pin) / $($variant.Kind) : master's card keeps its own closing sentence"
+                    }
+                }
+            }
+        }
+
+        It 'a card that books nothing because of the deduction on an unverified Exchange run is the figure-free review card with the Defender for Office 365 precaution reworded' {
+            Use-R2Prices -Prices @{ INTUNE_A = 100.00 } -Body {
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -ExoUnverified -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-exounv' -Mam (Get-R2Sentence 'Zero' -Price ($script:r2Eur + ([decimal]100).ToString('N2') + '/mo')) -Mode review `
+                    -Wording @{ 'so its replacement cost has been netted out of the figure as a precaution.' = 'so its replacement cost has been netted out of what this downgrade would be worth as a precaution.' } `
+                    -Rest ' NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified.')
+                $card[0].Text | Should -Not -BeLike '*Annual cost*'
+            }
+        }
+
+        It 'UNKNOWN on an unverified Exchange run: Savings 0, no deduction, the sentence naming why, and the figure-free unverified note (the comparison sentence is not added twice)' {
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -ExoUnverified -Evidence 'UnknownScope'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-exounv' -Mam (Get-R2Sentence 'UnknownScope') -Mode conditional -Tail ' NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified.')
+        }
+
+        It 'a zero 256 card reserves no licence: the claim stamp is Savings > 0 only on the cards the evidence zeroes, and master''s own zero cards keep theirs' {
+            # booked cards claim the suite
+            (Get-R2Stamp (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence 'Covered'))[0]) | Should -BeExactly 'SPE_E3'
+            (Get-R2Stamp (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence 'Possible'))[0]) | Should -BeExactly 'SPE_E3'
+            (Get-R2Stamp (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'UnknownScope'))[0]) | Should -BeExactly 'SPE_E3' -Because 'a licence keeps Intune: the route''s result stands'
+            # the cards the evidence zeroes claim nothing
+            (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence 'UnknownScope'))[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence 'UnknownOther'))[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            # master's own zero cards (the unverified run, the desktop activation) are what they were, stamp included
+            (Get-R2Stamp (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -ExoUnverified -Evidence 'Covered'))[0]) | Should -BeExactly 'SPE_E3'
+            (Get-R2Stamp (Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -DesktopActivation -Evidence 'UnknownScope'))[0]) | Should -BeExactly 'SPE_E3'
+        }
+
+        It 'the leg is read for the suite the scenario priced and nothing else: it is called once, from the shared helper, with the survivor pool the earlier cards leave' {
+            $source = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\scenarios\256-ExoOnlyDowngrade.ps1"
+            $tokens = $null; $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errs)
+            $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-IntuneAppProtectionLeg' }, $true))
+            $calls.Count | Should -Be 1
+            $calls[0].Extent.Text | Should -Match '-RemovedSku\s+\$userSuite'
+            $calls[0].Extent.Text | Should -Match '-TargetSku\s+\$targetSku'
+            $calls[0].Extent.Text | Should -Match '-SurvivorPool\s+\$survivorPool256'
+            $calls[0].Extent.Text | Should -Match '-DisabledPlans\s+\$disabledPlans256'
+            $calls[0].Extent.Text | Should -Match '-LicenseOffTokens\s+\$licenseOff256'
+            $calls[0].Extent.Text | Should -Match '-MonthlyBefore\s+\$mamMonthly256\b' -Because 'the saving the leg is told is the one measured from a PRICED source (round 3, B1)'
+            # the argument is a number only for a priced source: an unpriced suite hands the leg $null, so it states what keeping Intune takes and compares nothing
+            $monthlyAssign = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$mamMonthly256' }, $true))
+            $monthlyAssign.Count | Should -Be 1
+            $monthlyAssign[0].Right.Extent.Text | Should -Match '^if \(\$currentPrice -gt 0\) \{ \[decimal\]\(\$grossDelta - \$compAddon\) \} else \{ \$null \}$'
+            $source | Should -Not -Match 'app configuration policy is configured in this tenant' -Because '256 carries no copy of the wording'
+            $source | Should -Not -Match 'could not be checked because the required permission' -Because '256 carries no copy of the owner''s text'
+        }
+    }
+
+    Context '255 -> 256 -> 260 through every scenario, in the real order: zeroing one recommendation never lets a later route book the same unsupported downgrade' {
+        It 'a Microsoft 365 E3 seat that is email-only: <Name> -- exactly one route books the downgrade (255), or none does, and 256 never books the E3 -> Exchange swap behind a 255 card that was zeroed for want of the evidence' -ForEach @(
+            @{ Name = 'NOT RUN'; Evidence = ''; Booked = 'E3_TO_E1'; Kind = '' }
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Booked = 'E3_TO_E1'; Kind = 'Absent' }
+            @{ Name = 'NOT COVERED'; Evidence = 'NotCovered'; Booked = 'E3_TO_E1'; Kind = 'NotCovered' }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Booked = 'E3_TO_E1'; Kind = 'Possible' }
+            @{ Name = 'COVERED'; Evidence = 'Covered'; Booked = 'E3_TO_E1'; Kind = 'Netted' }
+            @{ Name = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Booked = ''; Kind = 'UnknownScope' }
+            @{ Name = 'UNKNOWN (read failure)'; Evidence = 'UnknownOther'; Booked = ''; Kind = 'UnknownOther' }
+        ) {
+            $recs = Invoke-R2Chain (New-R2Seat256 -Evidence $Evidence)
+            $downgrades = @($recs | Where-Object { $_.Tag -in @('E3_TO_E1', 'EXO_ONLY_DOWNGRADE', 'BIZ_PREMIUM_WASTE') })
+            $booking = @($downgrades | Where-Object { $_.Savings -gt 0 })
+            if ($Booked) {
+                $booking.Count | Should -Be 1 -Because "$Name : one route books it: $(($downgrades | ForEach-Object { $_.Tag + '=' + $_.Savings }) -join ' ')"
+                $booking[0].Tag | Should -BeExactly $Booked
+                $booking[0].Savings | Should -BeOfType ([decimal])
+            } else {
+                $booking.Count | Should -Be 0 -Because "$Name : nothing books the downgrade: $(($downgrades | ForEach-Object { $_.Tag + '=' + $_.Savings }) -join ' ')"
+                foreach ($zero in $downgrades) {
+                    $zero.Savings | Should -BeOfType ([decimal])
+                    $zero.Savings | Should -Be 0
+                    $zero.Confidence | Should -BeExactly 'Review'
+                    (Get-R2Stamp $zero) | Should -BeExactly '' -Because "$($zero.Tag) : a card that books nothing reserves no licence"
+                }
+                (Get-R2ChainCard $recs 'E3_TO_E1').Count | Should -Be 1 -Because '255 stays visible'
+                (Get-R2ChainCard $recs 'EXO_ONLY_DOWNGRADE').Count | Should -Be 1 -Because '256 stays visible'
+            }
+        }
+
+        It 'a Business Premium seat that is email-only: <Name> -- 256 books the swap or no route does, and 260 books the same downgrade of the same licence only where 256 left it' -ForEach @(
+            @{ Name = 'NOT RUN'; Evidence = ''; Booked = 'EXO_ONLY_DOWNGRADE'; Zero260 = $false }
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Booked = 'EXO_ONLY_DOWNGRADE'; Zero260 = $false }
+            @{ Name = 'NOT COVERED'; Evidence = 'NotCovered'; Booked = 'EXO_ONLY_DOWNGRADE'; Zero260 = $false }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Booked = 'EXO_ONLY_DOWNGRADE'; Zero260 = $false }
+            @{ Name = 'COVERED'; Evidence = 'Covered'; Booked = 'EXO_ONLY_DOWNGRADE'; Zero260 = $false }
+            @{ Name = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Booked = ''; Zero260 = $true }
+            @{ Name = 'UNKNOWN (read failure)'; Evidence = 'UnknownOther'; Booked = ''; Zero260 = $true }
+        ) {
+            $seat = New-R2Seat256 -Skus @('SPB') -Evidence $Evidence
+            $seat.Tenant.ManagedDevicesLoaded = $true     # 260 is suppressed entirely on a failed device inventory; this seat's inventory loaded
+            $recs = Invoke-R2Chain $seat
+            $downgrades = @($recs | Where-Object { $_.Tag -in @('E3_TO_E1', 'EXO_ONLY_DOWNGRADE', 'BIZ_PREMIUM_WASTE') })
+            $booking = @($downgrades | Where-Object { $_.Savings -gt 0 })
+            if ($Booked) {
+                $booking.Count | Should -Be 1 -Because "$Name : one route books it: $(($downgrades | ForEach-Object { $_.Tag + '=' + $_.Savings }) -join ' ')"
+                $booking[0].Tag | Should -BeExactly $Booked
+                (Get-R2ChainCard $recs 'BIZ_PREMIUM_WASTE').Count | Should -Be 0 -Because '256 booked the suite: its stamp stands 260 down'
+            } else {
+                $booking.Count | Should -Be 0 -Because "$Name : nothing books the downgrade: $(($downgrades | ForEach-Object { $_.Tag + '=' + $_.Savings }) -join ' ')"
+                $card256 = @(Get-R2ChainCard $recs 'EXO_ONLY_DOWNGRADE')
+                $card260 = @(Get-R2ChainCard $recs 'BIZ_PREMIUM_WASTE')
+                $card256.Count | Should -Be 1
+                $card260.Count | Should -Be 1 -Because '256 left the suite unclaimed, so 260 is not stood down -- and says the same thing about it'
+                foreach ($zero in @($card256[0], $card260[0])) {
+                    $zero.Savings | Should -BeOfType ([decimal])
+                    $zero.Savings | Should -Be 0
+                    $zero.Confidence | Should -BeExactly 'Review'
+                    $zero.Text | Should -BeLike '*App-protection requirements could not be checked*' -Because $zero.Tag
+                }
+                (Get-R2Stamp $card256[0]) | Should -BeExactly ''
+            }
+        }
+
+        It 'a Microsoft 365 E5 seat that is email-only: UNKNOWN books nothing and COVERED books the net, through the real order' {
+            $unknown = Invoke-R2Chain (New-R2Seat256 -Skus @('SPE_E5') -Evidence 'UnknownScope')
+            $card = @(Get-R2ChainCard $unknown 'EXO_ONLY_DOWNGRADE')
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            @($unknown | Where-Object { $_.Tag -in @('E3_TO_E1', 'EXO_ONLY_DOWNGRADE', 'BIZ_PREMIUM_WASTE') -and $_.Savings -gt 0 }).Count | Should -Be 0
+            $covered = Invoke-R2Chain (New-R2Seat256 -Skus @('SPE_E5') -Evidence 'Covered')
+            $netted = @(Get-R2ChainCard $covered 'EXO_ONLY_DOWNGRADE')
+            $netted.Count | Should -Be 1
+            $netted[0].Savings | Should -BeOfType ([decimal])
+            $netted[0].Savings | Should -Be ((Get-R2Pin 'p256-e5').Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A'))
+            $netted[0].Confidence | Should -BeExactly 'Review'
+        }
+
+        It 'the chain on an E3 seat whose 255 card is netted: 256 stands down on its stamp, so the Intune cost is deducted once for the seat, never twice and never skipped' {
+            $recs = Invoke-R2Chain (New-R2Seat256 -Evidence 'Covered')
+            $net255 = @(Get-R2ChainCard $recs 'E3_TO_E1')
+            $net255.Count | Should -Be 1
+            $net255[0].Savings | Should -BeOfType ([decimal])
+            $net255[0].Savings | Should -Be ((Get-R2Pin 'p255-plain').Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A'))
+            (Get-R2Stamp $net255[0]) | Should -BeExactly 'SPE_E3'
+            (Get-R2ChainCard $recs 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0 -Because '255 booked this suite and stamped it: 256 defers SKU-precisely'
+        }
+
+        It '271 books nothing on any of these seats and, beside a zeroed downgrade, goes back to its generic right-size closing (text only: it reads Savings above 0 of the named routes)' -ForEach @(
+            @{ Name = 'a booked 255 card'; Evidence = 'Covered'; Defers = $true }
+            @{ Name = 'a zeroed 255 and 256 (UNKNOWN)'; Evidence = 'UnknownScope'; Defers = $false }
+        ) {
+            $recs = Invoke-R2Chain (New-R2Seat256 -Evidence $Evidence)
+            $card271 = @(Get-R2ChainCard $recs 'NEVER_ACTIVATED')
+            $card271.Count | Should -Be 1 -Because 'non-vacuity: 271 fires on this seat'
+            $card271[0].Savings | Should -BeOfType ([decimal])
+            $card271[0].Savings | Should -Be 0 -Because '271 books 0 on every path'
+            if ($Defers) {
+                $card271[0].Text | Should -BeLike '*A specific right-size target for this user is assessed separately*'
+                $card271[0].Text | Should -Not -BeLike '*Right-size candidates*'
+            } else {
+                $card271[0].Text | Should -BeLike '*Right-size candidates*'
+                $card271[0].Text | Should -Not -BeLike '*A specific right-size target for this user is assessed separately*'
+            }
+        }
+
+        It 'a zero 256 card does not stand 260 down, and a booked one does (260 reads Savings above 0 AND the stamp of the suite it prices)' {
+            $seat = New-R2Seat256 -Skus @('SPB') -Evidence 'Covered'
+            $seat.Tenant.ManagedDevicesLoaded = $true
+            Use-R2Prices -Prices @{ INTUNE_A = 100.00 } -Body {
+                $zeroed = Invoke-R2Chain $seat
+                @(Get-R2ChainCard $zeroed 'EXO_ONLY_DOWNGRADE')[0].Savings | Should -BeOfType ([decimal])
+                @(Get-R2ChainCard $zeroed 'EXO_ONLY_DOWNGRADE')[0].Savings | Should -Be 0
+                (Get-R2Stamp @(Get-R2ChainCard $zeroed 'EXO_ONLY_DOWNGRADE')[0]) | Should -BeExactly ''
+                $card260 = @(Get-R2ChainCard $zeroed 'BIZ_PREMIUM_WASTE')
+                $card260.Count | Should -Be 1 -Because '256''s zero card reserves nothing'
+                $card260[0].Savings | Should -BeOfType ([decimal])
+                $card260[0].Savings | Should -Be 0
+                $card260[0].Text | Should -BeLike '*keeping it through Intune Plan 1*'
+            }
+            $booked = Invoke-R2Chain $seat
+            @(Get-R2ChainCard $booked 'EXO_ONLY_DOWNGRADE')[0].Savings | Should -BeOfType ([decimal])
+            @(Get-R2ChainCard $booked 'EXO_ONLY_DOWNGRADE')[0].Savings | Should -BeGreaterThan 0
+            (Get-R2ChainCard $booked 'BIZ_PREMIUM_WASTE').Count | Should -Be 0
+        }
+    }
+
+    Context 'round 3 (B1) -- a source with no price has no measured saving: no card sets the cost of Intune Plan 1 against what the downgrade would be worth' {
+        It '<Name>: the card master writes (Savings 0, Review, the claim stamp it has) plus the evidence''s sentence, and a COVERED account reads the figure-free wording, never the worth comparison' -ForEach @(
+            @{ Name = 'Microsoft 365 A3 for Faculty'; Sku = 'M365EDU_A3_FACULTY' }
+            @{ Name = 'Microsoft 365 A3 for Students'; Sku = 'M365EDU_A3_STUDENT' }
+            @{ Name = 'the HUB-channel Microsoft 365 E3 (no Teams) spelling'; Sku = 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' }
+            @{ Name = 'Microsoft 365 A5 for Faculty (the E5 family)'; Sku = 'M365EDU_A5_FACULTY' }
+        ) {
+            (Get-SkuMonthlyPrice $Sku) | Should -Be 0 -Because 'non-vacuity: the source has no price row'
+            $base = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @($Sku)))
+            $base.Count | Should -Be 1
+            $base[0].Savings | Should -BeOfType ([decimal])
+            $base[0].Savings | Should -Be 0
+            $base[0].Confidence | Should -BeExactly 'Review'
+            foreach ($shape in @(
+                    @{ Evidence = 'Covered'; Mam = (Get-R2Sentence 'NeedsPlan1') }
+                    @{ Evidence = 'AllUsers'; Mam = (Get-R2Sentence 'NeedsPlan1') }
+                    @{ Evidence = 'Absent'; Mam = (Get-R2Sentence 'Absent') }
+                    @{ Evidence = 'NotCovered'; Mam = (Get-R2Sentence 'NotCovered') }
+                    @{ Evidence = 'Possible'; Mam = (Get-R2Sentence 'Possible') }
+                    @{ Evidence = 'UnknownScope'; Mam = (Get-R2Sentence 'UnknownScope') }
+                    @{ Evidence = 'UnknownOther'; Mam = (Get-R2Sentence 'UnknownOther') }
+                )) {
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @($Sku) -Evidence $shape.Evidence))
+                $card.Count | Should -Be 1 -Because $shape.Evidence
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0 -Because "$($shape.Evidence) : master books nothing here and so does the card"
+                $card[0].Confidence | Should -BeExactly 'Review'
+                (Get-R2Stamp $card[0]) | Should -BeExactly (Get-R2Stamp $base[0]) -Because "$($shape.Evidence) : the stamp master gives this card"
+                $card[0].Text | Should -BeExactly ($base[0].Text + $shape.Mam) -Because $shape.Evidence
+                $card[0].Text | Should -Not -Match 'would be worth|cost at least as much|netted out of' -Because "$($shape.Evidence) : no worth was measured for a source with no price"
+            }
+        }
+
+        It 'the worth comparison is still said where the saving WAS measured from a priced source, and only there (a SYNTHETIC price for Intune Plan 1 beside the priced and the unpriced suite)' {
+            Use-R2Prices -Prices @{ INTUNE_A = 100.00 } -Body {
+                $priced = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Evidence 'Covered'))
+                $priced[0].Text | Should -BeLike '*would cost at least as much as this downgrade would be worth.*' -Because 'non-vacuity: a measured saving the deduction consumes'
+                $unpriced = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('M365EDU_A3_FACULTY') -Evidence 'Covered'))
+                $unpriced[0].Text | Should -Not -BeLike '*would be worth*'
+                $unpriced[0].Text | Should -BeLike ('*keeping it after this downgrade would need Intune Plan 1 (' + $script:r2Eur + ([decimal]100).ToString('N2') + '/mo).')
+            }
+        }
+
+        It 'an unpriced source and an unpriced Intune Plan 1 together keep the no-price sentence (the cost of keeping Intune cannot even be stated)' {
+            Use-R2Prices -Prices @{ INTUNE_A = $null } -Body {
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('M365EDU_A3_FACULTY') -Evidence 'Covered'))
+                $card[0].Text | Should -BeLike ('*' + (Get-R2Sentence 'NoPrice'))
+            }
+        }
+    }
+
+    Context 'round 3 (B2) -- a card that prints no savings figure never says "netted out of the savings figure"' {
+        It '<Name>: a COVERED account reads the figure-free sentence; master''s card is otherwise untouched (figure, confidence, stamp, Annual cost)' -ForEach @(
+            @{ Name = 'a desktop activation'; Pin = 'p256-e3-activ'; Desktop = $true; NoData = $false }
+            @{ Name = 'an activations report that is missing'; Pin = 'p256-e3-noactdata'; Desktop = $false; NoData = $true }
+        ) {
+            $pinned = Get-R2Pin $Pin
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -DesktopActivation:$Desktop -NoActivationsData:$NoData -Evidence 'Covered'))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0
+            $card[0].Confidence | Should -BeExactly 'Review'
+            (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
+            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'NeedsPlan1') -Mode keep)
+            $card[0].Text | Should -Not -BeLike '*netted out of*'
+            $card[0].Text | Should -BeLike '*keeping it after this downgrade would need Intune Plan 1*'
+        }
+
+        It 'Defender for Office 365 unpriced (a required netting that cannot be priced, so nothing is booked): a COVERED account reads the figure-free sentence before the annual cost' {
+            Use-R2Prices -Prices @{ ATP_ENTERPRISE = $null } -Body {
+                $none = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Mdo))
+                $none.Count | Should -Be 1
+                $none[0].Savings | Should -BeOfType ([decimal])
+                $none[0].Savings | Should -Be 0
+                $none[0].Text | Should -BeLike '*no list price is on file for the standalone replacement (ATP_ENTERPRISE)*' -Because 'non-vacuity: the unpriced-netting review arm'
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Mdo -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $at = $none[0].Text.IndexOf(' Annual cost: ')
+                $at | Should -BeGreaterThan 0 -Because 'non-vacuity: the arm closes on the holder''s annual cost'
+                $card[0].Text | Should -BeExactly ($none[0].Text.Substring(0, $at) + (Get-R2Sentence 'NeedsPlan1') + $none[0].Text.Substring($at))
+                $card[0].Text | Should -Not -BeLike '*netted out of the savings figure*'
+                (Get-R2Stamp $card[0]) | Should -BeExactly (Get-R2Stamp $none[0])
+            }
+        }
+
+        It 'a suite with no bundle detail anywhere has no leg at all (the fourth figure-free arm is a source without Intune by construction): the card says nothing about app protection' {
+            $seat = New-R2Seat256 -Evidence 'Covered'
+            $sku = $seat.Tenant.SkuData.Clone()
+            $rows = @{}
+            foreach ($key in $seat.Tenant.SkuData.SuiteIncludes.Keys) { if ($key -ne 'SPE_E3') { $rows[$key] = $seat.Tenant.SkuData.SuiteIncludes[$key] } }
+            $sku.SuiteIncludes = $rows
+            $seat.Tenant.SkuData = $sku
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' $seat)
+            $card.Count | Should -Be 1
+            $card[0].Text | Should -BeLike '*holds no bundle detail for this license edition*' -Because 'non-vacuity: the unknown-bundle review arm'
+            $card[0].Text | Should -Not -BeLike '*Intune app protection*'
+            $card[0].Text | Should -Not -BeLike '*netted out of*'
+        }
+
+        It 'class guard, wording: over 255, 256 and 260 in every arm they reach, a card says "netted out of the savings figure" only if it prints a figure, and sets the cost against "what this downgrade would be worth" only for a priced source' {
+            $euro = [regex]::Escape($script:r2Eur)
+            $figure = "(Potential annual savings: |worth about |free approximately |freeing approximately |saving approximately |rather than )$euro[\d.,]+"
+            $priced = 'Holds .+? \(' + $euro + '[\d.,]+/mo\)'
+            $tally = @{ Cards = 0; Netted = 0; Worth = 0 }   # a table, not three numbers: the sweeps below run inside script blocks, whose own copies of a number would never reach this scope
+            $seats = [System.Collections.Generic.List[hashtable]]::new()
+            foreach ($spec in @(
+                    @{ L = '256 E3'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Evidence $e } }
+                    @{ L = '256 E5'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('SPE_E5') -Evidence $e } }
+                    @{ L = '256 Business Premium'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('SPB') -Evidence $e } }
+                    @{ L = '256 CA and MDO scope'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Ca -Mdo -Evidence $e } }
+                    @{ L = '256 hold'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Hold -Evidence $e } }
+                    @{ L = '256 size unmeasured'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -SizeUnknown -Evidence $e } }
+                    @{ L = '256 Exchange unverified'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -ExoUnverified -Evidence $e } }
+                    @{ L = '256 Exchange unverified, Defender in scope'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Mdo -ExoUnverified -Evidence $e } }
+                    @{ L = '256 desktop activation'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -DesktopActivation -Evidence $e } }
+                    @{ L = '256 activations missing'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -NoActivationsData -Evidence $e } }
+                    @{ L = '256 EMS co-held'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Ca -Mdo -Evidence $e } }
+                    @{ L = '256 Cloud PC'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence $e } }
+                    @{ L = '256 unpriced A3 for Faculty'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('M365EDU_A3_FACULTY') -Evidence $e } }
+                    @{ L = '256 unpriced HUB E3'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') -Evidence $e } }
+                    @{ L = '255 plain'; Tag = 'E3_TO_E1'; Make = { param($e) New-R2Seat255 -Evidence $e } }
+                    @{ L = '255 scoped'; Tag = 'E3_TO_E1'; Make = { param($e) New-R2Seat255 -Ca -Mdo -Evidence $e } }
+                    @{ L = '255 Exchange unverified'; Tag = 'E3_TO_E1'; Make = { param($e) New-R2Seat255 -ExoUnverified -Evidence $e } }
+                    @{ L = '255 enrolled devices'; Tag = 'E3_TO_E1'; Make = { param($e) New-R2Seat255 -Devices 3 -Evidence $e } }
+                    @{ L = '255 inventory failed'; Tag = 'E3_TO_E1'; Make = { param($e) New-R2Seat255 -DevicesUnloaded -Evidence $e } }
+                    @{ L = '260 plain'; Tag = 'BIZ_PREMIUM_WASTE'; Make = { param($e) New-R2Seat260 -Evidence $e } }
+                    @{ L = '260 Defender in scope'; Tag = 'BIZ_PREMIUM_WASTE'; Make = { param($e) New-R2Seat260 -Mdo -Evidence $e } }
+                )) { [void]$seats.Add($spec) }
+            # 260 books on the shipped list only at the zero card; a SYNTHETIC Business Premium price makes the netted and the hedged arms reachable
+            foreach ($state in @('Absent', 'NotCovered', 'Possible', 'Covered', 'AllUsers', 'UnknownScope', 'UnknownOther')) {
+                foreach ($spec in $seats) {
+                    $card = @(Invoke-R2One $spec.Tag (& $spec.Make $state))
+                    if ($card.Count -eq 0) { continue }
+                    foreach ($rec in $card) {
+                        $tally.Cards++
+                        $text = [string]$rec.Text
+                        if ($text -like '*netted out of the savings figure*') {
+                            $tally.Netted++
+                            $text | Should -Match $figure -Because "$($spec.L) / $state : says it netted the Intune cost out of a savings figure, so it must print one"
+                        }
+                        if ($text -like '*would be worth*') {
+                            $tally.Worth++
+                            $text | Should -Match $priced -Because "$($spec.L) / $state : sets the cost against a worth, so the source must be priced"
+                        }
+                    }
+                }
+            }
+            Use-R2Prices -Prices @{ SPB = 22.74 } -Body {
+                foreach ($state in @('Covered', 'Absent', 'UnknownScope')) {
+                    foreach ($spec in @(
+                            @{ L = '260 synthetic plain'; Make = { param($e) New-R2Seat260 -Evidence $e } }
+                            @{ L = '260 synthetic Defender in scope'; Make = { param($e) New-R2Seat260 -Mdo -Evidence $e } }
+                        )) {
+                        foreach ($hedge in @('', 'hold')) {
+                            $seat = & $spec.Make $state
+                            if ($hedge -eq 'hold') { $seat.Tenant.ExoConnected = $false }
+                            $card = @(Invoke-R2One 'BIZ_PREMIUM_WASTE' $seat)
+                            foreach ($rec in $card) {
+                                $tally.Cards++
+                                $text = [string]$rec.Text
+                                if ($text -like '*netted out of the savings figure*') { $tally.Netted++; $text | Should -Match $figure -Because "$($spec.L) / $state / $hedge" }
+                                if ($text -like '*would be worth*') { $tally.Worth++; $text | Should -Match $priced -Because "$($spec.L) / $state / $hedge" }
+                            }
+                        }
+                    }
+                }
+            }
+            # the same arms with Intune Plan 1 priced above every saving on the list (a SYNTHETIC price): the zero card, the one that sets the cost against a worth, is reachable on every route and every source,
+            # the unpriced ones included -- and it must still name a priced source
+            Use-R2Prices -Prices @{ INTUNE_A = 100.00 } -Body {
+                foreach ($state in @('Covered', 'AllUsers', 'Possible', 'UnknownScope')) {
+                    foreach ($spec in $seats) {
+                        foreach ($rec in @(Invoke-R2One $spec.Tag (& $spec.Make $state))) {
+                            $tally.Cards++
+                            $text = [string]$rec.Text
+                            if ($text -like '*netted out of the savings figure*') { $tally.Netted++; $text | Should -Match $figure -Because "$($spec.L) / $state / Intune Plan 1 at 100.00" }
+                            if ($text -like '*would be worth*') { $tally.Worth++; $text | Should -Match $priced -Because "$($spec.L) / $state / Intune Plan 1 at 100.00 : the source must be priced" }
+                        }
+                    }
+                }
+            }
+            # Intune Plan 1 with no price (NoPrice) on every seat, the unpriced sources with Exchange unverified among them: the Defender precaution note names no worth for a source that has no
+            # price (the Opus round-3 review's N1; the pattern above also catches "would be worth as a precaution", which a full stop after "worth" let through)
+            $seats.Add(@{ L = '256 unpriced HUB E3, Exchange unverified, Defender in scope'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') -Mdo -ExoUnverified -Evidence $e } })
+            $seats.Add(@{ L = '256 unpriced A3 for Faculty, Exchange unverified, Defender in scope'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('M365EDU_A3_FACULTY') -Mdo -ExoUnverified -Evidence $e } })
+            $seats.Add(@{ L = '256 unpriced HUB E3, Exchange unverified'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') -ExoUnverified -Evidence $e } })
+            $seats.Add(@{ L = '256 unpriced HUB E3, hold, Exchange unverified'; Tag = 'EXO_ONLY_DOWNGRADE'; Make = { param($e) New-R2Seat256 -Skus @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') -Hold -ExoUnverified -Evidence $e } })
+            Use-R2Prices -Prices @{ INTUNE_A = $null } -Body {
+                foreach ($state in @('Covered', 'AllUsers', 'Possible', 'UnknownScope')) {
+                    foreach ($spec in $seats) {
+                        foreach ($rec in @(Invoke-R2One $spec.Tag (& $spec.Make $state))) {
+                            $tally.Cards++
+                            $text = [string]$rec.Text
+                            if ($text -like '*netted out of the savings figure*') { $tally.Netted++; $text | Should -Match $figure -Because "$($spec.L) / $state / Intune Plan 1 unpriced" }
+                            if ($text -like '*would be worth*') { $tally.Worth++; $text | Should -Match $priced -Because "$($spec.L) / $state / Intune Plan 1 unpriced : the source must be priced" }
+                            if ($spec.L -like '256 unpriced HUB E3, *Exchange unverified' -and $state -eq 'Covered') {
+                                $text | Should -BeLike '*netted out of the figure as a precaution.*' -Because "non-vacuity: $($spec.L) reaches the Defender precaution note, and keeps master's words there"
+                            }
+                        }
+                    }
+                }
+            }
+            $tally.Cards | Should -BeGreaterThan 200 -Because "the sweep reached the arms (cards=$($tally.Cards) netted=$($tally.Netted) worth=$($tally.Worth))"
+            $tally.Netted | Should -BeGreaterThan 10 -Because "non-vacuity: many cards say they netted the cost (cards=$($tally.Cards) netted=$($tally.Netted) worth=$($tally.Worth))"
+            $tally.Worth | Should -BeGreaterThan 20 -Because "non-vacuity: the worth comparison is reached, on priced sources only (cards=$($tally.Cards) netted=$($tally.Netted) worth=$($tally.Worth))"
+        }
+    }
+
+    Context 'round 3 (B3) -- the Cloud PC prerequisite card follows the leg in its prose and nowhere else: money, confidence and stamp stay the blocker''s' {
+        BeforeAll {
+            # Master's Cloud PC prerequisite card with the evidence where the scenario puts it: the figure sentence is the pre-leg one (kept), the net one (Netted) or none (Zero, NoPrice,
+            # no saving), then the evidence sentence(s) after it.
+            function script:Get-R2ExpectedCpc {
+                param([string]$Mam = '', [ValidateSet('keep', 'net', 'none')][string]$Figure = 'keep', [string]$Net = '')
+                $t = (Get-R2Pin 'p256-cpc').Template
+                $m = [regex]::Match($t, '^(?<base>.*? sourced separately\.)(?<fig> If the Cloud PC dependency is ruled out, the change could free approximately <EUR>\{n:(?<n>[\d.]+)\}/yr\.)$')
+                if (-not $m.Success) { throw 'the master Cloud PC card does not have the expected shape' }
+                $figText = switch ($Figure) {
+                    'keep' { $m.Groups['fig'].Value }
+                    'net' { ' If the Cloud PC dependency is ruled out, the change could free approximately <EUR>{n:' + $Net + '}/yr.' }
+                    'none' { '' }
+                }
+                return (Expand-R2Text ($m.Groups['base'].Value + $figText + $Mam.Replace($script:r2Eur, '<EUR>')))
+            }
+            function script:Get-R2CpcFigure { $m = [regex]::Match((Get-R2Pin 'p256-cpc').Template, 'free approximately <EUR>\{n:([\d.]+)\}/yr'); return [decimal]::Parse($m.Groups[1].Value, $script:r2Inv) }
+        }
+
+        It 'NOT RUN is master''s card (the pin), and each state of the evidence changes the prose only: <Name>' -ForEach @(
+            @{ Name = 'ABSENT'; Evidence = 'Absent'; Mam = 'Absent'; Figure = 'keep' }
+            @{ Name = 'NOT COVERED'; Evidence = 'NotCovered'; Mam = 'NotCovered'; Figure = 'keep' }
+            @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Mam = 'Possible'; Figure = 'keep' }
+            @{ Name = 'unresolved'; Evidence = 'Unresolved'; Mam = 'Possible'; Figure = 'keep' }
+            @{ Name = 'COVERED'; Evidence = 'Covered'; Mam = 'Netted'; Figure = 'net' }
+            @{ Name = 'covered by an all-users policy'; Evidence = 'AllUsers'; Mam = 'Netted'; Figure = 'net' }
+            @{ Name = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Mam = 'UnknownScope'; Figure = 'keep' }
+            @{ Name = 'UNKNOWN (read failure)'; Evidence = 'UnknownOther'; Mam = 'UnknownOther'; Figure = 'keep' }
+        ) {
+            $pinned = Get-R2Pin 'p256-cpc'
+            $net = (Get-R2CpcFigure) - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence $Evidence))
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -BeOfType ([decimal])
+            $card[0].Savings | Should -Be 0 -Because 'the blocker books nothing, whatever the evidence says'
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Tier | Should -Be 2
+            (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp -Because 'the blocker keeps the stamp master gives it'
+            $card[0].Text | Should -BeExactly (Get-R2ExpectedCpc -Mam (Get-R2Sentence $Mam) -Figure $Figure -Net $net.ToString('F2', $script:r2Inv))
+            if ($Figure -eq 'net') {
+                $card[0].Text | Should -Not -BeLike ('*' + (Get-R2CpcFigure).ToString('N2') + '*') -Because 'a figure quoted for a COVERED account is the figure after the deduction'
+                $card[0].Text | Should -BeLike ('*could free approximately ' + $script:r2Eur + $net.ToString('N2') + '/yr.*')
+            }
+        }
+
+        It 'the deduction can take the whole saving, or Intune Plan 1 can have no price (SYNTHETIC lists): the card quotes no figure and says why: <Name>' -ForEach @(
+            @{ Name = 'Zero'; Kind = 'Zero'; Prices = @{ INTUNE_A = 100.00 } }
+            @{ Name = 'NoPrice'; Kind = 'NoPrice'; Prices = @{ INTUNE_A = $null } }
+        ) {
+            Use-R2Prices -Prices $Prices -Body {
+                $cost = if ($Kind -eq 'Zero') { $script:r2Eur + ([decimal]100).ToString('N2') + '/mo' } else { '' }
+                $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence 'Covered'))
+                $card.Count | Should -Be 1
+                $card[0].Savings | Should -BeOfType ([decimal])
+                $card[0].Savings | Should -Be 0
+                $card[0].Confidence | Should -BeExactly 'Review'
+                (Get-R2Stamp $card[0]) | Should -BeExactly 'SPE_E3'
+                $card[0].Text | Should -BeExactly (Get-R2ExpectedCpc -Mam (Get-R2Sentence $Kind -Price $cost) -Figure none)
+                $card[0].Text | Should -Not -BeLike '*could free approximately*'
+            }
+        }
+
+        It 'a licence that keeps Intune leaves the figure and adds the survivor sentence; a source with no price has no figure and says what keeping Intune takes' {
+            $withEms = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence 'Covered'))
+            $withEms.Count | Should -Be 1
+            $withEms[0].Savings | Should -BeOfType ([decimal])
+            $withEms[0].Savings | Should -Be 0
+            $withEms[0].Text | Should -BeExactly (Get-R2ExpectedCpc -Mam (Get-R2Sentence 'Survivor') -Figure keep)
+            $none = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('M365EDU_A3_FACULTY', 'CPC_E_2C_8GB_128GB') -Cpc))
+            $none.Count | Should -Be 1 -Because 'non-vacuity: the unpriced source reaches the Cloud PC card'
+            $none[0].Text | Should -Not -BeLike '*could free approximately*'
+            $covered = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('M365EDU_A3_FACULTY', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence 'Covered'))
+            $covered.Count | Should -Be 1
+            $covered[0].Savings | Should -BeOfType ([decimal])
+            $covered[0].Savings | Should -Be 0
+            $covered[0].Text | Should -BeExactly ($none[0].Text + (Get-R2Sentence 'NeedsPlan1'))
+            (Get-R2Stamp $covered[0]) | Should -BeExactly (Get-R2Stamp $none[0])
+        }
+
+        It '255''s Cloud PC card and its apps-unmeasured hedge quote a labelled ceiling ("up to ... before any compliance add-on netting") and carry no leg: byte-identical in every state' {
+            $seats = @(
+                @{ L = 'Cloud PC card'; Make = { param($e) New-R2Seat255 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Evidence $e } }
+                @{ L = 'apps-unmeasured hedge'; Make = { param($e) $s = New-R2Seat255 -Evidence $e; $s.Tenant.AvailableData = @($s.Tenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }); $s } }
+            )
+            foreach ($seat in $seats) {
+                $none = @(Invoke-R2One 'E3_TO_E1' (& $seat.Make ''))
+                $none.Count | Should -Be 1 -Because $seat.L
+                $none[0].Text | Should -BeLike '*up to approximately*(before any compliance add-on netting)*' -Because "$($seat.L) : the ceiling is labelled"
+                foreach ($evidence in @('Absent', 'NotCovered', 'Possible', 'Covered', 'UnknownScope', 'UnknownOther')) {
+                    $card = @(Invoke-R2One 'E3_TO_E1' (& $seat.Make $evidence))
+                    $card.Count | Should -Be 1
+                    $card[0].Text | Should -BeExactly $none[0].Text -Because "$($seat.L) / $evidence"
+                    $card[0].Savings | Should -BeOfType ([decimal])
+                    $card[0].Savings | Should -Be 0
+                }
+            }
+        }
+    }
+}
+

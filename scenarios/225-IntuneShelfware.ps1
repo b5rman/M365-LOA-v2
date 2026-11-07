@@ -49,7 +49,13 @@
             # DeviceManagementApps.Read.All -- so the count says nothing about it, and the card must not call the Intune workload unused on the
             # strength of it. ONE sentence, assigned once and used by BOTH the EMS arm and the standalone arm below (lockstep); the
             # per-device arm keeps its own text. TEXT ONLY: Savings stays 0, the Tier and both Confidence lines below are untouched.
-            $mamNote225 = 'No Intune device management (MDM) was found, and Intune app protection without enrollment (MAM) was not assessed.'
+            # Lane B (B2): once the collector has run (TenantContext.IntuneAppProtection) the note says what it found instead -- ONE wording source,
+            # Helpers' Get-IntuneAppProtectionSentence -Form Shelfware; with no key it is exactly the sentence above, word for word. The offer in
+            # each arm waits for an app-protection review "once app protection use is reviewed" everywhere EXCEPT where app protection was measured
+            # absent (a tenant with no app protection or app configuration policy has nothing to review): $mamReview225 is the clause, or nothing.
+            $mamState225 = Get-IntuneAppProtectionState -Ctx $ctx -Tenant $tenant
+            $mamNote225 = Get-IntuneAppProtectionSentence -Leg $mamState225 -Form Shelfware
+            $mamReview225 = if ($mamState225.State -eq 'Absent') { '' } else { ' once app protection use is reviewed' }
             if ($hasDeviceLicenseOnly) {
                 $rec.Text = "User holds a per-device Intune license but has 0 enrolled devices. The device account or shared/kiosk terminal may have been retired -- review whether the license can be released."
             } elseif ($matchedEmsSuite.Count -gt 0) {
@@ -250,10 +256,12 @@
                     'would strip that identity and information-protection coverage from this suite'
                 } else { 'would strip that identity and information-protection coverage too' }
                 # The reclaim offer waits for the app-protection review, like the standalone arm below: $mamNote225 says
-                # app protection was not assessed, so the bundled-workload review alone cannot clear the suite (cubic, PR #395).
-                $rec.Text = "User holds $emsName but has 0 enrolled devices. $mamNote225 $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim once app protection use is reviewed.$isSurvivesNote$isClaimedOutNote$isE5NoSurvivorCaveat"
+                # app protection was not assessed (or could not be checked, or that policies exist), so the bundled-workload
+                # review alone cannot clear the suite (cubic, PR #395). Only a tenant measured to have NO app protection or app
+                # configuration policy drops the clause ($mamReview225 is then empty): there is nothing left to review.
+                $rec.Text = "User holds $emsName but has 0 enrolled devices. $mamNote225 $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim$mamReview225.$isSurvivesNote$isClaimedOutNote$isE5NoSurvivorCaveat"
             } else {
-                $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. $mamNote225 Removing the standalone license or enrolling devices may be worth considering once app protection use is reviewed."
+                $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. $mamNote225 Removing the standalone license or enrolling devices may be worth considering$mamReview225."
             }
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             # EMS/EMS E5 removal is genuinely conditional on the identity/security workloads also
