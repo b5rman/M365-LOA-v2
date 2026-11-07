@@ -1319,6 +1319,260 @@ function Get-IntuneAppProtectionSentence {
     }
 }
 
+# Lane C. The Graph governance features scenario 200 reads (EntraCollection's $script:EntraGovernanceFeatures, in the same order), and how a card names
+# them: the use (what the account does), the data (what the audit reads), and the phrase of the absence sentence.
+$script:EntraGovernanceFeatureOrder = @('PimGroups', 'Approvers', 'AccessReviews', 'AccessPackages')
+$script:EntraGovernanceUse = @{
+    PimGroups      = 'has an eligible or time-bound membership or ownership of a PIM-managed group'
+    Approvers      = 'approves PIM activation requests'
+    AccessReviews  = 'takes part in an access review'
+    AccessPackages = 'has an access package assignment'
+}
+$script:EntraGovernanceTopic = @{
+    PimGroups      = 'PIM for Groups membership or ownership'
+    Approvers      = 'approving PIM activations'
+    AccessReviews  = 'access reviews'
+    AccessPackages = 'access packages'
+}
+$script:EntraGovernanceData = @{
+    PimGroups      = 'PIM for Groups assignments'
+    Approvers      = 'PIM approval settings'
+    AccessReviews  = 'access reviews'
+    AccessPackages = 'access package assignments'
+}
+# The one place the Azure exclusion is worded (owner decision 2026-11-07): it ships once, on an emitted ENTRA_P2_DOWNGRADE card, only once the collector ran.
+$script:EntraGovernanceAzureSentence = 'Azure-resource PIM is outside this assessment.'
+
+function Get-EntraGovernanceState {
+    <#
+    .SYNOPSIS
+        What the audit knows about ONE account's dependence on the Graph governance features that need Entra ID P2 (or ID Governance).
+    .DESCRIPTION
+        Lane C. EntraCollection's Get-EntraGovernanceEvidence reads PIM for Groups, PIM activation approvers, access reviews and access packages, and
+        TenantContext carries the result as EntraGovernance. This reads it, for one account, into a state scenario 200 (and, through it, 232) decides on:
+          NotRun   the TenantContext has no such key, it is not a dictionary, or Loaded is not a real $true: the collector has not run, and every figure,
+                   confidence and sentence stays what it was before the collector existed (evidence first)
+          Present  the account is in a feature's DependentUpns: a positive the reads established, kept whatever else was not read (owner rule: incomplete
+                   data never erases a known reason to keep the entitlement)
+          Unknown  no positive, and an unfinished read leaves THIS account's reach open for at least one feature: it is in that feature's UnresolvedUpns, or
+                   an UnresolvedAllExcept entry for the feature does not name it, or a structure that decides it cannot be read, or the account cannot be
+                   identified. Per account (owner, 2026-11-07, as B-Unknown's F-B2): an unfinished read that settles this account leaves it out of Unknown
+          Absent   no positive and nothing open for this account: the enumeration was complete (Test-EvidenceEnumerationComplete), or every unfinished read
+                   was settled for this account
+        Completeness is decided ONLY through Test-EvidenceEnumerationComplete; a count is never consulted. Property-guarded throughout (it runs inside
+        scenario Evaluate blocks, where a thrown error would delete the assessment): every doubt is Unknown, never Absent.
+    .PARAMETER Ctx
+        The account (a [UserContext], or anything that carries a UPN). Its UPN is compared trimmed and case-insensitively.
+    .PARAMETER Tenant
+        TenantContext; the evidence is its EntraGovernance key.
+    .OUTPUTS
+        Hashtable @{ State; Features [string[]] (the features the account depends on, in feature order); OpenFeatures [string[]] (the features left open
+        for it, in feature order, Unknown only); Gaps [hashtable] (open feature -> the collector's reason for it, 'Unknown' when none was given) }.
+    #>
+    [OutputType([hashtable])]
+    [CmdletBinding()]
+    param([AllowNull()]$Ctx, [AllowNull()]$Tenant)
+    $result = @{ State = 'NotRun'; Features = [string[]]@(); OpenFeatures = [string[]]@(); Gaps = @{} }
+    $evidence = $null
+    if ($Tenant -is [System.Collections.IDictionary] -and ([System.Collections.IDictionary]$Tenant).Contains('EntraGovernance')) { $evidence = ([System.Collections.IDictionary]$Tenant)['EntraGovernance'] }
+    if ($evidence -isnot [System.Collections.IDictionary]) { return $result }
+    $ev = [System.Collections.IDictionary]$evidence
+    $loaded = $null
+    if (([System.Collections.IDictionary]$ev).Contains('Loaded')) { $loaded = $ev['Loaded'] }
+    if ($loaded -isnot [bool] -or -not $loaded) { return $result }
+
+    $features = $script:EntraGovernanceFeatureOrder
+    $reasons = $null
+    if (([System.Collections.IDictionary]$ev).Contains('FeatureReasons')) { $reasons = $ev['FeatureReasons'] }
+    $openAll = {
+        param([string]$Why)
+        $result.State = 'Unknown'
+        $result.Features = [string[]]@()
+        $result.OpenFeatures = [string[]]@($features)
+        foreach ($feature in $features) { $result.Gaps[$feature] = $Why }
+        return $result
+    }
+
+    $upn = ''
+    if ($Ctx -is [System.Collections.IDictionary]) {
+        if (([System.Collections.IDictionary]$Ctx).Contains('UPN')) { $upn = "$(([System.Collections.IDictionary]$Ctx)['UPN'])" }
+    } elseif ($null -ne $Ctx -and $null -ne $Ctx.PSObject.Properties['UPN']) {
+        $upn = "$($Ctx.UPN)"
+    }
+    $upn = $upn.Trim().ToLowerInvariant()
+    if ($upn.Length -eq 0) { return (& $openAll 'Unidentified') }
+
+    # Positives first: a dependency the reads established survives every unfinished read.
+    $dependents = $null
+    if (([System.Collections.IDictionary]$ev).Contains('DependentUpns')) { $dependents = $ev['DependentUpns'] }
+    $present = [System.Collections.Generic.List[string]]::new()
+    $unreadablePositive = $false
+    if ($dependents -is [System.Collections.IDictionary]) {
+        foreach ($feature in $features) {
+            $set = $null
+            if (([System.Collections.IDictionary]$dependents).Contains($feature)) { $set = $dependents[$feature] }
+            $membership = Get-LoaUpnSetMembership -Set $set -Upn $upn
+            if ($membership -eq 'yes') { $present.Add($feature) } elseif ($membership -eq 'unreadable') { $unreadablePositive = $true }
+        }
+    } else {
+        $unreadablePositive = $true
+    }
+    if ($present.Count -gt 0) {
+        $result.State = 'Present'
+        $result.Features = $present.ToArray()
+        return $result
+    }
+
+    # The reason a feature is not complete, in the collector's words; '' when it gave none (the feature is complete).
+    $reasonOf = {
+        param([string]$Feature)
+        if ($reasons -is [System.Collections.IDictionary] -and ([System.Collections.IDictionary]$reasons).Contains($Feature)) {
+            $text = ([System.Collections.IDictionary]$reasons)[$Feature]
+            if ($text -is [string] -and $text.Trim().Length -gt 0) { return $text.Trim() }
+        }
+        return ''
+    }
+    if ($unreadablePositive) { return (& $openAll 'Unknown') }
+    if (Test-EvidenceEnumerationComplete -Evidence $ev) { $result.State = 'Absent'; return $result }
+
+    # Not complete: per account and per feature, is this account's reach left open?
+    $named = $null
+    if (([System.Collections.IDictionary]$ev).Contains('UnresolvedUpns')) { $named = $ev['UnresolvedUpns'] }
+    $allExcept = $null
+    if (([System.Collections.IDictionary]$ev).Contains('UnresolvedAllExcept')) { $allExcept = $ev['UnresolvedAllExcept'] }
+    if ($named -isnot [System.Collections.IDictionary] -or $allExcept -isnot [System.Collections.IEnumerable] -or $allExcept -is [string] -or $allExcept -is [System.Collections.IDictionary]) {
+        $result.State = 'Unknown'
+        $result.OpenFeatures = [string[]]@($features)
+        foreach ($feature in $features) { $why = & $reasonOf $feature; if ($why -eq '') { $why = 'Unknown' }; $result.Gaps[$feature] = $why }
+        return $result
+    }
+    $open = [System.Collections.Generic.List[string]]::new()
+    foreach ($feature in $features) {
+        $isOpen = $false
+        $set = $null
+        if (([System.Collections.IDictionary]$named).Contains($feature)) { $set = $named[$feature] }
+        # A missing named set is an empty one only for a feature the collector reports complete; for any other feature it is unreadable.
+        $featureReason = & $reasonOf $feature
+        if ($null -eq $set) { if ($featureReason -ne '') { $isOpen = $true } }
+        elseif ((Get-LoaUpnSetMembership -Set $set -Upn $upn) -ne 'no') { $isOpen = $true }
+        foreach ($entry in $allExcept) {
+            if ($entry -isnot [System.Collections.IDictionary]) { $isOpen = $true; continue }
+            if (-not ([System.Collections.IDictionary]$entry).Contains('Feature') -or [string]$entry['Feature'] -ne $feature) { continue }
+            $except = $null
+            if (([System.Collections.IDictionary]$entry).Contains('Except')) { $except = $entry['Except'] }
+            if ((Get-LoaUpnSetMembership -Set $except -Upn $upn) -ne 'yes') { $isOpen = $true }
+        }
+        # A feature the collector reports not complete but that recorded nothing this reader can see is open: an unaccounted failure is never an absence.
+        if (-not $isOpen -and $featureReason -ne '') {
+            $accounted = @($allExcept | Where-Object { $_ -is [System.Collections.IDictionary] -and ([System.Collections.IDictionary]$_).Contains('Feature') -and [string]$_['Feature'] -eq $feature }).Count -gt 0
+            if (-not $accounted -and ($null -eq $set -or @($set).Count -eq 0)) { $isOpen = $true }
+        }
+        if ($isOpen) {
+            $open.Add($feature)
+            if ($featureReason -eq '') { $featureReason = 'Unknown' }
+            $result.Gaps[$feature] = $featureReason
+        }
+    }
+    if ($open.Count -gt 0) {
+        $result.State = 'Unknown'
+        $result.OpenFeatures = $open.ToArray()
+        return $result
+    }
+    $result.State = 'Absent'
+    return $result
+}
+
+function Join-EntraGovernanceList {
+    # "A", "A and B", "A, B and C" (no serial comma), with the given conjunction.
+    param([string[]]$Items, [string]$Conjunction = 'and')
+    $list = @($Items | Where-Object { $_ })
+    if ($list.Count -eq 0) { return '' }
+    if ($list.Count -eq 1) { return $list[0] }
+    return (($list[0..($list.Count - 2)] -join ', ') + " $Conjunction " + $list[-1])
+}
+
+function Get-EntraGovernanceText {
+    <#
+    .SYNOPSIS
+        The sentences scenario 200 (and 232, following it) adds once the governance collector ran, for one Get-EntraGovernanceState answer.
+    .DESCRIPTION
+        Lane C. Returns a hashtable of sentences, each with a leading space, capitalised and period-terminated (the dashboards split a body into bullets
+        on a stop followed by a capital), each under the 40-word bullet budget for the shipped feature set:
+          Absent      " No eligible or time-bound PIM for Groups membership or ownership, PIM approval role, access review or access package assignment was
+                      found for this account." -- names exactly the features read, never more
+          Use         Present: " The account <uses, joined>." -- '' for any other state
+          Requirement Present: " Microsoft licensing requires Entra ID P2 or Microsoft Entra ID Governance for that use, so a downgrade to Entra ID P1 is
+                      not counted here." -- '' for any other state
+          Prerequisite Present: " Entra ID P1 would keep that use only with Microsoft Entra ID Governance added, which itself needs Entra ID P1 or P2." -- ''
+                      otherwise
+          Gap         Unknown: " Whether this account depends on <topics, joined with or> could not be assessed because <the one gap>." or, with several
+                      gaps, " Whether ... could not be assessed." followed by one capitalised sentence per gap -- the
+                      text says the dependency could not be assessed, never that it is absent; '' for any other state
+          Azure       " Azure-resource PIM is outside this assessment." for every state but NotRun; '' for NotRun (the sentence ships only with the collector)
+        NotRun gives '' everywhere: every card stays what it was before the collector existed.
+    .PARAMETER State
+        A Get-EntraGovernanceState answer.
+    #>
+    [OutputType([hashtable])]
+    [CmdletBinding()]
+    param([AllowNull()]$State)
+    $text = @{ Absent = ''; Use = ''; Requirement = ''; Prerequisite = ''; Gap = ''; Azure = '' }
+    $stateName = ''
+    if ($State -is [System.Collections.IDictionary] -and ([System.Collections.IDictionary]$State).Contains('State')) { $stateName = [string]$State['State'] }
+    if ($stateName -notin @('Absent', 'Present', 'Unknown')) { return $text }
+    $text.Azure = " $script:EntraGovernanceAzureSentence"
+    if ($stateName -eq 'Absent') {
+        $text.Absent = ' No eligible or time-bound PIM for Groups membership or ownership, PIM approval role, access review or access package assignment was found for this account.'
+        return $text
+    }
+    if ($stateName -eq 'Present') {
+        $uses = @(@($State['Features']) | Where-Object { $script:EntraGovernanceUse.ContainsKey([string]$_) } | ForEach-Object { $script:EntraGovernanceUse[[string]$_] })
+        if ($uses.Count -eq 0) { $uses = @('depends on an Entra ID governance feature') }
+        $text.Use = " The account $(Join-EntraGovernanceList -Items $uses)."
+        $text.Requirement = ' Microsoft licensing requires Entra ID P2 or Microsoft Entra ID Governance for that use, so a downgrade to Entra ID P1 is not counted here.'
+        $text.Prerequisite = ' Entra ID P1 would keep that use only with Microsoft Entra ID Governance added, which itself needs Entra ID P1 or P2.'
+        return $text
+    }
+    $openFeatures = @(@($State['OpenFeatures']) | ForEach-Object { [string]$_ } | Where-Object { $script:EntraGovernanceTopic.ContainsKey($_) })
+    if ($openFeatures.Count -eq 0) { $openFeatures = @($script:EntraGovernanceFeatureOrder) }
+    $gaps = @{}
+    if (([System.Collections.IDictionary]$State).Contains('Gaps') -and $State['Gaps'] -is [System.Collections.IDictionary]) { $gaps = $State['Gaps'] }
+    $topics = @($openFeatures | ForEach-Object { $script:EntraGovernanceTopic[$_] })
+    $clauses = [System.Collections.Generic.List[string]]::new()
+    $scopeData = [System.Collections.Generic.List[string]]::new()
+    $pageData = [System.Collections.Generic.List[string]]::new()
+    $partData = [System.Collections.Generic.List[string]]::new()
+    $whoData = [System.Collections.Generic.List[string]]::new()
+    $discovery = $false
+    $approverRule = $false
+    foreach ($feature in $openFeatures) {
+        $reason = 'Unknown'
+        if ($gaps.Contains($feature) -and $gaps[$feature] -is [string]) { $reason = $gaps[$feature] }
+        $data = $script:EntraGovernanceData[$feature]
+        switch ($reason) {
+            'MissingScope'       { $scopeData.Add($data) }
+            'GroupDiscovery'     { $discovery = $true }
+            'PagingFailure'      { $pageData.Add($data) }
+            'MalformedPage'      { $pageData.Add($data) }
+            'Error'              { $pageData.Add($data) }
+            'Unidentified'       { $whoData.Add($data) }
+            'UnresolvedApprover' { $approverRule = $true }
+            default              { $partData.Add($data) }
+        }
+    }
+    if ($scopeData.Count -gt 0) { $clauses.Add("the app registration has no consent to read $(Join-EntraGovernanceList -Items $scopeData.ToArray())") }
+    if ($discovery) { $clauses.Add('PIM-managed groups could not all be discovered') }
+    if ($pageData.Count -gt 0) { $clauses.Add("part of the $(Join-EntraGovernanceList -Items $pageData.ToArray()) could not be read") }
+    if ($partData.Count -gt 0) { $clauses.Add("the $(Join-EntraGovernanceList -Items $partData.ToArray()) were only partly read") }
+    if ($whoData.Count -gt 0) { $clauses.Add("someone in the $(Join-EntraGovernanceList -Items $whoData.ToArray()) could not be identified") }
+    if ($approverRule) { $clauses.Add('some approvers are set by a rule this audit cannot resolve into people') }
+    $opener = "Whether this account depends on $(Join-EntraGovernanceList -Items $topics -Conjunction 'or') could not be assessed"
+    # One cause: one sentence. Several: the opener, then one short sentence per cause, so no rendered bullet runs past the 40-word budget.
+    if ($clauses.Count -eq 1) { $text.Gap = " $opener because $($clauses[0])."; return $text }
+    $text.Gap = " $opener." + (($clauses | ForEach-Object { " $($_.Substring(0,1).ToUpperInvariant())$($_.Substring(1))." }) -join '')
+    return $text
+}
+
 function Get-ExoRetentionLicenseNote {
     <#
     .SYNOPSIS
@@ -11062,6 +11316,8 @@ Export-ModuleMember -Function @(
     'Get-IntuneAppProtectionState',
     'Get-IntuneAppProtectionLeg',
     'Get-IntuneAppProtectionSentence',
+    'Get-EntraGovernanceState',
+    'Get-EntraGovernanceText',
     'Get-MdoDependencyFinding',
     'Get-StandaloneEntraP1Note',
     'Get-CopilotCoHeldNote',

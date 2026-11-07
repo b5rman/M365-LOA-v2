@@ -524,6 +524,28 @@ $_intuneAppProtection = if ($EntraData.IntuneAppProtection -is [System.Collectio
     }
 }
 
+# Entra governance evidence (Lane C; EntraCollection's Get-EntraGovernanceEvidence, handed on by Get-EntraData): the collector's own result when that is
+# a dictionary, else the NOT-RUN default, so the key is always present. The default says nothing was read (Loaded and Complete $false, FailureReason
+# 'NotRun'); it never says that nobody depends on PIM for Groups, approvals, access reviews or access packages, and a reader that finds the key absent
+# reads it the same way (Helpers' Get-EntraGovernanceState: NotRun keeps every figure of scenario 200 as it was). Computed here for the same reason as the
+# Intune default above: the tenant table gains one plain line.
+$_entraGovernance = if ($EntraData.EntraGovernance -is [System.Collections.IDictionary]) { $EntraData.EntraGovernance } else {
+    @{
+        Family                 = 'EntraGovernance'
+        Loaded                 = $false
+        Complete               = $false
+        FailureReason          = 'NotRun'
+        UnreadSources          = [string[]]@()
+        FeatureReasons         = @{}
+        GroupDiscoveryComplete = $false
+        CandidateGroupCount    = 0
+        PimGroupCount          = 0
+        DependentUpns          = @{}
+        UnresolvedUpns         = @{}
+        UnresolvedAllExcept    = [System.Collections.Generic.List[hashtable]]::new()
+    }
+}
+
 $TenantContext = @{
     SkuData         = $SkuData
     Lookups         = $Lookups
@@ -649,6 +671,7 @@ $TenantContext = @{
     # Intune device data
     ManagedDevicesLoaded = if ($EntraData.ManagedDevicesLoaded) { $true } else { $false }
     IntuneAppProtection  = $_intuneAppProtection
+    EntraGovernance      = $_entraGovernance
     # PIM/admin-role/CA fetch success flags (RC2 finding #69) -- each $true only when that
     # specific Graph fetch reached its success point, so 200-EntraP2Downgrade can tell a
     # genuinely-empty result apart from a failed one instead of asserting confirmed absence.
