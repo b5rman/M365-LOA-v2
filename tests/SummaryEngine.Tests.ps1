@@ -6196,8 +6196,9 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
 # 98) names no figure for it. The summary books money from two places -- the per-user figure of the user's PRIMARY category (the Tier 1 row
 # 'Unused Premium Add-Ons') and the per-tag slices of column 98 (the Tier 2 rows 'Power BI Pro Unused ...' and 'Power BI PPU Right-Sizing')
 # -- and adds both into 'Estimated Optimization Potential'. A held-back card therefore adds 0 to all three and to the headline, while the COUNT
-# columns (Users, and the Product rows) count tags and so count the held-back user: DISCLOSED CURRENT BEHAVIOUR, the same as the Savings-0
-# cards these scenarios already wrote (095's activations-unavailable hedge, 176's truncated-log card), which the Its below set beside it.
+# columns (Users, and the Product rows) count tags and so count the held-back user. OWNER RULING 2026-11-07 (PR #396): a held-back user STAYS counted
+# as a review, the way the Savings-0 review cards these scenarios already wrote are (095's activations-unavailable hedge, 176's truncated-log card),
+# which the Its below set beside it; the held-back card books EUR 0 and its text says what is unresolved. Counting and deduplication stay as they are.
 # The cards are the REAL Evaluate of 095, 176 and 178 on seats whose licence dates come from the REAL Get-LoaLicenseStateEvidence, through the
 # real Build-UserRow; the controls are the same seats with the licence 400 days old.
 # =====================================================================================================================
@@ -6419,7 +6420,7 @@ Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-wi
         (Get-SgHeadline $script:sgMixed).'Annual Amount (EUR)' | Should -Be (Get-SgHeadline $script:sgBooked).'Annual Amount (EUR)'
     }
 
-    It 'DISCLOSED CURRENT BEHAVIOUR: the COUNT columns count tags, so a held-back user is counted -- like the Savings-0 cards these scenarios already wrote (095''s activations-unavailable hedge, 176''s truncated-log card)' {
+    It 'OWNER RULING 2026-11-07: the COUNT columns count tags, so a held-back user stays counted as a review, its card books EUR 0 -- like the Savings-0 cards these scenarios already wrote (095''s activations-unavailable hedge, 176''s truncated-log card)' {
         # held back only: one user in each row, no amount
         [int](Get-SgRow $script:sgHeld 'Tier 1' $script:sgAddOns).Users | Should -Be 1
         [int](Get-SgRow $script:sgHeld 'Tier 2' $script:sgPro).Users | Should -Be 1
@@ -6439,7 +6440,24 @@ Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-wi
         (Get-SgRow $script:sgHedge 'Tier 2' $script:sgPro).'Annual Amount (EUR)' | Should -Be 0 -Because 'and shows the same typed zero'
     }
 
-    It 'DISCLOSED CURRENT BEHAVIOUR: a held-back card that is its row''s primary finding carries the row''s other euros under Unused Premium Add-Ons -- exactly as the Savings-0 hedge does (the Tier 1 amount follows the user''s primary category, and the .txt says so)' {
+    It 'OWNER RULING 2026-11-07: a held-back card stays counted as a review while its final row and the executive summary book zero' {
+        # (a) the review COUNT counts the held-back user: 095 in the add-ons row, 176 and 178 in their own rows (one user each, held-back-only tenant)
+        [int](Get-SgRow $script:sgHeld 'Tier 1' $script:sgAddOns).Users | Should -Be 1 -Because '095 held back: counted as a review'
+        [int](Get-SgRow $script:sgHeld 'Tier 2' $script:sgPro).Users | Should -Be 1 -Because '176 held back: counted as a review'
+        [int](Get-SgRow $script:sgHeld 'Tier 2' $script:sgPpu).Users | Should -Be 1 -Because '178 held back: counted as a review'
+        [int](Get-SgRow $script:sgHeld 'Product' 'Power BI PPU Unused (no activity recorded in the collected log)').Users | Should -Be 1 -Because '178 held back: counted in the Product row'
+        # (b) the final row of each held-back user books a typed zero, and the card behind it is held back at Savings 0
+        foreach ($key in @('095-held', '176-held', '178-held')) {
+            $script:sgRows[$key].Recs[0].Metadata['GraceDeferred'] | Should -Be $true -Because "$key : non-vacuity, the card is held back"
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because "$key : present and typed"
+            $script:sgRows[$key].Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$key : the held-back card books EUR 0"
+        }
+        # (c) the executive summary headline is a typed zero for the held-back-only tenant, with the three users counted in the review rows above
+        (Get-SgHeadline $script:sgHeld).'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        (Get-SgHeadline $script:sgHeld).'Annual Amount (EUR)' | Should -Be 0 -Because 'a tenant whose only findings are held back shows no saving'
+    }
+
+    It 'OWNER RULING 2026-11-07: a held-back user stays counted as a review, its card books EUR 0 -- a held-back card that is its row''s primary finding carries the row''s other euros under Unused Premium Add-Ons -- exactly as the Savings-0 hedge does (the Tier 1 amount follows the user''s primary category, and the .txt says so)' {
         $held = New-SgRun -Keys @('095-held-stub') -Stamp 'SGSTUBHELD'
         $hedge = New-SgRun -Keys @('095-hedge-stub') -Stamp 'SGSTUBHEDGE'
         foreach ($key in @('095-held-stub', '095-hedge-stub')) {
