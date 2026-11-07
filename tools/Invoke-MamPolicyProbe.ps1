@@ -139,7 +139,7 @@ function Get-ProbeValue {
     return $Object.$Key
 }
 
-function Get-ProbeKeyNames {
+function Get-ProbeKeyName {
     param($Object)
     if ($Object -is [System.Collections.IDictionary]) { return @($Object.Keys | ForEach-Object { [string]$_ } | Sort-Object) }
     if ($null -eq $Object -or $Object -is [string]) { return @() }
@@ -152,7 +152,7 @@ function Add-ProbeCount {
     if ($Counts.ContainsKey($label)) { $Counts[$label]++ } else { $Counts[$label] = 1 }
 }
 
-function Format-ProbeCounts {
+function Format-ProbeCount {
     param([hashtable]$Counts)
     if ($Counts.Count -eq 0) { return 'none' }
     return (($Counts.Keys | Sort-Object | ForEach-Object { "$_ $($Counts[$_])" }) -join ', ')
@@ -197,9 +197,9 @@ function Get-ProbeFailure {
             $failure.BodyRead = $true
             $errorObject = Get-ProbeValue $parsed 'error'
             if ($null -ne $errorObject) {
-                $failure.ErrorKeys = Get-ProbeKeyNames $errorObject
+                $failure.ErrorKeys = Get-ProbeKeyName $errorObject
                 $failure.Code = Format-ProbeLabel (Get-ProbeValue $errorObject 'code')
-                $failure.InnerKeys = Get-ProbeKeyNames (Get-ProbeValue $errorObject 'innerError')
+                $failure.InnerKeys = Get-ProbeKeyName (Get-ProbeValue $errorObject 'innerError')
                 $message = [string](Get-ProbeValue $errorObject 'message')
                 $failure.NestedJson = $message.TrimStart().StartsWith('{')
             }
@@ -234,7 +234,7 @@ function Read-ProbeList {
             # What came back instead: the .NET type and the key names (schema names; anything else is masked), never a value.
             $typeName = '(null)'
             if ($null -ne $page) { $typeName = $page.GetType().Name }
-            $keyNames = @(Get-ProbeKeyNames $page | ForEach-Object { if ($_ -match '^[A-Za-z0-9@._-]{1,64}$') { $_ } else { '(not a label)' } })
+            $keyNames = @(Get-ProbeKeyName $page | ForEach-Object { if ($_ -match '^[A-Za-z0-9@._-]{1,64}$') { $_ } else { '(not a label)' } })
             $read.NoValueShapes.Add("$typeName [$($keyNames -join ',')]")
         } else {
             $items = @(Get-ProbeValue $page 'value')
@@ -315,7 +315,7 @@ try {
         $counts = @{}
         $unionCounts[$version] = $counts
         $read = Read-ProbeList -Uri "$version/deviceAppManagement/managedAppPolicies" -OnItem { param($item) Add-ProbeCount $counts (Get-ProbeValue $item '@odata.type') }
-        Write-Host "MAM probe: $version managedAppPolicies: $(Format-ProbeRead $read); by type: $(Format-ProbeCounts $counts)."
+        Write-Host "MAM probe: $version managedAppPolicies: $(Format-ProbeRead $read); by type: $(Format-ProbeCount $counts)."
         if ($read.Outcome -ne 'complete') { $unionCounts[$version] = $null }
     }
 
@@ -371,11 +371,11 @@ try {
             $read = Read-ProbeList -Uri $base -OnItem $onPolicy
         }
         if ($read.Outcome -ne 'complete') { $how = 'not read' }
-        $line = "MAM probe: $($collection.Version) $($collection.Name): $(Format-ProbeRead $read); by type: $(Format-ProbeCounts $typeCounts); isAssigned true $($assigned['true']), false $($assigned['false']), absent $($assigned['absent'])"
+        $line = "MAM probe: $($collection.Version) $($collection.Name): $(Format-ProbeRead $read); by type: $(Format-ProbeCount $typeCounts); isAssigned true $($assigned['true']), false $($assigned['false']), absent $($assigned['absent'])"
         if ($read.Pages -eq 0 -and $read.Outcome -ne 'complete') {
             $line = "MAM probe: $($collection.Version) $($collection.Name): $(Format-ProbeRead $read)"
         } elseif ($collection.Assignments) {
-            $line += "; assignments $how; targets by type: $(Format-ProbeCounts $targetCounts); distinct target groups $($groups.Count); assignments with a filter $($state.Filtered)"
+            $line += "; assignments $how; targets by type: $(Format-ProbeCount $targetCounts); distinct target groups $($groups.Count); assignments with a filter $($state.Filtered)"
         }
         Write-Host "$line."
         $unionVersion = $unionCounts[$collection.Version]
@@ -430,7 +430,7 @@ try {
     if ($read.Pages -eq 0 -and $read.Outcome -ne 'complete') {
         Write-Host "MAM probe: v1.0 managedAppRegistrations: $(Format-ProbeRead $read)."
     } else {
-        Write-Host "MAM probe: v1.0 managedAppRegistrations: $(Format-ProbeRead $read); by type: $(Format-ProbeCounts $registrationTypes); distinct users $($users.Count); registrations without a user $($reg.NoUser); applied policies $appliedHow; applied policies by type: $(Format-ProbeCounts $appliedTypes)."
+        Write-Host "MAM probe: v1.0 managedAppRegistrations: $(Format-ProbeRead $read); by type: $(Format-ProbeCount $registrationTypes); distinct users $($users.Count); registrations without a user $($reg.NoUser); applied policies $appliedHow; applied policies by type: $(Format-ProbeCount $appliedTypes)."
     }
     Write-Host 'MAM probe: finished.'
 }

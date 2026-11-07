@@ -337,6 +337,7 @@ function Read-GraphListComplete {
     .PARAMETER MaxPages
         The most pages to read before giving up as Partial. Default: the module's page cap (1000).
     #>
+    [OutputType([hashtable])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Uri,
@@ -910,6 +911,7 @@ function Get-IntuneAppProtectionState {
         Hashtable @{ State; Scope; PolicyCount [int]; FailureReason [string]; UnreadSources [string[]] }. Scope is '' unless Present. FailureReason is
         'NotRun' for NotRun and '' for Absent and Present.
     #>
+    [OutputType([hashtable])]
     [CmdletBinding()]
     param(
         [AllowNull()]$Ctx,
@@ -1065,6 +1067,7 @@ function Get-IntuneAppProtectionLeg {
         Hashtable of State, Scope, FailureReason, PolicyCount, SourceBundles, TargetBundles, Survives, Required, Review, Withhold, MonthlyPrice, PriceMissing,
         Kind and NetAnnual.
     #>
+    [OutputType([hashtable])]
     [CmdletBinding()]
     param(
         [AllowNull()]$Ctx,
