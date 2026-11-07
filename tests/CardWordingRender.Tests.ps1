@@ -1254,12 +1254,16 @@ BeforeAll {
             AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
             CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
             PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
             RegistrationsRead = $true
         }
         switch ($Shape) {
             'Absent'       { $ev.PolicyCount = 0 }
             'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
             'Possible'     { [void]$ev.PossiblyCoveredUpns.Add($script:cwUpn) }
+            # An unfinished read that left a policy's reach open for everybody (owner 2026-11-07): the account is unresolved, so the card is withheld like an Unknown one.
+            'Unresolved'   { $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
             'Covered'      { [void]$ev.CoveredUpns.Add($script:cwUpn) }
             'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false; $ev.UnreadSources = [string[]]@('managedAppPolicies', 'windowsManagedAppProtections') }
             'UnknownOther' { $ev.Complete = $false; $ev.FailureReason = 'PagingFailure'; $ev.PolicyCount = 3; $ev.ScopeComplete = $false; $ev.UnreadSources = [string[]]@('managedAppPolicies') }
@@ -1267,7 +1271,7 @@ BeforeAll {
         }
         return $ev
     }
-    $lbCwStates = [ordered]@{ none = ''; absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; zero = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther' }
+    $lbCwStates = [ordered]@{ none = ''; absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; zero = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
 
     # 260: a Business Premium seat with no managed device. 'long' is a -SkipEXO run: the hold and archive hedge and the Defender for Office 365 precaution are both on the card.
     function script:New-Lb260Ctx {
@@ -1296,7 +1300,7 @@ BeforeAll {
     } finally { $script:cwSku.MonthlyPrices['SPB'] = $lbSavedPrices['SPB'] }
 
     # 255: the seats of the Lane A cases (a Microsoft 365 E3 holder on the web and mobile apps), in the states the owner's rules turn on.
-    $lbCw255States = [ordered]@{ absent = 'Absent'; possible = 'Possible'; netted = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther' }
+    $lbCw255States = [ordered]@{ absent = 'Absent'; possible = 'Possible'; netted = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
     foreach ($lbState in $lbCw255States.Keys) {
         $lbEv = $lbCw255States[$lbState]
         $lbT = New-La255Tenant; $lbT.IntuneAppProtection = New-LbCwEvidence $lbEv
@@ -1306,7 +1310,7 @@ BeforeAll {
         $lbT = New-La255Tenant -Labels -CaUnloaded; $lbT.IntuneAppProtection = New-LbCwEvidence $lbEv
         New-CwCase "lb-255-caunk-$lbState" '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) $lbT
     }
-    foreach ($lbState in @('possible', 'netted', 'unknown')) {
+    foreach ($lbState in @('possible', 'netted', 'unknown', 'unreach')) {
         $lbT = New-La255Tenant; $lbT.IntuneAppProtection = New-LbCwEvidence $lbCw255States[$lbState]
         New-CwCase "lb-255-dev-$lbState" '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3) $lbT
     }
@@ -1355,11 +1359,11 @@ BeforeAll {
         if ($Evidence) { $t.IntuneAppProtection = New-LbCwEvidence $Evidence }
         return $t
     }
-    $lcCwStates = [ordered]@{ none = ''; absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; covered = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther' }
+    $lcCwStates = [ordered]@{ none = ''; absent = 'Absent'; notcovered = 'NotCovered'; possible = 'Possible'; covered = 'Covered'; unknown = 'UnknownScope'; unknownother = 'UnknownOther'; unreach = 'Unresolved' }
     foreach ($lcState in $lcCwStates.Keys) {
         New-CwCase "lc-256-e3-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence $lcCwStates[$lcState])
     }
-    foreach ($lcState in @('none', 'covered', 'unknown')) {
+    foreach ($lcState in @('none', 'covered', 'unknown', 'unreach')) {
         $lcEv = $lcCwStates[$lcState]
         New-CwCase "lc-256-spb-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx @('SPB')) (New-Lc256Tenant -Evidence $lcEv)
         New-CwCase "lc-256-long-$lcState" '256-ExoOnlyDowngrade.ps1' (New-Lc256Ctx) (New-Lc256Tenant -Evidence $lcEv -Long)
@@ -3453,6 +3457,8 @@ $lbRows260 = @(
         @{ Case = "lb-260-$lbShape-zero"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{Zero260}'); Drop = $lbHoldLine; Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
         @{ Case = "lb-260-$lbShape-unknown"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{UnknownScope1}', '{UnknownScope2}'); Tail = $(if ($lbShape -eq 'plain') { @('{Conditional260}') } else { @() }); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
         @{ Case = "lb-260-$lbShape-unknownother"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{UnknownOther1}', '{UnknownOther2}'); Tail = $(if ($lbShape -eq 'plain') { @('{Conditional260}') } else { @() }); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
+        # Owner 2026-11-07: an unresolved reach caused by an unfinished read is withheld like an UNKNOWN card (Savings 0, Review, the figure as prose, no badge)
+        @{ Case = "lb-260-$lbShape-unreach"; Twin = "lb-260-$lbShape-none"; Anchor = $lbAnchor; Mam = @('{UnknownReach1}', '{UnknownReach2}'); Tail = $(if ($lbShape -eq 'plain') { @('{Conditional260}') } else { @() }); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 7 }
     }
 )
 $lbRows255 = @(
@@ -3463,10 +3469,12 @@ $lbRows255 = @(
         @{ Case = "lb-255-$lbShape-netted"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneNetted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Limit = 9 }
         @{ Case = "lb-255-$lbShape-unknown"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneScope0}', '{UnknownScope1}', '{UnknownScope2}'); Tail = @($(if ($lbShape -eq 'scoped') { '{Conditional255Scoped}' } else { '{Conditional255}' })); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
         @{ Case = "lb-255-$lbShape-unknownother"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneOther1}', '{UnknownOther2}'); Tail = @($(if ($lbShape -eq 'scoped') { '{Conditional255Scoped}' } else { '{Conditional255}' })); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 11 }
+        @{ Case = "lb-255-$lbShape-unreach"; Twin = $lbTwin; Replaces = $la255New; With = @('{DevicesNoneReach1}', '{UnknownReach2}'); Tail = @($(if ($lbShape -eq 'scoped') { '{Conditional255Scoped}' } else { '{Conditional255}' })); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 11 }
     }
     @{ Case = 'lb-255-dev-netted'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @('{DevFoldNetted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Limit = 9 }
     @{ Case = 'lb-255-dev-possible'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @($la255Positive, '{Possible255}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Limit = 9 }
     @{ Case = 'lb-255-dev-unknown'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @($la255Positive, '{UnknownScope1}', '{UnknownScope2}'); Tail = @('{Conditional255}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
+    @{ Case = 'lb-255-dev-unreach'; Twin = 'la-255-dev'; Replaces = $la255Positive; With = @($la255Positive, '{UnknownReach1}', '{UnknownReach2}'); Tail = @('{Conditional255}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
     @{ Case = 'lb-255-unloaded-netted'; Twin = 'la-255-unloaded'; Replaces = $la255Failed; With = @($la255Failed, '{Netted255}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Limit = 9 }
     @{ Case = 'lb-255-unloaded-unknown'; Twin = 'la-255-unloaded'; Replaces = $la255Failed; With = @($la255Failed, '{UnknownScope1}', '{UnknownScope2}'); Tail = @('{Conditional255}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Limit = 12 }
 )
@@ -3485,12 +3493,12 @@ $lbRows225 = @(
 #     that books nothing quotes its figure as a sentence where the booked card wore it as a badge (+1 on the cards with no hold hedge to carry it).
 # The ABSENT, NOT COVERED, POSSIBLE and NETTED states add no bullet to 255 at all (the Intune sentence is one sentence for one sentence), and one to 260 (the sentence).
 $lbMeasured = @{
-    'lb-260-plain-absent' = 5; 'lb-260-plain-notcovered' = 5; 'lb-260-plain-possible' = 5; 'lb-260-plain-zero' = 5; 'lb-260-plain-unknown' = 7; 'lb-260-plain-unknownother' = 7
-    'lb-260-long-absent' = 9; 'lb-260-long-notcovered' = 9; 'lb-260-long-possible' = 9; 'lb-260-long-zero' = 8; 'lb-260-long-unknown' = 10; 'lb-260-long-unknownother' = 10
-    'lb-255-plain-absent' = 7; 'lb-255-plain-possible' = 7; 'lb-255-plain-netted' = 7; 'lb-255-plain-unknown' = 10; 'lb-255-plain-unknownother' = 9
-    'lb-255-scoped-absent' = 8; 'lb-255-scoped-possible' = 8; 'lb-255-scoped-netted' = 8; 'lb-255-scoped-unknown' = 11; 'lb-255-scoped-unknownother' = 10
-    'lb-255-caunk-absent' = 9; 'lb-255-caunk-possible' = 9; 'lb-255-caunk-netted' = 9; 'lb-255-caunk-unknown' = 12; 'lb-255-caunk-unknownother' = 11
-    'lb-255-dev-netted' = 7; 'lb-255-dev-possible' = 8; 'lb-255-dev-unknown' = 10; 'lb-255-unloaded-netted' = 8; 'lb-255-unloaded-unknown' = 10
+    'lb-260-plain-absent' = 5; 'lb-260-plain-notcovered' = 5; 'lb-260-plain-possible' = 5; 'lb-260-plain-zero' = 5; 'lb-260-plain-unknown' = 7; 'lb-260-plain-unknownother' = 7; 'lb-260-plain-unreach' = 7
+    'lb-260-long-absent' = 9; 'lb-260-long-notcovered' = 9; 'lb-260-long-possible' = 9; 'lb-260-long-zero' = 8; 'lb-260-long-unknown' = 10; 'lb-260-long-unknownother' = 10; 'lb-260-long-unreach' = 10
+    'lb-255-plain-absent' = 7; 'lb-255-plain-possible' = 7; 'lb-255-plain-netted' = 7; 'lb-255-plain-unknown' = 10; 'lb-255-plain-unknownother' = 9; 'lb-255-plain-unreach' = 9
+    'lb-255-scoped-absent' = 8; 'lb-255-scoped-possible' = 8; 'lb-255-scoped-netted' = 8; 'lb-255-scoped-unknown' = 11; 'lb-255-scoped-unknownother' = 10; 'lb-255-scoped-unreach' = 10
+    'lb-255-caunk-absent' = 9; 'lb-255-caunk-possible' = 9; 'lb-255-caunk-netted' = 9; 'lb-255-caunk-unknown' = 12; 'lb-255-caunk-unknownother' = 11; 'lb-255-caunk-unreach' = 11
+    'lb-255-dev-netted' = 7; 'lb-255-dev-possible' = 8; 'lb-255-dev-unknown' = 10; 'lb-255-dev-unreach' = 10; 'lb-255-unloaded-netted' = 8; 'lb-255-unloaded-unknown' = 10
 }
 foreach ($lbRow in (@($lbRows260) + @($lbRows255))) { $lbRow.Limit = $lbMeasured[$lbRow.Case] }
 Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows about Intune app protection, through the real dashboard chain' {
@@ -3508,6 +3516,8 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
             UnknownScope2      = 'Complete consent and rerun before acting on this downgrade.'
             UnknownOther1      = 'Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked.'
             UnknownOther2      = 'Rerun before acting on this downgrade.'
+            UnknownReach1      = 'Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read.'
+            UnknownReach2      = 'Rerun before acting on this downgrade.'
             Conditional260     = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{GROSS260}/yr, shown for comparison only, not booked here.'
             Conditional255     = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{GROSS255}/yr, shown for comparison only, not booked here.'
             Conditional255Scoped = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{PRE255SCOPED}/yr, shown for comparison only, not booked here.'
@@ -3516,6 +3526,7 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
             DevicesNoneNetted  = 'No Intune-enrolled devices were found for this account, but Intune app protection applies to it, so this comparison keeps that protection through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
             DevicesNoneScope0  = 'No Intune-enrolled devices were found for this account.'
             DevicesNoneOther1  = 'No Intune-enrolled devices were found for this account, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked.'
+            DevicesNoneReach1  = 'No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read.'
             DevFoldNetted      = 'Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
         }
         $script:lbPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
@@ -3588,14 +3599,14 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
         # (the file-level $script:cwHasNode is a discovery-phase variable: the run phase asks again)
         [bool](Get-Command node -ErrorAction SilentlyContinue) | Should -BeTrue -Because 'the cards below are rendered through the emitted dashboard JavaScript'
         foreach ($name in @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' })) { $script:cwCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
-        @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' }).Count | Should -Be 46 -Because 'the 260, 255 and 225 cases below: nothing dropped out of the build'
+        @($script:cwRows.Keys | Where-Object { $_ -like 'lb-*' }).Count | Should -Be 52 -Because 'the 260, 255 and 225 cases below (46 before the unresolved-reach cases of 2026-11-07, six more): nothing dropped out of the build'
     }
 
     It 'the cards over the 7-bullet budget are exactly the disclosed ones, each at its measured count (a limit cannot be raised without this list changing)' -ForEach @(@{ Measured = $lbMeasured }) {
         $over = @($Measured.GetEnumerator() | Where-Object { $_.Value -gt 7 } | ForEach-Object { $_.Key } | Sort-Object)
-        $over.Count | Should -Be 22
+        $over.Count | Should -Be 27 -Because '22 before the five over-budget unresolved-reach cards of 2026-11-07 (260 long, 255 plain, scoped, caunk and dev)'
         @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-260-plain-*' -and $_.Value -gt 7 }).Count | Should -Be 0 -Because '260''s plain card stays within the budget in every state'
-        @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-255-*' -and $_.Value -gt 7 }).Count | Should -Be 16
+        @($Measured.GetEnumerator() | Where-Object { $_.Key -like 'lb-255-*' -and $_.Value -gt 7 }).Count | Should -Be 20 -Because 'sixteen before the four unresolved-reach cards of 2026-11-07 (plain, scoped, caunk, dev), each of which is withheld like an UNKNOWN card and over the budget by the same sentences'
     }
     It 'the checks can FAIL: a 45-word bullet and a card of eight sentences are both refused' -Skip:(-not $script:cwHasNode) {
         { Assert-LbWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'
@@ -3769,18 +3780,24 @@ $lcRows256 = @(
     @{ Case = 'lc-256-e3-covered'; Twin = 'lc-256-e3-none'; Tail = @('{Netted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
     @{ Case = 'lc-256-e3-unknown'; Twin = 'lc-256-e3-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'e3' }
     @{ Case = 'lc-256-e3-unknownother'; Twin = 'lc-256-e3-none'; Tail = @('{UnknownOther1}', '{UnknownOther2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'e3' }
+    # Owner 2026-11-07: an unresolved reach from an unfinished read is withheld like an UNKNOWN card on every route of 256
+    @{ Case = 'lc-256-e3-unreach'; Twin = 'lc-256-e3-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'e3' }
     # Business Premium: the seat 260's rule never reached
     @{ Case = 'lc-256-spb-covered'; Twin = 'lc-256-spb-none'; Tail = @('{Netted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Stamp = 'SPB'; Bullets = 3; Fig = 'spb' }
     @{ Case = 'lc-256-spb-unknown'; Twin = 'lc-256-spb-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'spb' }
+    @{ Case = 'lc-256-spb-unreach'; Twin = 'lc-256-spb-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 5; Fig = 'spb' }
     # a -SkipEXO run: the Defender for Office 365 precaution, the unverified-Exchange note and the Plan 2 comparison (booking is zero on master already)
     @{ Case = 'lc-256-long-covered'; Twin = 'lc-256-long-none'; Tail = @('{Netted}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'long1'; Callouts = 'plan2net' }
     @{ Case = 'lc-256-long-unknown'; Twin = 'lc-256-long-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'long1'; Callouts = 'free' }
+    @{ Case = 'lc-256-long-unreach'; Twin = 'lc-256-long-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'long1'; Callouts = 'free' }
     # a litigation hold: the Plan 2 route
     @{ Case = 'lc-256-hold-covered'; Twin = 'lc-256-hold-none'; Tail = @('{Netted}'); Chip = 'net'; Savings = 'net'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'hold' }
     @{ Case = 'lc-256-hold-unknown'; Twin = 'lc-256-hold-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'hold' }
+    @{ Case = 'lc-256-hold-unreach'; Twin = 'lc-256-hold-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}', '{Conditional}'); Chip = 'none'; Savings = 'zero'; Confidence = 'Review'; Stamp = ''; Bullets = 6; Fig = 'hold' }
     # a desktop activation: master's own review card (Savings 0, the holder's annual cost as its badge, the claim stamp it always had)
     @{ Case = 'lc-256-activ-covered'; Twin = 'lc-256-activ-none'; Tail = @('{NeedsPlan1}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 4; Fig = 'e3' }
     @{ Case = 'lc-256-activ-unknown'; Twin = 'lc-256-activ-none'; Tail = @('{UnknownScope1}', '{UnknownScope2}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 5; Fig = 'e3' }
+    @{ Case = 'lc-256-activ-unreach'; Twin = 'lc-256-activ-none'; Tail = @('{UnknownReach1}', '{UnknownReach2}'); Chip = 'same'; Savings = 'same'; Confidence = 'Review'; Stamp = 'SPE_E3'; Bullets = 5; Fig = 'e3' }
     # an EMS co-holder: another licence keeps Intune, so nothing is deducted and nothing is withheld
     @{ Case = 'lc-256-ems-covered'; Twin = 'lc-256-ems-none'; Tail = @('{Survivor}'); Chip = 'same'; Savings = 'same'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
     @{ Case = 'lc-256-ems-unknown'; Twin = 'lc-256-ems-none'; Tail = @('{UnknownSurvivor}'); Chip = 'same'; Savings = 'same'; Confidence = 'Medium'; Stamp = 'SPE_E3'; Bullets = 3; Fig = 'e3' }
@@ -3794,7 +3811,7 @@ $lcRows256 = @(
 # the seat the leg must not touch: Office 365 E3 holds no Intune in its own row, so the card is the twin's, in every state
 $lcRowsStill256 = @(
     foreach ($lcSeat in @(@{ Key = 'ent'; Bullets = 2; Stamp = 'ENTERPRISEPACK' })) {
-        foreach ($lcState in @('covered', 'unknown')) {
+        foreach ($lcState in @('covered', 'unknown', 'unreach')) {
             @{ Case = "lc-256-$($lcSeat.Key)-$lcState"; Twin = "lc-256-$($lcSeat.Key)-none"; Bullets = $lcSeat.Bullets; Stamp = $lcSeat.Stamp }
         }
     }
@@ -3806,6 +3823,7 @@ $lcRowsCpc256 = @(
     @{ Case = 'lc-256-cpc-possible'; Twin = 'lc-256-cpc-none'; Figure = 'keep'; Tail = @('{Possible256}'); Bullets = 6 }
     @{ Case = 'lc-256-cpc-covered'; Twin = 'lc-256-cpc-none'; Figure = 'net'; Tail = @('{Netted}'); Bullets = 6 }
     @{ Case = 'lc-256-cpc-unknown'; Twin = 'lc-256-cpc-none'; Figure = 'keep'; Tail = @('{UnknownScope1}', '{UnknownScope2}'); Bullets = 7 }
+    @{ Case = 'lc-256-cpc-unreach'; Twin = 'lc-256-cpc-none'; Figure = 'keep'; Tail = @('{UnknownReach1}', '{UnknownReach2}'); Bullets = 7 }
     @{ Case = 'lc-256-cpcems-covered'; Twin = 'lc-256-cpcems-none'; Figure = 'keep'; Tail = @('{Survivor}'); Bullets = 6 }
 )
 Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows about Intune app protection, through the real dashboard chain' {
@@ -3838,6 +3856,8 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
             UnknownScope2   = 'Complete consent and rerun before acting on this downgrade.'
             UnknownOther1   = 'Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked.'
             UnknownOther2   = 'Rerun before acting on this downgrade.'
+            UnknownReach1   = 'Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read.'
+            UnknownReach2   = 'Rerun before acting on this downgrade.'
             Conditional     = 'Once app-protection requirements are checked and none applies, this downgrade would be worth about {E}{GROSS}/yr, shown for comparison only, not booked here.'
             Survivor        = 'Intune app protection applies to this account, and another license on this account keeps providing Intune after this downgrade.'
             UnknownSurvivor = 'Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
@@ -3906,7 +3926,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
     It 'node is present, so no rendered-chain case of this Describe is skipped (a missing node fails here, it is never a pass)' {
         [bool](Get-Command node -ErrorAction SilentlyContinue) | Should -BeTrue -Because 'the cards below are rendered through the emitted dashboard JavaScript'
         foreach ($name in @($script:cwRows.Keys | Where-Object { $_ -like 'lc-256-*' })) { $script:cwCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
-        @($script:cwRows.Keys | Where-Object { $_ -like 'lc-256-*' }).Count | Should -Be 45 -Because 'the 256 cases: nothing dropped out of the build'
+        @($script:cwRows.Keys | Where-Object { $_ -like 'lc-256-*' }).Count | Should -Be 52 -Because 'the 256 cases (45 before the seven unresolved-reach cases of 2026-11-07): nothing dropped out of the build'
     }
 
     It 'the check can FAIL: a 45-word bullet is refused' -Skip:(-not $script:cwHasNode) {

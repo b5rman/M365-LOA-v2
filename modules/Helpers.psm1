@@ -845,7 +845,7 @@ function Get-IntuneDependencyFinding {
         $foundText = "$found, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade."
         # Where the figure or the confidence moves on the evidence the card has to say why; Absent, NotCovered and Survivor move neither, and the
         # enrolled devices are the dependency on their own.
-        if ($legKind -in @('Possible', 'Zero', 'NoPrice', 'UnknownScope', 'UnknownOther', 'UnknownSurvivor')) {
+        if ($legKind -in @('Possible', 'Zero', 'NoPrice', 'UnknownScope', 'UnknownOther', 'UnknownReach', 'UnknownSurvivor')) {
             return $foundText + (Get-IntuneAppProtectionSentence -Leg $Leg -TargetName $TargetName)
         }
         return $foundText
@@ -896,9 +896,13 @@ function Get-IntuneAppProtectionState {
           Present   a complete enumeration that found at least one, and Scope says whether it reaches this account:
                       Covered          the account is in CoveredUpns, or ANY all-users policy does not exclude it
                       PossiblyCovered  not Covered, and the account is in PossiblyCoveredUpns (a filtered assignment)
-                      NotCovered       none of the above and every assignment was read
-                      Unresolved       none of the above and the scope was not fully read, or a list that decides it cannot be read, or the account
-                                       cannot be identified
+                      NotCovered       none of the above and every assignment was read, OR (owner 2026-11-07, per account) the scope was not fully
+                                       read but the unfinished read leaves THIS account's reach resolved: it is not in UnresolvedUpns and every
+                                       UnresolvedAllExcept entry (a policy whose reach an unfinished read left open for everyone but the accounts
+                                       it is known not to reach) names it
+                      Unresolved       none of the above and an unfinished read left this account's reach open (it is in UnresolvedUpns, or some
+                                       UnresolvedAllExcept entry does not name it), or a list that decides it cannot be read (including either new
+                                       key missing: an older evidence object reads Unresolved), or the account cannot be identified
 
         Completeness is decided ONLY through Test-EvidenceEnumerationComplete: an empty list is an absence only when every page was read, and the count
         is consulted after that question has been answered, never before. Property-guarded throughout: it runs inside scenario Evaluate blocks, where
@@ -976,8 +980,13 @@ function Get-IntuneAppProtectionState {
     if (([System.Collections.IDictionary]$ev).Contains('PossiblyCoveredUpns')) { $possibleSet = $ev['PossiblyCoveredUpns'] }
     $allUsers = $null
     if (([System.Collections.IDictionary]$ev).Contains('AllUsersPolicyExclusions')) { $allUsers = $ev['AllUsersPolicyExclusions'] }
+    $unresolvedSet = $null
+    if (([System.Collections.IDictionary]$ev).Contains('UnresolvedUpns')) { $unresolvedSet = $ev['UnresolvedUpns'] }
+    $unresolvedAll = $null
+    if (([System.Collections.IDictionary]$ev).Contains('UnresolvedAllExcept')) { $unresolvedAll = $ev['UnresolvedAllExcept'] }
     $inCovered = Get-LoaUpnSetMembership -Set $coveredSet -Upn $upn
     $inPossible = Get-LoaUpnSetMembership -Set $possibleSet -Upn $upn
+    $inUnresolved = Get-LoaUpnSetMembership -Set $unresolvedSet -Upn $upn
     # An all-users policy reaches the account unless the account is in that policy's exclusions: ANY policy that does not exclude it covers it.
     $reachedByAllUsers = $false
     $allUsersReadable = ($allUsers -is [System.Collections.IEnumerable]) -and ($allUsers -isnot [string])
@@ -989,12 +998,29 @@ function Get-IntuneAppProtectionState {
         }
     }
     $scopeComplete = $false
-    if (([System.Collections.IDictionary]$ev).Contains('ScopeComplete')) { $rawScope = $ev['ScopeComplete']; $scopeComplete = ($rawScope -is [bool] -and $rawScope) }
+    $scopeReadable = $false
+    if (([System.Collections.IDictionary]$ev).Contains('ScopeComplete')) { $rawScope = $ev['ScopeComplete']; $scopeReadable = ($rawScope -is [bool]); $scopeComplete = ($scopeReadable -and $rawScope) }
 
     if ($inCovered -eq 'yes' -or $reachedByAllUsers) { $result.Scope = 'Covered' }
     elseif ($inPossible -eq 'yes') { $result.Scope = 'PossiblyCovered' }
     elseif ($scopeComplete -and $inCovered -eq 'no' -and $inPossible -eq 'no' -and $allUsersReadable) { $result.Scope = 'NotCovered' }
-    else { $result.Scope = 'Unresolved' }
+    else {
+        # The scope was not fully read (or a list cannot be read). Owner, 2026-11-07, PER ACCOUNT: an unfinished read leaves THIS account's reach open
+        # only when the evidence says so -- it names the account (UnresolvedUpns), or a policy it left open for everyone has not been shown to
+        # exclude it (UnresolvedAllExcept) -- or when what decides that cannot be read. Otherwise the account's reach is resolved despite the
+        # partial read, and nothing reaches it: NotCovered. Positive evidence (Covered, above) always wins. A ScopeComplete that is not a real boolean
+        # (missing, text) is a flag nobody can read, so the lists that depend on it cannot be trusted to be exhaustive: Unresolved.
+        $open = -not $scopeReadable -or ($inUnresolved -ne 'no') -or ($inCovered -eq 'unreadable') -or ($inPossible -eq 'unreadable') -or -not $allUsersReadable
+        $openPolicyListReadable = ($unresolvedAll -is [System.Collections.IEnumerable]) -and ($unresolvedAll -isnot [string]) -and ($unresolvedAll -isnot [System.Collections.IDictionary])
+        if (-not $openPolicyListReadable) { $open = $true }
+        else {
+            foreach ($knownNotReached in $unresolvedAll) {
+                # A null or unreadable entry names nobody, so the account is not shown to be excluded: the 'unreadable' answer is open too.
+                if ((Get-LoaUpnSetMembership -Set $knownNotReached -Upn $upn) -ne 'yes') { $open = $true }
+            }
+        }
+        if ($open) { $result.Scope = 'Unresolved' } else { $result.Scope = 'NotCovered' }
+    }
     return $result
 }
 
@@ -1029,13 +1055,15 @@ function Get-IntuneAppProtectionLeg {
           Required       PRESENT, the policy reaches the account (Covered), the source carries Intune, and neither the target nor a survivor keeps it:
                          the loaded Intune Plan 1 price (Get-SkuMonthlyPrice 'INTUNE_A', never a literal) is deducted once
           Review         Required, or PRESENT with the reach not resolved (PossiblyCovered / Unresolved) and nothing keeping Intune: the figure is kept
+                         for PossiblyCovered (a filtered assignment on a complete read); an Unresolved reach is also Withhold (below)
                          but the card is at Review
-          Withhold       UNKNOWN (the enumeration was not complete), the source carries Intune and nothing keeps it: the saving is not booked, and the
-                         card says why; no deduction is made on a guess
+          Withhold       UNKNOWN (the enumeration was not complete), or PRESENT with an Unresolved reach, the source carries Intune and nothing keeps
+                         it: the saving is not booked, and the card says why; no deduction is made on a guess
           Kind           what the card says: '' (nothing: NOT RUN, or a source without Intune), Absent, NotCovered, Possible, PossibleSurvivor (a policy
                          exists, its reach is open, and another licence keeps Intune whoever it reaches), Survivor, Netted, Zero, NeedsPlan1 (no saving was measured to set the
                          cost against: the cost of keeping Intune is stated and nothing is netted or compared), NoPrice, UnknownScope,
-                         UnknownOther, UnknownSurvivor (Get-IntuneAppProtectionSentence words each). Once the collector ran and the source carries Intune,
+                         UnknownOther, UnknownReach (PRESENT, but the reach was not established because a read did not finish: withheld like
+                         UNKNOWN), UnknownSurvivor (Get-IntuneAppProtectionSentence words each). Once the collector ran and the source carries Intune,
                          every state has a kind: a leg with no kind is never a leg that ran.
           NetAnnual      with -MonthlyBefore (the monthly saving BEFORE this leg, after every other netting, measured from a PRICED source): Round((MonthlyBefore -
                          price) * 12, 2) when that is above zero (Kind Netted), else 0 (Kind Zero: keeping Intune costs at least what the downgrade saves); $null
@@ -1091,9 +1119,13 @@ function Get-IntuneAppProtectionLeg {
 
     $keeps = ($targetBundles -or $survives)
     $required = ($state.State -eq 'Present' -and $state.Scope -eq 'Covered' -and $sourceBundles -and -not $keeps)
-    $unresolved = ($state.State -eq 'Present' -and ($state.Scope -eq 'PossiblyCovered' -or $state.Scope -eq 'Unresolved') -and $sourceBundles -and -not $keeps)
-    $review = ($required -or $unresolved)
-    $withhold = ($state.State -eq 'Unknown' -and $sourceBundles -and -not $keeps)
+    # B-Unknown, clarified by the owner on 2026-11-07: an UNRESOLVED reach (a read that did not finish, so whether a policy applies to this account
+    # was not established) is withheld like an Unknown state; a reach left open on a complete read (PossiblyCovered: a filtered assignment) keeps the
+    # figure at Review.
+    $unresolved = ($state.State -eq 'Present' -and $state.Scope -eq 'PossiblyCovered' -and $sourceBundles -and -not $keeps)
+    $reachUnread = ($state.State -eq 'Present' -and $state.Scope -eq 'Unresolved' -and $sourceBundles -and -not $keeps)
+    $review = ($required -or $unresolved -or $reachUnread)
+    $withhold = (($state.State -eq 'Unknown' -or $reachUnread) -and $sourceBundles -and -not $keeps)
 
     $kind = ''
     $netAnnual = $null
@@ -1117,7 +1149,9 @@ function Get-IntuneAppProtectionLeg {
                     if ($net -gt 0) { $kind = 'Netted'; $netAnnual = $net } else { $kind = 'Zero'; $netAnnual = [decimal]0 }
                 }
             }
-            else { $kind = if ($keeps) { 'PossibleSurvivor' } else { 'Possible' } }
+            elseif ($keeps) { $kind = 'PossibleSurvivor' }
+            elseif ($state.Scope -eq 'Unresolved') { $kind = 'UnknownReach' }
+            else { $kind = 'Possible' }
         }
     }
     return @{
@@ -1152,7 +1186,7 @@ function Get-IntuneAppProtectionSentence {
           Standalone    the sentence for the Kind (260's card; 255 appends it after a failed device inventory):
                           Absent, NotCovered, Possible (names the target), PossibleSurvivor, Survivor, Netted (names the Intune Plan 1 price), Zero (the price),
                           NeedsPlan1 (the price, and no figure to net it from), NoPrice, UnknownScope (the owner's text, two sentences, word for word), UnknownOther,
-                          UnknownSurvivor
+                          UnknownReach (two sentences), UnknownSurvivor
           Conditional   the comparison sentence of an UNKNOWN card that books nothing, quoting -Annual (the figure BEFORE any leg):
                         "... would be worth about <EUR>X/yr -- shown for comparison only, not booked here." No label the euro badge matches
           DevicesNone   255's Intune sentence when the account has no enrolled devices, with the Kind folded in: ONE sentence where one fits (every
@@ -1216,7 +1250,7 @@ function Get-IntuneAppProtectionSentence {
     if (-not [string]::IsNullOrWhiteSpace($TargetName)) { $target = $TargetName.Trim() }
 
     if ($Form -eq 'Conditional') {
-        if (($kind -ne 'UnknownScope' -and $kind -ne 'UnknownOther') -or $null -eq $Annual) { return '' }
+        if (($kind -ne 'UnknownScope' -and $kind -ne 'UnknownOther' -and $kind -ne 'UnknownReach') -or $null -eq $Annual) { return '' }
         return " Once app-protection requirements are checked and none applies, this downgrade would be worth about $([char]0x20AC)$(([decimal]$Annual).ToString('N2'))/yr -- shown for comparison only, not booked here."
     }
     if ($Form -eq 'DevicesFound') {
@@ -1240,6 +1274,7 @@ function Get-IntuneAppProtectionSentence {
             'UnknownScope'    { return "$none. App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade." }
             'UnknownOther'    { return "$none, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade." }
             'UnknownSurvivor' { return "$none, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade." }
+            'UnknownReach'    { return "$none, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade." }
             default           { return '' }
         }
     }
@@ -1256,6 +1291,7 @@ function Get-IntuneAppProtectionSentence {
         'UnknownScope'    { return ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.' }
         'UnknownOther'    { return ' Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.' }
         'UnknownSurvivor' { return ' Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.' }
+        'UnknownReach'    { return ' Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.' }
         default           { return '' }
     }
 }

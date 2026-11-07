@@ -1103,12 +1103,12 @@ Describe 'Orchestrator wiring -- the Intune app protection evidence (Lane B, B1)
         $result.Complete | Should -BeOfType ([bool]); $result.Complete | Should -BeFalse
         $result.FailureReason | Should -BeExactly 'NotRun'
     }
-    It 'gives the NOT-RUN default the thirteen keys of the contract, each of its type and empty or false, built afresh by every evaluation' {
+    It 'gives the NOT-RUN default the fifteen keys of the contract, each of its type and empty or false, built afresh by every evaluation' {
         $script:ipStatementText | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the computing statement must be found'
         $default = & $script:ipEvaluate $script:ipStatementText @{}
         $default | Should -BeOfType ([hashtable])
-        $expectedKeys = @('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'RegistrationsRead')
-        $default.Count | Should -Be $expectedKeys.Count -Because 'no key beyond the contract''s thirteen'
+        $expectedKeys = @('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'RegistrationsRead')
+        $default.Count | Should -Be $expectedKeys.Count -Because 'no key beyond the contract''s fifteen'
         foreach ($key in $expectedKeys) { $default.ContainsKey($key) | Should -BeTrue -Because "the default carries $key" }
         $default.Family | Should -BeOfType ([string]); $default.Family | Should -BeExactly 'IntuneAppProtection'
         $default.Loaded | Should -BeOfType ([bool]); $default.Loaded | Should -BeFalse
@@ -1125,6 +1125,10 @@ Describe 'Orchestrator wiring -- the Intune app protection evidence (Lane B, B1)
         $default.CoveredUpns.Count | Should -Be 0
         ($default.PossiblyCoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
         $default.PossiblyCoveredUpns.Count | Should -Be 0
+        ($default.UnresolvedUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+        $default.UnresolvedUpns.Count | Should -Be 0
+        ($default.UnresolvedAllExcept -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
+        $default.UnresolvedAllExcept.Count | Should -Be 0
         $default.RegistrationsRead | Should -BeOfType ([bool]); $default.RegistrationsRead | Should -BeFalse
         # The two sets compare user principal names without regard to case (the contract's OrdinalIgnoreCase), and the default is built afresh by every evaluation.
         $second = & $script:ipEvaluate $script:ipStatementText @{}
@@ -1132,9 +1136,14 @@ Describe 'Orchestrator wiring -- the Intune app protection evidence (Lane B, B1)
         $second.CoveredUpns.Contains('a@x.test') | Should -BeTrue -Because 'CoveredUpns ignores case'
         $second.PossiblyCoveredUpns.Add('B@X.TEST') | Should -BeTrue
         $second.PossiblyCoveredUpns.Contains('b@x.test') | Should -BeTrue -Because 'PossiblyCoveredUpns ignores case'
+        $second.UnresolvedUpns.Add('C@X.TEST') | Should -BeTrue
+        $second.UnresolvedUpns.Contains('c@x.test') | Should -BeTrue -Because 'UnresolvedUpns ignores case'
+        $second.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new())
         $second.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new())
         $default.CoveredUpns.Count | Should -Be 0 -Because 'a second evaluation must not share its collections with the first'
         $default.PossiblyCoveredUpns.Count | Should -Be 0
+        $default.UnresolvedUpns.Count | Should -Be 0 -Because 'a second evaluation must not share UnresolvedUpns with the first'
+        $default.UnresolvedAllExcept.Count | Should -Be 0 -Because 'a second evaluation must not share UnresolvedAllExcept with the first'
         $default.AllUsersPolicyExclusions.Count | Should -Be 0
     }
 }

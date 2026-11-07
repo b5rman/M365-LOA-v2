@@ -320,15 +320,16 @@ function ConvertTo-SweepIntuneAppProtection {
     # is not. Every call builds fresh objects, so nothing a scenario does to one seat's evidence reaches the next seat. The function reads nothing of the worker's state:
     # tests/SeatSweep.Tests.ps1 lifts it off the AST and runs it alone.
     #   Required   Loaded, Complete, ScopeComplete [bool]; FailureReason [string]; PolicyCount [int]
-    #   Optional   RegistrationsRead [bool] (false); UnreadSources, UnsupportedTypes, CoveredUpns, PossiblyCoveredUpns [array of string] (empty);
+    #   Optional   RegistrationsRead [bool] (false); UnreadSources, UnsupportedTypes, CoveredUpns, PossiblyCoveredUpns, UnresolvedUpns [array of string] (empty);
     #              TypeCounts [table of type name -> [int] count] (empty); AllUsersPolicyExclusions [array of @{ ExcludedUpns = @(UPNs) }] (none), one table per assigned
-    #              policy that reaches every user. The sets hold lower-case UPNs, as the collector's do.
+    #              policy that reaches every user whose exclusions were all read; UnresolvedAllExcept [array of @{ KnownNotReached = @(UPNs) }] (none), one table per
+    #              policy whose reach an unfinished read left open for every account except those. The sets hold lower-case UPNs, as the collector's do.
     param(
         [Parameter(Mandatory)][hashtable]$Plain,
         [Parameter(Mandatory)][string]$Trait
     )
     $fields = @('Loaded', 'Complete', 'FailureReason', 'PolicyCount', 'ScopeComplete', 'RegistrationsRead', 'UnreadSources', 'TypeCounts', 'UnsupportedTypes',
-                'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns')
+                'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept')
     foreach ($key in $Plain.Keys) {
         if ($key -notin $fields) { throw "Trait '$Trait': _IntuneAppProtection names '$key', which is not a field of the evidence (the fields: $($fields -join ', '))" }
     }
@@ -361,6 +362,8 @@ function ConvertTo-SweepIntuneAppProtection {
     $possible = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     & $addStrings $Plain['CoveredUpns'] $covered 'CoveredUpns' $true
     & $addStrings $Plain['PossiblyCoveredUpns'] $possible 'PossiblyCoveredUpns' $true
+    $unresolved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    & $addStrings $Plain['UnresolvedUpns'] $unresolved 'UnresolvedUpns' $true
     $typeCounts = @{}
     $typeTotal = 0
     if ($null -ne $Plain['TypeCounts']) {
@@ -387,6 +390,19 @@ function ConvertTo-SweepIntuneAppProtection {
             $allUsers.Add($excluded)
         }
     }
+    # One entry per policy whose reach an unfinished read left open for every account except the ones in the entry (an empty set when nothing is known).
+    $unresolvedAll = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+    if ($null -ne $Plain['UnresolvedAllExcept']) {
+        if ($Plain['UnresolvedAllExcept'] -isnot [array]) { throw "Trait '$Trait': _IntuneAppProtection.UnresolvedAllExcept must be an array of @{ KnownNotReached = @(...) }" }
+        foreach ($policy in $Plain['UnresolvedAllExcept']) {
+            if ($policy -isnot [hashtable] -or $policy.Count -ne 1 -or -not $policy.ContainsKey('KnownNotReached')) {
+                throw "Trait '$Trait': _IntuneAppProtection.UnresolvedAllExcept holds an entry that is not @{ KnownNotReached = @(...) } and nothing else"
+            }
+            $known = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            & $addStrings $policy['KnownNotReached'] $known 'UnresolvedAllExcept.KnownNotReached' $true
+            $unresolvedAll.Add($known)
+        }
+    }
     # The collector's own invariants, so a trait cannot state a state no run produces: a complete read has no failure reason, no unread list and no unsupported type; an
     # incomplete one names why; the type counts add up to the policies observed; an all-users policy is one of those policies.
     if ($Plain['Complete'] -and ($Plain['FailureReason'] -ne '' -or $unread.Count -gt 0 -or $unsupported.Count -gt 0)) {
@@ -397,6 +413,8 @@ function ConvertTo-SweepIntuneAppProtection {
     if ($allUsers.Count -gt $Plain['PolicyCount']) { throw "Trait '$Trait': _IntuneAppProtection states more all-users policies ($($allUsers.Count)) than policies ($($Plain['PolicyCount']))" }
     # The collector never reports a complete scope on a failed enumeration (ScopeComplete = scope read AND Complete).
     if ($Plain['ScopeComplete'] -and -not $Plain['Complete']) { throw "Trait '$Trait': _IntuneAppProtection.ScopeComplete cannot be true when Complete is false" }
+    # A read that left an account's reach open is a read that did not finish: the collector reports a complete scope only when nothing is left open.
+    if ($Plain['ScopeComplete'] -and ($unresolved.Count -gt 0 -or $unresolvedAll.Count -gt 0)) { throw "Trait '$Trait': _IntuneAppProtection states unresolved accounts or policies, so ScopeComplete must be false" }
     $registrationsRead = $false
     if ($Plain.ContainsKey('RegistrationsRead')) { $registrationsRead = $Plain['RegistrationsRead'] }
     return @{
@@ -412,6 +430,8 @@ function ConvertTo-SweepIntuneAppProtection {
         AllUsersPolicyExclusions = $allUsers
         CoveredUpns              = $covered
         PossiblyCoveredUpns      = $possible
+        UnresolvedUpns           = $unresolved
+        UnresolvedAllExcept      = $unresolvedAll
         RegistrationsRead        = [bool]$registrationsRead
     }
 }

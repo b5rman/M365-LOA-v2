@@ -515,6 +515,8 @@ $_intuneAppProtection = if ($EntraData.IntuneAppProtection -is [System.Collectio
         AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
         CoveredUpns              = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         PossiblyCoveredUpns      = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        UnresolvedUpns           = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        UnresolvedAllExcept      = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
         RegistrationsRead        = $false
     }
 }

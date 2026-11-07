@@ -12352,6 +12352,8 @@ Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, 
                 AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
                 PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 RegistrationsRead = $true
             }
             switch ($Shape) {
@@ -12359,7 +12361,10 @@ Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, 
                 'Covered'    { [void]$ev.CoveredUpns.Add('testuser@contoso.com') }
                 'NotCovered' { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
                 'Possible'   { [void]$ev.PossiblyCoveredUpns.Add('testuser@contoso.com') }
-                'Unresolved' { $ev.ScopeComplete = $false }
+                # An unfinished read that left a policy's reach open for everybody (an entry that knows no exclusion).
+                'Unresolved' { $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+                # An unfinished read that left nothing open for this account: ScopeComplete is false and both new keys are present and empty.
+                'PartialRead' { $ev.ScopeComplete = $false; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
                 'AllUsers'   { $ev.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
                 'AllUsersExcluded' {
                     $excluded = [System.Collections.Generic.HashSet[string]]::new($ci)
@@ -12383,6 +12388,13 @@ Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, 
                     'CoveredSelf'  { [void]$ev.CoveredUpns.Add('testuser@contoso.com') }
                     'ExcludeOther' { [void]$ev.AllUsersPolicyExclusions[0].Add('someone.else@contoso.com') }
                     'NullEntry'    { $ev.AllUsersPolicyExclusions = @($null) }
+                    # The per-account evidence of an unfinished read (owner 2026-11-07).
+                    'OpenAll'      { $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)) }
+                    'OpenExceptSelf' { $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('testuser@contoso.com'); $ev.UnresolvedAllExcept.Add($entry) }
+                    'OpenExceptOther' { $entry = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$entry.Add('someone.else@contoso.com'); $ev.UnresolvedAllExcept.Add($entry) }
+                    'NamedSelf'    { [void]$ev.UnresolvedUpns.Add('testuser@contoso.com') }
+                    'NamedOther'   { [void]$ev.UnresolvedUpns.Add('someone.else@contoso.com') }
+                    'NullOpenEntry' { $ev.UnresolvedAllExcept = @($null) }
                     default { throw "unknown edit $op" }
                 }
             }
@@ -12484,7 +12496,7 @@ Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, 
         @{ Name = 'the account is in CoveredUpns'; Case = @{ Shape = 'Covered' }; Scope = 'Covered' }
         @{ Name = 'an all-users policy that excludes nobody'; Case = @{ Shape = 'AllUsers' }; Scope = 'Covered' }
         @{ Name = 'an all-users policy that excludes THIS account, scope fully read'; Case = @{ Shape = 'AllUsersExcluded' }; Scope = 'NotCovered' }
-        @{ Name = 'an all-users policy that excludes THIS account, scope not fully read'; Case = @{ Shape = 'AllUsersExcluded'; Set = @{ ScopeComplete = $false } }; Scope = 'Unresolved' }
+        @{ Name = 'an all-users policy that excludes THIS account, scope not fully read, and a policy left open for everybody'; Case = @{ Shape = 'AllUsersExcluded'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll') }; Scope = 'Unresolved' }
         @{ Name = 'two all-users policies, one excluding the account and one not (ANY entry that does not contain it)'; Case = @{ Shape = 'AllUsersExcluded'; Do = @('AllUsersOpen') }; Scope = 'Covered' }
         @{ Name = 'an all-users policy that excludes only somebody else'; Case = @{ Shape = 'AllUsers'; Do = @('ExcludeOther') }; Scope = 'Covered' }
         @{ Name = 'the account is only in PossiblyCoveredUpns (a filtered assignment)'; Case = @{ Shape = 'Possible' }; Scope = 'PossiblyCovered' }
@@ -12500,6 +12512,25 @@ Describe 'Get-IntuneAppProtectionState -- NOT RUN, UNKNOWN, ABSENT and PRESENT, 
         @{ Name = 'CoveredUpns as a dictionary where a set belongs (not read as a set of UPNs)'; Case = @{ Shape = 'NotCovered'; Set = @{ CoveredUpns = @{ 'testuser@contoso.com' = $true } } }; Scope = 'Unresolved' }
         @{ Name = 'AllUsersPolicyExclusions missing'; Case = @{ Shape = 'NotCovered'; Remove = @('AllUsersPolicyExclusions') }; Scope = 'Unresolved' }
         @{ Name = 'an all-users entry that cannot be read'; Case = @{ Shape = 'NotCovered'; Do = @('NullEntry') }; Scope = 'Unresolved' }
+        # Owner 2026-11-07, PER ACCOUNT: an unfinished read leaves THIS account open only when the evidence says so.
+        @{ Name = 'RULE 2: the read did not finish (ScopeComplete false) but nothing it left open reaches this account'; Case = @{ Shape = 'PartialRead' }; Scope = 'NotCovered' }
+        @{ Name = 'RULE 2: an open policy that is KNOWN not to reach this account (the entry names it) and no other'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptSelf') }; Scope = 'NotCovered' }
+        @{ Name = 'an open policy whose known exclusions name only somebody else'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptOther') }; Scope = 'Unresolved' }
+        @{ Name = 'two open policies, one known not to reach the account and one that knows nothing (ANY entry that does not name it)'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptSelf', 'OpenAll') }; Scope = 'Unresolved' }
+        @{ Name = 'two open policies that both exclude the account'; Case = @{ Shape = 'PartialRead'; Do = @('OpenExceptSelf', 'OpenExceptSelf') }; Scope = 'NotCovered' }
+        @{ Name = 'the account is NAMED by an unfinished read (UnresolvedUpns)'; Case = @{ Shape = 'PartialRead'; Do = @('NamedSelf') }; Scope = 'Unresolved' }
+        @{ Name = 'somebody else is named by an unfinished read (rule 2: an unrelated incomplete read changes nothing for this account)'; Case = @{ Shape = 'PartialRead'; Do = @('NamedOther') }; Scope = 'NotCovered' }
+        @{ Name = 'an open-policy entry that cannot be read (a null)'; Case = @{ Shape = 'PartialRead'; Do = @('NullOpenEntry') }; Scope = 'Unresolved' }
+        @{ Name = 'RULE 3: Covered by CoveredUpns beside a policy left open for everybody (positive evidence stays established)'; Case = @{ Shape = 'Covered'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll') }; Scope = 'Covered' }
+        @{ Name = 'RULE 3: Covered by an all-users policy beside a policy left open for everybody and the account named'; Case = @{ Shape = 'AllUsers'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll', 'NamedSelf') }; Scope = 'Covered' }
+        @{ Name = 'RULE 4: PossiblyCovered beside an unresolved entry stays PossiblyCovered'; Case = @{ Shape = 'Possible'; Set = @{ ScopeComplete = $false }; Do = @('OpenAll') }; Scope = 'PossiblyCovered' }
+        @{ Name = 'UnresolvedUpns missing on a partial read (an older evidence object: fail closed)'; Case = @{ Shape = 'PartialRead'; Remove = @('UnresolvedUpns') }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedAllExcept missing on a partial read (an older evidence object: fail closed)'; Case = @{ Shape = 'PartialRead'; Remove = @('UnresolvedAllExcept') }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedUpns null on a partial read'; Case = @{ Shape = 'PartialRead'; Set = @{ UnresolvedUpns = $null } }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedAllExcept as text on a partial read'; Case = @{ Shape = 'PartialRead'; Set = @{ UnresolvedAllExcept = 'x' } }; Scope = 'Unresolved' }
+        @{ Name = 'UnresolvedAllExcept as a dictionary where a list belongs'; Case = @{ Shape = 'PartialRead'; Set = @{ UnresolvedAllExcept = @{ a = 1 } } }; Scope = 'Unresolved' }
+        @{ Name = 'a partial read with the scope flag missing is not trusted to have listed everything it left open'; Case = @{ Shape = 'PartialRead'; Remove = @('ScopeComplete') }; Scope = 'Unresolved' }
+        @{ Name = 'ScopeComplete true: the new keys are not read (a complete scope has nothing left open)'; Case = @{ Shape = 'NotCovered'; Remove = @('UnresolvedUpns', 'UnresolvedAllExcept') }; Scope = 'NotCovered' }
     ) {
         $s = Get-IntuneAppProtectionState -Ctx $script:b2hCtx -Tenant (New-B2hTenant @Case)
         $s.State | Should -BeExactly 'Present'
@@ -12639,6 +12670,8 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
                 AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
                 PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 RegistrationsRead = $true
             }
             switch ($Shape) {
@@ -12647,7 +12680,8 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
                 'Covered'      { [void]$ev.CoveredUpns.Add('testuser@contoso.com') }
                 'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
                 'Possible'     { [void]$ev.PossiblyCoveredUpns.Add('testuser@contoso.com') }
-                'Unresolved'   { $ev.ScopeComplete = $false }
+                'Unresolved'   { $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+                'PartialRead'  { $ev.ScopeComplete = $false; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
                 'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false }
                 'UnknownOther' { $ev.Complete = $false; $ev.FailureReason = 'PagingFailure'; $ev.PolicyCount = 3; $ev.ScopeComplete = $false }
                 default { throw "unknown evidence shape $Shape" }
@@ -12804,15 +12838,17 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
         $script:typedRowsLeg.SourceBundles | Should -BeFalse -Because 'a spelling nobody has a row for claims nothing'
     }
 
-    It 'asks for review, without requiring the deduction, when the policy may reach the account and nothing else keeps Intune: <Shape>' -ForEach @(
-        @{ Shape = 'Possible' }
-        @{ Shape = 'Unresolved' }
+    It 'asks for review, without requiring the deduction, when the policy may reach the account and nothing else keeps Intune: <Shape> -> <Kind> (withheld: <Withhold>)' -ForEach @(
+        @{ Shape = 'Possible'; Kind = 'Possible'; Withhold = $false }
+        # Owner 2026-11-07: an unresolved reach caused by an unfinished read follows B-Unknown: withheld, Review, its own wording.
+        @{ Shape = 'Unresolved'; Kind = 'UnknownReach'; Withhold = $true }
     ) {
         $leg = Get-B2lLeg $Shape
         $leg.Required | Should -BeFalse
         $leg.Review | Should -BeTrue
-        $leg.Kind | Should -BeExactly 'Possible'
-        $leg.Withhold | Should -BeFalse
+        $leg.Kind | Should -BeExactly $Kind -Because 'an unfinished read establishes no reach (owner 2026-11-07): Unresolved is UnknownReach, a filtered assignment on a complete read stays Possible'
+        $leg.Withhold | Should -BeOfType ([bool])
+        $leg.Withhold | Should -Be $Withhold
         $withSurvivor = Get-B2lLeg $Shape -Pool @('SPB', 'EMS')
         $withSurvivor.Review | Should -BeFalse -Because 'a survivor means nothing is lost, whoever the policy reaches'
         $withSurvivor.Required | Should -BeFalse
@@ -12820,6 +12856,36 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
         # ... and it is never a card that says nothing: a policy exists, its reach is open, and another licence keeps Intune whoever it reaches
         $withSurvivor.Kind | Should -BeExactly 'PossibleSurvivor'
         (Get-B2lLeg $Shape -Target 'SPE_E3').Kind | Should -BeExactly 'PossibleSurvivor' -Because 'a target that carries Intune keeps it too'
+    }
+
+    It 'withholds an UNRESOLVED reach like an Unknown state, never like a filtered assignment: Savings withheld, Review, no deduction required (owner 2026-11-07)' {
+        $unresolved = Get-B2lLeg 'Unresolved' -Monthly 10
+        $unresolved.Kind | Should -BeExactly 'UnknownReach' -Because 'with a measured saving the leg still withholds: the figure is the caller''s comparison only'
+        $unresolved.Withhold | Should -BeTrue
+        $unresolved.Review | Should -BeTrue
+        $unresolved.Required | Should -BeFalse
+        $unresolved.State | Should -BeExactly 'Present'
+        $unresolved.Scope | Should -BeExactly 'Unresolved'
+        $unresolved.NetAnnual | Should -BeNullOrEmpty -Because 'nothing is netted on a reach nobody established'
+        # Control (non-vacuity): a filtered assignment on a complete read keeps the figure at Review, not withheld.
+        $possible = Get-B2lLeg 'Possible' -Monthly 10
+        $possible.Kind | Should -BeExactly 'Possible'
+        $possible.Withhold | Should -BeFalse
+        $possible.Review | Should -BeTrue
+        # An unresolved reach beside a survivor is the PossibleSurvivor wording and withholds nothing.
+        $survivor = Get-B2lLeg 'Unresolved' -Pool @('SPB', 'EMS') -Monthly 10
+        $survivor.Kind | Should -BeExactly 'PossibleSurvivor'
+        $survivor.Withhold | Should -BeFalse
+        $survivor.Review | Should -BeFalse
+    }
+
+    It 'an account whose reach the partial read resolved is NotCovered, with nothing to withhold or review' {
+        $leg = Get-B2lLeg 'PartialRead' -Monthly 10
+        $leg.Scope | Should -BeExactly 'NotCovered' -Because 'owner 2026-11-07 rule 2: resolved despite the partial read'
+        $leg.Kind | Should -BeExactly 'NotCovered'
+        $leg.Withhold | Should -BeFalse
+        $leg.Review | Should -BeFalse
+        $leg.Required | Should -BeFalse
     }
 
     It 'gives every state of the evidence a wording kind whenever the source carries Intune: nothing falls through to "no kind" (a card with no kind says what it said before the collector ran)' -ForEach @(
@@ -12945,7 +13011,7 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
         (Get-B2lLeg 'Covered' -Pool @('SPB', 'EMS')).Kind | Should -BeExactly 'Survivor'
         foreach ($case in @(
                 @{ Shape = 'Absent'; Kind = 'Absent' }, @{ Shape = 'NotCovered'; Kind = 'NotCovered' }, @{ Shape = 'Possible'; Kind = 'Possible' },
-                @{ Shape = 'Unresolved'; Kind = 'Possible' }, @{ Shape = 'UnknownScope'; Kind = 'UnknownScope' }, @{ Shape = 'UnknownOther'; Kind = 'UnknownOther' }
+                @{ Shape = 'Unresolved'; Kind = 'UnknownReach' }, @{ Shape = 'UnknownScope'; Kind = 'UnknownScope' }, @{ Shape = 'UnknownOther'; Kind = 'UnknownOther' }
             )) {
             (Get-B2lLeg $case.Shape).Kind | Should -BeExactly $case.Kind -Because "$($case.Shape) with no saving passed"
         }
@@ -13163,6 +13229,26 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
         (Get-IntuneAppProtectionSentence -Leg $typedState -Form Shelfware) | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg @{ State = 'Absent' } -Form Shelfware)
     }
 
+    It 'words an UnknownReach in two sentences that name what is true and what to do: Standalone, DevicesNone, and the Conditional comparison (owner 2026-11-07)' {
+        $leg = New-B2sLeg 'UnknownReach'
+        $standalone = Get-IntuneAppProtectionSentence -Leg $leg -TargetName 'Contoso Standard'
+        $standalone | Should -BeExactly ' Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
+        $none = Get-IntuneAppProtectionSentence -Leg $leg -Form DevicesNone -TargetName 'Contoso Standard'
+        $none | Should -BeExactly ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
+        foreach ($text in @($standalone, $none)) {
+            foreach ($sentence in (Get-B2sSentences $text)) {
+                $sentence | Should -MatchExactly '^[A-Z0-9]'
+                (Get-B2sWords $sentence) | Should -BeLessOrEqual 40 -Because $sentence
+            }
+            $text | Should -Not -Match '(?i)potential annual savings|saves|frees?|/yr|;' -Because 'a card that books nothing carries no booking voice'
+        }
+        $conditional = Get-IntuneAppProtectionSentence -Leg $leg -Form Conditional -Annual ([decimal]371.64)
+        $conditional | Should -Match 'would be worth about .371[.,]64/yr -- shown for comparison only, not booked here\.$' -Because 'the figure of a withheld card is a comparison'
+        $conditional | Should -Not -Match '(?i)potential annual savings'
+        # Control: a kind that books keeps the Conditional form empty.
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Possible') -Form Conditional -Annual ([decimal]371.64)) | Should -BeExactly ''
+    }
+
     It 'is exported by Helpers, and no scenario carries a second copy of its wording' {
         (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-IntuneAppProtectionSentence') | Should -BeTrue
         foreach ($file in @('260-BizPremiumSecurityWaste.ps1', '255-E3ToE1Downgrade.ps1', '225-IntuneShelfware.ps1', '256-ExoOnlyDowngrade.ps1')) {
@@ -13249,6 +13335,15 @@ Describe 'Get-IntuneDependencyFinding -- the Intune sentence of the E3 to E1 car
         $leg = New-B2fLeg $Kind
         $got = Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1'
         $got | Should -BeExactly ($script:b2fPositive + (Get-IntuneAppProtectionSentence -Leg $leg -TargetName 'Office 365 E1'))
+    }
+
+    It 'with enrolled devices or a failed inventory, an UnknownReach adds the standalone sentence (the figure and confidence move on it)' {
+        $leg = New-B2fLeg 'UnknownReach'
+        $standalone = Get-IntuneAppProtectionSentence -Leg $leg -TargetName 'Office 365 E1'
+        $standalone | Should -Not -BeNullOrEmpty
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx3 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly ($script:b2fPositive + $standalone)
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $false } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly ($script:b2fFailed + $standalone)
+        (Get-IntuneDependencyFinding -Ctx $script:b2fCtx0 -Tenant @{ ManagedDevicesLoaded = $true } -Leg $leg -TargetName 'Office 365 E1') | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $leg -Form DevicesNone -TargetName 'Office 365 E1')
     }
 
     It 'with a failed device inventory, keeps today''s sentence and appends the standalone sentence for every kind: <Kind>' -ForEach @(

@@ -26,8 +26,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 350,336 seats
-# (368 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-03, later (Lane B, B2: scenario 256's Exchange-only downgrade reads the Intune app-protection evidence
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 354,144 seats
+# (372 shapes x 238 stacks x 2 families x 2 PstnData states) -- 2026-11-07 (Lane B, B2, the owner's per-account ruling: an unresolved reach caused by an unfinished read follows B-Unknown,
+# and one failed group read must not make every other account Unknown) gave the evidence two keys, UnresolvedUpns and UnresolvedAllExcept, taught the worker op _IntuneAppProtection
+# both, re-stated mamUnresolved through UnresolvedAllExcept, and added two traits, mamResolvedPartial and mamUnresolvedNamed, each on the two base seats the other mam traits use
+# (four shapes); no stack -- 2026-11-03, later (Lane B, B2: scenario 256's Exchange-only downgrade reads the Intune app-protection evidence
 # too, on routes the email-only evidence seats never take) added one trait, exoUnverified (Exchange Online not connected on the seat's own tenant), and six shapes: the email-only
 # member on a litigation hold (256's Plan 2 route) and with Exchange unverified (256's Plan 1 vs Plan 2 comparison at Savings 0), each without the evidence, covered by a policy,
 # and refused for lack of consent; no stack -- 2026-11-03 (the Intune app-protection evidence of Lane B, B1: the TenantContext key IntuneAppProtection, which
@@ -1007,8 +1010,12 @@
         #   mamAbsent        -- a complete read of a tenant with no app management policy at all: the bounded absence (two list calls, nothing else)
         #   mamCovered       -- one policy (iOS app protection) assigned to all users, no exclusion: every account is covered, this one included
         #   mamPossible      -- one policy whose assignment carries a filter: the account is in PossiblyCoveredUpns, the scope read in full
-        #   mamUnresolved    -- one policy whose scope was not read in full (a group lookup failed): the account is in no set and ScopeComplete is false
+        #   mamUnresolved    -- one policy whose scope was not read in full (a group lookup failed for a policy that could reach anyone, so UnresolvedAllExcept holds one entry that
+        #                       knows no exclusion): the account is in no set, ScopeComplete is false and its reach is open
         #   mamNotCovered    -- one policy assigned to a group the account is not in, the scope read in full: policies exist and none is assigned to this account
+        #   mamResolvedPartial -- ScopeComplete false: one all-users policy whose exclusion group failed AFTER naming this account (UnresolvedAllExcept holds that one entry, which
+        #                       knows this account is excluded), the account in no covering set: its reach is RESOLVED despite the partial read, so it reads NotCovered
+        #   mamUnresolvedNamed -- ScopeComplete false: a read named this account (UnresolvedUpns) for a policy whose exclusions were not all read: its reach is open
         #   mamUnknownScope  -- the read was refused for lack of DeviceManagementApps.Read.All (FailureReason MissingScope, nothing read): UNKNOWN beside a zero count. ScopeComplete is
         #                       false: the collector never reports a complete scope on a failed enumeration
         #   mamUnknownPaging -- a later page failed after a policy that reaches all users had been read (FailureReason PagingFailure): UNKNOWN beside a positive count that would
@@ -1026,7 +1033,18 @@
         mamUnresolved = @{ _IntuneAppProtection = @{
             Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $false; RegistrationsRead = $true
             TypeCounts = @{ iosManagedAppProtection = 1 }
-            CoveredUpns = @('other.user@contoso.com') } }
+            CoveredUpns = @('other.user@contoso.com')
+            UnresolvedAllExcept = @( @{ KnownNotReached = @() } ) } }
+        mamResolvedPartial = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $false; RegistrationsRead = $true
+            TypeCounts = @{ iosManagedAppProtection = 1 }
+            CoveredUpns = @('other.user@contoso.com')
+            UnresolvedAllExcept = @( @{ KnownNotReached = @('testuser@contoso.com') } ) } }
+        mamUnresolvedNamed = @{ _IntuneAppProtection = @{
+            Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $false; RegistrationsRead = $true
+            TypeCounts = @{ iosManagedAppProtection = 1 }
+            CoveredUpns = @('other.user@contoso.com')
+            UnresolvedUpns = @('testuser@contoso.com') } }
         mamNotCovered = @{ _IntuneAppProtection = @{
             Loaded = $true; Complete = $true; FailureReason = ''; PolicyCount = 1; ScopeComplete = $true; RegistrationsRead = $true
             TypeCounts = @{ iosManagedAppProtection = 1 }
@@ -1624,6 +1642,11 @@
         nonGuestEmailOnlyMamNotCovered = @('emailOnly', 'mamNotCovered')
         nonGuestEmailOnlyMamUnknownScope = @('emailOnly', 'mamUnknownScope')
         nonGuestEmailOnlyMamUnknownPaging = @('emailOnly', 'mamUnknownPaging')
+        # 2026-11-07, Lane B (B2, per-account ruling): the account whose reach is resolved despite a partial read, and the account a partial read names, on the same two base seats.
+        nonGuestActiveMamResolvedPartial = @('active', 'mamResolvedPartial')
+        nonGuestActiveMamUnresolvedNamed = @('active', 'mamUnresolvedNamed')
+        nonGuestEmailOnlyMamResolvedPartial = @('emailOnly', 'mamResolvedPartial')
+        nonGuestEmailOnlyMamUnresolvedNamed = @('emailOnly', 'mamUnresolvedNamed')
         # 2026-11-03, Lane B (B2): 256 (Exchange-only downgrade) reads the same evidence on two routes the email-only seat above never takes. A litigation hold routes it to Exchange
         # Online Plan 2; Exchange not connected (exoUnverified) puts it on the arm that compares Plan 1 with Plan 2 and books 0. Each route carries the covered account (the Intune
         # Plan 1 deduction, on the Plan 2 comparison too) and the refused read (UNKNOWN: Savings 0, no claim stamp), beside the route without the evidence as its control.

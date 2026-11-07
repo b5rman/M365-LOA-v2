@@ -84004,13 +84004,16 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 CoveredUpns              = [System.Collections.Generic.HashSet[string]]::new($ci)
                 PossiblyCoveredUpns      = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedUpns           = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedAllExcept      = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 RegistrationsRead        = $true
             }
             switch ($Shape) {
                 'Absent'       { }
                 'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
                 'Possible'     { $ev.PolicyCount = 1; [void]$ev.PossiblyCoveredUpns.Add($Upn.ToLowerInvariant()) }
-                'Unresolved'   { $ev.PolicyCount = 1; $ev.ScopeComplete = $false }
+                # An unfinished read that left a policy's reach open for everybody (an entry that knows no exclusion): owner 2026-11-07.
+                'Unresolved'   { $ev.PolicyCount = 1; $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
                 'Covered'      { $ev.PolicyCount = 1; [void]$ev.CoveredUpns.Add($Upn.ToLowerInvariant()) }
                 'AllUsers'     { $ev.PolicyCount = 1; $ev.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
                 'AllUsersExcluded' {
@@ -84181,6 +84184,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             NoPrice         = ' Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
             UnknownScope    = ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
             UnknownOther    = ' Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownReach    = ' Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor = ' Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
         $script:lbDevicesNone = @{
@@ -84193,6 +84197,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             NoPrice         = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
             UnknownScope    = ' No Intune-enrolled devices were found for this account. App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
             UnknownOther    = ' No Intune-enrolled devices were found for this account, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownReach    = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
         function script:Get-LbPriceText { $script:lbEur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2') + '/mo' }
@@ -84407,7 +84412,6 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             @{ Name = 'NOT COVERED (policies exist, none assigned to the account)'; Evidence = 'NotCovered'; Kind = 'NotCovered'; Confidence = 'Medium' }
             @{ Name = 'excluded from an all-users policy'; Evidence = 'AllUsersExcluded'; Kind = 'NotCovered'; Confidence = 'Medium' }
             @{ Name = 'POSSIBLY covered (a filtered assignment)'; Evidence = 'Possible'; Kind = 'Possible'; Confidence = 'Review' }
-            @{ Name = 'UNRESOLVED (the scope was not fully read)'; Evidence = 'Unresolved'; Kind = 'Possible'; Confidence = 'Review' }
         ) {
             $card = @(Get-Lb260Card (New-LbSeat260 -Evidence $Evidence))
             $card.Count | Should -Be 1
@@ -84537,6 +84541,8 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
         It '<Name>: UNKNOWN withholds the saving -- Savings 0 at Review, the card visible, the figure as a comparison only, and the reason named' -ForEach @(
             @{ Name = 'the consent has not been given'; Evidence = 'UnknownScope'; Kind = 'UnknownScope' }
             @{ Name = 'a read failed part way'; Evidence = 'UnknownOther'; Kind = 'UnknownOther' }
+            # Re-pinned 2026-11-07 (owner ruling: an unresolved reach caused by an UNFINISHED READ follows B-Unknown; was: figure kept at Review with the Possible sentence)
+            @{ Name = 'UNRESOLVED (the scope was not fully read): an unfinished read establishes no reach'; Evidence = 'Unresolved'; Kind = 'UnknownReach' }
         ) {
             $card = @(Get-Lb260Card (New-LbSeat260 -Evidence $Evidence))
             $card.Count | Should -Be 1
@@ -84669,7 +84675,6 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             @{ Name = 'NOT COVERED'; Evidence = 'NotCovered'; Kind = 'NotCovered'; Confidence = 'Medium' }
             @{ Name = 'excluded from an all-users policy'; Evidence = 'AllUsersExcluded'; Kind = 'NotCovered'; Confidence = 'Medium' }
             @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'Possible'; Confidence = 'Review' }
-            @{ Name = 'UNRESOLVED'; Evidence = 'Unresolved'; Kind = 'Possible'; Confidence = 'Review' }
         ) {
             $card = @(Get-Lb255Card (New-LbSeat255 -Evidence $Evidence))
             $card.Count | Should -Be 1
@@ -84806,6 +84811,8 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
         It '<Name>: UNKNOWN withholds the saving -- Savings 0 at Review, no claim stamp, the figure as a comparison only, and the reason named' -ForEach @(
             @{ Name = 'the consent has not been given'; Evidence = 'UnknownScope'; Kind = 'UnknownScope' }
             @{ Name = 'a read failed part way'; Evidence = 'UnknownOther'; Kind = 'UnknownOther' }
+            # Re-pinned 2026-11-07 (owner ruling; was: figure kept at Review, claim stamp kept, the Possible sentence)
+            @{ Name = 'UNRESOLVED (an unfinished read establishes no reach)'; Evidence = 'Unresolved'; Kind = 'UnknownReach' }
         ) {
             $card = @(Get-Lb255Card (New-LbSeat255 -Evidence $Evidence))
             $card.Count | Should -Be 1
@@ -85037,7 +85044,8 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
         @{ State = 'NOT COVERED'; Evidence = 'NotCovered'; Kind = 'NotCovered'; Mode = 'keep'; Conf = 'keep' }
         @{ State = 'excluded from an all-users policy'; Evidence = 'AllUsersExcluded'; Kind = 'NotCovered'; Mode = 'keep'; Conf = 'keep' }
         @{ State = 'POSSIBLY covered'; Evidence = 'Possible'; Kind = 'Possible'; Mode = 'keep'; Conf = 'Review' }
-        @{ State = 'UNRESOLVED'; Evidence = 'Unresolved'; Kind = 'Possible'; Mode = 'keep'; Conf = 'Review' }
+        # Re-pinned 2026-11-07 (owner ruling: an unresolved reach caused by an unfinished read follows B-Unknown; was Kind Possible, Mode keep)
+        @{ State = 'UNRESOLVED'; Evidence = 'Unresolved'; Kind = 'UnknownReach'; Mode = 'withhold'; Conf = 'Review' }
         @{ State = 'COVERED'; Evidence = 'Covered'; Kind = 'Netted'; Mode = 'net'; Conf = 'Review' }
         @{ State = 'covered by an all-users policy'; Evidence = 'AllUsers'; Kind = 'Netted'; Mode = 'net'; Conf = 'Review' }
         @{ State = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Kind = 'UnknownScope'; Mode = 'withhold'; Conf = 'Review' }
@@ -85058,13 +85066,16 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
                 PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
                 RegistrationsRead = $true
             }
             switch ($Shape) {
                 'Absent'       { }
                 'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
                 'Possible'     { $ev.PolicyCount = 1; [void]$ev.PossiblyCoveredUpns.Add($Upn.ToLowerInvariant()) }
-                'Unresolved'   { $ev.PolicyCount = 1; $ev.ScopeComplete = $false }
+                # An unfinished read that left a policy's reach open for everybody (an entry that knows no exclusion): owner 2026-11-07.
+                'Unresolved'   { $ev.PolicyCount = 1; $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
                 'Covered'      { $ev.PolicyCount = 1; [void]$ev.CoveredUpns.Add($Upn.ToLowerInvariant()) }
                 'AllUsers'     { $ev.PolicyCount = 1; $ev.AllUsersPolicyExclusions.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
                 'AllUsersExcluded' {
@@ -85320,6 +85331,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             NoPrice          = ' Intune app protection applies to this account, but Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
             UnknownScope     = ' App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
             UnknownOther     = ' Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownReach     = ' Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor  = ' Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
         $script:r2DevicesNone = @{
@@ -85334,6 +85346,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             NoPrice          = ' No Intune-enrolled devices were found for this account, but Intune app protection applies to it, and Intune Plan 1 has no list price on file, so the cost of keeping it could not be netted and no saving is counted.'
             UnknownScope     = ' No Intune-enrolled devices were found for this account. App-protection requirements could not be checked because the required permission has not been consented. Complete consent and rerun before acting on this downgrade.'
             UnknownOther     = ' No Intune-enrolled devices were found for this account, but Intune app protection policies could not be read completely this run, so app-protection requirements could not be checked. Rerun before acting on this downgrade.'
+            UnknownReach     = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor  = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
         function script:Get-R2Price { $script:r2Eur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2') + '/mo' }
@@ -86483,7 +86496,8 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             @{ Name = 'ABSENT'; Evidence = 'Absent'; Mam = 'Absent'; Figure = 'keep' }
             @{ Name = 'NOT COVERED'; Evidence = 'NotCovered'; Mam = 'NotCovered'; Figure = 'keep' }
             @{ Name = 'POSSIBLY covered'; Evidence = 'Possible'; Mam = 'Possible'; Figure = 'keep' }
-            @{ Name = 'unresolved'; Evidence = 'Unresolved'; Mam = 'Possible'; Figure = 'keep' }
+            # Re-pinned 2026-11-07 (owner ruling; was Mam Possible): the card's money stays the blocker's, only the prose follows the leg
+            @{ Name = 'unresolved'; Evidence = 'Unresolved'; Mam = 'UnknownReach'; Figure = 'keep' }
             @{ Name = 'COVERED'; Evidence = 'Covered'; Mam = 'Netted'; Figure = 'net' }
             @{ Name = 'covered by an all-users policy'; Evidence = 'AllUsers'; Mam = 'Netted'; Figure = 'net' }
             @{ Name = 'UNKNOWN (consent)'; Evidence = 'UnknownScope'; Mam = 'UnknownScope'; Figure = 'keep' }

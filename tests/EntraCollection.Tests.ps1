@@ -262,7 +262,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         function script:Assert-MamShape {
             # The contract: every key always present, each of its declared type.
             param($Evidence)
-            @($Evidence.Keys | Sort-Object) | Should -Be @(@('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'RegistrationsRead') | Sort-Object)
+            @($Evidence.Keys | Sort-Object) | Should -Be @(@('Family', 'Loaded', 'Complete', 'FailureReason', 'UnreadSources', 'PolicyCount', 'TypeCounts', 'UnsupportedTypes', 'ScopeComplete', 'AllUsersPolicyExclusions', 'CoveredUpns', 'PossiblyCoveredUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'RegistrationsRead') | Sort-Object)
             ($Evidence.Family -is [string]) | Should -BeTrue
             ($Evidence.Loaded -is [bool]) | Should -BeTrue
             ($Evidence.Complete -is [bool]) | Should -BeTrue
@@ -275,9 +275,13 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             ($Evidence.AllUsersPolicyExclusions -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
             ($Evidence.CoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
             ($Evidence.PossiblyCoveredUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+            ($Evidence.UnresolvedUpns -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+            ($Evidence.UnresolvedAllExcept -is [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]) | Should -BeTrue
             ($Evidence.RegistrationsRead -is [bool]) | Should -BeTrue
             $Evidence.CoveredUpns.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue -Because 'UPN sets compare without regard to case'
             $Evidence.PossiblyCoveredUpns.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue
+            $Evidence.UnresolvedUpns.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue
+            foreach ($entry in $Evidence.UnresolvedAllExcept) { $entry.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue }
         }
 
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
@@ -958,9 +962,9 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e = (Invoke-Mam).Evidence
             $e.Complete | Should -BeTrue -Because 'the policy lists were all read'
             $e.ScopeComplete | Should -BeFalse -Because 'the group was not read to its end'
-            $e.CoveredUpns.Count | Should -Be 0 -Because 'nothing certain comes from a read that did not finish'
-            @($e.PossiblyCoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com') -Because 'the first page''s members are real members: they are kept, so a covered account never reads as not covered'
-            $e.PossiblyCoveredUpns.Contains('carol@contoso.com') | Should -BeFalse -Because 'she is on the page that was never read'
+            @($e.CoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com') -Because 'owner 2026-11-07: a member the group RETURNED is in it, so the policy reaches it for certain (no filter, every exclusion read) even though a later page failed'
+            $e.CoveredUpns.Contains('carol@contoso.com') | Should -BeFalse -Because 'she is on the page that was never read'
+            $e.PossiblyCoveredUpns.Count | Should -Be 0 -Because 'a returned member of an unfiltered policy is established, not possible'
             # Control (non-vacuity): the same group read to its end is covered and the scope is read.
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com' -PageSize 2
             $whole = (Invoke-Mam).Evidence
@@ -979,7 +983,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.CoveredUpns.Count | Should -Be 0
             $e.PossiblyCoveredUpns.Count | Should -Be 0
         }
-        It 'a group member whose principal name cannot be read leaves the scope unread: who it is stays unknown, the members that can be read are possibly covered' -ForEach @(
+        It 'a group member whose principal name cannot be read leaves the scope unread: who it is stays unknown, the members that can be read are covered' -ForEach @(
             @{ Name = 'a member without a principal name'; Member = @{ id = 'x' } }
             @{ Name = 'a member whose principal name is blank'; Member = @{ userPrincipalName = '   ' } }
             @{ Name = 'a member that is text'; Member = 'x' }
@@ -988,46 +992,49 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $global:LoaMamRoutes[(Get-MamGroupUri -Id $script:mamG[1])] = @{ value = @(@{ userPrincipalName = 'alice@contoso.com' }, $Member) }
             $e = (Invoke-Mam).Evidence
             $e.ScopeComplete | Should -BeFalse -Because $Name
-            $e.CoveredUpns.Count | Should -Be 0
-            @($e.PossiblyCoveredUpns) | Should -Be @('alice@contoso.com')
+            @($e.CoveredUpns) | Should -Be @('alice@contoso.com') -Because 'owner 2026-11-07: the member that CAN be read is in the group, so it is established; who the unreadable member is stays unknown'
+            $e.PossiblyCoveredUpns.Count | Should -Be 0
         }
-        It 'an exclusion group whose second page fails leaves the scope unread and demotes that policy''s members from covered to possibly covered' {
+        It 'an exclusion group whose second page fails leaves the scope unread: that policy''s members are unresolved, never covered or possibly covered' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com'
             Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com' -FailAtPage 2
             $e = (Invoke-Mam).Evidence
             $e.ScopeComplete | Should -BeFalse
             $e.CoveredUpns.Count | Should -Be 0 -Because 'who is excluded is not known, so nobody is covered for certain'
-            @($e.PossiblyCoveredUpns) | Should -Be @('alice@contoso.com') -Because 'bob is known to be excluded'
+            $e.PossiblyCoveredUpns.Count | Should -Be 0 -Because 'owner 2026-11-07: an unfinished read establishes no reach, and a possible reach is one left open on a COMPLETE read'
+            @($e.UnresolvedUpns) | Should -Be @('alice@contoso.com') -Because 'alice is named by the unfinished read; bob is known to be excluded, so his reach is resolved (this policy does not reach him)'
         }
-        It 'an exclusion group that answers with a null page is an unresolved exclusion, never an empty one: nobody is covered for certain' {
+        It 'an exclusion group that answers with a null page is an unresolved exclusion, never an empty one: the policy''s members are unresolved' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com'
             $global:LoaMamRoutes[(Get-MamGroupUri -Id $script:mamG[2])] = $null
             $e = (Invoke-Mam).Evidence
             $e.ScopeComplete | Should -BeFalse -Because 'a null page is not an exclusion group with no members'
             $e.CoveredUpns.Count | Should -Be 0 -Because 'who is excluded is not known'
-            @($e.PossiblyCoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com')
+            $e.PossiblyCoveredUpns.Count | Should -Be 0 -Because 'owner 2026-11-07: an unfinished read establishes no reach'
+            @($e.UnresolvedUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com') -Because 'both are named by a read whose exclusions were never read'
         }
-        It 'an exclusion group that fails leaves the all-users policy''s exclusions unknown (a null entry), and the scope is unread' {
+        It 'an exclusion group that fails leaves the all-users policy''s exclusions unknown: no all-users entry, an UnresolvedAllExcept entry of the exclusions that were read, and the scope is unread' {
             Initialize-MamTypeWorld -Type targetedManagedAppConfiguration -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
             Set-MamGroup -Id $script:mamG[1] -Members 'zed@contoso.com', 'yuri@contoso.com' -PageSize 1 -FailAtPage 2
             $e = (Invoke-Mam).Evidence
             $e.ScopeComplete | Should -BeFalse
-            $e.AllUsersPolicyExclusions.Count | Should -Be 1
-            $null -eq $e.AllUsersPolicyExclusions[0] | Should -BeTrue -Because 'the first page named zed but yuri is on the page that failed: a partial list would read yuri, and everyone else it never reached, as covered for certain'
+            $e.AllUsersPolicyExclusions.Count | Should -Be 0 -Because 'the first page named zed but yuri is on the page that failed: a partial list would read yuri, and everyone else it never reached, as covered for certain, so it is certain for nobody (owner 2026-11-07, per account)'
+            $e.UnresolvedAllExcept.Count | Should -Be 1
+            @($e.UnresolvedAllExcept[0]) | Should -Be @('zed@contoso.com') -Because 'zed was read as excluded: this policy does not reach him, so his reach is resolved'
         }
-        It 'through the state reader, a failed exclusion group of an all-users policy places nobody as covered: <Upn> -> Unresolved' -ForEach @(
-            @{ Upn = 'yuri@contoso.com' }
-            @{ Upn = 'anybody@contoso.com' }
-            @{ Upn = 'zed@contoso.com' }
+        It 'through the state reader, a failed exclusion group of an all-users policy places nobody as covered: <Upn> -> <Scope>' -ForEach @(
+            @{ Upn = 'yuri@contoso.com'; Scope = 'Unresolved' }
+            @{ Upn = 'anybody@contoso.com'; Scope = 'Unresolved' }
+            @{ Upn = 'zed@contoso.com'; Scope = 'NotCovered' }
         ) {
             Initialize-MamTypeWorld -Type targetedManagedAppConfiguration -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
             Set-MamGroup -Id $script:mamG[1] -Members 'zed@contoso.com', 'yuri@contoso.com' -PageSize 1 -FailAtPage 2
             $e = (Invoke-Mam).Evidence
             $s = Get-IntuneAppProtectionState -Ctx @{ UPN = $Upn } -Tenant @{ IntuneAppProtection = $e }
             $s.State | Should -BeExactly 'Present'
-            $s.Scope | Should -BeExactly 'Unresolved' -Because 'who the policy excludes was not read to its end'
+            $s.Scope | Should -BeExactly $Scope -Because 'who the policy excludes was not read to its end; owner 2026-11-07, per account: yuri and everyone the read never reached stay Unresolved, zed was read as excluded and is resolved (NotCovered), never made Unknown by another account''s failed read'
         }
         It 'through the state reader, a second all-users policy whose exclusions WERE read still places an account it does not exclude as covered (control)' {
             Initialize-MamWorld
@@ -1040,6 +1047,154 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e = (Invoke-Mam).Evidence
             (Get-IntuneAppProtectionState -Ctx @{ UPN = 'anybody@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Covered' -Because 'the iOS policy reaches every user but yuri, and its exclusions were read to the end'
             (Get-IntuneAppProtectionState -Ctx @{ UPN = 'yuri@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved' -Because 'the iOS policy excludes yuri and the other policy''s exclusions are unknown'
+        }
+    }
+
+    Context 'what an unfinished read leaves open, account by account (owner 2026-11-07: UnresolvedUpns and UnresolvedAllExcept)' {
+        # Every site that leaves the scope unread records WHO it leaves open: UnresolvedUpns names accounts, one UnresolvedAllExcept entry per policy says "everybody but the accounts
+        # in this entry" (the accounts that policy is KNOWN not to reach). The state reader (Helpers) turns that into a scope per account; each It below also runs the reader, so the
+        # evidence and its reading are pinned together. An entry is shown as its UPNs joined with '+' ('' is a policy that knows nobody).
+        It 'a policy with no readable carrier (missing from its type''s list) leaves everybody open: one entry that knows nobody' {
+            Initialize-MamTypeWorld -Type androidManagedAppProtection -Assignments @()
+            $global:LoaMamRoutes[$script:mamTypeUri.androidManagedAppProtection] = @{ value = @() }
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            $e.UnresolvedAllExcept.Count | Should -Be 1
+            $e.UnresolvedAllExcept[0].Count | Should -Be 0
+            $e.UnresolvedUpns.Count | Should -Be 0
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'anybody@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved'
+        }
+        It 'assignments that are <Name> leave everybody open: one entry that knows nobody, nobody covered' -ForEach @(
+            @{ Name = 'missing'; Mutate = { param($p) $p.Remove('assignments') } }
+            @{ Name = 'null'; Mutate = { param($p) $p['assignments'] = $null } }
+            @{ Name = 'text'; Mutate = { param($p) $p['assignments'] = 'x' } }
+            @{ Name = 'paged'; Mutate = { param($p) $p['assignments@odata.nextLink'] = 'https://graph.microsoft.com/v1.0/x' } }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind allLicensedUsersAssignmentTarget)
+            & $Mutate $global:LoaMamRoutes[$script:mamTypeUri.iosManagedAppProtection].value[0]
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            $e.UnresolvedAllExcept.Count | Should -Be 1 -Because $Name
+            $e.UnresolvedAllExcept[0].Count | Should -Be 0 -Because $Name
+            $e.UnresolvedUpns.Count | Should -Be 0
+            $e.AllUsersPolicyExclusions.Count | Should -Be 0 -Because 'an unreadable policy is no all-users entry'
+            $e.CoveredUpns.Count | Should -Be 0
+        }
+        It 'a policy flagged assigned with an empty assignment list leaves everybody open (nothing to read, though something should be there)' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @() -IsAssigned $true
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            $e.UnresolvedAllExcept.Count | Should -Be 1
+            $e.UnresolvedAllExcept[0].Count | Should -Be 0
+            # Control (non-vacuity): flagged NOT assigned with nothing to read reaches nobody and records nothing.
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @() -IsAssigned $false
+            $none = (Invoke-Mam).Evidence
+            $none.ScopeComplete | Should -BeTrue
+            $none.UnresolvedAllExcept.Count | Should -Be 0
+        }
+        It 'an assignment this audit cannot read (<Name>) leaves everybody open: it might be an exclusion, or an include of anyone' -ForEach @(
+            @{ Name = 'an unknown kind'; Assignment = @{ target = @{ '@odata.type' = '#microsoft.graph.futureAssignmentTarget' } } }
+            @{ Name = 'no target'; Assignment = @{ id = 'x' } }
+            @{ Name = 'an include group without a group id'; Assignment = @{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget' } } }
+        ) {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), $Assignment)
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            $e.UnresolvedAllExcept.Count | Should -Be 1
+            $e.UnresolvedAllExcept[0].Count | Should -Be 0
+            $e.CoveredUpns.Count | Should -Be 0 -Because 'nothing of a policy with an unreadable assignment is taken as certain'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'alice@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved'
+        }
+        It 'an exclusion group that failed on a policy that is NOT all-users names the include group''s members it cannot place (UnresolvedUpns) and leaves the rest resolved' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com'
+            Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com' -FailAtPage 2
+            $e = (Invoke-Mam).Evidence
+            @($e.UnresolvedUpns) | Should -Be @('alice@contoso.com') -Because 'bob was read as excluded: his reach is resolved'
+            $e.UnresolvedAllExcept.Count | Should -Be 0 -Because 'every include group was read to its end: nobody else is open'
+            $e.AllUsersPolicyExclusions.Count | Should -Be 0
+            $e.CoveredUpns.Count | Should -Be 0
+            $e.PossiblyCoveredUpns.Count | Should -Be 0
+            $scope = { param($upn) (Get-IntuneAppProtectionState -Ctx @{ UPN = $upn } -Tenant @{ IntuneAppProtection = $e }).Scope }
+            (& $scope 'alice@contoso.com') | Should -BeExactly 'Unresolved' -Because 'named by a read that did not finish'
+            (& $scope 'bob@contoso.com') | Should -BeExactly 'NotCovered' -Because 'known excluded: resolved despite the partial read (rule 2)'
+            (& $scope 'carol@contoso.com') | Should -BeExactly 'NotCovered' -Because 'in no group of this policy: one failed group read does not make every account Unknown'
+        }
+        It 'an exclusion group that failed on an all-users policy: no all-users entry, one open entry holding the exclusions that WERE read, and a known-excluded account resolved' {
+            Initialize-MamTypeWorld -Type targetedManagedAppConfiguration -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'zed@contoso.com', 'yuri@contoso.com' -PageSize 1 -FailAtPage 2
+            $e = (Invoke-Mam).Evidence
+            $e.AllUsersPolicyExclusions.Count | Should -Be 0 -Because 'a partial exclusion set is never an all-users entry'
+            @($e.UnresolvedAllExcept | ForEach-Object { (@($_ | Sort-Object)) -join '+' }) | Should -Be @('zed@contoso.com')
+            $e.UnresolvedUpns.Count | Should -Be 0
+            $e.CoveredUpns.Count | Should -Be 0
+            $scope = { param($upn) (Get-IntuneAppProtectionState -Ctx @{ UPN = $upn } -Tenant @{ IntuneAppProtection = $e }).Scope }
+            (& $scope 'zed@contoso.com') | Should -BeExactly 'NotCovered' -Because 'the policy does not reach the account the read named as excluded'
+            (& $scope 'yuri@contoso.com') | Should -BeExactly 'Unresolved' -Because 'missing from the fetched portion of the exclusion group: nobody can say'
+        }
+        It 'an include group that fails after page 1: its returned members are covered for certain, and every account it never listed is open except the policy''s known exclusions' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com' -PageSize 2 -FailAtPage 2
+            Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            @($e.CoveredUpns) | Should -Be @('alice@contoso.com') -Because 'a returned member of an unfiltered policy is certain, less the exclusions that were read (bob)'
+            @($e.UnresolvedAllExcept | ForEach-Object { (@($_ | Sort-Object)) -join '+' }) | Should -Be @('bob@contoso.com') -Because 'the accounts the group never listed are open, except the one the policy is known not to reach'
+            $e.UnresolvedUpns.Count | Should -Be 0
+            $scope = { param($upn) (Get-IntuneAppProtectionState -Ctx @{ UPN = $upn } -Tenant @{ IntuneAppProtection = $e }).Scope }
+            (& $scope 'alice@contoso.com') | Should -BeExactly 'Covered' -Because 'established stays established'
+            (& $scope 'bob@contoso.com') | Should -BeExactly 'NotCovered' -Because 'excluded by a group that was read'
+            (& $scope 'carol@contoso.com') | Should -BeExactly 'Unresolved' -Because 'on the page that never arrived'
+        }
+        It 'an include group that fails and exclusions that are not all known: the returned members are named, the open entry holds the exclusions that were read' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com' -PageSize 2 -FailAtPage 2
+            Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com', 'dave@contoso.com' -PageSize 1 -FailAtPage 2
+            $e = (Invoke-Mam).Evidence
+            $e.CoveredUpns.Count | Should -Be 0 -Because 'the exclusions are not all known: nothing certain'
+            $e.PossiblyCoveredUpns.Count | Should -Be 0
+            @($e.UnresolvedUpns) | Should -Be @('alice@contoso.com') -Because 'returned and not known excluded (bob was read as excluded)'
+            @($e.UnresolvedAllExcept | ForEach-Object { (@($_ | Sort-Object)) -join '+' }) | Should -Be @('bob@contoso.com') -Because 'one entry per policy: the exclusions that were read'
+        }
+        It 'a FILTERED include group that fails after page 1 keeps its returned members possibly covered, with the accounts it never listed open' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1] -FilterType 'include')
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'carol@contoso.com' -PageSize 1 -FailAtPage 2
+            $e = (Invoke-Mam).Evidence
+            @($e.PossiblyCoveredUpns) | Should -Be @('alice@contoso.com')
+            $e.CoveredUpns.Count | Should -Be 0
+            $e.UnresolvedAllExcept.Count | Should -Be 1
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'alice@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'PossiblyCovered'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'carol@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved'
+        }
+        It 'registrations that carry an applied policy stay positive evidence whatever else failed: the user is covered beside a failed group' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @(New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1])
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com' -FailAtPage 1
+            $global:LoaMamRoutes[$script:mamRegistrations] = @{ value = @(@{ userId = $script:mamUser.judy; appliedPolicies = @(@{ id = 'applied-1' }) }) }
+            $e = (Invoke-Mam -IdToUpn $script:mamIdToUpn).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            $e.CoveredUpns.Contains('judy@contoso.com') | Should -BeTrue -Because 'a registration that carries an applied policy puts its user in use'
+            $e.UnresolvedAllExcept.Count | Should -Be 1 -Because 'the failed include group still leaves the unlisted accounts open'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'judy@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Covered' -Because 'positive evidence wins beside an open entry (rule 3)'
+            (Get-IntuneAppProtectionState -Ctx @{ UPN = 'nobody@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'Unresolved'
+        }
+        It 'a complete enumeration records nothing as open, and what it holds is the evidence of the lists it read' {
+            Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com'
+            Set-MamGroup -Id $script:mamG[2] -Members 'bob@contoso.com'
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeTrue
+            $e.UnresolvedUpns.Count | Should -Be 0
+            $e.UnresolvedAllExcept.Count | Should -Be 0
+        }
+        It 'stores no name, id or message in either new key: only the lower-case UPNs of the accounts it names' {
+            Initialize-MamTypeWorld -Type targetedManagedAppConfiguration -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]))
+            Set-MamGroup -Id $script:mamG[1] -Members 'Zed@Contoso.com' -PageSize 1 -FailAtPage 2
+            $e = (Invoke-Mam).Evidence
+            $text = ConvertTo-MamText @($e.UnresolvedUpns, $e.UnresolvedAllExcept)
+            $text | Should -Not -Match 'ZZCANARY' -Because 'no policy name, description, assignment or error text'
+            $text | Should -Not -Match '[0-9a-f]{8}-[0-9a-f]{4}-' -Because 'no group or policy id'
+            @($e.UnresolvedAllExcept[0]) | Should -Be @('zed@contoso.com') -Because 'lower-cased, as every set of this evidence'
         }
     }
 
