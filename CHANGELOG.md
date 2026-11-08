@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection
+### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection; the Entra ID P2 downgrade reads Entra governance
 
 - **Kiosk already held.** Where another held licence already includes an Exchange Online Kiosk
   mailbox (Microsoft 365 F3, Office 365 F3, their EEA editions without Teams, or a standalone
@@ -123,6 +123,59 @@ Pester test count the change was gated on. The current release is summarised in
   held-back add-on also holds back the Pro-bearing licences under it when nothing else that stays
   includes Power BI Pro. A held-back Teams Premium, Visio, Project or Audio Conferencing card still
   claims its licence. The summary and remediation plan count it as before.
+
+- **The Entra ID P2 downgrade reads Entra governance first.** Before proposing the move from
+  Microsoft Entra ID P2 to Microsoft Entra ID P1, the audit now reads the Microsoft Entra governance
+  features whose users Microsoft's licensing requires to hold Microsoft Entra ID P2 or Microsoft
+  Entra ID Governance: eligible or time-bound membership or ownership of groups managed in
+  Privileged Identity Management (PIM for Groups); approving PIM activation requests, for Microsoft
+  Entra roles and for PIM-managed groups; taking part in an access review, as a reviewer or as a
+  reviewed user; and holding an access package assignment. Azure-resource PIM is outside this
+  assessment and is not read.
+
+- **Groups that can be PIM-managed are read one by one.** Microsoft Graph has no list of PIM-managed
+  groups of its own, so the audit reads every group that can be PIM-managed: security and Microsoft
+  365 groups that are not dynamic and not synchronized from on-premises.
+
+- **Five read-only permissions, admin consent needed again.** The audit reads the governance
+  features through five read-only Microsoft Graph application permissions:
+  `PrivilegedEligibilitySchedule.Read.AzureADGroup`,
+  `PrivilegedAssignmentSchedule.Read.AzureADGroup`, `RoleManagementPolicy.Read.AzureADGroup`,
+  `AccessReview.Read.All` and `EntitlementManagement.Read.All`. Existing app registrations re-run
+  the setup script and grant consent. No write permission is added. Without that consent, the Entra
+  ID P2 downgrade books no saving until consent is granted.
+
+- **The Entra ID P2 downgrade card names what it checked.** Until the governance read has run, the
+  card is exactly as before. When nothing is found for the account, it keeps its figure, EUR
+  32.76/yr at today's prices at Medium confidence, and names the features it checked. When a
+  dependency is found, it books no saving, names the use, and explains that Microsoft licensing
+  requires Microsoft Entra ID P2 or Microsoft Entra ID Governance for it. It is held at Review.
+
+- **An unfinished read books no saving.** Where the read could not be completed for an account, the
+  card books no saving, sits at Review, and names what could not be read: missing consent, a page
+  that could not be read, PIM-managed groups that could not all be found, a participant who could
+  not be identified, or an approval rule naming the requestor's manager or a sponsor. It shows the
+  downgrade's value only as what it would otherwise save, and it never says the dependency is
+  absent. One account's unfinished read does not affect another account that the read settles.
+
+- **The Microsoft Entra Suite consolidation follows the downgrade.** Where the downgrade card could
+  not complete its check, the consolidation of Entra ID P2 and Entra ID Governance into Microsoft
+  Entra Suite also books no saving and names the same gap. Where a dependency is found, it books on
+  its own figure, EUR 58.08/yr on Microsoft 365 E3 + Entra ID P2 + Entra ID Governance, because
+  Microsoft Entra Suite includes both Entra ID P2 and Entra ID Governance.
+
+- **A governance card beside a removal stays visible.** Beside a whole-account removal another
+  assessment books, such as a dormant account, the downgrade advice stands down as before. Where a
+  governance dependency was found or could not be assessed, a card with no saving stays to say so,
+  so it is reviewed before the license is removed. A card that books no saving never takes the
+  account's headline place from a card that books money.
+
+- **Verified at scale.** Full Pester suite on the head: 16,648 passed / 0 failed / 2 skipped of
+  16,650 tests across 85 files. Seat sweep against master over 386,120 synthetic seats: Verdict
+  PASS; 232 seats differ, all on the new governance shapes; rows lower 92 (EUR -3,013.92 in total,
+  92 x 32.76); rows higher 4 (EUR +101.28 in total, the consolidation booking EUR 58.08 instead of
+  the downgrade's EUR 32.76 where a dependency was found); 64 cards added (the no-saving card beside
+  a whole-account removal); no new co-fired pair.
 
 ### v0.9.233 -- The old script name is removed
 

@@ -871,8 +871,9 @@ function Get-EntraGovernanceEvidence {
                           assignment (scopeType Group), with $expand=rules. In the rule Approval_EndUser_Assignment with isApprovalRequired, every primary and
                           escalation approver counts: singleUser by its userId, groupMembers by the group's transitive user members; any other approver type
                           (the requestor's manager, sponsors, a type this audit does not know) leaves the reach open for every account. Approval with no named
-                          approver means the default approvers (Privileged Role Administrator, Global Administrator): admins, never assessed by 200. Every
-                          approval-required policy counts, also one for a role or group nobody is eligible for (errs toward keeping the P2).
+                          approver means, for a directory role, the default approvers (Privileged Role Administrator, Global Administrator): admins, never
+                          assessed by 200; PIM for Groups has no default approvers, so such a group policy names nobody to count. Every approval-required
+                          policy counts, also one for a role or group nobody is eligible for (errs toward keeping the P2).
           AccessReviews   v1.0 accessReviews definitions, their instances, and for every instance that is not idle (see $script:EntraGovernanceIdleReviewStates)
                           its contactedReviewers (Graph resolves group owners and managers into people) and its decisions' user principals.
           AccessPackages  v1.0 entitlementManagement assignments in state Delivered with $expand=target; a user target counts by its objectId.
