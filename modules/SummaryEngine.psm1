@@ -133,6 +133,115 @@ function Get-LoaTagSliceIndex {
     return @{ SliceTotals = $sliceTotals; LegacyTagUsers = $legacyTagUsers }
 }
 
+# -- The per-user subtotal partition (TIER 1 / TIER 2 SUBTOTAL) --
+# ONE copy for both generators. Until 2026-11-08 the Tier 1 list was typed out three times (the
+# exec CSV's inclusion list, its Tier 2 exclusion list and the .txt's $tier1Cats), and a category
+# missing from them landed in the Tier 2 residual with no line naming it: 040's DORMANT_ADMIN card
+# (Tier 1, the admin's whole licence) put two 662.40 rows into TIER 2 SUBTOTAL on the owner's
+# 2026-11-08 run while every Tier 2 line read 0.
+# THE RULE: every category a scenario can emit on a Tier-1 card is in $script:LoaTier1Categories
+# (tests/SummaryEngine.Tests.ps1 derives that set from scenarios/ and compares), and the partition
+# stays by PRIMARY CATEGORY -- with ONE exception, below. A category here whose cards are Tier 2 as
+# well (Teams Standalone Shelfware's co-holder arm, 010's and 030/040's netted Defender arms) still
+# books all its rows in Tier 1; 'Non-Human Account Review' (025, a Tier-2 card) is here by the
+# same convention. Changing that convention is an owner decision, not this list's.
+# $script:LoaSubtotalExcludedCategories feed NEITHER subtotal: their rows' money is another
+# finding's and surfaces in OTHER SAVINGS ('Compliance Gap', 'Overlapping License', ...).
+$script:LoaTier1Categories = @('Dormant','Dormant Admin Review','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
+$script:LoaSubtotalExcludedCategories = @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap','Unlicensed CA Scope','Overlapping License')
+
+function Test-LoaSharedMailboxSwapRow {
+    <#
+    .SYNOPSIS
+        True for a row whose primary card is 020's Defender for Office 365 swap: category
+        'Shared Mailbox', 'Assessment Tier' 2 and the SHARED_MAILBOX tag.
+    .DESCRIPTION
+        020 books SHARED_MAILBOX on two arms: the removal (Tier 1, the whole licence) and, on a
+        mailbox under 50 GB inside a Defender for Office 365 policy, the swap to a standalone
+        Defender P1 add-on (Tier 2, the licence minus the add-on). The swap keeps a licence, so it
+        is neither "no license needed" nor a Tier-1 figure: its row joins TIER 2 SUBTOTAL and the
+        Tier 2 line that names it. 020's retain and hold arms carry other tags (a retained mailbox
+        whose euros are 025's downgrade stays in Tier 1 with 'Non-Human Account Review', see the
+        list above). A row without the 'Assessment Tier' column (a CSV from before that column)
+        or with any other tier text is NOT a swap row: it keeps the category convention, Tier 1.
+    #>
+    param([Parameter()][AllowNull()]$Row)
+    if ($null -eq $Row) { return $false }
+    if ("$($Row.'Assessment Category')" -ne 'Shared Mailbox') { return $false }
+    if (-not $Row.PSObject.Properties['Assessment Tier']) { return $false }
+    if ("$($Row.'Assessment Tier')".Trim() -ne '2') { return $false }
+    if (-not $Row.PSObject.Properties['All Tags']) { return $false }
+    # A retain or hold tag beside SHARED_MAILBOX (020 emits one card per mailbox, so no real row
+    # has both) keeps the row out: the Tier 1 line already drops it through its own exclusion, and
+    # subtracting it a second time there would print a negative.
+    $tags = @("$($Row.'All Tags')" -split ';\s*' | ForEach-Object { $_.Trim() })
+    if ('SHARED_MAILBOX_RETAIN' -in $tags -or 'SHARED_MAILBOX_HOLD' -in $tags) { return $false }
+    return ('SHARED_MAILBOX' -in $tags)
+}
+
+function Get-LoaTierSubtotal {
+    <#
+    .SYNOPSIS
+        TIER 1 and TIER 2 SUBTOTAL over the per-user rows, the one reading both generators use.
+    .DESCRIPTION
+        Tier1 = every row whose 'Assessment Category' is in $script:LoaTier1Categories, except a
+        020 swap row (Test-LoaSharedMailboxSwapRow). Tier2 = every row with savings above 0 whose
+        category is in neither list, plus the swap rows with savings above 0. The two are disjoint
+        and, with OTHER SAVINGS (the excluded categories) and the pool, reconcile exactly to
+        Estimated Optimization Potential. Sums are returned unrounded; callers round as before.
+    #>
+    param([Parameter()][array]$UserRows = @())
+    [decimal]$tier1 = 0
+    [decimal]$tier2 = 0
+    foreach ($row in $UserRows) {
+        if ($null -eq $row) { continue }
+        $cat = "$($row.'Assessment Category')"
+        $sav = [decimal]0
+        if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
+        $isSwap = Test-LoaSharedMailboxSwapRow -Row $row
+        if ($cat -in $script:LoaTier1Categories -and -not $isSwap) { $tier1 += $sav; continue }
+        if ($cat -in $script:LoaSubtotalExcludedCategories) { continue }
+        if ($sav -gt 0) { $tier2 += $sav }
+    }
+    return @{ Tier1 = $tier1; Tier2 = $tier2 }
+}
+
+function Get-LoaSharedMailboxSwapView {
+    <#
+    .SYNOPSIS
+        The 020 swap rows for the display lines: Users, their whole-row Savings (the amount TIER 2
+        SUBTOTAL holds for them, so the Tier 2 line names exactly that money) and their
+        SHARED_MAILBOX slice (subtracted from the Tier 1 "no license needed" line, which reads
+        that tag's slice over every row).
+    .DESCRIPTION
+        The slice reading mirrors the generators' $tagSliceSavings: a row with column 98 reads its
+        SHARED_MAILBOX slice, a row without it falls back to its whole-row savings.
+    #>
+    param([Parameter()][array]$UserRows = @())
+    $rows = @($UserRows | Where-Object { Test-LoaSharedMailboxSwapRow -Row $_ })
+    [decimal]$savings = 0
+    [decimal]$slice = 0
+    foreach ($row in $rows) {
+        $sav = [decimal]0
+        if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
+        if ($sav -gt 0) { $savings += $sav }
+    }
+    $idx = Get-LoaTagSliceIndex -UserRows $rows
+    if ($idx.SliceTotals.ContainsKey('SHARED_MAILBOX')) { $slice += $idx.SliceTotals['SHARED_MAILBOX'] }
+    if ($idx.LegacyTagUsers.ContainsKey('SHARED_MAILBOX')) {
+        foreach ($row in $rows) {
+            if ($idx.LegacyTagUsers['SHARED_MAILBOX'].Contains("$($row.'User Principal Name')")) {
+                $sav = [decimal]0
+                if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
+                $slice += $sav
+            }
+        }
+    }
+    $upns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in $rows) { [void]$upns.Add("$($row.'User Principal Name')") }
+    return @{ Users = $upns.Count; Savings = [math]::Round($savings, 2); SharedMailboxSlice = [math]::Round($slice, 2) }
+}
+
 # Oxford-comma list join, matching the house style set by the PR #201 language sweep
 # (Get-TeamsDependentAddonNote joins with an Oxford 'and', never a bare '; '). One item returns
 # itself, two join with ' and ', three or more take the serial comma.
@@ -734,6 +843,11 @@ function Build-ExecutiveSummary {
 
     # -- Tier 1 --
     & $addRow "Tier 1" "Dormant Accounts (no sign-in >$InactiveSignInDays days)" (& $catCount "Dormant") (& $catSavings "Dormant") ""
+    # 040's DORMANT_ADMIN card (Tier 1, the admin's whole licence; the admin's base DORMANT card books
+    # 0) carries its own category, so the Dormant row above never read it and, until 2026-11-08, no
+    # Tier 1 line named it and its euros sat in TIER 2 SUBTOTAL. Primary partition, like the Dormant
+    # row: 039 outranks every other money card on the account, so count and money are one population.
+    & $addRow "Tier 1" "Dormant Admin Review (admin account, no interactive sign-in >$InactiveSignInDays days)" (& $catCount "Dormant Admin Review") (& $catSavings "Dormant Admin Review") ""
     & $addRow "Tier 1" "Disabled Accounts (sign-in blocked)" (& $catCount "Disabled Account") (& $catSavings "Disabled Account") ""
     # BF-142: 050-NoActivity's BACKGROUND_SYNC arms now carry their own Category
     # ('Background Sync Only') so the dashboards can attribute their euros to the sync lens
@@ -786,7 +900,11 @@ function Build-ExecutiveSummary {
     # EXO Plan 2 delta). Users = carriers of SHARED_MAILBOX minus any RETAIN/HOLD carrier;
     # Amount = the SHARED_MAILBOX slice only (Get-LoaTagSliceIndex three-state contract).
     # DISPLAY ONLY -- the Tier 1 subtotal below still partitions by primary category.
-    & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $tagCountExcluding @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN','SHARED_MAILBOX_HOLD')) (& $tagSliceSavings @('SHARED_MAILBOX')) ""
+    # 2026-11-08: 020's Defender for Office 365 swap also books under SHARED_MAILBOX, at Tier 2 and
+    # keeping a licence, so its rows ($sharedMbxSwap, Get-LoaSharedMailboxSwapView) leave this line --
+    # users and slice both -- and get their own Tier 2 line below; their money left TIER 1 SUBTOTAL too.
+    $sharedMbxSwap = Get-LoaSharedMailboxSwapView -UserRows $UserRows
+    & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" ((& $tagCountExcluding @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN','SHARED_MAILBOX_HOLD')) - $sharedMbxSwap.Users) ((& $tagSliceSavings @('SHARED_MAILBOX')) - $sharedMbxSwap.SharedMailboxSlice) ""
     & $addRow "Tier 1" "Never Signed In (no Entra sign-in record)" (& $catCount "Never Signed In") (& $catSavings "Never Signed In") ""
     & $addRow "Tier 1" "Shared Mailbox Candidate (UserMailbox acting as group endpoint)" (& $catCount "Shared Mailbox Candidate") (& $catSavings "Shared Mailbox Candidate") ""
     & $addRow "Tier 1" "Automation Account (service-account UPN pattern or non-interactive auth)" (& $catCount "Automation Account") (& $catSavings "Automation Account") ""
@@ -835,9 +953,11 @@ function Build-ExecutiveSummary {
     # the Tier-2 exclusion list below, which is the 'Compliance Gap' / 'Copilot At Risk'
     # treatment: never in a subtotal, and any money that ever lands on such a primary
     # surfaces LOUDLY in the OTHER SAVINGS reconciliation row instead of joining Quick Wins.
-    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware') } |
-        Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
-    if (-not $tier1Savings) { $tier1Savings = 0 }
+    # 2026-11-08: both lists and the 020 swap exception live at module scope
+    # ($script:LoaTier1Categories, Get-LoaTierSubtotal), shared with Export-OptimizationSummaryText;
+    # 'Dormant Admin Review' joined them.
+    $tierSubtotals = Get-LoaTierSubtotal -UserRows $UserRows
+    $tier1Savings = $tierSubtotals.Tier1
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 1" "TIER 1 SUBTOTAL" "" ([math]::Round($tier1Savings, 2)) "$tier1Pct%"
 
@@ -873,6 +993,11 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "E3/E5 to Frontline F1/F3 (web/mobile only users)" (& $tagCount @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) (& $tagSliceSavings @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) ""
     & $addRow "Tier 2" "Business Standard to Basic (no desktop apps used)" (& $tagCount @('BIZ_DOWNGRADE','BIZ_BASIC_REVIEW')) (& $catSavings "Business Downgrade") ""
     & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $tagCount @('EXO_RIGHTSIZE')) (& $catSavings "EXO Right-Sizing") ""
+    # 2026-11-08: 020's Defender for Office 365 swap (Tier 2: the licence goes, a Defender P1 add-on
+    # keeps the protection) had no line of its own; it rode the Tier 1 "no license needed" line and
+    # TIER 1 SUBTOTAL. Amount = the swap rows' whole-row savings, i.e. exactly what TIER 2 SUBTOTAL
+    # holds for them (Get-LoaTierSubtotal), so the residual never carries this money unnamed.
+    & $addRow "Tier 2" "Shared Mailbox to Defender for Office 365 P1 add-on (under 50 GB, in a Defender policy)" $sharedMbxSwap.Users $sharedMbxSwap.Savings ""
     & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')) (& $catSavings "Suite Inversion") ""
     & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $tagCount @('BUNDLE')) (& $catSavings "Bundle Consolidation") ""
     & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $tagSliceSavings @('E1_TO_BASIC')) ""
@@ -975,11 +1100,8 @@ function Build-ExecutiveSummary {
     # 'Overlapping License' KEPT here after it left the Tier-1 inclusion list above (run
     # 20260903_135829): 281 books Savings 0, so any euro on such a primary is another
     # finding's, and it must feed NEITHER subtotal -- exactly the 'Compliance Gap' rule.
-    $tier2Savings = ($UserRows | Where-Object {
-        $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap','Unlicensed CA Scope','Teams Standalone Shelfware')
-    } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
-    if (-not $tier2Savings) { $tier2Savings = 0 }
+    # 2026-11-08: Get-LoaTierSubtotal (above) -- the same exclusions, plus 020's swap rows.
+    $tier2Savings = $tierSubtotals.Tier2
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
 
@@ -1759,14 +1881,19 @@ function Export-OptimizationSummaryText {
         }
         $false
     }
+    # 2026-11-08: 020's Defender for Office 365 swap rows (Test-LoaSharedMailboxSwapRow) are a THIRD
+    # part of the same partition: the licence goes but a Defender P1 add-on is bought, so they are
+    # neither "no license needed" nor 025's downgrade. Kept out of the downgrade rows so the three
+    # parts stay disjoint and still add back to $sharedMbxSav.
+    $sharedMbxSwap = Get-LoaSharedMailboxSwapView -UserRows $UserRows
     $sharedMbxDowngradeRows = @($UserRows | Where-Object {
-        $_.'Assessment Category' -eq 'Shared Mailbox' -and (& $hasNonHumanPremiumTag $_)
+        $_.'Assessment Category' -eq 'Shared Mailbox' -and (& $hasNonHumanPremiumTag $_) -and -not (Test-LoaSharedMailboxSwapRow -Row $_)
     })
     $sharedMbxDowngradeCat = $sharedMbxDowngradeRows.Count
     $sharedMbxDowngradeSav = ($sharedMbxDowngradeRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     $sharedMbxDowngradeSav = if (-not $sharedMbxDowngradeSav) { 0 } else { [math]::Round($sharedMbxDowngradeSav, 2) }
-    $sharedMbxRemoveCat    = $sharedMbxCat - $sharedMbxDowngradeCat
-    $sharedMbxRemoveSav    = [math]::Round($sharedMbxSav - $sharedMbxDowngradeSav, 2)
+    $sharedMbxRemoveCat    = $sharedMbxCat - $sharedMbxDowngradeCat - $sharedMbxSwap.Users
+    $sharedMbxRemoveSav    = [math]::Round($sharedMbxSav - $sharedMbxDowngradeSav - $sharedMbxSwap.Savings, 2)
     # Sol (PR review): a trimmed CSV with NO 'All Tags' column carries no evidence for the
     # split, and absence of evidence must not classify every retained mailbox as removable.
     # When the column is absent the block renders ONE unsplit line under a neutral label.
@@ -1776,8 +1903,11 @@ function Export-OptimizationSummaryText {
     # RETAIN/HOLD carriers, SHARED_MAILBOX slice). $sharedMbxCat/$sharedMbxSav above stay
     # primary-partition BY DESIGN: they feed the COST ANALYSIS "Total identified waste"
     # sum, and a slice must never be read into a total (Get-LoaTagSliceIndex contract).
-    $sharedMbxRemovableCount = & $tagCountExcluding @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN','SHARED_MAILBOX_HOLD')
-    $sharedMbxRemovableSav   = & $tagSliceSavings @('SHARED_MAILBOX')
+    # 2026-11-08: minus 020's swap rows, users and slice, as on the exec CSV's row.
+    $sharedMbxRemovableCount = (& $tagCountExcluding @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN','SHARED_MAILBOX_HOLD')) - $sharedMbxSwap.Users
+    $sharedMbxRemovableSav   = [math]::Round((& $tagSliceSavings @('SHARED_MAILBOX')) - $sharedMbxSwap.SharedMailboxSlice, 2)
+    $dormantAdminSav         = & $catSavings "Dormant Admin Review"
+    $dormantAdminCat         = & $catCount   "Dormant Admin Review"
 
     # $copilotReclaim/$copilotAtRisk/$copilotActive/$copilotReclaimSav/$copilotAtRiskSav above
     # are primary-category-only BY DESIGN -- they are genuine partition members of the
@@ -2017,20 +2147,16 @@ function Export-OptimizationSummaryText {
     # this list as an EXCLUSION, so the category is named EXPLICITLY in the appended array
     # there -- dropping it from both would move the same euros into Tier 2 instead of leaving
     # them in OTHER SAVINGS, which is the 'Compliance Gap' treatment this rule follows.
-    $tier1Cats = @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
-    $tier1Total = ($UserRows | Where-Object { $_.'Assessment Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
-    if (-not $tier1Total) { $tier1Total = 0 }
-    $tier1Total = [math]::Round($tier1Total, 2)
+    # 2026-11-08: the list, the exclusions and 020's swap exception are the module-scope ones
+    # Build-ExecutiveSummary reads (Get-LoaTierSubtotal) -- one copy, so the two subtotals the CSV
+    # and this text print can never drift apart again. 'Dormant Admin Review' joined the list.
+    $txtTierSubtotals = Get-LoaTierSubtotal -UserRows $UserRows
+    $tier1Total = [math]::Round($txtTierSubtotals.Tier1, 2)
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
     # 'Compliance Gap' excluded -- Tier 3 category; savings on those rows come from
     # secondary recs and would inflate Tier 2 without a matching display line.
-    $tier2Total = ($UserRows | Where-Object {
-        $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Assessment Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap','Unlicensed CA Scope','Overlapping License'))
-    } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
-    if (-not $tier2Total) { $tier2Total = 0 }
-    $tier2Total = [math]::Round($tier2Total, 2)
+    $tier2Total = [math]::Round($txtTierSubtotals.Tier2, 2)
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
     # ── Tier 2 individual savings ──
@@ -2267,6 +2393,8 @@ function Export-OptimizationSummaryText {
     # ── TIER 1 ──
     [void]$sb.AppendLine("  TIER 1 -- Quick Wins:")
     [void]$sb.AppendLine("    Dormant accounts (no sign-in >${InactiveSignInDays}d)     : $E$($dormantSav.ToString('N2'))  ($dormantTier1Count flagged, $dormantCount primary)")
+    # 2026-11-08: twin of the exec CSV's 'Dormant Admin Review' row (040's Tier-1 DORMANT_ADMIN card).
+    [void]$sb.AppendLine("    Dormant admin accounts (no interactive sign-in >${InactiveSignInDays}d) : $E$($dormantAdminSav.ToString('N2'))  ($dormantAdminCat flagged)")
     [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only)")
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
     if ($shelfwareSav -ne 0) {
@@ -2309,6 +2437,8 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    E3/E5 -> Frontline F1/F3 (web/mobile only)       : $E$($frontlineSavings.ToString('N2'))  ($frontlineRowCount users)")
     [void]$sb.AppendLine("    Biz Standard -> Basic (no desktop apps used)      : $E$($businessBasicSavings.ToString('N2'))  ($businessDowngrade users)")
     [void]$sb.AppendLine("    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : $E$($exoPlan2Savings.ToString('N2'))  ($exoPlan2Review users)")
+    # 2026-11-08: twin of the exec CSV's Tier 2 swap row (020's Defender for Office 365 arm).
+    [void]$sb.AppendLine("    Shared mailbox -> Defender for Office 365 P1 add-on (<50 GB) : $E$($sharedMbxSwap.Savings.ToString('N2'))  ($($sharedMbxSwap.Users) users)")
     [void]$sb.AppendLine("    E3 + Add-Ons -> E5 Upgrade (cheaper as E5)        : $E$($e5UpgradeSavings.ToString('N2'))  ($suiteInversion users: $e5Upgrade inversion + $e5Consolidation consolidation)")
     [void]$sb.AppendLine("    O365+EMS+Windows -> M365 Bundle (cheaper combined): $E$($bundleConsolidationSavings.ToString('N2'))  ($bundleConsolidation users)")
     [void]$sb.AppendLine("    O365 E1 -> Biz Basic (same features, lower cost)  : $E$($e1DowngradeSavings.ToString('N2'))  ($e1Downgrade users)")
@@ -2476,6 +2606,10 @@ function Export-OptimizationSummaryText {
     }
     if ($sharedMbxTagsMeasured -and $sharedMbxDowngradeCat -gt 0) {
         [void]$sb.AppendLine("    Shared mailbox on a premium suite (downgrade) : $E$($sharedMbxDowngradeSav.ToString('N2'))  ($sharedMbxDowngradeCat flagged)")
+    }
+    # 2026-11-08: the third part (020's Defender swap), rendered only when such a row exists.
+    if ($sharedMbxTagsMeasured -and $sharedMbxSwap.Users -gt 0) {
+        [void]$sb.AppendLine("    Shared mailbox -> Defender for Office 365 P1 add-on : $E$($sharedMbxSwap.Savings.ToString('N2'))  ($($sharedMbxSwap.Users) flagged)")
     }
     [void]$sb.AppendLine("    ----------------------------------------")
     # $sharedMbxSav (the whole category) stays in the total -- B10 split the LABEL, not the money.

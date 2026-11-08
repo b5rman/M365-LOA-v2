@@ -7121,3 +7121,219 @@ Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-wi
         (Get-SgLines $script:sgMixed '^\s+Estimated Optimization Potential\s+:')[0] | Should -Match ([regex]::Escape($csvHeadline.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture)))
     }
 }
+
+# ════════════════════════════════════════════════════════════════
+# The Tier 1 / Tier 2 subtotals follow the cards (2026-11-08)
+# ════════════════════════════════════════════════════════════════
+# The owner's run of 2026-11-08 (dev tenant, aggregates only): TIER 2 SUBTOTAL 1,324.80 with every
+# Tier 2 line at 0,00 or blank. The 1,324.80 was two 'Dormant Admin Review' rows at 662.40 each --
+# 040's DORMANT_ADMIN card, Tier 1 and the admin's whole licence -- whose category was missing from
+# all three copies of the Tier 1 list, so the euros fell into the Tier 2 residual with no line naming
+# them. The same run booked 020's Defender for Office 365 swap (Tier 2, 641.64 on a 662.40 licence)
+# inside TIER 1 SUBTOTAL and under the Tier 1 "no license needed" line. Amounts below are the run's.
+Describe 'Tier subtotals follow the cards -- Dormant Admin Review and the shared-mailbox Defender swap (2026-11-08)' {
+
+    BeforeAll {
+        function script:New-TierRow {
+            param([string]$UPN, [string]$Category, [decimal]$Cost, [decimal]$Savings, [string]$Tags, [string]$Breakdown, [string]$Tier)
+            $r = New-MockUserRow -UPN $UPN -Category $Category -AnnualCost $Cost -Savings $Savings -Tags $Tags -Breakdown $Breakdown
+            $r | Add-Member -NotePropertyName 'Assessment Tier' -NotePropertyValue $Tier
+            $r
+        }
+        function script:Get-TierLine {
+            param($Rows, [string]$Tier, [string]$CategoryLike)
+            @($Rows | Where-Object { $_.Tier -eq $Tier -and $_.Category -like $CategoryLike })
+        }
+        function script:Get-TierAmount {
+            param($Row)
+            if ($null -eq $Row -or "$($Row.'Annual Amount (EUR)')" -eq '') { return [decimal]0 }
+            [decimal]$Row.'Annual Amount (EUR)'
+        }
+        # A .txt money cell in any culture: '1.324,80' / '1,324.80' -> 1324.80 (always two decimals).
+        function script:ConvertFrom-TxtAmount {
+            param([string]$Text)
+            $digits = $Text -replace '[^\d]', ''
+            if ($digits -eq '') { throw "no amount in '$Text'" }
+            [decimal]$digits / 100
+        }
+        function script:Get-TxtAmount {
+            param([string]$Content, [string]$LabelRegex)
+            $m = [regex]::Match($Content, '(?m)^\s*' + $LabelRegex + '\s*:\s*\S([\d.,]+)')
+            if (-not $m.Success) { throw "line '$LabelRegex' not found" }
+            ConvertFrom-TxtAmount $m.Groups[1].Value
+        }
+
+        # (a) The run's shape: two dormant admins (Tier 1, 662.40 each) and one Tier 2 control.
+        $script:dar = @(
+            (New-TierRow -UPN 'adm1@c.com' -Category 'Dormant Admin Review' -Cost 662.40 -Savings 662.40 -Tags 'DORMANT_ADMIN' -Breakdown 'DORMANT_ADMIN=662.40' -Tier '1')
+            (New-TierRow -UPN 'adm2@c.com' -Category 'Dormant Admin Review' -Cost 662.40 -Savings 662.40 -Tags 'DORMANT_ADMIN' -Breakdown 'DORMANT_ADMIN=662.40' -Tier '1')
+            (New-TierRow -UPN 'exo@c.com'  -Category 'EXO Right-Sizing'     -Cost 300    -Savings 100    -Tags 'EXO_RIGHTSIZE' -Breakdown 'EXO_RIGHTSIZE=100.00' -Tier '2')
+        )
+        $script:darSum = Build-ExecutiveSummary -UserRows $script:dar -SkuInventoryData @{}
+
+        # (b) 020's two booking arms: the swap (Tier 2, 641.64) and a removal (Tier 1, 104).
+        $script:smx = @(
+            (New-TierRow -UPN 'swap@c.com'   -Category 'Shared Mailbox' -Cost 662.40 -Savings 641.64 -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=641.64' -Tier '2')
+            (New-TierRow -UPN 'remove@c.com' -Category 'Shared Mailbox' -Cost 104    -Savings 104    -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=104.00' -Tier '1')
+        )
+        $script:smxSum = Build-ExecutiveSummary -UserRows $script:smx -SkuInventoryData @{}
+    }
+
+    It 'books the Dormant Admin Review rows in TIER 1 SUBTOTAL under a named Tier 1 line, and the Tier 2 residual holds only what a Tier 2 line names' {
+        $t1 = Get-TierLine $script:darSum 'Tier 1' 'TIER 1 SUBTOTAL'
+        $t2 = Get-TierLine $script:darSum 'Tier 2' 'TIER 2 SUBTOTAL'
+        $line = Get-TierLine $script:darSum 'Tier 1' 'Dormant Admin Review*'
+        $exo = Get-TierLine $script:darSum 'Tier 2' 'Exchange Plan 2 to Plan 1*'
+        $t1.Count | Should -Be 1
+        $t2.Count | Should -Be 1
+        $line.Count | Should -Be 1 -Because 'no Tier 1 line named the category before; its euros were anonymous'
+        $line[0].Users | Should -Be 2
+        (Get-TierAmount $line[0]) | Should -Be ([decimal]1324.80)
+        (Get-TierAmount $t1[0]) | Should -Be ([decimal]1324.80) -Because '040 books DORMANT_ADMIN at Tier 1 with the admin''s whole licence'
+        (Get-TierAmount $t2[0]) | Should -Be ([decimal]100) -Because 'the residual must hold only the right-sizing the Exchange line names; on master it was 1,424.80'
+        (Get-TierAmount $t2[0]) | Should -Be (Get-TierAmount $exo[0]) -Because 'every euro in TIER 2 SUBTOTAL here has a Tier 2 line that names it'
+    }
+
+    It 'keeps Tier 1 + Tier 2 + Other equal to the headline with the Dormant Admin Review rows moved' {
+        $t1 = Get-TierAmount (Get-TierLine $script:darSum 'Tier 1' 'TIER 1 SUBTOTAL')[0]
+        $t2 = Get-TierAmount (Get-TierLine $script:darSum 'Tier 2' 'TIER 2 SUBTOTAL')[0]
+        $other = Get-TierLine $script:darSum 'Tier 2' 'OTHER SAVINGS*'
+        $other.Count | Should -Be 0
+        $hl = Get-TierAmount (Get-TierLine $script:darSum 'Overview' 'Estimated Optimization Potential')[0]
+        $hl | Should -Be ([decimal]1424.80)
+        ($t1 + $t2) | Should -Be $hl
+    }
+
+    It 'books 020''s Defender swap in TIER 2 SUBTOTAL under its own Tier 2 line, and the Tier 1 "no license needed" line keeps only the removal' {
+        $t1 = Get-TierAmount (Get-TierLine $script:smxSum 'Tier 1' 'TIER 1 SUBTOTAL')[0]
+        $t2 = Get-TierAmount (Get-TierLine $script:smxSum 'Tier 2' 'TIER 2 SUBTOTAL')[0]
+        $t1 | Should -Be ([decimal]104) -Because 'only the removal is a Tier-1 card; on master the swap''s 641.64 sat here too (745.64)'
+        $t2 | Should -Be ([decimal]641.64) -Because '020 books the swap at Tier 2'
+        $remove = Get-TierLine $script:smxSum 'Tier 1' 'Shared Mailbox (no license needed*'
+        $remove.Count | Should -Be 1
+        $remove[0].Users | Should -Be 1 -Because 'the swap keeps a licence, so it is not "no license needed"'
+        (Get-TierAmount $remove[0]) | Should -Be ([decimal]104)
+        $swap = Get-TierLine $script:smxSum 'Tier 2' 'Shared Mailbox to Defender for Office 365 P1 add-on*'
+        $swap.Count | Should -Be 1
+        $swap[0].Users | Should -Be 1
+        (Get-TierAmount $swap[0]) | Should -Be ([decimal]641.64)
+        (Get-TierAmount $swap[0]) | Should -Be $t2 -Because 'the swap line names every euro the residual holds here'
+        $hl = Get-TierAmount (Get-TierLine $script:smxSum 'Overview' 'Estimated Optimization Potential')[0]
+        ($t1 + $t2) | Should -Be $hl
+        (Get-TierLine $script:smxSum 'Tier 2' 'OTHER SAVINGS*').Count | Should -Be 0
+    }
+
+    It 'keeps the category convention where the row does not prove a swap: no tier column, a retained mailbox with 025''s money, a Tier 1 removal' {
+        # Each of these stays in TIER 1 SUBTOTAL exactly as before 2026-11-08 -- the swap
+        # exception needs category 'Shared Mailbox', tier 2 AND the SHARED_MAILBOX tag.
+        $noTierCol = New-MockUserRow -UPN 'old@c.com' -Category 'Shared Mailbox' -AnnualCost 662.40 -Savings 641.64 -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=641.64'
+        $retain = New-TierRow -UPN 'ret@c.com' -Category 'Shared Mailbox' -Cost 195.36 -Savings 146.40 -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=146.40' -Tier '2'
+        $both = New-TierRow -UPN 'both@c.com' -Category 'Shared Mailbox' -Cost 104 -Savings 0 -Tags 'SHARED_MAILBOX; SHARED_MAILBOX_RETAIN' -Breakdown '' -Tier '2'
+        $sum = Build-ExecutiveSummary -UserRows @($noTierCol, $retain, $both) -SkuInventoryData @{}
+        (Get-TierAmount (Get-TierLine $sum 'Tier 1' 'TIER 1 SUBTOTAL')[0]) | Should -Be ([decimal]788.04) -Because 'old 641.64 + ret 146.40, both on the category convention'
+        (Get-TierAmount (Get-TierLine $sum 'Tier 2' 'TIER 2 SUBTOTAL')[0]) | Should -Be ([decimal]0)
+        (Get-TierLine $sum 'Tier 2' 'Shared Mailbox to Defender*')[0].Users | Should -Be 0
+        $removeLine = (Get-TierLine $sum 'Tier 1' 'Shared Mailbox (no license needed*')[0]
+        $removeLine.Users | Should -Be 1 -Because 'the retain-tagged synthetic row is dropped by the line''s own exclusion and never subtracted twice'
+        (Get-TierAmount $removeLine) | Should -Be ([decimal]641.64)
+    }
+
+    It 'prints the same subtotals and the new lines in the .txt narrative' {
+        $txtDar = Get-Content (Export-OptimizationSummaryText -UserRows $script:dar -SummaryRows $script:darSum -OutputFolder $TestDrive -Timestamp 'TIERDAR01') -Raw
+        (Get-TxtAmount $txtDar 'Tier 1 Subtotal') | Should -Be ([decimal]1324.80)
+        (Get-TxtAmount $txtDar 'Tier 2 Subtotal') | Should -Be ([decimal]100)
+        (Get-TxtAmount $txtDar 'Dormant admin accounts \(no interactive sign-in >\d+d\)') | Should -Be ([decimal]1324.80)
+
+        $txtSmx = Get-Content (Export-OptimizationSummaryText -UserRows $script:smx -SummaryRows $script:smxSum -OutputFolder $TestDrive -Timestamp 'TIERSMX01') -Raw
+        (Get-TxtAmount $txtSmx 'Tier 1 Subtotal') | Should -Be ([decimal]104)
+        (Get-TxtAmount $txtSmx 'Tier 2 Subtotal') | Should -Be ([decimal]641.64)
+        (Get-TxtAmount $txtSmx 'Shared mailbox \(no license needed <50 GB\)') | Should -Be ([decimal]104)
+        (Get-TxtAmount $txtSmx 'Shared mailbox -> Defender for Office 365 P1 add-on \(<50 GB\)') | Should -Be ([decimal]641.64)
+        # COST ANALYSIS: three disjoint parts of the 'Shared Mailbox' partition, the total unchanged.
+        (Get-TxtAmount $txtSmx 'Shared mailbox \(no license needed\)') | Should -Be ([decimal]104)
+        (Get-TxtAmount $txtSmx 'Shared mailbox -> Defender for Office 365 P1 add-on') | Should -Be ([decimal]641.64)
+        (Get-TxtAmount $txtSmx 'Total identified waste') | Should -Be ([decimal]745.64)
+    }
+
+    It 'keeps ONE copy of the Tier 1 category list in SummaryEngine.psm1, and Dormant Admin Review is in it' {
+        $errs = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'modules' 'SummaryEngine.psm1'), [ref]$null, [ref]$errs)
+        $errs | Should -BeNullOrEmpty
+        # Any array literal holding two Tier 1 categories is a copy of the list. Three copies
+        # drifted apart before; one copy cannot.
+        $copies = @($ast.FindAll({
+            param($n)
+            if ($n -isnot [System.Management.Automation.Language.ArrayLiteralAst]) { return $false }
+            $vals = @($n.Elements | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } | ForEach-Object { $_.Value })
+            ('Never Signed In' -in $vals) -and ('Shared Mailbox Candidate' -in $vals)
+        }, $true))
+        $copies.Count | Should -Be 1 -Because 'the list lives at module scope ($script:LoaTier1Categories) and both generators read it through Get-LoaTierSubtotal'
+        $list = InModuleScope SummaryEngine { $script:LoaTier1Categories }
+        $list | Should -Contain 'Dormant Admin Review'
+        $list | Should -Contain 'Shared Mailbox'
+    }
+
+    It 'has every category a scenario can emit on a Tier-1 card in the Tier 1 list (derived from scenarios/)' {
+        # THE CLOSED CLASS: a rec is Tier 1 when its scenario assigns `.Tier = 1` (or an
+        # expression that can yield 1) or leaves Tier unset under a manifest Tier of 1
+        # (ScenarioEngine fills it). Its category is the `.Category` assigned to the same
+        # variable earlier in an enclosing block, else the manifest's. Every such category
+        # must be in the list, or its rows fall into the Tier 2 residual -- the defect above.
+        $list = InModuleScope SummaryEngine { $script:LoaTier1Categories }
+        # Exempt, with the reason: 155 fires only on an UNLICENSED account (its first gate), so
+        # the row's cost and its savings are 0 -- no euro can reach either subtotal.
+        # 030's onboarding band re-stamps its activity rec (Tier 2, Savings 0, pinned single-rec shape)
+        # onto the band's tag and category through a loop variable the census cannot follow.
+        $exempt = @{ 'Unlicensed Data Risk' = '155, unlicensed only'; 'Inactive Mailbox' = '155, unlicensed only'; 'Onboarding Watch' = '030 band, Tier 2 / 0' }
+        $found = [System.Collections.Generic.HashSet[string]]::new()
+        $A = [System.Management.Automation.Language.Ast]
+        foreach ($f in Get-ChildItem (Join-Path $PSScriptRoot '..' 'scenarios') -Filter '*.ps1') {
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs)
+            $errs | Should -BeNullOrEmpty -Because "$($f.Name) must parse"
+            $ht = $ast.Find({ $args[0] -is [System.Management.Automation.Language.HashtableAst] }, $true)
+            $manCat = $null; $manTier = $null
+            foreach ($kv in $ht.KeyValuePairs) {
+                $k = "$($kv.Item1.Extent.Text)".Trim("'")
+                if ($k -eq 'Category') { $manCat = "$($kv.Item2.Extent.Text)".Trim().Trim("'") }
+                if ($k -eq 'Tier') { $manTier = "$($kv.Item2.Extent.Text)".Trim() }
+            }
+            $member = { param($n, $name) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and $n.Left.Member.Extent.Text -eq $name }
+            $catOf = {
+                param($assign)
+                $var = $assign.Left.Expression.Extent.Text
+                $p = $assign.Parent
+                while ($p) {
+                    $c = @($p.FindAll({ param($n) (& $member $n 'Category') -and $n.Left.Expression.Extent.Text -eq $var -and $n.Extent.StartOffset -lt $assign.Extent.StartOffset }, $true)) |
+                        Sort-Object { $_.Extent.StartOffset } | Select-Object -Last 1
+                    if ($c) { return "$($c.Right.Extent.Text)".Trim().Trim("'") }
+                    if ($p -is [System.Management.Automation.Language.ScriptBlockAst]) { break }
+                    $p = $p.Parent
+                }
+                $manCat
+            }
+            # Explicit Tier assignments that can yield 1.
+            foreach ($a in $ast.FindAll({ param($n) & $member $n 'Tier' }, $true)) {
+                if ($a.Right.Extent.Text -match '(^|[^\d])1([^\d]|$)') { [void]$found.Add((& $catOf $a)) }
+            }
+            # Manifest Tier 1: every category assigned in the file can ride an unset Tier.
+            if ($manTier -eq '1') {
+                [void]$found.Add($manCat)
+                foreach ($c in $ast.FindAll({ param($n) & $member $n 'Category' }, $true)) {
+                    $var = $c.Left.Expression.Extent.Text
+                    $tiers = @($ast.FindAll({ param($n) (& $member $n 'Tier') -and $n.Left.Expression.Extent.Text -eq $var }, $true))
+                    if ($tiers.Count -eq 0) { [void]$found.Add("$($c.Right.Extent.Text)".Trim().Trim("'")) }
+                }
+            }
+        }
+        # Anchors, so a census that returned the right count of wrong things fails: two
+        # categories set on the rec, two reached through an explicit `.Tier = 1` under the
+        # manifest category, and two only an unset Tier under a manifest Tier of 1 reaches
+        # (275 and 030's flat card assign no Tier at all).
+        foreach ($anchor in 'Dormant Admin Review', 'Shared Mailbox Candidate', 'Teams Standalone Shelfware', 'Disabled Account', 'Exchange Shelfware', 'Never Signed In') {
+            $found.Contains($anchor) | Should -BeTrue -Because "the census must see $anchor"
+        }
+        $missing = @($found | Where-Object { $_ -notin $list -and -not $exempt.ContainsKey($_) } | Sort-Object)
+        $missing | Should -BeNullOrEmpty -Because 'a Tier-1 card''s category outside the list puts its euros in TIER 2 SUBTOTAL with no line naming them'
+    }
+}
