@@ -7327,8 +7327,10 @@ Describe 'Tier subtotals follow the cards -- Dormant Admin Review and the shared
             }
         }
         # Anchors, so a census that returned the right count of wrong things fails: two
-        # categories set on the rec (not the manifest) and two manifest-only ones.
-        foreach ($anchor in 'Dormant Admin Review', 'Shared Mailbox Candidate', 'Teams Standalone Shelfware', 'Disabled Account') {
+        # categories set on the rec, two reached through an explicit `.Tier = 1` under the
+        # manifest category, and two only an unset Tier under a manifest Tier of 1 reaches
+        # (275 and 030's flat card assign no Tier at all).
+        foreach ($anchor in 'Dormant Admin Review', 'Shared Mailbox Candidate', 'Teams Standalone Shelfware', 'Disabled Account', 'Exchange Shelfware', 'Never Signed In') {
             $found.Contains($anchor) | Should -BeTrue -Because "the census must see $anchor"
         }
         $missing = @($found | Where-Object { $_ -notin $list -and -not $exempt.ContainsKey($_) } | Sort-Object)
