@@ -59,6 +59,7 @@ tenant is changed, apart from the usage-report privacy setting described under [
 | Cloud Licensing | Graph beta (`admin/cloudLicensing`) | Allotments, waiting members, assignment errors |
 | Groups | Graph v1.0 | Licensing groups and their members |
 | Admin and PIM roles | Graph v1.0 | Directory role assignments, eligible and active PIM roles |
+| Entra governance | Graph v1.0 | PIM for Groups eligible and time-bound members and owners, who approves PIM activations (Entra roles and PIM-managed groups), access review reviewers and reviewed users, and access package assignments, so the Entra ID P2 to P1 downgrade can see whether an account depends on Entra ID P2 |
 | Conditional Access | Graph v1.0 | Which policies cover which accounts, including guests |
 | Intune managed devices | Graph v1.0 | Enrolled and stale devices per user |
 | Intune app protection | Graph v1.0 and beta | App protection and app configuration policies and who they are assigned to, so a downgrade that removes Intune can see whether app protection without device enrollment depends on it |
@@ -403,7 +404,7 @@ modules/
   AuditLogCollection.psm1                # Purview audit log (Graph Audit Search): Power Apps, Power Automate and Copilot activity counts
   SkuInventory.psm1                      # SKU maps, mailboxes and archives, Cloud PC usage, prices, licence assignment states
   ExoCollection.psm1                     # Defender for Office 365 policy coverage
-  EntraCollection.psm1                   # PIM and admin roles, Conditional Access, Intune devices and app protection policies
+  EntraCollection.psm1                   # PIM and admin roles, Entra governance, Conditional Access, Intune devices and app protection policies
   ComplianceCollection.psm1              # Purview: DLP policies, sensitivity labels, retention
   UserContext.psm1                       # Builds each account's UserContext from all lookups
   ExcelWriter.psm1                       # Internal XLSX workbook (up to 18 sheets)
@@ -435,7 +436,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 376,320 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 386,120 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes
@@ -499,7 +500,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.233**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.234**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
