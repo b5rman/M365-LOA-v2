@@ -6,6 +6,36 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- The executive summary files the dormant admin and shared mailbox savings under the right tier
+
+- **Dormant admin accounts count in Tier 1.** The dormant-admin card (tag `DORMANT_ADMIN`, category
+  `Dormant Admin Review`) is a Tier 1 card: it books the admin account's whole licence. Its category
+  was missing from the list the Tier 1 subtotal reads, so its amount landed in the Tier 2 subtotal,
+  and no Tier 2 line named it. It now counts in the Tier 1 subtotal and has its own Tier 1 line,
+  `Dormant Admin Review (admin account, no interactive sign-in >N days)` in the CSV, and
+  `Dormant admin accounts (no interactive sign-in >Nd)` in the text summary.
+
+- **A shared mailbox swap moves to Tier 2.** A shared mailbox under 50 GB inside a Defender for
+  Office 365 policy can have its licence replaced by a standalone Defender for Office 365 P1 add-on.
+  That swap is a Tier 2 saving: the licence price minus the add-on. It used to count in the Tier 1
+  subtotal under `Shared Mailbox (no license needed under 50 GB)`. It now counts in the Tier 2
+  subtotal, under the new line `Shared Mailbox to Defender for Office 365 P1 add-on (under 50 GB, in
+  a Defender policy)`. The Tier 1 line keeps only the licence removal. The text summary carries the
+  swap as `Shared mailbox -> Defender for Office 365 P1 add-on (<50 GB)`, and the cost analysis gains
+  a line for it, with `Total identified waste` unchanged. No assessment card, its savings figure, its
+  tier or confidence, or any per-user row changes. Tier 1, Tier 2, other savings, the unassigned pool
+  and tenant right-sizing still add up to Estimated Optimization Potential exactly.
+
+- **Verified.** Full Pester suite on the head: 16,670 passed / 0 failed / 2 skipped of 16,672
+  tests across 85 files. No seat sweep covers this change, because the sweep never builds the
+  executive summary. Instead, three real runs were rebuilt from their
+  per-user CSVs, once with master's code and once with this change. On the 2026-11-08 run (20
+  accounts), Tier 1 went from EUR 7,265.64 to 7,948.80 and Tier 2 from 1,324.80 to 641.64. On the
+  2026-11-01 run (17 accounts), Tier 1 went from EUR 6,603.24 to 7,286.40 and Tier 2 from 1,324.80 to
+  641.64. On the 2026-10-13 run (694 accounts), Tier 1 went from EUR 2,388.48 to 2,422.92 and Tier 2
+  from 896.40 to 861.96. Estimated Optimization Potential stayed at EUR 13,889.64, 15,214.44 and
+  5,485.44.
+
 ### v0.9.234 -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection; the Entra ID P2 downgrade reads Entra governance
 
 - **Six new read-only permissions.** This release adds six read-only Microsoft Graph application
