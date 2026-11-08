@@ -840,11 +840,12 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         $global:LoaGpScopes = @('Group.Read.All', ' PrivilegedEligibilitySchedule.Read.AzureADGroup', 'ZZCANARY alice@contoso.com', 'aaaaaaaa-0000-0000-0000-000000000009')
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(
                 @{ id = $script:gpG1; securityEnabled = $true; mailEnabled = $true; groupTypes = @(); isManagementRestricted = $false; displayName = 'ZZCANARY-g1' },
-                @{ id = $script:gpG2; securityEnabled = $false; mailEnabled = $true; groupTypes = @('Unified'); isManagementRestricted = $true }) }
+                @{ id = $script:gpG2; securityEnabled = $false; mailEnabled = $true; groupTypes = @('Unified'); isManagementRestricted = $true },
+                @{ id = $script:gpG3; securityEnabled = $true; mailEnabled = $true; groupTypes = @('Unified') }) }
         Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$($script:gpG1)'$" (New-GpError -Status 400)
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'roles on the token:' | Should -BeExactly 'Governance probe: roles on the token: Group.Read.All, PrivilegedEligibilitySchedule.Read.AzureADGroup; not shaped like a permission name 2.'
-        Find-GpLine $run.Lines 'v1.0 groups:' | Should -Match 'candidates for PIM for Groups 2,.*of the candidates mail-enabled 2, in a restricted management administrative unit 1\.$'
+        Find-GpLine $run.Lines 'v1.0 groups:' | Should -Match 'candidates for PIM for Groups 3,.*of the candidates mail-enabled 3 \(of which mail-enabled security groups, not Microsoft 365, 1\), in a restricted management administrative unit 1\.$'
         $failed = Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete'
         $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400.*error code ''Forbidden''.*; assignments: read complete: 1 page\(s\), 0 item\(s\)\.$'
         ($run.Lines -join "`n") | Should -Not -Match 'ZZCANARY|alice|contoso|aaaaaaaa|bbbbbbbb|https?://'

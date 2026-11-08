@@ -358,7 +358,7 @@ try {
 
     # -- Groups: which ones can be PIM-managed (security or Microsoft 365, not dynamic, not synchronized from on-premises) --
     $step = 'groups'
-    $groupKinds = @{ Total = 0; Candidates = 0; Dynamic = 0; Synced = 0; NeitherSecurityNorUnified = 0; RoleAssignable = 0; NoId = 0; CandidateMail = 0; CandidateRestricted = 0 }
+    $groupKinds = @{ Total = 0; Candidates = 0; Dynamic = 0; Synced = 0; NeitherSecurityNorUnified = 0; RoleAssignable = 0; NoId = 0; CandidateMail = 0; CandidateMailSecurity = 0; CandidateRestricted = 0 }
     $candidates = [System.Collections.Generic.List[string]]::new()
     $candidateSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     # candidate id -> its shape as yes/no labels, printed only for a group whose PIM reads failed (never its id or name)
@@ -375,13 +375,17 @@ try {
         if ((Get-ProbeValue $group 'onPremisesSyncEnabled') -eq $true) { $groupKinds.Synced++; return }
         if ((Get-ProbeValue $group 'securityEnabled') -ne $true -and $types -notcontains 'Unified') { $groupKinds.NeitherSecurityNorUnified++; return }
         $groupKinds.Candidates++
-        if ((Get-ProbeValue $group 'mailEnabled') -eq $true) { $groupKinds.CandidateMail++ }
+        if ((Get-ProbeValue $group 'mailEnabled') -eq $true) {
+            $groupKinds.CandidateMail++
+            # A mail-enabled security group (not Microsoft 365) is mastered in Exchange: run 1 saw the one such candidate answer 400 to both PIM lists.
+            if ((Get-ProbeValue $group 'securityEnabled') -eq $true -and $types -notcontains 'Unified') { $groupKinds.CandidateMailSecurity++ }
+        }
         if ((Get-ProbeValue $group 'isManagementRestricted') -eq $true) { $groupKinds.CandidateRestricted++ }
         $candidateShape[$id] = "security $(& $yesNoNotSet (Get-ProbeValue $group 'securityEnabled')), mail-enabled $(& $yesNoNotSet (Get-ProbeValue $group 'mailEnabled')), Microsoft 365 $(if ($types -contains 'Unified') { 'yes' } else { 'no' }), role-assignable $(& $yesNoNotSet (Get-ProbeValue $group 'isAssignableToRole')), management-restricted $(& $yesNoNotSet (Get-ProbeValue $group 'isManagementRestricted'))"
         $candidates.Add($id)
         [void]$candidateSet.Add($id)
     }
-    Write-Host "Governance probe: v1.0 groups: $(Format-ProbeRead $groupsRead); groups $($groupKinds.Total), candidates for PIM for Groups $($groupKinds.Candidates), dynamic $($groupKinds.Dynamic), synchronized from on-premises $($groupKinds.Synced), neither security nor Microsoft 365 $($groupKinds.NeitherSecurityNorUnified), role-assignable (any kind) $($groupKinds.RoleAssignable), without a readable id $($groupKinds.NoId); of the candidates mail-enabled $($groupKinds.CandidateMail), in a restricted management administrative unit $($groupKinds.CandidateRestricted)."
+    Write-Host "Governance probe: v1.0 groups: $(Format-ProbeRead $groupsRead); groups $($groupKinds.Total), candidates for PIM for Groups $($groupKinds.Candidates), dynamic $($groupKinds.Dynamic), synchronized from on-premises $($groupKinds.Synced), neither security nor Microsoft 365 $($groupKinds.NeitherSecurityNorUnified), role-assignable (any kind) $($groupKinds.RoleAssignable), without a readable id $($groupKinds.NoId); of the candidates mail-enabled $($groupKinds.CandidateMail) (of which mail-enabled security groups, not Microsoft 365, $($groupKinds.CandidateMailSecurity)), in a restricted management administrative unit $($groupKinds.CandidateRestricted)."
 
     # -- Every candidate group, by id: its eligible and its time-bound assignments --
     $step = 'pim-groups'
