@@ -5208,6 +5208,7 @@ $row = [PSCustomObject]@{
     'Estimated Annual Savings (EUR)' = [decimal]420; 'Assigned Licenses' = 'Microsoft 365 E3'; 'Assessment' = ''
     'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
     'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = 'DORMANT'
+    'Assessment Tier' = '1'  # the subtotals read the row's tier (2026-11-08); a money row without one is refused
 }
 function New-Sku($part, $enabled, $consumed) {
     [PSCustomObject]@{ SkuPartNumber = $part; ConsumedUnits = $consumed; CapabilityStatus = 'Enabled'; AppliesTo = 'User'

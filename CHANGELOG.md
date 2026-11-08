@@ -6,7 +6,22 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The executive summary files the dormant admin and shared mailbox savings under the right tier
+### Unreleased -- The executive summary's Tier 1 and Tier 2 subtotals follow each account's assessed tier
+
+- **Executive-summary savings subtotals now follow each account's assessed tier.** Some savings move
+  between Tier 1 and Tier 2; total estimated savings are unchanged. The two subtotals used to be
+  summed from a fixed list of categories, so a category with cards in both tiers landed wholly in
+  one subtotal. Now each account's row counts whole in the subtotal of the tier its own card
+  carries. Across 48 real audit runs, Tier 2 cards that were counted as Tier 1 move to Tier 2
+  (unused premium add-ons, duplicate licences, shared-mailbox candidates, disabled accounts where
+  only a Defender add-on is netted, and shared mailboxes kept on a downgraded licence); Tier 2
+  cards on accounts whose main finding is Copilot usage or an overlapping licence assignment move
+  from the Other savings line to Tier 2; and savings on an account whose main card is a Tier 3
+  compliance finding move to the named Other savings line. No account's booked saving or card
+  changes, and the subtotals plus Other savings, the unassigned pool and tenant right-sizing still
+  add up to Estimated Optimization Potential exactly. A row that books a saving without a valid
+  tier now stops the executive summary with an error naming its category, instead of guessing the
+  tier from the category; the per-user CSV is still written.
 
 - **Dormant admin accounts count in Tier 1.** The dormant-admin card (tag `DORMANT_ADMIN`, category
   `Dormant Admin Review`) is a Tier 1 card: it books the admin account's whole licence. Its category
@@ -26,15 +41,16 @@ Pester test count the change was gated on. The current release is summarised in
   tier or confidence, or any per-user row changes. Tier 1, Tier 2, other savings, the unassigned pool
   and tenant right-sizing still add up to Estimated Optimization Potential exactly.
 
-- **Verified.** Full Pester suite on the head: 16,670 passed / 0 failed / 2 skipped of 16,672
-  tests across 85 files. No seat sweep covers this change, because the sweep never builds the
-  executive summary. Instead, three real runs were rebuilt from their
-  per-user CSVs, once with master's code and once with this change. On the 2026-11-08 run (20
-  accounts), Tier 1 went from EUR 7,265.64 to 7,948.80 and Tier 2 from 1,324.80 to 641.64. On the
-  2026-11-01 run (17 accounts), Tier 1 went from EUR 6,603.24 to 7,286.40 and Tier 2 from 1,324.80 to
-  641.64. On the 2026-10-13 run (694 accounts), Tier 1 went from EUR 2,388.48 to 2,422.92 and Tier 2
-  from 896.40 to 861.96. Estimated Optimization Potential stayed at EUR 13,889.64, 15,214.44 and
-  5,485.44.
+- **Verified.** Full Pester suite on the head: 16,673 passed / 0 failed / 2 skipped of 16,675
+  tests across 85 files. No seat sweep covers these changes, because the sweep never builds the
+  executive summary. Instead the executive summary was rebuilt from the per-user CSVs of 48 real
+  runs (550 to 3,453 accounts each), once with the previous code and once with this one. Estimated
+  Optimization Potential was identical on every run; 40 runs move money between Tier 1, Tier 2 and
+  Other savings, and on each of them the three movements equal, to the cent, the savings of the
+  rows whose own tier differs from the tier the old category list assumed. For the earlier change
+  in this section (the dormant-admin line and the shared-mailbox swap) the same rebuild of three of
+  those runs showed Tier 1 going from EUR 7,265.64 to 7,948.80 and Tier 2 from 1,324.80 to 641.64
+  on the 2026-11-08 run (20 accounts), with the headline unchanged.
 
 ### v0.9.234 -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection; the Entra ID P2 downgrade reads Entra governance
 

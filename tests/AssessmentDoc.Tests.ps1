@@ -167,7 +167,7 @@ Describe 'M365-AssessmentDoc.ps1 -- "Other savings" line parse (Task A6 Step 2)'
         # Mirrors the literal pattern pinned by the sibling source test above -- if the two
         # ever drift apart, that Contains() check fails first (it demands this EXACT string).
         $regex = [regex]'Other savings [^:]*:\s*(.+?)/yr'
-        $sampleLine = "Other savings (Tier-3/hygiene-primary users' secondary reclaim) : €1.371,24/yr  (0.4%) -- included in Estimated Optimization Potential"
+        $sampleLine = "Other savings (Tier-3-primary users' secondary reclaim) : €1.371,24/yr  (0.4%) -- included in Estimated Optimization Potential"
         $m = $regex.Match($sampleLine)
         $m.Success | Should -BeTrue
         $m.Groups[1].Value.Trim() | Should -Be '€1.371,24'
@@ -196,7 +196,7 @@ Describe 'generate-report.js -- tier tables render countOnly/advisory + the reco
 
     It 'The Other-savings line and the reconciliation line render after the Tier 2 subtotal, gated on d.otherSavings being non-empty' {
         $script:jsSrc.Contains('if (d.otherSavings) {') | Should -BeTrue
-        $script:jsSrc.Contains('Other savings (secondary findings on compliance/hygiene-primary users): ') | Should -BeTrue
+        $script:jsSrc.Contains('Other savings (secondary findings on compliance-primary users): ') | Should -BeTrue -Because 'since 2026-11-08 only a Tier-3 card''s row lands in Other savings (the subtotals follow each account''s own tier), so the label names compliance-primary users only'
         $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotential') | Should -BeTrue
     }
 
@@ -537,7 +537,7 @@ Describe 'M365-AssessmentDoc.ps1 -- TENANT RIGHT-SIZING block parse (Teams Rooms
             "    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : ${euro}100,00  (1 users)"
             '    ----------------------------------------'
             "    Tier 2 Subtotal             : ${euro}100,00/yr  (1.0%)"
-            "    Other savings (Tier-3/hygiene-primary users' secondary reclaim) : ${euro}60,00/yr  (0.6%) -- included in Estimated Optimization Potential"
+            "    Other savings (Tier-3-primary users' secondary reclaim) : ${euro}60,00/yr  (0.6%) -- included in Estimated Optimization Potential"
             ''
         )
         $script:rmTxtPool = @(
@@ -595,6 +595,7 @@ Describe 'M365-AssessmentDoc.ps1 -- TENANT RIGHT-SIZING block parse (Teams Rooms
             'Estimated Annual Savings (EUR)' = [decimal]420; 'Assigned Licenses' = 'Microsoft 365 E3'; 'Assessment' = ''
             'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
             'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = 'DORMANT'
+            'Assessment Tier' = '1'  # the subtotals read the row's tier (2026-11-08); a money row without one is refused
         }
         $sku = {
             param($Part, $Enabled, $Consumed)
@@ -1087,6 +1088,8 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
                     'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
                     'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = $Tags
                     'Copilot Interactions' = $Interactions; 'Copilot Days Active' = $Days
+                    # The subtotals read the row's tier (2026-11-08): 100's reclaim card is Tier 1, its Active and Watchlist cards Tier 2.
+                    'Assessment Tier' = $(if ($Category -eq 'Copilot Reclaim') { '1' } else { '2' })
                 }
             }
             $rows = @(

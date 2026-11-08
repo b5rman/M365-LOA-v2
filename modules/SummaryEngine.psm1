@@ -134,21 +134,23 @@ function Get-LoaTagSliceIndex {
 }
 
 # -- The per-user subtotal partition (TIER 1 / TIER 2 SUBTOTAL) --
-# ONE copy for both generators. Until 2026-11-08 the Tier 1 list was typed out three times (the
-# exec CSV's inclusion list, its Tier 2 exclusion list and the .txt's $tier1Cats), and a category
-# missing from them landed in the Tier 2 residual with no line naming it: 040's DORMANT_ADMIN card
-# (Tier 1, the admin's whole licence) put two 662.40 rows into TIER 2 SUBTOTAL on the owner's
-# 2026-11-08 run while every Tier 2 line read 0.
-# THE RULE: every category a scenario can emit on a Tier-1 card is in $script:LoaTier1Categories
-# (tests/SummaryEngine.Tests.ps1 derives that set from scenarios/ and compares), and the partition
-# stays by PRIMARY CATEGORY -- with ONE exception, below. A category here whose cards are Tier 2 as
-# well (Teams Standalone Shelfware's co-holder arm, 010's and 030/040's netted Defender arms) still
-# books all its rows in Tier 1; 'Non-Human Account Review' (025, a Tier-2 card) is here by the
-# same convention. Changing that convention is an owner decision, not this list's.
-# $script:LoaSubtotalExcludedCategories feed NEITHER subtotal: their rows' money is another
-# finding's and surfaces in OTHER SAVINGS ('Compliance Gap', 'Overlapping License', ...).
-$script:LoaTier1Categories = @('Dormant','Dormant Admin Review','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
-$script:LoaSubtotalExcludedCategories = @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap','Unlicensed CA Scope','Overlapping License')
+# ONE reading for both generators, Get-LoaTierSubtotal below, and it reads EACH ROW'S OWN TIER (CSV column
+# 95, 'Assessment Tier', the winning card's Tier that OutputWriter stamps), never the category. Owner
+# decision 2026-11-08: "Use the tier already carried by the final account card to calculate the two
+# subtotals. ... The category describes the finding; the tier describes the type of saving. A fixed
+# category list cannot reliably represent categories that contain both types." Until then the partition
+# was a hand-typed Tier 1 category list (three copies until PR #400, one afterwards) with exceptions
+# bolted on: 'Dormant Admin Review' was missing from it (two 662.40 Tier-1 rows sat in TIER 2 SUBTOTAL
+# with no line naming them on the owner's 2026-11-08 run), 020's Tier-2 Defender swap counted as a
+# Tier-1 removal until PR #400 special-cased it, and five more categories whose cards carry both tiers
+# (091's co-holder arm, 010's and 030/040's netted Defender arms, 050's released Cloud PC, 025) counted
+# in Tier 1 by convention. The list and every exception are gone: tier '1' -> TIER 1 SUBTOTAL, '2' ->
+# TIER 2 SUBTOTAL, '3' -> the OTHER SAVINGS reconciliation row (a compliance card's row whose euros are
+# a secondary finding's), and a money-bearing row with any other tier -- a blank cell, the column absent
+# from the row, text -- is a VALIDATION FAILURE: the function throws (the per-user CSV is already on
+# disk; the executive summary is not written), and the tier is never inferred from the category. Each
+# account's booked saving and the total are untouched: this decides only which subtotal a row's money
+# sits in. Test-LoaSharedMailboxSwapRow below now serves the DISPLAY lines only.
 
 function Test-LoaSharedMailboxSwapRow {
     <#
@@ -159,11 +161,13 @@ function Test-LoaSharedMailboxSwapRow {
         020 books SHARED_MAILBOX on two arms: the removal (Tier 1, the whole licence) and, on a
         mailbox under 50 GB inside a Defender for Office 365 policy, the swap to a standalone
         Defender P1 add-on (Tier 2, the licence minus the add-on). The swap keeps a licence, so it
-        is neither "no license needed" nor a Tier-1 figure: its row joins TIER 2 SUBTOTAL and the
-        Tier 2 line that names it. 020's retain and hold arms carry other tags (a retained mailbox
-        whose euros are 025's downgrade stays in Tier 1 with 'Non-Human Account Review', see the
-        list above). A row without the 'Assessment Tier' column (a CSV from before that column)
-        or with any other tier text is NOT a swap row: it keeps the category convention, Tier 1.
+        is neither "no license needed" nor a Tier-1 figure, so the DISPLAY LINES split it out: its
+        row leaves the Tier 1 "no license needed" line and gets the Tier 2 line that names it. The
+        subtotals no longer need this predicate: since 2026-11-08 Get-LoaTierSubtotal reads every
+        row's own tier, so the swap row sits in TIER 2 SUBTOTAL because its tier is 2, not because
+        it is a swap. 020's retain and hold arms carry other tags and are not swap rows. A row
+        without the 'Assessment Tier' column or with any other tier text is not a swap row either
+        (a money-bearing one is rejected by Get-LoaTierSubtotal before any line is written).
     #>
     param([Parameter()][AllowNull()]$Row)
     if ($null -eq $Row) { return $false }
@@ -182,28 +186,47 @@ function Test-LoaSharedMailboxSwapRow {
 function Get-LoaTierSubtotal {
     <#
     .SYNOPSIS
-        TIER 1 and TIER 2 SUBTOTAL over the per-user rows, the one reading both generators use.
+        TIER 1 and TIER 2 SUBTOTAL over the per-user rows, the one reading both generators use:
+        every money-bearing row counts, whole, in the subtotal of its OWN 'Assessment Tier'.
     .DESCRIPTION
-        Tier1 = every row whose 'Assessment Category' is in $script:LoaTier1Categories, except a
-        020 swap row (Test-LoaSharedMailboxSwapRow). Tier2 = every row with savings above 0 whose
-        category is in neither list, plus the swap rows with savings above 0. The two are disjoint
-        and, with OTHER SAVINGS (the excluded categories) and the pool, reconcile exactly to
-        Estimated Optimization Potential. Sums are returned unrounded; callers round as before.
+        Tier1 = the 'Estimated Annual Savings (EUR)' of every row whose 'Assessment Tier' is '1';
+        Tier2 = the same for '2'; Tier3 = the same for '3' (those euros are the OTHER SAVINGS row,
+        which the callers compute as total minus Tier1 minus Tier2, so Tier 1 + Tier 2 + Other +
+        Pool + Tenant right-sizing = Estimated Optimization Potential holds by construction). A row
+        with no money (a blank or 0 savings cell: the 'No Findings' and 'Unlicensed' rows, a card
+        held at Review) is never validated and adds nothing. A row WITH money whose tier is anything
+        else -- the column absent from the row, a blank cell, '4', text -- is a validation failure:
+        the function throws, naming the count and the categories (never an account), because
+        inferring the tier from the category is the convention the owner retired on 2026-11-08.
+        Sums are returned unrounded; callers round as before.
     #>
     param([Parameter()][array]$UserRows = @())
     [decimal]$tier1 = 0
     [decimal]$tier2 = 0
+    [decimal]$tier3 = 0
+    $invalid = [System.Collections.Generic.List[string]]::new()
     foreach ($row in $UserRows) {
         if ($null -eq $row) { continue }
-        $cat = "$($row.'Assessment Category')"
-        $sav = [decimal]0
-        if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
-        $isSwap = Test-LoaSharedMailboxSwapRow -Row $row
-        if ($cat -in $script:LoaTier1Categories -and -not $isSwap) { $tier1 += $sav; continue }
-        if ($cat -in $script:LoaSubtotalExcludedCategories) { continue }
-        if ($sav -gt 0) { $tier2 += $sav }
+        if ([string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { continue }
+        $sav = [decimal]$row.'Estimated Annual Savings (EUR)'
+        if ($sav -eq 0) { continue }
+        $tier = ''
+        if ($row.PSObject.Properties['Assessment Tier']) { $tier = "$($row.'Assessment Tier')".Trim() }
+        switch ($tier) {
+            '1' { $tier1 += $sav }
+            '2' { $tier2 += $sav }
+            '3' { $tier3 += $sav }
+            default {
+                $shown = if ($tier -eq '') { '(blank)' } else { $tier }
+                $invalid.Add("$($row.'Assessment Category') [tier $shown]")
+            }
+        }
     }
-    return @{ Tier1 = $tier1; Tier2 = $tier2 }
+    if ($invalid.Count -gt 0) {
+        $byKind = @($invalid | Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Name) x$($_.Count)" })
+        throw "Executive summary: $($invalid.Count) money-bearing row(s) carry no valid 'Assessment Tier' ('1', '2' or '3'), so the TIER 1 / TIER 2 SUBTOTALS cannot be computed; the tier is never inferred from the category (owner decision 2026-11-08). Rows by category and tier: $($byKind -join '; '). The per-user CSV is written; the executive summary and the deliverables that read it are not."
+    }
+    return @{ Tier1 = $tier1; Tier2 = $tier2; Tier3 = $tier3 }
 }
 
 function Get-LoaSharedMailboxSwapView {
@@ -938,24 +961,13 @@ function Build-ExecutiveSummary {
     # sibling Tier-1 category.
     & $addRow "Tier 1" "Teams Standalone Shelfware (standalone Teams SKU with no measured Teams usage)" (& $tagCount @('TEAMS_STANDALONE_SHELFWARE')) (& $catSavings "Teams Standalone Shelfware") ""
 
-    # Note: "Copilot At Risk" is intentionally excluded from the Tier 1 subtotal.
-    # It is advisory only (savings=0 by design), matching v0.7 behavior.
-    # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
-    # are full-reclaim recommendations (Tier=1 in their scenarios) so they belong
-    # in the Quick Wins subtotal alongside Never Signed In etc.
-    # 'Background Sync Only' added (BF-142): 050's abandoned-device arm is Tier=1 and books
-    # the full AnnualCost, so it belongs here exactly as it did while it shared the
-    # 'No Activity' category. Omitting it would ALSO have added its euros to $tier2Savings
-    # below (a -notin list), double-booking them across both subtotals.
-    # 'Overlapping License' REMOVED (run 20260903_135829): 281-OverlappingLicense books
-    # Savings 0 on both arms, so every euro on such a primary belongs to a co-fired finding
-    # -- 568.80 of Tier-2 Cloud PC downsize money read as Quick Wins on that run. It stays in
-    # the Tier-2 exclusion list below, which is the 'Compliance Gap' / 'Copilot At Risk'
-    # treatment: never in a subtotal, and any money that ever lands on such a primary
-    # surfaces LOUDLY in the OTHER SAVINGS reconciliation row instead of joining Quick Wins.
-    # 2026-11-08: both lists and the 020 swap exception live at module scope
-    # ($script:LoaTier1Categories, Get-LoaTierSubtotal), shared with Export-OptimizationSummaryText;
-    # 'Dormant Admin Review' joined them.
+    # The subtotals read each row's own 'Assessment Tier' through Get-LoaTierSubtotal (one reading,
+    # shared with Export-OptimizationSummaryText). The category-list history that used to live here
+    # (Shared Mailbox Candidate and Automation Account added, Background Sync Only added for BF-142,
+    # Overlapping License removed after run 20260903_135829, Dormant Admin Review added by PR #400)
+    # ended with the owner decision of 2026-11-08: see the partition note above Get-LoaTierSubtotal.
+    # A Tier-3 primary (a compliance card) carrying a secondary finding's euros, and an
+    # 'Overlapping License' primary carrying a co-fired card's euros, are placed by THEIR ROW'S tier.
     $tierSubtotals = Get-LoaTierSubtotal -UserRows $UserRows
     $tier1Savings = $tierSubtotals.Tier1
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -1088,19 +1100,11 @@ function Build-ExecutiveSummary {
     # Watchlist row. The Tier-2 SUBTOTAL is computed independently and unchanged.
     & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) "" ""
 
-    # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
-    # (compliance-cost focus) and any savings on those rows come from secondary recs --
-    # they would inflate the displayed Tier 2 total without a matching display line.
-    # 'Teams Standalone Shelfware' excluded here too (finding #14, 2026-07-20): it now
-    # joins the $tier1Savings inclusion list above, so it must be excluded from Tier 2's
-    # sum or its euros would double-count across both subtotals and break the
-    # Tier1+Tier2+Other+Pool reconciliation invariant.
-    # 'Background Sync Only' excluded for the same reason (BF-142) -- it joins the Tier 1
-    # inclusion list above.
-    # 'Overlapping License' KEPT here after it left the Tier-1 inclusion list above (run
-    # 20260903_135829): 281 books Savings 0, so any euro on such a primary is another
-    # finding's, and it must feed NEITHER subtotal -- exactly the 'Compliance Gap' rule.
-    # 2026-11-08: Get-LoaTierSubtotal (above) -- the same exclusions, plus 020's swap rows.
+    # Since 2026-11-08 there is no exclusion list (the 'Compliance Gap', 'Teams Standalone Shelfware'
+    # and 'Background Sync Only' entries of the old one are in the partition note above Get-LoaTierSubtotal): a Tier-2 row's money is Tier 2 whatever its
+    # category (an 'Overlapping License' primary carrying a co-fired Tier-2 card's euros included),
+    # a Tier-3 row's money is the OTHER SAVINGS row below, and Get-LoaTierSubtotal rejects a money
+    # row with no valid tier.
     $tier2Savings = $tierSubtotals.Tier2
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
@@ -2132,30 +2136,17 @@ function Export-OptimizationSummaryText {
     $poolPercentage = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($unassignedPoolTotal / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
     # ── Tier 1 / Tier 2 subtotals ──
-    # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
-    # are full-reclaim categories (Tier=1 in their scenarios) belonging in Quick Wins.
-    # 'Teams Standalone Shelfware' added (twin of Build-ExecutiveSummary's row and $tier1Savings list, finding
-    # #14 2026-07-20): 091's full-reclaim branch is Tier=1, so it belongs in Quick Wins like
-    # every sibling Tier-1 category, and MUST also be excluded from $tier2Total below
-    # or its euros would double-count across both subtotals.
-    # 'Background Sync Only' added (BF-142, twin of Build-ExecutiveSummary's $tier1Savings inclusion list): 050's
-    # abandoned-device arm is Tier=1 full-cost. $tier2Total below derives from this list,
-    # so the exclusion follows automatically.
-    # 'Overlapping License' REMOVED (run 20260903_135829, twin of Build-ExecutiveSummary's
-    # $tier1Savings inclusion list): 281-OverlappingLicense books Savings 0 on both arms, so
-    # every euro on such a primary is a co-fired finding's. $tier2Total below derives from
-    # this list as an EXCLUSION, so the category is named EXPLICITLY in the appended array
-    # there -- dropping it from both would move the same euros into Tier 2 instead of leaving
-    # them in OTHER SAVINGS, which is the 'Compliance Gap' treatment this rule follows.
-    # 2026-11-08: the list, the exclusions and 020's swap exception are the module-scope ones
-    # Build-ExecutiveSummary reads (Get-LoaTierSubtotal) -- one copy, so the two subtotals the CSV
-    # and this text print can never drift apart again. 'Dormant Admin Review' joined the list.
+    # The same reading as the exec CSV's: Get-LoaTierSubtotal, each row's own 'Assessment Tier'
+    # (owner decision 2026-11-08; the category-list history -- Shared Mailbox Candidate and
+    # Automation Account, Teams Standalone Shelfware, Background Sync Only, Overlapping License,
+    # Dormant Admin Review -- is in the partition note above that function). One reading, so the
+    # two subtotals the CSV and this text print can never drift apart.
     $txtTierSubtotals = Get-LoaTierSubtotal -UserRows $UserRows
     $tier1Total = [math]::Round($txtTierSubtotals.Tier1, 2)
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
-    # 'Compliance Gap' excluded -- Tier 3 category; savings on those rows come from
-    # secondary recs and would inflate Tier 2 without a matching display line.
+    # Tier-3 rows (a compliance card whose euros are a secondary finding's) are in neither
+    # subtotal: they are the 'Other savings' line below.
     $tier2Total = [math]::Round($txtTierSubtotals.Tier2, 2)
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
@@ -2486,7 +2477,7 @@ function Export-OptimizationSummaryText {
     $txtOtherSavings = [math]::Round($txtTotalSavingsNoPool - ($tier1Total + $tier2Total), 2)
     if ($txtOtherSavings -gt 0) {
         $otherPctTxt = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($txtOtherSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
-        [void]$sb.AppendLine("    Other savings (Tier-3/hygiene-primary users' secondary reclaim) : $E$($txtOtherSavings.ToString('N2'))/yr  ($otherPctTxt%) -- included in Estimated Optimization Potential")
+        [void]$sb.AppendLine("    Other savings (Tier-3-primary users' secondary reclaim) : $E$($txtOtherSavings.ToString('N2'))/yr  ($otherPctTxt%) -- included in Estimated Optimization Potential")
     }
     [void]$sb.AppendLine("")
 
