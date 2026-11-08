@@ -1209,6 +1209,40 @@ BeforeAll {
     $laNoP1Tenant.SkuData = $laNoP1Sku
     New-CwCase 'la-200-nop1' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) $laNoP1Tenant
 
+    # -- Lane C (2026-11-07): 200 reads the Graph governance evidence (TenantContext EntraGovernance); 232 follows 200's withheld downgrade. Each lc-* case is the REAL
+    # Evaluate output through Build-UserRow, rendered with the others; la-200-normal (no evidence key) is the twin.
+    function script:New-LcGovEvidence {
+        param([hashtable]$Reasons = @{}, [hashtable]$Dependents = @{})
+        $ev = @{ Family = 'EntraGovernance'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@(); FeatureReasons = @{}; GroupDiscoveryComplete = $true
+            CandidateGroupCount = 0; PimGroupCount = 0; DependentUpns = @{}; UnresolvedUpns = @{}; UnresolvedAllExcept = [System.Collections.Generic.List[hashtable]]::new() }
+        foreach ($f in 'PimGroups', 'Approvers', 'AccessReviews', 'AccessPackages') {
+            $ev.FeatureReasons[$f] = if ($Reasons.ContainsKey($f)) { $Reasons[$f] } else { '' }
+            $ev.DependentUpns[$f] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($u in @($Dependents[$f] | Where-Object { $_ })) { [void]$ev.DependentUpns[$f].Add($u) }
+            $ev.UnresolvedUpns[$f] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            if ($ev.FeatureReasons[$f] -ne '') { $ev.Complete = $false; $ev.UnresolvedAllExcept.Add(@{ Feature = $f; Except = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }) }
+        }
+        $ev.UnreadSources = [string[]]@('PimGroups', 'Approvers', 'AccessReviews', 'AccessPackages' | Where-Object { $ev.FeatureReasons[$_] -ne '' })
+        if ($ev.UnreadSources.Count -gt 0) { $ev.FailureReason = $ev.FeatureReasons[$ev.UnreadSources[0]] }
+        return $ev
+    }
+    function script:New-LcTenant { param($Governance) $t = New-La200Tenant; $t.EntraGovernance = $Governance; return $t }
+    $lcUpn = (New-CwCtx @('AAD_PREMIUM_P2')).UPN
+    New-CwCase 'lc-200-absent' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence))
+    New-CwCase 'lc-200-present' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Dependents @{ PimGroups = @($lcUpn); Approvers = @($lcUpn); AccessReviews = @($lcUpn); AccessPackages = @($lcUpn) }))
+    New-CwCase 'lc-200-unknown' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Reasons @{ PimGroups = 'GroupDiscovery'; AccessReviews = 'MissingScope' }))
+    New-CwCase 'lc-200-unknown-all' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Reasons @{ PimGroups = 'MissingScope'; Approvers = 'UnresolvedApprover'; AccessReviews = 'PagingFailure'; AccessPackages = 'Unidentified' }))
+    $lcFfTenant = New-LcTenant (New-LcGovEvidence -Reasons @{ AccessPackages = 'PagingFailure' })
+    $lcFfTenant.PimDataLoaded = $false; $lcFfTenant.AdminRolesLoaded = $false; $lcFfTenant.CaDataLoaded = $false
+    New-CwCase 'lc-200-unknown-ff' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) $lcFfTenant
+    # A booked dormancy removal ahead of 200 (the stub is a prior card, not part of the row): the governance risk stays as a caveat.
+    $lcRoute = @{ Tag = 'DORMANT'; Category = 'Stub'; Tier = 1; Confidence = 'High'; Priority = 1; DependsOn = @(); Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Text = 'prior stub'; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'; return $r } }
+    New-CwCase 'lc-200-route-unknown' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Reasons @{ AccessReviews = 'MissingScope' })) -Stubs @($lcRoute)
+    New-CwCase 'lc-200-route-present' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Dependents @{ PimGroups = @($lcUpn) })) -Stubs @($lcRoute)
+    # 232 beside 200's withheld downgrade (a stub carrying 200's marker, as 200's Unknown card does): the consolidation follows, 0 / Review / disclosure.
+    $lcMarker = @{ Tag = 'ENTRA_P2_DOWNGRADE'; Category = 'Stub'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @(); Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'ENTRA_P2_DOWNGRADE'; $r.Text = 'prior stub'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Metadata = @{ GovernanceUnresolved = $true }; return $r } }
+    New-CwCase 'lc-232-unknown' '232-EntraSuiteOverlap.ps1' (New-CwCtx @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) (New-LcTenant (New-LcGovEvidence -Reasons @{ PimGroups = 'GroupDiscovery' })) -Stubs @($lcMarker)
+
     function script:New-La255Ctx {
         param([int]$Devices, [switch]$Scoped)
         $c = New-CwCtx @('SPE_E3')
@@ -4524,3 +4558,54 @@ Describe 'Lane D (2026-11-03) -- the cards a licence''s per-window grace holds b
         @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
     }
 }
+
+# Lane C (2026-11-07): the Graph governance evidence on scenario 200's cards and on 232's consolidation that follows it, through the heatmap's emitted JavaScript in node.
+# Absent = the twin (la-200-normal, no evidence key) with two whole bullets added at its end; Present, Unknown and the route caveat render as whole sentences of at most 40 words,
+# the Azure exclusion is its own bullet exactly once on every 200 card and never on 232's, and the gap is named, never "absent".
+Describe 'Lane C (2026-11-07) -- 200 and 232 say what the audit knows about the governance features, through the real dashboard chain' {
+    BeforeAll {
+        $script:lcAzure = 'Azure-resource PIM is outside this assessment.'
+        $script:lcAbsent = 'No eligible or time-bound PIM for Groups membership or ownership, PIM approval role, access review or access package assignment was found for this account.'
+    }
+    It 'every lc-* card is whole sentences of at most 40 words: <_>' -ForEach @('lc-200-absent', 'lc-200-present', 'lc-200-unknown', 'lc-200-unknown-all', 'lc-200-unknown-ff', 'lc-200-route-unknown', 'lc-200-route-present', 'lc-232-unknown') {
+        $known = @(Get-CwBullets $script:cwCards[$_] | Where-Object { $_ -like 'This account *' })
+        Assert-CwWholeBullets -Name $_ -KnownPronounLed $known
+    }
+    It 'Absent is the twin with the measured features and the Azure exclusion added as two whole bullets, and the same booked figure' {
+        $twin = @(Get-CwBullets $script:cwCards['la-200-normal'])
+        $card = @(Get-CwBullets $script:cwCards['lc-200-absent'])
+        $card | Should -Be (@($twin) + @($script:lcAbsent, $script:lcAzure))
+        @(Get-CwChips $script:cwCards['lc-200-absent']) | Should -Be @(Get-CwChips $script:cwCards['la-200-normal'])
+        $script:cwRecs['lc-200-absent'][0].Savings | Should -Be $script:cwRecs['la-200-normal'][0].Savings
+    }
+    It 'the Azure exclusion is its own bullet exactly once on every 200 card, never on 232''s, and never on the twin' -ForEach @('lc-200-absent', 'lc-200-present', 'lc-200-unknown', 'lc-200-unknown-all', 'lc-200-unknown-ff', 'lc-200-route-unknown', 'lc-200-route-present') {
+        @(Get-CwBullets $script:cwCards[$_] | Where-Object { $_ -ceq $script:lcAzure }).Count | Should -Be 1
+        @(Get-CwBullets $script:cwCards['lc-232-unknown'] | Where-Object { $_ -like '*Azure*' }).Count | Should -Be 0
+        @(Get-CwBullets $script:cwCards['la-200-normal'] | Where-Object { $_ -like '*Azure*' }).Count | Should -Be 0
+    }
+    It 'Unknown names the gap as its own bullet and quotes the figure only in the conditional voice: <Case>' -ForEach @(
+        @{ Case = 'lc-200-unknown'; Gap = 'Whether this account depends on PIM for Groups membership or ownership or access reviews could not be assessed.' }
+        @{ Case = 'lc-200-unknown-all'; Gap = 'Whether this account depends on PIM for Groups membership or ownership, approving PIM activations, access reviews or access packages could not be assessed.' }) {
+        $bullets = @(Get-CwBullets $script:cwCards[$Case])
+        @($bullets | Where-Object { $_ -ceq $Gap }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -match 'would otherwise save about' }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -match '^(Savings|Potential savings):' }).Count | Should -Be 0
+        $script:cwRecs[$Case][0].Savings | Should -Be 0
+        $script:cwRecs[$Case][0].Confidence | Should -Be 'Review'
+    }
+    It 'several gaps: one short sentence per cause after the opener' {
+        $bullets = @(Get-CwBullets $script:cwCards['lc-200-unknown-all'])
+        foreach ($cause in 'The app registration has no consent to read PIM for Groups assignments.', 'Part of the access reviews could not be read.',
+            'Someone in the access package assignments could not be identified.', 'Some approvers are set by a rule this audit cannot resolve into people.') {
+            @($bullets | Where-Object { $_ -ceq $cause }).Count | Should -Be 1 -Because $cause
+        }
+    }
+    It '232''s consolidation beside 200''s withheld downgrade carries the gap and no booking voice' {
+        $bullets = @(Get-CwBullets $script:cwCards['lc-232-unknown'])
+        @($bullets | Where-Object { $_ -match 'PIM-managed groups could not all be discovered' }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -like 'The consolidation of this Entra ID P2 is not counted here either until that can be assessed.' }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -match 'Potential savings' }).Count | Should -Be 0
+        $script:cwRecs['lc-232-unknown'][0].Savings | Should -Be 0
+    }
+}
+

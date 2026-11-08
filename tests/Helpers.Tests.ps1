@@ -12021,7 +12021,8 @@ Describe 'Read-GraphListComplete -- a Graph list read that says whether it read 
         $ran = Invoke-Glc
         $r = $ran.Result
         ($r -is [hashtable]) | Should -BeTrue
-        @($r.Keys | Sort-Object) | Should -Be @('Complete', 'FailedPage', 'FailureReason', 'Items', 'Pages', 'Status')
+        @($r.Keys | Sort-Object) | Should -Be @('Complete', 'ErrorCode', 'FailedPage', 'FailureReason', 'Items', 'Pages', 'Status')
+        ($r.ErrorCode -is [string]) | Should -BeTrue; $r.ErrorCode | Should -BeExactly ''
         ($r.Complete -is [bool]) | Should -BeTrue; $r.Complete | Should -BeTrue
         ($r.FailureReason -is [string]) | Should -BeTrue; $r.FailureReason | Should -BeExactly ''
         $r.Status | Should -BeNullOrEmpty
@@ -12064,6 +12065,29 @@ Describe 'Read-GraphListComplete -- a Graph list read that says whether it read 
         $r.Pages | Should -Be 0
         $r.FailedPage | Should -Be 1
         $global:LoaGlcCalls.Count | Should -Be 1 -Because 'nothing is retried or rethrown here'
+    }
+    It 'ErrorCode says whether the failure carried a JSON error body, and only its code, never the message (Lane C)' {
+        # No JSON at all (the form probe runs 1, 1b and 2 saw on a 400): ''.
+        $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status 400
+        $r = (Invoke-Glc).Result
+        $r.ErrorCode | Should -BeExactly ''
+        $r.FailureReason | Should -BeExactly 'Error'
+        foreach ($case in @(
+                @{ Body = '{"error":{"code":"BadRequest","message":"ZZCANARY alice@contoso.com"}}'; Code = 'BadRequest' }
+                @{ Body = 'prefix {"error":{"message":"ZZCANARY"}} suffix'; Code = '(none)' }
+                @{ Body = '{"value":[]}'; Code = '(none)' }
+                @{ Body = '{"error":{"code":"alice@contoso.com"}}'; Code = '(not a label)' }
+                @{ Body = '{ not json ZZCANARY }'; Code = '' })) {
+            $record = New-GlcError -Status 400
+            $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($case.Body)
+            $global:LoaGlcRoutes['v1.0/x/items'] = $record
+            $ran = Invoke-Glc
+            $ran.Result.ErrorCode | Should -BeExactly $case.Code -Because $case.Body
+            (($ran.Console -join ';') + (($global:LoaGlcLog | ForEach-Object { $_.Message }) -join ';')) | Should -Not -Match 'ZZCANARY|alice'
+        }
+        # The exception message is read when there are no error details.
+        $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status 400 -Message 'Response: {"error":{"code":"Request_BadRequest"}}'
+        (Invoke-Glc).Result.ErrorCode | Should -BeExactly 'Request_BadRequest'
     }
     It 'page 1 failing with status <Status> is Error, and the status is kept' -ForEach @(@{ Status = 400 }, @{ Status = 401 }, @{ Status = 404 }, @{ Status = 429 }, @{ Status = 500 }, @{ Status = 503 }) {
         $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status $Status

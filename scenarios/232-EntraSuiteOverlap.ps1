@@ -159,6 +159,20 @@
         # counted here" read as a contradiction to both reviewers.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         $p2DowngradeClaimed232 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2' -HoldSafe
+        # Lane C, C-Unknown (owner 2026-11-07, "232 fallback closed"): when 200 withheld its downgrade of this account's Entra ID P2 because the governance
+        # evidence was left open (its card carries Metadata.GovernanceUnresolved and no stamp), Check 2's consolidation of that same Entra ID P2 rests on the
+        # same unresolved evidence: it follows 200 -- Savings 0, Review, the gap disclosed -- so withdrawing 200's claim can never move the unsupported saving
+        # into this card. Read here, before Check 2 builds its text, so the figure is worded in the conditional voice from the start (the BF-130 rule). Checks 1
+        # and 3 have an independent justification and are untouched.
+        $govUnresolved232 = $false
+        if ($priorResults -and $priorResults.ContainsKey('ENTRA_P2_DOWNGRADE')) {
+            foreach ($prior232 in @($priorResults['ENTRA_P2_DOWNGRADE'])) {
+                if ($null -eq $prior232 -or $null -eq $prior232.PSObject.Properties['Metadata']) { continue }
+                $meta232 = $prior232.Metadata
+                if ($meta232 -is [System.Collections.IDictionary] -and ([System.Collections.IDictionary]$meta232).Contains('GovernanceUnresolved') -and $meta232['GovernanceUnresolved'] -eq $true) { $govUnresolved232 = $true }
+            }
+        }
+        $conditionalVoice232 = $p2DowngradeClaimed232 -or $govUnresolved232
         # Check 2: Entra P2 + Governance without Suite -> consolidate.
         # Microsoft Entra Suite requires a Microsoft Entra ID P1 subscription as its base
         # (docs: /office365/servicedescriptions/azure-active-directory#microsoft-entra-suite,
@@ -202,7 +216,7 @@
                 $suitePrice = Get-SkuMonthlyPrice "ENTRA_SUITE"
                 if ($suitePrice -gt 0 -and $combinedCost -gt $suitePrice) {
                     $savings = [math]::Round(($combinedCost - $suitePrice) * 12, 2)
-                    $figureSentence232 = if ($p2DowngradeClaimed232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
+                    $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
                     $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$figureSentence232"
@@ -232,7 +246,7 @@
                 # above the Step-Up. -gt not -ge on both halves (drift guard in Scenarios.Tests.ps1).
                 if ($stepUpPrice -gt 0 -and $govPrice -gt $stepUpPrice) {
                     $savings = [math]::Round(($govPrice - $stepUpPrice) * 12, 2)
-                    $figureSentence232 = if ($p2DowngradeClaimed232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
+                    $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
                     $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$figureSentence232"
@@ -288,6 +302,21 @@
                 $entraRec.Savings = 0
                 $entraRec.Confidence = 'Review'
                 $entraRec.Text += " A separate assessment already covers this Entra ID P2 license as a downgrade to Entra ID P1. The two are alternative treatments of the same license, so no savings are counted here -- review both before deciding which route fits."
+            }
+        }
+
+        # Lane C: Check 2's consolidation follows 200's withheld downgrade of the same Entra ID P2 (see $govUnresolved232 above). Zeroed and demoted like the
+        # BF-016 fork above, with rec Priority 282 so a zero card never becomes the headline over a booked one (the primary-category rule), and the gap the
+        # governance reader names (Helpers' Get-EntraGovernanceText; never "absent"). ENTRA_BUNDLE is Check 2's only tag, so Checks 1 and 3 are untouched.
+        if ($govUnresolved232) {
+            $govGap232 = (Get-EntraGovernanceText -State (Get-EntraGovernanceState -Ctx $ctx -Tenant $tenant)).Gap
+            if ($govGap232 -eq '') { $govGap232 = ' Whether this account depends on an Entra ID governance feature could not be assessed.' }
+            foreach ($entraRec in $results) {
+                if ($entraRec.Tag -ne 'ENTRA_BUNDLE') { continue }
+                $entraRec.Savings = 0
+                $entraRec.Confidence = 'Review'
+                $entraRec.Priority = 282
+                $entraRec.Text += "$govGap232 The consolidation of this Entra ID P2 is not counted here either until that can be assessed."
             }
         }
 

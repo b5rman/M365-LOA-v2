@@ -145,6 +145,11 @@ $graphPermissions = @(
     # Identity & Access Management
     "Policy.Read.All",                            # Conditional Access policies (risk-based CA detection)
     "RoleManagement.Read.Directory",              # PIM eligible/active role assignments, admin role definitions
+    "PrivilegedEligibilitySchedule.Read.AzureADGroup", # PIM for Groups eligible members and owners (does the account need Entra ID P2)
+    "PrivilegedAssignmentSchedule.Read.AzureADGroup",  # PIM for Groups time-bound members and owners
+    "RoleManagementPolicy.Read.AzureADGroup",     # PIM for Groups activation approvers
+    "AccessReview.Read.All",                      # Access review reviewers and reviewed users
+    "EntitlementManagement.Read.All",             # Access package assignees
 
     # Cloud Licensing (beta — subscription lifecycle, trial detection, capacity queue)
     "CloudLicensing.Read.All",                    # Allotments, trial state, assignment errors, waiting members
@@ -181,6 +186,11 @@ $graphPermissionDescriptions = @{
     "Directory.Read.All"                      = "required alongside AuditLog.Read.All for sign-in log queries"
     "Policy.Read.All"                         = "Conditional Access policies -- risk-based CA detection"
     "RoleManagement.Read.Directory"           = "PIM eligible/active role assignments, admin role definitions"
+    "PrivilegedEligibilitySchedule.Read.AzureADGroup" = "PIM for Groups eligible members and owners -- read to see whether an account depends on Entra ID P2 before a downgrade is assessed"
+    "PrivilegedAssignmentSchedule.Read.AzureADGroup"  = "PIM for Groups time-bound members and owners -- same purpose"
+    "RoleManagementPolicy.Read.AzureADGroup"  = "PIM for Groups activation settings -- read to find who approves activations"
+    "AccessReview.Read.All"                   = "access reviews -- read to find reviewers and reviewed users"
+    "EntitlementManagement.Read.All"          = "access package assignments -- read to find assignees"
     "CloudLicensing.Read.All"                 = "subscription lifecycle, trial state, assignment errors, waiting members"
     "DeviceManagementManagedDevices.Read.All" = "enrolled device count per user (Intune shelfware detection)"
     "DeviceManagementApps.Read.All"           = "Intune app protection and app configuration policies -- read to see whether app protection without device enrollment depends on Intune"

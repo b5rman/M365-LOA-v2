@@ -2779,3 +2779,48 @@ Describe 'The orchestrator dispatches the five post-processors from postprocess/
         Test-Path -LiteralPath $target -PathType Leaf | Should -BeTrue -Because "the orchestrator joins the folder of $Name from its own folder and skips the script when it is not there: $($dispatch[0].Child)"
     }
 }
+
+Describe 'Orchestrator wiring -- the Entra governance evidence (Lane C)' {
+    # Get-EntraData returns EntraCollection's Get-EntraGovernanceEvidence result as EntraGovernance; the orchestrator computes $_entraGovernance BEFORE the TenantContext
+    # table (the collector's result when that is an IDictionary, else the NOT-RUN default) and the table carries it on one plain line. The statement is run against
+    # stand-ins for $EntraData, so what it DOES is pinned: a missing or malformed result reads NotRun for scenario 200, never "nobody depends on governance".
+    BeforeAll {
+        $egoErrors = $null
+        $script:egoAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot\..\Invoke-M365LOA.ps1").Path, [ref]$null, [ref]$egoErrors)
+        $script:egoParseErrors = @($egoErrors)
+        $tables = @($script:egoAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$TenantContext' -and $n.Right.Extent.Text.TrimStart().StartsWith('@{') }, $true))
+        $script:egoTable = $null
+        if ($tables.Count -eq 1) { $script:egoTable = $tables[0].Right.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true) }
+        $script:egoEntries = @()
+        if ($null -ne $script:egoTable) { $script:egoEntries = @($script:egoTable.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'EntraGovernance' }) }
+        $script:egoComputations = @($script:egoAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$_entraGovernance' }, $true))
+        $script:egoEvaluate = { param([string]$StatementText, $EntraData) Invoke-Expression $StatementText; $_entraGovernance }
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+    }
+    It 'parses; one table entry, a plain read of $_entraGovernance on one line; one computing statement, before the table; no other write of the key' {
+        $script:egoParseErrors.Count | Should -Be 0
+        $script:egoEntries.Count | Should -Be 1
+        $script:egoEntries[0].Item2.Extent.Text | Should -BeExactly '$_entraGovernance'
+        $script:egoEntries[0].Item1.Extent.StartLineNumber | Should -Be $script:egoEntries[0].Item2.Extent.EndLineNumber
+        $script:egoComputations.Count | Should -Be 1
+        $script:egoComputations[0].Extent.EndOffset | Should -BeLessThan $script:egoTable.Extent.StartOffset
+        @($script:egoAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match 'EntraGovernance' -and $n.Left.Extent.Text -ne '$_entraGovernance' }, $true)).Count | Should -Be 0
+    }
+    It 'passes the collector''s dictionary through unchanged' {
+        $evidence = @{ Family = 'EntraGovernance'; Loaded = $true; Marker = 'ZZ-collector' }
+        $out = & $script:egoEvaluate $script:egoComputations[0].Extent.Text @{ EntraGovernance = $evidence }
+        [object]::ReferenceEquals($out, $evidence) | Should -BeTrue
+    }
+    It 'gives the NOT-RUN default for a missing, null or non-dictionary result, and the reader calls that NotRun: <Name>' -ForEach @(
+        @{ Name = 'no key'; EntraData = @{} }
+        @{ Name = 'null'; EntraData = @{ EntraGovernance = $null } }
+        @{ Name = 'text'; EntraData = @{ EntraGovernance = 'Loaded' } }) {
+        $out = & $script:egoEvaluate $script:egoComputations[0].Extent.Text $EntraData
+        $out | Should -BeOfType ([hashtable])
+        $out.Loaded | Should -BeFalse
+        $out.Complete | Should -BeFalse
+        $out.FailureReason | Should -BeExactly 'NotRun'
+        (Test-EvidenceEnumerationComplete -Evidence $out) | Should -BeFalse
+        (Get-EntraGovernanceState -Ctx @{ UPN = 'a@contoso.com' } -Tenant @{ EntraGovernance = $out }).State | Should -Be 'NotRun'
+    }
+}

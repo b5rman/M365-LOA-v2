@@ -2231,5 +2231,95 @@ Describe 'App-Registration setup: the Intune app management permission (Lane B, 
             $run.Order[0] | Should -BeExactly 'declare'
             $run.Order[-1] | Should -BeExactly 'consent'
         }
+
+        It 'A re-run declares and grants the Lane C governance permission <_> on an app set up before it existed' -ForEach @(
+            'PrivilegedEligibilitySchedule.Read.AzureADGroup', 'PrivilegedAssignmentSchedule.Read.AzureADGroup', 'RoleManagementPolicy.Read.AzureADGroup',
+            'AccessReview.Read.All', 'EntitlementManagement.Read.All') {
+            $newName = $_
+            $run = Invoke-RerunOnExistingApp -NewName $newName
+            $graphBlock = @($run.Declared | Where-Object { $_.ResourceAppId -eq '00000003-0000-0000-c000-000000000000' })
+            $graphBlock.Count | Should -Be 1
+            @($graphBlock[0].ResourceAccess | ForEach-Object { $_.Id }) | Should -Contain "role-$newName" -Because 'the permission added by this release must be declared on the existing app'
+            $run.Created.Count | Should -Be 1 -Because 'every other permission already has its grant'
+            $run.Created[0] | Should -BeExactly "graph-resource-sp/role-$newName"
+            $run.Granted[$newName] | Should -Be 'Granted'
+        }
+    }
+}
+
+Describe 'App-Registration setup: the Entra governance permissions (Lane C)' {
+    # The governance collector reads PIM for Groups eligible and time-bound members and owners, PIM activation approvers, access-review reviewers and reviewed
+    # users and access-package assignees, which needs five application permissions. Owner decision 2026-11-02 ('Scopes are fine'): exactly these five, all READ
+    # ONLY; directory-role activation approvers use RoleManagement.Read.Directory, which the app already holds. No write or ReadWrite scope is added, and
+    # ReportSettings.ReadWrite.All stays the only ReadWrite permission. No Azure Resource Manager permission is requested (Azure-resource PIM is out of scope).
+    BeforeAll {
+        $govTokens = $null
+        $govErrors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $script:setupScriptPath).Path, [ref]$govTokens, [ref]$govErrors)
+        $script:govParseErrors = @($govErrors)
+        $script:govComments = @($govTokens | Where-Object { $_.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment })
+        $govAssignments = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $_.Left.VariablePath.UserPath -eq 'graphPermissions' })
+        $script:govAssignmentCount = $govAssignments.Count
+        $script:govNodes = @()
+        if ($govAssignments.Count -eq 1) {
+            $script:govNodes = @($govAssignments[0].Right.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true))
+        }
+        $script:govNames = @($script:govNodes | ForEach-Object { $_.Value })
+        $script:govScopes = @('PrivilegedEligibilitySchedule.Read.AzureADGroup', 'PrivilegedAssignmentSchedule.Read.AzureADGroup', 'RoleManagementPolicy.Read.AzureADGroup',
+            'AccessReview.Read.All', 'EntitlementManagement.Read.All')
+        $descriptionAssignments = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $_.Left.VariablePath.UserPath -eq 'graphPermissionDescriptions' })
+        $script:govDescriptions = @{}
+        if ($descriptionAssignments.Count -eq 1) {
+            $table = $descriptionAssignments[0].Right.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true)
+            foreach ($pair in $table.KeyValuePairs) {
+                $script:govDescriptions[[string]$pair.Item1.Value] = $pair.Item2.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true).Value
+            }
+        }
+    }
+
+    It 'Reads the parsed $graphPermissions array and its description table (non-vacuity)' {
+        $script:govParseErrors.Count | Should -Be 0
+        $script:govAssignmentCount | Should -Be 1
+        $script:govNames.Count | Should -BeGreaterThan 15
+        $script:govDescriptions.Count | Should -BeGreaterThan 15
+    }
+
+    It 'Requests <_> exactly once, after RoleManagement.Read.Directory in the approved order, with a comment on its own line' -ForEach @(
+        'PrivilegedEligibilitySchedule.Read.AzureADGroup', 'PrivilegedAssignmentSchedule.Read.AzureADGroup', 'RoleManagementPolicy.Read.AzureADGroup',
+        'AccessReview.Read.All', 'EntitlementManagement.Read.All') {
+        $name = $_
+        @($script:govNames | Where-Object { $_ -ceq $name }).Count | Should -Be 1
+        $anchor = [array]::IndexOf($script:govNames, 'RoleManagement.Read.Directory')
+        $anchor | Should -BeGreaterThan -1 -Because 'non-vacuity: the neighbouring entry must be found'
+        [array]::IndexOf($script:govNames, $name) | Should -Be ($anchor + 1 + [array]::IndexOf($script:govScopes, $name)) -Because 'the governance permissions sit together after the directory-role permission they extend'
+        $line = $script:govNodes[[array]::IndexOf($script:govNames, $name)].Extent.StartLineNumber
+        @($script:govComments | Where-Object { $_.Extent.StartLineNumber -eq $line }).Count | Should -Be 1 -Because 'every entry says why it is requested, in a comment on its own line'
+    }
+
+    It 'Asks for read access only: no ReadWrite form of a governance scope, ReportSettings.ReadWrite.All stays the only ReadWrite permission, no Azure scope' {
+        foreach ($name in $script:govScopes) { $script:govNames | Should -Not -Contain ($name -replace '\.Read\.', '.ReadWrite.') }
+        $readWrite = @($script:govNames | Where-Object { $_ -like '*ReadWrite*' })
+        $readWrite.Count | Should -Be 1
+        $readWrite[0] | Should -BeExactly 'ReportSettings.ReadWrite.All'
+        @($script:govNames | Where-Object { $_ -match '^(PrivilegedEligibilitySchedule|PrivilegedAssignmentSchedule|RoleManagementPolicy|AccessReview|EntitlementManagement)\.' }).Count |
+            Should -Be 5 -Because 'exactly the five approved scopes of these families'
+        @($script:govNames | Where-Object { $_ -match 'Azure(?!ADGroup)|user_impersonation|RoleManagement\.Read\.All' }).Count |
+            Should -Be 0 -Because 'Graph only: no Azure Resource Manager permission and no wider role-management scope'
+    }
+
+    It 'Describes <Name> in $graphPermissionDescriptions in words that say what it is read for' -ForEach @(
+        @{ Name = 'PrivilegedEligibilitySchedule.Read.AzureADGroup'; Words = 'PIM for Groups eligible members and owners' }
+        @{ Name = 'PrivilegedAssignmentSchedule.Read.AzureADGroup'; Words = 'PIM for Groups time-bound members and owners' }
+        @{ Name = 'RoleManagementPolicy.Read.AzureADGroup'; Words = 'who approves activations' }
+        @{ Name = 'AccessReview.Read.All'; Words = 'reviewers and reviewed users' }
+        @{ Name = 'EntitlementManagement.Read.All'; Words = 'access package assignments' }) {
+        $script:govDescriptions.ContainsKey($Name) | Should -BeTrue
+        $script:govDescriptions[$Name] | Should -Match ([regex]::Escape($Words))
     }
 }

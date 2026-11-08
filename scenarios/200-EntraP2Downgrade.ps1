@@ -118,6 +118,37 @@
         if (Test-SkuClaimedByPrior -PriorResults $priorResults `
                 -Tags @('SUITE_INVERSION', 'E5_CONSOLIDATION', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2' -HoldSafe) { return $null }
 
+        # Lane C (owner decisions 2026-11-02 and 2026-11-07): the Graph governance evidence -- PIM for Groups, PIM activation approvers, access reviews,
+        # access packages -- for THIS account (Helpers' Get-EntraGovernanceState). NotRun (the collector has not run) keeps every figure, confidence and
+        # sentence of this card exactly as before (evidence first): Get-EntraGovernanceText answers '' for every sentence then.
+        $gov200 = Get-EntraGovernanceState -Ctx $ctx -Tenant $tenant
+        $govText200 = Get-EntraGovernanceText -State $gov200
+        $govOpen200 = $gov200.State -in @('Present', 'Unknown')
+        # Zero-savings governance cards carry rec Priority 282 (the Savings-0 informational slot above 281 OVERLAPPING, 150's precedent), so the
+        # primary-category rule (Get-WinningRecommendation, lowest Priority wins) never makes one the headline over a card that books money; the scenario
+        # order is unchanged and 200 still runs before 232.
+        $govCardPriority200 = 282
+
+        # The whole-account route rule (Test-WholeAccountRouteBooked; tests/InformationalBesideRoute.Tests.ps1): beside a booked whole-account route the
+        # downgrade ADVICE stands down (the stand-downs below), but a governance dependency -- established, or left open by an unfinished read -- is a RISK of
+        # that route (removing the account's licences removes the Entra ID P2 the dependency needs), so it stays as a Savings-0 caveat. Absent and NotRun
+        # keep today's silence.
+        if ($govOpen200 -and (Test-WholeAccountRouteBooked $priorResults)) {
+            $caveat200 = [Recommendation]::new()
+            $caveatBody200 = if ($gov200.State -eq 'Present') {
+                "$($govText200.Use) Microsoft licensing requires Entra ID P2 or Microsoft Entra ID Governance for that use, so review it before the license is removed."
+            } else {
+                "$($govText200.Gap) Review that before the license is removed."
+            }
+            $caveat200.Text = "Another assessment books removing this account's licenses, the standalone Entra ID P2 included.$caveatBody200$($govText200.Azure)"
+            $caveat200.Savings = 0; $caveat200.Tier = 2; $caveat200.Confidence = 'Review'; $caveat200.Priority = $govCardPriority200
+            # Under Unknown the caveat is 200's withheld downgrade, so it carries the marker 232 follows: Test-WholeAccountRouteBooked reads a hold-blocked
+            # removal as a route (default readings), while 232 reads it hold-safe and stays live beside it, and without the marker its consolidation of this
+            # same Entra ID P2 would book on the unresolved evidence (Fable review F1).
+            if ($gov200.State -eq 'Unknown') { $caveat200.Metadata = @{ GovernanceUnresolved = $true } }
+            return $caveat200
+        }
+
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.
         # Matches the standard suppression set used by peer right-sizers.
@@ -181,25 +212,70 @@
         $p1PriceKnown = ($tenant -and $tenant.ContainsKey('SkuData') -and
             $tenant.SkuData -and $tenant.SkuData.ContainsKey('MonthlyPrices') -and
             $tenant.SkuData.MonthlyPrices.ContainsKey('AAD_PREMIUM'))
+        $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
+
+        # Lane C, complete presence: the account depends on a governance feature that needs Entra ID P2 or ID Governance. Savings 0, no FlaggedSkus stamp (so
+        # 232's consolidation, which keeps both, stays free to book on its own evidence), the dependency named feature by feature.
+        if ($gov200.State -eq 'Present') {
+            $presence200 = [Recommendation]::new()
+            $presence200.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo).$($govText200.Use)$($govText200.Requirement)$($govText200.Prerequisite)$($govText200.Azure)"
+            $presence200.Savings = 0; $presence200.Tier = 2; $presence200.Confidence = 'Review'; $presence200.Priority = $govCardPriority200
+            return $presence200
+        }
+
+        # Lane C, C-Unknown (owner 2026-11-07): the collector ran and an unfinished read leaves this account's dependency open. Savings 0, Confidence Review, the
+        # card stays visible, the ACTUAL gap is named (never "absent"), no FlaggedSkus stamp, and Metadata.GovernanceUnresolved tells 232 that its
+        # consolidation of this same Entra ID P2 rests on the same unresolved evidence (232 follows: 0 / Review / disclosure). The figure is shown only in the
+        # conditional voice ("would otherwise save about"), never the booking voice.
+        if ($gov200.State -eq 'Unknown') {
+            $unknownFigure200 = ''
+            if ($p1PriceKnown) {
+                $p1PriceU = Get-SkuMonthlyPrice "AAD_PREMIUM"
+                $deltaU = [math]::Round($p2Price - $p1PriceU, 2)
+                if ($deltaU -le 0) { return $null }
+                $annU = [math]::Round($deltaU * 12, 2)
+                $unknownFigure200 = " A downgrade to Entra ID P1 ($([char]0x20AC)$($p1PriceU.ToString('N2'))/mo) would otherwise save about $([char]0x20AC)$($annU.ToString('N2'))/yr, and it is not counted until this can be assessed."
+            } else {
+                $unknownFigure200 = ' The Entra ID P1 price is also missing from the loaded pricing data, so no figure is shown, and no saving is counted until both can be assessed.'
+            }
+            $unknownChecks200 = ''
+            if (-not $entraFeatureDataAvailable) {
+                $failedU = [System.Collections.Generic.List[string]]::new()
+                if (-not $pimLoaded200) { [void]$failedU.Add('PIM role eligibility') }
+                if (-not $adminLoaded200) { [void]$failedU.Add('admin role assignments') }
+                if (-not $caLoaded200) { [void]$failedU.Add('Risk-Based Conditional Access scope') }
+                $failedJoinedU = $failedU -join ' and '
+                $unknownChecks200 = " $($failedJoinedU.Substring(0,1).ToUpperInvariant())$($failedJoinedU.Substring(1)) could not be verified this run either (Graph fetch failed)."
+            }
+            $unknown200 = [Recommendation]::new()
+            $unknown200.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo).$($govText200.Gap)$unknownChecks200$unknownFigure200$($govText200.Azure)"
+            $unknown200.Savings = 0; $unknown200.Tier = 2; $unknown200.Confidence = 'Review'; $unknown200.Priority = $govCardPriority200
+            $unknown200.Metadata = @{ GovernanceUnresolved = $true }
+            return $unknown200
+        }
+
         if (-not $p1PriceKnown) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Has standalone Entra ID P2 and Entra ID P1 is the downgrade target, but the Entra ID P1 price is missing from the loaded pricing data. Savings cannot be calculated; verify the target price and confirm admin role, PIM eligibility, and Risk-Based Conditional Access requirements before downgrading."
+            $rec.Text = "Has standalone Entra ID P2 and Entra ID P1 is the downgrade target, but the Entra ID P1 price is missing from the loaded pricing data. Savings cannot be calculated; verify the target price and confirm admin role, PIM eligibility, and Risk-Based Conditional Access requirements before downgrading.$($govText200.Absent)$($govText200.Azure)"
             $rec.Savings = 0; $rec.Tier = 2; $rec.Confidence = 'Review'
             return $rec
         }
 
-        $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
         $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
         $savings = [math]::Round($p2Price - $p1Price, 2)
         if ($savings -le 0) { return $null }
 
         $annSavings = [math]::Round($savings * 12, 2)
+        # Lane C, complete absence: today's figure, confidence and stamp, plus one sentence naming exactly the features read and the Azure exclusion, set
+        # before the money sentence (the dashboards lift a closing "Savings:" sentence into the badge). '' for both while the collector has not run, so the
+        # card is byte-identical to before.
+        $govInsert200 = "$($govText200.Absent)$($govText200.Azure)"
         $rec = [Recommendation]::new()
         if ($entraFeatureDataAvailable) {
             # "(no directory-role PIM eligibility)", not "(no PIM)": this card reads admin roles, directory-role PIM eligibility and activation, and
             # risk-based CA. PIM for Groups, activation approvers, access reviews and access packages are never read, so a bare "no PIM" claimed more
             # than was checked. TEXT ONLY: the figure, the confidence and the stamp below are untouched.
-            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering.$govInsert200 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Confidence = 'Medium'
         } else {
             # Self-review fix: only name a check as a confirmed negative when its OWN fetch
@@ -224,7 +300,7 @@
             # runs only when at least one of the three fetches did not load.
             $failedJoined200 = $failedChecks -join ' and '
             $failedList200 = "$($failedJoined200.Substring(0,1).ToUpperInvariant())$($failedJoined200.Substring(1))"
-            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). $($confirmedNote)$failedList200 could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). $($confirmedNote)$failedList200 could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering.$govInsert200 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Confidence = 'Review'
         }
         # BF-016 single-claimant plumbing: name the standalone P2 this rec's euros are

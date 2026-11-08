@@ -548,7 +548,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($t in $script:grid.Traits.Keys) {
             foreach ($k in $script:grid.Traits[$t].Keys) {
                 if (-not $k.StartsWith('_')) { $script:ctxProps | Should -Contain $k -Because "trait $t sets $k" }
-                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData', '_IntuneAppProtection', '_LicenseStates') | Should -Contain $k -Because "the worker knows only these ops" }
+                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData', '_IntuneAppProtection', '_EntraGovernance', '_LicenseStates') | Should -Contain $k -Because "the worker knows only these ops" }
             }
         }
     }
@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 384 -Because '348 before Lane B (24 Intune evidence shapes) and Lane D (12 licence-state shapes)'
+        $script:grid.Shapes.Count | Should -Be 394 -Because '348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes)'
         $script:grid.Stacks.Count | Should -Be 245
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 376320
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 386120
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -5956,5 +5956,57 @@ foreach ($case in $in.cases) {
         $dated | Should -BeGreaterThan 50 -Because 'non-vacuity: most of them carry a date'
         # The plain twins: a user with NO assignment rows gets the empty map from production too.
         @($production['nonGuestEmailOnly|SPE_E3'].same.Keys).Count | Should -Be 0
+    }
+}
+
+Describe 'SeatSweep.Worker.ps1 -- the Entra governance evidence op _EntraGovernance (Lane C)' {
+    BeforeAll {
+        # The converter is a plain function of the worker script: lift it off the AST and define it here, so the test runs the worker's own code.
+        $workerPath = Join-Path $PSScriptRoot '..\tools\SeatSweep.Worker.ps1'
+        $workerErrors = $null
+        $workerAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $workerPath).Path, [ref]$null, [ref]$workerErrors)
+        $script:egwParseErrors = @($workerErrors)
+        $script:egwFunction = @($workerAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertTo-SweepEntraGovernance' }, $true))
+        if ($script:egwFunction.Count -eq 1) { . ([scriptblock]::Create($script:egwFunction[0].Extent.Text)) }
+        $script:egwGrid = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\tools\SeatSweep.Grid.psd1') -SkipLimitCheck
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+    }
+    It 'the worker defines the converter once and parses (non-vacuity)' {
+        $script:egwParseErrors.Count | Should -Be 0
+        $script:egwFunction.Count | Should -Be 1
+    }
+    It 'every gov* trait builds the collector''s object and reads as its documented state for the base UPN: <Trait> -> <State>' -ForEach @(
+        @{ Trait = 'govAbsent'; State = 'Absent' }
+        @{ Trait = 'govPresent'; State = 'Present' }
+        @{ Trait = 'govUnknownScope'; State = 'Unknown' }
+        @{ Trait = 'govUnknownDiscovery'; State = 'Unknown' }
+        @{ Trait = 'govSettled'; State = 'Absent' }
+        @{ Trait = 'govNamed'; State = 'Unknown' }) {
+        $plain = $script:egwGrid.Traits[$Trait]['_EntraGovernance']
+        $evidence = ConvertTo-SweepEntraGovernance -Plain $plain -Trait $Trait
+        $evidence.Family | Should -BeExactly 'EntraGovernance'
+        $evidence.DependentUpns['PimGroups'].Comparer.Equals('A@X.COM', 'a@x.com') | Should -BeTrue
+        $evidence.UnresolvedAllExcept.GetType().Name | Should -Be 'List`1'
+        (Get-EntraGovernanceState -Ctx @{ UPN = 'testuser@contoso.com' } -Tenant @{ EntraGovernance = $evidence }).State | Should -Be $State
+    }
+    It 'ten gov shapes, each the active or dormant base seat (one on a litigation hold) plus one gov trait' {
+        $shapes = @($script:egwGrid.Shapes.Keys | Where-Object { $_ -like '*Gov*' })
+        $shapes.Count | Should -Be 10
+        foreach ($name in $shapes) {
+            $traits = @($script:egwGrid.Shapes[$name])
+            $traits.Count | Should -BeIn @(2, 3)
+            $traits[0] | Should -BeIn @('active', 'dormant')
+            if ($traits.Count -eq 3) { $traits[1] | Should -Be 'hold' }
+            $traits[-1] | Should -BeLike 'gov*'
+        }
+    }
+    It 'refuses a state no run produces: <Name>' -ForEach @(
+        @{ Name = 'complete with a reason'; Plain = @{ Loaded = $true; Complete = $true; FeatureReasons = @{ PimGroups = 'Partial'; Approvers = ''; AccessReviews = ''; AccessPackages = '' } } }
+        @{ Name = 'incomplete without a reason'; Plain = @{ Loaded = $true; Complete = $false; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = ''; AccessPackages = '' } } }
+        @{ Name = 'a reason that records nothing open'; Plain = @{ Loaded = $true; Complete = $false; FeatureReasons = @{ PimGroups = 'Partial'; Approvers = ''; AccessReviews = ''; AccessPackages = '' } } }
+        @{ Name = 'a flag stated as text'; Plain = @{ Loaded = 'True'; Complete = $true; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = ''; AccessPackages = '' } } }
+        @{ Name = 'a feature left out'; Plain = @{ Loaded = $true; Complete = $true; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = '' } } }
+        @{ Name = 'a field the evidence does not have'; Plain = @{ Loaded = $true; Complete = $true; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = ''; AccessPackages = '' }; PolicyCount = 0 } }) {
+        { ConvertTo-SweepEntraGovernance -Plain $Plain -Trait 'zz' } | Should -Throw "*Trait 'zz'*"
     }
 }

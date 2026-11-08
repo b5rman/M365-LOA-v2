@@ -1530,9 +1530,9 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         [object]::ReferenceEquals($global:LoaMamEntraArgs.IdToUpn, $idToUpn) | Should -BeTrue -Because 'the collector gets SkuInventoryData.IdToUpn itself'
         [object]::ReferenceEquals($global:LoaMamEntraArgs.SkippedWarnings, $warnings) | Should -BeTrue -Because 'and the run''s own skipped-data list, so a warning it adds reaches the end-of-run summary'
     }
-    It 'with the real collector over empty lists returns a complete, empty evidence and exactly one key more than before' {
+    It 'with the real collector over empty lists returns a complete, empty evidence and exactly one key more than before (and Lane C''s EntraGovernance beside it)' {
         $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
-        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' | Sort-Object)
+        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' + 'EntraGovernance' | Sort-Object)
         $evidence = $result.IntuneAppProtection
         ($evidence -is [System.Collections.IDictionary]) | Should -BeTrue
         $evidence.Family | Should -BeExactly 'IntuneAppProtection'
@@ -1550,6 +1550,17 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         $header | Should -BeGreaterThan ($device + 1) -Because 'the managed device block prints its result line first'
         $lines[$header + 1] | Should -BeExactly '0 Intune app management policies found (complete).'
     }
+    It 'hands the governance collector the token''s permissions from Get-MgContext, and none when the context cannot be read (Lane C)' {
+        Mock Get-EntraGovernanceEvidence -ModuleName EntraCollection { $global:LoaMamEntraArgs = @{ Scopes = $GrantedScopes; Bound = ($null -ne $GrantedScopes) }; @{ Family = 'EntraGovernance' } }
+        Mock Get-MgContext -ModuleName EntraCollection { [pscustomobject]@{ AuthType = 'AppOnly'; Scopes = @('AccessReview.Read.All', 'Group.Read.All') } }
+        $null = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $global:LoaMamEntraArgs.Bound | Should -BeTrue
+        @($global:LoaMamEntraArgs.Scopes) | Should -Be @('AccessReview.Read.All', 'Group.Read.All')
+        Mock Get-MgContext -ModuleName EntraCollection { throw 'ZZCANARY-context alice@contoso.com' }
+        $null = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $global:LoaMamEntraArgs.Bound | Should -BeTrue
+        @($global:LoaMamEntraArgs.Scopes).Count | Should -Be 0 -Because 'an unreadable token is no permission, never every permission'
+    }
     It 'a collector that fails inside gives Loaded true, Complete false, FailureReason Error, with every other key and flag intact and the message nowhere' {
         Mock Read-GraphListComplete -ModuleName EntraCollection { throw 'ZZCANARY-reader-boom alice@contoso.com' }
         $warnings = [System.Collections.Generic.List[string]]::new()
@@ -1563,8 +1574,11 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         $result.AdminRolesLoaded | Should -BeTrue
         $result.CaDataLoaded | Should -BeTrue
         $result.ManagedDevicesLoaded | Should -BeTrue
-        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' | Sort-Object)
-        $warnings.Count | Should -Be 1
+        @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' + 'EntraGovernance' | Sort-Object)
+        # Lane C: the governance collector reads through the same reader, so it fails the same way and says so in its own warning (one each).
+        $result.EntraGovernance.Loaded | Should -BeTrue
+        $result.EntraGovernance.Complete | Should -BeFalse
+        $warnings.Count | Should -Be 2
         (@($all | Where-Object { $_ -isnot [hashtable] } | ForEach-Object { [string]$_ }) -join ';') + ($warnings -join ';') | Should -Not -Match 'ZZCANARY|alice|contoso'
     }
 }

@@ -449,12 +449,89 @@ function ConvertTo-SweepIntuneAppProtection {
     }
 }
 
+function ConvertTo-SweepEntraGovernance {
+    # The Entra governance evidence of one seat's tenant (Lane C), built from a trait's PLAIN-DATA form (the worker op _EntraGovernance): the hashtable
+    # EntraCollection's Get-EntraGovernanceEvidence returns, with the same keys and the same types -- real booleans, [string[]] lists, case-insensitive UPN sets
+    # per feature, a List of @{ Feature; Except } entries. Required: Loaded, Complete and FeatureReasons (each of the four features -> '' or its reason).
+    # Optional: DependentUpns and UnresolvedUpns (feature -> UPNs), UnresolvedAllExcept (@( @{ Feature; Except = @(UPNs) } )), GroupDiscoveryComplete. A form
+    # no run produces is refused: a complete read with a reason, an incomplete one without, a feature with a reason that recorded nothing open.
+    param([Parameter(Mandatory)][hashtable]$Plain, [Parameter(Mandatory)][string]$Trait)
+    $features = @('PimGroups', 'Approvers', 'AccessReviews', 'AccessPackages')
+    $fields = @('Loaded', 'Complete', 'FeatureReasons', 'DependentUpns', 'UnresolvedUpns', 'UnresolvedAllExcept', 'GroupDiscoveryComplete')
+    foreach ($key in $Plain.Keys) { if ($key -notin $fields) { throw "Trait '$Trait': _EntraGovernance names '$key', which is not a field of the evidence (the fields: $($fields -join ', '))" } }
+    foreach ($key in 'Loaded', 'Complete', 'FeatureReasons') { if (-not $Plain.ContainsKey($key)) { throw "Trait '$Trait': _EntraGovernance must state '$key'" } }
+    foreach ($key in 'Loaded', 'Complete', 'GroupDiscoveryComplete') {
+        if ($Plain.ContainsKey($key) -and $Plain[$key] -isnot [bool]) { throw "Trait '$Trait': _EntraGovernance.$key must be a real `$true or `$false" }
+    }
+    if ($Plain['FeatureReasons'] -isnot [hashtable]) { throw "Trait '$Trait': _EntraGovernance.FeatureReasons must be a table of feature -> reason" }
+    $reasons = @{}
+    foreach ($feature in $features) {
+        if (-not $Plain['FeatureReasons'].ContainsKey($feature) -or $Plain['FeatureReasons'][$feature] -isnot [string]) { throw "Trait '$Trait': _EntraGovernance.FeatureReasons must state '$feature' as text ('' when it was read completely)" }
+        $reasons[$feature] = $Plain['FeatureReasons'][$feature]
+    }
+    $toSets = {
+        param([string]$Field)
+        $sets = @{}
+        foreach ($feature in $features) { $sets[$feature] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+        if ($Plain.ContainsKey($Field)) {
+            if ($Plain[$Field] -isnot [hashtable]) { throw "Trait '$Trait': _EntraGovernance.$Field must be a table of feature -> UPNs" }
+            foreach ($feature in $Plain[$Field].Keys) {
+                if ($feature -notin $features) { throw "Trait '$Trait': _EntraGovernance.$Field names '$feature', which is not a feature" }
+                foreach ($upn in @($Plain[$Field][$feature])) {
+                    if ($upn -isnot [string] -or [string]::IsNullOrWhiteSpace($upn)) { throw "Trait '$Trait': _EntraGovernance.$Field.$feature holds an entry that is not text, or is blank" }
+                    [void]$sets[$feature].Add($upn.Trim().ToLowerInvariant())
+                }
+            }
+        }
+        return $sets
+    }
+    $dependents = & $toSets 'DependentUpns'
+    $named = & $toSets 'UnresolvedUpns'
+    $allExcept = [System.Collections.Generic.List[hashtable]]::new()
+    if ($Plain.ContainsKey('UnresolvedAllExcept')) {
+        if ($Plain['UnresolvedAllExcept'] -isnot [array]) { throw "Trait '$Trait': _EntraGovernance.UnresolvedAllExcept must be an array of @{ Feature = ...; Except = @(...) }" }
+        foreach ($entry in $Plain['UnresolvedAllExcept']) {
+            if ($entry -isnot [hashtable] -or @($entry.Keys | Where-Object { $_ -notin @('Feature', 'Except') }).Count -gt 0 -or $entry['Feature'] -notin $features) {
+                throw "Trait '$Trait': _EntraGovernance.UnresolvedAllExcept holds an entry that is not @{ Feature = <a feature>; Except = @(...) }"
+            }
+            $except = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($upn in @($entry['Except'])) { if ($upn -is [string] -and $upn.Trim() -ne '') { [void]$except.Add($upn.Trim().ToLowerInvariant()) } }
+            $allExcept.Add(@{ Feature = [string]$entry['Feature']; Except = $except })
+        }
+    }
+    $unread = [string[]]@($features | Where-Object { $reasons[$_] -ne '' })
+    if ($Plain['Complete'] -and $unread.Count -gt 0) { throw "Trait '$Trait': _EntraGovernance is Complete but states a feature reason" }
+    if (-not $Plain['Complete'] -and $unread.Count -eq 0) { throw "Trait '$Trait': _EntraGovernance is not Complete, so a feature must state its reason" }
+    foreach ($feature in $unread) {
+        $accounted = ($named[$feature].Count -gt 0) -or (@($allExcept | Where-Object { $_.Feature -eq $feature }).Count -gt 0)
+        if (-not $accounted) { throw "Trait '$Trait': _EntraGovernance.$feature is not complete but records nothing open (the collector always does)" }
+    }
+    $discovery = ($reasons['PimGroups'] -eq '')
+    if ($Plain.ContainsKey('GroupDiscoveryComplete')) { $discovery = [bool]$Plain['GroupDiscoveryComplete'] }
+    $failure = ''
+    if ($unread.Count -gt 0) { $failure = $reasons[$unread[0]] }
+    return @{
+        Family                 = 'EntraGovernance'
+        Loaded                 = [bool]$Plain['Loaded']
+        Complete               = [bool]$Plain['Complete']
+        FailureReason          = $failure
+        UnreadSources          = $unread
+        FeatureReasons         = $reasons
+        GroupDiscoveryComplete = $discovery
+        CandidateGroupCount    = 0
+        PimGroupCount          = 0
+        DependentUpns          = $dependents
+        UnresolvedUpns         = $named
+        UnresolvedAllExcept    = $allExcept
+    }
+}
+
 # What a trait's _Tenant may not set and its _TenantData may not add. The worker builds these per
 # seat from the swept tree's catalogue (SkuData), an axis (TenantFamily; the PstnData state's keys
 # and token) or another op (Lookups: _MacActivation; the two disabled-plan maps: _DisabledPlans; IntuneAppProtection: _IntuneAppProtection),
 # and AvailableData only ever grows, through _TenantData -- a _Tenant value would REPLACE the
 # grid's tokens and quietly turn every data-gated scenario off on that seat.
-$tenantOpReservedKeys = @('SkuData', 'TenantFamily', 'AvailableData', 'Lookups', 'UserDisabledPlansMap', 'UserLicenseOffTokensMap', 'IntuneAppProtection')
+$tenantOpReservedKeys = @('SkuData', 'TenantFamily', 'AvailableData', 'Lookups', 'UserDisabledPlansMap', 'UserLicenseOffTokensMap', 'IntuneAppProtection', 'EntraGovernance')
 if ($grid.ContainsKey('TenantWithPstn')) { $tenantOpReservedKeys += @($grid.TenantWithPstn.Keys) }
 $tenantOpReservedTokens = @('PstnData')
 
@@ -547,6 +624,8 @@ function New-SweepContext {
     # The Intune app-protection evidence a trait states as plain data (the later trait wins, as for a property), and the trait that stated it; the loop converts it for each seat.
     $intuneAppProtection = $null
     $intuneAppProtectionTrait = ''
+    $entraGovernance = $null
+    $entraGovernanceTrait = ''
     # The shape's licence-state table (_LicenseStates): part number -> spec, merged across its traits, a later trait's value for the
     # same key winning. '*' stands for every held part number the table does not name. Case-insensitive like the maps it feeds.
     $licenseStates = @{}
@@ -580,6 +659,11 @@ function New-SweepContext {
                 if ($bag[$k] -isnot [hashtable]) { throw "Trait '$traitName': _IntuneAppProtection must be a hashtable of the evidence's plain-data fields" }
                 $intuneAppProtection = $bag[$k]
                 $intuneAppProtectionTrait = $traitName
+            }
+            elseif ($k -eq '_EntraGovernance') {
+                if ($bag[$k] -isnot [hashtable]) { throw "Trait '$traitName': _EntraGovernance must be a hashtable of the evidence's plain-data fields" }
+                $entraGovernance = $bag[$k]
+                $entraGovernanceTrait = $traitName
             }
             elseif ($k -eq '_LicenseStates') {
                 # A spec is an AGE in days (a number: the row's date is the run's instant less that many days, so a negative age is a date in the
@@ -721,7 +805,8 @@ function New-SweepContext {
     $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
     return @{ Ctx = $ctx; MacActivation = $mac; DisabledPlans = $disabledPlans; LicenseOffTokens = $licenseOffTokens
               Tenant = $tenantData; TenantData = $tenantTokens.ToArray()
-              IntuneAppProtection = $intuneAppProtection; IntuneAppProtectionTrait = $intuneAppProtectionTrait }
+              IntuneAppProtection = $intuneAppProtection; IntuneAppProtectionTrait = $intuneAppProtectionTrait
+              EntraGovernance = $entraGovernance; EntraGovernanceTrait = $entraGovernanceTrait }
 }
 
 # The Dynamics 365 cost a Tier-1 sign-in route CLAIMED into the seat's figure (Metadata.ClaimsUnassessedCost, written by Helpers'
@@ -790,6 +875,10 @@ foreach ($family in $families) {
                 # that is how every scenario reads a collector that never ran (the key is absent from the TenantContext of a tree from before the collector, and of this grid's older seats).
                 if ($null -ne $built.IntuneAppProtection) {
                     $tenant['IntuneAppProtection'] = ConvertTo-SweepIntuneAppProtection -Plain $built.IntuneAppProtection -Trait $built.IntuneAppProtectionTrait
+                }
+                # The Entra governance evidence a trait stated (Lane C), the same rule: a seat whose traits state none gets NO key (the collector never ran).
+                if ($null -ne $built.EntraGovernance) {
+                    $tenant['EntraGovernance'] = ConvertTo-SweepEntraGovernance -Plain $built.EntraGovernance -Trait $built.EntraGovernanceTrait
                 }
                 # The audit-log fields, stamped by the swept tree's own Set-AuditLogContextFields exactly as the orchestrator calls it
                 # (Invoke-M365LOA.ps1: the context, the account's UPN as the profile's lookup key, the TenantContext): after the tenant
