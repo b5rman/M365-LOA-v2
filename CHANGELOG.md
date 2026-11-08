@@ -20,8 +20,8 @@ Pester test count the change was gated on. The current release is summarised in
   compliance finding move to the named Other savings line. No account's booked saving or card
   changes, and the subtotals plus Other savings, the unassigned pool and tenant right-sizing still
   add up to Estimated Optimization Potential exactly. A row that books a saving without a valid
-  tier now stops the executive summary with an error naming its category, instead of guessing the
-  tier from the category; the per-user CSV is still written.
+  tier now stops the run after the CSVs are written, with an error naming its category, instead
+  of the tier being guessed from the category.
 
 - **Dormant admin accounts count in Tier 1.** The dormant-admin card (tag `DORMANT_ADMIN`, category
   `Dormant Admin Review`) is a Tier 1 card: it books the admin account's whole licence. Its category
