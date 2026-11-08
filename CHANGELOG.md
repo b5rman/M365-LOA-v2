@@ -16,10 +16,12 @@ Pester test count the change was gated on. The current release is summarised in
   registrations need them granted with admin consent before the next run: re-run the app registration
   setup script, or add them by hand and grant admin consent. Until consent is granted, the run
   continues with a warning, and these cards book no saving and are held at Review, with the figure
-  shown for comparison only: Microsoft 365 E3 to Office 365 E1, the Exchange-only downgrade and
-  Business Premium to Business Standard (on accounts where no other held licence keeps Intune), and
-  the Entra ID P2 to P1 downgrade and the Entra Suite consolidation that follows it. The bullets
-  further down give the detail of each.
+  shown for comparison only: Microsoft 365 E3 to Office 365 E1, the Exchange-only downgrade of a
+  suite that includes Intune and Business Premium to Business Standard (on accounts where no other
+  held licence keeps Intune), and the Entra ID P2 to P1 downgrade. The Entra Suite consolidation that
+  follows it also books no saving, unless the read of who approves PIM activations for Microsoft
+  Entra roles, which needs no new permission, finds a dependency; it then books on its own figure.
+  The bullets further down give the detail of each.
 
 - **Kiosk already held.** Where another held licence already includes an Exchange Online Kiosk
   mailbox (Microsoft 365 F3, Office 365 F3, their EEA editions without Teams, or a standalone
