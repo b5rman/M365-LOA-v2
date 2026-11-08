@@ -404,7 +404,16 @@ function Get-EntraData {
             if (@(([string]$entry.Value) -split ';\s*' | ForEach-Object { $_.Trim() }) -contains 'AAD_PREMIUM_P2') { $governanceSubjects.Add([string]$entry.Key) }
         }
     }
-    $entraGovernance = Get-EntraGovernanceEvidence -IdToUpn $idToUpn -SubjectUpns $governanceSubjects.ToArray() -SkippedWarnings $SkippedWarnings
+    # The token's permissions: for Connect-LOA's app-only connection Get-MgContext's Scopes are the token's application roles. Unreadable means none, so
+    # every governance feature reads as consent missing, never as absent.
+    $governanceScopes = @()
+    try {
+        $mgContext = Get-MgContext -ErrorAction Stop
+        if ($null -ne $mgContext) { $governanceScopes = @($mgContext.Scopes | ForEach-Object { [string]$_ }) }
+    } catch {
+        Write-Log "Entra governance: the Graph token's permissions could not be read ($($_.Exception.GetType().Name)); every governance feature counts as consent missing" -Level WARN
+    }
+    $entraGovernance = Get-EntraGovernanceEvidence -IdToUpn $idToUpn -SubjectUpns $governanceSubjects.ToArray() -GrantedScopes $governanceScopes -SkippedWarnings $SkippedWarnings
 
     return @{
         PimEligibleRoles       = $lkpPimEligibleRoles
@@ -848,6 +857,14 @@ function Get-IntuneAppProtectionEvidence {
 # Approvers = the people who approve PIM activations (directory roles and PIM-managed groups), AccessReviews = reviewers and reviewed users of a live review,
 # AccessPackages = users with a delivered access-package assignment. Directory-role PIM and admin roles are read by Get-EntraData itself (PimDataLoaded).
 $script:EntraGovernanceFeatures = @('PimGroups', 'Approvers', 'AccessReviews', 'AccessPackages')
+# The application permissions each feature's reads need (Learn, the List pages of these APIs; the ReadWrite twin grants the read too). Approvers' directory-role
+# policies need only RoleManagement.Read.Directory, which a refusal (403) still detects; the permission named here is the one its group policies need.
+$script:EntraGovernanceFeatureScopes = @{
+    PimGroups      = @('PrivilegedEligibilitySchedule.Read.AzureADGroup', 'PrivilegedAssignmentSchedule.Read.AzureADGroup')
+    Approvers      = @('RoleManagementPolicy.Read.AzureADGroup')
+    AccessReviews  = @('AccessReview.Read.All')
+    AccessPackages = @('EntitlementManagement.Read.All')
+}
 # Access review instance states with no current reviewers or reviewed users: finished (Completed, AutoReviewed -- v1.0 accessReviewInstance status --
 # and Applied), or not started yet. Any other state, a blank one and AutoReviewing included, is read.
 $script:EntraGovernanceIdleReviewStates = @('Completed', 'AutoReviewed', 'Applied', 'NotStarted')
@@ -891,7 +908,8 @@ function Get-EntraGovernanceEvidence {
           Complete                [bool] every feature read completely and every reach resolved
           FailureReason           '' when Complete; else the first open feature's reason, in feature order
           UnreadSources           [string[]] the features not complete, in feature order
-          FeatureReasons          [hashtable] feature -> '' or the FIRST reason it is not complete: 'MissingScope' (consent missing), 'PagingFailure' (a later
+          FeatureReasons          [hashtable] feature -> '' or the FIRST reason it is not complete: 'MissingScope' (consent missing: its permission
+                                  is not on the token, or its first read was refused), 'PagingFailure' (a later
                                   page failed), 'MalformedPage', 'Partial' (a page cap, a repeated next link, or a group whose members were not all read),
                                   'Error' (a list failed at its first page with another status, or an unexpected error), 'GroupDiscovery' (PIM-managed groups
                                   could not all be found: the groups list or a group's own PIM list was not read to its end), 'Unidentified' (a participant
@@ -909,6 +927,11 @@ function Get-EntraGovernanceEvidence {
     .PARAMETER SubjectUpns
         The accounts whose reach must be settled when a group's members could not all be read (the Entra ID P2 holders). Optional; without it every
         unfinished group read leaves the feature open for every account.
+    .PARAMETER GrantedScopes
+        The permissions on the Graph token (Get-EntraData passes Get-MgContext's Scopes: for the app-only connection the token's application roles). A
+        feature whose permission in $script:EntraGovernanceFeatureScopes (or its ReadWrite twin) is not here is MissingScope and is not read, even though
+        Graph may answer it: probe run 1 (2026-11-08) saw the PIM for Groups by-group lists and the access-package list answer 200 without them. Omitted or
+        $null means no permission is known, so every feature is MissingScope: an unknown token never reads as an absence.
     .PARAMETER SkippedWarnings
         Skipped data warnings list; at most one entry is added.
     #>
@@ -916,6 +939,7 @@ function Get-EntraGovernanceEvidence {
     param(
         [Parameter(Mandatory)][AllowNull()][System.Collections.IDictionary]$IdToUpn,
         [AllowNull()][AllowEmptyCollection()][string[]]$SubjectUpns = @(),
+        [AllowNull()][AllowEmptyCollection()][string[]]$GrantedScopes = $null,
         [System.Collections.Generic.List[string]]$SkippedWarnings
     )
 
@@ -1041,13 +1065,26 @@ function Get-EntraGovernanceEvidence {
         }
     }
 
+    # A feature whose permission is not on the token is consent missing and is not read: a 200 without that permission proves nothing (probe run 1).
+    $granted = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($scope in @($GrantedScopes)) { if ($scope -is [string] -and $scope.Trim() -ne '') { [void]$granted.Add($scope.Trim()) } }
+    $gated = @{}
+    foreach ($feature in $features) {
+        $missing = @($script:EntraGovernanceFeatureScopes[$feature] | Where-Object { -not $granted.Contains($_) -and -not $granted.Contains(($_ -replace '\.Read\.', '.ReadWrite.')) })
+        if ($missing.Count -gt 0) { $gated[$feature] = $true; Add-GovOpenAll $feature 'MissingScope' }
+    }
+
     try {
         # -- PimGroups: the groups that can be PIM-managed, then each one by id --
         $discoveryOk = $true
-        $groupsRead = Read-GraphListComplete -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,onPremisesSyncEnabled&$top=999'
-        if ($groupsRead.Complete -ne $true) {
-            $discoveryOk = $false
-            if ($groupsRead.FailureReason -eq 'MissingScope') { Add-GovOpenAll 'PimGroups' 'MissingScope' } else { Add-GovOpenAll 'PimGroups' 'GroupDiscovery' }
+        $groupsRead = @{ Items = @(); Complete = $true }
+        if ($gated.ContainsKey('PimGroups')) { $discoveryOk = $false }
+        else {
+            $groupsRead = Read-GraphListComplete -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,onPremisesSyncEnabled&$top=999'
+            if ($groupsRead.Complete -ne $true) {
+                $discoveryOk = $false
+                if ($groupsRead.FailureReason -eq 'MissingScope') { Add-GovOpenAll 'PimGroups' 'MissingScope' } else { Add-GovOpenAll 'PimGroups' 'GroupDiscovery' }
+            }
         }
         $candidates = [System.Collections.Generic.List[string]]::new()
         foreach ($group in $groupsRead.Items) {
@@ -1095,21 +1132,27 @@ function Get-EntraGovernanceEvidence {
         # Approvers of a PIM-managed group nobody found are approvers nobody read.
         if (-not $discoveryOk) { Add-GovOpenAll 'Approvers' 'GroupDiscovery' }
         $policyFirst = $true
-        foreach ($groupId in $pimGroups) {
-            $read = Read-GraphListComplete -Uri ('v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''' + $groupId + ''' and scopeType eq ''Group''&$expand=rules')
-            if ($read.Complete -ne $true) {
-                $reason = Get-GovListReason $read $policyFirst
-                Add-GovOpenAll 'Approvers' $reason
-                if ($reason -eq 'MissingScope') { break }
+        # The directory-role policies above need only RoleManagement.Read.Directory; the group policies need the PIM for Groups policy permission.
+        if (-not $gated.ContainsKey('Approvers')) {
+            foreach ($groupId in $pimGroups) {
+                $read = Read-GraphListComplete -Uri ('v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''' + $groupId + ''' and scopeType eq ''Group''&$expand=rules')
+                if ($read.Complete -ne $true) {
+                    $reason = Get-GovListReason $read $policyFirst
+                    Add-GovOpenAll 'Approvers' $reason
+                    if ($reason -eq 'MissingScope') { break }
+                }
+                $policyFirst = $false
+                foreach ($policy in $read.Items) { Add-GovApprover $policy }
             }
-            $policyFirst = $false
-            foreach ($policy in $read.Items) { Add-GovApprover $policy }
         }
         [void]$finished.Add('Approvers')
 
         # -- AccessReviews: definitions, instances, and for every instance that is not idle its reviewers and reviewed users --
-        $definitions = Read-GraphListComplete -Uri 'v1.0/identityGovernance/accessReviews/definitions?$select=id,status'
-        if ($definitions.Complete -ne $true) { Add-GovOpenAll 'AccessReviews' (Get-GovListReason $definitions $true) }
+        $definitions = @{ Items = @(); Complete = $true }
+        if (-not $gated.ContainsKey('AccessReviews')) {
+            $definitions = Read-GraphListComplete -Uri 'v1.0/identityGovernance/accessReviews/definitions?$select=id,status'
+            if ($definitions.Complete -ne $true) { Add-GovOpenAll 'AccessReviews' (Get-GovListReason $definitions $true) }
+        }
         foreach ($definition in $definitions.Items) {
             $definitionId = Get-GovId (Get-IntuneAppItemValue -Item $definition -Key 'id')
             if ($definitionId -eq '') { Add-GovOpenAll 'AccessReviews' 'Unidentified'; continue }
@@ -1149,8 +1192,11 @@ function Get-EntraGovernanceEvidence {
         [void]$finished.Add('AccessReviews')
 
         # -- AccessPackages: delivered assignments and their target --
-        $assignments = Read-GraphListComplete -Uri 'v1.0/identityGovernance/entitlementManagement/assignments?$filter=state eq ''Delivered''&$expand=target'
-        if ($assignments.Complete -ne $true) { Add-GovOpenAll 'AccessPackages' (Get-GovListReason $assignments $true) }
+        $assignments = @{ Items = @(); Complete = $true }
+        if (-not $gated.ContainsKey('AccessPackages')) {
+            $assignments = Read-GraphListComplete -Uri 'v1.0/identityGovernance/entitlementManagement/assignments?$filter=state eq ''Delivered''&$expand=target'
+            if ($assignments.Complete -ne $true) { Add-GovOpenAll 'AccessPackages' (Get-GovListReason $assignments $true) }
+        }
         foreach ($assignment in $assignments.Items) {
             $target = Get-IntuneAppItemValue -Item $assignment -Key 'target'
             if ($target -isnot [System.Collections.IDictionary]) { Add-GovOpenAll 'AccessPackages' 'Unidentified'; continue }

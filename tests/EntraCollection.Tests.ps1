@@ -1550,6 +1550,17 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         $header | Should -BeGreaterThan ($device + 1) -Because 'the managed device block prints its result line first'
         $lines[$header + 1] | Should -BeExactly '0 Intune app management policies found (complete).'
     }
+    It 'hands the governance collector the token''s permissions from Get-MgContext, and none when the context cannot be read (Lane C)' {
+        Mock Get-EntraGovernanceEvidence -ModuleName EntraCollection { $global:LoaMamEntraArgs = @{ Scopes = $GrantedScopes; Bound = ($null -ne $GrantedScopes) }; @{ Family = 'EntraGovernance' } }
+        Mock Get-MgContext -ModuleName EntraCollection { [pscustomobject]@{ AuthType = 'AppOnly'; Scopes = @('AccessReview.Read.All', 'Group.Read.All') } }
+        $null = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $global:LoaMamEntraArgs.Bound | Should -BeTrue
+        @($global:LoaMamEntraArgs.Scopes) | Should -Be @('AccessReview.Read.All', 'Group.Read.All')
+        Mock Get-MgContext -ModuleName EntraCollection { throw 'ZZCANARY-context alice@contoso.com' }
+        $null = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $global:LoaMamEntraArgs.Bound | Should -BeTrue
+        @($global:LoaMamEntraArgs.Scopes).Count | Should -Be 0 -Because 'an unreadable token is no permission, never every permission'
+    }
     It 'a collector that fails inside gives Loaded true, Complete false, FailureReason Error, with every other key and flag intact and the message nowhere' {
         Mock Read-GraphListComplete -ModuleName EntraCollection { throw 'ZZCANARY-reader-boom alice@contoso.com' }
         $warnings = [System.Collections.Generic.List[string]]::new()

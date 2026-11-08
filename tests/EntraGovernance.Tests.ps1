@@ -227,10 +227,13 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
             Set-EgRoute $script:egDefsUri @{ value = @() }
             Set-EgRoute $script:egPkgUri @{ value = @() }
         }
+        # The five governance permissions on the token (the default for every test below that does not test the token gate itself).
+        $script:egAllScopes = @('PrivilegedEligibilitySchedule.Read.AzureADGroup', 'PrivilegedAssignmentSchedule.Read.AzureADGroup', 'RoleManagementPolicy.Read.AzureADGroup', 'AccessReview.Read.All', 'EntitlementManagement.Read.All')
         function script:Invoke-EgCollector {
-            param([string[]]$Subjects = @())
+            param([string[]]$Subjects = @(), [AllowNull()][AllowEmptyCollection()][string[]]$Scopes = $script:egAllScopes, [switch]$NoScopes)
             $warnings = [System.Collections.Generic.List[string]]::new()
-            $all = @(Get-EntraGovernanceEvidence -IdToUpn $script:egIdToUpn -SubjectUpns $Subjects -SkippedWarnings $warnings *>&1)
+            $all = if ($NoScopes) { @(Get-EntraGovernanceEvidence -IdToUpn $script:egIdToUpn -SubjectUpns $Subjects -SkippedWarnings $warnings *>&1) }
+                   else { @(Get-EntraGovernanceEvidence -IdToUpn $script:egIdToUpn -SubjectUpns $Subjects -GrantedScopes $Scopes -SkippedWarnings $warnings *>&1) }
             @{ Evidence = @($all | Where-Object { $_ -is [hashtable] })[0]; Warnings = $warnings; Console = @($all | Where-Object { $_ -isnot [hashtable] } | ForEach-Object { [string]$_ }) }
         }
         function script:ConvertTo-EgText {
@@ -400,6 +403,46 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         Set-EgRoute $script:egPkgUri @{ value = @(@{ id = 'c'; target = @{ subjectType = 'user' } }) }
         $ev = (Invoke-EgCollector).Evidence
         $ev.FeatureReasons['AccessPackages'] | Should -Be 'Unidentified'
+    }
+
+    It 'the token gate: a feature whose permission is not on the token is consent missing and is not read, although Graph answers it (probe run 1)' {
+        Set-EgRoute $script:egPkgUri @{ value = @(@{ id = 'a'; target = @{ subjectType = 'user'; objectId = $script:egU[1] } }) }
+        $run = Invoke-EgCollector -Scopes @($script:egAllScopes | Where-Object { $_ -ne 'EntitlementManagement.Read.All' })
+        $ev = $run.Evidence
+        $ev.FeatureReasons['AccessPackages'] | Should -Be 'MissingScope'
+        @($ev.UnreadSources) | Should -Be @('AccessPackages')
+        @($global:LoaEgCalls | Where-Object { $_ -like '*entitlementManagement*' }).Count | Should -Be 0
+        $ev.DependentUpns['AccessPackages'].Count | Should -Be 0
+        $state = Get-EntraGovernanceState -Ctx @{ UPN = 'user9@contoso.com' } -Tenant @{ EntraGovernance = $ev }
+        $state.State | Should -Be 'Unknown'
+        $state.OpenFeatures | Should -Be @('AccessPackages')
+        ($run.Warnings -join ';') | Should -Match 'lacks a governance read permission'
+        # Control: the ReadWrite twin grants the read too, in any case; the same answer is then read and counted.
+        $global:LoaEgCalls.Clear()
+        $ev = (Invoke-EgCollector -Scopes (@($script:egAllScopes | Where-Object { $_ -ne 'EntitlementManagement.Read.All' }) + ' entitlementmanagement.readwrite.all ')).Evidence
+        $ev.Complete | Should -BeTrue
+        @($ev.DependentUpns['AccessPackages']) | Should -Be @('user1@contoso.com')
+    }
+    It 'no permission known (the parameter omitted, $null or empty): every feature is consent missing and only the directory-role approvers are read' {
+        foreach ($case in @(@{ NoScopes = $true }, @{ Scopes = $null }, @{ Scopes = @() })) {
+            Initialize-EgWorld
+            $ev = (Invoke-EgCollector @case).Evidence
+            @($ev.UnreadSources) | Should -Be @('PimGroups', 'Approvers', 'AccessReviews', 'AccessPackages')
+            foreach ($feature in $ev.UnreadSources) { $ev.FeatureReasons[$feature] | Should -Be 'MissingScope' }
+            @($global:LoaEgCalls | Select-Object -Unique) | Should -Be @($script:egDirPolicyUri) -Because 'RoleManagement.Read.Directory is not a governance permission; nothing else is asked'
+        }
+    }
+    It 'only the PIM for Groups permissions missing: no group is read, approvers stay open, and a directory-role approver found is still a positive' {
+        $rule = @{ id = 'Approval_EndUser_Assignment'; setting = @{ isApprovalRequired = $true; approvalStages = @(@{ primaryApprovers = @(@{ '@odata.type' = '#microsoft.graph.singleUser'; userId = $script:egU[2] }); escalationApprovers = @() }) } }
+        Set-EgRoute $script:egDirPolicyUri @{ value = @(@{ id = 'p'; rules = @($rule) }) }
+        Set-EgRoute $script:egGroupsUri @{ value = @((New-EgGroup -Id $script:egG[1])) }
+        $ev = (Invoke-EgCollector -Scopes @($script:egAllScopes | Where-Object { $_ -notlike 'Privileged*' })).Evidence
+        $ev.FeatureReasons['PimGroups'] | Should -Be 'MissingScope'
+        $ev.FeatureReasons['Approvers'] | Should -Be 'GroupDiscovery'
+        $ev.GroupDiscoveryComplete | Should -BeFalse
+        @($global:LoaEgCalls | Where-Object { $_ -like 'v1.0/groups*' -or $_ -like '*privilegedAccess*' }).Count | Should -Be 0
+        @($ev.DependentUpns['Approvers']) | Should -Be @('user2@contoso.com')
+        (Get-EntraGovernanceState -Ctx @{ UPN = 'user2@contoso.com' } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Present'
     }
 
     It 'per account: an eligible group whose members were not all read is settled by each subject''s own memberships (member = positive, outside = settled, unread = open)' {
@@ -792,6 +835,19 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         Add-GpTenant
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'cross-check' | Should -Match 'groups found both ways 1; groups in a principal''s own list that the group-by-group read did not find: 0 candidate, 0 not in the candidate set.*discovery NOT shown complete'
+    }
+    It 'names every role on the token by its permission name, counts mail-enabled and restricted candidates, and describes a failed group by its shape only' {
+        $global:LoaGpScopes = @('Group.Read.All', ' PrivilegedEligibilitySchedule.Read.AzureADGroup', 'ZZCANARY alice@contoso.com', 'aaaaaaaa-0000-0000-0000-000000000009')
+        Add-GpRoute '^v1\.0/groups\?' @{ value = @(
+                @{ id = $script:gpG1; securityEnabled = $true; mailEnabled = $true; groupTypes = @(); isManagementRestricted = $false; displayName = 'ZZCANARY-g1' },
+                @{ id = $script:gpG2; securityEnabled = $false; mailEnabled = $true; groupTypes = @('Unified'); isManagementRestricted = $true }) }
+        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$($script:gpG1)'$" (New-GpError -Status 400)
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'roles on the token:' | Should -BeExactly 'Governance probe: roles on the token: Group.Read.All, PrivilegedEligibilitySchedule.Read.AzureADGroup; not shaped like a permission name 2.'
+        Find-GpLine $run.Lines 'v1.0 groups:' | Should -Match 'candidates for PIM for Groups 2,.*of the candidates mail-enabled 2, in a restricted management administrative unit 1\.$'
+        $failed = Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete'
+        $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400.*error code ''Forbidden''.*; assignments: read complete: 1 page\(s\), 0 item\(s\)\.$'
+        ($run.Lines -join "`n") | Should -Not -Match 'ZZCANARY|alice|contoso|aaaaaaaa|bbbbbbbb|https?://'
     }
     It 'a run limited by -MaxGroups is reported NOT complete' {
         Add-GpTenant

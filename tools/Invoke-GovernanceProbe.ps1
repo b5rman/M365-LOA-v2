@@ -15,7 +15,7 @@
     WHAT IT CALLS. Connect-LOA's own calls first, with -SkipEXO (no Exchange Online), KeepHashedUPNs $true (the report privacy setting is never read
     or changed), NoExcel $true and AutoInstallModules $false: it signs in with the app registration's certificate from LOA-Connection.json (found the
     same way as for Invoke-M365LOA.ps1). After that only GET requests, through Invoke-GraphWithRetry, each list read to its last page:
-      - v1.0 groups ($select of the type and sync properties only);
+      - v1.0 groups ($select of the type, mail, sync, role-assignable and restricted-management properties only);
       - for every candidate group: v1.0 PIM for Groups eligibilityScheduleInstances and assignmentScheduleInstances filtered by groupId (at most
         -MaxGroups groups when it is above 0; a limited run says so and is never complete);
       - for up to -PrincipalSample eligible principals: the same two lists filtered by principalId (the completeness cross-check), and once, the
@@ -32,16 +32,20 @@
 
     WHAT IT PRINTS. Write-Host lines only, each starting "Governance probe:":
       - the PowerShell and Microsoft.Graph.Authentication versions;
-      - the authentication type and, for the token's roles, how many there are and yes/no for each of the seven roles this lane relies on
-        (no other role is named);
+      - the authentication type and, for the token's roles, how many there are and yes/no for each of the seven roles this lane relies on, then
+        every role by its Microsoft permission name (Resource.Operation.Constraint; anything else is counted, not printed): probe run 1 saw reads
+        answer without their documented governance permission, and this names the roles the token did hold;
       - per read or group of reads: complete or how it ended (refused, failed, page cap, a next link repeated), pages and items, pages without a
         value key; for a failed read the HTTP status, the error code, the key names of the error and inner error objects, and yes/no for whether
         the body names a governance scope and says "not authorized";
       - counts by Microsoft's own labels (@odata.type, accessId, memberType, status, subjectType, approver types), counts of groups by kind, how many
-        groups carry an eligible or a time-bound assignment, the seconds the group-by-group read took and the reads per second;
+        groups carry an eligible or a time-bound assignment, how many candidates are mail-enabled or in a restricted management administrative
+        unit, the seconds the group-by-group read took and the reads per second;
+      - for each candidate group whose PIM reads did not complete (at most $maxFailedGroupsShown): its shape as yes/no labels (security,
+        mail-enabled, Microsoft 365, role-assignable, management-restricted) and how each of its two reads ended, never its id or name;
       - the cross-check: per sampled principal nothing, only totals -- groups found both ways, groups the principal's own list shows that the
         group-by-group read did not find (MUST be 0 for discovery to be complete), and groups found group-by-group that the principal's direct list
-        does not show (eligibility through a group: expected, not a gap).
+        does not show. Both sides hold eligibility and assignments.
     A label is printed in quotes, cut down to printable ASCII and 64 characters; a value holding an '@', a '/' or a '\' is printed as (not a label).
     NOTHING ELSE leaves the tool: no group, user, role, review, package or tenant name or id, no date, no link, no error message. A refused or failed
     read is never shown as zero items: what is not shown as read was not read.
@@ -120,6 +124,8 @@ $scopeNames = @('PrivilegedEligibilitySchedule.Read.AzureADGroup', 'PrivilegedAs
     'AccessReview.Read.All', 'EntitlementManagement.Read.All', 'RoleManagement.Read.Directory', 'Group.Read.All')
 $scopePattern = 'PrivilegedEligibilitySchedule|PrivilegedAssignmentSchedule|RoleManagementPolicy|RoleManagement\.Read|AccessReview\.Read|EntitlementManagement\.Read'
 $pimBase = 'v1.0/identityGovernance/privilegedAccess/group'
+# At most this many failed candidate groups are described one by one; the tallies count them all.
+$maxFailedGroupsShown = 10
 
 function Format-ProbeLabel {
     # Microsoft's own label, quoted, printable ASCII, at most 64 characters; anything that could be a name, a link or a path is not a label.
@@ -342,13 +348,23 @@ try {
         "$scopeName $present"
     }
     Write-Host "Governance probe: connected; authentication type $(Format-ProbeLabel $ctx['AuthType']); the token carries $($scopes.Count) role(s); $($scopeFacts -join '; ')."
+    # Every role on the token by its Microsoft permission name (Resource.Operation.Constraint): which held role lets a read through without the documented
+    # governance permission. Anything not shaped like a permission name is counted, never printed.
+    $permissionNames = @($scopes | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch '^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*){1,3}$' } | Sort-Object -Unique)
+    $otherRoles = $scopes.Count - @($scopes | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch '^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*){1,3}$' }).Count
+    $roleList = 'none'
+    if ($permissionNames.Count -gt 0) { $roleList = $permissionNames -join ', ' }
+    Write-Host "Governance probe: roles on the token: $roleList; not shaped like a permission name $otherRoles."
 
     # -- Groups: which ones can be PIM-managed (security or Microsoft 365, not dynamic, not synchronized from on-premises) --
     $step = 'groups'
-    $groupKinds = @{ Total = 0; Candidates = 0; Dynamic = 0; Synced = 0; NeitherSecurityNorUnified = 0; RoleAssignable = 0; NoId = 0 }
+    $groupKinds = @{ Total = 0; Candidates = 0; Dynamic = 0; Synced = 0; NeitherSecurityNorUnified = 0; RoleAssignable = 0; NoId = 0; CandidateMail = 0; CandidateRestricted = 0 }
     $candidates = [System.Collections.Generic.List[string]]::new()
     $candidateSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $groupsRead = Read-ProbeList -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,onPremisesSyncEnabled,isAssignableToRole&$top=999' -OnItem {
+    # candidate id -> its shape as yes/no labels, printed only for a group whose PIM reads failed (never its id or name)
+    $candidateShape = @{}
+    $yesNoNotSet = { param($v) if ($v -eq $true) { 'yes' } elseif ($v -eq $false) { 'no' } else { 'not set' } }
+    $groupsRead = Read-ProbeList -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,mailEnabled,onPremisesSyncEnabled,isAssignableToRole,isManagementRestricted&$top=999' -OnItem {
         param($group)
         $groupKinds.Total++
         $id = Get-ProbeId (Get-ProbeValue $group 'id')
@@ -359,10 +375,13 @@ try {
         if ((Get-ProbeValue $group 'onPremisesSyncEnabled') -eq $true) { $groupKinds.Synced++; return }
         if ((Get-ProbeValue $group 'securityEnabled') -ne $true -and $types -notcontains 'Unified') { $groupKinds.NeitherSecurityNorUnified++; return }
         $groupKinds.Candidates++
+        if ((Get-ProbeValue $group 'mailEnabled') -eq $true) { $groupKinds.CandidateMail++ }
+        if ((Get-ProbeValue $group 'isManagementRestricted') -eq $true) { $groupKinds.CandidateRestricted++ }
+        $candidateShape[$id] = "security $(& $yesNoNotSet (Get-ProbeValue $group 'securityEnabled')), mail-enabled $(& $yesNoNotSet (Get-ProbeValue $group 'mailEnabled')), Microsoft 365 $(if ($types -contains 'Unified') { 'yes' } else { 'no' }), role-assignable $(& $yesNoNotSet (Get-ProbeValue $group 'isAssignableToRole')), management-restricted $(& $yesNoNotSet (Get-ProbeValue $group 'isManagementRestricted'))"
         $candidates.Add($id)
         [void]$candidateSet.Add($id)
     }
-    Write-Host "Governance probe: v1.0 groups: $(Format-ProbeRead $groupsRead); groups $($groupKinds.Total), candidates for PIM for Groups $($groupKinds.Candidates), dynamic $($groupKinds.Dynamic), synchronized from on-premises $($groupKinds.Synced), neither security nor Microsoft 365 $($groupKinds.NeitherSecurityNorUnified), role-assignable (any kind) $($groupKinds.RoleAssignable), without a readable id $($groupKinds.NoId)."
+    Write-Host "Governance probe: v1.0 groups: $(Format-ProbeRead $groupsRead); groups $($groupKinds.Total), candidates for PIM for Groups $($groupKinds.Candidates), dynamic $($groupKinds.Dynamic), synchronized from on-premises $($groupKinds.Synced), neither security nor Microsoft 365 $($groupKinds.NeitherSecurityNorUnified), role-assignable (any kind) $($groupKinds.RoleAssignable), without a readable id $($groupKinds.NoId); of the candidates mail-enabled $($groupKinds.CandidateMail), in a restricted management administrative unit $($groupKinds.CandidateRestricted)."
 
     # -- Every candidate group, by id: its eligible and its time-bound assignments --
     $step = 'pim-groups'
@@ -376,6 +395,8 @@ try {
     # principal -> the groups the group-by-group read found it eligible or assigned in (for the cross-check)
     $foundByGroup = @{}
     $eligibleGroups = [System.Collections.Generic.List[string]]::new()
+    # The groups whose PIM reads did not complete: their shape and how each read ended (labels and status only).
+    $failedGroups = [System.Collections.Generic.List[string]]::new()
     $started = & $Clock
     foreach ($groupId in $toRead) {
         $seenElig = @{ N = 0 }
@@ -390,6 +411,7 @@ try {
             [void]$foundByGroup[$principal].Add($groupId)
         }
         Add-ProbeOutcome $eligTally $read
+        $eligRead = $read
         if ($seenElig.N -gt 0) { $elig.GroupsWith++; $eligibleGroups.Add($groupId) }
         $seenAssign = @{ N = 0; TimeBound = 0 }
         $read = Read-ProbeList -Uri "$pimBase/assignmentScheduleInstances?`$filter=groupId eq '$groupId'" -OnItem {
@@ -406,6 +428,9 @@ try {
             [void]$foundByGroup[$principal].Add($groupId)
         }
         Add-ProbeOutcome $assignTally $read
+        if ($eligRead.Outcome -ne 'complete' -or $read.Outcome -ne 'complete') {
+            $failedGroups.Add("$($candidateShape[$groupId]); eligibility: $(Format-ProbeRead $eligRead); assignments: $(Format-ProbeRead $read)")
+        }
         if ($seenAssign.N -gt 0) { $assign.GroupsWith++ }
         if ($seenAssign.TimeBound -gt 0) { $assign.GroupsWithTimeBound++ }
     }
@@ -417,6 +442,12 @@ try {
     Write-Host "Governance probe: PIM for Groups by group id ($limitText): $($toRead.Count) group(s) in $($seconds.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)) s, $rate read(s) per second."
     Write-Host "Governance probe: eligibility instances: $(Format-ProbeTally $eligTally); groups with an eligible assignment $($elig.GroupsWith); by accessId: $(Format-ProbeCount $elig.AccessId); by memberType: $(Format-ProbeCount $elig.MemberType); without a readable principal id $($elig.PrincipalNoId)."
     Write-Host "Governance probe: assignment instances: $(Format-ProbeTally $assignTally); groups with an assignment $($assign.GroupsWith), with a time-bound one $($assign.GroupsWithTimeBound); time-bound $($assign.TimeBound), permanent $($assign.Permanent); by accessId: $(Format-ProbeCount $assign.AccessId); by memberType: $(Format-ProbeCount $assign.MemberType); by assignmentType: $(Format-ProbeCount $assign.AssignmentType); distinct principals in either list $($foundByGroup.Count)."
+    $shown = 0
+    foreach ($failed in $failedGroups) {
+        $shown++
+        if ($shown -gt $maxFailedGroupsShown) { break }
+        Write-Host "Governance probe: candidate group whose PIM reads did not complete ($shown of $($failedGroups.Count)): $failed."
+    }
 
     # -- Does Graph say which principals are groups? One eligibility list with $expand=principal --
     $step = 'expand'
