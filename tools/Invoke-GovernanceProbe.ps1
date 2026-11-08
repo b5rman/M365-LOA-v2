@@ -449,6 +449,8 @@ try {
                 $settledAll = $false
                 $unsettledReads++
             }
+            # A group whose other list answered with items IS readable through PIM: its refused list is a gap, as in the collector.
+            if ($settledAll -and ($seenElig.N + $seenAssign.N) -gt 0) { $settledAll = $false; $unsettledReads++ }
             $groupVerdict = 'discovery not complete'
             if ($settledAll) { [void]$notPimCapable.Add($groupId); $groupVerdict = 'not PIM-capable (Graph refuses its PIM lists with 400)' }
             $failedGroups.Add("$($candidateShape[$groupId]); eligibility: $(Format-ProbeRead $eligRead); assignments: $(Format-ProbeRead $read); counted as: $groupVerdict")

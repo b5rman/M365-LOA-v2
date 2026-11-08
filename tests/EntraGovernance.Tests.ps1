@@ -477,10 +477,43 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         $ev = (Invoke-EgCollector).Evidence
         $ev.Complete | Should -BeTrue
         @($ev.DependentUpns['PimGroups']) | Should -Be @('user2@contoso.com')
+        # A later page: both lists otherwise empty, so only the page-1 condition keeps the 400 from being read as a refusal.
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @() }
         Set-EgRoute (Get-EgAssignUri $script:egG[1]) @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/a?$skiptoken=a2' }
         Set-EgRoute 'https://graph.microsoft.com/v1.0/a?$skiptoken=a2' (New-EgError -Status 400)
         $ev = (Invoke-EgCollector).Evidence
         $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery'
+    }
+    It 'a mail-enabled security group that answers one PIM list with items and is refused the other with 400 IS readable through PIM: discovery is incomplete' {
+        $mailSecurity = New-EgGroup -Id $script:egG[1]; $mailSecurity.mailEnabled = $true
+        Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @((New-EgInstance -Principal $script:egU[1])) }
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgGroupPolicyUri $script:egG[1]) @{ value = @() }
+        $ev = (Invoke-EgCollector).Evidence
+        $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery'
+        @($ev.DependentUpns['PimGroups']) | Should -Be @('user1@contoso.com') -Because 'what was read is still evidence'
+        (Get-EntraGovernanceState -Ctx @{ UPN = 'user9@contoso.com' } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Unknown'
+        # The other way round: the eligibility list refused, the assignment list answering (a permanent member is still an answer).
+        Initialize-EgWorld
+        Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) @{ value = @((New-EgInstance -Principal $script:egU[2])) }
+        $ev = (Invoke-EgCollector).Evidence
+        $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery'
+        $ev.GroupDiscoveryComplete | Should -BeFalse
+    }
+    It 'a group refused under the 400 rule does not use up the first read of its kind: a 403 on the next group is still consent missing' {
+        $mailSecurity = New-EgGroup -Id $script:egG[1]; $mailSecurity.mailEnabled = $true
+        Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity, (New-EgGroup -Id $script:egG[2]), (New-EgGroup -Id $script:egG[3])) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgEligUri $script:egG[2]) (New-EgError -Status 403)
+        Set-EgRoute (Get-EgAssignUri $script:egG[2]) @{ value = @() }
+        Set-EgRoute (Get-EgAssignUri $script:egG[3]) @{ value = @() }
+        $ev = (Invoke-EgCollector).Evidence
+        $ev.FeatureReasons['PimGroups'] | Should -Be 'MissingScope'
+        @($global:LoaEgCalls | Where-Object { $_ -eq (Get-EgEligUri $script:egG[3]) }).Count | Should -Be 0 -Because 'a refused list kind is asked no further'
     }
     It 'only the PIM for Groups permissions missing: no group is read, approvers stay open, and a directory-role approver found is still a positive' {
         $rule = @{ id = 'Approval_EndUser_Assignment'; setting = @{ isApprovalRequired = $true; approvalStages = @(@{ primaryApprovers = @(@{ '@odata.type' = '#microsoft.graph.singleUser'; userId = $script:egU[2] }); escalationApprovers = @() }) } }
@@ -913,6 +946,16 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match 'counted as: discovery not complete\.$'
         Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -Match ' 0; other PIM reads not complete 2\.$'
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery NOT shown complete'
+        # A mail-enabled security group whose other list answers with items is readable through PIM: its refused list is a gap.
+        Reset-Gp
+        Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
+        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
+        Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$g4'$" @{ value = @(@{ accessId = 'member'; memberType = 'direct'; assignmentType = 'assigned'; principalId = $script:gpU1 }) }
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match 'counted as: discovery not complete\.$'
+        Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -Match ' 0; other PIM reads not complete 1\.$'
         Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery NOT shown complete'
     }
     It 'a group''s assignment list that could not be read is reported NOT complete, although the cross-check finds no gap' {
