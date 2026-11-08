@@ -45,7 +45,9 @@
         mail-enabled, Microsoft 365, role-assignable, management-restricted) and how each of its two reads ended, never its id or name;
       - the cross-check: per sampled principal nothing, only totals -- groups found both ways, groups the principal's own list shows that the
         group-by-group read did not find (MUST be 0 for discovery to be complete), and groups found group-by-group that the principal's direct list
-        does not show. Both sides hold eligibility and assignments.
+        does not show. Both sides hold what the collector counts: eligibility and time-bound assignments (a permanent assignment is
+        ordinary membership, which the principalId filter never returns). A mail-enabled security group whose PIM lists Graph refuses with
+        exactly 400 is counted as not PIM-capable, as the collector does, and leaves the verdict alone; any other unfinished read does not.
     A label is printed in quotes, cut down to printable ASCII and 64 characters; a value holding an '@', a '/' or a '\' is printed as (not a label).
     NOTHING ELSE leaves the tool: no group, user, role, review, package or tenant name or id, no date, no link, no error message. A refused or failed
     read is never shown as zero items: what is not shown as read was not read.
@@ -363,6 +365,7 @@ try {
     $candidateSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     # candidate id -> its shape as yes/no labels, printed only for a group whose PIM reads failed (never its id or name)
     $candidateShape = @{}
+    $mailSecuritySet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $yesNoNotSet = { param($v) if ($v -eq $true) { 'yes' } elseif ($v -eq $false) { 'no' } else { 'not set' } }
     $groupsRead = Read-ProbeList -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,mailEnabled,onPremisesSyncEnabled,isAssignableToRole,isManagementRestricted&$top=999' -OnItem {
         param($group)
@@ -378,7 +381,7 @@ try {
         if ((Get-ProbeValue $group 'mailEnabled') -eq $true) {
             $groupKinds.CandidateMail++
             # A mail-enabled security group (not Microsoft 365) is mastered in Exchange: run 1 saw the one such candidate answer 400 to both PIM lists.
-            if ((Get-ProbeValue $group 'securityEnabled') -eq $true -and $types -notcontains 'Unified') { $groupKinds.CandidateMailSecurity++ }
+            if ((Get-ProbeValue $group 'securityEnabled') -eq $true -and $types -notcontains 'Unified') { $groupKinds.CandidateMailSecurity++; [void]$mailSecuritySet.Add($id) }
         }
         if ((Get-ProbeValue $group 'isManagementRestricted') -eq $true) { $groupKinds.CandidateRestricted++ }
         $candidateShape[$id] = "security $(& $yesNoNotSet (Get-ProbeValue $group 'securityEnabled')), mail-enabled $(& $yesNoNotSet (Get-ProbeValue $group 'mailEnabled')), Microsoft 365 $(if ($types -contains 'Unified') { 'yes' } else { 'no' }), role-assignable $(& $yesNoNotSet (Get-ProbeValue $group 'isAssignableToRole')), management-restricted $(& $yesNoNotSet (Get-ProbeValue $group 'isManagementRestricted'))"
@@ -401,6 +404,10 @@ try {
     $eligibleGroups = [System.Collections.Generic.List[string]]::new()
     # The groups whose PIM reads did not complete: their shape and how each read ended (labels and status only).
     $failedGroups = [System.Collections.Generic.List[string]]::new()
+    # The collector's rule (owner 2026-11-08): a mail-enabled security group whose PIM list Graph refuses at once with exactly 400 is not PIM-capable.
+    # Every other unfinished group read leaves discovery incomplete.
+    $notPimCapable = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $unsettledReads = 0
     $started = & $Clock
     foreach ($groupId in $toRead) {
         $seenElig = @{ N = 0 }
@@ -425,7 +432,9 @@ try {
             Add-ProbeCount $assign.MemberType (Get-ProbeValue $instance 'memberType')
             Add-ProbeCount $assign.AssignmentType (Get-ProbeValue $instance 'assignmentType')
             if ($null -ne (Get-ProbeValue $instance 'endDateTime')) { $assign.TimeBound++; $seenAssign.TimeBound++ } else { $assign.Permanent++ }
-            # The principal's own lists below return assignments too, so both sides of the cross-check hold the same two lists.
+            # Both sides of the cross-check hold what the collector counts: eligibility and TIME-BOUND assignments. Run 2 showed the principalId
+            # filter never returns a permanent direct membership, which the groupId filter does.
+            if ($null -eq (Get-ProbeValue $instance 'endDateTime')) { return }
             $principal = Get-ProbeId (Get-ProbeValue $instance 'principalId')
             if ($principal -eq '') { return }
             if (-not $foundByGroup.ContainsKey($principal)) { $foundByGroup[$principal] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
@@ -433,7 +442,16 @@ try {
         }
         Add-ProbeOutcome $assignTally $read
         if ($eligRead.Outcome -ne 'complete' -or $read.Outcome -ne 'complete') {
-            $failedGroups.Add("$($candidateShape[$groupId]); eligibility: $(Format-ProbeRead $eligRead); assignments: $(Format-ProbeRead $read)")
+            $settledAll = $true
+            foreach ($groupRead in $eligRead, $read) {
+                if ($groupRead.Outcome -eq 'complete') { continue }
+                if ($groupRead.Outcome -eq 'failed' -and $null -ne $groupRead.Failure -and $groupRead.Failure.Status -eq 400 -and $groupRead.Pages -eq 0 -and $mailSecuritySet.Contains($groupId)) { continue }
+                $settledAll = $false
+                $unsettledReads++
+            }
+            $groupVerdict = 'discovery not complete'
+            if ($settledAll) { [void]$notPimCapable.Add($groupId); $groupVerdict = 'not PIM-capable (Graph refuses its PIM lists with 400)' }
+            $failedGroups.Add("$($candidateShape[$groupId]); eligibility: $(Format-ProbeRead $eligRead); assignments: $(Format-ProbeRead $read); counted as: $groupVerdict")
         }
         if ($seenAssign.N -gt 0) { $assign.GroupsWith++ }
         if ($seenAssign.TimeBound -gt 0) { $assign.GroupsWithTimeBound++ }
@@ -452,6 +470,7 @@ try {
         if ($shown -gt $maxFailedGroupsShown) { break }
         Write-Host "Governance probe: candidate group whose PIM reads did not complete ($shown of $($failedGroups.Count)): $failed."
     }
+    Write-Host "Governance probe: candidate groups counted as not PIM-capable (mail-enabled security groups whose PIM lists Graph refused with 400) $($notPimCapable.Count); other PIM reads not complete $unsettledReads."
 
     # -- Does Graph say which principals are groups? One eligibility list with $expand=principal --
     $step = 'expand'
@@ -477,6 +496,8 @@ try {
         foreach ($list in 'eligibilityScheduleInstances', 'assignmentScheduleInstances') {
             $read = Read-ProbeList -Uri "$pimBase/$list`?`$filter=principalId eq '$principal'" -OnItem {
                 param($instance)
+                # A permanent assignment is ordinary membership, which neither side counts.
+                if ($list -eq 'assignmentScheduleInstances' -and $null -eq (Get-ProbeValue $instance 'endDateTime')) { return }
                 $gid = Get-ProbeId (Get-ProbeValue $instance 'groupId')
                 if ($gid -ne '') { [void]$own.Add($gid) }
             }
@@ -494,7 +515,7 @@ try {
         foreach ($gid in $byGroup) { if (-not $own.Contains($gid)) { $cross.OnlyByGroupRead++ } }
     }
     $verdict = 'complete for the sample'
-    if ($cross.MissedByGroupRead + $cross.MissedNonCandidate -gt 0 -or $cross.Unreadable -gt 0 -or $limited -or $groupsRead.Outcome -ne 'complete' -or $eligTally.Outcomes.Keys.Where({ $_ -ne 'complete' }).Count -gt 0 -or $assignTally.Outcomes.Keys.Where({ $_ -ne 'complete' }).Count -gt 0) { $verdict = 'NOT shown complete' }
+    if ($cross.MissedByGroupRead + $cross.MissedNonCandidate -gt 0 -or $cross.Unreadable -gt 0 -or $limited -or $groupsRead.Outcome -ne 'complete' -or $unsettledReads -gt 0) { $verdict = 'NOT shown complete' }
     Write-Host "Governance probe: cross-check by principal id: $(Format-ProbeTally $crossTally); principals compared $($cross.Principals) of $($sample.Count) sampled ($($cross.Unreadable) not readable); groups found both ways $($cross.BothWays); groups in a principal's own list that the group-by-group read did not find: $($cross.MissedByGroupRead) candidate, $($cross.MissedNonCandidate) not in the candidate set; groups found only by the group-by-group read $($cross.OnlyByGroupRead); discovery $verdict."
 
     # -- Which groups hold a directory role (a PIM-for-Groups eligible member of such a group reaches the role on activation) --

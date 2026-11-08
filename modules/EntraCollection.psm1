@@ -879,12 +879,14 @@ function Get-EntraGovernanceEvidence {
         Lane C. Scenario 200 proposes Entra ID P2 -> P1; Learn's licensing guide names four groups of people, beside admins and directory-role PIM, who need
         P2 or ID Governance (see $script:EntraGovernanceFeatures). Every list is read through Read-GraphListComplete (a failed, paged-out or malformed read is
         never an empty one):
-          PimGroups       v1.0 groups (id, groupTypes, securityEnabled, onPremisesSyncEnabled); every group that CAN be PIM-managed -- a security or Microsoft
+          PimGroups       v1.0 groups (id, groupTypes, securityEnabled, mailEnabled, onPremisesSyncEnabled); every group that CAN be PIM-managed -- a security or Microsoft
                           365 group, not dynamic, not synchronized from on-premises (Learn, PIM for Groups) -- is read BY ID, because the PIM for Groups lists
                           answer only with a groupId or principalId filter: eligibilityScheduleInstances and assignmentScheduleInstances, each with
                           $expand=principal. Every eligibility counts; an assignment counts only when it is time-bound (an endDateTime); a permanent active
                           assignment is ordinary membership. A principal that is a group counts its transitive user members. Once a list kind is refused
-                          (403), no further group is asked for it: every one would be refused.
+                          (403), no further group is asked for it: every one would be refused. A mail-enabled security group (not Microsoft 365) whose
+                          list Graph refuses at once with exactly 400 is not PIM-capable and leaves discovery complete (probe runs 1, 1b, 2; owner
+                          2026-11-08); any other failure, and a 400 from any other group, is GroupDiscovery.
           Approvers       v1.0 roleManagementPolicies for directory roles (scopeId '/', scopeType DirectoryRole) and for every group with an eligible
                           assignment (scopeType Group), with $expand=rules. In the rule Approval_EndUser_Assignment with isApprovalRequired, every primary and
                           escalation approver counts: singleUser by its userId, groupMembers by the group's transitive user members; any other approver type
@@ -1069,6 +1071,9 @@ function Get-EntraGovernanceEvidence {
     $granted = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($scope in @($GrantedScopes)) { if ($scope -is [string] -and $scope.Trim() -ne '') { [void]$granted.Add($scope.Trim()) } }
     $gated = @{}
+    # Candidate groups that are mail-enabled security groups, and the ones among them whose PIM lists Graph refused with 400 (not PIM-capable).
+    $mailSecurityGroups = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $notPimCapable = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($feature in $features) {
         $missing = @($script:EntraGovernanceFeatureScopes[$feature] | Where-Object { -not $granted.Contains($_) -and -not $granted.Contains(($_ -replace '\.Read\.', '.ReadWrite.')) })
         if ($missing.Count -gt 0) { $gated[$feature] = $true; Add-GovOpenAll $feature 'MissingScope' }
@@ -1080,7 +1085,7 @@ function Get-EntraGovernanceEvidence {
         $groupsRead = @{ Items = @(); Complete = $true }
         if ($gated.ContainsKey('PimGroups')) { $discoveryOk = $false }
         else {
-            $groupsRead = Read-GraphListComplete -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,onPremisesSyncEnabled&$top=999'
+            $groupsRead = Read-GraphListComplete -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,mailEnabled,onPremisesSyncEnabled&$top=999'
             if ($groupsRead.Complete -ne $true) {
                 $discoveryOk = $false
                 if ($groupsRead.FailureReason -eq 'MissingScope') { Add-GovOpenAll 'PimGroups' 'MissingScope' } else { Add-GovOpenAll 'PimGroups' 'GroupDiscovery' }
@@ -1095,6 +1100,9 @@ function Get-EntraGovernanceEvidence {
             if ($groupTypes -contains 'DynamicMembership') { continue }
             if ((Get-IntuneAppItemValue -Item $group -Key 'onPremisesSyncEnabled') -eq $true) { continue }
             if ((Get-IntuneAppItemValue -Item $group -Key 'securityEnabled') -ne $true -and $groupTypes -notcontains 'Unified') { continue }
+            if ((Get-IntuneAppItemValue -Item $group -Key 'securityEnabled') -eq $true -and (Get-IntuneAppItemValue -Item $group -Key 'mailEnabled') -eq $true -and $groupTypes -notcontains 'Unified') {
+                [void]$mailSecurityGroups.Add($groupId)
+            }
             $candidates.Add($groupId)
         }
         $evidence.CandidateGroupCount = $candidates.Count
@@ -1109,6 +1117,12 @@ function Get-EntraGovernanceEvidence {
                 $firstOfKind = -not $askedOnce[$list]
                 $askedOnce[$list] = $true
                 if ($read.Complete -ne $true) {
+                    # A mail-enabled security group (not Microsoft 365) whose PIM list Graph refuses at once with exactly 400 is not PIM-capable: no PIM
+                    # assignment can exist on a group whose PIM lists Graph refuses (reasoning, not doc-quoted; owner 2026-11-08). Evidence: probe runs
+                    # 1, 1b and 2 on a test tenant -- the only such candidate answered 400 to both lists before and after consent, while the mail-enabled
+                    # Microsoft 365 groups read fine; Learn says mail-enabled security groups are managed in the Exchange or Microsoft 365 admin center,
+                    # but does not exclude them from PIM for Groups. Any other failure of that group, and a 400 from any other group, stays GroupDiscovery.
+                    if ($read.Status -eq 400 -and $read.Pages -eq 0 -and $mailSecurityGroups.Contains($groupId)) { [void]$notPimCapable.Add($groupId); continue }
                     $discoveryOk = $false
                     if ($read.FailureReason -eq 'MissingScope' -and $firstOfKind) { $refused[$list] = $true; Add-GovOpenAll 'PimGroups' 'MissingScope' }
                     else { Add-GovOpenAll 'PimGroups' 'GroupDiscovery' }
@@ -1262,7 +1276,7 @@ function Get-EntraGovernanceEvidence {
         Write-Warning "  Entra governance not fully read: $(($unread | ForEach-Object { "$_ ($($evidence.FeatureReasons[$_]))" }) -join ', ')."
     }
     $counts = ($features | ForEach-Object { "$_=$($evidence.DependentUpns[$_].Count)" }) -join ' '
-    Write-Log "Entra governance evidence: complete=$($evidence.Complete) reason=$($evidence.FailureReason) candidates=$($evidence.CandidateGroupCount) pimGroups=$($evidence.PimGroupCount) discovery=$($evidence.GroupDiscoveryComplete) dependents: $counts"
+    Write-Log "Entra governance evidence: complete=$($evidence.Complete) reason=$($evidence.FailureReason) candidates=$($evidence.CandidateGroupCount) pimGroups=$($evidence.PimGroupCount) notPimCapable=$($notPimCapable.Count) discovery=$($evidence.GroupDiscoveryComplete) dependents: $counts"
     if ($null -ne $SkippedWarnings -and -not $evidence.Complete) {
         if (@($unread | Where-Object { $evidence.FeatureReasons[$_] -eq 'MissingScope' }).Count -gt 0) {
             [void]$SkippedWarnings.Add('Entra governance (PIM for Groups, approvers, access reviews, access packages) - the app registration lacks a governance read permission; re-run the setup script and grant admin consent')

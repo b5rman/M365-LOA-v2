@@ -197,7 +197,7 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
     BeforeAll {
         # Invoke-GraphWithRetry is mocked in Helpers, where Read-GraphListComplete calls it for every list the collector reads (and Get-IntuneAppGroupMember
         # for every group). Fixtures are GLOBAL variables with a unique prefix (a module-scope mock does not see this file's $script: scope).
-        $script:egGroupsUri = 'v1.0/groups?$select=id,groupTypes,securityEnabled,onPremisesSyncEnabled&$top=999'
+        $script:egGroupsUri = 'v1.0/groups?$select=id,groupTypes,securityEnabled,mailEnabled,onPremisesSyncEnabled&$top=999'
         $script:egDirPolicyUri = 'v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''/'' and scopeType eq ''DirectoryRole''&$expand=rules'
         $script:egDefsUri = 'v1.0/identityGovernance/accessReviews/definitions?$select=id,status'
         $script:egPkgUri = 'v1.0/identityGovernance/entitlementManagement/assignments?$filter=state eq ''Delivered''&$expand=target'
@@ -431,6 +431,56 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
             foreach ($feature in $ev.UnreadSources) { $ev.FeatureReasons[$feature] | Should -Be 'MissingScope' }
             @($global:LoaEgCalls | Select-Object -Unique) | Should -Be @($script:egDirPolicyUri) -Because 'RoleManagement.Read.Directory is not a governance permission; nothing else is asked'
         }
+    }
+    It 'a mail-enabled security group whose PIM lists Graph refuses with 400 is not PIM-capable: discovery stays complete (probe runs 1, 1b, 2)' {
+        $mailSecurity = New-EgGroup -Id $script:egG[1]; $mailSecurity.mailEnabled = $true
+        Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity, (New-EgGroup -Id $script:egG[2])) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgEligUri $script:egG[2]) @{ value = @((New-EgInstance -Principal $script:egU[1])) }
+        Set-EgRoute (Get-EgAssignUri $script:egG[2]) @{ value = @() }
+        Set-EgRoute (Get-EgGroupPolicyUri $script:egG[2]) @{ value = @() }
+        $ev = (Invoke-EgCollector).Evidence
+        $ev.Complete | Should -BeTrue
+        $ev.GroupDiscoveryComplete | Should -BeTrue
+        $ev.CandidateGroupCount | Should -Be 2 -Because 'the group is still a candidate and still read'
+        @($ev.DependentUpns['PimGroups']) | Should -Be @('user1@contoso.com')
+        (Get-EntraGovernanceState -Ctx @{ UPN = 'user9@contoso.com' } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Absent'
+    }
+    It 'a 400 from any other group shape, or any other failure of a mail-enabled security group, stays GroupDiscovery' {
+        $mailUnified = New-EgGroup -Id $script:egG[3] -Types @('Unified'); $mailUnified.mailEnabled = $true
+        $mailSecurity = New-EgGroup -Id $script:egG[4]; $mailSecurity.mailEnabled = $true
+        $mailOff = New-EgGroup -Id $script:egG[5]; $mailOff.mailEnabled = $false
+        foreach ($case in @(
+                @{ Name = 'a plain security group, 400'; Group = (New-EgGroup -Id $script:egG[1]); Error = (New-EgError -Status 400) }
+                @{ Name = 'a security group that is not mail-enabled, 400'; Group = $mailOff; Error = (New-EgError -Status 400) }
+                @{ Name = 'a mail-enabled Microsoft 365 group, 400'; Group = $mailUnified; Error = (New-EgError -Status 400) }
+                @{ Name = 'a mail-enabled security group, 500'; Group = $mailSecurity; Error = (New-EgError -Status 500) }
+                @{ Name = 'a mail-enabled security group, 404'; Group = $mailSecurity; Error = (New-EgError -Status 404) })) {
+            Initialize-EgWorld
+            $gid = [string]$case.Group.id
+            Set-EgRoute $script:egGroupsUri @{ value = @($case.Group) }
+            Set-EgRoute (Get-EgEligUri $gid) $case.Error
+            Set-EgRoute (Get-EgAssignUri $gid) @{ value = @() }
+            $ev = (Invoke-EgCollector).Evidence
+            $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery' -Because $case.Name
+            $ev.GroupDiscoveryComplete | Should -BeFalse -Because $case.Name
+            (Get-EntraGovernanceState -Ctx @{ UPN = 'user9@contoso.com' } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Unknown' -Because $case.Name
+        }
+    }
+    It 'a mail-enabled security group that answers counts its eligibilities as usual, and a 400 on a later page is not a refusal' {
+        $mailSecurity = New-EgGroup -Id $script:egG[1]; $mailSecurity.mailEnabled = $true
+        Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @((New-EgInstance -Principal $script:egU[2])) }
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) @{ value = @() }
+        Set-EgRoute (Get-EgGroupPolicyUri $script:egG[1]) @{ value = @() }
+        $ev = (Invoke-EgCollector).Evidence
+        $ev.Complete | Should -BeTrue
+        @($ev.DependentUpns['PimGroups']) | Should -Be @('user2@contoso.com')
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/a?$skiptoken=a2' }
+        Set-EgRoute 'https://graph.microsoft.com/v1.0/a?$skiptoken=a2' (New-EgError -Status 400)
+        $ev = (Invoke-EgCollector).Evidence
+        $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery'
     }
     It 'only the PIM for Groups permissions missing: no group is read, approvers stay open, and a directory-role approver found is still a positive' {
         $rule = @{ id = 'Approval_EndUser_Assignment'; setting = @{ isApprovalRequired = $true; approvalStages = @(@{ primaryApprovers = @(@{ '@odata.type' = '#microsoft.graph.singleUser'; userId = $script:egU[2] }); escalationApprovers = @() }) } }
@@ -822,13 +872,48 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'cross-check' | Should -Match '0 candidate, 1 not in the candidate set.*discovery NOT shown complete'
     }
-    It 'a principal''s assignment in another candidate group is found by the group-by-group read too, so the two sides compare the same lists' {
-        Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$($script:gpG2)'$" @{ value = @(@{ accessId = 'member'; memberType = 'direct'; assignmentType = 'assigned'; principalId = $script:gpU1 }) }
+    It 'a principal''s time-bound assignment in another candidate group is found by the group-by-group read too, so the two sides compare the same lists' {
+        Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$($script:gpG2)'$" @{ value = @(@{ accessId = 'member'; memberType = 'direct'; assignmentType = 'assigned'; endDateTime = '2027-02-01T00:00:00Z'; principalId = $script:gpU1 }) }
         Add-GpRoute 'ScheduleInstances\?\$filter=principalId' @{ value = @(@{ groupId = $script:gpG1 }, @{ groupId = $script:gpG2 }) }
         Add-GpTenant
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'assignment instances:' | Should -Match 'distinct principals in either list 1\.$'
         Find-GpLine $run.Lines 'cross-check' | Should -Match 'groups found both ways 2; groups in a principal''s own list that the group-by-group read did not find: 0 candidate, 0 not in the candidate set; groups found only by the group-by-group read 0; discovery complete for the sample'
+    }
+    It 'a permanent membership the principalId filter never returns is left out on both sides (probe run 2: 43 found only by the group read)' {
+        Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$($script:gpG2)'$" @{ value = @(@{ accessId = 'member'; memberType = 'direct'; assignmentType = 'assigned'; principalId = $script:gpU1 }) }
+        Add-GpRoute 'eligibilityScheduleInstances\?\$filter=principalId' @{ value = @(@{ groupId = $script:gpG1 }) }
+        Add-GpRoute 'assignmentScheduleInstances\?\$filter=principalId' @{ value = @(@{ groupId = $script:gpG1; endDateTime = '2027-01-01T00:00:00Z' }) }
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'assignment instances:' | Should -Match 'time-bound 1, permanent 1'
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'groups found both ways 1; groups in a principal''s own list that the group-by-group read did not find: 0 candidate, 0 not in the candidate set; groups found only by the group-by-group read 0; discovery complete for the sample'
+        # The principal's side: a permanent assignment in its own list is ordinary membership too, never a group the group read missed.
+        Reset-Gp
+        Add-GpRoute 'eligibilityScheduleInstances\?\$filter=principalId' @{ value = @(@{ groupId = $script:gpG1 }) }
+        Add-GpRoute 'assignmentScheduleInstances\?\$filter=principalId' @{ value = @(@{ groupId = $script:gpG1; endDateTime = '2027-01-01T00:00:00Z' }, @{ groupId = $script:gpG2 }) }
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'groups found both ways 1; groups in a principal''s own list that the group-by-group read did not find: 0 candidate, 0 not in the candidate set; .*discovery complete for the sample'
+    }
+    It 'a mail-enabled security group whose PIM lists answer 400 is counted as not PIM-capable and leaves the verdict complete; a 400 from a plain security group does not' {
+        $g4 = 'aaaaaaaa-0000-0000-0000-000000000004'
+        Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
+        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, .*; counted as: not PIM-capable \(Graph refuses its PIM lists with 400\)\.$'
+        Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -BeExactly 'Governance probe: candidate groups counted as not PIM-capable (mail-enabled security groups whose PIM lists Graph refused with 400) 1; other PIM reads not complete 0.'
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery complete for the sample'
+        # Control: the same 400 from a security group that is not mail-enabled leaves discovery NOT complete.
+        Reset-Gp
+        Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $false; groupTypes = @() }) }
+        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match 'counted as: discovery not complete\.$'
+        Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -Match ' 0; other PIM reads not complete 2\.$'
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery NOT shown complete'
     }
     It 'a group''s assignment list that could not be read is reported NOT complete, although the cross-check finds no gap' {
         Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$($script:gpG2)'$" (New-GpError -Status 502)
@@ -847,7 +932,7 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         Find-GpLine $run.Lines 'roles on the token:' | Should -BeExactly 'Governance probe: roles on the token: Group.Read.All, PrivilegedEligibilitySchedule.Read.AzureADGroup; not shaped like a permission name 2.'
         Find-GpLine $run.Lines 'v1.0 groups:' | Should -Match 'candidates for PIM for Groups 3,.*of the candidates mail-enabled 3 \(of which mail-enabled security groups, not Microsoft 365, 1\), in a restricted management administrative unit 1\.$'
         $failed = Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete'
-        $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400.*error code ''Forbidden''.*; assignments: read complete: 1 page\(s\), 0 item\(s\)\.$'
+        $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400.*error code ''Forbidden''.*; assignments: read complete: 1 page\(s\), 0 item\(s\); counted as: not PIM-capable \(Graph refuses its PIM lists with 400\)\.$'
         ($run.Lines -join "`n") | Should -Not -Match 'ZZCANARY|alice|contoso|aaaaaaaa|bbbbbbbb|https?://'
     }
     It 'a run limited by -MaxGroups is reported NOT complete' {
