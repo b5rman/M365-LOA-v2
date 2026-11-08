@@ -136,8 +136,9 @@ Pester test count the change was gated on. The current release is summarised in
 - **Groups that can be PIM-managed are read one by one.** Microsoft Graph has no list of PIM-managed
   groups of its own, so the audit reads every group that can be PIM-managed: security and Microsoft
   365 groups that are not dynamic and not synchronized from on-premises. A mail-enabled security group
-  whose PIM lists Microsoft Graph rejects outright (HTTP 400) is counted as not PIM-manageable; any other
-  failed read, of that group or of any other, leaves the check open.
+  whose PIM list fails on its first page with HTTP 400 and no error details is treated as not
+  PIM-manageable only when nothing was read from it; if its other list returns items, the check stays
+  open. Any other failed read, of that group or of any other, also leaves the check open.
 
 - **Five read-only permissions, admin consent needed again.** The audit reads the governance
   features through five read-only Microsoft Graph application permissions:

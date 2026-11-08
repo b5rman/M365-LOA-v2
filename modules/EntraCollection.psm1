@@ -885,7 +885,7 @@ function Get-EntraGovernanceEvidence {
                           $expand=principal. Every eligibility counts; an assignment counts only when it is time-bound (an endDateTime); a permanent active
                           assignment is ordinary membership. A principal that is a group counts its transitive user members. Once a list kind is refused
                           (403), no further group is asked for it: every one would be refused. A mail-enabled security group (not Microsoft 365) whose
-                          list Graph refuses at once with exactly 400 while its other list answers with nothing is not PIM-capable and leaves discovery complete (probe runs 1, 1b, 2; owner
+                          list Graph refuses at once with exactly 400 and no error body while its other list answers with nothing is not PIM-capable and leaves discovery complete (probe runs 1, 1b, 2; owner
                           2026-11-08); any other failure, and a 400 from any other group, is GroupDiscovery.
           Approvers       v1.0 roleManagementPolicies for directory roles (scopeId '/', scopeType DirectoryRole) and for every group with an eligible
                           assignment (scopeType Group), with $expand=rules. In the rule Approval_EndUser_Assignment with isApprovalRequired, every primary and
@@ -1125,8 +1125,9 @@ function Get-EntraGovernanceEvidence {
                     # 1, 1b and 2 on a test tenant -- the only such candidate answered 400 to both lists before and after consent, while the mail-enabled
                     # Microsoft 365 groups read fine; Learn says mail-enabled security groups are managed in the Exchange or Microsoft 365 admin center,
                     # but does not exclude them from PIM for Groups. Any other failure of that group, and a 400 from any other group, stays GroupDiscovery;
-                    # so does the refused list of a group whose other list answered with items (it IS readable through PIM: see after the loop).
-                    if ($read.Status -eq 400 -and $read.Pages -eq 0 -and $mailSecurityGroups.Contains($groupId)) { $refusedHere = $true; continue }
+                    # so does the refused list of a group whose other list answered with items (it IS readable through PIM: see after the loop), and a
+                    # 400 that carries a JSON error body: all three runs saw a 400 with no body at all, so only that form is the refusal (cubic on 4ecb719).
+                    if ($read.Status -eq 400 -and $read.Pages -eq 0 -and $read.ErrorCode -eq '' -and $mailSecurityGroups.Contains($groupId)) { $refusedHere = $true; continue }
                 }
                 # A refused read under the rule above does not use up the first read of its kind (a later 403 is still a missing consent).
                 $askedOnce[$list] = $true

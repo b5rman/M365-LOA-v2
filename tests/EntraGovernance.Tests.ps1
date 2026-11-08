@@ -210,10 +210,13 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         function script:Get-EgMembersUri { param([string]$G) 'v1.0/groups/' + $G + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999' }
         function script:Get-EgMemberOfUri { param([string]$U) 'v1.0/users/' + $U + '/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999' }
         function script:New-EgError {
-            param([int]$Status = 500)
+            # No JSON body by default: the form probe runs 1, 1b and 2 saw. -Body adds Graph's JSON error body as the SDK's ErrorDetails.
+            param([int]$Status = 500, [string]$Body = '')
             $exception = [System.Exception]::new('ZZCANARY-message alice@contoso.com 99999999-9999-9999-9999-999999999999')
             Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $Status })
-            [System.Management.Automation.ErrorRecord]::new($exception, 'EgTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+            $record = [System.Management.Automation.ErrorRecord]::new($exception, 'EgTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+            if ($Body -ne '') { $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($Body) }
+            $record
         }
         function script:New-EgGroup { param([string]$Id, [bool]$Security = $true, [string[]]$Types = @(), $Synced = $null) $g = @{ id = $Id; displayName = "ZZCANARY-group-$Id"; securityEnabled = $Security; groupTypes = $Types }; if ($null -ne $Synced) { $g.onPremisesSyncEnabled = $Synced }; $g }
         function script:New-EgInstance { param([string]$Principal, [string]$Kind = 'user', [string]$Access = 'member', $End = $null) $i = @{ id = 'ZZCANARY-inst'; principalId = $Principal; accessId = $Access; memberType = 'direct'; principal = @{ '@odata.type' = "#microsoft.graph.$Kind"; id = $Principal; displayName = 'ZZCANARY-principal' } }; if ($null -ne $End) { $i.endDateTime = $End }; $i }
@@ -455,6 +458,7 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
                 @{ Name = 'a plain security group, 400'; Group = (New-EgGroup -Id $script:egG[1]); Error = (New-EgError -Status 400) }
                 @{ Name = 'a security group that is not mail-enabled, 400'; Group = $mailOff; Error = (New-EgError -Status 400) }
                 @{ Name = 'a mail-enabled Microsoft 365 group, 400'; Group = $mailUnified; Error = (New-EgError -Status 400) }
+                @{ Name = 'a mail-enabled security group, 400 with a JSON error body'; Group = $mailSecurity; Error = (New-EgError -Status 400 -Body '{"error":{"code":"BadRequest","message":"ZZCANARY"}}') }
                 @{ Name = 'a mail-enabled security group, 500'; Group = $mailSecurity; Error = (New-EgError -Status 500) }
                 @{ Name = 'a mail-enabled security group, 404'; Group = $mailSecurity; Error = (New-EgError -Status 404) })) {
             Initialize-EgWorld
@@ -831,10 +835,12 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
             Clock      = { $global:LoaGpClock += 2.0; $global:LoaGpClock }
         }
         function script:New-GpError {
-            param([int]$Status = 403)
+            # -NoBody: no JSON body at all, the form probe runs 1, 1b and 2 saw on the refused group.
+            param([int]$Status = 403, [switch]$NoBody)
             $exception = [System.Exception]::new('ZZCANARY message alice@contoso.com')
             Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $Status })
             $record = [System.Management.Automation.ErrorRecord]::new($exception, 'GpTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+            if ($NoBody) { return $record }
             $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":{"code":"Forbidden","message":"Missing PrivilegedEligibilitySchedule.Read.AzureADGroup ZZCANARY","innerError":{"request-id":"ZZCANARY"}}}')
             $record
         }
@@ -932,7 +938,7 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
     It 'a mail-enabled security group whose PIM lists answer 400 is counted as not PIM-capable and leaves the verdict complete; a 400 from a plain security group does not' {
         $g4 = 'aaaaaaaa-0000-0000-0000-000000000004'
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
-        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
+        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -NoBody)
         Add-GpTenant
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, .*; counted as: not PIM-capable \(Graph refuses its PIM lists with 400\)\.$'
@@ -941,16 +947,24 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         # Control: the same 400 from a security group that is not mail-enabled leaves discovery NOT complete.
         Reset-Gp
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $false; groupTypes = @() }) }
-        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
+        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -NoBody)
         Add-GpTenant
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match 'counted as: discovery not complete\.$'
         Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -Match ' 0; other PIM reads not complete 2\.$'
         Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery NOT shown complete'
+        # A 400 that carries a JSON error body is not the observed refusal: it leaves discovery NOT complete.
+        Reset-Gp
+        Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
+        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match 'counted as: discovery not complete\.$'
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery NOT shown complete'
         # A mail-enabled security group whose other list answers with items is readable through PIM: its refused list is a gap.
         Reset-Gp
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
-        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
+        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -NoBody)
         Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$g4'$" @{ value = @(@{ accessId = 'member'; memberType = 'direct'; assignmentType = 'assigned'; principalId = $script:gpU1 }) }
         Add-GpTenant
         $run = Invoke-Gp
@@ -970,12 +984,12 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
                 @{ id = $script:gpG1; securityEnabled = $true; mailEnabled = $true; groupTypes = @(); isManagementRestricted = $false; displayName = 'ZZCANARY-g1' },
                 @{ id = $script:gpG2; securityEnabled = $false; mailEnabled = $true; groupTypes = @('Unified'); isManagementRestricted = $true },
                 @{ id = $script:gpG3; securityEnabled = $true; mailEnabled = $true; groupTypes = @('Unified') }) }
-        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$($script:gpG1)'$" (New-GpError -Status 400)
+        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$($script:gpG1)'$" (New-GpError -Status 400 -NoBody)
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'roles on the token:' | Should -BeExactly 'Governance probe: roles on the token: Group.Read.All, PrivilegedEligibilitySchedule.Read.AzureADGroup; not shaped like a permission name 2.'
         Find-GpLine $run.Lines 'v1.0 groups:' | Should -Match 'candidates for PIM for Groups 3,.*of the candidates mail-enabled 3 \(of which mail-enabled security groups, not Microsoft 365, 1\), in a restricted management administrative unit 1\.$'
         $failed = Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete'
-        $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400.*error code ''Forbidden''.*; assignments: read complete: 1 page\(s\), 0 item\(s\); counted as: not PIM-capable \(Graph refuses its PIM lists with 400\)\.$'
+        $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400, exception Exception, no JSON found in the body.*; assignments: read complete: 1 page\(s\), 0 item\(s\); counted as: not PIM-capable \(Graph refuses its PIM lists with 400\)\.$'
         ($run.Lines -join "`n") | Should -Not -Match 'ZZCANARY|alice|contoso|aaaaaaaa|bbbbbbbb|https?://'
     }
     It 'a run limited by -MaxGroups is reported NOT complete' {

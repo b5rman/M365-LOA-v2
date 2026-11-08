@@ -308,6 +308,35 @@ function Invoke-GraphWithRetry {
 # next-link chain, and a read that hits it is reported as Partial, never as complete.
 $script:GraphListMaxPages = 1000
 
+function Get-GraphFailureErrorCode {
+    <#
+    .SYNOPSIS
+        Whether a failed Graph request carried a JSON error body, and its error.code: '' for no JSON body, the code when it is a Microsoft
+        label (letters, digits, '.', '_', '-', at most 64), '(none)' when the JSON has no code, '(not a label)' for anything else. The
+        message is read only to find the JSON and is never returned, printed or logged.
+    #>
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
+    if ($null -eq $ErrorRecord) { return '' }
+    $body = ''
+    if ($null -ne $ErrorRecord.ErrorDetails -and -not [string]::IsNullOrEmpty($ErrorRecord.ErrorDetails.Message)) { $body = [string]$ErrorRecord.ErrorDetails.Message }
+    elseif ($null -ne $ErrorRecord.Exception -and -not [string]::IsNullOrEmpty($ErrorRecord.Exception.Message)) { $body = [string]$ErrorRecord.Exception.Message }
+    $first = $body.IndexOf('{')
+    $last = $body.LastIndexOf('}')
+    if ($first -lt 0 -or $last -le $first) { return '' }
+    try {
+        $parsed = $body.Substring($first, $last - $first + 1) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    } catch {
+        return ''
+    }
+    if ($parsed -isnot [System.Collections.IDictionary]) { return '' }
+    $errorObject = $parsed['error']
+    if ($errorObject -isnot [System.Collections.IDictionary]) { return '(none)' }
+    $code = $errorObject['code']
+    if ($code -isnot [string] -or $code.Trim() -eq '') { return '(none)' }
+    if ($code.Trim() -notmatch '^[A-Za-z0-9._-]{1,64}$') { return '(not a label)' }
+    return $code.Trim()
+}
+
 function Read-GraphListComplete {
     <#
     .SYNOPSIS
@@ -329,6 +358,9 @@ function Read-GraphListComplete {
           Status         [int] or $null  the HTTP status of the failure, when it had one (read as Invoke-GraphWithRetry reads it)
           Pages          [int]           pages read successfully
           FailedPage     [int]           when not Complete, the 1-based number of the first page NOT read (Pages + 1); 0 when Complete
+          ErrorCode      [string]        whether the failure carried a JSON error body: '' when it carried none (or nothing failed), else
+                                          the body's error.code when it is a Microsoft label, '(none)' when it has no code, '(not a label)'
+                                          otherwise. Never the message. Lane C relies on '' (probe runs 1, 1b, 2: a body-less 400).
         A failure is caught and logged at WARN with its reason, page, status and exception TYPE. The exception MESSAGE is neither printed
         nor logged: a Graph error message can carry a tenant, a person or a request id. Nothing is rethrown and nothing is written to
         the console. Callers reach the SDK only through this reader and Invoke-GraphWithRetry, never through the SDK request context.
@@ -350,6 +382,7 @@ function Read-GraphListComplete {
         Status        = $null
         Pages         = 0
         FailedPage    = 0
+        ErrorCode     = ''
     }
     # Every address asked for: a next link that points back at one of them would make the list endless.
     $asked = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -373,6 +406,7 @@ function Read-GraphListComplete {
             if ($null -ne $response -and $null -ne $response.PSObject.Properties['StatusCode'] -and $null -ne $response.StatusCode) {
                 try { $result.Status = [int]$response.StatusCode } catch { $result.Status = $null }
             }
+            $result.ErrorCode = Get-GraphFailureErrorCode -ErrorRecord $_
             if ($result.Pages -gt 0) { $reason = 'PagingFailure' }
             elseif ($result.Status -eq 403) { $reason = 'MissingScope' }
             else { $reason = 'Error' }

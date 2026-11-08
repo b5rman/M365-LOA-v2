@@ -47,7 +47,7 @@
         group-by-group read did not find (MUST be 0 for discovery to be complete), and groups found group-by-group that the principal's direct list
         does not show. Both sides hold what the collector counts: eligibility and time-bound assignments (a permanent assignment is
         ordinary membership, which the principalId filter never returns). A mail-enabled security group whose PIM lists Graph refuses with
-        exactly 400 is counted as not PIM-capable, as the collector does, and leaves the verdict alone; any other unfinished read does not.
+        exactly 400 and no JSON error body is counted as not PIM-capable, as the collector does, and leaves the verdict alone; any other unfinished read does not.
     A label is printed in quotes, cut down to printable ASCII and 64 characters; a value holding an '@', a '/' or a '\' is printed as (not a label).
     NOTHING ELSE leaves the tool: no group, user, role, review, package or tenant name or id, no date, no link, no error message. A refused or failed
     read is never shown as zero items: what is not shown as read was not read.
@@ -445,7 +445,7 @@ try {
             $settledAll = $true
             foreach ($groupRead in $eligRead, $read) {
                 if ($groupRead.Outcome -eq 'complete') { continue }
-                if ($groupRead.Outcome -eq 'failed' -and $null -ne $groupRead.Failure -and $groupRead.Failure.Status -eq 400 -and $groupRead.Pages -eq 0 -and $mailSecuritySet.Contains($groupId)) { continue }
+                if ($groupRead.Outcome -eq 'failed' -and $null -ne $groupRead.Failure -and $groupRead.Failure.Status -eq 400 -and -not $groupRead.Failure.BodyRead -and $groupRead.Pages -eq 0 -and $mailSecuritySet.Contains($groupId)) { continue }
                 $settledAll = $false
                 $unsettledReads++
             }
