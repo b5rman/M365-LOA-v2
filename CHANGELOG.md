@@ -1,12 +1,25 @@
 # Changelog
 
-Current: **v0.9.233**
+Current: **v0.9.234**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection; the Entra ID P2 downgrade reads Entra governance
+### v0.9.234 -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection; the Entra ID P2 downgrade reads Entra governance
+
+- **Six new read-only permissions.** This release adds six read-only Microsoft Graph application
+  permissions in total: `DeviceManagementApps.Read.All` (Intune app protection),
+  `PrivilegedEligibilitySchedule.Read.AzureADGroup`, `PrivilegedAssignmentSchedule.Read.AzureADGroup`,
+  `RoleManagementPolicy.Read.AzureADGroup`, `AccessReview.Read.All` and
+  `EntitlementManagement.Read.All` (Entra governance). No write permission is added. Existing app
+  registrations need them granted with admin consent before the next run: re-run the app registration
+  setup script, or add them by hand and grant admin consent. Until consent is granted, the run
+  continues with a warning, and these cards book no saving and are held at Review, with the figure
+  shown for comparison only: Microsoft 365 E3 to Office 365 E1, the Exchange-only downgrade and
+  Business Premium to Business Standard (on accounts where no other held licence keeps Intune), and
+  the Entra ID P2 to P1 downgrade and the Entra Suite consolidation that follows it. The bullets
+  further down give the detail of each.
 
 - **Kiosk already held.** Where another held licence already includes an Exchange Online Kiosk
   mailbox (Microsoft 365 F3, Office 365 F3, their EEA editions without Teams, or a standalone
@@ -179,6 +192,20 @@ Pester test count the change was gated on. The current release is summarised in
   92 x 32.76); rows higher 4 (EUR +101.28 in total, the consolidation booking EUR 58.08 instead of
   the downgrade's EUR 32.76 where a dependency was found); 64 cards added (the no-saving card beside
   a whole-account removal); no new co-fired pair.
+
+- **The missing-module message names the install command.** When a required PowerShell module is
+  missing, the console line and the error message now list the `Install-Module` commands for the
+  missing modules and say to install them and run again. Before, they said to re-run with
+  `-AutoInstallModules`, a parameter `Invoke-M365LOA.ps1` does not have, so following that advice
+  failed. No assessment changes.
+
+- **Verified at release scale.** Full Pester suite on the release head: 16,663 passed, 0 failed, 2
+  skipped, of 16,665 tests across 85 files (v0.9.233 recorded 14,286 across 82 files). Seat sweep
+  against v0.9.233 over 386,120 synthetic seats: Verdict PASS. 40,584 seats differ: 4,988 rows
+  higher (EUR +95,322.24 in total) and 2,418 rows lower (EUR -583,354.08 in total). 948 cards were
+  added, each at savings 0 and Review; no card was removed. No row is above the account's cost, there
+  were no scenario errors, and compliance cost and licence prices are unchanged. Every moved row
+  comes from a change described in this release.
 
 ### v0.9.233 -- The old script name is removed
 
