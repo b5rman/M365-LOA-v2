@@ -848,8 +848,9 @@ function Get-IntuneAppProtectionEvidence {
 # Approvers = the people who approve PIM activations (directory roles and PIM-managed groups), AccessReviews = reviewers and reviewed users of a live review,
 # AccessPackages = users with a delivered access-package assignment. Directory-role PIM and admin roles are read by Get-EntraData itself (PimDataLoaded).
 $script:EntraGovernanceFeatures = @('PimGroups', 'Approvers', 'AccessReviews', 'AccessPackages')
-# Access review instance states with no current reviewers or reviewed users: finished, or not started yet. Any other state, a blank one included, is read.
-$script:EntraGovernanceIdleReviewStates = @('Completed', 'Applied', 'NotStarted')
+# Access review instance states with no current reviewers or reviewed users: finished (Completed, AutoReviewed -- v1.0 accessReviewInstance status --
+# and Applied), or not started yet. Any other state, a blank one and AutoReviewing included, is read.
+$script:EntraGovernanceIdleReviewStates = @('Completed', 'AutoReviewed', 'Applied', 'NotStarted')
 $script:EntraGovernanceGuidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
 function Get-EntraGovernanceEvidence {

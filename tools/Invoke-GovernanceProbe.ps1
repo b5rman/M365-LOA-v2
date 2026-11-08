@@ -373,7 +373,7 @@ try {
     $assignTally = Get-EmptyProbeTally
     $elig = @{ GroupsWith = 0; AccessId = @{}; MemberType = @{}; PrincipalNoId = 0 }
     $assign = @{ GroupsWith = 0; GroupsWithTimeBound = 0; AccessId = @{}; MemberType = @{}; AssignmentType = @{}; TimeBound = 0; Permanent = 0 }
-    # principal -> the groups the group-by-group read found it eligible or time-bound in (for the cross-check)
+    # principal -> the groups the group-by-group read found it eligible or assigned in (for the cross-check)
     $foundByGroup = @{}
     $eligibleGroups = [System.Collections.Generic.List[string]]::new()
     $started = & $Clock
@@ -399,6 +399,11 @@ try {
             Add-ProbeCount $assign.MemberType (Get-ProbeValue $instance 'memberType')
             Add-ProbeCount $assign.AssignmentType (Get-ProbeValue $instance 'assignmentType')
             if ($null -ne (Get-ProbeValue $instance 'endDateTime')) { $assign.TimeBound++; $seenAssign.TimeBound++ } else { $assign.Permanent++ }
+            # The principal's own lists below return assignments too, so both sides of the cross-check hold the same two lists.
+            $principal = Get-ProbeId (Get-ProbeValue $instance 'principalId')
+            if ($principal -eq '') { return }
+            if (-not $foundByGroup.ContainsKey($principal)) { $foundByGroup[$principal] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+            [void]$foundByGroup[$principal].Add($groupId)
         }
         Add-ProbeOutcome $assignTally $read
         if ($seenAssign.N -gt 0) { $assign.GroupsWith++ }
@@ -410,8 +415,8 @@ try {
     $limitText = 'every candidate group read'
     if ($limited) { $limitText = "LIMITED by -MaxGroups to $($toRead.Count) of $($candidates.Count) candidate groups, so discovery is NOT complete" }
     Write-Host "Governance probe: PIM for Groups by group id ($limitText): $($toRead.Count) group(s) in $($seconds.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)) s, $rate read(s) per second."
-    Write-Host "Governance probe: eligibility instances: $(Format-ProbeTally $eligTally); groups with an eligible assignment $($elig.GroupsWith); by accessId: $(Format-ProbeCount $elig.AccessId); by memberType: $(Format-ProbeCount $elig.MemberType); without a readable principal id $($elig.PrincipalNoId); distinct principals $($foundByGroup.Count)."
-    Write-Host "Governance probe: assignment instances: $(Format-ProbeTally $assignTally); groups with an assignment $($assign.GroupsWith), with a time-bound one $($assign.GroupsWithTimeBound); time-bound $($assign.TimeBound), permanent $($assign.Permanent); by accessId: $(Format-ProbeCount $assign.AccessId); by memberType: $(Format-ProbeCount $assign.MemberType); by assignmentType: $(Format-ProbeCount $assign.AssignmentType)."
+    Write-Host "Governance probe: eligibility instances: $(Format-ProbeTally $eligTally); groups with an eligible assignment $($elig.GroupsWith); by accessId: $(Format-ProbeCount $elig.AccessId); by memberType: $(Format-ProbeCount $elig.MemberType); without a readable principal id $($elig.PrincipalNoId)."
+    Write-Host "Governance probe: assignment instances: $(Format-ProbeTally $assignTally); groups with an assignment $($assign.GroupsWith), with a time-bound one $($assign.GroupsWithTimeBound); time-bound $($assign.TimeBound), permanent $($assign.Permanent); by accessId: $(Format-ProbeCount $assign.AccessId); by memberType: $(Format-ProbeCount $assign.MemberType); by assignmentType: $(Format-ProbeCount $assign.AssignmentType); distinct principals in either list $($foundByGroup.Count)."
 
     # -- Does Graph say which principals are groups? One eligibility list with $expand=principal --
     $step = 'expand'
@@ -451,11 +456,10 @@ try {
             elseif ($candidateSet.Contains($gid)) { $cross.MissedByGroupRead++ }
             else { $cross.MissedNonCandidate++ }
         }
-        # The principal's own list also returns ACTIVE assignments, which the group-by-group eligibility set does not hold: only eligibility gaps count.
         foreach ($gid in $byGroup) { if (-not $own.Contains($gid)) { $cross.OnlyByGroupRead++ } }
     }
     $verdict = 'complete for the sample'
-    if ($cross.MissedByGroupRead + $cross.MissedNonCandidate -gt 0 -or $cross.Unreadable -gt 0 -or $limited -or $groupsRead.Outcome -ne 'complete' -or $eligTally.Outcomes.Keys.Where({ $_ -ne 'complete' }).Count -gt 0) { $verdict = 'NOT shown complete' }
+    if ($cross.MissedByGroupRead + $cross.MissedNonCandidate -gt 0 -or $cross.Unreadable -gt 0 -or $limited -or $groupsRead.Outcome -ne 'complete' -or $eligTally.Outcomes.Keys.Where({ $_ -ne 'complete' }).Count -gt 0 -or $assignTally.Outcomes.Keys.Where({ $_ -ne 'complete' }).Count -gt 0) { $verdict = 'NOT shown complete' }
     Write-Host "Governance probe: cross-check by principal id: $(Format-ProbeTally $crossTally); principals compared $($cross.Principals) of $($sample.Count) sampled ($($cross.Unreadable) not readable); groups found both ways $($cross.BothWays); groups in a principal's own list that the group-by-group read did not find: $($cross.MissedByGroupRead) candidate, $($cross.MissedNonCandidate) not in the candidate set; groups found only by the group-by-group read $($cross.OnlyByGroupRead); discovery $verdict."
 
     # -- Which groups hold a directory role (a PIM-for-Groups eligible member of such a group reaches the role on activation) --

@@ -370,10 +370,12 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         $state.OpenFeatures | Should -Be @('Approvers')
     }
 
-    It 'AccessReviews: an in-progress instance''s reviewers and reviewed users count; a completed instance is not read; a failed decisions page is open' {
-        $def = 'dddddddd-dddd-dddd-dddd-000000000001'; $live = 'eeeeeeee-eeee-eeee-eeee-000000000001'; $done = 'eeeeeeee-eeee-eeee-eeee-000000000002'
+    It 'AccessReviews: an in-progress instance''s reviewers and reviewed users count; a completed or auto-reviewed instance is not read; a failed decisions page is open' {
+        $def = 'dddddddd-dddd-dddd-dddd-000000000001'; $live = 'eeeeeeee-eeee-eeee-eeee-000000000001'; $done = 'eeeeeeee-eeee-eeee-eeee-000000000002'; $auto = 'eeeeeeee-eeee-eeee-eeee-000000000003'
         Set-EgRoute $script:egDefsUri @{ value = @(@{ id = $def; status = 'InProgress'; displayName = 'ZZCANARY-review' }) }
-        Set-EgRoute "v1.0/identityGovernance/accessReviews/definitions/$def/instances?`$select=id,status" @{ value = @(@{ id = $live; status = 'InProgress' }, @{ id = $done; status = 'Completed' }) }
+        Set-EgRoute "v1.0/identityGovernance/accessReviews/definitions/$def/instances?`$select=id,status" @{ value = @(@{ id = $live; status = 'InProgress' }, @{ id = $done; status = 'Completed' }, @{ id = $auto; status = 'AutoReviewed' }) }
+        # A finished auto-reviewed instance would name its old reviewers if it were read: it must not be.
+        Set-EgRoute "v1.0/identityGovernance/accessReviews/definitions/$def/instances/$auto/contactedReviewers?`$select=id,userPrincipalName" @{ value = @(@{ id = $script:egU[5]; userPrincipalName = 'user5@contoso.com' }) }
         $base = "v1.0/identityGovernance/accessReviews/definitions/$def/instances/$live"
         Set-EgRoute "$base/contactedReviewers?`$select=id,userPrincipalName" @{ value = @(@{ id = $script:egU[1]; userPrincipalName = 'User1@Contoso.com' }, @{ id = $script:egU[2] }) }
         Set-EgRoute "$base/decisions?`$select=id,principal" @{ value = @(@{ id = 'x'; principal = @{ '@odata.type' = '#microsoft.graph.userIdentity'; id = $script:egU[3] } }, @{ id = 'y'; principal = @{ '@odata.type' = '#microsoft.graph.servicePrincipalIdentity'; id = $script:egU[4] } }) }
@@ -381,6 +383,7 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         $ev.Complete | Should -BeTrue
         @($ev.DependentUpns['AccessReviews'] | Sort-Object) | Should -Be @('user1@contoso.com', 'user2@contoso.com', 'user3@contoso.com')
         @($global:LoaEgCalls | Where-Object { $_ -like "*$done*" }).Count | Should -Be 0
+        @($global:LoaEgCalls | Where-Object { $_ -like "*$auto*" }).Count | Should -Be 0
         Set-EgRoute "$base/decisions?`$select=id,principal" @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/d?$skiptoken=d2' }
         Set-EgRoute 'https://graph.microsoft.com/v1.0/d?$skiptoken=d2' (New-EgError -Status 502)
         $global:LoaEgCalls.Clear()
@@ -775,6 +778,20 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         Add-GpTenant
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'cross-check' | Should -Match '0 candidate, 1 not in the candidate set.*discovery NOT shown complete'
+    }
+    It 'a principal''s assignment in another candidate group is found by the group-by-group read too, so the two sides compare the same lists' {
+        Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$($script:gpG2)'$" @{ value = @(@{ accessId = 'member'; memberType = 'direct'; assignmentType = 'assigned'; principalId = $script:gpU1 }) }
+        Add-GpRoute 'ScheduleInstances\?\$filter=principalId' @{ value = @(@{ groupId = $script:gpG1 }, @{ groupId = $script:gpG2 }) }
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'assignment instances:' | Should -Match 'distinct principals in either list 1\.$'
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'groups found both ways 2; groups in a principal''s own list that the group-by-group read did not find: 0 candidate, 0 not in the candidate set; groups found only by the group-by-group read 0; discovery complete for the sample'
+    }
+    It 'a group''s assignment list that could not be read is reported NOT complete, although the cross-check finds no gap' {
+        Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$($script:gpG2)'$" (New-GpError -Status 502)
+        Add-GpTenant
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'groups found both ways 1; groups in a principal''s own list that the group-by-group read did not find: 0 candidate, 0 not in the candidate set.*discovery NOT shown complete'
     }
     It 'a run limited by -MaxGroups is reported NOT complete' {
         Add-GpTenant
