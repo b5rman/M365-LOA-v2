@@ -7780,7 +7780,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $sumC = Build-ExecutiveSummary -UserRows $carriers -SkuInventoryData @{}
         $txtC = @(Get-Content (Export-OptimizationSummaryText -UserRows $carriers -SummaryRows $sumC -OutputFolder $TestDrive -Timestamp 'DRBLANKC'))
         $lineC = @($txtC | Where-Object { $_ -match '^\s+Unused premium add-ons\s*:' }) | Select-Object -First 1
-        $lineC | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding, or on this tier's 'Savings from other findings' line when that finding is a review)"
+        $lineC | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding, or on the 'Savings from other findings' line of that account's own tier when that finding is a review)"
         @($txtC | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 0 -Because 'no review-only account, no residual line: the old sentence pointed at a line that was not there (the Identified-waste Copilot line names the Tier 2 line in its own words and is not a residual line)'
         # review only: an Admin Review primary carrying another finding's money
         $review = @((New-DrRow 'a@c.com' 'Admin Review' '2' 25 'ADMIN_REVIEW; INACTIVE_ADDON'))
@@ -7791,7 +7791,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         @($txtR | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 1 -Because 'and that line exists'
         # the same fixture's add-ons line is a carriers blank whose carrier's main finding IS a review: the sentence's second clause is what makes it true
         $lineRa = @($txtR | Where-Object { $_ -match '^\s+Unused premium add-ons\s*:' }) | Select-Object -First 1
-        $lineRa | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding, or on this tier's 'Savings from other findings' line when that finding is a review)"
+        $lineRa | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding, or on the 'Savings from other findings' line of that account's own tier when that finding is a review)"
         # both: a Teams Phone review primary (info) at Tier 2 beside a Tier 1 Dormant account carrying a calling-plan tag
         $mixed = @(
             (New-DrRow 's@c.com' 'Teams Phone Review' '2' 145.20 'TEAMS_PHONE; PBI_SHELFWARE')
@@ -7804,7 +7804,25 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         "$($rowM[0].'Annual Amount (EUR)')" | Should -BeExactly ''
         $txtM = @(Get-Content (Export-OptimizationSummaryText -UserRows $mixed -SummaryRows $sumM -OutputFolder $TestDrive -Timestamp 'DRBLANKM'))
         $lineM = @($txtM | Where-Object { $_ -match '^\s+Teams Phone / Calling Plan review' }) | Select-Object -First 1
-        $lineM | Should -BeExactly "    Teams Phone / Calling Plan review (unused or oversized PSTN) : 2 accounts (review-only accounts and carriers of this finding; their savings are on this tier's 'Savings from other findings' line or on the row of each account's main finding)"
+        $lineM | Should -BeExactly "    Teams Phone / Calling Plan review (unused or oversized PSTN) : 2 accounts (review-only accounts and carriers of this finding; their savings are on the 'Savings from other findings' line of each account's own tier or on the row of its main finding)"
+        # cross-tier: an Admin Review Tier 2 primary carrying a paid-guest finding (060 has no guest filter, 125 does not yield
+        # to an ADMIN_REVIEW prior). The Tier 1 Guest home row counts it (carriers at every tier); its money is the TIER 2
+        # residual's, and Tier 1 prints no residual -- so the sentence must name the account's own tier, not this section's.
+        $cross = @((New-DrRow 'g@c.com' 'Admin Review' '2' 60 'ADMIN_REVIEW; GUEST_REVIEW'))
+        $sumX = Build-ExecutiveSummary -UserRows $cross -SkuInventoryData @{}
+        @(Get-DrRows $sumX 'Tier 1' 'Guest Users with Paid Licenses*').Count | Should -Be 1 -Because 'the home row counts its carrier'
+        @(Get-DrRows $sumX 'Tier 1' 'Savings from other findings*').Count | Should -Be 0 -Because 'no Tier 1 review-only account'
+        @(Get-DrRows $sumX 'Tier 2' 'Savings from other findings*').Count | Should -Be 1 -Because 'the money is on the carrier''s own tier'
+        $txtX = @(Get-Content (Export-OptimizationSummaryText -UserRows $cross -SummaryRows $sumX -OutputFolder $TestDrive -Timestamp 'DRBLANKX'))
+        $t1Start = [array]::IndexOf($txtX, @($txtX | Where-Object { $_ -match '^\s+TIER 1 --' })[0])
+        $t2Start = [array]::IndexOf($txtX, @($txtX | Where-Object { $_ -match '^\s+TIER 2 --' })[0])
+        $t1Start | Should -BeGreaterOrEqual 0
+        $t2Start | Should -BeGreaterThan $t1Start
+        $tier1Lines = @($txtX[$t1Start..($t2Start - 1)])
+        $lineX = @($tier1Lines | Where-Object { $_ -match '^\s+Guest with paid license\s*:' }) | Select-Object -First 1
+        $lineX | Should -BeExactly "    Guest with paid license : 1 accounts (counted here; their savings are booked on the row of each account's main finding, or on the 'Savings from other findings' line of that account's own tier when that finding is a review)"
+        @($tier1Lines | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 0 -Because 'the Tier 1 section has no residual line: "this tier''s" would have pointed at nothing'
+        @($txtX[$t2Start..($txtX.Count - 1)] | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 1
     }
 
     It 'no category list decides a section: the two readers key on the row''s tier and on TagDisplay''s route map (AST pin)' {

@@ -2211,10 +2211,13 @@ function Export-OptimizationSummaryText {
             default {
                 if ($null -ne $dr.Amount) { "    $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) accounts)" }
                 else {
-                    # One sentence per reason for the blank (the row's Blank), each true of the accounts it counts.
+                    # One sentence per reason for the blank (the row's Blank), each true of the accounts it counts. A home
+                    # row counts carriers at every tier and a residual belongs to one tier, so the carrier sentences name
+                    # the account's own tier, not this section's (Fable round 3: an Admin Review Tier 2 primary carrying a
+                    # paid-guest finding is counted on the Tier 1 Guest row while its money is the Tier 2 residual's).
                     switch ($dr.Blank) {
-                        'carriers' { "    $($dr.TxtLabel) : $($dr.Users) accounts (counted here; their savings are booked on the row of each account's main finding, or on this tier's 'Savings from other findings' line when that finding is a review)" }
-                        'mixed'    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review-only accounts and carriers of this finding; their savings are on this tier's 'Savings from other findings' line or on the row of each account's main finding)" }
+                        'carriers' { "    $($dr.TxtLabel) : $($dr.Users) accounts (counted here; their savings are booked on the row of each account's main finding, or on the 'Savings from other findings' line of that account's own tier when that finding is a review)" }
+                        'mixed'    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review-only accounts and carriers of this finding; their savings are on the 'Savings from other findings' line of each account's own tier or on the row of its main finding)" }
                         default    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)" }
                     }
                 }
