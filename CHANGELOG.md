@@ -13,8 +13,8 @@ Pester test count the change was gated on. The current release is summarised in
   Categories whose cards are all Tier 2 (Unused Premium Add-Ons, Duplicate Licenses, Non-Human
   Premium, Copilot Reclaim, Copilot At Risk) left the Tier 1 list and print under Tier 2 only. Each
   category row books the whole saving of the accounts whose main finding it is, at that tier; a review
-  row (Admin Review, Stale Sign-In, Copilot At Risk, a retained shared mailbox) books nothing, and its
-  accounts' savings from other findings are on the `Savings from other findings on review-only
+  finding (Admin Review, Stale Sign-In, Copilot At Risk, a retained shared mailbox) books nothing, and
+  its accounts' savings from other findings are on the `Savings from other findings on review-only
   accounts (N accounts, an overlapping subset of the rows above)` line. The rows of a section plus that
   line add up to that section's subtotal to the cent. In `M365_ExecutiveSummary_*.csv` and `M365_OptimizationSummary_*.txt`, the four License
   Arbitrage views and the Frontline rescue alternative print after the Tier 2 subtotal under the Tier

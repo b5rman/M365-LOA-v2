@@ -7760,10 +7760,18 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         (Get-DrRows $script:drSum 'Tier 1' 'Unused Premium Add-Ons*').Count | Should -Be 0
     }
 
-    It 'a money row without a valid tier still stops both generators before any display row is built' {
+    It 'a money row without a valid tier still stops both generators before any display row is built, with the validation message' {
         $rows = @((New-DrRow 'x@c.com' 'Dormant' '' 104 'DORMANT'))
-        { Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} } | Should -Throw
-        { Export-OptimizationSummaryText -UserRows $rows -SummaryRows @() -OutputFolder $TestDrive -Timestamp 'DRTHROW' } | Should -Throw
+        # -SummaryRows is Mandatory, so an EMPTY array would be refused by the binder before any code runs (a throw that proves
+        # nothing); a real Overview row gets the generator to Get-LoaTierSubtotal, whose message is what both must raise.
+        $summaryStub = @([PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = 1; 'Annual Amount (EUR)' = 500; 'Pct of Spend' = '100.0%' })
+        foreach ($call in @(
+                { Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} },
+                { Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summaryStub -OutputFolder $TestDrive -Timestamp 'DRTHROW' })) {
+            $msg = ''
+            try { & $call | Out-Null } catch { $msg = $_.Exception.Message }
+            $msg | Should -Match 'never inferred from the category' -Because 'the throw is Get-LoaTierSubtotal''s validation, not a binder error'
+        }
     }
 
     It 'the .txt says why a cell is blank: carriers booked elsewhere, review-only accounts, or both (one true sentence each)' {
@@ -7772,7 +7780,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $sumC = Build-ExecutiveSummary -UserRows $carriers -SkuInventoryData @{}
         $txtC = @(Get-Content (Export-OptimizationSummaryText -UserRows $carriers -SummaryRows $sumC -OutputFolder $TestDrive -Timestamp 'DRBLANKC'))
         $lineC = @($txtC | Where-Object { $_ -match '^\s+Unused premium add-ons\s*:' }) | Select-Object -First 1
-        $lineC | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding)"
+        $lineC | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding, or on this tier's 'Savings from other findings' line when that finding is a review)"
         @($txtC | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 0 -Because 'no review-only account, no residual line: the old sentence pointed at a line that was not there (the Identified-waste Copilot line names the Tier 2 line in its own words and is not a residual line)'
         # review only: an Admin Review primary carrying another finding's money
         $review = @((New-DrRow 'a@c.com' 'Admin Review' '2' 25 'ADMIN_REVIEW; INACTIVE_ADDON'))
@@ -7781,6 +7789,9 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $lineR = @($txtR | Where-Object { $_ -match '^\s+Admin review \(admin on paid productivity SKU\)\s*:' }) | Select-Object -First 1
         $lineR | Should -BeExactly "    Admin review (admin on paid productivity SKU) : 1 accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)"
         @($txtR | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 1 -Because 'and that line exists'
+        # the same fixture's add-ons line is a carriers blank whose carrier's main finding IS a review: the sentence's second clause is what makes it true
+        $lineRa = @($txtR | Where-Object { $_ -match '^\s+Unused premium add-ons\s*:' }) | Select-Object -First 1
+        $lineRa | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding, or on this tier's 'Savings from other findings' line when that finding is a review)"
         # both: a Teams Phone review primary (info) at Tier 2 beside a Tier 1 Dormant account carrying a calling-plan tag
         $mixed = @(
             (New-DrRow 's@c.com' 'Teams Phone Review' '2' 145.20 'TEAMS_PHONE; PBI_SHELFWARE')

@@ -2213,7 +2213,7 @@ function Export-OptimizationSummaryText {
                 else {
                     # One sentence per reason for the blank (the row's Blank), each true of the accounts it counts.
                     switch ($dr.Blank) {
-                        'carriers' { "    $($dr.TxtLabel) : $($dr.Users) accounts (counted here; their savings are booked on the row of each account's main finding)" }
+                        'carriers' { "    $($dr.TxtLabel) : $($dr.Users) accounts (counted here; their savings are booked on the row of each account's main finding, or on this tier's 'Savings from other findings' line when that finding is a review)" }
                         'mixed'    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review-only accounts and carriers of this finding; their savings are on this tier's 'Savings from other findings' line or on the row of each account's main finding)" }
                         default    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)" }
                     }
