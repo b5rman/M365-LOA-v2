@@ -11,18 +11,19 @@ Pester test count the change was gated on. The current release is summarised in
 - **Executive-summary category rows now sit under the tier their accounts carry.** A category with
   accounts in both tiers gets one row per tier, each with that tier's accounts and money.
   Categories whose cards are all Tier 2 (Unused Premium Add-Ons, Duplicate Licenses, Non-Human
-  Premium, Shared Mailbox Candidate, Copilot Reclaim, Copilot At Risk) left the Tier 1 list and print
-  under Tier 2 only. Each category row books the whole saving of the accounts whose main finding it
-  is, at that tier. The rows of a section plus the `Savings from other findings on review-only
-  accounts (N accounts, also counted on their category rows)` line add up to that section's subtotal
-  to the cent. In `M365_ExecutiveSummary_*.csv` and `M365_OptimizationSummary_*.txt`, the four License
+  Premium, Copilot Reclaim, Copilot At Risk) left the Tier 1 list and print under Tier 2 only. Each
+  category row books the whole saving of the accounts whose main finding it is, at that tier; a review
+  row (Admin Review, Stale Sign-In, Copilot At Risk, a retained shared mailbox) books nothing, and its
+  accounts' savings from other findings are on the `Savings from other findings on review-only
+  accounts (N accounts, an overlapping subset of the rows above)` line. The rows of a section plus that
+  line add up to that section's subtotal to the cent. In `M365_ExecutiveSummary_*.csv` and `M365_OptimizationSummary_*.txt`, the four License
   Arbitrage views and the Frontline rescue alternative print after the Tier 2 subtotal under the Tier
   value `Tier 2 view`, below a `Detail views -- overlap with totals; do not add` header; the text
   summary prefixes each with `[view]`. A new `License Arbitrage` row carries its money once. Tier 3
   money prints by category under the Tier value `Other`. Unchanged: every account's card, category,
   tier and booked saving; the TIER 1 and TIER 2 subtotals; Other savings; and the headline Estimated
   Optimization Potential. The heatmap and the Word report are not changed by this PR and keep the
-  previous convention; a second PR follows. Verified: 16,691 passed / 0 failed / 2 skipped of 16,693 across 85 files; the executive
+  previous convention; a second PR follows. Verified: 16,693 passed / 0 failed / 2 skipped of 16,695 across 85 files; the executive
   summary rebuilt from 44 real audit runs on both versions -- headline, both subtotals and Other
   savings identical on every run, every section's rows plus its residual line equal to its subtotal.
 

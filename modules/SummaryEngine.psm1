@@ -369,7 +369,9 @@ function Get-LoaTierDisplayTable {
     .OUTPUTS
         Array of PSCustomObject: Section ('Tier 1', 'Tier 2', 'Other'), Kind ('partition', 'auto', 'residual',
         'view-header', 'view'), Label (the exec CSV Category cell), TxtLabel (the .txt line label), Users (int or
-        ''), Amount ([decimal] rounded to 2 places, or $null for a blank cell), Categories, Tier.
+        ''), Amount ([decimal] rounded to 2 places, or $null for a blank cell), Blank ('' with an amount; 'review',
+        'carriers' or 'mixed' for a blank cell: review-only accounts, tag carriers booked on other rows, or both),
+        Categories, Tier.
         For each tier, the sum of the 'partition', 'auto' and 'residual' Amounts equals Get-LoaTierSubtotal's
         figure for that tier (Other: its Tier3); 'view' rows are outside that sum. The SUBTOTAL and OTHER SAVINGS
         rows themselves are the callers' (they carry the percentage of spend only the callers know).
@@ -436,9 +438,11 @@ function Get-LoaTierDisplayTable {
             Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0), 2)
     }
 
-    # The fixed rows. Home = the section the row lives in (Shelfware, Duplicate Coverage, Non-Human Account Review,
-    # Shared Mailbox Candidate and Copilot Reclaim moved to Tier 2 on 2026-11-09: their cards are Tier 2 only in the
-    # scenario code, so the old Tier 1 home was the retired category convention); Categories = the
+    # The fixed rows. Home = the section the row lives in (Shelfware, Duplicate Coverage, Non-Human Account Review and
+    # Copilot Reclaim moved to Tier 2 on 2026-11-09: 095, 070, 025 and 100 emit Tier 2 in every arm, so the old Tier 1
+    # home was the retired category convention; Shared Mailbox Candidate stays at Tier 1 -- 030's and 040's non-MDO
+    # fork books the whole licence at Tier 1 and only the MDO-netted fork is Tier 2, so it is a mixed category whose
+    # Tier 2 accounts print on a twin); Categories = the
     # (category) groups it reads; Tags/Exclude = its Users count -- the EXISTING rule, distinct carriers of the finding
     # at any tier, on the row's home section; a twin printed in the other section counts that tier's carriers so the
     # two rows never repeat one figure; a row without Tags counts its categories' accounts at the section's tier.
@@ -458,6 +462,7 @@ function Get-LoaTierDisplayTable {
         (& $def 1 @('No Activity', 'Background Sync Only') 'Zero M365 Usage (no app activity in period)' 'Zero M365 usage (no app activity)')
         (& $def 1 'Shared Mailbox' 'Shared Mailbox (no license needed under 50 GB)' 'Shared mailbox (no license needed <50 GB)' @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN', 'SHARED_MAILBOX_HOLD') '1' @('1', '3', ''))
         (& $def 1 'Never Signed In' 'Never Signed In (no Entra sign-in record)' 'Never signed in (no Entra sign-in record)')
+        (& $def 1 'Shared Mailbox Candidate' 'Shared Mailbox Candidate (UserMailbox acting as group endpoint)' 'Shared mailbox candidate (UserMbx as group endpoint)')
         (& $def 1 'Automation Account' 'Automation Account (service-account UPN pattern or non-interactive auth)' 'Automation account (service-account pattern)')
         (& $def 1 'Guest Account Review' 'Guest Users with Paid Licenses' 'Guest with paid license' @('GUEST_REVIEW'))
         (& $def 1 'Exchange Shelfware' 'Exchange Shelfware (standalone EXO, zero email)' 'Exchange shelfware (zero email)' @('EXO_SHELFWARE'))
@@ -465,7 +470,6 @@ function Get-LoaTierDisplayTable {
         (& $def 2 'Shelfware' 'Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)' 'Unused premium add-ons' @('INACTIVE_ADDON'))
         (& $def 2 'Duplicate Coverage' 'Duplicate Licenses (standalone included in suite)' 'Duplicate licenses (standalone in suite)' @('DUPLICATE', 'DUPLICATE_REVIEW'))
         (& $def 2 'Non-Human Account Review' 'Non-Human Premium (shared/room on premium suite)' 'Non-human premium (shared/room on premium)' @('NON_HUMAN_PREMIUM'))
-        (& $def 2 'Shared Mailbox Candidate' 'Shared Mailbox Candidate (UserMailbox acting as group endpoint)' 'Shared mailbox candidate (UserMbx as group endpoint)')
         (& $def 2 'Shared Mailbox' 'Shared Mailbox to Defender for Office 365 P1 add-on (under 50 GB, in a Defender policy)' 'Shared mailbox -> Defender for Office 365 P1 add-on (<50 GB)' @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN', 'SHARED_MAILBOX_HOLD') '2' @('2'))
         (& $def 2 'Frontline Right-Sizing' 'E3/E5 to Frontline F1/F3 (web/mobile only users)' 'E3/E5 -> Frontline F1/F3 (web/mobile only)' @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED'))
         (& $def 2 'Business Downgrade' 'Business Standard to Basic (no desktop apps used)' 'Biz Standard -> Basic (no desktop apps used)' @('BIZ_DOWNGRADE', 'BIZ_BASIC_REVIEW'))
@@ -526,13 +530,18 @@ function Get-LoaTierDisplayTable {
         # its own money booked nothing here (a held-back or hedged card: 0 is an answer, the Lane D ruling of
         # 2026-11-07); BLANK when the row's only accounts are review-only primaries (their euros are the residual's)
         # or tag carriers whose money is booked on other rows (the euros sit elsewhere); 0.00 on an empty fixed row.
+        # Blank says WHICH, because the .txt sentence differs: 'review' = the row's categories hold accounts at this
+        # tier and every one is a review-only primary; 'carriers' = no such account, the count is tag carriers whose
+        # money sits on the row of their own primary; 'mixed' = both.
         $amount = if ($f.Partition -ne 0 -or $f.PartitionAccounts -gt 0 -or -not $f.Any) { [math]::Round($f.Partition, 2) } else { $null }
-        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'partition'; Label = $d.Label; TxtLabel = $d.Txt; Users = $f.Count; Amount = $amount; Categories = $d.Categories; Tier = $Tier })
+        $blank = if ($null -ne $amount) { '' } elseif ($f.Accounts -gt 0 -and $f.Count -gt $f.Accounts) { 'mixed' } elseif ($f.Accounts -gt 0) { 'review' } else { 'carriers' }
+        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'partition'; Label = $d.Label; TxtLabel = $d.Txt; Users = $f.Count; Amount = $amount; Blank = $blank; Categories = $d.Categories; Tier = $Tier })
     }
     $addAuto = {
         param([string]$Section, $g)
         $amount = if ($g.PartitionSavings -ne 0 -or $g.PartitionAccounts -gt 0) { [math]::Round($g.PartitionSavings, 2) } else { $null }
-        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'auto'; Label = $g.Category; TxtLabel = $g.Category; Users = $g.Accounts; Amount = $amount; Categories = @($g.Category); Tier = $g.Tier })
+        # An auto row counts its category's accounts, so a blank here is always the review case.
+        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'auto'; Label = $g.Category; TxtLabel = $g.Category; Users = $g.Accounts; Amount = $amount; Blank = $(if ($null -eq $amount) { 'review' } else { '' }); Categories = @($g.Category); Tier = $g.Tier })
     }
     $addResidual = {
         param([string]$Section, [string]$Tier)
@@ -540,8 +549,10 @@ function Get-LoaTierDisplayTable {
         $n = 0
         foreach ($g in $groups) { if ($g.Tier -eq $Tier) { $res += $g.ResidualSavings; $n += $g.ResidualAccounts } }
         if ($res -eq 0) { return }
-        $label = "Savings from other findings on review-only accounts ($n accounts, also counted on their category rows)"
-        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'residual'; Label = $label; TxtLabel = 'Savings from other findings on review-only accounts'; Users = $n; Amount = [math]::Round($res, 2); Categories = @(); Tier = $Tier })
+        # The count is an overlapping subset: those accounts are counted on their review rows where one exists (a
+        # retained shared mailbox has none), never a population to add.
+        $label = "Savings from other findings on review-only accounts ($n accounts, an overlapping subset of the rows above)"
+        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'residual'; Label = $label; TxtLabel = 'Savings from other findings on review-only accounts'; Users = $n; Amount = [math]::Round($res, 2); Blank = ''; Categories = @(); Tier = $Tier })
     }
     foreach ($tier in @('1', '2')) {
         $section = "Tier $tier"
@@ -570,7 +581,7 @@ function Get-LoaTierDisplayTable {
 
     # The views: non-additive detail after the Tier 2 SUBTOTAL. Count = carriers at every tier; money = the tag's own
     # slices (whole rows for the Frontline rescue alternative, its pre-existing shape). Always printed, like the fixed rows.
-    $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view-header'; Label = 'Detail views -- overlap with totals; do not add'; TxtLabel = 'Detail views -- overlap with totals; do not add'; Users = ''; Amount = $null; Categories = @(); Tier = '2' })
+    $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view-header'; Label = 'Detail views -- overlap with totals; do not add'; TxtLabel = 'Detail views -- overlap with totals; do not add'; Users = ''; Amount = $null; Blank = ''; Categories = @(); Tier = '2' })
     $views = @(
         @{ Tags = @('E1_TO_BASIC');      Label = 'O365 E1 to Business Basic (same features, lower cost)';  Txt = 'O365 E1 -> Biz Basic (same features, lower cost)';  Whole = $false }
         @{ Tags = @('E3_TO_E1');         Label = 'E3 to E1 (web/mobile only, mailbox <50 GB)';            Txt = 'O365 E3 -> E1 (web/mobile only, mailbox <50 GB)';  Whole = $false }
@@ -580,7 +591,7 @@ function Get-LoaTierDisplayTable {
     )
     foreach ($v in $views) {
         $amount = if ($v.Whole) { & $tagWholeRows $v.Tags } else { & $tagSlice $v.Tags }
-        $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view'; Label = $v.Label; TxtLabel = $v.Txt; Users = (& $tagCarriers $v.Tags @() @()); Amount = [math]::Round($amount, 2); Categories = @(); Tier = '2' })
+        $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view'; Label = $v.Label; TxtLabel = $v.Txt; Users = (& $tagCarriers $v.Tags @() @()); Amount = [math]::Round($amount, 2); Blank = ''; Categories = @(); Tier = '2' })
     }
     return @($rows)
 }
@@ -2194,12 +2205,19 @@ function Export-OptimizationSummaryText {
     $txtRowLine = {
         param($dr)
         switch ($dr.Kind) {
-            'residual'    { "    $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) accounts, also counted on their category rows)" }
+            'residual'    { "    $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) accounts, an overlapping subset of the rows above)" }
             'view-header' { "    $($dr.TxtLabel):" }
             'view'        { "    [view] $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) users)" }
             default {
-                if ($null -eq $dr.Amount) { "    $($dr.TxtLabel) : $($dr.Users) accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)" }
-                else { "    $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) accounts)" }
+                if ($null -ne $dr.Amount) { "    $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) accounts)" }
+                else {
+                    # One sentence per reason for the blank (the row's Blank), each true of the accounts it counts.
+                    switch ($dr.Blank) {
+                        'carriers' { "    $($dr.TxtLabel) : $($dr.Users) accounts (counted here; their savings are booked on the row of each account's main finding)" }
+                        'mixed'    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review-only accounts and carriers of this finding; their savings are on this tier's 'Savings from other findings' line or on the row of each account's main finding)" }
+                        default    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)" }
+                    }
+                }
             }
         }
     }

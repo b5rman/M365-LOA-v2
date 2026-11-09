@@ -1308,14 +1308,14 @@ Describe 'M365-AssessmentDoc.ps1 -- the .txt parser skips the residual line and 
             '  TIER 1 -- Quick Wins:'
             "    Disabled accounts (sign-in blocked) : ${euro}300,00  (1 accounts)"
             "    Shared mailbox (no license needed <50 GB) : ${euro}104,40  (1 accounts)"
-            "    Savings from other findings on review-only accounts : ${euro}50,00  (1 accounts, also counted on their category rows)"
+            "    Savings from other findings on review-only accounts : ${euro}50,00  (1 accounts, an overlapping subset of the rows above)"
             '    ----------------------------------------'
             "    Tier 1 Subtotal             : ${euro}454,40/yr  (4.6%)"
             ''
             '  TIER 2 -- Right-Sizing Opportunities:'
             "    Disabled accounts (sign-in blocked) : ${euro}40,00  (1 accounts)"
             "    Admin review (admin on paid productivity SKU) : 1 accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)"
-            "    Savings from other findings on review-only accounts : ${euro}25,00  (1 accounts, also counted on their category rows)"
+            "    Savings from other findings on review-only accounts : ${euro}25,00  (1 accounts, an overlapping subset of the rows above)"
             '    ----------------------------------------'
             "    Tier 2 Subtotal             : ${euro}65,00/yr  (0.7%)"
             '    Detail views -- overlap with totals; do not add:'

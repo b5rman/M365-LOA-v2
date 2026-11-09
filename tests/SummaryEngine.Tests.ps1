@@ -41,9 +41,11 @@ BeforeAll {
         )
         if (-not $PSBoundParameters.ContainsKey('Tier')) {
             # 2026-11-09 (Fable polish on PR #401, agreed, extended by the code check of the display-rows PR): Shelfware,
-            # Duplicate Coverage, Non-Human Account Review, Shared Mailbox Candidate and Copilot Reclaim left this list -- their
-            # cards are Tier 2 only in the scenario code, so a fixture without -Tier now gets the tier the real card writes.
-            $Tier = if ($Category -in @('Dormant','Dormant Admin Review','Disabled Account','No Activity','Background Sync Only','Shared Mailbox','Automation Account','Never Signed In','Exchange Shelfware','Guest Account Review','Teams Standalone Shelfware')) { '1' }
+            # Duplicate Coverage, Non-Human Account Review and Copilot Reclaim left this list -- 095, 070, 025 and 100 emit
+            # Tier 2 in every arm, so a fixture without -Tier now gets the tier the real card writes. Shared Mailbox Candidate
+            # stays: 030's and 040's whole-licence fork is Tier 1 (only the MDO-netted fork is Tier 2), and a fixture row
+            # booking the whole cost is that fork.
+            $Tier = if ($Category -in @('Dormant','Dormant Admin Review','Disabled Account','No Activity','Background Sync Only','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Never Signed In','Exchange Shelfware','Guest Account Review','Teams Standalone Shelfware')) { '1' }
                     elseif ($Category -in @('Compliance Gap','Security Gap','Licensing Compliance Gap','Unlicensed CA Scope','Shared Mailbox Compliance')) { '3' }
                     elseif ($Category -in @('No Findings','Unlicensed')) { '' }
                     else { '2' }
@@ -3942,12 +3944,10 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
                 -Category 'Dormant' -Tags 'DORMANT' -Breakdown 'DORMANT=100.00')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
-        # 2026-11-09: the Shared Mailbox Candidate card is Tier 2 (030/040), so its 588.48 is Tier 2 money and the Dormant
-        # 100 is the whole Tier 1 subtotal; neither subtotal is touched by a blanked display cell.
+        # The whole-cost Shared Mailbox Candidate row is 030/040's Tier 1 fork, so 588.48 + the Dormant 100 is the Tier 1
+        # subtotal; a blanked display cell touches no subtotal.
         $sub = ($result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)'
-        [decimal]$sub | Should -Be ([decimal]100) -Because 'the subtotal sums per-user rows by their own tier and must be unaffected by a blanked display cell'
-        $sub2 = ($result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)'
-        [decimal]$sub2 | Should -Be ([decimal]588.48)
+        [decimal]$sub | Should -Be ([decimal]688.48) -Because 'the subtotal sums per-user rows by their own tier and must be unaffected by a blanked display cell'
     }
 
     It 'a NEGATIVE category total is shown, not softened into the count-only wording' {
@@ -7607,7 +7607,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $res.Count | Should -Be 1 -Because 'one residual line per section'
         (Get-DrAmount $res[0]) | Should -Be ([decimal]120) -Because 'Admin Review 25 + the retained shared mailbox 90 + Copilot At Risk 5: the info-route primaries'' co-fired money'
         $res[0].Users | Should -Be 3 -Because 'the money-bearing review-only accounts; b3 (no money) is not one of them'
-        $res[0].Category | Should -BeExactly 'Savings from other findings on review-only accounts (3 accounts, also counted on their category rows)'
+        $res[0].Category | Should -BeExactly 'Savings from other findings on review-only accounts (3 accounts, an overlapping subset of the rows above)'
         (Get-DrRows $script:drSum 'Tier 1' 'Savings from other findings*').Count | Should -Be 0 -Because 'no Tier 1 account is review-only here'
     }
 
@@ -7710,7 +7710,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         [array]::IndexOf($lines, $disabled[1]) | Should -BeGreaterThan $t2Head
         $res = @($lines | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' })
         $res.Count | Should -Be 1
-        $res[0] | Should -Match '120[.,]00\s+\(3 accounts, also counted on their category rows\)'
+        $res[0] | Should -Match '120[.,]00\s+\(3 accounts, an overlapping subset of the rows above\)'
         $sub2 = @($lines | Where-Object { $_ -match '^\s+Tier 2 Subtotal\s*:' })
         $sub2.Count | Should -Be 1
         [array]::IndexOf($lines, $res[0]) | Should -BeLessThan ([array]::IndexOf($lines, $sub2[0])) -Because 'the residual is additive: before the subtotal'
@@ -7747,9 +7747,53 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         Assert-DrReconciles $sum
     }
 
+    It 'an empty fixed row prints once, at its home section (the checklist stays): Shared Mailbox Candidate under Tier 1, Unused Premium Add-Ons under Tier 2' {
+        # No Shared Mailbox Candidate account in the fixture: the row prints as 0 / 0.00 under Tier 1 (030/040's whole-licence
+        # fork is Tier 1; only the MDO-netted fork is Tier 2, which prints on a twin when such accounts exist) and nowhere else.
+        $smc1 = Get-DrRows $script:drSum 'Tier 1' 'Shared Mailbox Candidate*'
+        $smc1.Count | Should -Be 1
+        $smc1[0].Users | Should -Be 0
+        $smc1[0].'Annual Amount (EUR)' | Should -BeOfType [decimal]
+        (Get-DrRows $script:drSum 'Tier 2' 'Shared Mailbox Candidate*').Count | Should -Be 0
+        # and a Tier 2 home row with accounts prints there only (Shelfware: a3 and the carriers)
+        (Get-DrRows $script:drSum 'Tier 2' 'Unused Premium Add-Ons*').Count | Should -Be 1
+        (Get-DrRows $script:drSum 'Tier 1' 'Unused Premium Add-Ons*').Count | Should -Be 0
+    }
+
     It 'a money row without a valid tier still stops both generators before any display row is built' {
         $rows = @((New-DrRow 'x@c.com' 'Dormant' '' 104 'DORMANT'))
         { Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} } | Should -Throw
+        { Export-OptimizationSummaryText -UserRows $rows -SummaryRows @() -OutputFolder $TestDrive -Timestamp 'DRTHROW' } | Should -Throw
+    }
+
+    It 'the .txt says why a cell is blank: carriers booked elsewhere, review-only accounts, or both (one true sentence each)' {
+        # carriers only: a Dormant primary carrying INACTIVE_ADDON -- the money is on the Dormant row, not on any residual
+        $carriers = @((New-DrRow 'd@c.com' 'Dormant' '1' 104 'DORMANT; INACTIVE_ADDON'))
+        $sumC = Build-ExecutiveSummary -UserRows $carriers -SkuInventoryData @{}
+        $txtC = @(Get-Content (Export-OptimizationSummaryText -UserRows $carriers -SummaryRows $sumC -OutputFolder $TestDrive -Timestamp 'DRBLANKC'))
+        $lineC = @($txtC | Where-Object { $_ -match '^\s+Unused premium add-ons\s*:' }) | Select-Object -First 1
+        $lineC | Should -BeExactly "    Unused premium add-ons : 1 accounts (counted here; their savings are booked on the row of each account's main finding)"
+        @($txtC | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 0 -Because 'no review-only account, no residual line: the old sentence pointed at a line that was not there (the Identified-waste Copilot line names the Tier 2 line in its own words and is not a residual line)'
+        # review only: an Admin Review primary carrying another finding's money
+        $review = @((New-DrRow 'a@c.com' 'Admin Review' '2' 25 'ADMIN_REVIEW; INACTIVE_ADDON'))
+        $sumR = Build-ExecutiveSummary -UserRows $review -SkuInventoryData @{}
+        $txtR = @(Get-Content (Export-OptimizationSummaryText -UserRows $review -SummaryRows $sumR -OutputFolder $TestDrive -Timestamp 'DRBLANKR'))
+        $lineR = @($txtR | Where-Object { $_ -match '^\s+Admin review \(admin on paid productivity SKU\)\s*:' }) | Select-Object -First 1
+        $lineR | Should -BeExactly "    Admin review (admin on paid productivity SKU) : 1 accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)"
+        @($txtR | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 1 -Because 'and that line exists'
+        # both: a Teams Phone review primary (info) at Tier 2 beside a Tier 1 Dormant account carrying a calling-plan tag
+        $mixed = @(
+            (New-DrRow 's@c.com' 'Teams Phone Review' '2' 145.20 'TEAMS_PHONE; PBI_SHELFWARE')
+            (New-DrRow 'd@c.com' 'Dormant' '1' 104 'DORMANT; PSTN_RIGHTSIZE')
+        )
+        $sumM = Build-ExecutiveSummary -UserRows $mixed -SkuInventoryData @{}
+        $rowM = @($sumM | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone / Calling*' })
+        $rowM.Count | Should -Be 1
+        $rowM[0].Users | Should -Be 2
+        "$($rowM[0].'Annual Amount (EUR)')" | Should -BeExactly ''
+        $txtM = @(Get-Content (Export-OptimizationSummaryText -UserRows $mixed -SummaryRows $sumM -OutputFolder $TestDrive -Timestamp 'DRBLANKM'))
+        $lineM = @($txtM | Where-Object { $_ -match '^\s+Teams Phone / Calling Plan review' }) | Select-Object -First 1
+        $lineM | Should -BeExactly "    Teams Phone / Calling Plan review (unused or oversized PSTN) : 2 accounts (review-only accounts and carriers of this finding; their savings are on this tier's 'Savings from other findings' line or on the row of each account's main finding)"
     }
 
     It 'no category list decides a section: the two readers key on the row''s tier and on TagDisplay''s route map (AST pin)' {
