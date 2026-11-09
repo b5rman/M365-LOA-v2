@@ -293,10 +293,13 @@ function Get-ScenarioTagCategoryPairs {
           2. Each rec-level `$var.Category = <rhs>` assignment, paired with the .Tag literal(s)
              set on the SAME variable inside the same rec block -- the statements between that
              variable's nearest preceding `$var = [Recommendation]::new()` and its next one --
-             AND on the same branch: a .Tag in one arm of an if/else and a .Category in the
-             other arm never meet (150-CloudPcUtilization's dormant arm sets CPC_DORMANT +
-             'Dormant Cloud PC', its else arm sets CPC_LOW_USAGE and keeps the header category),
-             so two sites pair only when one's innermost statement block contains the other.
+             AND not in mutually exclusive arms: a .Tag in one arm of an if/else and
+             a .Category in another arm of the SAME if statement never meet
+             (150-CloudPcUtilization's dormant arm sets CPC_DORMANT + 'Dormant Cloud PC', its
+             else arm sets CPC_LOW_USAGE and keeps the header category). Two sites under
+             independent sibling `if` blocks, whose conditions can both hold, do pair -- the
+             lowest common ancestor decides (an if statement with the sites in different arms
+             excludes; anything else pairs).
              A block that sets no .Tag inherits the scenario-level tag; a .Tag with no
              same-branch .Category inherits the scenario-level category. A variable never
              constructed in the file (built by a helper) falls back to the nearest .Tag
@@ -333,19 +336,34 @@ function Get-ScenarioTagCategoryPairs {
         foreach ($sc in $Rhs.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -cmatch '^[A-Z0-9_]+$' }, $true)) { $out.Add($sc.Value) }
         return $out
     }
-    $innermostBlock = {
-        # the nearest enclosing StatementBlockAst of a node (its branch), or $null at file level
-        param($Node)
-        $p = $Node.Parent
-        while ($p -and $p -isnot [System.Management.Automation.Language.StatementBlockAst]) { $p = $p.Parent }
-        return $p
+    $armOf = {
+        # which arm of $If holds $Node: the clause index, 'else', or $null when $Node is outside every arm (in the condition)
+        param($If, $Node)
+        for ($i = 0; $i -lt $If.Clauses.Count; $i++) {
+            $body = $If.Clauses[$i].Item2
+            if ($Node.Extent.StartOffset -ge $body.Extent.StartOffset -and $Node.Extent.EndOffset -le $body.Extent.EndOffset) { return "$i" }
+        }
+        if ($If.ElseClause -and $Node.Extent.StartOffset -ge $If.ElseClause.Extent.StartOffset -and $Node.Extent.EndOffset -le $If.ElseClause.Extent.EndOffset) { return 'else' }
+        return $null
     }
     $sameBranch = {
-        # two sites are on one path when one's innermost block contains the other site
-        param($BlockA, $NodeB, $BlockB, $NodeA)
-        $inA = (-not $BlockA) -or ($NodeB.Extent.StartOffset -ge $BlockA.Extent.StartOffset -and $NodeB.Extent.EndOffset -le $BlockA.Extent.EndOffset)
-        $inB = (-not $BlockB) -or ($NodeA.Extent.StartOffset -ge $BlockB.Extent.StartOffset -and $NodeA.Extent.EndOffset -le $BlockB.Extent.EndOffset)
-        return ($inA -or $inB)
+        # Two sites can both run unless they sit in DIFFERENT arms of ONE if statement (a clause and the else, or two
+        # clauses): that is the only mutual exclusion the scanner asserts. Sibling `if` blocks under one parent are
+        # independent conditions that can both hold (cubic on PR #402), so they pair; so do a site and its enclosing arm.
+        # The lowest common ancestor decides: walk A's ancestors, find the first that also encloses B.
+        param($NodeA, $NodeB)
+        $p = $NodeA.Parent
+        while ($p) {
+            if ($NodeB.Extent.StartOffset -ge $p.Extent.StartOffset -and $NodeB.Extent.EndOffset -le $p.Extent.EndOffset) {
+                if ($p -is [System.Management.Automation.Language.IfStatementAst]) {
+                    $a = & $armOf $p $NodeA; $b = & $armOf $p $NodeB
+                    if ($a -and $b -and $a -ne $b) { return $false }
+                }
+                return $true
+            }
+            $p = $p.Parent
+        }
+        return $true
     }
     $literalTest = {
         # evaluates `<param> -in @(...)` / -notin / -eq / -ne against a literal argument; $null when the condition
@@ -461,11 +479,11 @@ function Get-ScenarioTagCategoryPairs {
                 $tl = @(& $tagLiterals $a.Right)
                 if ($tl.Count -gt 0) {
                     if (-not $tagSites.ContainsKey($v)) { $tagSites[$v] = [System.Collections.Generic.List[object]]::new() }
-                    $tagSites[$v].Add(@{ Line = $a.Extent.StartLineNumber; Tags = @($tl); Node = $a; Block = (& $innermostBlock $a) })
+                    $tagSites[$v].Add(@{ Line = $a.Extent.StartLineNumber; Tags = @($tl); Node = $a })
                 }
             } elseif ($member.Value -eq 'Category') {
                 if ($a.Operator -ne 'Equals') { $unresolvedAll.Add("$($file.Name): non-plain assignment: $($a.Extent.Text)"); continue }
-                $catSites.Add(@{ Var = $v; Line = $a.Extent.StartLineNumber; Rhs = $a.Right; Node = $a; Block = (& $innermostBlock $a) })
+                $catSites.Add(@{ Var = $v; Line = $a.Extent.StartLineNumber; Rhs = $a.Right; Node = $a })
             }
         }
         $blockOf = {
@@ -484,7 +502,7 @@ function Get-ScenarioTagCategoryPairs {
             @($catSites | Where-Object {
                 $_.Var -eq $Var -and
                 ((-not $b) -or ($_.Line -ge $b.Lo -and $_.Line -lt $b.Hi)) -and
-                (& $sameBranch $TagSite.Block $_.Node $_.Block $TagSite.Node)
+                (& $sameBranch $TagSite.Node $_.Node)
             })
         }
         foreach ($v in $tagSites.Keys) {

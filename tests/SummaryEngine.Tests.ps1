@@ -7848,6 +7848,28 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         Get-DrAmount $resG[0] | Should -Be 50
     }
 
+    It 'a session holding a TagDisplay without -Category gets it reloaded by the import guard, so the partition reader binds (cubic P1 on PR #402; child pwsh)' {
+        # The guard must probe the CAPABILITY, not the name: a stale Get-LoaPrimaryTag is present but cannot bind -Category.
+        # The session is set up as the test file's BeforeAll does (Helpers, SKU data) with the stale function defined FIRST;
+        # the guard imports TagDisplay into SummaryEngine's own scope, so the parameter is read there, not in the caller's.
+        $repo = (Resolve-Path "$PSScriptRoot\..").Path
+        $script = @"
+function global:Get-LoaPrimaryTag { param([string]`$AllTags) return 'STALE' }
+Import-Module '$repo\modules\Helpers.psm1' -Force -DisableNameChecking 3>`$null
+Import-Module '$repo\modules\SummaryEngine.psm1' -Force -DisableNameChecking 3>`$null
+`$null = Initialize-SkuData -ScriptRoot '$repo' 6>`$null
+'STALE_IN_SESSION=' + (-not (Get-Command Get-LoaPrimaryTag).Parameters.ContainsKey('Category'))
+'HASCATEGORY=' + (& (Get-Module SummaryEngine) { (Get-Command Get-LoaPrimaryTag).Parameters.ContainsKey('Category') })
+`$row = [PSCustomObject]@{ 'User Principal Name' = 'x@c.com'; 'Assessment Category' = 'Power BI Activity Review'; 'Assessment Tier' = '2'; 'Estimated Annual Savings (EUR)' = '103.20'; 'All Tags' = 'DATA_GAP; PBI_SHELFWARE'; 'Annual License Cost (EUR)' = '500' }
+try { `$sum = Build-ExecutiveSummary -UserRows @(`$row) -SkuInventoryData @{} 6>`$null; 'BUILD=ok rows=' + @(`$sum).Count } catch { 'BUILD=throw ' + `$_.Exception.Message }
+"@
+        $out = @(pwsh -NoProfile -NonInteractive -Command $script 2>&1 | ForEach-Object { "$_" })
+        $joined = $out -join "`n"
+        $joined | Should -Match 'STALE_IN_SESSION=True' -Because "non-vacuity: the session really holds a Get-LoaPrimaryTag without -Category; child output: $($out -join ' | ')"
+        $joined | Should -Match 'HASCATEGORY=True' -Because "the guard reloads TagDisplay into the module when the visible one lacks -Category; child output: $($out -join ' | ')"
+        $joined | Should -Match 'BUILD=ok' -Because "Get-LoaCategoryTierPartition's -Category call binds; child output: $($out -join ' | ')"
+    }
+
     It 'no category list decides a section: the two readers key on the row''s tier and on TagDisplay''s route map (AST pin)' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\modules\SummaryEngine.psm1", [ref]$null, [ref]$null)
         $part = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LoaCategoryTierPartition' }, $true)

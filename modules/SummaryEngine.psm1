@@ -7,7 +7,12 @@ using module .\Classes.psm1
 # Get-LoaCategoryTierPartition reads to tell a review-only primary (route 'info') from a primary that books
 # its own money. The same guarded -Force import as ExcelWriter's (its header says why -Force is right for
 # TagDisplay and wrong for Helpers); the test file loads SummaryEngine alone, so the module imports it itself.
-if (-not (Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue)) {
+# The probe keys on the CAPABILITY this module calls (-Category, 2026-11-09), not on the function's name: a
+# long-lived session still holding the previous TagDisplay (M365-Heatmap.ps1 imports it in-process and leaves
+# it loaded -- the live-run class ExcelWriter's header records) has Get-LoaPrimaryTag without -Category, and a
+# name probe would keep it, so the call below would fail to bind and abort both summary outputs (cubic on PR #402).
+$_loaPrimaryTagCmd = Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue
+if (-not $_loaPrimaryTagCmd -or -not $_loaPrimaryTagCmd.Parameters.ContainsKey('Category')) {
     Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
 }
 

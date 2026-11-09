@@ -198,6 +198,46 @@ Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Code
         Get-LoaPrimaryTag -AllTags 'PIM_COMPLIANCE; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'PIM_COMPLIANCE'
     }
 
+    It 'the scanner''s branch rule: arms of one if statement exclude, sibling if blocks pair, a tag-only arm inherits the header (fixture scenario, cubic on PR #402)' {
+        $dir = Join-Path $TestDrive 'scanner-fixture'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        @'
+@{
+    Tag = 'HEADER_TAG'; Category = 'Header Category'; Tier = 2; Confidence = 'Medium'; Priority = 500
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $rec = [Recommendation]::new()
+        if ($ctx.A) {
+            $rec.Tag = 'ARM_ONE_TAG'
+            $rec.Category = 'Arm One Category'
+        } elseif ($ctx.B) {
+            $rec.Tag = 'ARM_TWO_TAG'
+        } else {
+            $rec.Category = 'Else Category'
+        }
+        $results.Add($rec)
+        $rec2 = [Recommendation]::new()
+        if ($ctx.C) { $rec2.Tag = 'SIBLING_TAG' }
+        if ($ctx.D) { $rec2.Category = 'Sibling Category' }
+        $results.Add($rec2)
+        return $results
+    }
+}
+'@ | Set-Content (Join-Path $dir '999-Fixture.ps1') -Encoding utf8
+        $r = Get-ScenarioTagCategoryPairs -ScenarioDir $dir
+        $r.Unresolved | Should -BeNullOrEmpty
+        $set = @($r.Pairs | ForEach-Object { "$($_.Tag)|$($_.Category)" } | Sort-Object -Unique)
+        $set | Should -Contain 'HEADER_TAG|Header Category'
+        $set | Should -Contain 'ARM_ONE_TAG|Arm One Category' -Because 'a tag and a category in the same arm pair'
+        $set | Should -Not -Contain 'ARM_TWO_TAG|Arm One Category' -Because 'two arms of one if statement are exclusive'
+        $set | Should -Not -Contain 'ARM_TWO_TAG|Else Category' -Because 'a clause and the else are exclusive'
+        $set | Should -Contain 'ARM_TWO_TAG|Header Category' -Because 'a tag-only arm inherits the scenario-level category'
+        $set | Should -Contain 'HEADER_TAG|Else Category' -Because 'a category-only arm belongs to the header tag'
+        $set | Should -Contain 'SIBLING_TAG|Sibling Category' -Because 'independent sibling if blocks can both hold, so they pair'
+        $set | Should -Not -Contain 'SIBLING_TAG|Arm One Category' -Because 'a different rec block never pairs'
+    }
+
     It 'a multi-category tag matches any of its categories; two tags of the row category keep emission order (the winner rule''s tie-break)' {
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Unlicensed CA Scope' | Should -BeExactly 'CA_COMPLIANCE'
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'CA_COMPLIANCE'
