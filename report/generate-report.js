@@ -267,13 +267,14 @@ const tenantRs = (d.tenantRightSizing && d.tenantRightSizing.amount) ? d.tenantR
 
 // Other savings + reconciliation (Fix wave 1, FIX 3): deliberately OUTSIDE the Tier 2
 // items gate above -- a tenant can have Other savings (secondary findings on
-// compliance/hygiene-primary users) with zero Tier 2 tile rows, and the reconciliation
+// compliance-primary users; since 2026-11-08 the subtotals follow each account's own tier, so
+// only a Tier-3 card's row lands here) with zero Tier 2 tile rows, and the reconciliation
 // line's meaning does not depend on Tier 2 having any rows to show either.
 if (d.otherSavings) {
   // FIX 2: append the /yr unit so this figure matches its Tier 1/Tier 2 subtotal siblings,
   // which already carry it in the captured .txt value (e.g. "Tier 2 Subtotal: €4.745,64/yr").
   coverChildren.push(para([
-    txt('Other savings (secondary findings on compliance/hygiene-primary users): '),
+    txt('Other savings (secondary findings on compliance-primary users): '),
     txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })
   ], { after: 80 }));
   // FIX 1: prefer the .txt-parsed exact-cents figure so this equation's two sides actually

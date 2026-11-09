@@ -1561,6 +1561,7 @@ $row = [pscustomobject]@{
     'User Principal Name' = 'a@c.example'; 'Assessment Category' = 'Dormant'; 'Annual License Cost (EUR)' = [decimal]400; 'Estimated Annual Savings (EUR)' = [decimal]400
     'Assigned Licenses' = 'Microsoft 365 E3'; 'Assessment' = 'x'; 'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'
     'User Type' = 'Member'; 'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = ''
+    'Assessment Tier' = '1'  # the subtotals read the row's tier (2026-11-08); a money row without one is refused
 }
 $rows = @($row)
 $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}

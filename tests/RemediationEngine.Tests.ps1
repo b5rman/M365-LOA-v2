@@ -2380,6 +2380,7 @@ $user = [PSCustomObject]@{
     'User Principal Name' = 'dormant@contoso.com'; 'Display Name' = 'Dormant'; 'Department' = 'IT'; 'All Tags' = 'DORMANT'
     'Assessment Category' = 'Dormant'; 'Estimated Annual Savings (EUR)' = [decimal]500; 'Estimated Compliance Cost (EUR)' = '0'
     'Annual License Cost (EUR)' = [decimal]500; 'Savings Breakdown' = 'DORMANT=500'; 'Assessment' = 'fixture'
+    'Assessment Tier' = '1'  # the subtotals read the row's tier (2026-11-08); a money row without one is refused
     'Assigned Licenses' = 'Microsoft 365 E3'; 'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'
     'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'; 'Admin Roles' = ''; 'Litigation Hold' = ''; 'Missing Data Sources' = ''
 }
