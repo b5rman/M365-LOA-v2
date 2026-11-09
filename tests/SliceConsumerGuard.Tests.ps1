@@ -5,7 +5,8 @@
 # NOT a reconciling partition". That is deliberate and must not be "fixed" in the data.
 #
 # The risk this guard closes: SummaryEngine reads those slices for a small allow-list of
-# display rows ($tagSliceSavings). A tag that books the account's WHOLE annual cost has a
+# display rows (since 2026-11-09 the detail VIEWS of Get-LoaTierDisplayTable, read through its
+# $tagSlice scriptblock; until then the $tagSliceSavings rows). A tag that books the account's WHOLE annual cost has a
 # slice equal to the whole licence, so when two such cards land on one row the row total
 # takes the MAX while the two slices each still read the full amount -- and two display
 # rows then show the same euros. Observed on run 20260912_092004: 3 seats where two
@@ -13,7 +14,9 @@
 # reported those tags, so no figure was wrong -- but nothing prevented it either.
 #
 # BOTH lists are DERIVED FROM SOURCE by AST, never typed here, so they cannot drift:
-#   * the slice-read tags come from the real `& $tagSliceSavings @(...)` call sites;
+#   * the slice-read tags come from the real $views table of Get-LoaTierDisplayTable (the
+#     entries with Whole = $false, the ones `& $tagSlice $v.Tags` reads), and the ONE call site
+#     is pinned so a second slice reader cannot appear unseen;
 #   * the full-cost tags come from scenarios that actually assign $ctx.AnnualCost into a
 #     rec's Savings -- NOT from the same-seat matrix guard's $ssmRemovalTags, which is a
 #     claim-class taxonomy and omits FORWARDING_MAILBOX even though 135 books full cost.
@@ -53,8 +56,13 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         }
 
         # ---------------------------------------------------------------------------
-        # 1. Tags read through a slice, from the real call sites.
+        # 1. Tags read through a slice, from the real table.
         # ---------------------------------------------------------------------------
+        # Since 2026-11-09 (the display rows follow the row's tier) SummaryEngine reads column 98
+        # in ONE place: Get-LoaTierDisplayTable's detail views -- the literal $views table, whose
+        # entries with Whole = $false are summed by `& $tagSlice $v.Tags`. The tags are derived
+        # from that table; the call site is counted and its argument pinned to the table, so a
+        # second reader (or a reader of some other list) is loud, never silent.
         $summaryAst = Get-LoaParsedAst (Join-Path $script:repoRoot 'modules\SummaryEngine.psm1')
 
         $sliceCalls = @($summaryAst.FindAll({
@@ -62,10 +70,10 @@ Describe 'Savings Breakdown slice consumers (#296)' {
             $n -is [System.Management.Automation.Language.CommandAst] -and
             $n.CommandElements.Count -ge 2 -and
             $n.CommandElements[0] -is [System.Management.Automation.Language.VariableExpressionAst] -and
-            $n.CommandElements[0].VariablePath.UserPath -eq 'tagSliceSavings'
+            $n.CommandElements[0].VariablePath.UserPath -eq 'tagSlice'
         }, $true))
 
-        # An argument is statically resolvable only when EVERY node inside it is part of a
+        # A Tags value is statically resolvable only when EVERY node inside it is part of a
         # literal string array. A variable, a call or an expandable string is unresolvable,
         # and is reported by line rather than quietly contributing nothing.
         $literalNodeTypes = @(
@@ -80,24 +88,48 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         $script:sliceCallCount = $sliceCalls.Count
         $script:unresolvedSliceArgs = [System.Collections.Generic.List[string]]::new()
         $script:sliceTags = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+        $script:viewCount = 0
 
         foreach ($call in $sliceCalls) {
-            foreach ($arg in $call.CommandElements[1..($call.CommandElements.Count - 1)]) {
-                $literals = [System.Collections.Generic.List[string]]::new()
-                $resolvable = $true
-                foreach ($node in $arg.FindAll({ param($n) $true }, $true)) {
-                    if ($node.GetType() -notin $literalNodeTypes) { $resolvable = $false; break }
-                    if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
-                        $literals.Add($node.Value)
-                    }
-                }
-                if (-not $resolvable -or $literals.Count -eq 0) {
-                    $script:unresolvedSliceArgs.Add(
-                        "SummaryEngine.psm1:$($arg.Extent.StartLineNumber) -- $($arg.Extent.Text)")
-                    continue
-                }
-                foreach ($t in $literals) { [void]$script:sliceTags.Add($t) }
+            # The one reader must read the table: any other argument is a call site this guard does not cover.
+            if ($call.CommandElements[1].Extent.Text -ne '$v.Tags') {
+                $script:unresolvedSliceArgs.Add("SummaryEngine.psm1:$($call.Extent.StartLineNumber) -- $($call.Extent.Text)")
             }
+        }
+        $tableFn = $summaryAst.Find({
+            param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LoaTierDisplayTable' }, $true)
+        $viewsAssign = if ($tableFn) {
+            $tableFn.Body.Find({
+                param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $n.Left.VariablePath.UserPath -eq 'views' }, $true)
+        }
+        if (-not $viewsAssign) { $script:unresolvedSliceArgs.Add('SummaryEngine.psm1 -- no $views table in Get-LoaTierDisplayTable') }
+        foreach ($entry in @(if ($viewsAssign) { $viewsAssign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true) })) {
+            $script:viewCount++
+            $tagsPair = @($entry.KeyValuePairs | Where-Object { $_.Item1.Extent.Text.Trim("'") -eq 'Tags' })
+            $wholePair = @($entry.KeyValuePairs | Where-Object { $_.Item1.Extent.Text.Trim("'") -eq 'Whole' })
+            $whole = if ($wholePair.Count -eq 1) { $wholePair[0].Item2.Extent.Text.Trim() } else { '' }
+            if ($tagsPair.Count -ne 1 -or $whole -notin @('$true', '$false')) {
+                $script:unresolvedSliceArgs.Add("SummaryEngine.psm1:$($entry.Extent.StartLineNumber) -- $($entry.Extent.Text)")
+                continue
+            }
+            if ($whole -eq '$true') { continue }   # a whole-row read ($tagWholeRows), not a slice
+            $arg = $tagsPair[0].Item2
+            $literals = [System.Collections.Generic.List[string]]::new()
+            $resolvable = $true
+            foreach ($node in $arg.FindAll({ param($n) $true }, $true)) {
+                if ($node.GetType() -notin $literalNodeTypes) { $resolvable = $false; break }
+                if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                    $literals.Add($node.Value)
+                }
+            }
+            if (-not $resolvable -or $literals.Count -eq 0) {
+                $script:unresolvedSliceArgs.Add(
+                    "SummaryEngine.psm1:$($arg.Extent.StartLineNumber) -- $($arg.Extent.Text)")
+                continue
+            }
+            foreach ($t in $literals) { [void]$script:sliceTags.Add($t) }
         }
 
         # ---------------------------------------------------------------------------
@@ -228,28 +260,30 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         # must be an argument something else already enforces -- not a reading of the
         # scenario, which is what made the first draft of this list wrong.
         #
-        #   SHARED_MAILBOX -- the same-seat matrix guard (Scenarios.Tests.ps1, $ssmAllow)
-        #     fails the suite when a booked removal claim co-fires with any other booked
-        #     card outside its allow-list, and no SHARED_MAILBOX pair is on that list. So
-        #     across the grid that guard sweeps, this tag never shares a row with a second
-        #     booked card at all, let alone a second full-cost one. That evidence is
-        #     grid-bounded, exactly like the rest of the suite's co-fire claims.
-        $script:reviewedExceptions = @('SHARED_MAILBOX')
+        # EMPTY since 2026-11-09: the only full-cost tag ever read through a slice was
+        # SHARED_MAILBOX (the Tier 1 shared-mailbox row's slice minus the swap view). That row is
+        # a partition row now -- it books the whole rows of the Shared Mailbox primaries at Tier 1
+        # and reads no slice -- so the exception it needed (the same-seat matrix guard,
+        # Scenarios.Tests.ps1 $ssmAllow, which keeps a booked SHARED_MAILBOX removal from
+        # co-firing with a second booked card) is no longer load-bearing here. The four slices
+        # still read are the License Arbitrage tags, which book a delta, never the account.
+        $script:reviewedExceptions = @()
     }
 
-    It 'resolves every $tagSliceSavings argument statically' {
-        # Loud blindness: an argument this guard cannot read is a call site it does not
-        # cover, and silently covering fewer call sites is how the guard would rot.
+    It 'resolves every slice read statically: one $tagSlice call site, reading the $views table, every Tags value a literal array' {
+        # Loud blindness: a read this guard cannot see is a call site it does not cover, and
+        # silently covering fewer call sites is how the guard would rot.
         $script:unresolvedSliceArgs | Should -BeNullOrEmpty -Because (
-            'every slice call site must pass a literal string array so this guard can see ' +
-            'which tags are read. Rewrite the call, or teach the resolver the new form.')
+            'the one slice call must read $v.Tags from the literal $views table of Get-LoaTierDisplayTable, ' +
+            'and every view must carry a literal Tags array and a $true/$false Whole. Rewrite the table, or teach the resolver the new form.')
     }
 
     It 'derives both lists from source at their known sizes' {
         # Exact counts, not floors: a derivation that silently narrowed would still satisfy
         # a "greater than" bar while covering less than it did yesterday.
-        $script:sliceCallCount | Should -Be 26 -Because 'the & $tagSliceSavings call sites in SummaryEngine.psm1'
-        $script:sliceTags.Count | Should -Be 23 -Because 'the distinct tags those call sites read'
+        $script:sliceCallCount | Should -Be 1 -Because 'the one & $tagSlice call site in Get-LoaTierDisplayTable (the views loop); the 26 $tagSliceSavings rows became partition rows or views on 2026-11-09'
+        $script:viewCount | Should -Be 5 -Because 'the four License Arbitrage views and the Frontline rescue alternative (a whole-row read, not a slice)'
+        $script:sliceTags.Count | Should -Be 4 -Because 'the distinct tags the slice views read: E1_TO_BASIC, E3_TO_E1, E3_TO_BP, APPS_ARBITRAGE'
         $script:fullCostFiles.Count | Should -Be 7 -Because 'the scenarios that assign $ctx.AnnualCost into a rec Savings'
         $script:fullCostTags.Count | Should -Be 19 -Because 'the tags those scenarios can emit'
 
@@ -329,15 +363,18 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         $unreviewed | Should -BeNullOrEmpty -Because (
             'a tag whose scenario books the whole licence has a slice equal to the whole ' +
             'licence, so two such cards on one row make two display rows show the same ' +
-            'euros. If a new $tagSliceSavings row needs one, show what stops the pair ' +
+            'euros. If a new slice view needs one, show what stops the pair ' +
             'forming and add it to $reviewedExceptions with that reason -- see issue #296.')
     }
 
     It 'keeps the reviewed-exception list honest in both directions' {
         # A stale exception is as bad as a missing one: it hides the next real case.
-        # The count assertion is what stops this block asserting nothing at all if the
-        # list is ever emptied -- the loop alone would pass over zero entries.
-        $script:reviewedExceptions.Count | Should -Be 1 -Because 'SHARED_MAILBOX is the only reviewed exception; adding one is a review gate, not a formality'
+        # The count assertion is what stops this block asserting nothing at all when the
+        # list is empty -- the loop alone would pass over zero entries -- and the SHARED_MAILBOX
+        # check is why it is empty: nothing reads that slice since the partition rows.
+        $script:reviewedExceptions.Count | Should -Be 0 -Because 'no slice view reads a full-cost tag since 2026-11-09; adding an exception is a review gate, not a formality'
+        $script:sliceTags.Contains('SHARED_MAILBOX') | Should -BeFalse -Because 'the Shared Mailbox row is a partition row (whole rows of its Tier 1 primaries), so the exception it needed is retired, not stale'
+        $script:fullCostTags.Contains('SHARED_MAILBOX') | Should -BeTrue -Because 'non-vacuity: 020 still books the whole licence, so the risk would be real if a slice of it were read again'
         foreach ($tag in $script:reviewedExceptions) {
             $script:sliceTags.Contains($tag) | Should -BeTrue -Because "$tag is listed as a reviewed slice exception but nothing reads its slice any more"
             $script:fullCostTags.Contains($tag) | Should -BeTrue -Because "$tag is listed as a reviewed slice exception but no longer books the whole licence"
