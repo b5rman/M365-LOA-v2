@@ -7825,6 +7825,29 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         @($txtX[$t2Start..($txtX.Count - 1)] | Where-Object { $_ -match '^\s+Savings from other findings on review-only accounts\s*:' }).Count | Should -Be 1
     }
 
+    It 'the partition reader resolves the primary tag against the row''s own category: a Power BI Activity Review account whose All Tags lead with DATA_GAP books its money on the Power BI row, not on the residual (Codex on PR #402)' {
+        # 150 emits DATA_GAP (info) at Priority 282 BEFORE 176 emits PBI_SHELFWARE (savings) at 176 whenever the Cloud PC
+        # hours API fails for a tenant; the card is Power BI Activity Review. The order proxy read DATA_GAP and would have
+        # printed the row blank with its 103.20 on the Tier 2 residual. Both emission orders must agree.
+        $rows = @(
+            (New-DrRow 'p1@c.com' 'Power BI Activity Review' '2' 103.20 'DATA_GAP; PBI_SHELFWARE')
+            (New-DrRow 'p2@c.com' 'Power BI Activity Review' '2' 103.20 'PBI_SHELFWARE; DATA_GAP')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $pbi = @(Get-DrRows $sum 'Tier 2' 'Power BI Pro Unused*')
+        $pbi.Count | Should -Be 1
+        $pbi[0].Users | Should -Be 2
+        Get-DrAmount $pbi[0] | Should -Be 206.40
+        @(Get-DrRows $sum 'Tier 2' 'Savings from other findings*').Count | Should -Be 0 -Because 'no info-route PRIMARY here: DATA_GAP leads All Tags by file order only'
+        Assert-DrReconciles $sum
+        # the same two tags on a row whose card IS Data Gap (Tier 3; the money is a co-fired finding's) stay a residual
+        $gap = @((New-DrRow 'g1@c.com' 'Data Gap' '3' 50 'DATA_GAP; PBI_SHELFWARE'))
+        $sumG = Build-ExecutiveSummary -UserRows $gap -SkuInventoryData @{}
+        $resG = @(Get-DrRows $sumG 'Other' 'Savings from other findings*')
+        $resG.Count | Should -Be 1
+        Get-DrAmount $resG[0] | Should -Be 50
+    }
+
     It 'no category list decides a section: the two readers key on the row''s tier and on TagDisplay''s route map (AST pin)' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\modules\SummaryEngine.psm1", [ref]$null, [ref]$null)
         $part = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LoaCategoryTierPartition' }, $true)

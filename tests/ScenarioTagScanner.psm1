@@ -5,6 +5,8 @@
 # changes every consumer at once (review 2026-07, CodeRabbit PR #20 finding).
 # Get-AllEmittedScenarioCategories (bottom) is the Category counterpart, AST-based
 # because 110's categories come from a helper's return values, not a literal line.
+# Get-ScenarioTagCategoryPairs pairs each emitted tag with the categories it can carry (the
+# lockstep source of modules/TagDisplay.psm1's CategoryMap, owner decision 2026-11-09 PR 1).
 
 # Plain rec-level assignment: $rec.Tag = 'X'
 $script:PlainTagRx = "\.Tag\s*=\s*'([A-Z0-9_]+)'"
@@ -277,5 +279,138 @@ function Get-AllEmittedScenarioCategories {
     return [PSCustomObject]@{ Categories = @($seen); Unresolved = @($unresolvedAll) }
 }
 
+function Get-ScenarioTagCategoryPairs {
+    <#
+    .SYNOPSIS
+        Scans every scenarios\*.ps1 file (PowerShell AST) and returns every (Tag, Category)
+        pair a fired Recommendation can carry, plus the Category right-hand sides it could
+        not resolve.
+    .DESCRIPTION
+        Two sources, matching how ScenarioEngine resolves a rec's Tag and Category (it
+        backfills BOTH from the scenario-level hashtable onto any rec that leaves them unset):
+          1. The scenario-level `Tag = 'X'` / `Category = '...'` hashtable keys -- the pair
+             of every rec without its own override.
+          2. Each rec-level `$var.Category = <rhs>` assignment, resolved through
+             Resolve-ScenarioCategoryValue (a literal, an if/else of literals, `& $helper`),
+             paired with the .Tag literal(s) set on the SAME variable inside the same rec
+             block -- the statements between that variable's nearest preceding
+             `$var = [Recommendation]::new()` and its next one. A block that sets no .Tag
+             inherits the scenario-level tag; a block that sets a .Tag but no .Category
+             inherits the scenario-level category. A variable never constructed in the file
+             (built by a helper) falls back to the nearest .Tag assignment by line distance,
+             the rule Get-ScenarioTagPriorityPairs uses.
+        A .Tag written as `if (...) { 'X' } else { 'Y' }` contributes both literals.
+        Used by tests/TagDisplay.Tests.ps1 to keep modules/TagDisplay.psm1's CategoryMap --
+        the map Get-LoaPrimaryTag -Category resolves a CSV row's winning tag with -- in
+        lockstep with the scenario sources.
+    .OUTPUTS
+        [PSCustomObject] @{ Pairs = PSCustomObject[] (Tag, Category, File, Line); Unresolved = 'file: text' string[] }
+    #>
+    param([Parameter(Mandatory)][string]$ScenarioDir)
+    $L = 'System.Management.Automation.Language'
+    $pairs = [System.Collections.Generic.List[object]]::new()
+    $unresolvedAll = [System.Collections.Generic.List[string]]::new()
+    $tagLiterals = {
+        # the .Tag literal(s) an assignment's right-hand side can yield
+        param($Rhs)
+        $out = [System.Collections.Generic.List[string]]::new()
+        $node = $Rhs
+        if ($node -is [System.Management.Automation.Language.CommandExpressionAst]) { $node = $node.Expression }
+        if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $out.Add($node.Value); return $out }
+        foreach ($sc in $Rhs.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -cmatch '^[A-Z0-9_]+$' }, $true)) { $out.Add($sc.Value) }
+        return $out
+    }
+    foreach ($file in (Get-ChildItem $ScenarioDir -Filter '*.ps1')) {
+        $parseErrors = $null
+        $fileAst = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$parseErrors)
+        if (@($parseErrors).Count -gt 0) {
+            foreach ($pe in @($parseErrors)) { $unresolvedAll.Add("$($file.Name): parse error: $($pe.Message)") }
+            continue
+        }
+        # -- scenario-level pair --
+        $topTag = $null; $topCats = [System.Collections.Generic.List[string]]::new()
+        $tables = @($fileAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true))
+        foreach ($t in $tables) {
+            $tagKv = $t.KeyValuePairs | Where-Object { $_.Item1 -is "$L.StringConstantExpressionAst" -and $_.Item1.Value -eq 'Tag' } | Select-Object -First 1
+            $catKv = $t.KeyValuePairs | Where-Object { $_.Item1 -is "$L.StringConstantExpressionAst" -and $_.Item1.Value -eq 'Category' } | Select-Object -First 1
+            if (-not $tagKv -or -not $catKv) { continue }
+            $tl = @(& $tagLiterals $tagKv.Item2)
+            if ($tl.Count -ne 1) { continue }
+            $topTag = $tl[0]
+            $u = [System.Collections.Generic.List[string]]::new()
+            Resolve-ScenarioCategoryValue -Node $catKv.Item2 -FileAst $fileAst -Values $topCats -Unresolved $u
+            foreach ($x in $u) { $unresolvedAll.Add("$($file.Name): $x") }
+            break
+        }
+        foreach ($c in $topCats) { $pairs.Add([PSCustomObject]@{ Tag = $topTag; Category = $c; File = $file.Name; Line = 0 }) }
+        # -- rec-level assignments, by variable --
+        $assigns = @($fileAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+        $news = @{}      # var -> sorted construction lines
+        $tagSites = @{}  # var -> list of @{ Line; Tags }
+        $catSites = [System.Collections.Generic.List[object]]::new()
+        foreach ($a in $assigns) {
+            if ($a.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $a.Right.Extent.Text -match '\[Recommendation\]::new\(\)|New-Object\s+Recommendation') {
+                $v = $a.Left.VariablePath.UserPath
+                if (-not $news.ContainsKey($v)) { $news[$v] = [System.Collections.Generic.List[int]]::new() }
+                $news[$v].Add($a.Extent.StartLineNumber)
+                continue
+            }
+            if ($a.Left -isnot [System.Management.Automation.Language.MemberExpressionAst]) { continue }
+            $member = $a.Left.Member
+            if ($member -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { continue }
+            if ($a.Left.Expression -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+            $v = $a.Left.Expression.VariablePath.UserPath
+            if ($member.Value -eq 'Tag') {
+                $tl = @(& $tagLiterals $a.Right)
+                if ($tl.Count -gt 0) {
+                    if (-not $tagSites.ContainsKey($v)) { $tagSites[$v] = [System.Collections.Generic.List[object]]::new() }
+                    $tagSites[$v].Add(@{ Line = $a.Extent.StartLineNumber; Tags = @($tl) })
+                }
+            } elseif ($member.Value -eq 'Category') {
+                if ($a.Operator -ne 'Equals') { $unresolvedAll.Add("$($file.Name): non-plain assignment: $($a.Extent.Text)"); continue }
+                $catSites.Add(@{ Var = $v; Line = $a.Extent.StartLineNumber; Rhs = $a.Right })
+            }
+        }
+        $blockOf = {
+            # [lo, hi) line range of the rec block a statement on $Var at $Line belongs to; $null when $Var is never constructed
+            param([string]$Var, [int]$Line)
+            if (-not $news.ContainsKey($Var)) { return $null }
+            $starts = @($news[$Var] | Sort-Object)
+            $blockStart = @($starts | Where-Object { $_ -le $Line } | Select-Object -Last 1)
+            $blockEnd = @($starts | Where-Object { $_ -gt $Line } | Select-Object -First 1)
+            @{ Lo = $(if ($blockStart.Count) { $blockStart[0] } else { 0 }); Hi = $(if ($blockEnd.Count) { $blockEnd[0] } else { [int]::MaxValue }) }
+        }
+        foreach ($v in $tagSites.Keys) {
+            foreach ($ts in $tagSites[$v]) {
+                $b = & $blockOf $v $ts.Line
+                $hasCat = if ($b) { @($catSites | Where-Object { $_.Var -eq $v -and $_.Line -ge $b.Lo -and $_.Line -lt $b.Hi }).Count -gt 0 }
+                          else { @($catSites | Where-Object { $_.Var -eq $v }).Count -gt 0 }
+                if (-not $hasCat) {
+                    foreach ($tg in $ts.Tags) { foreach ($c in $topCats) { $pairs.Add([PSCustomObject]@{ Tag = $tg; Category = $c; File = $file.Name; Line = $ts.Line }) } }
+                }
+            }
+        }
+        foreach ($cs in $catSites) {
+            $vals = [System.Collections.Generic.List[string]]::new(); $u = [System.Collections.Generic.List[string]]::new()
+            Resolve-ScenarioCategoryValue -Node $cs.Rhs -FileAst $fileAst -Values $vals -Unresolved $u
+            foreach ($x in $u) { $unresolvedAll.Add("$($file.Name): $x") }
+            $sites = if ($tagSites.ContainsKey($cs.Var)) { @($tagSites[$cs.Var]) } else { @() }
+            $tags = @()
+            $b = & $blockOf $cs.Var $cs.Line
+            if ($b) {
+                $tags = @($sites | Where-Object { $_.Line -ge $b.Lo -and $_.Line -lt $b.Hi } | ForEach-Object { $_.Tags })
+            } elseif ($sites.Count -gt 0) {
+                $near = $sites | Sort-Object @{ Expression = { [math]::Abs($_.Line - $cs.Line) } }, Line | Select-Object -First 1
+                $tags = @($near.Tags)
+            }
+            if ($tags.Count -eq 0 -and $topTag) { $tags = @($topTag) }
+            foreach ($tg in ($tags | Sort-Object -Unique)) {
+                foreach ($c in $vals) { $pairs.Add([PSCustomObject]@{ Tag = $tg; Category = $c; File = $file.Name; Line = $cs.Line }) }
+            }
+        }
+    }
+    return [PSCustomObject]@{ Pairs = @($pairs); Unresolved = @($unresolvedAll) }
+}
+
 Export-ModuleMember -Function Get-ScenarioTagCandidatesInLine, Get-ScenarioTopLevelTag, Get-AllEmittedScenarioTags, `
-    Get-ScenarioTagPriorityPairs, Get-OutrankedByAnyPeerTags, Get-AllEmittedScenarioCategories
+    Get-ScenarioTagPriorityPairs, Get-OutrankedByAnyPeerTags, Get-AllEmittedScenarioCategories, Get-ScenarioTagCategoryPairs

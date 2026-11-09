@@ -240,37 +240,26 @@ function Get-LoaTierSubtotal {
 function Get-LoaSharedMailboxSwapView {
     <#
     .SYNOPSIS
-        The 020 swap rows for the display lines: Users, their whole-row Savings (the amount TIER 2
-        SUBTOTAL holds for them, so the Tier 2 line names exactly that money) and their
-        SHARED_MAILBOX slice (subtracted from the Tier 1 "no license needed" line, which reads
-        that tag's slice over every row).
+        The 020 swap rows for the COST ANALYSIS lines: Users and their whole-row Savings (the amount
+        TIER 2 SUBTOTAL holds for them, so the "-> Defender" line names exactly that money).
     .DESCRIPTION
-        The slice reading mirrors the generators' $tagSliceSavings: a row with column 98 reads its
-        SHARED_MAILBOX slice, a row without it falls back to its whole-row savings.
+        Whole rows only. Until 2026-11-09 this also computed the rows' SHARED_MAILBOX slice for the
+        Tier 1 "no license needed" line to subtract; that line is a partition row now (whole rows of
+        its Tier 1 primaries, Get-LoaTierDisplayTable) and nothing read the slice -- removed so the
+        module's one column-98 reader is $tagSlice in Get-LoaTierDisplayTable, which
+        tests/SliceConsumerGuard.Tests.ps1 counts (cubic on PR #402).
     #>
     param([Parameter()][array]$UserRows = @())
     $rows = @($UserRows | Where-Object { Test-LoaSharedMailboxSwapRow -Row $_ })
     [decimal]$savings = 0
-    [decimal]$slice = 0
     foreach ($row in $rows) {
         $sav = [decimal]0
         if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
         if ($sav -gt 0) { $savings += $sav }
     }
-    $idx = Get-LoaTagSliceIndex -UserRows $rows
-    if ($idx.SliceTotals.ContainsKey('SHARED_MAILBOX')) { $slice += $idx.SliceTotals['SHARED_MAILBOX'] }
-    if ($idx.LegacyTagUsers.ContainsKey('SHARED_MAILBOX')) {
-        foreach ($row in $rows) {
-            if ($idx.LegacyTagUsers['SHARED_MAILBOX'].Contains("$($row.'User Principal Name')")) {
-                $sav = [decimal]0
-                if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
-                $slice += $sav
-            }
-        }
-    }
     $upns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $rows) { [void]$upns.Add("$($row.'User Principal Name')") }
-    return @{ Users = $upns.Count; Savings = [math]::Round($savings, 2); SharedMailboxSlice = [math]::Round($slice, 2) }
+    return @{ Users = $upns.Count; Savings = [math]::Round($savings, 2) }
 }
 
 # -- The DISPLAY rows of the TIER 1 / TIER 2 sections follow each row's own tier too (owner decision 2026-11-09) --
@@ -283,8 +272,10 @@ function Get-LoaSharedMailboxSwapView {
 # generators -- the exec CSV and the .txt print the rows Get-LoaTierDisplayTable returns and compute none of their
 # own, so they are twins by construction:
 #   Get-LoaCategoryTierPartition groups the per-user rows by (Assessment Category, Assessment Tier) and splits each
-#   group's money by the PRIMARY finding's route in TagDisplay's route map (Get-LoaPrimaryTag, the gate the heatmap
-#   tiles use for their money): a 'savings' or 'compliance' primary books its own money = PARTITION money; an 'info'
+#   group's money by the PRIMARY finding's route in TagDisplay's route map (Get-LoaPrimaryTag resolved against the
+#   row's own 'Assessment Category', so the primary is the card's winning tag even where 'All Tags' order is not
+#   Priority order; the heatmap tiles and the Excel pivot still gate on the order proxy until PR 2 passes the
+#   category too): a 'savings' or 'compliance' primary books its own money = PARTITION money; an 'info'
 #   primary (Admin Review, Stale Sign-In, Copilot Active, a retained shared mailbox, ...) books none, so its row's
 #   euros are a co-fired finding's = RESIDUAL money. A tag absent from the map routes 'savings' (as in the heatmap),
 #   so a new category can never fall into the residual by omission, and a money row without a valid tier never
@@ -323,7 +314,9 @@ function Get-LoaCategoryTierPartition {
         if ($row.PSObject.Properties['Assessment Tier']) { $tier = "$($row.'Assessment Tier')".Trim() }
         if ($tier -notin @('1', '2', '3')) { continue }
         $allTags = if ($row.PSObject.Properties['All Tags']) { "$($row.'All Tags')" } else { '' }
-        $primary = Get-LoaPrimaryTag -AllTags $allTags
+        # resolved against the row's OWN category: the first tag of that category is the card's winner even where
+        # 'All Tags' order is not Priority order (150's DATA_GAP at 282 before 176's PBI_SHELFWARE; Codex on PR #402)
+        $primary = Get-LoaPrimaryTag -AllTags $allTags -Category "$($row.'Assessment Category')"
         $route = if ($primary -and $routeMap.ContainsKey($primary)) { $routeMap[$primary] } else { 'savings' }
         $key = "$cat|$tier"
         if (-not $groups.Contains($key)) {

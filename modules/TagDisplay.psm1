@@ -437,6 +437,159 @@ function Get-LoaTagDisplay {
         'WEB_MOBILE_ONLY'='info'
     }
 
+    # Tag -> the 'Assessment Category' value(s) a rec carrying that tag can have: the scenario-level Category, or a
+    # rec-level override (110's compliance tags vary by licence state; SHARED_MAILBOX_HOLD is emitted by 010 AND 020;
+    # 150's CPC_LOW_USAGE by two branches). Get-LoaPrimaryTag -Category resolves a CSV row's WINNING tag with it: the
+    # row's category IS the winner's category by construction (OutputWriter and Get-PrimaryCategory share
+    # Get-WinningRecommendation), so the first 'All Tags' entry whose categories contain it is the primary -- exact
+    # where emission order is not Priority order (150 emits DATA_GAP at Priority 282 before 176 emits PBI_SHELFWARE
+    # at 176; Codex on PR #402). GENERATED from scenarios\*.ps1 by tests\ScenarioTagScanner.psm1's
+    # Get-ScenarioTagCategoryPairs; tests/TagDisplay.Tests.ps1 keeps it in lockstep in both directions.
+    $_tagCategoryMap = @{
+        'ADMIN_REVIEW'                 = @('Admin Review')
+        'AI_ADDON_OVERLAP'             = @('Copilot Adoption')
+        'AI_OVERLAP_REVIEW'            = @('Copilot Adoption')
+        'APPS_ARBITRAGE'               = @('License Arbitrage')
+        'ARBITRAGE'                    = @('License Arbitrage')
+        'ARCHIVE_STORAGE'              = @('Archive Storage Warning')
+        'ARCHIVE_WASTE'                = @('Archive Waste')
+        'AUDIO_CONF_SHELFWARE'         = @('Inactive Audio Conferencing')
+        'AUTOMATION_ACCOUNT'           = @('Automation Account')
+        'BACKGROUND_SYNC'              = @('Background Sync Only')
+        'BIZ_BASIC_REVIEW'             = @('Business Downgrade')
+        'BIZ_DOWNGRADE'                = @('Business Downgrade')
+        'BIZ_PREMIUM_INVERSION'        = @('Frankenstein Suite')
+        'BIZ_PREMIUM_WASTE'            = @('Business Premium Review')
+        'BIZ_PURVIEW_REVIEW'           = @('Business Premium Review')
+        'BIZ_PURVIEW_WASTE'            = @('Business Premium Review')
+        'BUNDLE'                       = @('Bundle Consolidation')
+        'BUNDLE_OPPORTUNITY'           = @('Bundle Opportunity')
+        'CA_COMPLIANCE'                = @('Compliance Gap', 'Shared Mailbox Compliance', 'Unlicensed CA Scope')
+        'CA_MDO_COMBINED'              = @('Compliance Gap', 'Shared Mailbox Compliance', 'Unlicensed CA Scope')
+        'CALLING_PLAN_SHELFWARE'       = @('Teams Phone Review')
+        'CLOUD_PC'                     = @('Cloud PC Review')
+        'COLD_STORAGE'                 = @('No Activity')
+        'COMPLIANCE_COVERAGE'          = @('Compliance Coverage Review')
+        'COMPLIANCE_GAP'               = @('Compliance Gap')
+        'COPILOT'                      = @('Copilot Adoption')
+        'COPILOT_ACTIVE'               = @('Copilot Active')
+        'COPILOT_PREREQUISITE'         = @('Copilot Adoption')
+        'COPILOT_RECLAIM'              = @('Copilot Reclaim')
+        'COPILOT_SECURITY'             = @('Copilot Adoption')
+        'COPILOT_STUDIO'               = @('Copilot Adoption')
+        'COPILOT_WATCHLIST'            = @('Copilot At Risk')
+        'CPC_DORMANT'                  = @('Dormant Cloud PC')
+        'CPC_LOW_USAGE'                = @('Cloud PC Review', 'Dormant Cloud PC')
+        'CPC_NEVER_SIGNED_IN'          = @('Dormant Cloud PC')
+        'CPC_PREREQUISITE'             = @('Licensing Compliance Gap')
+        'DATA_GAP'                     = @('Data Gap')
+        'DEFENDER_OVERLAP'             = @('Defender Overlap')
+        'DEFENDER_REVIEW'              = @('Defender Coverage Review')
+        'DEVICE_ACCOUNT'               = @('Device Account Review')
+        'DISABLED_ACCOUNT'             = @('Disabled Account')
+        'DISABLED_ACCOUNT_REVIEW'      = @('Disabled Account')
+        'DISABLED_SHARED_MAILBOX'      = @('Disabled Account')
+        'DORMANT'                      = @('Dormant')
+        'DORMANT_ADMIN'                = @('Dormant Admin Review')
+        'DUPLICATE'                    = @('Duplicate Coverage')
+        'DUPLICATE_NOTE'               = @('Duplicate Coverage')
+        'DUPLICATE_PERSON'             = @('Duplicate Person Review')
+        'DUPLICATE_REVIEW'             = @('Duplicate Coverage')
+        'E1_TO_BASIC'                  = @('License Arbitrage')
+        'E3_TO_BP'                     = @('License Arbitrage')
+        'E3_TO_E1'                     = @('E3 to E1 Review', 'License Arbitrage')
+        'E5_CONSOLIDATION'             = @('Suite Inversion')
+        'E5_VOICE'                     = @('E5 Voice Review')
+        'ENTRA_BUNDLE'                 = @('Entra Suite Overlap')
+        'ENTRA_P2_DOWNGRADE'           = @('Entra P2 Downgrade')
+        'ENTRA_SUITE_OVERLAP'          = @('Entra Suite Overlap')
+        'EXO_KIOSK'                    = @('Exchange Kiosk Candidate')
+        'EXO_ONLY_DOWNGRADE'           = @('Exchange-Only Downgrade')
+        'EXO_RIGHTSIZE'                = @('EXO Right-Sizing')
+        'EXO_SHELFWARE'                = @('Exchange Shelfware')
+        'EXTERNAL_SHARING'             = @('External Sharing Review')
+        'F3_TO_F1'                     = @('F3 to F1 Review')
+        'FORWARDING_MAILBOX'           = @('Forwarding Mailbox')
+        'FRANKENSTEIN'                 = @('Frankenstein Suite')
+        'FRANKENSTEIN_BUNDLE'          = @('Frankenstein Suite')
+        'FRANKENSTEIN_FRONTLINE'       = @('Frankenstein Suite')
+        'FRONTLINE'                    = @('Frontline Right-Sizing')
+        'FRONTLINE_BLOCKED'            = @('Frontline Right-Sizing')
+        'FRONTLINE_COMPLIANCE'         = @('Licensing Compliance Gap')
+        'FRONTLINE_DOWNGRADE'          = @('Frontline Downgrade')
+        'FRONTLINE_RESCUE'             = @('Frontline Right-Sizing')
+        'GUEST_REVIEW'                 = @('Guest Account Review')
+        'INACTIVE_ADDON'               = @('Shelfware')
+        'INACTIVE_HOLD'                = @('Disabled Account')
+        'INACTIVE_MAILBOX_FREE'        = @('Inactive Mailbox')
+        'INTUNE_DEVICE_NEVER_SYNCED'   = @('Intune Device Reclaim')
+        'INTUNE_DEVICE_STALE'          = @('Intune Device Reclaim')
+        'INTUNE_ENROLLMENT_GAP'        = @('Compliance Gap')
+        'INTUNE_SHELFWARE'             = @('Intune Shelfware')
+        'INTUNE_SUITE_OVERLAP'         = @('Intune Suite Overlap')
+        'LEGACY_SERVICE'               = @('Legacy Service Account')
+        'LICENSE_ERROR'                = @('Overlapping License')
+        'LOW_EXCHANGE'                 = @('Usage Observation')
+        'LOW_TEAMS'                    = @('Usage Observation')
+        'MAILBOX_STORAGE'              = @('Mailbox Storage Warning')
+        'MDO_COMPLIANCE'               = @('Compliance Gap', 'Shared Mailbox Compliance', 'Unlicensed CA Scope')
+        'NEVER_ACTIVATED'              = @('Never Activated')
+        'NEVER_SIGNED_IN'              = @('Never Signed In')
+        'NO_ACTIVITY'                  = @('No Activity')
+        'NO_APP_CLIENT'                = @('Usage Observation')
+        'NON_HUMAN_ADDON'              = @('Non-Human Add-On')
+        'NON_HUMAN_PREMIUM'            = @('Non-Human Account Review')
+        'OD_KIOSK_WASTE'               = @('OneDrive Kiosk Risk')
+        'ONBOARDING_WATCH'             = @('Onboarding Watch')
+        'ONEDRIVE_STORAGE'             = @('OneDrive Storage Warning')
+        'OVER_LICENSED_ARCHIVE'        = @('Archive Waste')
+        'OVERLAPPING'                  = @('Overlapping License')
+        'PBI_OVERLAP'                  = @('Power BI Review')
+        'PBI_PPU_SHELFWARE'            = @('Power BI PPU Activity Review')
+        'PBI_PPU_TO_PRO'               = @('Power BI PPU Activity Review')
+        'PBI_PPU_UNRESOLVED'           = @('Power BI PPU Activity Review')
+        'PBI_PRO_WASTE'                = @('Power BI Pro Overlap')
+        'PBI_REVIEW'                   = @('Power BI Review')
+        'PBI_SHELFWARE'                = @('Power BI Activity Review')
+        'PBI_UNLICENSED_CONSUMER'      = @('Licensing Compliance Gap')
+        'PBI_VIEWER_BLOCKED'           = @('Power BI Activity Review')
+        'PBI_VIEWER_FREE'              = @('Power BI Activity Review')
+        'PIM_COMPLIANCE'               = @('Compliance Gap', 'Shared Mailbox Compliance', 'Unlicensed CA Scope')
+        'POWER_APPS_REVIEW'            = @('Power Apps Review')
+        'PSTN_RIGHTSIZE'               = @('Calling Plan Right-Sizing')
+        'PURVIEW_DLP_EXCLUDED'         = @('Compliance Posture Review')
+        'PURVIEW_DLP_OVERLAP'          = @('Compliance Posture Review')
+        'PURVIEW_DLP_SCOPE'            = @('Compliance Posture Review')
+        'PURVIEW_UNDERUTILIZED'        = @('Compliance Posture Review')
+        'REDUNDANT_ARCHIVE'            = @('Archive Waste')
+        'RISK_CA_COMPLIANCE'           = @('Compliance Gap', 'Shared Mailbox Compliance', 'Unlicensed CA Scope')
+        'ROOM_EQUIPMENT'               = @('Room/Equipment')
+        'SECURITY_GAP'                 = @('Security Gap')
+        'SHARED_MAILBOX'               = @('Shared Mailbox')
+        'SHARED_MAILBOX_HOLD'          = @('Disabled Account', 'Shared Mailbox')
+        'SHARED_MAILBOX_RETAIN'        = @('Shared Mailbox')
+        'SHARED_MBX_CANDIDATE'         = @('Shared Mailbox Candidate')
+        'SPO_PLAN_MISMATCH'            = @('SharePoint Underutilization')
+        'STALE_ACTIVATION'             = @('Stale App Activation')
+        'STALE_SIGNIN'                 = @('Stale Sign-In')
+        'STANDALONE_APPS'              = @('Standalone Apps Review')
+        'STORAGE_WARNING'              = @('Storage Warning')
+        'SUITE_INVERSION'              = @('Suite Inversion')
+        'TEAMS_PHONE'                  = @('Teams Phone Review')
+        'TEAMS_PHONE_RIGHTSIZE'        = @('Teams Phone Review')
+        'TEAMS_STANDALONE_SHELFWARE'   = @('Teams Standalone Shelfware')
+        'TEAMS_UNBUNDLING'             = @('Teams Unbundling')
+        'UNATTENDED_COHOLD'            = @('Unattended License Review')
+        'UNATTENDED_HUMAN_USE'         = @('Unattended License Compliance')
+        'UNLICENSED_DATA'              = @('Unlicensed Data Risk')
+        'UNLICENSED_OD_DATA'           = @('Unlicensed Data Risk')
+        'USAGE_OBSERVATION'            = @('Usage Observation')
+        'VIRAL_CLEANUP'                = @('Viral Cleanup')
+        'VISIO_SEEDED'                 = @('Visio Overlap')
+        'WEB_MOBILE_ONLY'              = @('Usage Observation')
+        'WINDOWS_WASTE'                = @('Windows License Waste')
+    }
+
     # Computed tag -> style map (same computation the heatmap performed inline).
     $_tagStyleMap = @{}
     foreach ($tag in $_tagColorAssignment.Keys) {
@@ -452,6 +605,7 @@ function Get-LoaTagDisplay {
         ColorAssignment       = $_tagColorAssignment
         StyleMap              = $_tagStyleMap
         RouteMap              = $_tagRouteMap
+        CategoryMap           = $_tagCategoryMap
         NeverPrimaryWithPeers = Get-LoaNeverPrimaryWithPeersTags
     }
 }
@@ -500,9 +654,13 @@ function Get-LoaPrimaryTag {
     .DESCRIPTION
         'All Tags' lists a user's fired tags in EMISSION order (scenario file order),
         which is a proxy for Priority order -- the primary category is the lowest-rec-
-        Priority finding. The proxy is exact except for tags in the deferred highest-
-        priority group (Get-LoaNeverPrimaryWithPeersTags): those can appear first while
-        a later ordinary tag genuinely owns the primary slot. Taking 'All Tags'[0]
+        Priority finding. The proxy breaks for tags in the deferred highest-priority
+        group (Get-LoaNeverPrimaryWithPeersTags), skipped below, AND for any rec-level
+        Priority override that parks a tag above a LATER file's tag (150 emits DATA_GAP
+        at 282 before 176 emits PBI_SHELFWARE at 176; Codex on PR #402): those can appear
+        first while a later ordinary tag genuinely owns the primary slot. A caller that
+        has the row's 'Assessment Category' passes it as -Category and gets the exact
+        winner (see the parameter); the order proxy is the fallback. Taking 'All Tags'[0]
         verbatim then classified the row under a tag that is provably NOT its primary --
         and because those tags route 'info', a route gate keyed on the result blanked
         real, EARNED savings that belonged to the row's actual primary finding (cubic PR #114 P1;
@@ -521,17 +679,36 @@ function Get-LoaPrimaryTag {
     .PARAMETER AllTags
         The raw 'All Tags' cell value (semicolon-separated, emission order). Empty,
         whitespace-only, $null and single-tag values are all safe.
+    .PARAMETER Category
+        Optional: the row's 'Assessment Category'. The row's category is its WINNING rec's
+        category by construction, so the first emitted tag whose CategoryMap categories
+        contain it IS the primary, whatever the emission order. Two tags of that category
+        on one row (020's SHARED_MAILBOX beside 010's SHARED_MAILBOX_HOLD) keep emission
+        order, the winner rule's own tie-break. Blank, or matched by no tag (a legacy CSV
+        whose category names have since changed), falls through to the order proxy.
     .OUTPUTS
         [string] -- the primary tag, or '' when the row carries no usable tag. Never $null.
     #>
     [CmdletBinding()]
-    param([Parameter()][AllowNull()][AllowEmptyString()][string]$AllTags)
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$AllTags,
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Category
+    )
 
     # Filtered split (drops empty/whitespace-only segments -- a stray leading ';' left a
     # blank first segment that fell through to callers' fail-open 'savings' default even
     # though a real tag followed it) then trimmed.
     $tags = @("$AllTags" -split '\s*;\s*' | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     if ($tags.Count -eq 0) { return '' }
+
+    # The row's own category names the winner exactly (see .PARAMETER Category); the map is built once per session.
+    if (-not [string]::IsNullOrWhiteSpace($Category)) {
+        if (-not $script:_loaCategoryMapCache) { $script:_loaCategoryMapCache = (Get-LoaTagDisplay).CategoryMap }
+        $wanted = $Category.Trim()
+        foreach ($t in $tags) {
+            if ($script:_loaCategoryMapCache.ContainsKey($t) -and (@($script:_loaCategoryMapCache[$t]) -contains $wanted)) { return $t }
+        }
+    }
 
     # Skip deferred-group leading tags -- but ONLY while an ordinary peer remains. When all
     # tags belong to the group, priority ties preserve first emission, so the fallback below

@@ -27,6 +27,12 @@ Pester test count the change was gated on. The current release is summarised in
   summary rebuilt from 44 real audit runs on both versions -- headline, both subtotals and Other
   savings identical on every run, every section's rows plus its residual line equal to its subtotal.
 
+- **Executive-summary main findings are picked by the account's own category, not by recording order.**
+  Before, the order in which findings were recorded could decide where an account's savings printed, so
+  an informational notice recorded early could push a Power BI review account's money onto the
+  review-only line. Now the account's card decides in every order. Rebuilding the summary for 48 past
+  runs gives identical figures on both versions.
+
 - **Executive-summary savings subtotals now follow each account's assessed tier.** Some savings move
   between Tier 1 and Tier 2; total estimated savings are unchanged. The two subtotals used to be
   summed from a fixed list of categories, so a category with cards in both tiers landed wholly in

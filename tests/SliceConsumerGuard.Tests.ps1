@@ -86,6 +86,25 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         )
 
         $script:sliceCallCount = $sliceCalls.Count
+        # Column 98 enters the module through Get-LoaTagSliceIndex alone, and its SliceTotals / LegacyTagUsers
+        # members are read only inside $tagSlice: a second index call or a member read elsewhere (the
+        # shared-mailbox swap view computed an unread SHARED_MAILBOX slice until cubic saw it on PR #402) is a
+        # column-98 reader this guard's $tagSlice derivation would not see -- so both are counted here.
+        $script:indexCallSites = @($summaryAst.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LoaTagSliceIndex'
+        }, $true) | ForEach-Object { "SummaryEngine.psm1:$($_.Extent.StartLineNumber)" })
+        $script:indexMemberReads = @($summaryAst.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.MemberExpressionAst] -and
+            $n.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+            $n.Member.Value -in @('SliceTotals', 'LegacyTagUsers') -and
+            -not ($n.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Expression.VariablePath.UserPath -eq 'sliceIndex')
+        }, $true) | Where-Object {
+            # the index builder's own return table and its hashtable literals are not reads
+            $fn = $_; while ($fn -and $fn -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $fn = $fn.Parent }
+            -not $fn -or $fn.Name -ne 'Get-LoaTagSliceIndex'
+        } | ForEach-Object { "SummaryEngine.psm1:$($_.Extent.StartLineNumber) -- $($_.Extent.Text)" })
         $script:unresolvedSliceArgs = [System.Collections.Generic.List[string]]::new()
         $script:sliceTags = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
         $script:viewCount = 0
@@ -263,7 +282,8 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         # EMPTY since 2026-11-09: the only full-cost tag ever read through a slice was
         # SHARED_MAILBOX (the Tier 1 shared-mailbox row's slice minus the swap view). That row is
         # a partition row now -- it books the whole rows of the Shared Mailbox primaries at Tier 1
-        # and reads no slice -- so the exception it needed (the same-seat matrix guard,
+        # and reads no slice; the swap view's own slice computation, unread since then, is removed
+        # (cubic on PR #402) and the index-call count above keeps it out -- so the exception it needed (the same-seat matrix guard,
         # Scenarios.Tests.ps1 $ssmAllow, which keeps a booked SHARED_MAILBOX removal from
         # co-firing with a second booked card) is no longer load-bearing here. The four slices
         # still read are the License Arbitrage tags, which book a delta, never the account.
@@ -355,6 +375,13 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         & $parse '$c = ($ctx)
                   $rec.Savings = $c.AnnualCost' |
             Should -BeTrue -Because 'parentheses do not hide the alias'
+    }
+
+    It 'column 98 enters the module through one Get-LoaTagSliceIndex call, inside Get-LoaTierDisplayTable, and its members are read only by $tagSlice' {
+        $script:indexCallSites.Count | Should -Be 1 -Because "every index call is a column-98 reader: $($script:indexCallSites -join ', ')"
+        $tableFn = $summaryAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LoaTierDisplayTable' }, $true)
+        @($tableFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LoaTagSliceIndex' }, $true)).Count | Should -Be 1 -Because 'the one call feeds $tagSlice'
+        $script:indexMemberReads | Should -BeNullOrEmpty -Because "a SliceTotals / LegacyTagUsers read outside `$tagSlice is a slice consumer the derivation above does not cover (the swap view's dead SHARED_MAILBOX slice was one): $($script:indexMemberReads -join '; ')"
     }
 
     It 'reads no full-cost tag through a slice without a reviewed exception' {
