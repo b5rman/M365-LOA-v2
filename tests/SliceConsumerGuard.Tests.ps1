@@ -94,16 +94,22 @@ Describe 'Savings Breakdown slice consumers (#296)' {
             param($n)
             $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LoaTagSliceIndex'
         }, $true) | ForEach-Object { "SummaryEngine.psm1:$($_.Extent.StartLineNumber)" })
+        # The one place allowed to read the index's members is the $tagSlice scriptblock itself (by extent, not by a
+        # variable name: a function handed the index under the same name would otherwise read it unseen).
+        $tagSliceAssign = $summaryAst.Find({
+            param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'tagSlice' }, $true)
+        $script:tagSliceExtent = if ($tagSliceAssign) { $tagSliceAssign.Extent } else { $null }
         $script:indexMemberReads = @($summaryAst.FindAll({
             param($n)
             $n -is [System.Management.Automation.Language.MemberExpressionAst] -and
             $n.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
-            $n.Member.Value -in @('SliceTotals', 'LegacyTagUsers') -and
-            -not ($n.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Expression.VariablePath.UserPath -eq 'sliceIndex')
+            $n.Member.Value -in @('SliceTotals', 'LegacyTagUsers')
         }, $true) | Where-Object {
+            $inTagSlice = $script:tagSliceExtent -and $_.Extent.StartOffset -ge $script:tagSliceExtent.StartOffset -and $_.Extent.EndOffset -le $script:tagSliceExtent.EndOffset
             # the index builder's own return table and its hashtable literals are not reads
             $fn = $_; while ($fn -and $fn -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $fn = $fn.Parent }
-            -not $fn -or $fn.Name -ne 'Get-LoaTagSliceIndex'
+            -not $inTagSlice -and (-not $fn -or $fn.Name -ne 'Get-LoaTagSliceIndex')
         } | ForEach-Object { "SummaryEngine.psm1:$($_.Extent.StartLineNumber) -- $($_.Extent.Text)" })
         $script:unresolvedSliceArgs = [System.Collections.Generic.List[string]]::new()
         $script:sliceTags = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
@@ -378,6 +384,7 @@ Describe 'Savings Breakdown slice consumers (#296)' {
     }
 
     It 'column 98 enters the module through one Get-LoaTagSliceIndex call, inside Get-LoaTierDisplayTable, and its members are read only by $tagSlice' {
+        $script:tagSliceExtent | Should -Not -BeNullOrEmpty -Because 'the exclusion below is scoped to the $tagSlice scriptblock; without it every member read would count, so this cannot pass vacuously'
         $script:indexCallSites.Count | Should -Be 1 -Because "every index call is a column-98 reader: $($script:indexCallSites -join ', ')"
         $tableFn = $summaryAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LoaTierDisplayTable' }, $true)
         @($tableFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LoaTagSliceIndex' }, $true)).Count | Should -Be 1 -Because 'the one call feeds $tagSlice'

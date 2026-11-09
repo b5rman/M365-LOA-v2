@@ -183,6 +183,21 @@ Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Code
         Get-LoaPrimaryTag -AllTags '' -Category 'Dormant' | Should -BeExactly ''
     }
 
+    It 'the map is not a superset: a .Tag in one if/else arm never takes the other arm''s category, and 110''s helper gives ''Unlicensed CA Scope'' to its three CA tags only (Fable round 5 R1)' {
+        $map = $script:tdCat.CategoryMap
+        @($map['CPC_LOW_USAGE']) | Should -Not -Contain 'Dormant Cloud PC' -Because '150''s else arm sets CPC_LOW_USAGE and keeps the header category; the dormant arm''s category is not its'
+        @($map['CPC_LOW_USAGE']) | Should -Contain 'Cloud PC Review'
+        @($map['PIM_COMPLIANCE']) | Should -Not -Contain 'Unlicensed CA Scope' -Because '110''s $categoryFor returns it only for CA_COMPLIANCE, CA_MDO_COMBINED and RISK_CA_COMPLIANCE'
+        @($map['MDO_COMPLIANCE']) | Should -Not -Contain 'Unlicensed CA Scope'
+        @($map['CA_COMPLIANCE']) | Should -Contain 'Unlicensed CA Scope'
+        @($map['PIM_COMPLIANCE']) | Should -Contain 'Shared Mailbox Compliance' -Because 'the helper''s first clause tests no tag, so it applies to every caller'
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' -and $_.Category -eq 'Unlicensed CA Scope' }).Count | Should -Be 0 -Because 'the scanner itself must not emit the artefact (the lockstep derives from it)'
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' -and $_.Category -eq 'Dormant Cloud PC' }).Count | Should -Be 0
+        # the reachable shape 110 documents (unlicensed PIM + CA: CA wins at Priority 109, PIM was emitted first)
+        Get-LoaPrimaryTag -AllTags 'PIM_COMPLIANCE; CA_COMPLIANCE' -Category 'Unlicensed CA Scope' | Should -BeExactly 'CA_COMPLIANCE'
+        Get-LoaPrimaryTag -AllTags 'PIM_COMPLIANCE; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'PIM_COMPLIANCE'
+    }
+
     It 'a multi-category tag matches any of its categories; two tags of the row category keep emission order (the winner rule''s tie-break)' {
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Unlicensed CA Scope' | Should -BeExactly 'CA_COMPLIANCE'
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'CA_COMPLIANCE'

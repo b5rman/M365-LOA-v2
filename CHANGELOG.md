@@ -10,6 +10,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **Executive-summary category rows now sit under the tier their accounts carry.** A category with
   accounts in both tiers gets one row per tier, each with that tier's accounts and money.
+  The main finding that places an account is taken from the account's own card, never from the
+  order in which findings were recorded.
   Categories whose cards are all Tier 2 (Unused Premium Add-Ons, Duplicate Licenses, Non-Human
   Premium, Copilot Reclaim, Copilot At Risk) left the Tier 1 list and print under Tier 2 only. Each
   category row books the whole saving of the accounts whose main finding it is, at that tier; a review
@@ -23,15 +25,9 @@ Pester test count the change was gated on. The current release is summarised in
   money prints by category under the Tier value `Other`. Unchanged: every account's card, category,
   tier and booked saving; the TIER 1 and TIER 2 subtotals; Other savings; and the headline Estimated
   Optimization Potential. The heatmap and the Word report are not changed by this PR and keep the
-  previous convention; a second PR follows. Verified: 16,693 passed / 0 failed / 2 skipped of 16,695 across 85 files; the executive
+  previous convention; a second PR follows. Verified: 16,702 passed / 0 failed / 2 skipped of 16,704 across 85 files; the executive
   summary rebuilt from 44 real audit runs on both versions -- headline, both subtotals and Other
   savings identical on every run, every section's rows plus its residual line equal to its subtotal.
-
-- **Executive-summary main findings are picked by the account's own category, not by recording order.**
-  Before, the order in which findings were recorded could decide where an account's savings printed, so
-  an informational notice recorded early could push a Power BI review account's money onto the
-  review-only line. Now the account's card decides in every order. Rebuilding the summary for 48 past
-  runs gives identical figures on both versions.
 
 - **Executive-summary savings subtotals now follow each account's assessed tier.** Some savings move
   between Tier 1 and Tier 2; total estimated savings are unchanged. The two subtotals used to be

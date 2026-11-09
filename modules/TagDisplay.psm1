@@ -438,13 +438,16 @@ function Get-LoaTagDisplay {
     }
 
     # Tag -> the 'Assessment Category' value(s) a rec carrying that tag can have: the scenario-level Category, or a
-    # rec-level override (110's compliance tags vary by licence state; SHARED_MAILBOX_HOLD is emitted by 010 AND 020;
-    # 150's CPC_LOW_USAGE by two branches). Get-LoaPrimaryTag -Category resolves a CSV row's WINNING tag with it: the
+    # rec-level override (110's compliance tags vary by licence state, and only its three CA tags can be 'Unlicensed CA
+    # Scope'; SHARED_MAILBOX_HOLD is emitted by 010 AND 020). Get-LoaPrimaryTag -Category resolves a CSV row's WINNING tag with it: the
     # row's category IS the winner's category by construction (OutputWriter and Get-PrimaryCategory share
     # Get-WinningRecommendation), so the first 'All Tags' entry whose categories contain it is the primary -- exact
     # where emission order is not Priority order (150 emits DATA_GAP at Priority 282 before 176 emits PBI_SHELFWARE
     # at 176; Codex on PR #402). GENERATED from scenarios\*.ps1 by tests\ScenarioTagScanner.psm1's
-    # Get-ScenarioTagCategoryPairs; tests/TagDisplay.Tests.ps1 keeps it in lockstep in both directions.
+    # Get-ScenarioTagCategoryPairs (arm-aware: a .Tag in one if/else arm never meets the other arm's .Category;
+    # argument-aware for 110's `& $categoryFor 'TAG'`), so an entry is a category that tag's rec CAN carry, not a
+    # superset -- the resolution below is only as exact as this map; tests/TagDisplay.Tests.ps1 keeps it in lockstep
+    # in both directions and pins the two narrowings.
     $_tagCategoryMap = @{
         'ADMIN_REVIEW'                 = @('Admin Review')
         'AI_ADDON_OVERLAP'             = @('Copilot Adoption')
@@ -479,7 +482,7 @@ function Get-LoaTagDisplay {
         'COPILOT_STUDIO'               = @('Copilot Adoption')
         'COPILOT_WATCHLIST'            = @('Copilot At Risk')
         'CPC_DORMANT'                  = @('Dormant Cloud PC')
-        'CPC_LOW_USAGE'                = @('Cloud PC Review', 'Dormant Cloud PC')
+        'CPC_LOW_USAGE'                = @('Cloud PC Review')
         'CPC_NEVER_SIGNED_IN'          = @('Dormant Cloud PC')
         'CPC_PREREQUISITE'             = @('Licensing Compliance Gap')
         'DATA_GAP'                     = @('Data Gap')
@@ -532,7 +535,7 @@ function Get-LoaTagDisplay {
         'LOW_EXCHANGE'                 = @('Usage Observation')
         'LOW_TEAMS'                    = @('Usage Observation')
         'MAILBOX_STORAGE'              = @('Mailbox Storage Warning')
-        'MDO_COMPLIANCE'               = @('Compliance Gap', 'Shared Mailbox Compliance', 'Unlicensed CA Scope')
+        'MDO_COMPLIANCE'               = @('Compliance Gap', 'Shared Mailbox Compliance')
         'NEVER_ACTIVATED'              = @('Never Activated')
         'NEVER_SIGNED_IN'              = @('Never Signed In')
         'NO_ACTIVITY'                  = @('No Activity')
@@ -554,7 +557,7 @@ function Get-LoaTagDisplay {
         'PBI_UNLICENSED_CONSUMER'      = @('Licensing Compliance Gap')
         'PBI_VIEWER_BLOCKED'           = @('Power BI Activity Review')
         'PBI_VIEWER_FREE'              = @('Power BI Activity Review')
-        'PIM_COMPLIANCE'               = @('Compliance Gap', 'Shared Mailbox Compliance', 'Unlicensed CA Scope')
+        'PIM_COMPLIANCE'               = @('Compliance Gap', 'Shared Mailbox Compliance')
         'POWER_APPS_REVIEW'            = @('Power Apps Review')
         'PSTN_RIGHTSIZE'               = @('Calling Plan Right-Sizing')
         'PURVIEW_DLP_EXCLUDED'         = @('Compliance Posture Review')

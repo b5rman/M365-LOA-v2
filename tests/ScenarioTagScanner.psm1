@@ -290,19 +290,31 @@ function Get-ScenarioTagCategoryPairs {
         backfills BOTH from the scenario-level hashtable onto any rec that leaves them unset):
           1. The scenario-level `Tag = 'X'` / `Category = '...'` hashtable keys -- the pair
              of every rec without its own override.
-          2. Each rec-level `$var.Category = <rhs>` assignment, resolved through
-             Resolve-ScenarioCategoryValue (a literal, an if/else of literals, `& $helper`),
-             paired with the .Tag literal(s) set on the SAME variable inside the same rec
-             block -- the statements between that variable's nearest preceding
-             `$var = [Recommendation]::new()` and its next one. A block that sets no .Tag
-             inherits the scenario-level tag; a block that sets a .Tag but no .Category
-             inherits the scenario-level category. A variable never constructed in the file
-             (built by a helper) falls back to the nearest .Tag assignment by line distance,
-             the rule Get-ScenarioTagPriorityPairs uses.
-        A .Tag written as `if (...) { 'X' } else { 'Y' }` contributes both literals.
+          2. Each rec-level `$var.Category = <rhs>` assignment, paired with the .Tag literal(s)
+             set on the SAME variable inside the same rec block -- the statements between that
+             variable's nearest preceding `$var = [Recommendation]::new()` and its next one --
+             AND on the same branch: a .Tag in one arm of an if/else and a .Category in the
+             other arm never meet (150-CloudPcUtilization's dormant arm sets CPC_DORMANT +
+             'Dormant Cloud PC', its else arm sets CPC_LOW_USAGE and keeps the header category),
+             so two sites pair only when one's innermost statement block contains the other.
+             A block that sets no .Tag inherits the scenario-level tag; a .Tag with no
+             same-branch .Category inherits the scenario-level category. A variable never
+             constructed in the file (built by a helper) falls back to the nearest .Tag
+             assignment by line distance, the rule Get-ScenarioTagPriorityPairs uses.
+        A .Category written as `& $helper 'TAG'` (110-ComplianceGaps' $categoryFor) resolves
+        ARGUMENT-AWARE: inside the helper, an if-clause whose condition tests the parameter
+        against literals (`$tag -in @(...)`, `-notin`, `-eq`, `-ne`) contributes its literals only
+        when the test holds for that argument; a clause without a parameter test contributes
+        always; later clauses and the else stay reachable unless a clause's condition IS a
+        holding parameter test (a condition that also reads runtime state may not be taken);
+        any other form of parameter test is reported as unresolved so a new shape fails the
+        lockstep instead of widening the map. Other right-hand sides (a literal, an if/else
+        of literals, a helper called without a literal argument) resolve through
+        Resolve-ScenarioCategoryValue. A .Tag written as `if (...) { 'X' } else { 'Y' }`
+        contributes both literals.
         Used by tests/TagDisplay.Tests.ps1 to keep modules/TagDisplay.psm1's CategoryMap --
         the map Get-LoaPrimaryTag -Category resolves a CSV row's winning tag with -- in
-        lockstep with the scenario sources.
+        lockstep with the scenario sources, in both directions.
     .OUTPUTS
         [PSCustomObject] @{ Pairs = PSCustomObject[] (Tag, Category, File, Line); Unresolved = 'file: text' string[] }
     #>
@@ -311,7 +323,8 @@ function Get-ScenarioTagCategoryPairs {
     $pairs = [System.Collections.Generic.List[object]]::new()
     $unresolvedAll = [System.Collections.Generic.List[string]]::new()
     $tagLiterals = {
-        # the .Tag literal(s) an assignment's right-hand side can yield
+        # the .Tag literal(s) an assignment's right-hand side can yield (upper-case literals only: a member
+        # name such as $ctx.CpcNeverSignedIn is a StringConstantExpressionAst too)
         param($Rhs)
         $out = [System.Collections.Generic.List[string]]::new()
         $node = $Rhs
@@ -320,12 +333,96 @@ function Get-ScenarioTagCategoryPairs {
         foreach ($sc in $Rhs.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -cmatch '^[A-Z0-9_]+$' }, $true)) { $out.Add($sc.Value) }
         return $out
     }
+    $innermostBlock = {
+        # the nearest enclosing StatementBlockAst of a node (its branch), or $null at file level
+        param($Node)
+        $p = $Node.Parent
+        while ($p -and $p -isnot [System.Management.Automation.Language.StatementBlockAst]) { $p = $p.Parent }
+        return $p
+    }
+    $sameBranch = {
+        # two sites are on one path when one's innermost block contains the other site
+        param($BlockA, $NodeB, $BlockB, $NodeA)
+        $inA = (-not $BlockA) -or ($NodeB.Extent.StartOffset -ge $BlockA.Extent.StartOffset -and $NodeB.Extent.EndOffset -le $BlockA.Extent.EndOffset)
+        $inB = (-not $BlockB) -or ($NodeA.Extent.StartOffset -ge $BlockB.Extent.StartOffset -and $NodeA.Extent.EndOffset -le $BlockB.Extent.EndOffset)
+        return ($inA -or $inB)
+    }
+    $literalTest = {
+        # evaluates `<param> -in @(...)` / -notin / -eq / -ne against a literal argument; $null when the condition
+        # does not test the parameter at all; throws on any other parameter test (reported as unresolved)
+        param($Condition, [string]$ParamName, [string]$Arg)
+        $pn = $ParamName   # read once here: the analyzer does not see a use inside the FindAll scriptblocks below
+        $refs = @($Condition.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq $pn }, $true))
+        if ($refs.Count -eq 0) { return $null }
+        $bins = @($Condition.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+            $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq $pn }, $true))
+        if ($bins.Count -ne $refs.Count) { throw "parameter test not understood: $($Condition.Extent.Text)" }
+        $results = foreach ($b in $bins) {
+            $lits = @($b.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+            if ($lits.Count -eq 0) { throw "parameter test without literals: $($b.Extent.Text)" }
+            switch ($b.Operator) {
+                'Iin'    { $Arg -in $lits }
+                'Inotin' { $Arg -notin $lits }
+                'Ieq'    { $Arg -eq $lits[0] }
+                'Ine'    { $Arg -ne $lits[0] }
+                default  { throw "parameter operator not understood: $($b.Extent.Text)" }
+            }
+        }
+        # several tests on the parameter in one condition: all must hold (a conjunction is the only shape in use).
+        # Certain = the condition IS the parameter test (nothing else decides), so a holding clause is surely taken.
+        $holds = (@($results | Where-Object { -not $_ }).Count -eq 0)
+        $certain = $holds -and $bins.Count -eq 1 -and $Condition.Extent.Text.Trim() -eq $bins[0].Extent.Text.Trim()
+        return @{ Holds = $holds; Certain = $certain }
+    }
     foreach ($file in (Get-ChildItem $ScenarioDir -Filter '*.ps1')) {
         $parseErrors = $null
         $fileAst = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$parseErrors)
         if (@($parseErrors).Count -gt 0) {
             foreach ($pe in @($parseErrors)) { $unresolvedAll.Add("$($file.Name): parse error: $($pe.Message)") }
             continue
+        }
+        $resolveCategory = {
+            # the category literal(s) one .Category right-hand side yields for a rec; argument-aware for `& $helper 'LIT'`
+            param($Rhs)
+            $vals = [System.Collections.Generic.List[string]]::new(); $u = [System.Collections.Generic.List[string]]::new()
+            $cmd = $Rhs
+            if ($cmd -is [System.Management.Automation.Language.PipelineAst] -and $cmd.PipelineElements.Count -eq 1) { $cmd = $cmd.PipelineElements[0] }
+            $isHelperCall = $cmd -is [System.Management.Automation.Language.CommandAst] -and $cmd.InvocationOperator -eq 'Ampersand' -and
+                $cmd.CommandElements.Count -eq 2 -and $cmd.CommandElements[0] -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $cmd.CommandElements[1] -is [System.Management.Automation.Language.StringConstantExpressionAst]
+            if ($isHelperCall) {
+                $helperName = $cmd.CommandElements[0].VariablePath.UserPath
+                $arg = $cmd.CommandElements[1].Value
+                $helpers = @($fileAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                    $n.Left.Extent.Text -eq "`$$helperName" -and $n.Right -is [System.Management.Automation.Language.CommandExpressionAst] -and
+                    $n.Right.Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true))
+                if ($helpers.Count -eq 1 -and $helpers[0].Right.Expression.ScriptBlock.EndBlock) {
+                    $sb = $helpers[0].Right.Expression.ScriptBlock
+                    $paramName = if ($sb.ParamBlock -and $sb.ParamBlock.Parameters.Count -ge 1) { $sb.ParamBlock.Parameters[0].Name.VariablePath.UserPath } else { '' }
+                    try {
+                        foreach ($st in $sb.EndBlock.Statements) {
+                            if ($st -is [System.Management.Automation.Language.IfStatementAst]) {
+                                # a clause whose parameter test fails is skipped; the else is unreachable only after a clause
+                                # whose condition IS a holding parameter test (a condition that also reads runtime state may
+                                # not be taken, so what follows it stays reachable)
+                                $surelyTaken = $false
+                                foreach ($clause in $st.Clauses) {
+                                    if ($surelyTaken) { break }
+                                    $t = & $literalTest $clause.Item1 $paramName $arg
+                                    if ($null -eq $t -or $t.Holds) { Resolve-ScenarioCategoryValue -Node $clause.Item2 -FileAst $fileAst -Values $vals -Unresolved $u }
+                                    if ($null -ne $t -and $t.Certain) { $surelyTaken = $true }
+                                }
+                                if ($st.ElseClause -and -not $surelyTaken) { Resolve-ScenarioCategoryValue -Node $st.ElseClause -FileAst $fileAst -Values $vals -Unresolved $u }
+                            } else {
+                                Resolve-ScenarioCategoryValue -Node $st -FileAst $fileAst -Values $vals -Unresolved $u
+                            }
+                        }
+                    } catch { $u.Add("$($cmd.Extent.Text): $($_.Exception.Message)") }
+                    return @{ Values = $vals; Unresolved = $u }
+                }
+            }
+            Resolve-ScenarioCategoryValue -Node $Rhs -FileAst $fileAst -Values $vals -Unresolved $u
+            return @{ Values = $vals; Unresolved = $u }
         }
         # -- scenario-level pair --
         $topTag = $null; $topCats = [System.Collections.Generic.List[string]]::new()
@@ -337,16 +434,16 @@ function Get-ScenarioTagCategoryPairs {
             $tl = @(& $tagLiterals $tagKv.Item2)
             if ($tl.Count -ne 1) { continue }
             $topTag = $tl[0]
-            $u = [System.Collections.Generic.List[string]]::new()
-            Resolve-ScenarioCategoryValue -Node $catKv.Item2 -FileAst $fileAst -Values $topCats -Unresolved $u
-            foreach ($x in $u) { $unresolvedAll.Add("$($file.Name): $x") }
+            $r = & $resolveCategory $catKv.Item2
+            foreach ($c in $r.Values) { $topCats.Add($c) }
+            foreach ($x in $r.Unresolved) { $unresolvedAll.Add("$($file.Name): $x") }
             break
         }
         foreach ($c in $topCats) { $pairs.Add([PSCustomObject]@{ Tag = $topTag; Category = $c; File = $file.Name; Line = 0 }) }
         # -- rec-level assignments, by variable --
         $assigns = @($fileAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
-        $news = @{}      # var -> sorted construction lines
-        $tagSites = @{}  # var -> list of @{ Line; Tags }
+        $news = @{}      # var -> construction lines
+        $tagSites = @{}  # var -> list of @{ Line; Tags; Node; Block }
         $catSites = [System.Collections.Generic.List[object]]::new()
         foreach ($a in $assigns) {
             if ($a.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $a.Right.Extent.Text -match '\[Recommendation\]::new\(\)|New-Object\s+Recommendation') {
@@ -364,11 +461,11 @@ function Get-ScenarioTagCategoryPairs {
                 $tl = @(& $tagLiterals $a.Right)
                 if ($tl.Count -gt 0) {
                     if (-not $tagSites.ContainsKey($v)) { $tagSites[$v] = [System.Collections.Generic.List[object]]::new() }
-                    $tagSites[$v].Add(@{ Line = $a.Extent.StartLineNumber; Tags = @($tl) })
+                    $tagSites[$v].Add(@{ Line = $a.Extent.StartLineNumber; Tags = @($tl); Node = $a; Block = (& $innermostBlock $a) })
                 }
             } elseif ($member.Value -eq 'Category') {
                 if ($a.Operator -ne 'Equals') { $unresolvedAll.Add("$($file.Name): non-plain assignment: $($a.Extent.Text)"); continue }
-                $catSites.Add(@{ Var = $v; Line = $a.Extent.StartLineNumber; Rhs = $a.Right })
+                $catSites.Add(@{ Var = $v; Line = $a.Extent.StartLineNumber; Rhs = $a.Right; Node = $a; Block = (& $innermostBlock $a) })
             }
         }
         $blockOf = {
@@ -380,32 +477,46 @@ function Get-ScenarioTagCategoryPairs {
             $blockEnd = @($starts | Where-Object { $_ -gt $Line } | Select-Object -First 1)
             @{ Lo = $(if ($blockStart.Count) { $blockStart[0] } else { 0 }); Hi = $(if ($blockEnd.Count) { $blockEnd[0] } else { [int]::MaxValue }) }
         }
+        $partners = {
+            # the category sites a tag site can meet: same variable, same rec block, same branch
+            param($Var, $TagSite)
+            $b = & $blockOf $Var $TagSite.Line
+            @($catSites | Where-Object {
+                $_.Var -eq $Var -and
+                ((-not $b) -or ($_.Line -ge $b.Lo -and $_.Line -lt $b.Hi)) -and
+                (& $sameBranch $TagSite.Block $_.Node $_.Block $TagSite.Node)
+            })
+        }
         foreach ($v in $tagSites.Keys) {
             foreach ($ts in $tagSites[$v]) {
-                $b = & $blockOf $v $ts.Line
-                $hasCat = if ($b) { @($catSites | Where-Object { $_.Var -eq $v -and $_.Line -ge $b.Lo -and $_.Line -lt $b.Hi }).Count -gt 0 }
-                          else { @($catSites | Where-Object { $_.Var -eq $v }).Count -gt 0 }
-                if (-not $hasCat) {
+                $cs = @(& $partners $v $ts)
+                if ($cs.Count -eq 0) {
+                    # a .Tag with no same-branch .Category inherits the scenario-level category
                     foreach ($tg in $ts.Tags) { foreach ($c in $topCats) { $pairs.Add([PSCustomObject]@{ Tag = $tg; Category = $c; File = $file.Name; Line = $ts.Line }) } }
+                } else {
+                    foreach ($c in $cs) {
+                        $r = & $resolveCategory $c.Rhs
+                        foreach ($x in $r.Unresolved) { $unresolvedAll.Add("$($file.Name): $x") }
+                        foreach ($tg in $ts.Tags) { foreach ($val in $r.Values) { $pairs.Add([PSCustomObject]@{ Tag = $tg; Category = $val; File = $file.Name; Line = $c.Line }) } }
+                    }
                 }
             }
         }
+        # a .Category whose rec block (and branch) sets no .Tag at all: the header tag, or the nearest .Tag of an unconstructed variable
         foreach ($cs in $catSites) {
-            $vals = [System.Collections.Generic.List[string]]::new(); $u = [System.Collections.Generic.List[string]]::new()
-            Resolve-ScenarioCategoryValue -Node $cs.Rhs -FileAst $fileAst -Values $vals -Unresolved $u
-            foreach ($x in $u) { $unresolvedAll.Add("$($file.Name): $x") }
             $sites = if ($tagSites.ContainsKey($cs.Var)) { @($tagSites[$cs.Var]) } else { @() }
+            $met = @($sites | Where-Object { (& $partners $cs.Var $_) | Where-Object { $_.Node -eq $cs.Node } })
+            if ($met.Count -gt 0) { continue }
+            $r = & $resolveCategory $cs.Rhs
+            foreach ($x in $r.Unresolved) { $unresolvedAll.Add("$($file.Name): $x") }
             $tags = @()
-            $b = & $blockOf $cs.Var $cs.Line
-            if ($b) {
-                $tags = @($sites | Where-Object { $_.Line -ge $b.Lo -and $_.Line -lt $b.Hi } | ForEach-Object { $_.Tags })
-            } elseif ($sites.Count -gt 0) {
+            if (-not $news.ContainsKey($cs.Var) -and $sites.Count -gt 0) {
                 $near = $sites | Sort-Object @{ Expression = { [math]::Abs($_.Line - $cs.Line) } }, Line | Select-Object -First 1
                 $tags = @($near.Tags)
             }
             if ($tags.Count -eq 0 -and $topTag) { $tags = @($topTag) }
             foreach ($tg in ($tags | Sort-Object -Unique)) {
-                foreach ($c in $vals) { $pairs.Add([PSCustomObject]@{ Tag = $tg; Category = $c; File = $file.Name; Line = $cs.Line }) }
+                foreach ($c in $r.Values) { $pairs.Add([PSCustomObject]@{ Tag = $tg; Category = $c; File = $file.Name; Line = $cs.Line }) }
             }
         }
     }
