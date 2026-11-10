@@ -6903,7 +6903,7 @@ var navigator = { clipboard: { writeText() {} } };
 
     Context 'the drill-down (the page''s own JavaScript in node)' -Skip:(-not $script:hasNode) {
         BeforeAll {
-            $script:pr2Modal = Invoke-Pr2Modal -Html $script:pr2Html -Labels @('Dormant Accounts (Tier 1)', 'Dormant Accounts (Tier 2)', 'Savings from other findings on review-only accounts (Tier 1)', 'Savings from other findings on review-only accounts (Tier 2)', 'Shared Mailbox', 'Licensing Compliance')
+            $script:pr2Modal = Invoke-Pr2Modal -Html $script:pr2Html -Labels @('Dormant Accounts (Tier 1)', 'Dormant Accounts (Tier 2)', 'Savings from other findings on review-only accounts (Tier 1)', 'Savings from other findings on review-only accounts (Tier 2)', 'Shared Mailbox', 'Licensing Compliance', 'Power BI Activity Review')
         }
         It 'a split tile lists only its tier''s primaries (and, on the home split, the carriers marked with the dash)' {
             $m1 = $script:pr2Modal.'Dormant Accounts (Tier 1)'
@@ -6928,6 +6928,11 @@ var navigator = { clipboard: { writeText() {} } };
             $m = $script:pr2Modal.'Shared Mailbox'
             @($m.upns).Count | Should -Be 3
             $m.total | Should -Match '108' -Because '100.00 + 7.50, shown in whole euros'
+        }
+        It 'the drill-down reads the embedded Primary: the Power BI row behind a leading DATA_GAP totals its EUR 120 saving, as its tile does' {
+            $m = $script:pr2Modal.'Power BI Activity Review'
+            @($m.upns) | Should -Be @('p1@c.com')
+            $m.total | Should -Match '120' -Because 'with the tag-order proxy the row would route info and the drill-down would contradict its tile'
         }
         It 'a compliance tile''s drill-down carries the approved caption' {
             $script:pr2Modal.'Licensing Compliance'.html | Should -Match 'Savings from other findings on these accounts'
