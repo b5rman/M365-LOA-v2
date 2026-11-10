@@ -290,6 +290,11 @@ Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Code
             if ($tag -like 'LIKE_*') { return 'Like Category' }
             return 'Plain Category'
         }
+        $dynFor = {
+            param([string]$tag)
+            if ($tag -in @('DYN_ONE', $ctx.ExtraTag)) { return 'Dyn Category' }
+            return 'Dyn Plain'
+        }
         $switchFor = {
             param([string]$tag)
             switch ($tag) {
@@ -301,6 +306,7 @@ Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Code
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $a = [Recommendation]::new(); $a.Tag = 'LIKE_TAG'; $a.Category = & $likeFor 'LIKE_TAG'; $results.Add($a)
         $b = [Recommendation]::new(); $b.Tag = 'SW_ONE'; $b.Category = & $switchFor 'SW_ONE'; $results.Add($b)
+        $c = [Recommendation]::new(); $c.Tag = 'DYN_TWO'; $c.Category = & $dynFor 'DYN_TWO'; $results.Add($c)
         return $results
     }
 }
@@ -308,6 +314,7 @@ Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Code
         $r = Get-ScenarioTagCategoryPairs -ScenarioDir $dir
         @($r.Unresolved | Where-Object { $_ -match "-like 'LIKE_\*'" }).Count | Should -Be 1 -Because 'a parameter test outside -in/-notin/-eq/-ne fails the lockstep instead of widening or narrowing the map'
         @($r.Pairs | Where-Object { $_.Tag -eq 'LIKE_TAG' -and $_.Category -eq 'Like Category' }).Count | Should -Be 0 -Because 'nothing is concluded from a test the scanner did not understand'
+        @($r.Unresolved | Where-Object { $_ -match 'non-literal' }).Count | Should -Be 1 -Because 'a list holding a run-time value could contain any tag, so "false" for DYN_TWO would be invented certainty (Fable review)'
         $sw = @($r.Pairs | Where-Object { $_.Tag -eq 'SW_ONE' } | ForEach-Object { $_.Category } | Sort-Object -Unique)
         $sw | Should -Be @('Switch Default', 'Switch One', 'Switch Two') -Because 'switch cases are not evaluated against the argument: every case and the default count, a superset by design'
     }

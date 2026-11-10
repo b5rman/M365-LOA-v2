@@ -416,6 +416,12 @@ function Get-ScenarioTagCategoryPairs {
             if ($Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
                 $Node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.Left.VariablePath.UserPath -eq $pn -and
                 -not (& $readsParam $Node.Right)) {
+                # Literals only: a list that also holds a variable, a member or a command could contain the argument at run
+                # time, so concluding 'false' from its literals alone would be invented certainty (Fable review of PR 2).
+                $dynamic = @($Node.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -or
+                    $n -is [System.Management.Automation.Language.MemberExpressionAst] -or $n -is [System.Management.Automation.Language.CommandAst] -or
+                    $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true))
+                if ($dynamic.Count -gt 0) { throw "parameter test against a non-literal: $($Node.Extent.Text)" }
                 $lits = @($Node.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
                 if ($lits.Count -eq 0) { throw "parameter test without literals: $($Node.Extent.Text)" }
                 $v = switch ("$($Node.Operator)") {

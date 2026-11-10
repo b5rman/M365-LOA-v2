@@ -876,13 +876,16 @@ foreach ($_tag in ($_tagToRows.Keys | Sort-Object)) {
 $_validTiers = @('1', '2', '3')
 $_rowTier = { param($r) if ($r.PSObject.Properties['Assessment Tier']) { "$($r.'Assessment Tier')".Trim() } else { '' } }
 $_rowSav  = { param($r) if ($r.'Estimated Annual Savings (EUR)') { Parse-Decimal $r.'Estimated Annual Savings (EUR)' } else { [decimal]0 } }
-# The route of every assessable row, computed once (a hashtable keys a row by reference, so it survives the filters).
-$_routeByRow = @{}
+# The route of every assessable row, computed once and keyed by the row object's REFERENCE, so it survives the
+# Where-Object filters below. Not a hashtable: every [PSCustomObject] reports the same GetHashCode(), so a hashtable keyed
+# by rows is one collision chain and each insert or lookup walks it (Fable review of PR 2: 15,000 rows doubled the
+# heatmap's run time). A ConditionalWeakTable hashes by object identity.
+$_routeByRow = [System.Runtime.CompilerServices.ConditionalWeakTable[object, string]]::new()
 foreach ($_r in $assessableRows) {
     $_p = Get-LoaPrimaryTag -AllTags "$($_r.'All Tags')" -Category "$($_r.'Assessment Category')"
-    $_routeByRow[$_r] = if ($_p -and $_tagRouteMap.ContainsKey($_p)) { $_tagRouteMap[$_p] } else { 'savings' }
+    $_routeByRow.Add($_r, $(if ($_p -and $_tagRouteMap.ContainsKey($_p)) { $_tagRouteMap[$_p] } else { 'savings' }))
 }
-$_rowRoute = { param($r) $_routeByRow[$r] }
+$_rowRoute = { param($r) $v = $null; if ($_routeByRow.TryGetValue($r, [ref]$v)) { $v } else { $null } }
 
 # Validation (the rule SummaryEngine's Get-LoaTierSubtotal has applied to the subtotals since 2026-11-08): every row
 # with money must carry tier '1', '2' or '3', and must be an assessable row a tile can claim. The message names the
@@ -894,7 +897,7 @@ foreach ($_r in $rows) {
     if ($_validTiers -notcontains $_t) {
         $_shown = if ($_t -eq '') { '(blank)' } else { $_t }
         $_unallocatable.Add("$($_r.'Assessment Category') [tier $_shown]")
-    } elseif (-not $_routeByRow.ContainsKey($_r)) {
+    } elseif ($null -eq (& $_rowRoute $_r)) {
         $_unallocatable.Add("$($_r.'Assessment Category') [not an assessable row]")
     }
 }

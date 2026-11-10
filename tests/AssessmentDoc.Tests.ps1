@@ -343,9 +343,11 @@ Describe 'M365-AssessmentDoc.ps1 -- heatmap-override JSON array reads are null-s
             )
 
             $startMarker = "if (`$htmlContent -match 'const POOL_SKUS"
-            $endMarker   = '    } catch {'
+            # The outer catch at the start of its line, searched after the start marker: since the display rows PR 2 a
+            # more deeply indented inner catch (the new-schema tile read) holds the same text earlier in the file.
+            $endMarker   = "`n    } catch {"
             $startIdx = $script:docSrc.IndexOf($startMarker)
-            $endIdx   = $script:docSrc.IndexOf($endMarker)
+            $endIdx   = if ($startIdx -ge 0) { $script:docSrc.IndexOf($endMarker, $startIdx) } else { -1 }
             if ($startIdx -lt 0 -or $endIdx -lt 0 -or $endIdx -le $startIdx) {
                 throw 'Could not locate the POOL_SKUS..USERS override block anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this test harness'
             }
@@ -1343,7 +1345,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the .txt parser reads the residual line as a
         @($r.tier1.items.category) | Should -Contain 'Disabled accounts (sign-in blocked)'
         @($r.tier1.items.category) | Should -Contain 'Shared mailbox (no license needed <50 GB)'
         $r.tier1.subtotal | Should -Be "${euro}454,40/yr"
-        @($r.tier2.items).Count | Should -Be 2 -Because 'the Tier 2 Disabled line and the Tier 2 residual line; the count-only review line has no euro sign and is no item'
+        @($r.tier2.items).Count | Should -Be 3 -Because 'the Tier 2 Disabled line, the count-only Admin review line (kept as a count since the display rows PR 2) and the Tier 2 residual line'
         $r.tier2.items[0].category | Should -Be 'Disabled accounts (sign-in blocked)'
         $r.tier2.items[0].amount | Should -Be "${euro}40,00"
         $r.tier2.items[0].count | Should -Be '1'
@@ -1382,7 +1384,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the .txt parser reads the residual line as a
     }
 
     It 'the parser source reads the residual by its own label in each of the three section handlers (source pin, so a refactor cannot drop one)' {
-        ([regex]::Matches($script:docSrc, [regex]::Escape("^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?[\d.,]+)"))).Count | Should -Be 3
+        ([regex]::Matches($script:docSrc, [regex]::Escape("^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)"))).Count | Should -Be 3
     }
 }
 
@@ -1432,7 +1434,7 @@ Describe 'M365-AssessmentDoc.ps1 -- reconciled Word inputs and the Other table (
         # SummaryEngine (de-DE, as on the owner's machine), and the heatmap from M365-Heatmap.ps1. A copy of the .txt
         # alone sits in text-only/ for the text path.
         function script:New-Pr2Run {
-            param([array]$Rows, [string]$Name)
+            param([array]$Rows, [string]$Name, [string]$Culture = 'de-DE')
             $dir = Join-Path $TestDrive $Name
             $txtDir = Join-Path $dir 'text-only'
             New-Item -ItemType Directory -Path $txtDir -Force | Out-Null
@@ -1441,7 +1443,7 @@ Describe 'M365-AssessmentDoc.ps1 -- reconciled Word inputs and the Other table (
                 Export-Csv -Path (Join-Path $dir "M365_LicenseOptimization_$ts.csv") -NoTypeInformation -Encoding UTF8
             $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
             try {
-                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
                 $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{} 6>$null
                 $null = Export-ExecutiveSummaryCsv -SummaryRows $sum -OutputFolder $dir -Timestamp $ts 6>$null
                 $txt = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -OutputFolder $dir -Timestamp $ts 6>$null
@@ -1646,8 +1648,10 @@ Describe 'M365-AssessmentDoc.ps1 -- reconciled Word inputs and the Other table (
         $p.Error | Should -BeNullOrEmpty
         $r = $p.Result
         $r.reconciled | Should -BeTrue
-        @($r.tier2.items.category) | Should -Be @('Disabled accounts (sign-in blocked)', 'Savings from other findings on review-only accounts')
-        @($r.other.items.category) | Should -Be @('Security Gap', 'Savings from other findings on review-only accounts')
+        @($r.tier2.items.category) | Should -Be @('Disabled accounts (sign-in blocked)', 'Admin review (admin on paid productivity SKU)', 'Savings from other findings on review-only accounts')
+        @($r.other.items.category) | Should -Be @('Security Gap', 'Data Gap', 'Savings from other findings on review-only accounts')
+        (@($r.tier2.items) | Where-Object { $_.category -like 'Admin review*' }).countOnly | Should -BeTrue -Because 'a review row stays in the table as a count'
+        (@($r.other.items) | Where-Object { $_.category -eq 'Data Gap' }).count | Should -Be '2'
         foreach ($it in @($r.tier1.items) + @($r.tier2.items) + @($r.other.items)) { $it.category | Should -Not -Match '^\[view\]|Detail views|Other savings' }
         $r.other.subtotal | Should -Be "$($script:pr2Euro)71,43"
         $r.tier2.subtotal | Should -Be "$($script:pr2Euro)65,00/yr"
@@ -1720,6 +1724,69 @@ Describe 'M365-AssessmentDoc.ps1 -- reconciled Word inputs and the Other table (
         (Get-Content -LiteralPath $run.TxtOnly -Encoding UTF8) -contains '    Detail views -- overlap with totals; do not add:' | Should -BeTrue
         $p = Invoke-Pr2DocPayload -Folder $run.TxtDir -Summary $run.TxtOnly
         $p.Result.reconciled | Should -BeTrue
+    }
+
+    It 'a modern .txt beside a historical heatmap must add up or fail; tiles that carry the new fields without a kind are malformed (Fable review)' {
+        $strip = {
+            param([string]$Name, [string[]]$Fields)
+            $dir = Join-Path $TestDrive $Name
+            Copy-Item -LiteralPath $script:pr2Run.Dir -Destination $dir -Recurse
+            $html = Get-ChildItem $dir -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
+            $src = Get-Content $html.FullName -Raw
+            $m = [regex]::Match($src, '(?m)^(const TILES\s*=\s*)(.*)(;\s*)$')
+            $tiles = @($m.Groups[2].Value | ConvertFrom-Json)
+            foreach ($t in $tiles) { foreach ($f in $Fields) { $t.PSObject.Properties.Remove($f) } }
+            $src = $src.Substring(0, $m.Groups[2].Index) + (ConvertTo-Json -InputObject $tiles -Depth 5 -Compress) + $src.Substring($m.Groups[2].Index + $m.Groups[2].Length)
+            Set-Content -LiteralPath $html.FullName -Value $src -Encoding UTF8 -NoNewline
+            Invoke-Pr2DocPayload -Folder $dir -Summary (Join-Path $dir (Split-Path $script:pr2Run.Txt -Leaf))
+        }
+        (& $strip 'pr2-nokind' @('kind')).Error | Should -Match 'malformed' -Because 'the tiles still carry savingsExact, base, residual and home'
+        $legacy = & $strip 'pr2-legacytiles' @('kind', 'base', 'savingsExact', 'complianceSavings', 'residual', 'home')
+        $legacy.Error | Should -Match 'do not add up' -Because 'the .txt is modern, so its tables must reconcile; the historical tiles follow the old convention and do not'
+    }
+
+    It 'a modern tile without a label is malformed and refuses the report, never a warning (Fable review)' {
+        $dir = Join-Path $TestDrive 'pr2-nolabel'
+        Copy-Item -LiteralPath $script:pr2Run.Dir -Destination $dir -Recurse
+        $html = Get-ChildItem $dir -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
+        $src = Get-Content $html.FullName -Raw
+        $m = [regex]::Match($src, '(?m)^(const TILES\s*=\s*)(.*)(;\s*)$')
+        $tiles = @($m.Groups[2].Value | ConvertFrom-Json)
+        (@($tiles | Where-Object { $_.kind -eq 'category' })[0]).PSObject.Properties.Remove('label')
+        $src = $src.Substring(0, $m.Groups[2].Index) + (ConvertTo-Json -InputObject $tiles -Depth 5 -Compress) + $src.Substring($m.Groups[2].Index + $m.Groups[2].Length)
+        Set-Content -LiteralPath $html.FullName -Value $src -Encoding UTF8 -NoNewline
+        $p = Invoke-Pr2DocPayload -Folder $dir -Summary (Join-Path $dir (Split-Path $script:pr2Run.Txt -Leaf))
+        $p.Error | Should -Match 'malformed'
+    }
+
+    It 'the summary written under <Culture> (its own thousands separator) reconciles on both paths (Fable review: fr-BE groups with a narrow no-break space, de-CH with an apostrophe)' -ForEach @(
+        @{ Culture = 'fr-BE' }, @{ Culture = 'de-CH' }, @{ Culture = 'en-US' }, @{ Culture = 'nl-BE' }
+    ) {
+        $rows = @(
+            (New-Pr2Row 'big1@example.invalid' 'Dormant' '1' 1300.10 'DORMANT')
+            (New-Pr2Row 'big2@example.invalid' 'Shelfware' '2' 12345.67 'INACTIVE_ADDON')
+            (New-Pr2Row 'big3@example.invalid' 'Admin Review' '2' 1001.01 'ADMIN_REVIEW; INACTIVE_ADDON')
+            (New-Pr2Row 'big4@example.invalid' 'Compliance Gap' '3' 2002.02 'COMPLIANCE_GAP; INACTIVE_ADDON')
+        )
+        $run = New-Pr2Run -Rows $rows -Name "pr2-culture-$Culture" -Culture $Culture
+        $t = Invoke-Pr2DocPayload -Folder $run.TxtDir -Summary $run.TxtOnly
+        $t.Error | Should -BeNullOrEmpty
+        $t.Result.reconciled | Should -BeTrue
+        $h = Invoke-Pr2DocPayload -Folder $run.Dir -Summary $run.Txt
+        $h.Error | Should -BeNullOrEmpty
+        $h.Result.reconciled | Should -BeTrue
+    }
+
+    It 'text path: a zero-money review row stays in its table as a count, as on the heatmap path; a carriers-only row does not (display rows PR 2)' {
+        $r = $script:pr2Text.Result
+        $ar = @(@($r.tier2.items) | Where-Object { $_.category -like 'Admin review*' })
+        $ar.Count | Should -Be 1
+        $ar[0].countOnly | Should -BeTrue
+        $ar[0].amount | Should -Be '--'
+        @(@($r.tier2.items) | Where-Object { $_.category -like 'Copilot at risk*' -and $_.countOnly }).Count | Should -Be 1
+        $carriers = @($script:pr2SeqTxt) + @("    Guest with paid license : 3 accounts (counted here; their savings are booked on the row of each account's main finding, or on the 'Savings from other findings' line of that account's own tier when that finding is a review)")
+        $p = Invoke-Pr2TxtOnly -Lines $carriers -Name 'pr2-carriers-line'
+        @($p.Result.other.items.category) | Should -Not -Contain 'Guest with paid license'
     }
 
     It 'source: the throw on a mismatch sits outside the heatmap try/catch, so it can never be downgraded to a warning' {

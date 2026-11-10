@@ -6881,6 +6881,24 @@ var navigator = { clipboard: { writeText() {} } };
         @($script:pr2Tiles | Where-Object { @($_.tags) -contains 'DORMANT' -and $_.home }).Count | Should -Be 1 -Because 'the tag leg lives on the home split'
     }
 
+    It 'an unclaimed tag whose label is a split auto tile''s attaches to that definition: no duplicate tile, its carrier on the home split only (Fable review: the label-attach path)' {
+        # BIZ_BASIC_REVIEW's display label is 'Business Downgrade', the category of the auto tile its sibling BIZ_DOWNGRADE
+        # rows open. It never wins a primary here, so the tag pass attaches it by label to the auto definition -- BEFORE the
+        # split, so it must not reappear as a second 'Business Downgrade' tile, nor on both tiers.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'bd1@c.com' -Name 'BD1' -Category 'Business Downgrade' -AllTags 'BIZ_DOWNGRADE' -Savings '50' -Tier '2')
+            (New-HeatmapUserRow -Upn 'bd2@c.com' -Name 'BD2' -Category 'Business Downgrade' -AllTags 'BIZ_DOWNGRADE' -Savings '70' -Tier '1')
+            (New-HeatmapUserRow -Upn 'dc1@c.com' -Name 'DC1' -Category 'Dormant' -AllTags 'DORMANT; BIZ_BASIC_REVIEW' -Savings '30' -Tier '1')
+        )
+        $tiles = Get-Pr2Const (Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pr2-labelattach')) 'TILES'
+        @($tiles | Where-Object { $_.label -eq 'Business Downgrade' }).Count | Should -Be 0 -Because 'no unsuffixed duplicate tag tile'
+        @($tiles | Where-Object { $_.label -like 'Business Downgrade (Tier *)' }).Count | Should -Be 2
+        $carrying = @($tiles | Where-Object { @($_.tags) -contains 'BIZ_BASIC_REVIEW' })
+        $carrying.Count | Should -Be 1
+        $carrying[0].home | Should -BeTrue
+        ([int](@($tiles | Where-Object { $_.label -like 'Business Downgrade (Tier *)' } | Measure-Object -Property users -Sum).Sum)) | Should -Be 3 -Because 'two primaries and one carrier, each counted once'
+    }
+
     It 'USERS carries Tier and Primary for every embedded account' {
         foreach ($u in $script:pr2Users) {
             $u.PSObject.Properties['Tier'] | Should -Not -BeNullOrEmpty
