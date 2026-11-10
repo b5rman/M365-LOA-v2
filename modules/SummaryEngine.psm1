@@ -3,6 +3,19 @@
 
 using module .\Classes.psm1
 
+# TagDisplay supplies Get-LoaPrimaryTag and the tag route map ((Get-LoaTagDisplay).RouteMap) that
+# Get-LoaCategoryTierPartition reads to tell a review-only primary (route 'info') from a primary that books
+# its own money. The same guarded -Force import as ExcelWriter's (its header says why -Force is right for
+# TagDisplay and wrong for Helpers); the test file loads SummaryEngine alone, so the module imports it itself.
+# The probe keys on the CAPABILITY this module calls (-Category, 2026-11-09), not on the function's name: a
+# long-lived session still holding the previous TagDisplay (M365-Heatmap.ps1 imports it in-process and leaves
+# it loaded -- the live-run class ExcelWriter's header records) has Get-LoaPrimaryTag without -Category, and a
+# name probe would keep it, so the call below would fail to bind and abort both summary outputs (cubic on PR #402).
+$_loaPrimaryTagCmd = Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue
+if (-not $_loaPrimaryTagCmd -or -not $_loaPrimaryTagCmd.Parameters.ContainsKey('Category')) {
+    Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
+}
+
 function Get-LoaSubscriptionAlertRows {
     <#
     .SYNOPSIS
@@ -232,37 +245,353 @@ function Get-LoaTierSubtotal {
 function Get-LoaSharedMailboxSwapView {
     <#
     .SYNOPSIS
-        The 020 swap rows for the display lines: Users, their whole-row Savings (the amount TIER 2
-        SUBTOTAL holds for them, so the Tier 2 line names exactly that money) and their
-        SHARED_MAILBOX slice (subtracted from the Tier 1 "no license needed" line, which reads
-        that tag's slice over every row).
+        The 020 swap rows for the COST ANALYSIS lines: Users and their whole-row Savings (the amount
+        TIER 2 SUBTOTAL holds for them, so the "-> Defender" line names exactly that money).
     .DESCRIPTION
-        The slice reading mirrors the generators' $tagSliceSavings: a row with column 98 reads its
-        SHARED_MAILBOX slice, a row without it falls back to its whole-row savings.
+        Whole rows only. Until 2026-11-09 this also computed the rows' SHARED_MAILBOX slice for the
+        Tier 1 "no license needed" line to subtract; that line is a partition row now (whole rows of
+        its Tier 1 primaries, Get-LoaTierDisplayTable) and nothing read the slice -- removed so the
+        module's one column-98 reader is $tagSlice in Get-LoaTierDisplayTable, which
+        tests/SliceConsumerGuard.Tests.ps1 counts (cubic on PR #402).
     #>
     param([Parameter()][array]$UserRows = @())
     $rows = @($UserRows | Where-Object { Test-LoaSharedMailboxSwapRow -Row $_ })
     [decimal]$savings = 0
-    [decimal]$slice = 0
     foreach ($row in $rows) {
         $sav = [decimal]0
         if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
         if ($sav -gt 0) { $savings += $sav }
     }
-    $idx = Get-LoaTagSliceIndex -UserRows $rows
-    if ($idx.SliceTotals.ContainsKey('SHARED_MAILBOX')) { $slice += $idx.SliceTotals['SHARED_MAILBOX'] }
-    if ($idx.LegacyTagUsers.ContainsKey('SHARED_MAILBOX')) {
-        foreach ($row in $rows) {
-            if ($idx.LegacyTagUsers['SHARED_MAILBOX'].Contains("$($row.'User Principal Name')")) {
-                $sav = [decimal]0
-                if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
-                $slice += $sav
-            }
-        }
-    }
     $upns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $rows) { [void]$upns.Add("$($row.'User Principal Name')") }
-    return @{ Users = $upns.Count; Savings = [math]::Round($savings, 2); SharedMailboxSlice = [math]::Round($slice, 2) }
+    return @{ Users = $upns.Count; Savings = [math]::Round($savings, 2) }
+}
+
+# -- The DISPLAY rows of the TIER 1 / TIER 2 sections follow each row's own tier too (owner decision 2026-11-09) --
+# Owner, 2026-11-09: "Categories containing only one tier appear under that tier. Categories containing multiple
+# tiers get separate rows under the relevant sections, with counts and savings calculated from the accounts in
+# each tier. Tier 3 savings appear under Other savings." And on the money a review finding never books itself:
+# "Choose one residual line per tier section. ... Each account's booked saving appears once: either on its normal
+# category-and-tier money row or on that tier's residual line. The residual contains only money from accounts
+# whose primary category is deliberately presented as a count-only review." Two readers, used by BOTH
+# generators -- the exec CSV and the .txt print the rows Get-LoaTierDisplayTable returns and compute none of their
+# own, so they are twins by construction:
+#   Get-LoaCategoryTierPartition groups the per-user rows by (Assessment Category, Assessment Tier) and splits each
+#   group's money by the PRIMARY finding's route in TagDisplay's route map (Get-LoaPrimaryTag resolved against the
+#   row's own 'Assessment Category', so the primary is the card's winning tag even where 'All Tags' order is not
+#   Priority order; the heatmap tiles and the Excel pivot still gate on the order proxy until PR 2 passes the
+#   category too): a 'savings' or 'compliance' primary books its own money = PARTITION money; an 'info'
+#   primary (Admin Review, Stale Sign-In, Copilot Active, a retained shared mailbox, ...) books none, so its row's
+#   euros are a co-fired finding's = RESIDUAL money. A tag absent from the map routes 'savings' (as in the heatmap),
+#   so a new category can never fall into the residual by omission, and a money row without a valid tier never
+#   reaches this reader: Get-LoaTierSubtotal throws first.
+#   Get-LoaTierDisplayTable turns the groups into the section rows: the fixed category rows keep the labels customers
+#   know and read the group of their categories AT THE SECTION'S TIER; a category with accounts at the other tier
+#   gets the same row there; a money-bearing category no fixed row covers gets a row named after the category; ONE
+#   residual line per section carries the tier's info-route money; after the SUBTOTAL the tag-slice VIEWS (a tag's
+#   own slice across accounts whose money is booked on other rows) stay as labelled, non-additive detail under
+#   Tier 'Tier N view'. Pinned invariant: a section's partition rows + its residual line = the tier's SUBTOTAL to
+#   the cent, and each money-bearing account contributes exactly once.
+
+function Get-LoaCategoryTierPartition {
+    <#
+    .SYNOPSIS
+        Groups the per-user rows by (Assessment Category, Assessment Tier) and splits each group's money by the
+        primary finding's route: PartitionSavings (route savings or compliance) and ResidualSavings (route info).
+    .OUTPUTS
+        Array of PSCustomObject: Category, Tier ('1', '2' or '3'), Accounts (every row of the group),
+        PartitionAccounts, ResidualAccounts (money-bearing info-route rows), PartitionSavings, ResidualSavings
+        (unrounded decimals). A 'No Findings' / 'Unlicensed' / blank-category row without money is not grouped
+        (one WITH money is, under its own label, so the tier sums never lose a cent); a row without a valid tier is
+        not grouped either -- a money-bearing one is the validation failure Get-LoaTierSubtotal raises first.
+    #>
+    param([Parameter()][array]$UserRows = @())
+    $routeMap = (Get-LoaTagDisplay).RouteMap
+    $groups = [ordered]@{}
+    foreach ($row in $UserRows) {
+        if ($null -eq $row) { continue }
+        [decimal]$sav = 0
+        if (-not [string]::IsNullOrWhiteSpace("$($row.'Estimated Annual Savings (EUR)')")) { $sav = [decimal]$row.'Estimated Annual Savings (EUR)' }
+        $cat = "$($row.'Assessment Category')".Trim()
+        if ($sav -eq 0 -and ($cat -eq '' -or $cat -eq 'No Findings' -or $cat -eq 'Unlicensed')) { continue }
+        if ($cat -eq '') { $cat = '(no category)' }
+        $tier = ''
+        if ($row.PSObject.Properties['Assessment Tier']) { $tier = "$($row.'Assessment Tier')".Trim() }
+        if ($tier -notin @('1', '2', '3')) { continue }
+        $allTags = if ($row.PSObject.Properties['All Tags']) { "$($row.'All Tags')" } else { '' }
+        # resolved against the row's OWN category: the first tag of that category is the card's winner even where
+        # 'All Tags' order is not Priority order (150's DATA_GAP at 282 before 176's PBI_SHELFWARE; Codex on PR #402)
+        $primary = Get-LoaPrimaryTag -AllTags $allTags -Category "$($row.'Assessment Category')"
+        $route = if ($primary -and $routeMap.ContainsKey($primary)) { $routeMap[$primary] } else { 'savings' }
+        $key = "$cat|$tier"
+        if (-not $groups.Contains($key)) {
+            $groups[$key] = [PSCustomObject]@{
+                Category = $cat; Tier = $tier; Accounts = 0; PartitionAccounts = 0; ResidualAccounts = 0
+                PartitionSavings = [decimal]0; ResidualSavings = [decimal]0
+            }
+        }
+        $g = $groups[$key]
+        $g.Accounts++
+        if ($route -eq 'info') {
+            if ($sav -ne 0) { $g.ResidualAccounts++; $g.ResidualSavings += $sav }
+        } else {
+            $g.PartitionAccounts++
+            $g.PartitionSavings += $sav
+        }
+    }
+    return @($groups.Values)
+}
+
+function Get-LoaTierDisplayTable {
+    <#
+    .SYNOPSIS
+        The ordered display rows of the Tier 1, Tier 2 and Other sections, for the exec CSV and the .txt alike.
+    .DESCRIPTION
+        Fixed rows (the labels customers know) read the (category, tier) groups of Get-LoaCategoryTierPartition at
+        the section's tier: Users = the carriers of the row's tags at any tier on its home section (the existing
+        counting rule) and that tier's carriers on a twin, or, for a row without tags, the accounts of its
+        categories at that tier; Amount = the PARTITION money of its categories at that tier, rounded -- a measured
+        0.00 when accounts whose finding books its own money booked nothing (a held-back card), blank when the
+        row holds only review-only accounts or tag carriers booked elsewhere. A fixed row
+        prints in its home section when it has anything to show there or its categories have no accounts at the
+        other tier (the fixed checklist stays), and in the other section only when its CATEGORIES have accounts
+        there (a twin, same label; a tag carrier alone never spawns one); a TierOnly row (020's two Shared Mailbox
+        arms) prints in its own section only. A money-bearing group no fixed row
+        covers becomes an 'auto' row named after its category. The 'residual' row of a section holds the tier's
+        info-route money with the count of those accounts (an overlapping subset: they are also counted on their
+        own rows). An Amount of $null is a BLANK cell: the row's accounts are review-only primaries or carriers
+        whose money is booked on other rows. The Other
+        section holds the Tier 3 groups the same way. 'view-header' and 'view' rows (Tier 2 only today: the four
+        License Arbitrage per-tag slices and the Frontline rescue alternative) are the non-additive detail printed
+        after the SUBTOTAL under Tier 'Tier N view'.
+    .OUTPUTS
+        Array of PSCustomObject: Section ('Tier 1', 'Tier 2', 'Other'), Kind ('partition', 'auto', 'residual',
+        'view-header', 'view'), Label (the exec CSV Category cell), TxtLabel (the .txt line label), Users (int or
+        ''), Amount ([decimal] rounded to 2 places, or $null for a blank cell), Blank ('' with an amount; 'review',
+        'carriers' or 'mixed' for a blank cell: review-only accounts, tag carriers booked on other rows, or both),
+        Categories, Tier.
+        For each tier, the sum of the 'partition', 'auto' and 'residual' Amounts equals Get-LoaTierSubtotal's
+        figure for that tier (Other: its Tier3); 'view' rows are outside that sum. The SUBTOTAL and OTHER SAVINGS
+        rows themselves are the callers' (they carry the percentage of spend only the callers know).
+    #>
+    param(
+        [Parameter()][array]$UserRows = @(),
+        [Parameter()][int]$InactiveSignInDays = 30
+    )
+    $groups = Get-LoaCategoryTierPartition -UserRows $UserRows
+    $byKey = @{}
+    foreach ($g in $groups) { $byKey["$($g.Category)|$($g.Tier)"] = $g }
+
+    # Tag carriers with the tier of their own row, for the tier-aware count of a tagged row and for the views.
+    $carriersByTag = @{}
+    foreach ($row in $UserRows) {
+        if ($null -eq $row -or -not $row.PSObject.Properties['All Tags']) { continue }
+        $at = "$($row.'All Tags')"
+        if ([string]::IsNullOrWhiteSpace($at)) { continue }
+        $tier = if ($row.PSObject.Properties['Assessment Tier']) { "$($row.'Assessment Tier')".Trim() } else { '' }
+        $upn = "$($row.'User Principal Name')"
+        foreach ($t in ($at -split ';\s*')) {
+            $tt = $t.Trim()
+            if (-not $tt) { continue }
+            if (-not $carriersByTag.ContainsKey($tt)) { $carriersByTag[$tt] = [System.Collections.Generic.List[object]]::new() }
+            $carriersByTag[$tt].Add(@{ Upn = $upn; Tier = $tier })
+        }
+    }
+    # Distinct carriers of any of $Tags and none of $Excluded whose own row sits at one of $Tiers; an empty $Tiers = every tier.
+    $tagCarriers = {
+        param([string[]]$Tags, [string[]]$Excluded, [string[]]$Tiers)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $Tags) {
+            if (-not $carriersByTag.ContainsKey($t)) { continue }
+            foreach ($c in $carriersByTag[$t]) { if ($Tiers.Count -eq 0 -or $Tiers -contains $c.Tier) { [void]$set.Add($c.Upn) } }
+        }
+        foreach ($t in $Excluded) {
+            if ($carriersByTag.ContainsKey($t)) { foreach ($c in $carriersByTag[$t]) { [void]$set.Remove($c.Upn) } }
+        }
+        $set.Count
+    }
+    # The views' money: a tag's own column-98 slices (Get-LoaTagSliceIndex, the BF-152 contract) or, for the
+    # Frontline rescue alternative, the carriers' whole rows (its pre-existing shape).
+    $sliceIndex = Get-LoaTagSliceIndex -UserRows $UserRows
+    $tagSlice = {
+        param([string[]]$Tags)
+        [decimal]$sum = 0
+        foreach ($t in $Tags) { if ($sliceIndex.SliceTotals.ContainsKey($t)) { $sum += $sliceIndex.SliceTotals[$t] } }
+        $legacy = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $Tags) {
+            if ($sliceIndex.LegacyTagUsers.ContainsKey($t)) { foreach ($x in $sliceIndex.LegacyTagUsers[$t]) { [void]$legacy.Add($x) } }
+        }
+        if ($legacy.Count -gt 0) {
+            $sum += (($UserRows | Where-Object { $legacy.Contains("$($_.'User Principal Name')") } |
+                Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
+        }
+        [math]::Round($sum, 2)
+    }
+    $tagWholeRows = {
+        param([string[]]$Tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $Tags) { if ($carriersByTag.ContainsKey($t)) { foreach ($c in $carriersByTag[$t]) { [void]$set.Add($c.Upn) } } }
+        if ($set.Count -eq 0) { return [decimal]0 }
+        [math]::Round((($UserRows | Where-Object { $set.Contains("$($_.'User Principal Name')") } |
+            Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0), 2)
+    }
+
+    # The fixed rows. Home = the section the row lives in (Shelfware, Duplicate Coverage, Non-Human Account Review and
+    # Copilot Reclaim moved to Tier 2 on 2026-11-09: 095, 070, 025 and 100 emit Tier 2 in every arm, so the old Tier 1
+    # home was the retired category convention; Shared Mailbox Candidate stays at Tier 1 -- 030's and 040's non-MDO
+    # fork books the whole licence at Tier 1 and only the MDO-netted fork is Tier 2, so it is a mixed category whose
+    # Tier 2 accounts print on a twin); Categories = the
+    # (category) groups it reads; Tags/Exclude = its Users count -- the EXISTING rule, distinct carriers of the finding
+    # at any tier, on the row's home section; a twin printed in the other section counts that tier's carriers so the
+    # two rows never repeat one figure; a row without Tags counts its categories' accounts at the section's tier.
+    # TierOnly pins a row to one section (020's two Shared Mailbox arms are two findings of one category: the Tier 1
+    # removal and the Tier 2 Defender swap; CountTiers keeps the swap arm's carriers (tier 2) off the removal arm's
+    # count and vice versa -- a carrier on a compliance-primary row (tier 3) still counts on the removal arm, as before).
+    # Order = the customer's order.
+    $days = $InactiveSignInDays
+    $def = {
+        param($HomeTier, $Categories, $Label, $Txt, $Tags = @(), $Exclude = @(), $TierOnly = '', $CountTiers = @())
+        [PSCustomObject]@{ Home = "$HomeTier"; Categories = @($Categories); Label = $Label; Txt = $Txt; Tags = @($Tags); Exclude = @($Exclude); TierOnly = "$TierOnly"; CountTiers = @($CountTiers) }
+    }
+    $defs = @(
+        (& $def 1 'Dormant' "Dormant Accounts (no sign-in >$days days)" "Dormant accounts (no sign-in >${days}d)")
+        (& $def 1 'Dormant Admin Review' "Dormant Admin Review (admin account, no interactive sign-in >$days days)" "Dormant admin accounts (no interactive sign-in >${days}d)")
+        (& $def 1 'Disabled Account' 'Disabled Accounts (sign-in blocked)' 'Disabled accounts (sign-in blocked)')
+        (& $def 1 @('No Activity', 'Background Sync Only') 'Zero M365 Usage (no app activity in period)' 'Zero M365 usage (no app activity)')
+        (& $def 1 'Shared Mailbox' 'Shared Mailbox (no license needed under 50 GB)' 'Shared mailbox (no license needed <50 GB)' @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN', 'SHARED_MAILBOX_HOLD') '1' @('1', '3', ''))
+        (& $def 1 'Never Signed In' 'Never Signed In (no Entra sign-in record)' 'Never signed in (no Entra sign-in record)')
+        (& $def 1 'Shared Mailbox Candidate' 'Shared Mailbox Candidate (UserMailbox acting as group endpoint)' 'Shared mailbox candidate (UserMbx as group endpoint)')
+        (& $def 1 'Automation Account' 'Automation Account (service-account UPN pattern or non-interactive auth)' 'Automation account (service-account pattern)')
+        (& $def 1 'Guest Account Review' 'Guest Users with Paid Licenses' 'Guest with paid license' @('GUEST_REVIEW'))
+        (& $def 1 'Exchange Shelfware' 'Exchange Shelfware (standalone EXO, zero email)' 'Exchange shelfware (zero email)' @('EXO_SHELFWARE'))
+        (& $def 1 'Teams Standalone Shelfware' 'Teams Standalone Shelfware (standalone Teams SKU with no measured Teams usage)' 'Teams standalone shelfware (no measured Teams usage)' @('TEAMS_STANDALONE_SHELFWARE'))
+        (& $def 2 'Shelfware' 'Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)' 'Unused premium add-ons' @('INACTIVE_ADDON'))
+        (& $def 2 'Duplicate Coverage' 'Duplicate Licenses (standalone included in suite)' 'Duplicate licenses (standalone in suite)' @('DUPLICATE', 'DUPLICATE_REVIEW'))
+        (& $def 2 'Non-Human Account Review' 'Non-Human Premium (shared/room on premium suite)' 'Non-human premium (shared/room on premium)' @('NON_HUMAN_PREMIUM'))
+        (& $def 2 'Shared Mailbox' 'Shared Mailbox to Defender for Office 365 P1 add-on (under 50 GB, in a Defender policy)' 'Shared mailbox -> Defender for Office 365 P1 add-on (<50 GB)' @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN', 'SHARED_MAILBOX_HOLD') '2' @('2'))
+        (& $def 2 'Frontline Right-Sizing' 'E3/E5 to Frontline F1/F3 (web/mobile only users)' 'E3/E5 -> Frontline F1/F3 (web/mobile only)' @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED'))
+        (& $def 2 'Business Downgrade' 'Business Standard to Basic (no desktop apps used)' 'Biz Standard -> Basic (no desktop apps used)' @('BIZ_DOWNGRADE', 'BIZ_BASIC_REVIEW'))
+        (& $def 2 'EXO Right-Sizing' 'Exchange Plan 2 to Plan 1 (mailbox under 50 GB)' 'Exchange Plan 2 -> Plan 1 (mailbox <50 GB)' @('EXO_RIGHTSIZE'))
+        (& $def 2 'Suite Inversion' 'E3 + Add-Ons to E5 Upgrade (cheaper as E5)' 'E3 + Add-Ons -> E5 Upgrade (cheaper as E5)' @('SUITE_INVERSION', 'E5_CONSOLIDATION'))
+        (& $def 2 'Bundle Consolidation' 'O365+EMS+Windows to M365 Bundle (cheaper combined)' 'O365+EMS+Windows -> M365 Bundle (cheaper combined)' @('BUNDLE'))
+        (& $def 2 'License Arbitrage' 'License Arbitrage (E1 to Business Basic, E3 to E1, E3 to Business Premium, Apps Enterprise to Apps Business)' 'License arbitrage (E1->Basic, E3->E1, E3->Biz Premium, Apps Enterprise->Business)' @('E1_TO_BASIC', 'E3_TO_E1', 'E3_TO_BP', 'APPS_ARBITRAGE'))
+        (& $def 2 'E3 to E1 Review' 'E3 to E1 Review (web/mobile only, mailbox <50 GB)' 'E3 -> E1 review (web/mobile only, mailbox <50 GB)')
+        (& $def 2 'Inactive Audio Conferencing' 'Inactive Audio Conferencing (E5-bundled; standalone add-ons under Unused Premium Add-Ons)' 'Inactive Audio Conferencing (E5-bundled)' @('AUDIO_CONF_SHELFWARE'))
+        (& $def 2 @('Teams Phone Review', 'Calling Plan Right-Sizing') 'Teams Phone / Calling Plan Review (unused or oversized PSTN)' 'Teams Phone / Calling Plan review (unused or oversized PSTN)' @('TEAMS_PHONE', 'TEAMS_PHONE_RIGHTSIZE', 'CALLING_PLAN_SHELFWARE', 'PSTN_RIGHTSIZE'))
+        (& $def 2 'Exchange Kiosk Candidate' 'Web-Only Mailbox (EXO Plan 1, <2 GB)' 'Web-Only Mailbox (EXO Plan 1, <2 GB)' @('EXO_KIOSK'))
+        (& $def 2 'F3 to F1 Review' 'F3 to F1 (empty mailbox & OneDrive)' 'F3 -> F1 (empty mailbox & OneDrive)' @('F3_TO_F1'))
+        (& $def 2 'Frontline Downgrade' 'E1/Business Basic to Frontline F1/F3 (web/mobile only)' 'E1/Biz Basic -> Frontline F1/F3 (web/mobile only)' @('FRONTLINE_DOWNGRADE'))
+        (& $def 2 'Never Activated' 'Never Activated (license assigned, zero activations)' 'Never activated (license assigned, zero activations)' @('NEVER_ACTIVATED'))
+        (& $def 2 'Standalone Apps Review' 'Standalone Desktop Apps (web/mobile only)' 'Standalone desktop apps (web/mobile only)' @('STANDALONE_APPS'))
+        (& $def 2 'Bundle Opportunity' 'Bundle Consolidation (a la carte -> suite)' 'Bundle consolidation (a la carte -> suite)' @('BUNDLE_OPPORTUNITY'))
+        (& $def 2 'Frankenstein Suite' 'Business Premium Inversion (Standard + add-ons)' 'Biz Std + Add-Ons -> Premium (cheaper)' @('FRANKENSTEIN', 'FRANKENSTEIN_FRONTLINE', 'FRANKENSTEIN_BUNDLE', 'BIZ_PREMIUM_INVERSION'))
+        (& $def 2 'Windows License Waste' 'Windows License Waste (no Windows activation)' 'Windows license waste (no Windows activation)' @('WINDOWS_WASTE'))
+        (& $def 2 'E5 Voice Review' 'E5 Voice Review (0 PSTN calls)' 'E5 Voice review (0 PSTN calls)' @('E5_VOICE'))
+        (& $def 2 'Teams Unbundling' 'Teams Unbundling (zero Teams activity on bundled suite)' 'Teams Unbundling (zero Teams on bundled suite)' @('TEAMS_UNBUNDLING'))
+        (& $def 2 @('Device Account Review', 'Intune Device Reclaim') 'Device Account / Stale Intune device reclaim' 'Device account / Stale Intune device reclaim' @('DEVICE_ACCOUNT', 'INTUNE_DEVICE_STALE', 'INTUNE_DEVICE_NEVER_SYNCED'))
+        (& $def 2 @('Dormant Cloud PC', 'Cloud PC Review') 'Cloud PC Reclaim / Downsize (dormant, never-used, or low-usage Cloud PC)' 'Cloud PC reclaim / downsize (dormant/low usage)' @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE'))
+        (& $def 2 'Power BI Activity Review' 'Power BI Pro Unused / Viewer on Capacity -> Fabric (Free)' 'Power BI Pro unused / viewer on capacity' @('PBI_SHELFWARE', 'PBI_VIEWER_FREE'))
+        (& $def 2 'Power BI PPU Activity Review' 'Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)' 'Power BI PPU right-sizing (unused / no PPU work)' @('PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO'))
+        (& $def 2 'Power BI Review' 'Power BI PPU Standalone to Add-On (Pro from suite)' 'PBI PPU Standalone -> Add-On (Pro from suite)' @('PBI_OVERLAP'))
+        (& $def 2 'Admin Review' 'Admin Review (admin account on paid productivity SKU)' 'Admin review (admin on paid productivity SKU)' @('ADMIN_REVIEW'))
+        (& $def 2 'Forwarding Mailbox' 'Forwarding Mailbox (forward-only or low-activity forwarding)' 'Forwarding mailbox' @('FORWARDING_MAILBOX'))
+        (& $def 2 'Non-Human Add-On' 'Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)' 'Non-human add-on (Copilot/Visio/PBI/Project)' @('NON_HUMAN_ADDON'))
+        (& $def 2 'Stale Sign-In' 'Stale Sign-In (workload activity but no recent sign-in)' 'Stale Sign-In (workload activity, no recent SI)' @('STALE_SIGNIN'))
+        # 100's cards are all Tier 2: the reclaim card (the whole Copilot licence) and the watchlist card, which books 0
+        # (owner decision 2026-11-09, D-3: a count row of the Tier 2 section; the co-fired money on its rows is the
+        # residual line's). Until then both sat under Tier 1, the watchlist as an "advisory" line.
+        (& $def 2 'Copilot Reclaim' 'Copilot Reclaim (zero usage & zero readiness)' 'Copilot reclaim (zero usage/readiness)')
+        (& $def 2 'Copilot At Risk' 'Copilot At Risk (Copilot adoption to review, active in M365)' 'Copilot at risk (Copilot adoption to review)')
+    )
+    $covered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($d in $defs) { foreach ($c in $d.Categories) { [void]$covered.Add($c) } }
+
+    $figures = {
+        param($d, [string]$Tier, [bool]$AtHome)
+        [decimal]$part = 0
+        $acc = 0
+        $partAcc = 0
+        foreach ($c in $d.Categories) {
+            $g = $byKey["$c|$Tier"]
+            if ($g) { $part += $g.PartitionSavings; $acc += $g.Accounts; $partAcc += $g.PartitionAccounts }
+        }
+        $countTiers = if ($d.CountTiers.Count -gt 0) { $d.CountTiers } elseif ($AtHome) { @() } else { @($Tier) }
+        $count = if ($d.Tags.Count -gt 0) { & $tagCarriers $d.Tags $d.Exclude $countTiers } else { $acc }
+        # Any = anything to show on this row here; AnyCategory = accounts of its CATEGORIES at this tier (a twin needs
+        # these -- a stray tag carrier at the other tier must not spawn a second row of the same label).
+        @{ Accounts = $acc; PartitionAccounts = $partAcc; Count = $count; Partition = $part; Any = ($acc -gt 0 -or $count -gt 0 -or $part -ne 0); AnyCategory = ($acc -gt 0 -or $part -ne 0) }
+    }
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $addFixed = {
+        param([string]$Section, $d, [string]$Tier, $f)
+        # The amount cell: the partition money when there is any; a MEASURED 0.00 when accounts whose finding books
+        # its own money booked nothing here (a held-back or hedged card: 0 is an answer, the Lane D ruling of
+        # 2026-11-07); BLANK when the row's only accounts are review-only primaries (their euros are the residual's)
+        # or tag carriers whose money is booked on other rows (the euros sit elsewhere); 0.00 on an empty fixed row.
+        # Blank says WHICH, because the .txt sentence differs: 'review' = the row's categories hold accounts at this
+        # tier and every one is a review-only primary; 'carriers' = no such account, the count is tag carriers whose
+        # money sits on the row of their own primary; 'mixed' = both.
+        $amount = if ($f.Partition -ne 0 -or $f.PartitionAccounts -gt 0 -or -not $f.Any) { [math]::Round($f.Partition, 2) } else { $null }
+        $blank = if ($null -ne $amount) { '' } elseif ($f.Accounts -gt 0 -and $f.Count -gt $f.Accounts) { 'mixed' } elseif ($f.Accounts -gt 0) { 'review' } else { 'carriers' }
+        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'partition'; Label = $d.Label; TxtLabel = $d.Txt; Users = $f.Count; Amount = $amount; Blank = $blank; Categories = $d.Categories; Tier = $Tier })
+    }
+    $addAuto = {
+        param([string]$Section, $g)
+        $amount = if ($g.PartitionSavings -ne 0 -or $g.PartitionAccounts -gt 0) { [math]::Round($g.PartitionSavings, 2) } else { $null }
+        # An auto row counts its category's accounts, so a blank here is always the review case.
+        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'auto'; Label = $g.Category; TxtLabel = $g.Category; Users = $g.Accounts; Amount = $amount; Blank = $(if ($null -eq $amount) { 'review' } else { '' }); Categories = @($g.Category); Tier = $g.Tier })
+    }
+    $addResidual = {
+        param([string]$Section, [string]$Tier)
+        [decimal]$res = 0
+        $n = 0
+        foreach ($g in $groups) { if ($g.Tier -eq $Tier) { $res += $g.ResidualSavings; $n += $g.ResidualAccounts } }
+        if ($res -eq 0) { return }
+        # The count is an overlapping subset: those accounts are counted on their review rows where one exists (a
+        # retained shared mailbox has none), never a population to add.
+        $label = "Savings from other findings on review-only accounts ($n accounts, an overlapping subset of the rows above)"
+        $rows.Add([PSCustomObject]@{ Section = $Section; Kind = 'residual'; Label = $label; TxtLabel = 'Savings from other findings on review-only accounts'; Users = $n; Amount = [math]::Round($res, 2); Blank = ''; Categories = @(); Tier = $Tier })
+    }
+    foreach ($tier in @('1', '2')) {
+        $section = "Tier $tier"
+        $otherTier = if ($tier -eq '1') { '2' } else { '1' }
+        foreach ($d in $defs) {
+            if ($d.Home -ne $tier) { continue }
+            $f = & $figures $d $tier $true
+            if ($d.TierOnly) { & $addFixed $section $d $tier $f; continue }
+            $fo = & $figures $d $otherTier $false
+            if ($f.Any -or -not $fo.AnyCategory) { & $addFixed $section $d $tier $f }
+        }
+        foreach ($d in $defs) {
+            if ($d.Home -eq $tier -or $d.TierOnly) { continue }
+            $f = & $figures $d $tier $false
+            if ($f.AnyCategory) { & $addFixed $section $d $tier $f }
+        }
+        foreach ($g in ($groups | Where-Object { $_.Tier -eq $tier -and -not $covered.Contains($_.Category) -and ($_.PartitionSavings -ne 0 -or $_.ResidualSavings -ne 0) } | Sort-Object Category)) {
+            & $addAuto $section $g
+        }
+        & $addResidual $section $tier
+    }
+    foreach ($g in ($groups | Where-Object { $_.Tier -eq '3' -and ($_.PartitionSavings -ne 0 -or $_.ResidualSavings -ne 0) } | Sort-Object Category)) {
+        & $addAuto 'Other' $g
+    }
+    & $addResidual 'Other' '3'
+
+    # The views: non-additive detail after the Tier 2 SUBTOTAL. Count = carriers at every tier; money = the tag's own
+    # slices (whole rows for the Frontline rescue alternative, its pre-existing shape). Always printed, like the fixed rows.
+    $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view-header'; Label = 'Detail views -- overlap with totals; do not add'; TxtLabel = 'Detail views -- overlap with totals; do not add'; Users = ''; Amount = $null; Blank = ''; Categories = @(); Tier = '2' })
+    $views = @(
+        @{ Tags = @('E1_TO_BASIC');      Label = 'O365 E1 to Business Basic (same features, lower cost)';  Txt = 'O365 E1 -> Biz Basic (same features, lower cost)';  Whole = $false }
+        @{ Tags = @('E3_TO_E1');         Label = 'E3 to E1 (web/mobile only, mailbox <50 GB)';            Txt = 'O365 E3 -> E1 (web/mobile only, mailbox <50 GB)';  Whole = $false }
+        @{ Tags = @('E3_TO_BP');         Label = 'M365 E3 to Business Premium (<300 seats, cheaper)';     Txt = 'M365 E3 -> Biz Premium (<300 seats, cheaper)';     Whole = $false }
+        @{ Tags = @('APPS_ARBITRAGE');   Label = 'Apps Enterprise to Apps Business (under 300-seat cap)'; Txt = 'Apps Enterprise -> Apps Business (<300 seats)';    Whole = $false }
+        @{ Tags = @('FRONTLINE_RESCUE'); Label = 'Frontline License blocked to E1/Basic alternative';     Txt = 'F-License blocked -> E1/Basic alternative';        Whole = $true }
+    )
+    foreach ($v in $views) {
+        $amount = if ($v.Whole) { & $tagWholeRows $v.Tags } else { & $tagSlice $v.Tags }
+        $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view'; Label = $v.Label; TxtLabel = $v.Txt; Users = (& $tagCarriers $v.Tags @() @()); Amount = [math]::Round($amount, 2); Blank = ''; Categories = @(); Tier = '2' })
+    }
+    return @($rows)
 }
 
 # Oxford-comma list join, matching the house style set by the PR #201 language sweep
@@ -696,7 +1025,6 @@ function Build-ExecutiveSummary {
         }
     }
     $catCount = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Count } else { 0 } }
-    $catSavings = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Savings } else { 0 } }
 
     # -- Tag-based distinct-user counter --
     # The 'Assessment Category' column only holds each user's PRIMARY (lowest-priority-
@@ -754,22 +1082,6 @@ function Build-ExecutiveSummary {
         }
         $set.Count
     }
-    # B3: distinct users carrying ANY of $tags and NONE of $excluded. The Shared Mailbox
-    # display row counts 020's removable SHARED_MAILBOX carriers only -- a row that also
-    # carries SHARED_MAILBOX_RETAIN or SHARED_MAILBOX_HOLD is told to KEEP the licence and
-    # must not be counted under a "no license needed" label. Same union-then-subtract
-    # shape as $tagCount so the two can never disagree about who carries a tag.
-    $tagCountExcluding = {
-        param([string[]]$tags, [string[]]$excluded)
-        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($t in $tags) {
-            if ($tagUsers.ContainsKey($t)) { foreach ($x in $tagUsers[$t]) { [void]$set.Add($x) } }
-        }
-        foreach ($t in $excluded) {
-            if ($tagUsers.ContainsKey($t)) { foreach ($x in $tagUsers[$t]) { [void]$set.Remove($x) } }
-        }
-        $set.Count
-    }
     # Tag-based savings sum (parallel to $tagCount): sums each distinct user's row savings
     # ONCE across the given tags. Needed where one Category covers several distinct savings
     # tags (e.g. 'License Arbitrage' = E1_TO_BASIC + E3_TO_E1 + E3_TO_BP + APPS_ARBITRAGE) so
@@ -783,34 +1095,6 @@ function Build-ExecutiveSummary {
         if ($set.Count -eq 0) { return 0 }
         [math]::Round((($UserRows | Where-Object { $set.Contains("$($_.'User Principal Name')") } |
             Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0), 2)
-    }
-    # BF-152: per-TAG savings sum. $tagSavings above books each tag-carrier's WHOLE row, so a
-    # display row for one tag could print euros a co-fired finding on the same row earned --
-    # and the same euros could show on both a $catSavings row and a $tagSavings row. This
-    # helper reads CSV column 98's per-rec slices instead (see Get-LoaTagSliceIndex for the
-    # format and the RAW pre-cap caveat) and sums only the named tag's own slices.
-    # Rows from a CSV trimmed of column 98 have no slices, so they fall back to $tagSavings'
-    # whole-row behaviour -- the repo's back-compat idiom, and better than reporting 0.
-    # Deliberately NOT applied to $tagSavings itself: its Copilot-row consumers keep the
-    # PR #31 whole-row semantics (recorded scope decision, pinned by test).
-    $tagSliceIndex = Get-LoaTagSliceIndex -UserRows $UserRows
-    $tagSliceSavings = {
-        param([string[]]$tags)
-        [decimal]$sum = 0
-        foreach ($t in $tags) {
-            if ($tagSliceIndex.SliceTotals.ContainsKey($t)) { $sum += $tagSliceIndex.SliceTotals[$t] }
-        }
-        $legacy = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($t in $tags) {
-            if ($tagSliceIndex.LegacyTagUsers.ContainsKey($t)) {
-                foreach ($x in $tagSliceIndex.LegacyTagUsers[$t]) { [void]$legacy.Add($x) }
-            }
-        }
-        if ($legacy.Count -gt 0) {
-            $sum += (($UserRows | Where-Object { $legacy.Contains("$($_.'User Principal Name')") } |
-                Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
-        }
-        [math]::Round($sum, 2)
     }
 
     # -- Unassigned license pool --
@@ -864,114 +1148,38 @@ function Build-ExecutiveSummary {
     & $addRow "Overview" "Total Annual M365 Spend" $totalUsers $totalAnnualSpendWithPool "100.0%"
     & $addRow "Overview" "Estimated Optimization Potential" "" $totalMoneyOnTable "$wastePercentage%"
 
-    # -- Tier 1 --
-    & $addRow "Tier 1" "Dormant Accounts (no sign-in >$InactiveSignInDays days)" (& $catCount "Dormant") (& $catSavings "Dormant") ""
-    # 040's DORMANT_ADMIN card (Tier 1, the admin's whole licence; the admin's base DORMANT card books
-    # 0) carries its own category, so the Dormant row above never read it and, until 2026-11-08, no
-    # Tier 1 line named it and its euros sat in TIER 2 SUBTOTAL. Primary partition, like the Dormant
-    # row: 039 outranks every other money card on the account, so count and money are one population.
-    & $addRow "Tier 1" "Dormant Admin Review (admin account, no interactive sign-in >$InactiveSignInDays days)" (& $catCount "Dormant Admin Review") (& $catSavings "Dormant Admin Review") ""
-    & $addRow "Tier 1" "Disabled Accounts (sign-in blocked)" (& $catCount "Disabled Account") (& $catSavings "Disabled Account") ""
-    # BF-142: 050-NoActivity's BACKGROUND_SYNC arms now carry their own Category
-    # ('Background Sync Only') so the dashboards can attribute their euros to the sync lens
-    # rather than to "no app activity in period". This display row still covers the whole
-    # zero-usage population, so it sums BOTH categories -- the two-category precedent from
-    # the Teams Phone row (the two-catSavings sum further down this function). Count and money must move together, or the row's Users
-    # and Amount describe different populations.
-    & $addRow "Tier 1" "Zero M365 Usage (no app activity in period)" ((& $catCount "No Activity") + (& $catCount "Background Sync Only")) ((& $catSavings "No Activity") + (& $catSavings "Background Sync Only")) ""
-    # Tag-based Users sweep (2026-07-13): the Users column of every row whose scenario
-    # can LOSE the primary-category contest (priority > ~50, or emitted alongside
-    # higher-priority findings) counts DISTINCT users via $tagCount -- a real run showed
-    # GUEST_REVIEW (priority 125) reading 0 of 2 and BIZ_DOWNGRADE (145) 0 of 40. The
-    # MONEY columns deliberately stay $catSavings (primary-partition): a demoted user's
-    # euros are booked once under their primary row, with OTHER SAVINGS reconciling the
-    # remainder -- switching money to tags would double-book across display rows (the
-    # PR #31 Copilot precedent). Never-demoted high-priority rows (Dormant/Disabled/
-    # Never Signed In/No Activity/Automation) keep $catCount, where tag- and
-    # primary-based counts are identical by construction. B3 (run 20260903_100239)
-    # moved Shared Mailbox / Non-Human Premium / Duplicate Licenses / Teams Phone to the
-    # col-98 slice read -- see the notes beside each row.
-    # PR A (2026-07-24): parenthetical widened -- standalone MCOMEETADV (Audio Conferencing)
-    # reclaims have landed under the Shelfware/INACTIVE_ADDON category since PR #113 item C
-    # (095-Shelfware.ps1's dedicated MCOMEETADV branch); the old "PBI Pro" wording lied by
-    # omission for those users.
-    # Count is tag-based, money is category-based. Under the single-claimant rule a user's
-    # INACTIVE_ADDON euros are usually booked under a DIFFERENT primary category (the capped
-    # row total), leaving this row printing "N users / 0.00" for a finding worth real money --
-    # run 20260831_081535 printed "1 user / EUR 0,00" for a EUR 145.20 idle Power BI Pro seat.
-    # A printed zero asserts there is nothing here; blank says the euros sit elsewhere, which
-    # is exactly the treatment the Copilot Watchlist row already gets. Blank contributes
-    # nothing to $tier1Total (derived independently in Export-OptimizationSummaryText), so reconciliation is untouched.
-    # The LABEL stays byte-identical -- it is pinned, and the explanatory wording belongs in
-    # the .txt zero branch where no pin constrains it.
-    # The test is -ne 0, NOT -gt 0: compliance netting can in principle drive a category
-    # total negative, and a negative is a real figure that must be shown, not softened into
-    # "may be attributed elsewhere". Only an exact zero means "nothing booked under this
-    # category", which is the one case the blank is for.
-    $shelfwareSavings = & $catSavings "Shelfware"
-    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)" (& $tagCount @('INACTIVE_ADDON')) $(if ($shelfwareSavings -ne 0) { $shelfwareSavings } else { "" }) ""
-    & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
-    # The category name stays (it is the assessment category); only the parenthesis changed (owner decision 2026-10-24, ledger I3-5): the WATCHLIST population holds the
-    # holders whose usage report was never downloaded and the holders the confirmed audit log shows using Copilot, so no label may say "zero usage". The same words are on
-    # the dashboard's tile, subtitle and guide entry and on the two .txt lines below; the Reclaim label above is untouched.
-    & $addRow "Tier 1" "Copilot At Risk (Copilot adoption to review, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
-    # B3 (run 20260903_100239): this label promises the REMOVABLE finding (020's
-    # SHARED_MAILBOX card), but $catCount/$catSavings("Shared Mailbox") booked every row
-    # whose PRIMARY is that category -- including 020's SHARED_MAILBOX_RETAIN cards, which
-    # say the opposite, and the co-fired 025 NON_HUMAN_PREMIUM money riding on those rows
-    # (two RETAIN rows printed here as "2 users / 292.80" while every euro was 025's SPB ->
-    # EXO Plan 2 delta). Users = carriers of SHARED_MAILBOX minus any RETAIN/HOLD carrier;
-    # Amount = the SHARED_MAILBOX slice only (Get-LoaTagSliceIndex three-state contract).
-    # DISPLAY ONLY -- the Tier 1 subtotal below still partitions by primary category.
-    # 2026-11-08: 020's Defender for Office 365 swap also books under SHARED_MAILBOX, at Tier 2 and
-    # keeping a licence, so its rows ($sharedMbxSwap, Get-LoaSharedMailboxSwapView) leave this line --
-    # users and slice both -- and get their own Tier 2 line below; their money left TIER 1 SUBTOTAL too.
-    $sharedMbxSwap = Get-LoaSharedMailboxSwapView -UserRows $UserRows
-    & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" ((& $tagCountExcluding @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN','SHARED_MAILBOX_HOLD')) - $sharedMbxSwap.Users) ((& $tagSliceSavings @('SHARED_MAILBOX')) - $sharedMbxSwap.SharedMailboxSlice) ""
-    & $addRow "Tier 1" "Never Signed In (no Entra sign-in record)" (& $catCount "Never Signed In") (& $catSavings "Never Signed In") ""
-    & $addRow "Tier 1" "Shared Mailbox Candidate (UserMailbox acting as group endpoint)" (& $catCount "Shared Mailbox Candidate") (& $catSavings "Shared Mailbox Candidate") ""
-    & $addRow "Tier 1" "Automation Account (service-account UPN pattern or non-interactive auth)" (& $catCount "Automation Account") (& $catSavings "Automation Account") ""
-    & $addRow "Tier 1" "Guest Users with Paid Licenses" (& $tagCount @('GUEST_REVIEW')) (& $catSavings "Guest Account Review") ""
-    # B3: 025 (Priority 25) never wins the primary slot against 020 (Priority 20) on a
-    # shared mailbox, so the primary-category read printed "0 users / 0" for a finding
-    # the .txt QUICK WINS already counted by tag. Tag-based count + own slice (the PR #31
-    # Copilot-row precedent); the euros this row shows are the ones the Shared Mailbox
-    # row above no longer relabels.
-    & $addRow "Tier 1" "Non-Human Premium (shared/room on premium suite)" (& $tagCount @('NON_HUMAN_PREMIUM')) (& $tagSliceSavings @('NON_HUMAN_PREMIUM')) ""
-    # LICENSE_ERROR deliberately excluded: it shares 281's default category (the old
-    # catCount incidentally counted it here) but a failed assignment is not a duplicate
-    # license -- it has its own "License Assignment Errors" row in the Admin section.
-    # B3: OVERLAPPING is 281's direct+group hygiene tag (always Savings 0) with its own
-    # count-only Tenant row below; it is not a duplicate licence and must not feed this
-    # label. The old $catSavings sum over BOTH categories printed 734.76 on run
-    # 20260903_100239, of which 20.76 was DUPLICATE money -- the rest was a PBI_SHELFWARE
-    # slice and two CPC_LOW_USAGE slices riding on Overlapping-License-primary rows
-    # (that scenario was Priority 115 until 2026-09-03, so a EUR 0 hygiene card outranked
-    # 150 and won primary over a Cloud PC downsize -- it is now 281 and cannot). Users and
-    # Amount describe one population: the 070 tags.
-    & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" (& $tagCount @('DUPLICATE','DUPLICATE_REVIEW')) (& $tagSliceSavings @('DUPLICATE','DUPLICATE_REVIEW')) ""
-    & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $tagCount @('EXO_SHELFWARE')) (& $catSavings "Exchange Shelfware") ""
-    # Finding #14 (2026-07-20): 'Teams Standalone Shelfware' (091 -- Tier=1 in its
-    # full-reclaim branch, which fires only when the standalone Teams SKU is the user's
-    # SOLE paid SKU, PR #93; co-holder branches emit Tier 2 with partial savings under
-    # the SAME category, and like every sibling row here the partition is by primary
-    # CATEGORY, not per-rec Tier) had no named display row anywhere and was absent from
-    # the $tier1Savings inclusion list below, so its euros landed anonymously in TIER 2
-    # SUBTOTAL despite the rec's own Tier=1. Now has its own row, matching every
-    # sibling Tier-1 category.
-    & $addRow "Tier 1" "Teams Standalone Shelfware (standalone Teams SKU with no measured Teams usage)" (& $tagCount @('TEAMS_STANDALONE_SHELFWARE')) (& $catSavings "Teams Standalone Shelfware") ""
-
-    # The subtotals read each row's own 'Assessment Tier' through Get-LoaTierSubtotal (one reading,
-    # shared with Export-OptimizationSummaryText). The category-list history that used to live here
-    # (Shared Mailbox Candidate and Automation Account added, Background Sync Only added for BF-142,
-    # Overlapping License removed after run 20260903_135829, Dormant Admin Review added by PR #400)
-    # ended with the owner decision of 2026-11-08: see the partition note above Get-LoaTierSubtotal.
-    # A Tier-3 primary (a compliance card) carrying a secondary finding's euros, and an
-    # 'Overlapping License' primary carrying a co-fired card's euros, are placed by THEIR ROW'S tier.
+    # -- Tier 1 / Tier 2 / Other: the display rows follow each row's own tier (owner decision 2026-11-09) --
+    # ONE builder for both generators, Get-LoaTierDisplayTable (the partition note above it has the rule): the fixed
+    # rows keep the labels customers know and read their categories at the section's tier; a category with accounts
+    # at the other tier gets the same row there; a money-bearing category no fixed row covers gets a row named after
+    # it; one residual line per section carries the money of review-only primaries (TagDisplay route 'info'); the
+    # tag-slice views follow the SUBTOTAL under 'Tier N view'. Pinned: a section's partition rows + its residual =
+    # the SUBTOTAL below, to the cent. Get-LoaTierSubtotal runs first: a money row without a valid tier throws there.
     $tierSubtotals = Get-LoaTierSubtotal -UserRows $UserRows
+    $displayRows = Get-LoaTierDisplayTable -UserRows $UserRows -InactiveSignInDays $InactiveSignInDays
+    $emitSection = {
+        param([string]$Section)
+        foreach ($dr in $displayRows) {
+            if ($dr.Section -ne $Section -or $dr.Kind -in @('view-header', 'view')) { continue }
+            $amt = if ($null -eq $dr.Amount) { "" } else { $dr.Amount }
+            & $addRow $Section $dr.Label $dr.Users $amt ""
+        }
+    }
+    $emitViews = {
+        param([string]$Section)
+        foreach ($dr in $displayRows) {
+            if ($dr.Section -ne $Section -or $dr.Kind -notin @('view-header', 'view')) { continue }
+            $amt = if ($null -eq $dr.Amount) { "" } else { $dr.Amount }
+            & $addRow "$Section view" $dr.Label $dr.Users $amt ""
+        }
+    }
+
+    # -- Tier 1 --
+    & $emitSection 'Tier 1'
     $tier1Savings = $tierSubtotals.Tier1
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 1" "TIER 1 SUBTOTAL" "" ([math]::Round($tier1Savings, 2)) "$tier1Pct%"
+    & $emitViews 'Tier 1'
 
     # Unassigned licenses -- paid, enabled, per-user SKUs only. Mirrors the Pool-Waste
     # filter so the Tier 1 list does not surface free/trial/tenant-capacity SKUs as
@@ -993,121 +1201,11 @@ function Build-ExecutiveSummary {
     }
 
     # -- Tier 2 --
-    # BF-173 (2026-08-28): the Amount switches from $catSavings to the per-tag slice sum so
-    # that it describes the SAME population as the Users column beside it. $catSavings books
-    # the WHOLE row of every user whose PRIMARY category is 'Frontline Right-Sizing', which
-    # both smuggles co-fired findings' euros onto this row and drops a Frontline slice earned
-    # by a user whose primary went elsewhere (run 20260828_174043: a FRONTLINE_RESCUE slice of
-    # 27.12 sat on a Stale-Sign-In-primary row and reached no exec row at all, while the row
-    # showed 10 tag carriers against money summed over 9 primary rows). Slices are RAW pre-cap
-    # and DISPLAY-ONLY -- the Tier 2 subtotal below still derives independently (BF-152
-    # contract). Tag list is deliberately identical to the Users column's.
-    & $addRow "Tier 2" "E3/E5 to Frontline F1/F3 (web/mobile only users)" (& $tagCount @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) (& $tagSliceSavings @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) ""
-    & $addRow "Tier 2" "Business Standard to Basic (no desktop apps used)" (& $tagCount @('BIZ_DOWNGRADE','BIZ_BASIC_REVIEW')) (& $catSavings "Business Downgrade") ""
-    & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $tagCount @('EXO_RIGHTSIZE')) (& $catSavings "EXO Right-Sizing") ""
-    # 2026-11-08: 020's Defender for Office 365 swap (Tier 2: the licence goes, a Defender P1 add-on
-    # keeps the protection) had no line of its own; it rode the Tier 1 "no license needed" line and
-    # TIER 1 SUBTOTAL. Amount = the swap rows' whole-row savings, i.e. exactly what TIER 2 SUBTOTAL
-    # holds for them (Get-LoaTierSubtotal), so the residual never carries this money unnamed.
-    & $addRow "Tier 2" "Shared Mailbox to Defender for Office 365 P1 add-on (under 50 GB, in a Defender policy)" $sharedMbxSwap.Users $sharedMbxSwap.Savings ""
-    & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')) (& $catSavings "Suite Inversion") ""
-    & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $tagCount @('BUNDLE')) (& $catSavings "Bundle Consolidation") ""
-    & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $tagSliceSavings @('E1_TO_BASIC')) ""
-    # run-review item C (2026-07-24): 250-AudioConfShelfware emits AUDIO_CONF_SHELFWARE
-    # ONLY for E5-BUNDLED Audio Conferencing; the standalone MCOMEETADV add-on is 095's
-    # INACTIVE_ADDON territory (rolled into the Tier-1 'Unused Premium Add-Ons' row). The
-    # old bare label read as covering every MCOMEETADV seat on the fresh live run -- the
-    # scope note keeps the reader from hunting standalone add-on findings here.
-    & $addRow "Tier 2" "Inactive Audio Conferencing (E5-bundled; standalone add-ons under Unused Premium Add-Ons)" (& $tagCount @('AUDIO_CONF_SHELFWARE')) (& $catSavings "Inactive Audio Conferencing") ""
-    # Teams Phone / Calling Plan row (2026-07-13): 105/106 findings previously had NO exec
-    # row at all (22 users on the run that surfaced it).
-    # B3 (run 20260903_100239): Amount is the slice sum over the SAME four tags the Users
-    # column counts. The former primary-partition sum printed 145.20 here for a
-    # PBI_SHELFWARE slice on a Teams-Phone-Review-primary row (TEAMS_PHONE itself books 0;
-    # the calling-plan and right-size tags are the ones that can carry money). Display
-    # only -- the Tier 2 subtotal derives independently.
-    & $addRow "Tier 2" "Teams Phone / Calling Plan Review (unused or oversized PSTN)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE')) (& $tagSliceSavings @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE')) ""
-    & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $tagCount @('EXO_KIOSK')) (& $catSavings "Exchange Kiosk Candidate") ""
-    & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSliceSavings @('E3_TO_E1')) ""
-    & $addRow "Tier 2" "M365 E3 to Business Premium (<300 seats, cheaper)" (& $tagCount @('E3_TO_BP')) (& $tagSliceSavings @('E3_TO_BP')) ""
-    & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $tagCount @('F3_TO_F1')) (& $catSavings "F3 to F1 Review") ""
-    & $addRow "Tier 2" "E1/Business Basic to Frontline F1/F3 (web/mobile only)" (& $tagCount @('FRONTLINE_DOWNGRADE')) (& $catSavings "Frontline Downgrade") ""
-    & $addRow "Tier 2" "Never Activated (license assigned, zero activations)" (& $tagCount @('NEVER_ACTIVATED')) (& $catSavings "Never Activated") ""
-    & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) (& $tagSliceSavings @('APPS_ARBITRAGE')) ""
-    & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $tagCount @('STANDALONE_APPS')) "" ""
-    & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $tagCount @('BUNDLE_OPPORTUNITY')) (& $catSavings "Bundle Opportunity") ""
-    & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $tagCount @('FRANKENSTEIN','FRANKENSTEIN_FRONTLINE','FRANKENSTEIN_BUNDLE','BIZ_PREMIUM_INVERSION')) (& $catSavings "Frankenstein Suite") ""
-    # Finding #13 (2026-07-20): this was the one isolated blank-amount gap among Tier-2
-    # money-showing peers -- 'Windows License Waste' never reached catSavings, so the
-    # row showed a count with no euros next to every sibling row that does. Fixed.
-    & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $tagCount @('WINDOWS_WASTE')) (& $catSavings "Windows License Waste") ""
-    & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $tagCount @('E5_VOICE')) (& $catSavings "E5 Voice Review") ""
-    # BF-173 (2026-08-28): same conversion as the Frontline row above -- count and money must
-    # cover the same population. The measured case on run 20260828_174043: a TEAMS_UNBUNDLING-
-    # primary row also carrying CPC_NEVER_SIGNED_IN booked its whole 486.24 here, of which
-    # 452.40 was Cloud PC money; the 27 tag carriers' own TEAMS_UNBUNDLING slices sum to
-    # 913.68, not the 1,196.88 $catSavings reported. Display-only, subtotal untouched.
-    & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $tagSliceSavings @('TEAMS_UNBUNDLING')) ""
-    # 226-IntuneDeviceStale's tags carry their own category, so catCount('Device Account
-    # Review') never counted the stale-device half of this row's own title; the tag set
-    # finally matches what the label claims. Finding #12 (2026-07-20): the Amount had the
-    # identical gap -- 226's own euros book under that separate category, never read by
-    # catSavings('Device Account Review') alone -- fixed with the same two-category sum
-    # idiom (see the Zero M365 Usage row).
-    # BF-025 (2026-08-16): the second term was 'Intune Shelfware', which is 225's category
-    # (Intune assigned, ZERO enrolled devices) -- the opposite population to 226's. Renaming
-    # 226's category to 'Intune Device Reclaim' means this term must be REPLACED, never
-    # added alongside: keeping the old string would sum 225-primary rows' euros into a row
-    # whose $tagCount does not count those users, which is the count-vs-money mismatch
-    # finding #12 fixed in the other direction. It is invisible only because 225 books 0.
-    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $tagCount @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')) ((& $catSavings "Device Account Review") + (& $catSavings "Intune Device Reclaim")) ""
-    # BF-173 / run-analysis observation (2026-08-28): 150-CloudPcUtilization's reclaim and
-    # downsize findings had NO named exec row anywhere -- on run 20260828_174043 EUR 2,714.40
-    # of Cloud PC money sat inside the TIER 2 SUBTOTAL with nothing naming it (2,262.00 under
-    # the 'Dormant Cloud PC' category plus 452.40 hidden inside the Teams Unbundling row). The
-    # 'Cloud PC' section rows further down stay COUNT-ONLY by design; this is the money row.
-    # Slice-based for the same reason as the two rows above (BF-152 arbitrage precedent): a
-    # carrier whose euros booked under another primary still shows its true Cloud PC portion.
-    # DISPLAY ONLY -- it changes no subtotal (both subtotals derive from $UserRows directly).
-    & $addRow "Tier 2" "Cloud PC Reclaim / Downsize (dormant, never-used, or low-usage Cloud PC)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')) (& $tagSliceSavings @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')) ""
-    # Task 6 (Power BI activity-log right-sizing): 176's Pro reclaim (zero activity in the
-    # collected window) and its capacity-viewer-to-Free swap are both real per-user savings
-    # bearing tags -- slice-based for the same reason as the two rows above, so a carrier
-    # whose euros booked under another primary still shows its true Power BI portion. A
-    # PBI_SHELFWARE card booked at 0 (truncated log, or unpriced) contributes 0 by construction.
-    & $addRow "Tier 2" "Power BI Pro Unused / Viewer on Capacity -> Fabric (Free)" (& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) (& $tagSliceSavings @('PBI_SHELFWARE','PBI_VIEWER_FREE')) ""
-    # B1 (178-PowerBiPpuActivityReview): its OWN row, not folded into the Pro row above --
-    # Premium Per User is a different licence at a different price (EUR 20.80/mo vs 12.10),
-    # and the two populations never overlap (176 exits on a PPU co-hold). Slice-based for
-    # the same reason as its neighbours, so a carrier whose euros booked under another
-    # primary still shows its true PPU portion. PBI_PPU_UNRESOLVED is deliberately absent:
-    # it is always Savings 0 (an evidence gap), and counting it here would inflate the user
-    # figure beside a money column it contributes nothing to.
-    & $addRow "Tier 2" "Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)" (& $tagCount @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')) (& $tagSliceSavings @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')) ""
-    # B3 (run 20260903_100239): ADMIN_REVIEW is unconditionally Savings=0 (060 never
-    # assigns Savings -- its card asks the reader to restructure an admin's working
-    # habits, not to reclaim a licence), so any euro figure here was always a co-fired
-    # secondary finding's money (a PBI_OVERLAP slice on the run that surfaced it). Count-
-    # only, mirroring the Stale Sign-In row below; a slice read that can never be non-zero
-    # would be unfalsifiable, and its trimmed-CSV fallback would re-import the relabel.
-    & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) "" ""
-    & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
-    & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
-    # run-review item B (2026-07-24): STALE_SIGNIN is unconditionally Savings=0
-    # (040-Dormant.ps1 sets $rec.Savings = 0 on the card), so the $catSavings figure shown
-    # here was ALWAYS a co-fired secondary finding's euros (e.g. an idle add-on reclaim on a
-    # stale-primary row) -- never this tag's own money. Count-only, mirroring the Copilot
-    # Watchlist row. The Tier-2 SUBTOTAL is computed independently and unchanged.
-    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) "" ""
-
-    # Since 2026-11-08 there is no exclusion list (the 'Compliance Gap', 'Teams Standalone Shelfware'
-    # and 'Background Sync Only' entries of the old one are in the partition note above Get-LoaTierSubtotal): a Tier-2 row's money is Tier 2 whatever its
-    # category (an 'Overlapping License' primary carrying a co-fired Tier-2 card's euros included),
-    # a Tier-3 row's money is the OTHER SAVINGS row below, and Get-LoaTierSubtotal rejects a money
-    # row with no valid tier.
+    & $emitSection 'Tier 2'
     $tier2Savings = $tierSubtotals.Tier2
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
+    & $emitViews 'Tier 2'
 
     # -- Reconciliation --
     # Savings on rows whose PRIMARY category is neither a Tier 1 category nor counted in the
@@ -1121,9 +1219,13 @@ function Build-ExecutiveSummary {
     # is computed from $totalSavings alone and must never absorb it, or the TENANT RIGHT-SIZING TOTAL row
     # further down would be counted twice.
     $otherSavings = [math]::Round($totalSavings - ($tier1Savings + $tier2Savings), 2)
+    # The Tier 3 groups by category (a compliance card's row carrying a secondary finding's euros) and their own
+    # residual line come first, then the total they add up to -- under Tier 'Other' since 2026-11-09 (owner decision
+    # D-2; the total sat under 'Tier 2' before, where it was never Tier 2 money).
+    & $emitSection 'Other'
     if ($otherSavings -gt 0) {
         $otherPct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($otherSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
-        & $addRow "Tier 2" "OTHER SAVINGS (Tier-3-primary rows with secondary reclaim)" "" $otherSavings "$otherPct%"
+        & $addRow "Other" "OTHER SAVINGS (Tier-3-primary rows with secondary reclaim)" "" $otherSavings "$otherPct%"
     }
 
     # -- Pool Waste --
@@ -1181,9 +1283,12 @@ function Build-ExecutiveSummary {
     # -- Tenant-Level --
     & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $tagCount @('OVERLAPPING')) "" ""
     & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $tagCount @('INTUNE_SHELFWARE')) "" ""
-    # BF-173: twin of the Tier-2 'Teams Unbundling' row above -- same tag, same slice sum, so
-    # the two rows cannot disagree about the same finding's money.
-    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $tagSliceSavings @('TEAMS_UNBUNDLING')) ""
+    # BF-173: twin of the Tier-2 'Teams Unbundling' row above -- it prints that row's Users and Amount (the row
+    # itself is the category's booked savings since 2026-11-09), so the two cannot disagree about one finding.
+    $tuRow = $displayRows | Where-Object { $_.Section -eq 'Tier 2' -and $_.Label -like 'Teams Unbundling*' } | Select-Object -First 1
+    $tuUsers = if ($tuRow) { $tuRow.Users } else { & $tagCount @('TEAMS_UNBUNDLING') }
+    $tuAmount = if ($tuRow -and $null -ne $tuRow.Amount) { $tuRow.Amount } else { "" }
+    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" $tuUsers $tuAmount ""
     # Task 6: count-only BY DESIGN -- Amount stays "" because this is a tenant-level
     # opportunity conditional on a capacity purchase and a workspace move, neither of which
     # this audit can confirm; those euros are deliberately NOT added to Estimated
@@ -1768,19 +1873,6 @@ function Export-OptimizationSummaryText {
         }
         $set.Count
     }
-    # B3 twin of Build-ExecutiveSummary's $tagCountExcluding (Shared Mailbox TIER 1 line):
-    # carriers of ANY of $tags minus carriers of ANY of $excluded.
-    $tagCountExcluding = {
-        param([string[]]$tags, [string[]]$excluded)
-        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($t in $tags) {
-            if ($tagUserSet.ContainsKey($t)) { foreach ($x in $tagUserSet[$t]) { [void]$set.Add($x) } }
-        }
-        foreach ($t in $excluded) {
-            if ($tagUserSet.ContainsKey($t)) { foreach ($x in $tagUserSet[$t]) { [void]$set.Remove($x) } }
-        }
-        $set.Count
-    }
     # Sum of per-user Estimated Annual Savings over distinct users carrying any of the tags.
     # (Savings are per-user capped/blended -- this is illustrative detail; the authoritative
     # figures are the Tier subtotals computed separately by category filter.)
@@ -1795,30 +1887,6 @@ function Export-OptimizationSummaryText {
             Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
         if (-not $sum) { 0 } else { [math]::Round($sum, 2) }
     }
-    # BF-152 twin of Build-ExecutiveSummary's own $tagSliceSavings -- the four arbitrage
-    # narrative lines below must show the same figure their exec-CSV rows do. Per-tag slices
-    # from CSV column 98 (Get-LoaTagSliceIndex owns the parsing and the RAW pre-cap caveat);
-    # rows from a CSV trimmed of that column fall back to the whole-row $tagSavings shape.
-    $tagSliceIndexTxt = Get-LoaTagSliceIndex -UserRows $UserRows
-    $tagSliceSavings = {
-        param([string[]]$tags)
-        [decimal]$sum = 0
-        foreach ($t in $tags) {
-            if ($tagSliceIndexTxt.SliceTotals.ContainsKey($t)) { $sum += $tagSliceIndexTxt.SliceTotals[$t] }
-        }
-        $legacy = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($t in $tags) {
-            if ($tagSliceIndexTxt.LegacyTagUsers.ContainsKey($t)) {
-                foreach ($x in $tagSliceIndexTxt.LegacyTagUsers[$t]) { [void]$legacy.Add($x) }
-            }
-        }
-        if ($legacy.Count -gt 0) {
-            $sum += (($UserRows | Where-Object { $legacy.Contains("$($_.'User Principal Name')") } |
-                Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
-        }
-        [math]::Round($sum, 2)
-    }
-
     # ── Totals from SummaryRows ──
     $overviewSpend = ($SummaryRows | Where-Object { $_.Category -eq 'Total Annual M365 Spend' } | Select-Object -First 1)
     $overviewOpt   = ($SummaryRows | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1)
@@ -1864,9 +1932,7 @@ function Export-OptimizationSummaryText {
     $noActivitySav   = (& $catSavings "No Activity") + (& $catSavings "Background Sync Only")
     $shelfwareSav    = & $catSavings "Shelfware"
     $copilotReclaimSav  = & $catSavings "Copilot Reclaim"
-    $copilotAtRiskSav = & $catSavings "Copilot At Risk"
     $sharedMbxSav    = & $catSavings "Shared Mailbox"
-    $duplicateSav    = & $tagSliceSavings @('DUPLICATE','DUPLICATE_REVIEW')
     # B10 (run 20260903_100239): the COST ANALYSIS shared-mailbox line splits by tag over the
     # SAME primary partition $sharedMbxSav/$sharedMbxCat already sum. A 'Shared Mailbox'
     # primary whose 'All Tags' carries NON_HUMAN_PREMIUM is a RETAINED mailbox (020 keeps the
@@ -1902,18 +1968,8 @@ function Export-OptimizationSummaryText {
     # split, and absence of evidence must not classify every retained mailbox as removable.
     # When the column is absent the block renders ONE unsplit line under a neutral label.
     $sharedMbxTagsMeasured = (@($UserRows | Where-Object { $_.PSObject.Properties['All Tags'] }).Count -gt 0)
-    # B3: the TIER 1 "Shared mailbox (no license needed <50 GB)" line is the .txt twin of
-    # the exec-CSV row and reads the REMOVABLE finding only (SHARED_MAILBOX carriers minus
-    # RETAIN/HOLD carriers, SHARED_MAILBOX slice). $sharedMbxCat/$sharedMbxSav above stay
-    # primary-partition BY DESIGN: they feed the COST ANALYSIS "Total identified waste"
-    # sum, and a slice must never be read into a total (Get-LoaTagSliceIndex contract).
-    # 2026-11-08: minus 020's swap rows, users and slice, as on the exec CSV's row.
-    $sharedMbxRemovableCount = (& $tagCountExcluding @('SHARED_MAILBOX') @('SHARED_MAILBOX_RETAIN','SHARED_MAILBOX_HOLD')) - $sharedMbxSwap.Users
-    $sharedMbxRemovableSav   = [math]::Round((& $tagSliceSavings @('SHARED_MAILBOX')) - $sharedMbxSwap.SharedMailboxSlice, 2)
-    $dormantAdminSav         = & $catSavings "Dormant Admin Review"
-    $dormantAdminCat         = & $catCount   "Dormant Admin Review"
 
-    # $copilotReclaim/$copilotAtRisk/$copilotActive/$copilotReclaimSav/$copilotAtRiskSav above
+    # $copilotReclaim/$copilotAtRisk/$copilotActive/$copilotReclaimSav above
     # are primary-category-only BY DESIGN -- they are genuine partition members of the
     # reconciled Tier 1 "Quick Wins" row and the "COST ANALYSIS" total (both sum by primary
     # category; switching them to tag-based counting would double-book a user whose primary
@@ -1959,7 +2015,6 @@ function Export-OptimizationSummaryText {
     # exclusive per user, so the two counts sum to the union without double-counting.
     $e5Upgrade           = & $tagCount @('SUITE_INVERSION')
     $e5Consolidation     = & $tagCount @('E5_CONSOLIDATION')
-    $suiteInversion      = $e5Upgrade + $e5Consolidation
     $bundleConsolidation = & $tagCount @('BUNDLE')
     $teamsUnbundling     = & $tagCount @('TEAMS_UNBUNDLING')
     $exoPlan2Review      = & $tagCount @('EXO_RIGHTSIZE')
@@ -2142,6 +2197,40 @@ function Export-OptimizationSummaryText {
     # Dormant Admin Review -- is in the partition note above that function). One reading, so the
     # two subtotals the CSV and this text print can never drift apart.
     $txtTierSubtotals = Get-LoaTierSubtotal -UserRows $UserRows
+    # The TIER 1 / TIER 2 / Other lines are the exec CSV's rows, from the one builder (owner decision 2026-11-09):
+    # this generator prints them and computes none of its own, so the two surfaces cannot disagree.
+    $txtDisplayRows = Get-LoaTierDisplayTable -UserRows $UserRows -InactiveSignInDays $InactiveSignInDays
+    $txtRowLine = {
+        param($dr)
+        switch ($dr.Kind) {
+            'residual'    { "    $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) accounts, an overlapping subset of the rows above)" }
+            'view-header' { "    $($dr.TxtLabel):" }
+            'view'        { "    [view] $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) users)" }
+            default {
+                if ($null -ne $dr.Amount) { "    $($dr.TxtLabel) : $E$($dr.Amount.ToString('N2'))  ($($dr.Users) accounts)" }
+                else {
+                    # One sentence per reason for the blank (the row's Blank), each true of the accounts it counts. A home
+                    # row counts carriers at every tier and a residual belongs to one tier, so the carrier sentences name
+                    # the account's own tier, not this section's (Fable round 3: an Admin Review Tier 2 primary carrying a
+                    # paid-guest finding is counted on the Tier 1 Guest row while its money is the Tier 2 residual's).
+                    switch ($dr.Blank) {
+                        'carriers' { "    $($dr.TxtLabel) : $($dr.Users) accounts (counted here; their savings are booked on the row of each account's main finding, or on the 'Savings from other findings' line of that account's own tier when that finding is a review)" }
+                        'mixed'    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review-only accounts and carriers of this finding; their savings are on the 'Savings from other findings' line of each account's own tier or on the row of its main finding)" }
+                        default    { "    $($dr.TxtLabel) : $($dr.Users) accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)" }
+                    }
+                }
+            }
+        }
+    }
+    $txtSectionLines = {
+        param([string]$Section, [bool]$Views)
+        foreach ($dr in $txtDisplayRows) {
+            if ($dr.Section -ne $Section) { continue }
+            $isView = ($dr.Kind -in @('view-header', 'view'))
+            if ($isView -ne $Views) { continue }
+            [void]$sb.AppendLine((& $txtRowLine $dr))
+        }
+    }
     $tier1Total = [math]::Round($txtTierSubtotals.Tier1, 2)
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
@@ -2149,89 +2238,6 @@ function Export-OptimizationSummaryText {
     # subtotal: they are the 'Other savings' line below.
     $tier2Total = [math]::Round($txtTierSubtotals.Tier2, 2)
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
-
-    # ── Tier 2 individual savings ──
-    # BF-173: slice sum over the same three tags the line's Users figure counts (see the
-    # note beside $teamsUnbundlingSavings below).
-    $frontlineSavings         = & $tagSliceSavings @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')
-    $businessBasicSavings     = & $catSavings "Business Downgrade"
-    $exoPlan2Savings          = & $catSavings "EXO Right-Sizing"
-    $e5UpgradeSavings         = (& $catSavings "Suite Inversion")
-    $bundleConsolidationSavings = & $catSavings "Bundle Consolidation"
-    # BF-152: these four are the .txt twins of the exec-CSV arbitrage rows and switch to the
-    # per-tag slice sum for the same reason -- a whole-row sum here printed euros that
-    # belonged to co-fired findings. The remaining $tagSavings readers below (PBI_OVERLAP /
-    # EXO_KIOSK / BIZ_PREMIUM_INVERSION) are deliberately NOT switched: their exec-CSV
-    # siblings use $catSavings, so changing them here would break the .txt <-> CSV agreement
-    # this batch is fixing. Tracked as a follow-up question, not changed here.
-    # BF-173 (2026-08-28) narrowed that list: FRONTLINE_RESCUE left it because the Frontline
-    # Tier-2 line above is now slice-based over all three FRONTLINE* tags. $frontlineRescueSavings
-    # below feeds the SEPARATE 'F-License blocked -> E1/Basic alternative' narrative line, which
-    # has no exec-CSV twin at all, so it keeps its whole-row shape (FU-09 territory).
-    $e1DowngradeSavings       = & $tagSliceSavings @('E1_TO_BASIC')
-    $o365E3DowngradeSavings   = & $tagSliceSavings @('E3_TO_E1')
-    $e3DowngradeSavings       = & $tagSliceSavings @('E3_TO_BP')
-    $e5VoiceSavings           = & $catSavings "Inactive Audio Conferencing"
-    $appArbitrageSavings      = & $tagSliceSavings @('APPS_ARBITRAGE')
-    $ppuArbitrageSavings      = & $tagSavings @('PBI_OVERLAP')
-    $exoKioskSavings          = & $tagSavings @('EXO_KIOSK')
-    $bizPremInversionSavings  = & $tagSavings @('BIZ_PREMIUM_INVERSION')
-    $frontlineRescueSavings   = & $tagSavings @('FRONTLINE_RESCUE')
-    # BF-173 (2026-08-28): .txt twins of the exec-CSV rows converted in Build-ExecutiveSummary.
-    # Money is the per-tag slice sum and the count is tag-based, so each line's euros and its
-    # user count describe one population -- and the .txt agrees with its CSV row. $catSavings
-    # booked the whole row of every primary carrier (which smuggled a co-fired Cloud PC slice
-    # into the Teams Unbundling figure on run 20260828_174043) and $catCount missed carriers
-    # demoted out of the primary slot. $frontlineRowCount is a SEPARATE counter from
-    # $frontlineCandidate on purpose: that one means 'FRONTLINE tag only' and is what the
-    # RIGHT-SIZING / Frontline-candidates lines below deliberately report.
-    $teamsUnbundlingSavings   = & $tagSliceSavings @('TEAMS_UNBUNDLING')
-    $teamsUnbundlingCount     = & $tagCount   @('TEAMS_UNBUNDLING')
-    $frontlineRowCount        = & $tagCount   @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')
-    # New Tier-2 Cloud PC line (run-analysis observation, 2026-08-28): 150's reclaim/downsize
-    # money had no named line on either surface. Slice-based, display only -- $tier2Total above
-    # is computed independently and is unaffected.
-    $cpcReclaimSav            = & $tagSliceSavings @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
-    $cpcReclaimCount          = & $tagCount   @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
-    # Task 6: .txt twin of the exec-CSV Tier-2 Power BI activity row above.
-    $pbiActivitySav           = & $tagSliceSavings @('PBI_SHELFWARE','PBI_VIEWER_FREE')
-    # B1: .txt twin of the exec-CSV Tier-2 Power BI PPU row. Same two tags, same slices --
-    # PBI_PPU_UNRESOLVED is excluded on both surfaces (always Savings 0).
-    $pbiPpuSav                = & $tagSliceSavings @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')
-    # Categories that previously had no displayed line item but DO contribute to the Tier subtotals.
-    $neverSignedInSav         = & $catSavings "Never Signed In"
-    $sharedMbxCandSav         = & $catSavings "Shared Mailbox Candidate"
-    $sharedMbxCandCount       = & $catCount   "Shared Mailbox Candidate"
-    $automationSav            = & $catSavings "Automation Account"
-    $automationCatCount       = & $catCount   "Automation Account"
-    $guestPaidSav             = & $catSavings "Guest Account Review"
-    $guestPaidCount           = & $catCount   "Guest Account Review"
-    # B3: tag + slice, twin of the exec-CSV Non-Human Premium row -- 025 never wins the
-    # primary slot against 020 on a shared mailbox, so the category read was always 0.
-    $nonHumanSav              = & $tagSliceSavings @('NON_HUMAN_PREMIUM')
-    $nonHumanCount            = & $tagCount   @('NON_HUMAN_PREMIUM')
-    $exoShelfwareSav          = & $catSavings "Exchange Shelfware"
-    $exoShelfwareCount        = & $catCount   "Exchange Shelfware"
-    # Twin of Build-ExecutiveSummary's Teams Standalone Shelfware row -- same tagCount/catSavings idiom.
-    $teamsStandaloneShelfwareSav   = & $catSavings "Teams Standalone Shelfware"
-    $teamsStandaloneShelfwareCount = & $tagCount   @('TEAMS_STANDALONE_SHELFWARE')
-    # Mirrors Build-ExecutiveSummary's "Device Account / Stale Intune device reclaim" row
-    # exactly: 226-IntuneDeviceStale's tags carry their own category, so
-    # catCount/catSavings('Device Account Review') alone misses that half of both the
-    # count and the euros. Same two-category-sum idiom.
-    # BF-025: this second term must stay in lockstep with its twin in Build-ExecutiveSummary -- it was
-    # 'Intune Shelfware' (225's ZERO-device category) and is now 226's own
-    # 'Intune Device Reclaim'. A test pins the .txt figure to the CSV figure, so the two
-    # sites move together or that pin fails.
-    $deviceAcctSav            = (& $catSavings "Device Account Review") + (& $catSavings "Intune Device Reclaim")
-    $deviceAcctCount          = & $tagCount   @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')
-    # B3: count-only twin of the exec-CSV Admin Review row (ADMIN_REVIEW is unconditionally
-    # Savings=0, so a euro figure here was always another finding's money).
-    $adminReviewCount         = & $tagCount   @('ADMIN_REVIEW')
-    $forwardingSav            = & $catSavings "Forwarding Mailbox"
-    $forwardingCount          = & $catCount   "Forwarding Mailbox"
-    $nonHumanAddonSav         = & $catSavings "Non-Human Add-On"
-    $nonHumanAddonCount       = & $catCount   "Non-Human Add-On"
 
     # ── Inactive mailbox count ──
     $inactiveMailboxCount = @($UserRows | Where-Object {
@@ -2383,35 +2389,10 @@ function Export-OptimizationSummaryText {
 
     # ── TIER 1 ──
     [void]$sb.AppendLine("  TIER 1 -- Quick Wins:")
-    [void]$sb.AppendLine("    Dormant accounts (no sign-in >${InactiveSignInDays}d)     : $E$($dormantSav.ToString('N2'))  ($dormantTier1Count flagged, $dormantCount primary)")
-    # 2026-11-08: twin of the exec CSV's 'Dormant Admin Review' row (040's Tier-1 DORMANT_ADMIN card).
-    [void]$sb.AppendLine("    Dormant admin accounts (no interactive sign-in >${InactiveSignInDays}d) : $E$($dormantAdminSav.ToString('N2'))  ($dormantAdminCat flagged)")
-    [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only)")
-    [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
-    if ($shelfwareSav -ne 0) {
-        [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareTagCount flagged)")
-    } else {
-        # Deliberately hedged: a zero Shelfware category total can also arise from the
-        # per-user savings cap, from compliance netting, or from a tag that books nothing
-        # anywhere. "may be attributed" is true in all of those; the confident form is not.
-        [void]$sb.AppendLine("    Unused premium add-ons                 : $shelfwareTagCount flagged (no separate amount is shown here; amounts may be attributed to each user's primary finding)")
-    }
-    [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
-    # Owner decision 2026-10-24 (ledger I3-5): the label says "Copilot adoption to review", never "zero usage" -- the watchlist holds holders whose usage report was never
-    # downloaded and holders the confirmed audit log shows using Copilot. The label is longer than this block's colon column, so it keeps ONE space before the colon (as
-    # the longer labels around it do); every other line of the block is byte for byte what it was.
-    [void]$sb.AppendLine("    Copilot at risk (Copilot adoption to review) : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
-    [void]$sb.AppendLine("    Shared mailbox (no license needed <50 GB) : $E$($sharedMbxRemovableSav.ToString('N2'))  ($sharedMbxRemovableCount flagged)")
-    [void]$sb.AppendLine("    Never signed in (no Entra sign-in record) : $E$($neverSignedInSav.ToString('N2'))  ($neverSignedIn flagged)")
-    [void]$sb.AppendLine("    Shared mailbox candidate (UserMbx as group endpoint) : $E$($sharedMbxCandSav.ToString('N2'))  ($sharedMbxCandCount flagged)")
-    [void]$sb.AppendLine("    Automation account (service-account pattern) : $E$($automationSav.ToString('N2'))  ($automationCatCount flagged)")
-    [void]$sb.AppendLine("    Guest with paid license            : $E$($guestPaidSav.ToString('N2'))  ($guestPaidCount flagged)")
-    [void]$sb.AppendLine("    Non-human premium (shared/room on premium) : $E$($nonHumanSav.ToString('N2'))  ($nonHumanCount flagged)")
-    [void]$sb.AppendLine("    Exchange shelfware (zero email)    : $E$($exoShelfwareSav.ToString('N2'))  ($exoShelfwareCount flagged)")
-    [void]$sb.AppendLine("    Duplicate licenses (standalone in suite)  : $E$($duplicateSav.ToString('N2'))  ($duplicateCov flagged)")
-    [void]$sb.AppendLine("    Teams standalone shelfware (no measured Teams usage) : $E$($teamsStandaloneShelfwareSav.ToString('N2'))  ($teamsStandaloneShelfwareCount flagged)")
+    & $txtSectionLines 'Tier 1' $false
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 1 Subtotal             : $E$($tier1Total.ToString('N2'))/yr  ($tier1Pct%)")
+    & $txtSectionLines 'Tier 1' $true
     [void]$sb.AppendLine("")
 
     # ── UNASSIGNED LICENSES ──
@@ -2425,43 +2406,12 @@ function Export-OptimizationSummaryText {
 
     # ── TIER 2 ──
     [void]$sb.AppendLine("  TIER 2 -- Right-Sizing Opportunities:")
-    [void]$sb.AppendLine("    E3/E5 -> Frontline F1/F3 (web/mobile only)       : $E$($frontlineSavings.ToString('N2'))  ($frontlineRowCount users)")
-    [void]$sb.AppendLine("    Biz Standard -> Basic (no desktop apps used)      : $E$($businessBasicSavings.ToString('N2'))  ($businessDowngrade users)")
-    [void]$sb.AppendLine("    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : $E$($exoPlan2Savings.ToString('N2'))  ($exoPlan2Review users)")
-    # 2026-11-08: twin of the exec CSV's Tier 2 swap row (020's Defender for Office 365 arm).
-    [void]$sb.AppendLine("    Shared mailbox -> Defender for Office 365 P1 add-on (<50 GB) : $E$($sharedMbxSwap.Savings.ToString('N2'))  ($($sharedMbxSwap.Users) users)")
-    [void]$sb.AppendLine("    E3 + Add-Ons -> E5 Upgrade (cheaper as E5)        : $E$($e5UpgradeSavings.ToString('N2'))  ($suiteInversion users: $e5Upgrade inversion + $e5Consolidation consolidation)")
-    [void]$sb.AppendLine("    O365+EMS+Windows -> M365 Bundle (cheaper combined): $E$($bundleConsolidationSavings.ToString('N2'))  ($bundleConsolidation users)")
-    [void]$sb.AppendLine("    O365 E1 -> Biz Basic (same features, lower cost)  : $E$($e1DowngradeSavings.ToString('N2'))  ($e1Downgrade users)")
-    [void]$sb.AppendLine("    O365 E3 -> E1 (web/mobile only, mailbox <50 GB)   : $E$($o365E3DowngradeSavings.ToString('N2'))  ($o365E3Downgrade users)")
-    [void]$sb.AppendLine("    M365 E3 -> Biz Premium (<300 seats, cheaper)      : $E$($e3DowngradeSavings.ToString('N2'))  ($e3ToBP users)")
-    [void]$sb.AppendLine("    Inactive Audio Conferencing (E5-bundled)           : $E$($e5VoiceSavings.ToString('N2'))  ($e5VoiceWaste flagged; standalone add-ons under Unused Premium Add-Ons)")
-    [void]$sb.AppendLine("    Apps Enterprise -> Apps Business (<300 seats)      : $E$($appArbitrageSavings.ToString('N2'))  ($appArbitrage users)")
-    [void]$sb.AppendLine("    PBI PPU Standalone -> Add-On (Pro from suite)     : $E$($ppuArbitrageSavings.ToString('N2'))  ($ppuArbitrage users)")
-    [void]$sb.AppendLine("    Web-Only Mailbox (EXO Plan 1, <2 GB)              : $E$($exoKioskSavings.ToString('N2'))  ($exoKioskDowngrade users)")
-    [void]$sb.AppendLine("    Biz Std + Add-Ons -> Premium (cheaper)            : $E$($bizPremInversionSavings.ToString('N2'))  ($bizPremInversion users)")
-    [void]$sb.AppendLine("    F-License blocked -> E1/Basic alternative         : $E$($frontlineRescueSavings.ToString('N2'))  ($frontlineRescue users)")
-    [void]$sb.AppendLine("    Teams Unbundling (zero Teams on bundled suite)    : $E$($teamsUnbundlingSavings.ToString('N2'))  ($teamsUnbundlingCount users)")
-    [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
-    [void]$sb.AppendLine("    Cloud PC reclaim / downsize (dormant/low usage)  : $E$($cpcReclaimSav.ToString('N2'))  ($cpcReclaimCount users)")
-    # Union-safe count (matches the CSV row in Build-ExecutiveSummary): 176-PowerBiActivityRightsize emits at
-    # most one rec per user so PBI_SHELFWARE/PBI_VIEWER_FREE are exclusive today and the plain
-    # sum equals the union, but the two surfaces must never disagree if that ever changes.
-    [void]$sb.AppendLine("    Power BI Pro unused / viewer on capacity         : $E$($pbiActivitySav.ToString('N2'))  ($(& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) users)")
-    # B1: union-safe count for the same reason as the row above -- 178 emits at most one rec
-    # per user so the two tags are exclusive today, but the two surfaces must never disagree
-    # if that ever changes.
-    [void]$sb.AppendLine("    Power BI PPU right-sizing (unused / no PPU work) : $E$($pbiPpuSav.ToString('N2'))  ($(& $tagCount @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')) users)")
-    [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $adminReviewCount users (hygiene review -- no savings booked under this finding)")
-    [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
-    [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
-    # run-review item B (2026-07-24): count-only, mirrors the CSV row (Build-ExecutiveSummary's Stale Sign-In row).
-    # STALE_SIGNIN is unconditionally Savings=0, so any euro figure here was always a
-    # co-fired secondary finding's money. The Tier 2 Subtotal is computed independently.
-    $staleSignInCount = & $catCount   "Stale Sign-In"
-    [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $staleSignInCount users (hygiene review -- no savings booked under this finding)")
+    & $txtSectionLines 'Tier 2' $false
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 2 Subtotal             : $E$($tier2Total.ToString('N2'))/yr  ($tier2Pct%)")
+    & $txtSectionLines 'Tier 2' $true
+    # The Tier 3 groups and their residual, then the Other savings total they add up to (the line M365-AssessmentDoc.ps1 parses).
+    & $txtSectionLines 'Other' $false
 
     # PR A (2026-07-24): narrate the exec CSV's OTHER SAVINGS reconciliation row (PR #27)
     # so the .txt's visible lines + subtotals sum to the Estimated Optimization Potential.
@@ -2585,7 +2535,10 @@ function Export-OptimizationSummaryText {
     }
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
     # The same neutral label as the TIER 1 line above (owner decision 2026-10-24, ledger I3-5), one space before the colon.
-    [void]$sb.AppendLine("    Copilot at risk (Copilot adoption to review) : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
+    # 2026-11-09: the watchlist card books 0, so the money on these rows is a co-fired finding's and sits on the Tier 2
+    # residual line; the old "[advisory -- not in subtotal]" tail became false when the subtotals started following the
+    # row's tier (PR #401). Count-only, like the TIER 2 line of the same population.
+    [void]$sb.AppendLine("    Copilot at risk (Copilot adoption to review) : $copilotAtRisk users (review -- booked savings, if any, are on the Tier 2 'Savings from other findings' line)")
     # B10: two lines over the one 'Shared Mailbox' primary partition (see the derivation
     # above). The removal line always renders (it IS the pre-B10 line for a run with no
     # NON_HUMAN_PREMIUM carrier); the downgrade line renders only when that finding exists,

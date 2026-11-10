@@ -267,7 +267,9 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             }
             if ($trimmed -match 'TIER 2') { $currentSection = 'TIER2'; continue }
             if ($trimmed -match 'UNASSIGNED') { $currentSection = 'UNASSIGNED'; continue }
-            if ($trimmed -match ':\s*€' -and $trimmed -notmatch 'advisory') {
+            # The residual line (owner decision 2026-11-09) is additive to the subtotal but not a category row: skipped
+            # here; the heatmap/Word change that follows restores it as an additive item (plan section 9, correction 2).
+            if ($trimmed -match ':\s*€' -and $trimmed -notmatch 'advisory' -and $trimmed -notmatch '^Savings from other findings') {
                 $parts = $trimmed -split '\s*:\s*', 2
                 $cat = $parts[0].Trim()
                 $amt = ''
@@ -288,7 +290,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 continue
             }
             if ($trimmed -match 'TENANT POOL') { $currentSection = 'POOL'; continue }
-            if ($trimmed -match ':\s*€') {
+            if ($trimmed -match ':\s*€' -and $trimmed -notmatch '^Savings from other findings') {
                 $parts = $trimmed -split '\s*:\s*', 2
                 $cat = $parts[0].Trim()
                 # Expand abbreviations for customer-facing report

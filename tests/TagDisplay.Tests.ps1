@@ -124,6 +124,128 @@ Describe 'Get-LoaTagDisplay -- RouteMap (savings-vs-compliance route classificat
     }
 }
 
+Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Codex on PR #402, 2026-11-09)' {
+    <#
+    'All Tags' is emission order, and emission order is not Priority order wherever a rec-level override parks a tag
+    above a LATER file's tag: 150 emits DATA_GAP at Priority 282 before 176 emits PBI_SHELFWARE at 176, so a Power BI
+    Activity Review card led 'All Tags' with DATA_GAP and the order proxy classified the row's EARNED money as a
+    review-only residual. The row's 'Assessment Category' is the winner's category by construction, so a reader that
+    has it resolves the winning tag exactly through the CategoryMap. The map is generated from scenarios\*.ps1 by
+    Get-ScenarioTagCategoryPairs and must stay in lockstep in both directions.
+    #>
+    BeforeAll {
+        $script:tdCat = Get-LoaTagDisplay
+        $script:catPairs = Get-ScenarioTagCategoryPairs -ScenarioDir "$PSScriptRoot\..\scenarios"
+        $script:emittedTagsCat = @(Get-AllEmittedScenarioTags -ScenarioDir "$PSScriptRoot\..\scenarios")
+    }
+
+    It 'the scanner resolves every Category right-hand side and finds the known pairs (sanity before the lockstep)' {
+        $script:catPairs.Unresolved | Should -BeNullOrEmpty -Because "a Category the scanner cannot resolve would silently drop out of the lockstep: $($script:catPairs.Unresolved -join ' | ')"
+        @($script:catPairs.Pairs).Count | Should -BeGreaterThan 200
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'DATA_GAP' -and $_.Category -eq 'Data Gap' }).Count | Should -BeGreaterOrEqual 1
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' -and $_.Category -eq 'Unlicensed CA Scope' }).Count | Should -BeGreaterOrEqual 1 -Because '110 resolves its categories through a helper scriptblock'
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'DORMANT' -and $_.Category -eq 'Dormant' }).Count | Should -BeGreaterOrEqual 1 -Because 'a header pair (multi-line hashtable)'
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'CPC_NEVER_SIGNED_IN' -and $_.Category -eq 'Dormant Cloud PC' }).Count | Should -BeGreaterOrEqual 1 -Because 'a .Tag written as if/else of literals'
+    }
+
+    It 'every scenario (tag, category) pair is in the CategoryMap (forward lockstep)' {
+        $map = $script:tdCat.CategoryMap
+        $map.Count | Should -BeGreaterThan 100
+        $missing = @($script:catPairs.Pairs | Where-Object { -not $map.ContainsKey($_.Tag) -or (@($map[$_.Tag]) -notcontains $_.Category) } | ForEach-Object { "$($_.Tag) -> '$($_.Category)' ($($_.File):$($_.Line))" } | Sort-Object -Unique)
+        $missing | Should -BeNullOrEmpty -Because "these scenario pairs have no CategoryMap entry (regenerate the map): $($missing -join '; ')"
+    }
+
+    It 'every CategoryMap tag is an emitted tag, every emitted tag has an entry, and no entry names a category no scenario emits (reverse lockstep)' {
+        $map = $script:tdCat.CategoryMap
+        $stale = @($map.Keys | Where-Object { $_ -notin $script:emittedTagsCat })
+        $stale | Should -BeNullOrEmpty -Because "these CategoryMap tags are no longer emitted: $($stale -join ', ')"
+        $unmapped = @($script:emittedTagsCat | Where-Object { -not $map.ContainsKey($_) })
+        $unmapped | Should -BeNullOrEmpty -Because "these emitted tags have no CategoryMap entry: $($unmapped -join ', ')"
+        $pairSet = @($script:catPairs.Pairs | ForEach-Object { "$($_.Tag)|$($_.Category)" } | Sort-Object -Unique)
+        $extra = @(foreach ($k in $map.Keys) { foreach ($c in @($map[$k])) { if ("$k|$c" -notin $pairSet) { "$k -> '$c'" } } })
+        $extra | Should -BeNullOrEmpty -Because "these CategoryMap entries match no scenario pair: $($extra -join '; ')"
+    }
+
+    It 'resolves the winning tag by the row category where emission order is not Priority order (150 DATA_GAP 282 before 176 PBI_SHELFWARE 176)' {
+        Get-LoaPrimaryTag -AllTags 'DATA_GAP; PBI_SHELFWARE' -Category 'Power BI Activity Review' | Should -BeExactly 'PBI_SHELFWARE'
+        Get-LoaPrimaryTag -AllTags 'DATA_GAP; PBI_SHELFWARE' -Category 'Data Gap' | Should -BeExactly 'DATA_GAP'
+        Get-LoaPrimaryTag -AllTags 'DATA_GAP; PBI_SHELFWARE' | Should -BeExactly 'DATA_GAP' -Because 'without a category the order proxy stands: the heatmap tile gate and the Excel pivot still call it that way (PR 2 passes the category)'
+        Get-LoaPrimaryTag -AllTags 'ONBOARDING_WATCH; DUPLICATE' -Category 'Duplicate Coverage' | Should -BeExactly 'DUPLICATE'
+    }
+
+    It 'falls through to the order proxy when no tag carries the category (blank, legacy category names) and matches the category case-insensitively' {
+        Get-LoaPrimaryTag -AllTags 'ONBOARDING_WATCH; DUPLICATE' -Category '' | Should -BeExactly 'DUPLICATE'
+        Get-LoaPrimaryTag -AllTags 'ONBOARDING_WATCH; DUPLICATE' -Category $null | Should -BeExactly 'DUPLICATE'
+        Get-LoaPrimaryTag -AllTags 'DATA_GAP; PBI_SHELFWARE' -Category 'No Such Category' | Should -BeExactly 'DATA_GAP'
+        Get-LoaPrimaryTag -AllTags 'BACKGROUND_SYNC' -Category 'No Activity' | Should -BeExactly 'BACKGROUND_SYNC' -Because 'older runs filed BACKGROUND_SYNC under No Activity; a single tag is the primary either way'
+        Get-LoaPrimaryTag -AllTags 'DATA_GAP; PBI_SHELFWARE' -Category 'power bi activity review' | Should -BeExactly 'PBI_SHELFWARE'
+        Get-LoaPrimaryTag -AllTags 'STALE_SIGNIN; INACTIVE_ADDON' -Category 'Stale Sign-In' | Should -BeExactly 'STALE_SIGNIN' -Because 'the PR #114 case: the leading tag IS the winner, the money stays a co-fired finding''s'
+        Get-LoaPrimaryTag -AllTags '' -Category 'Dormant' | Should -BeExactly ''
+    }
+
+    It 'the map is not a superset: a .Tag in one if/else arm never takes the other arm''s category, and 110''s helper gives ''Unlicensed CA Scope'' to its three CA tags only (Fable round 5 R1)' {
+        $map = $script:tdCat.CategoryMap
+        @($map['CPC_LOW_USAGE']) | Should -Not -Contain 'Dormant Cloud PC' -Because '150''s else arm sets CPC_LOW_USAGE and keeps the header category; the dormant arm''s category is not its'
+        @($map['CPC_LOW_USAGE']) | Should -Contain 'Cloud PC Review'
+        @($map['PIM_COMPLIANCE']) | Should -Not -Contain 'Unlicensed CA Scope' -Because '110''s $categoryFor returns it only for CA_COMPLIANCE, CA_MDO_COMBINED and RISK_CA_COMPLIANCE'
+        @($map['MDO_COMPLIANCE']) | Should -Not -Contain 'Unlicensed CA Scope'
+        @($map['CA_COMPLIANCE']) | Should -Contain 'Unlicensed CA Scope'
+        @($map['PIM_COMPLIANCE']) | Should -Contain 'Shared Mailbox Compliance' -Because 'the helper''s first clause tests no tag, so it applies to every caller'
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' -and $_.Category -eq 'Unlicensed CA Scope' }).Count | Should -Be 0 -Because 'the scanner itself must not emit the artefact (the lockstep derives from it)'
+        @($script:catPairs.Pairs | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' -and $_.Category -eq 'Dormant Cloud PC' }).Count | Should -Be 0
+        # the reachable shape 110 documents (unlicensed PIM + CA: CA wins at Priority 109, PIM was emitted first)
+        Get-LoaPrimaryTag -AllTags 'PIM_COMPLIANCE; CA_COMPLIANCE' -Category 'Unlicensed CA Scope' | Should -BeExactly 'CA_COMPLIANCE'
+        Get-LoaPrimaryTag -AllTags 'PIM_COMPLIANCE; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'PIM_COMPLIANCE'
+    }
+
+    It 'the scanner''s branch rule: arms of one if statement exclude, sibling if blocks pair, a tag-only arm inherits the header (fixture scenario, cubic on PR #402)' {
+        $dir = Join-Path $TestDrive 'scanner-fixture'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        @'
+@{
+    Tag = 'HEADER_TAG'; Category = 'Header Category'; Tier = 2; Confidence = 'Medium'; Priority = 500
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $rec = [Recommendation]::new()
+        if ($ctx.A) {
+            $rec.Tag = 'ARM_ONE_TAG'
+            $rec.Category = 'Arm One Category'
+        } elseif ($ctx.B) {
+            $rec.Tag = 'ARM_TWO_TAG'
+        } else {
+            $rec.Category = 'Else Category'
+        }
+        $results.Add($rec)
+        $rec2 = [Recommendation]::new()
+        if ($ctx.C) { $rec2.Tag = 'SIBLING_TAG' }
+        if ($ctx.D) { $rec2.Category = 'Sibling Category' }
+        $results.Add($rec2)
+        return $results
+    }
+}
+'@ | Set-Content (Join-Path $dir '999-Fixture.ps1') -Encoding utf8
+        $r = Get-ScenarioTagCategoryPairs -ScenarioDir $dir
+        $r.Unresolved | Should -BeNullOrEmpty
+        $set = @($r.Pairs | ForEach-Object { "$($_.Tag)|$($_.Category)" } | Sort-Object -Unique)
+        $set | Should -Contain 'HEADER_TAG|Header Category'
+        $set | Should -Contain 'ARM_ONE_TAG|Arm One Category' -Because 'a tag and a category in the same arm pair'
+        $set | Should -Not -Contain 'ARM_TWO_TAG|Arm One Category' -Because 'two arms of one if statement are exclusive'
+        $set | Should -Not -Contain 'ARM_TWO_TAG|Else Category' -Because 'a clause and the else are exclusive'
+        $set | Should -Contain 'ARM_TWO_TAG|Header Category' -Because 'a tag-only arm inherits the scenario-level category'
+        $set | Should -Contain 'HEADER_TAG|Else Category' -Because 'a category-only arm belongs to the header tag'
+        $set | Should -Contain 'SIBLING_TAG|Sibling Category' -Because 'independent sibling if blocks can both hold, so they pair'
+        $set | Should -Not -Contain 'SIBLING_TAG|Arm One Category' -Because 'a different rec block never pairs'
+    }
+
+    It 'a multi-category tag matches any of its categories; two tags of the row category keep emission order (the winner rule''s tie-break)' {
+        Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Unlicensed CA Scope' | Should -BeExactly 'CA_COMPLIANCE'
+        Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'CA_COMPLIANCE'
+        Get-LoaPrimaryTag -AllTags 'SHARED_MAILBOX; SHARED_MAILBOX_HOLD' -Category 'Shared Mailbox' | Should -BeExactly 'SHARED_MAILBOX'
+        Get-LoaPrimaryTag -AllTags 'SHARED_MAILBOX_HOLD; SHARED_MAILBOX' -Category 'Shared Mailbox' | Should -BeExactly 'SHARED_MAILBOX_HOLD'
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- Shared Mailbox tile TagKey lockstep (adversarial review item 2, 2026-07-19)' {
     # SHARED_MAILBOX_RETAIN (020's retain-only branches, DR-016) is a live emitted tag with
     # RouteMap 'info' and no home in the "Shared Mailbox" tile's TagKey array. Without this

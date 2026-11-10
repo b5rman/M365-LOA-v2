@@ -1272,3 +1272,103 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
         $text | Should -BeLike '*Holders, 1-2 active days*Copilot interactions dated on 1-2 days*'
     }
 }
+
+# ════════════════════════════════════════════════════════════════
+# The .txt parser and the display rows of 2026-11-09: the residual line is additive but not a category item,
+# the [view] lines after the subtotal are never items (plan docs/exec-display-rows-plan-2026-11-09.md, R4)
+# ════════════════════════════════════════════════════════════════
+Describe 'M365-AssessmentDoc.ps1 -- the .txt parser skips the residual line and the detail views (2026-11-09)' {
+    BeforeAll {
+        function script:Invoke-DrTxtParse {
+            param([string[]]$TxtLines)
+            $startIdx = $script:docSrc.IndexOf('function Get-LineValue([string]$line) {')
+            $endIdx   = $script:docSrc.IndexOf('Override financial data from HTML heatmap')
+            if ($startIdx -lt 0 -or $endIdx -lt 0 -or $endIdx -le $startIdx) {
+                throw 'Could not locate the .txt parse loop anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness'
+            }
+            $blockText = $script:docSrc.Substring($startIdx, $endIdx - $startIdx)
+            $lines = @($TxtLines)
+            $CustomerName = 'Contoso'
+            $sb = [scriptblock]::Create("Set-StrictMode -Version Latest`n" + $blockText + "`n`$result")
+            & $sb
+        }
+        $euro = [string][char]0x20AC
+        # A .txt in the shape SummaryEngine writes since 2026-11-09: a twin row in each section, a count-only review
+        # line, the residual line before each subtotal, the detail views after the Tier 2 subtotal, the Other block.
+        $script:drTxt = @(
+            'M365 LICENSE ASSESSMENT SUMMARY'
+            '2026-11-09'
+            'Report Period: D90'
+            'Tenant: contoso.com'
+            '================================================================'
+            'EXECUTIVE FINANCIAL SUMMARY'
+            "  Total Annual M365 Spend      : ${euro}9.940,80"
+            "  Estimated Optimization Potential   : ${euro}1.000,00  (10.1% of annual spend)"
+            ''
+            '  TIER 1 -- Quick Wins:'
+            "    Disabled accounts (sign-in blocked) : ${euro}300,00  (1 accounts)"
+            "    Shared mailbox (no license needed <50 GB) : ${euro}104,40  (1 accounts)"
+            "    Savings from other findings on review-only accounts : ${euro}50,00  (1 accounts, an overlapping subset of the rows above)"
+            '    ----------------------------------------'
+            "    Tier 1 Subtotal             : ${euro}454,40/yr  (4.6%)"
+            ''
+            '  TIER 2 -- Right-Sizing Opportunities:'
+            "    Disabled accounts (sign-in blocked) : ${euro}40,00  (1 accounts)"
+            "    Admin review (admin on paid productivity SKU) : 1 accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)"
+            "    Savings from other findings on review-only accounts : ${euro}25,00  (1 accounts, an overlapping subset of the rows above)"
+            '    ----------------------------------------'
+            "    Tier 2 Subtotal             : ${euro}65,00/yr  (0.7%)"
+            '    Detail views -- overlap with totals; do not add:'
+            "    [view] O365 E1 -> Biz Basic (same features, lower cost) : ${euro}12,00  (1 users)"
+            "    [view] F-License blocked -> E1/Basic alternative : ${euro}0,00  (0 users)"
+            "    Security Gap : ${euro}70,00  (1 accounts)"
+            "    Other savings (Tier-3-primary users' secondary reclaim) : ${euro}70,00/yr  (0.7%) -- included in Estimated Optimization Potential"
+            ''
+            '================================================================'
+            ''
+            'COST ANALYSIS (EUR):'
+            "  Total monthly spend         : ${euro}828,40"
+            "  Total annual spend          : ${euro}9.940,80"
+        )
+    }
+
+    It 'reads every category line of both sections as an item and the subtotals as before' {
+        $r = Invoke-DrTxtParse $script:drTxt
+        $euro = [string][char]0x20AC
+        @($r.tier1.items).Count | Should -Be 2 -Because 'the two Tier 1 category lines'
+        @($r.tier1.items.category) | Should -Contain 'Disabled accounts (sign-in blocked)'
+        @($r.tier1.items.category) | Should -Contain 'Shared mailbox (no license needed <50 GB)'
+        $r.tier1.subtotal | Should -Be "${euro}454,40/yr"
+        @($r.tier2.items).Count | Should -Be 1 -Because 'the Tier 2 Disabled line; the count-only review line has no euro sign and is no item'
+        $r.tier2.items[0].category | Should -Be 'Disabled accounts (sign-in blocked)'
+        $r.tier2.items[0].amount | Should -Be "${euro}40,00"
+        $r.tier2.items[0].count | Should -Be '1'
+        $r.tier2.subtotal | Should -Be "${euro}65,00/yr"
+        $r.otherSavings | Should -Be "${euro}70,00"
+    }
+
+    It 'the residual line is NOT a tier item in either section (it is additive to the subtotal, not a category row), and the [view] lines and the Other block never become items' {
+        $r = Invoke-DrTxtParse $script:drTxt
+        @($r.tier1.items.category) | Should -Not -Contain 'Savings from other findings on review-only accounts'
+        @($r.tier2.items.category) | Should -Not -Contain 'Savings from other findings on review-only accounts'
+        foreach ($cat in @($r.tier1.items.category) + @($r.tier2.items.category)) {
+            $cat | Should -Not -Match '^\[view\]'
+            $cat | Should -Not -Be 'Security Gap'
+        }
+    }
+
+    It 'the skip is the residual line''s own label, not every line with "savings" in it (a category line that mentions savings stays an item)' {
+        $euro = [string][char]0x20AC
+        $lines = @($script:drTxt)
+        $i = [array]::IndexOf($lines, "    Disabled accounts (sign-in blocked) : ${euro}40,00  (1 accounts)")
+        $i | Should -BeGreaterThan -1
+        $lines[$i] = "    Savings review for Exchange Plan 2 : ${euro}40,00  (1 accounts)"
+        $r = Invoke-DrTxtParse $lines
+        @($r.tier2.items.category) | Should -Contain 'Savings review for Exchange Plan 2'
+        @($r.tier2.items.category) | Should -Not -Contain 'Savings from other findings on review-only accounts'
+    }
+
+    It 'the parser source carries the skip in both section handlers (source pin, so a refactor cannot drop one)' {
+        ([regex]::Matches($script:docSrc, [regex]::Escape("-notmatch '^Savings from other findings'"))).Count | Should -Be 2
+    }
+}
