@@ -148,7 +148,7 @@ BeforeAll {
         param([string]$Html, [string[]]$Tags)
         $routeMap = Get-AswJsBlock $Html 'const TAG_ROUTE_MAP =' 'const TAG_NEVER_PRIMARY_WITH_PEERS ='
         $neverMap = Get-AswJsBlock $Html 'const TAG_NEVER_PRIMARY_WITH_PEERS =' 'const TAG_LABEL_STYLE_MAP ='
-        $routeOf = Get-AswJsBlock $Html 'const TAG_ROUTE_MAP_UC = {};' 'let tileAmount = 0'
+        $routeOf = Get-AswJsBlock $Html 'const TAG_ROUTE_MAP_UC = {};' 'let tileCents = 0'
         $path = Join-Path $TestDrive ('archive-route-' + [guid]::NewGuid().ToString('N') + '.js')
         $result = "$path.json"
         $js = @($routeMap, $neverMap, $routeOf,
