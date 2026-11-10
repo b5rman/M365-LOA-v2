@@ -238,6 +238,80 @@ Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Code
         $set | Should -Not -Contain 'SIBLING_TAG|Arm One Category' -Because 'a different rec block never pairs'
     }
 
+    It 'the scanner''s argument-aware helper reading evaluates a parameter test under -or and -not, never as a conjunction or un-negated (fixture scenario, display rows PR 2)' {
+        # Until the display rows PR 2 every parameter test in one condition was read as a conjunction, and a negated test
+        # as if it were not negated: `$tag -eq 'OR_ONE' -or $tag -eq 'OR_TWO'` never held for either tag (OR_TWO lost
+        # 'Or Category' and gained the else's), and `-not ($tag -in ...)` held exactly where it does not. Both were
+        # invented certainty. The reading is now three-valued: a parameter test is true or false for the argument,
+        # anything else is unknown; -and / -or / -not combine those, a clause is taken when its condition can hold and
+        # surely taken only when it must.
+        $dir = Join-Path $TestDrive 'scanner-or-not'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        @'
+@{
+    Tag = 'HEADER_TAG'; Category = 'Header Category'; Tier = 3; Confidence = 'Medium'; Priority = 501
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        $categoryFor = {
+            param([string]$tag)
+            if ($tag -eq 'OR_ONE' -or $tag -eq 'OR_TWO') { return 'Or Category' }
+            elseif (-not ($tag -in @('NOT_TAG', 'MIX_TAG'))) { return 'Not Category' }
+            elseif ($ctx.Flag -or $tag -eq 'MIX_TAG') { return 'Mix Category' }
+            else { return 'Else Category' }
+        }
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $a = [Recommendation]::new(); $a.Tag = 'OR_TWO'; $a.Category = & $categoryFor 'OR_TWO'; $results.Add($a)
+        $b = [Recommendation]::new(); $b.Tag = 'NOT_TAG'; $b.Category = & $categoryFor 'NOT_TAG'; $results.Add($b)
+        $c = [Recommendation]::new(); $c.Tag = 'OTHER_TAG'; $c.Category = & $categoryFor 'OTHER_TAG'; $results.Add($c)
+        $d = [Recommendation]::new(); $d.Tag = 'MIX_TAG'; $d.Category = & $categoryFor 'MIX_TAG'; $results.Add($d)
+        return $results
+    }
+}
+'@ | Set-Content (Join-Path $dir '998-OrNot.ps1') -Encoding utf8
+        $r = Get-ScenarioTagCategoryPairs -ScenarioDir $dir
+        $r.Unresolved | Should -BeNullOrEmpty
+        $cats = { param($t) @($r.Pairs | Where-Object { $_.Tag -eq $t } | ForEach-Object { $_.Category } | Sort-Object -Unique) }
+        (& $cats 'OR_TWO') | Should -Be @('Or Category') -Because 'the -or test holds for OR_TWO and is the whole condition, so the clause is surely taken'
+        (& $cats 'OTHER_TAG') | Should -Be @('Not Category') -Because 'the negated -in test holds for a tag outside the list, surely'
+        (& $cats 'NOT_TAG') | Should -Be @('Else Category', 'Mix Category') -Because 'the negation fails for NOT_TAG; the third condition reads runtime state (unknown), so it may be taken and the else stays reachable'
+        (& $cats 'MIX_TAG') | Should -Be @('Mix Category') -Because 'unknown -or true is true: the third clause is surely taken'
+    }
+
+    It 'the scanner reports a parameter test it cannot evaluate instead of inventing a category, and reads a literal switch as every case (the documented, deliberate over-approximation)' {
+        $dir = Join-Path $TestDrive 'scanner-unresolved-switch'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        @'
+@{
+    Tag = 'HEADER_TAG'; Category = 'Header Category'; Tier = 3; Confidence = 'Medium'; Priority = 502
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        $likeFor = {
+            param([string]$tag)
+            if ($tag -like 'LIKE_*') { return 'Like Category' }
+            return 'Plain Category'
+        }
+        $switchFor = {
+            param([string]$tag)
+            switch ($tag) {
+                'SW_ONE' { 'Switch One' }
+                'SW_TWO' { 'Switch Two' }
+                default  { 'Switch Default' }
+            }
+        }
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $a = [Recommendation]::new(); $a.Tag = 'LIKE_TAG'; $a.Category = & $likeFor 'LIKE_TAG'; $results.Add($a)
+        $b = [Recommendation]::new(); $b.Tag = 'SW_ONE'; $b.Category = & $switchFor 'SW_ONE'; $results.Add($b)
+        return $results
+    }
+}
+'@ | Set-Content (Join-Path $dir '997-Unresolved.ps1') -Encoding utf8
+        $r = Get-ScenarioTagCategoryPairs -ScenarioDir $dir
+        @($r.Unresolved | Where-Object { $_ -match "-like 'LIKE_\*'" }).Count | Should -Be 1 -Because 'a parameter test outside -in/-notin/-eq/-ne fails the lockstep instead of widening or narrowing the map'
+        @($r.Pairs | Where-Object { $_.Tag -eq 'LIKE_TAG' -and $_.Category -eq 'Like Category' }).Count | Should -Be 0 -Because 'nothing is concluded from a test the scanner did not understand'
+        $sw = @($r.Pairs | Where-Object { $_.Tag -eq 'SW_ONE' } | ForEach-Object { $_.Category } | Sort-Object -Unique)
+        $sw | Should -Be @('Switch Default', 'Switch One', 'Switch Two') -Because 'switch cases are not evaluated against the argument: every case and the default count, a superset by design'
+    }
+
     It 'a multi-category tag matches any of its categories; two tags of the row category keep emission order (the winner rule''s tie-break)' {
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Unlicensed CA Scope' | Should -BeExactly 'CA_COMPLIANCE'
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'CA_COMPLIANCE'

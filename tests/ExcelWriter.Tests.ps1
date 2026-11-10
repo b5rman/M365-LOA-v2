@@ -732,7 +732,8 @@ Describe 'Primary-tag derivation is a SHARED helper, not a KEEP-IN-SYNC copy (cu
     }
 
     It 'M365-Heatmap.ps1 derives the primary tag via the shared Get-LoaPrimaryTag helper' {
-        $script:heatmapText | Should -Match '\$firstTag\s*=\s*Get-LoaPrimaryTag\s+-AllTags\s+\$rawAllTags'
+        # Display rows PR 2: the tiles resolve each row's route once (the per-row cache), against the row's own category.
+        $script:heatmapText | Should -Match '\$_p\s*=\s*Get-LoaPrimaryTag\s+-AllTags\s+"\$\(\$_r\.''All Tags''\)"\s+-Category\s+"\$\(\$_r\.''Assessment Category''\)"'
     }
 
     It 'Neither file re-inlines its own first-tag split (the drift class the shared helper removes)' {
@@ -1054,5 +1055,88 @@ Describe 'Export-LicenseOptimizationXlsx -- the Spend tier and the Unassessed Li
             [double]$ws.Cells[2, $cols['Unassessed Licence Claimed (EUR)']].Value | Should -Be 0
             $ws.Column($cols['Unassessed Licence Claimed (EUR)']).Style.Numberformat.Format | Should -Be ([char]0x20AC + '#,##0.00')
         } finally { $pkg.Dispose() }
+    }
+}
+
+# -- Display rows PR 2: the Assessments pivot resolves each row's primary against its own category --
+# 150-CloudPcUtilization emits DATA_GAP at rec Priority 282 from file position 150, ahead of 176's PBI_SHELFWARE at
+# Priority 176, so a Power BI Activity Review row can read 'DATA_GAP; PBI_SHELFWARE'. The tag-order proxy takes
+# DATA_GAP (route info) as the primary and blanks the Pro saving the row's own card earned. The row's category names
+# its winner exactly (Get-LoaPrimaryTag -Category), the reading SummaryEngine (PR #402) and the heatmap (PR 2) use.
+# The pivot block is lifted from Export-LicenseOptimizationXlsx by AST and run in ExcelWriter's module scope, so this
+# runs without ImportExcel; the workbook Describes above exercise the same block end to end where ImportExcel exists.
+Describe 'Assessments pivot: the primary is resolved against the row''s own category (display rows PR 2)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ExcelWriter.psm1" -Force -DisableNameChecking -WarningAction SilentlyContinue
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot\..\modules\ExcelWriter.psm1").Path, [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Export-LicenseOptimizationXlsx' }, $true)
+        $assign = $fn.Body.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$recPivot' }, $true)
+        $script:pivotCode = $assign.Extent.Text
+        function script:Invoke-PivotBlock {
+            param([array]$Rows)
+            & (Get-Module ExcelWriter) {
+                param($UserRows, $Code)
+                $_routeMap = (Get-LoaTagDisplay).RouteMap
+                . ([scriptblock]::Create($Code))
+                $recPivot
+            } $Rows $script:pivotCode
+        }
+        function script:New-PivotRow {
+            param([string]$Category, [string]$Tags, [decimal]$Savings, [string]$Tier = '2')
+            [PSCustomObject]@{ 'User Principal Name' = "p$([guid]::NewGuid().ToString('N').Substring(0, 6))@example.invalid"; 'Assessment Category' = $Category; 'All Tags' = $Tags; 'Estimated Annual Savings (EUR)' = $Savings; 'Assessment Tier' = $Tier }
+        }
+    }
+
+    It 'non-vacuity: the real pivot assignment was lifted from Export-LicenseOptimizationXlsx' {
+        $script:pivotCode | Should -Match '^\$recPivot = @\(\$UserRows'
+        $script:pivotCode | Should -Match 'Get-LoaPrimaryTag'
+    }
+
+    It 'books the Power BI Pro saving behind a leading DATA_GAP on Power BI Activity Review' {
+        $pivot = @(Invoke-PivotBlock -Rows @(
+            (New-PivotRow -Category 'Power BI Activity Review' -Tags 'DATA_GAP; PBI_SHELFWARE' -Savings 113.40)
+            (New-PivotRow -Category 'Dormant' -Tags 'DORMANT' -Savings 50 -Tier '1')
+        ))
+        $pbi = @($pivot | Where-Object { $_.'Assessment Category' -eq 'Power BI Activity Review' })
+        $pbi.Count | Should -Be 1
+        $pbi[0].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]113.40) -Because 'PBI_SHELFWARE, the row''s own category''s tag, routes savings'
+    }
+
+    It 'CONTROL: a Data Gap row led by DATA_GAP still classifies under its own info route (blank)' {
+        $pivot = @(Invoke-PivotBlock -Rows @((New-PivotRow -Category 'Data Gap' -Tags 'DATA_GAP; INACTIVE_ADDON' -Savings 27.72 -Tier '3')))
+        $dg = @($pivot | Where-Object { $_.'Assessment Category' -eq 'Data Gap' })
+        $dg[0].'Estimated Annual Savings (EUR)' | Should -BeNullOrEmpty
+    }
+
+    It 'source: the pivot passes the row''s category to Get-LoaPrimaryTag' {
+        $script:pivotCode | Should -Match '\$firstTag\s*=\s*Get-LoaPrimaryTag\s+-AllTags\s+\$rawAllTags\s+-Category\s+'
+    }
+
+    It 'a session holding a TagDisplay whose Get-LoaPrimaryTag lacks -Category is reloaded by the import guard (capability probe, not a name probe)' {
+        # The name-only probe was satisfied by a TagDisplay from before 2026-11-09 (Get-LoaPrimaryTag without -Category),
+        # so the pivot's -Category call failed to bind and aborted Stage 6 -- the class cubic raised on PR #402 for
+        # SummaryEngine. Clean child pwsh, probe from ExcelWriter's module scope, where the pivot runs.
+        $modDir = (Resolve-Path "$PSScriptRoot\..\modules").Path
+        $childPath = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-nocategory-tagdisplay-{0}.ps1" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $childBody = @'
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('loa-nocat-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+Copy-Item (Join-Path '__MODDIR__' '*.psm1') $tmp
+Set-Content -Path (Join-Path $tmp 'TagDisplay.psm1') -Encoding UTF8 -Value @(
+    'function Get-LoaTagDisplay { @{ DisplayMap = @{}; RouteMap = @{} } }'
+    'function Get-LoaPrimaryTag { param([string]$AllTags) ($AllTags -split ";")[0].Trim() }'
+    'Export-ModuleMember -Function Get-LoaTagDisplay, Get-LoaPrimaryTag'
+)
+Import-Module (Join-Path $tmp 'TagDisplay.psm1') -Force -WarningAction SilentlyContinue
+Copy-Item (Join-Path '__MODDIR__' 'TagDisplay.psm1') (Join-Path $tmp 'TagDisplay.psm1') -Force
+Import-Module (Join-Path $tmp 'ExcelWriter.psm1') -Force -DisableNameChecking -WarningAction SilentlyContinue
+& (Get-Module ExcelWriter) { $c = Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue; [bool]($c -and $c.Parameters.ContainsKey('Category')) }
+Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+'@
+        Set-Content -Path $childPath -Value $childBody.Replace('__MODDIR__', $modDir) -Encoding UTF8
+        try {
+            $probe = pwsh -NoProfile -NonInteractive -File $childPath
+            $probe | Should -Contain 'True'
+        } finally { Remove-Item $childPath -Force -ErrorAction SilentlyContinue }
     }
 }

@@ -199,6 +199,13 @@ function Resolve-ScenarioCategoryValue {
         if ($Node.ElseClause) { Resolve-ScenarioCategoryValue $Node.ElseClause $FileAst $Values $Unresolved }
         return
     }
+    if ($Node -is "$L.SwitchStatementAst") {
+        # Every case body and the default (display rows PR 2). The cases are NOT evaluated against a helper's argument:
+        # a deliberate over-approximation (a superset of the categories a rec can carry), pinned by tests/TagDisplay.Tests.ps1.
+        foreach ($clause in $Node.Clauses) { Resolve-ScenarioCategoryValue -Node $clause.Item2 -FileAst $FileAst -Values $Values -Unresolved $Unresolved }
+        if ($Node.Default) { Resolve-ScenarioCategoryValue -Node $Node.Default -FileAst $FileAst -Values $Values -Unresolved $Unresolved }
+        return
+    }
     if ($Node -is "$L.CommandAst" -and $Node.InvocationOperator -eq 'Ampersand' -and
         $Node.CommandElements[0] -is "$L.VariableExpressionAst") {
         $helperName = $Node.CommandElements[0].VariablePath.UserPath
@@ -307,11 +314,13 @@ function Get-ScenarioTagCategoryPairs {
         A .Category written as `& $helper 'TAG'` (110-ComplianceGaps' $categoryFor) resolves
         ARGUMENT-AWARE: inside the helper, an if-clause whose condition tests the parameter
         against literals (`$tag -in @(...)`, `-notin`, `-eq`, `-ne`) contributes its literals only
-        when the test holds for that argument; a clause without a parameter test contributes
-        always; later clauses and the else stay reachable unless a clause's condition IS a
-        holding parameter test (a condition that also reads runtime state may not be taken);
-        any other form of parameter test is reported as unresolved so a new shape fails the
-        lockstep instead of widening the map. Other right-hand sides (a literal, an if/else
+        when the condition can hold for that argument; a clause without a parameter test contributes
+        always; later clauses and the else stay reachable unless a clause's condition must hold.
+        The reading is three-valued (display rows PR 2): a parameter test is true or false for the
+        argument, a term reading runtime state is unknown, and -and / -or / -not combine them (a
+        condition that also reads runtime state may not be taken). Any other form of parameter test
+        is reported as unresolved so a new shape fails the lockstep instead of widening or narrowing
+        the map. A switch is read as every case and its default (a deliberate over-approximation). Other right-hand sides (a literal, an if/else
         of literals, a helper called without a literal argument) resolve through
         Resolve-ScenarioCategoryValue. A .Tag written as `if (...) { 'X' } else { 'Y' }`
         contributes both literals.
@@ -366,31 +375,63 @@ function Get-ScenarioTagCategoryPairs {
         return $true
     }
     $literalTest = {
-        # evaluates `<param> -in @(...)` / -notin / -eq / -ne against a literal argument; $null when the condition
-        # does not test the parameter at all; throws on any other parameter test (reported as unresolved)
+        # Three-valued reading of one clause condition for one literal argument (display rows PR 2). A test of the
+        # parameter -- `<param> -in @(...)` / -notin / -eq / -ne against literals -- is 'T' or 'F' for the argument; a
+        # term that does not read the parameter is 'U' (runtime state the scanner cannot know); -and, -or and -not
+        # combine them (-and: an F decides, else a U leaves it open; -or: a T decides, else a U leaves it open; -not swaps
+        # T and F). Until PR 2 every parameter test in a condition was read as a conjunction and a negated test as if it
+        # were not negated -- invented certainty both ways. Returns $null when the condition does not read the parameter
+        # at all; throws on any other use of the parameter (reported as unresolved, so a new shape fails the lockstep
+        # instead of widening or narrowing the map). Holds = the clause can be taken (T or U); Certain = it must be (T).
         param($Condition, [string]$ParamName, [string]$Arg)
         $pn = $ParamName   # read once here: the analyzer does not see a use inside the FindAll scriptblocks below
-        $refs = @($Condition.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq $pn }, $true))
-        if ($refs.Count -eq 0) { return $null }
-        $bins = @($Condition.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and
-            $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq $pn }, $true))
-        if ($bins.Count -ne $refs.Count) { throw "parameter test not understood: $($Condition.Extent.Text)" }
-        $results = foreach ($b in $bins) {
-            $lits = @($b.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
-            if ($lits.Count -eq 0) { throw "parameter test without literals: $($b.Extent.Text)" }
-            switch ($b.Operator) {
-                'Iin'    { $Arg -in $lits }
-                'Inotin' { $Arg -notin $lits }
-                'Ieq'    { $Arg -eq $lits[0] }
-                'Ine'    { $Arg -ne $lits[0] }
-                default  { throw "parameter operator not understood: $($b.Extent.Text)" }
+        $argValue = $Arg   # likewise for the argument, read inside $eval
+        $readsParam = { param($Node) @($Node.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq $pn }, $true)).Count -gt 0 }
+        if (-not (& $readsParam $Condition)) { return $null }
+        $eval = $null
+        $eval = {
+            param($Node)
+            if ($Node -is [System.Management.Automation.Language.PipelineAst] -and $Node.PipelineElements.Count -eq 1) { return (& $eval $Node.PipelineElements[0]) }
+            if ($Node -is [System.Management.Automation.Language.CommandExpressionAst]) { return (& $eval $Node.Expression) }
+            if ($Node -is [System.Management.Automation.Language.ParenExpressionAst]) { return (& $eval $Node.Pipeline) }
+            if ($Node -is [System.Management.Automation.Language.UnaryExpressionAst] -and "$($Node.TokenKind)" -in @('Not', 'Exclaim')) {
+                $c = & $eval $Node.Child
+                if ($c -eq 'T') { return 'F' }
+                if ($c -eq 'F') { return 'T' }
+                return 'U'
             }
+            if ($Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and "$($Node.Operator)" -in @('And', 'Or')) {
+                $l = & $eval $Node.Left
+                $r = & $eval $Node.Right
+                if ("$($Node.Operator)" -eq 'And') {
+                    if ($l -eq 'F' -or $r -eq 'F') { return 'F' }
+                    if ($l -eq 'U' -or $r -eq 'U') { return 'U' }
+                    return 'T'
+                }
+                if ($l -eq 'T' -or $r -eq 'T') { return 'T' }
+                if ($l -eq 'U' -or $r -eq 'U') { return 'U' }
+                return 'F'
+            }
+            if (-not (& $readsParam $Node)) { return 'U' }
+            if ($Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+                $Node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.Left.VariablePath.UserPath -eq $pn -and
+                -not (& $readsParam $Node.Right)) {
+                $lits = @($Node.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+                if ($lits.Count -eq 0) { throw "parameter test without literals: $($Node.Extent.Text)" }
+                $v = switch ("$($Node.Operator)") {
+                    'Iin'    { $argValue -in $lits }
+                    'Inotin' { $argValue -notin $lits }
+                    'Ieq'    { $argValue -eq $lits[0] }
+                    'Ine'    { $argValue -ne $lits[0] }
+                    default  { throw "parameter operator not understood: $($Node.Extent.Text)" }
+                }
+                if ($v) { return 'T' }
+                return 'F'
+            }
+            throw "parameter test not understood: $($Node.Extent.Text)"
         }
-        # several tests on the parameter in one condition: all must hold (a conjunction is the only shape in use).
-        # Certain = the condition IS the parameter test (nothing else decides), so a holding clause is surely taken.
-        $holds = (@($results | Where-Object { -not $_ }).Count -eq 0)
-        $certain = $holds -and $bins.Count -eq 1 -and $Condition.Extent.Text.Trim() -eq $bins[0].Extent.Text.Trim()
-        return @{ Holds = $holds; Certain = $certain }
+        $value = & $eval $Condition
+        return @{ Holds = ($value -ne 'F'); Certain = ($value -eq 'T') }
     }
     foreach ($file in (Get-ChildItem $ScenarioDir -Filter '*.ps1')) {
         $parseErrors = $null
