@@ -187,9 +187,13 @@ Describe 'generate-report.js -- tier tables render countOnly/advisory + the reco
         $script:jsSrc.Contains('if (item.advisory) return `${item.amount} (advisory — not in subtotal)`;') | Should -BeTrue
     }
 
-    It 'Both Tier 1 and Tier 2 tables route their amount cell through tierAmountCell(), not the raw item.amount' {
-        $script:jsSrc.Contains('tier1Items.map(i => [i.category, tierAmountCell(i), i.count])') | Should -BeTrue
-        $script:jsSrc.Contains('tier2Items.map(i => [i.category, tierAmountCell(i), i.count])') | Should -BeTrue
+    It 'Both Tier 1 and Tier 2 tables (and, since the display rows PR 2, the Other table) route their amount cell through tierAmountCell(), not the raw item.amount' {
+        # Display rows PR 2: the three tier tables share tierRows(), which adds the co-fired caption and the residual's
+        # overlapping-subset count around the same tierAmountCell() amount cell.
+        $script:jsSrc.Contains('capText(tierAmountCell(i)),') | Should -BeTrue
+        $script:jsSrc.Contains('tierRows(tier1Items)') | Should -BeTrue
+        $script:jsSrc.Contains('tierRows(tier2Items)') | Should -BeTrue
+        $script:jsSrc.Contains('tierRows(otherItems)') | Should -BeTrue
         $script:jsSrc.Contains('tier1Items.map(i => [i.category, i.amount, i.count])') | Should -BeFalse
         $script:jsSrc.Contains('tier2Items.map(i => [i.category, i.amount, i.count])') | Should -BeFalse
     }
@@ -1277,7 +1281,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
 # The .txt parser and the display rows of 2026-11-09: the residual line is additive but not a category item,
 # the [view] lines after the subtotal are never items (plan docs/exec-display-rows-plan-2026-11-09.md, R4)
 # ════════════════════════════════════════════════════════════════
-Describe 'M365-AssessmentDoc.ps1 -- the .txt parser skips the residual line and the detail views (2026-11-09)' {
+Describe 'M365-AssessmentDoc.ps1 -- the .txt parser reads the residual line as an additive item and skips the detail views (2026-11-09; residual restored by the display rows PR 2)' {
     BeforeAll {
         function script:Invoke-DrTxtParse {
             param([string[]]$TxtLines)
@@ -1335,26 +1339,34 @@ Describe 'M365-AssessmentDoc.ps1 -- the .txt parser skips the residual line and 
     It 'reads every category line of both sections as an item and the subtotals as before' {
         $r = Invoke-DrTxtParse $script:drTxt
         $euro = [string][char]0x20AC
-        @($r.tier1.items).Count | Should -Be 2 -Because 'the two Tier 1 category lines'
+        @($r.tier1.items).Count | Should -Be 3 -Because 'the two Tier 1 category lines and the Tier 1 residual line (display rows PR 2)'
         @($r.tier1.items.category) | Should -Contain 'Disabled accounts (sign-in blocked)'
         @($r.tier1.items.category) | Should -Contain 'Shared mailbox (no license needed <50 GB)'
         $r.tier1.subtotal | Should -Be "${euro}454,40/yr"
-        @($r.tier2.items).Count | Should -Be 1 -Because 'the Tier 2 Disabled line; the count-only review line has no euro sign and is no item'
+        @($r.tier2.items).Count | Should -Be 2 -Because 'the Tier 2 Disabled line and the Tier 2 residual line; the count-only review line has no euro sign and is no item'
         $r.tier2.items[0].category | Should -Be 'Disabled accounts (sign-in blocked)'
         $r.tier2.items[0].amount | Should -Be "${euro}40,00"
         $r.tier2.items[0].count | Should -Be '1'
         $r.tier2.subtotal | Should -Be "${euro}65,00/yr"
         $r.otherSavings | Should -Be "${euro}70,00"
+        $r.other.subtotal | Should -Be "${euro}70,00"
     }
 
-    It 'the residual line is NOT a tier item in either section (it is additive to the subtotal, not a category row), and the [view] lines and the Other block never become items' {
+    It 'the residual line is an additive item once per section, flagged residual (display rows PR 2), the [view] lines never become items, and the Other rows land in the Other table, not in Tier 2' {
+        $euro = [string][char]0x20AC
         $r = Invoke-DrTxtParse $script:drTxt
-        @($r.tier1.items.category) | Should -Not -Contain 'Savings from other findings on review-only accounts'
-        @($r.tier2.items.category) | Should -Not -Contain 'Savings from other findings on review-only accounts'
-        foreach ($cat in @($r.tier1.items.category) + @($r.tier2.items.category)) {
-            $cat | Should -Not -Match '^\[view\]'
-            $cat | Should -Not -Be 'Security Gap'
+        foreach ($sec in @($r.tier1, $r.tier2)) {
+            $res = @(@($sec.items) | Where-Object { $_['residual'] })
+            $res.Count | Should -Be 1
+            $res[0].category | Should -Be 'Savings from other findings on review-only accounts'
         }
+        (@(@($r.tier1.items) | Where-Object { $_['residual'] })[0]).amount | Should -Be "${euro}50,00"
+        (@(@($r.tier2.items) | Where-Object { $_['residual'] })[0]).amount | Should -Be "${euro}25,00"
+        foreach ($cat in @($r.tier1.items.category) + @($r.tier2.items.category) + @($r.other.items.category)) {
+            $cat | Should -Not -Match '^\[view\]'
+        }
+        @($r.tier1.items.category) + @($r.tier2.items.category) | Should -Not -Contain 'Security Gap'
+        @($r.other.items.category) | Should -Be @('Security Gap')
     }
 
     It 'the skip is the residual line''s own label, not every line with "savings" in it (a category line that mentions savings stays an item)' {
@@ -1364,11 +1376,406 @@ Describe 'M365-AssessmentDoc.ps1 -- the .txt parser skips the residual line and 
         $i | Should -BeGreaterThan -1
         $lines[$i] = "    Savings review for Exchange Plan 2 : ${euro}40,00  (1 accounts)"
         $r = Invoke-DrTxtParse $lines
-        @($r.tier2.items.category) | Should -Contain 'Savings review for Exchange Plan 2'
-        @($r.tier2.items.category) | Should -Not -Contain 'Savings from other findings on review-only accounts'
+        $item = @(@($r.tier2.items) | Where-Object { $_.category -eq 'Savings review for Exchange Plan 2' })
+        $item.Count | Should -Be 1 -Because 'a category line that mentions savings stays an ordinary item'
+        $item[0]['residual'] | Should -BeNullOrEmpty -Because 'only the residual line''s own label marks the residual'
     }
 
-    It 'the parser source carries the skip in both section handlers (source pin, so a refactor cannot drop one)' {
-        ([regex]::Matches($script:docSrc, [regex]::Escape("-notmatch '^Savings from other findings'"))).Count | Should -Be 2
+    It 'the parser source reads the residual by its own label in each of the three section handlers (source pin, so a refactor cannot drop one)' {
+        ([regex]::Matches($script:docSrc, [regex]::Escape("^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?[\d.,]+)"))).Count | Should -Be 3
+    }
+}
+
+# -- PR 2 of the display rows (owner decision 2026-11-09): reconciled Word inputs and the Other table --
+# The Word report's three tier tables (Tier 1, Tier 2 and, new here, Other) are built either from the heatmap's tiles
+# (each category tile's exact money plus one residual tile per tier) or, without a heatmap, from the .txt's rows (the
+# residual line restored as an additive item, the Other rows after the Tier 2 subtotal with the detail views skipped).
+# Either way each section's serialized item amounts must equal its subtotal to the cent before the report says so; a
+# modern input that does not add up fails instead of falling back to the old caveat. Only an input identified as
+# historical (a heatmap without tile kinds; a .txt without the detail-view heading PR #402 always prints) keeps it.
+Describe 'M365-AssessmentDoc.ps1 -- reconciled Word inputs and the Other table (display rows PR 2)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6> $null
+        $script:pr2Euro = [string][char]0x20AC
+
+        # The shipped parse, heatmap read and reconciliation (from the Resolve-RunFile helper up to the SKU-inventory
+        # load), run under StrictMode exactly as the script runs it. Returns @{ Result; Error }.
+        function script:Invoke-Pr2DocPayload {
+            param([string]$Folder, [string]$Summary)
+            $start = $script:docSrc.IndexOf('function Resolve-RunFile(')
+            $end = $script:docSrc.IndexOf('Load SKU Inventory from CSV')
+            if ($start -lt 0 -or $end -le $start) { throw 'Could not locate the Resolve-RunFile / SKU-inventory anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness' }
+            $block = $script:docSrc.Substring($start, $end - $start)
+            $stamp = [regex]::Match([System.IO.Path]::GetFileName($Summary), '_(\d{8}_\d{6})\.txt$').Groups[1].Value
+            $sb = [scriptblock]::Create("param(`$OutputFolder, `$SummaryFile, `$runStamp, `$CustomerName)`nSet-StrictMode -Version Latest`n`$ErrorActionPreference = 'Stop'`n" + $block + "`n`$result")
+            try { return @{ Result = (& $sb $Folder $Summary $stamp 'Contoso' 6>$null); Error = $null } }
+            catch { return @{ Result = $null; Error = "$($_.Exception.Message)" } }
+        }
+        function script:New-Pr2Row {
+            param([string]$Upn, [string]$Category, [string]$Tier, [decimal]$Savings, [string]$Tags)
+            [PSCustomObject][ordered]@{
+                'User Principal Name' = $Upn; 'Display Name' = $Upn; 'Department' = 'IT'; 'Assessment Category' = $Category
+                'Assessment Confidence' = 'High'; 'Assessment' = 'Consider it.'; 'Assessment Tier' = $Tier; 'All Tags' = $Tags
+                'Annual License Cost (EUR)' = '500.00'; 'Estimated Annual Savings (EUR)' = $Savings; 'Estimated Compliance Cost (EUR)' = '0.00'
+                'License Friendly Names' = 'Microsoft 365 E3'; 'Assigned Licenses' = 'Microsoft 365 E3'; 'Admin Privilege Level' = ''; 'Copilot Active Apps' = ''
+                'Has Exchange License' = 'True'; 'Exchange Intensity' = 'Low'; 'Has Teams License' = 'True'; 'Teams Intensity' = 'Low'
+                'No Desktop Apps' = 'True'; 'Uses Desktop Apps' = 'False'; 'Has OneDrive License' = 'True'; 'OneDrive Intensity' = 'Low'
+                'Has SharePoint License' = 'True'; 'SharePoint Intensity' = 'Low'; 'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'
+                'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'; 'Admin Roles' = ''; 'Litigation Hold' = ''; 'Missing Data Sources' = ''
+                'Mailbox Location' = 'Cloud'; 'Power BI Role' = 'Unmeasured'; 'Power BI Events' = ''; 'Power BI Last Activity' = ''
+                'Power BI Clients' = ''; 'Power BI Entitlement' = 'Unknown'
+            }
+        }
+        # One run folder built by the REAL producers: the per-user CSV, the executive summary and the .txt from
+        # SummaryEngine (de-DE, as on the owner's machine), and the heatmap from M365-Heatmap.ps1. A copy of the .txt
+        # alone sits in text-only/ for the text path.
+        function script:New-Pr2Run {
+            param([array]$Rows, [string]$Name)
+            $dir = Join-Path $TestDrive $Name
+            $txtDir = Join-Path $dir 'text-only'
+            New-Item -ItemType Directory -Path $txtDir -Force | Out-Null
+            $ts = '20991231_235959'
+            $Rows | ForEach-Object { $c = $_.PSObject.Copy(); $c.'Estimated Annual Savings (EUR)' = ([decimal]$_.'Estimated Annual Savings (EUR)').ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture); $c } |
+                Export-Csv -Path (Join-Path $dir "M365_LicenseOptimization_$ts.csv") -NoTypeInformation -Encoding UTF8
+            $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+                $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{} 6>$null
+                $null = Export-ExecutiveSummaryCsv -SummaryRows $sum -OutputFolder $dir -Timestamp $ts 6>$null
+                $txt = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -OutputFolder $dir -Timestamp $ts 6>$null
+            } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
+            Copy-Item -LiteralPath $txt -Destination $txtDir
+            & "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -OutputFolder $dir *> $null
+            return @{ Dir = $dir; Txt = $txt; TxtDir = $txtDir; TxtOnly = (Join-Path $txtDir (Split-Path $txt -Leaf)) }
+        }
+        function script:Get-Pr2Item {
+            param($Items, [string]$Category)
+            $hit = @(@($Items) | Where-Object { $_.category -eq $Category })
+            if ($hit.Count -ne 1) { throw "expected one item '$Category', found $($hit.Count): $((@($Items) | ForEach-Object { $_.category }) -join ' | ')" }
+            return $hit[0]
+        }
+
+        # The plan's cents fixture (savings route 0.37, compliance route 2.19, info route 1.43 at Tier 3; Copilot At Risk
+        # with 0.23 at Tier 2) beside ordinary Tier 1 and Tier 2 money and a zero-money review.
+        $script:pr2Rows = @(
+            (New-Pr2Row 'w1@example.invalid' 'Windows License Waste' '3' 0.37 'WINDOWS_WASTE')
+            (New-Pr2Row 'k1@example.invalid' 'Compliance Gap' '3' 2.19 'COMPLIANCE_GAP; INACTIVE_ADDON')
+            (New-Pr2Row 'k2@example.invalid' 'Mailbox Storage Warning' '3' 1.43 'MAILBOX_STORAGE; DUPLICATE')
+            (New-Pr2Row 'c1@example.invalid' 'Copilot At Risk' '2' 0.23 'COPILOT_WATCHLIST; DUPLICATE')
+            (New-Pr2Row 'd1@example.invalid' 'Dormant' '1' 300.10 'DORMANT')
+            (New-Pr2Row 'd2@example.invalid' 'Dormant' '2' 40.25 'DORMANT')
+            (New-Pr2Row 's1@example.invalid' 'Shelfware' '2' 60.00 'INACTIVE_ADDON')
+            (New-Pr2Row 'a1@example.invalid' 'Admin Review' '2' 0 'ADMIN_REVIEW')
+        )
+        $script:pr2Run = New-Pr2Run -Rows $script:pr2Rows -Name 'pr2-cents'
+        $script:pr2Heat = Invoke-Pr2DocPayload -Folder $script:pr2Run.Dir -Summary $script:pr2Run.Txt
+        $script:pr2Text = Invoke-Pr2DocPayload -Folder $script:pr2Run.TxtDir -Summary $script:pr2Run.TxtOnly
+
+        # The exact .txt sequence after the Tier 2 subtotal, as SummaryEngine writes it since PR #402.
+        $e = $script:pr2Euro
+        $script:pr2SeqTxt = @(
+            'M365 LICENSE ASSESSMENT SUMMARY'
+            '2026-11-10'
+            'Report Period: D90'
+            'Tenant: contoso.com'
+            '================================================================'
+            'EXECUTIVE FINANCIAL SUMMARY'
+            "  Total Annual M365 Spend      : ${e}9.940,80"
+            "  Estimated Optimization Potential   : ${e}1.000,00  (10.1% of annual spend)"
+            ''
+            '  TIER 1 -- Quick Wins:'
+            "    Disabled accounts (sign-in blocked) : ${e}300,00  (1 accounts)"
+            "    Savings from other findings on review-only accounts : ${e}50,00  (1 accounts, an overlapping subset of the rows above)"
+            '    ----------------------------------------'
+            "    Tier 1 Subtotal             : ${e}350,00/yr  (3.5%)"
+            ''
+            '  TIER 2 -- Right-Sizing Opportunities:'
+            "    Disabled accounts (sign-in blocked) : ${e}40,00  (1 accounts)"
+            "    Admin review (admin on paid productivity SKU) : 1 accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)"
+            "    Savings from other findings on review-only accounts : ${e}25,00  (1 accounts, an overlapping subset of the rows above)"
+            '    ----------------------------------------'
+            "    Tier 2 Subtotal             : ${e}65,00/yr  (0.7%)"
+            '    Detail views -- overlap with totals; do not add:'
+            "    [view] O365 E1 -> Biz Basic (same features, lower cost) : ${e}12,00  (1 users)"
+            "    [view] F-License blocked -> E1/Basic alternative : ${e}0,00  (0 users)"
+            "    Security Gap : ${e}70,00  (1 accounts)"
+            "    Data Gap : 2 accounts (review -- booked savings, if any, are on this tier's 'Savings from other findings' line)"
+            "    Savings from other findings on review-only accounts : ${e}1,43  (1 accounts, an overlapping subset of the rows above)"
+            "    Other savings (Tier-3-primary users' secondary reclaim) : ${e}71,43/yr  (0.7%) -- included in Estimated Optimization Potential"
+            ''
+            '================================================================'
+            ''
+            'COST ANALYSIS (EUR):'
+            "  Total monthly spend         : ${e}828,40"
+        )
+        function script:Invoke-Pr2TxtOnly {
+            param([string[]]$Lines, [string]$Name)
+            $dir = Join-Path $TestDrive $Name
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $path = Join-Path $dir 'M365_OptimizationSummary_20991231_235959.txt'
+            [System.IO.File]::WriteAllLines($path, $Lines, [System.Text.UTF8Encoding]::new($false))
+            return Invoke-Pr2DocPayload -Folder $dir -Summary $path
+        }
+
+        # A genuinely historical run: the .txt and the heatmap tiles below were emitted by revision b45544e (PR #401,
+        # before the display rows), for six accounts; the tiles are trimmed to the pool tile and the non-empty tiles.
+        # Its Tier 1 rows add up to EUR 405 against a EUR 300 subtotal (the category convention) and its Copilot line is
+        # advisory -- exactly what the old caveat describes.
+        $euro = $script:pr2Euro
+        $script:pr2HistTxt = @(
+                'M365 LICENSE ASSESSMENT SUMMARY'
+                '2026-11-10'
+                'Report Period: D90'
+                '================================================================'
+                'NOTE: All cost figures are INDICATIVE estimates based on public Microsoft'
+                'list prices (EUR). Actual costs may differ due to EA/CSP/volume pricing.'
+                '================================================================'
+                ''
+                'EXECUTIVE FINANCIAL SUMMARY'
+                "  Total Annual M365 Spend      : ${euro}3.000,00"
+                "  Estimated Optimization Potential   : ${euro}500,00  (16.7% of annual spend)"
+                ''
+                '  NOTE: Users may appear in multiple categories below (e.g. a dormant account'
+                '  can also have a compliance gap). The "Assessment Distribution" section'
+                '  shows the single primary category assigned to each user.'
+                ''
+                '  TIER 1 -- Quick Wins:'
+                "    Dormant accounts (no sign-in >30d)     : ${euro}300,00  (1 flagged, 1 primary)"
+                "    Dormant admin accounts (no interactive sign-in >30d) : ${euro}0,00  (0 flagged)"
+                "    Disabled accounts (sign-in blocked)    : ${euro}40,00  (1 paid, 0 free-SKU-only)"
+                "    Zero M365 usage (no app activity)      : ${euro}0,00  (0 flagged)"
+                "    Unused premium add-ons                 : ${euro}60,00  (3 flagged)"
+                "    Copilot reclaim (zero usage/readiness) : ${euro}0,00  (0 users)"
+                "    Copilot at risk (Copilot adoption to review) : ${euro}5,00  (1 users)  [advisory -- not in subtotal]"
+                "    Shared mailbox (no license needed <50 GB) : ${euro}0,00  (0 flagged)"
+                "    Never signed in (no Entra sign-in record) : ${euro}0,00  (0 flagged)"
+                "    Shared mailbox candidate (UserMbx as group endpoint) : ${euro}0,00  (0 flagged)"
+                "    Automation account (service-account pattern) : ${euro}0,00  (0 flagged)"
+                "    Guest with paid license            : ${euro}0,00  (0 flagged)"
+                "    Non-human premium (shared/room on premium) : ${euro}0,00  (0 flagged)"
+                "    Exchange shelfware (zero email)    : ${euro}0,00  (0 flagged)"
+                "    Duplicate licenses (standalone in suite)  : ${euro}5,00  (1 flagged)"
+                "    Teams standalone shelfware (no measured Teams usage) : ${euro}0,00  (0 flagged)"
+                '    ----------------------------------------'
+                "    Tier 1 Subtotal             : ${euro}300,00/yr  (10.0%)"
+                ''
+                '  TIER 2 -- Right-Sizing Opportunities:'
+                "    E3/E5 -> Frontline F1/F3 (web/mobile only)       : ${euro}0,00  (0 users)"
+                "    Biz Standard -> Basic (no desktop apps used)      : ${euro}0,00  (0 users)"
+                "    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : ${euro}0,00  (0 users)"
+                "    Shared mailbox -> Defender for Office 365 P1 add-on (<50 GB) : ${euro}0,00  (0 users)"
+                "    E3 + Add-Ons -> E5 Upgrade (cheaper as E5)        : ${euro}0,00  (0 users: 0 inversion + 0 consolidation)"
+                "    O365+EMS+Windows -> M365 Bundle (cheaper combined): ${euro}0,00  (0 users)"
+                "    O365 E1 -> Biz Basic (same features, lower cost)  : ${euro}0,00  (0 users)"
+                "    O365 E3 -> E1 (web/mobile only, mailbox <50 GB)   : ${euro}0,00  (0 users)"
+                "    M365 E3 -> Biz Premium (<300 seats, cheaper)      : ${euro}0,00  (0 users)"
+                "    Inactive Audio Conferencing (E5-bundled)           : ${euro}0,00  (0 flagged; standalone add-ons under Unused Premium Add-Ons)"
+                "    Apps Enterprise -> Apps Business (<300 seats)      : ${euro}0,00  (0 users)"
+                "    PBI PPU Standalone -> Add-On (Pro from suite)     : ${euro}0,00  (0 users)"
+                "    Web-Only Mailbox (EXO Plan 1, <2 GB)              : ${euro}0,00  (0 users)"
+                "    Biz Std + Add-Ons -> Premium (cheaper)            : ${euro}0,00  (0 users)"
+                "    F-License blocked -> E1/Basic alternative         : ${euro}0,00  (0 users)"
+                "    Teams Unbundling (zero Teams on bundled suite)    : ${euro}0,00  (0 users)"
+                "    Device account / Stale Intune device reclaim     : ${euro}0,00  (0 users)"
+                "    Cloud PC reclaim / downsize (dormant/low usage)  : ${euro}0,00  (0 users)"
+                "    Power BI Pro unused / viewer on capacity         : ${euro}0,00  (0 users)"
+                "    Power BI PPU right-sizing (unused / no PPU work) : ${euro}0,00  (0 users)"
+                '    Admin review (admin on paid productivity SKU)     : 1 users (hygiene review -- no savings booked under this finding)'
+                "    Forwarding mailbox                                : ${euro}0,00  (0 users)"
+                "    Non-human add-on (Copilot/Visio/PBI/Project)      : ${euro}0,00  (0 users)"
+                '    Stale Sign-In (workload activity, no recent SI)   : 0 users (hygiene review -- no savings booked under this finding)'
+                '    ----------------------------------------'
+                "    Tier 2 Subtotal             : ${euro}130,00/yr  (4.3%)"
+                "    Other savings (Tier-3-primary users' secondary reclaim) : ${euro}70,00/yr  (2.3%) -- included in Estimated Optimization Potential"
+                ''
+                '================================================================'
+                ''
+                'COST ANALYSIS (EUR):'
+        )
+        $script:pr2HistTiles = '[{"label":"Unassigned Licenses","desc":"Licenses not assigned to any user","color":"#3ddad7","key":"","tags":[],"users":0,"savings":0.0,"advisory":false,"countOnly":false,"tier":1},{"label":"Dormant Accounts","desc":"No sign-in >30 days","color":"#3ddad7","key":"^dormant$","tags":["DORMANT"],"licFilter":"","licFilterTags":[],"users":1,"savings":300.0,"advisory":false,"countOnly":false,"tier":1},{"label":"Unused Add-Ons","desc":"No activation detected","color":"#3ddad7","key":"^shelfware$","tags":["INACTIVE_ADDON"],"licFilter":"","licFilterTags":[],"users":3,"savings":60.0,"advisory":false,"countOnly":false,"tier":1},{"label":"Disabled Accounts","desc":"Sign-in blocked","color":"#3ddad7","key":"^disabled","tags":["DISABLED_ACCOUNT","DISABLED_ACCOUNT_REVIEW","DISABLED_SHARED_MAILBOX"],"licFilter":"","licFilterTags":[],"users":1,"savings":40.0,"advisory":false,"countOnly":false,"tier":1},{"label":"Copilot At Risk","desc":"Copilot adoption to review, active in M365","color":"#ffd166","key":"^copilot.at.risk$","tags":["COPILOT_WATCHLIST"],"licFilter":"","licFilterTags":[],"users":1,"savings":5.0,"advisory":true,"countOnly":false,"tier":2},{"label":"Duplicate Coverage","desc":"Standalone covered by suite","color":"#ffd166","key":"^duplicate.coverage$","tags":["DUPLICATE"],"licFilter":"","licFilterTags":[],"users":1,"savings":0.0,"advisory":false,"countOnly":false,"tier":2},{"label":"Security Gap","desc":"Missing security coverage detected","color":"#ff9f80","key":"^Security\\ Gap$","tags":["SECURITY_GAP"],"licFilter":"","licFilterTags":[],"users":1,"savings":0.0,"advisory":false,"countOnly":true,"tier":3},{"label":"Admin Review","desc":"Admin with productivity license","color":"#3ddad7","key":"^admin review$","tags":["ADMIN_REVIEW"],"licFilter":"","licFilterTags":[],"users":1,"savings":0.0,"advisory":false,"countOnly":true,"tier":1}]'
+    }
+
+    It 'heatmap path, Other: the Tier 3 category items and the Tier 3 residual add up to EUR 3,99, the residual once, OTHER SAVINGS as the subtotal only' {
+        $script:pr2Heat.Error | Should -BeNullOrEmpty
+        $r = $script:pr2Heat.Result
+        $r.reconciled | Should -BeTrue
+        (Get-Pr2Item $r.other.items 'Windows License Review').amount | Should -Be "$($script:pr2Euro)0,37" -Because 'a sub-euro amount survives even though the tile displays 0'
+        $lc = Get-Pr2Item $r.other.items 'Licensing Compliance'
+        $lc.amount | Should -Be "$($script:pr2Euro)2,19"
+        $lc.coFired | Should -BeTrue -Because 'compliance-route money is other findings'' money on these accounts'
+        $res = @(@($r.other.items) | Where-Object { $_.residual })
+        $res.Count | Should -Be 1
+        $res[0].category | Should -Be 'Savings from other findings on review-only accounts'
+        $res[0].amount | Should -Be "$($script:pr2Euro)1,43"
+        @($r.other.items | Where-Object { $_.category -like 'Other savings*' -or $_.category -like 'OTHER SAVINGS*' }).Count | Should -Be 0
+        $r.other.subtotal | Should -Be "$($script:pr2Euro)3,99"
+        $r.otherSavings | Should -Be "$($script:pr2Euro)3,99" -Because 'the compatibility field keeps its meaning'
+    }
+
+    It 'heatmap path, Tier 2: Copilot At Risk is a count-only row and its EUR 0,23 is the Tier 2 residual item; the split Dormant row carries its Tier 2 money under the base label' {
+        $r = $script:pr2Heat.Result
+        $cp = Get-Pr2Item $r.tier2.items 'Copilot At Risk'
+        $cp.countOnly | Should -BeTrue
+        $cp.amount | Should -Be '--'
+        $res = @(@($r.tier2.items) | Where-Object { $_.residual })
+        $res.Count | Should -Be 1
+        $res[0].amount | Should -Be "$($script:pr2Euro)0,23"
+        (Get-Pr2Item $r.tier2.items 'Dormant Accounts').amount | Should -Be "$($script:pr2Euro)40,25"
+        (Get-Pr2Item $r.tier1.items 'Dormant Accounts').amount | Should -Be "$($script:pr2Euro)300,10"
+        (Get-Pr2Item $r.tier2.items 'Admin Review').countOnly | Should -BeTrue -Because 'a zero-money review stays in the table'
+    }
+
+    It 'text path: the same three sections reconcile from the .txt alone -- EUR 3,99 in Other (0,37 + 2,19 + residual 1,43) and the EUR 0,23 residual in Tier 2, each once' {
+        $script:pr2Text.Error | Should -BeNullOrEmpty
+        $r = $script:pr2Text.Result
+        $r.reconciled | Should -BeTrue
+        (Get-Pr2Item $r.other.items 'Windows License Waste').amount | Should -Be "$($script:pr2Euro)0,37"
+        (Get-Pr2Item $r.other.items 'Compliance Gap').amount | Should -Be "$($script:pr2Euro)2,19"
+        @(@($r.other.items) | Where-Object { $_.residual }).Count | Should -Be 1
+        (@(@($r.other.items) | Where-Object { $_.residual })[0]).amount | Should -Be "$($script:pr2Euro)1,43"
+        $r.other.subtotal | Should -Be "$($script:pr2Euro)3,99"
+        $t2res = @(@($r.tier2.items) | Where-Object { $_.residual })
+        $t2res.Count | Should -Be 1
+        $t2res[0].amount | Should -Be "$($script:pr2Euro)0,23"
+    }
+
+    It 'the exact .txt sequence: Tier 2 Subtotal, the view heading and [view] lines, the Other rows, the Tier 3 residual, Other savings -- the views enter neither table and the tail leaves Tier 2 alone' {
+        $p = Invoke-Pr2TxtOnly -Lines $script:pr2SeqTxt -Name 'pr2-seq'
+        $p.Error | Should -BeNullOrEmpty
+        $r = $p.Result
+        $r.reconciled | Should -BeTrue
+        @($r.tier2.items.category) | Should -Be @('Disabled accounts (sign-in blocked)', 'Savings from other findings on review-only accounts')
+        @($r.other.items.category) | Should -Be @('Security Gap', 'Savings from other findings on review-only accounts')
+        foreach ($it in @($r.tier1.items) + @($r.tier2.items) + @($r.other.items)) { $it.category | Should -Not -Match '^\[view\]|Detail views|Other savings' }
+        $r.other.subtotal | Should -Be "$($script:pr2Euro)71,43"
+        $r.tier2.subtotal | Should -Be "$($script:pr2Euro)65,00/yr"
+    }
+
+    It 'a modern .txt with no residual line (zero residual) is still validated, not taken for legacy: it reconciles, and the same file with a row removed fails' {
+        $lines = @($script:pr2SeqTxt | Where-Object { $_ -notmatch '^\s*Savings from other findings' })
+        $lines = @($lines | ForEach-Object { $_ -replace '350,00/yr', '300,00/yr' -replace '65,00/yr', '40,00/yr' -replace '71,43/yr', '70,00/yr' })
+        $ok = Invoke-Pr2TxtOnly -Lines $lines -Name 'pr2-zero-res'
+        $ok.Error | Should -BeNullOrEmpty
+        $ok.Result.reconciled | Should -BeTrue
+        $bad = Invoke-Pr2TxtOnly -Lines @($lines | Where-Object { $_ -notmatch '^\s*Security Gap :' }) -Name 'pr2-zero-res-bad'
+        $bad.Error | Should -Match 'do not add up'
+        $bad.Error | Should -Match 'Other'
+    }
+
+    It 'a modern .txt whose rows do not add up fails (a duplicated row, a missing residual): never the old caveat' {
+        $dup = @($script:pr2SeqTxt); $i = [array]::IndexOf($dup, "    Security Gap : $($script:pr2Euro)70,00  (1 accounts)")
+        $dup = @($dup[0..$i]) + @($dup[$i]) + @($dup[($i + 1)..($dup.Count - 1)])
+        (Invoke-Pr2TxtOnly -Lines $dup -Name 'pr2-dup').Error | Should -Match 'do not add up'
+        $miss = @($script:pr2SeqTxt | Where-Object { $_ -ne "    Savings from other findings on review-only accounts : $($script:pr2Euro)25,00  (1 accounts, an overlapping subset of the rows above)" })
+        (Invoke-Pr2TxtOnly -Lines $miss -Name 'pr2-miss').Error | Should -Match 'Tier 2'
+    }
+
+    It 'a modern heatmap with a field missing from a tile is malformed, not legacy: the report is refused' {
+        $dir = Join-Path $TestDrive 'pr2-malformed'
+        Copy-Item -LiteralPath $script:pr2Run.Dir -Destination $dir -Recurse
+        $html = Get-ChildItem $dir -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
+        $src = Get-Content $html.FullName -Raw
+        $src = $src -replace '"savingsExact":0\.37,', ''
+        Set-Content -LiteralPath $html.FullName -Value $src -Encoding UTF8 -NoNewline
+        $p = Invoke-Pr2DocPayload -Folder $dir -Summary (Join-Path $dir (Split-Path $script:pr2Run.Txt -Leaf))
+        $p.Error | Should -Match 'malformed'
+    }
+
+    It 'a modern heatmap whose tiles do not add up to the .txt subtotals fails (a duplicated residual tile)' {
+        $dir = Join-Path $TestDrive 'pr2-dup-tile'
+        Copy-Item -LiteralPath $script:pr2Run.Dir -Destination $dir -Recurse
+        $html = Get-ChildItem $dir -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
+        $src = Get-Content $html.FullName -Raw
+        $m = [regex]::Match($src, '(?m)^(const TILES\s*=\s*)(.*)(;\s*)$')
+        $tiles = @($m.Groups[2].Value | ConvertFrom-Json)
+        $tiles += @($tiles | Where-Object { $_.kind -eq 'residual' -and $_.tier -eq 3 })[0]
+        $src = $src.Substring(0, $m.Groups[2].Index) + (ConvertTo-Json -InputObject $tiles -Depth 5 -Compress) + $src.Substring($m.Groups[2].Index + $m.Groups[2].Length)
+        Set-Content -LiteralPath $html.FullName -Value $src -Encoding UTF8 -NoNewline
+        $p = Invoke-Pr2DocPayload -Folder $dir -Summary (Join-Path $dir (Split-Path $script:pr2Run.Txt -Leaf))
+        $p.Error | Should -Match 'do not add up'
+    }
+
+    It 'a genuinely historical run (b45544e) keeps the old convention and the old caveat: no reconciliation is claimed and nothing is refused' {
+        $dir = Join-Path $TestDrive 'pr2-hist'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $txtPath = Join-Path $dir 'M365_OptimizationSummary_20261108_120000.txt'
+        [System.IO.File]::WriteAllLines($txtPath, $script:pr2HistTxt, [System.Text.UTF8Encoding]::new($false))
+        $t = Invoke-Pr2DocPayload -Folder $dir -Summary $txtPath
+        $t.Error | Should -BeNullOrEmpty
+        $t.Result.reconciled | Should -BeFalse
+        @($t.Result.tier1.items).Count | Should -BeGreaterThan 0
+        $t.Result.otherSavings | Should -Be "$($script:pr2Euro)70,00"
+        "<html><script>`nconst TILES     = $($script:pr2HistTiles);`nconst POOL_SKUS = [];`n</script></html>" | Set-Content -LiteralPath (Join-Path $dir 'M365_OptimizationHeatmap_20261108_120000.html') -Encoding UTF8
+        $h = Invoke-Pr2DocPayload -Folder $dir -Summary $txtPath
+        $h.Error | Should -BeNullOrEmpty
+        $h.Result.reconciled | Should -BeFalse
+        (@($h.Result.tier2.items) | Where-Object { $_.category -eq 'Copilot At Risk' }).advisory | Should -BeTrue -Because 'the historical tiles keep their own advisory row'
+    }
+
+    It 'the modern .txt marker agrees with the real emitter: SummaryEngine always writes the detail-view heading, even with no view money' {
+        $rows = @((New-Pr2Row 'only@example.invalid' 'Dormant' '1' 10.00 'DORMANT'))
+        $run = New-Pr2Run -Rows $rows -Name 'pr2-marker'
+        (Get-Content -LiteralPath $run.TxtOnly -Encoding UTF8) -contains '    Detail views -- overlap with totals; do not add:' | Should -BeTrue
+        $p = Invoke-Pr2DocPayload -Folder $run.TxtDir -Summary $run.TxtOnly
+        $p.Result.reconciled | Should -BeTrue
+    }
+
+    It 'source: the throw on a mismatch sits outside the heatmap try/catch, so it can never be downgraded to a warning' {
+        $tryIdx = $script:docSrc.IndexOf('Could not extract data from HTML heatmap')
+        $gateIdx = $script:docSrc.IndexOf('Test-LoaWordReconciliation -Result $result')
+        $tryIdx | Should -BeGreaterThan 0
+        $gateIdx | Should -BeGreaterThan $tryIdx
+    }
+}
+
+Describe 'generate-report.js -- the Other table and the reconciliation copy (display rows PR 2)' {
+    It 'source: the replacement sentence is gated on d.reconciled, the old caveat kept for the historical input' {
+        $script:jsSrc | Should -Match ([regex]::Escape("Category savings and savings from other findings on review-only accounts add up to each section\'s subtotal."))
+        $script:jsSrc | Should -Match 'd\.reconciled\s*\?'
+        $script:jsSrc | Should -Match ([regex]::Escape("rows marked \'" + [char]0x2014 + "\' or \'(advisory)\' are excluded and displayed rows need not sum to the subtotal"))
+        $script:jsSrc | Should -Not -Match 'Detail views overlap with these amounts' -Because 'the report presents no detail views, so the second sentence has no place'
+    }
+    It 'source: the Other table renders other.items, with OTHER SAVINGS as its subtotal line, and the residual count is labelled an overlapping subset' {
+        $script:jsSrc | Should -Match 'd\.other \? asArray\(d\.other\.items\)'
+        $script:jsSrc | Should -Match 'overlapping subset'
+        $script:jsSrc | Should -Match 'Savings from other findings on these accounts'
+    }
+    It 'renders: a reconciled payload gives the Other table, the residual rows and the replacement sentence; a historical one keeps the caveat (node)' -Skip:(-not $script:rmCanRender) {
+        $e = [string][char]0x20AC
+        $base = @{ customerName = 'Contoso'; reportDate = '2026-11-10'; totalAnnualSpend = "${e}10.000,00"; optimizationPotential = "${e}500,00"; optimizationPotentialExact = "${e}500,00"; optimizationPct = '5%'
+            tier1 = @{ items = @(@{ category = 'Dormant Accounts'; amount = "${e}300,10"; count = '1' }); subtotal = "${e}300,10/yr" }
+            tier2 = @{ items = @(@{ category = 'Copilot At Risk'; amount = '--'; count = '1'; countOnly = $true }, @{ category = 'Savings from other findings on review-only accounts'; amount = "${e}0,23"; count = '1'; residual = $true }); subtotal = "${e}0,23/yr" }
+            other = @{ items = @(@{ category = 'Licensing Compliance'; amount = "${e}2,19"; count = '1'; coFired = $true }, @{ category = 'Windows License Review'; amount = "${e}0,37"; count = '1' }, @{ category = 'Savings from other findings on review-only accounts'; amount = "${e}1,43"; count = '1'; residual = $true }); subtotal = "${e}3,99" }
+            otherSavings = "${e}3,99"; reconciled = $true; poolWaste = @{ items = @(); total = '' } }
+        $render = {
+            param($payload, $name)
+            $root = (Resolve-Path "$PSScriptRoot\..").Path
+            $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-adpr2-$name-$([guid]::NewGuid().ToString('N'))")
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            try {
+                $jsonPath = Join-Path $dir 'in.json'; $docxPath = Join-Path $dir 'out.docx'; $textPath = Join-Path $dir 'text.txt'
+                [System.IO.File]::WriteAllText($jsonPath, ($payload | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& node (Join-Path $root 'report/generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "generate-report.js failed: $raw" }
+                # The text comes back through a UTF-8 FILE, never a pipe (the euro sign does not survive the console code page).
+                $probe = 'const { docxText } = require(process.argv[1]); require("fs").writeFileSync(process.argv[3], docxText(process.argv[2]), "utf8");'
+                $null = & node -e $probe (Join-Path $root 'tests/js/helpers/docx.js') $docxPath $textPath 2>&1
+                return [System.IO.File]::ReadAllText($textPath, [System.Text.Encoding]::UTF8)
+            } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        $text = & $render $base 'pr2-reconciled'
+        $text | Should -Match 'Other \u2014 Compliance and Review Findings'
+        $text | Should -Match 'Category savings and savings from other findings on review-only accounts add up to each section'
+        $text | Should -Not -Match 'need not sum to the subtotal'
+        $text | Should -Match '1 \(overlapping subset\)'
+        $text.IndexOf('Other Subtotal') | Should -BeGreaterThan $text.IndexOf('Windows License Review') -Because 'OTHER SAVINGS is the table''s subtotal line, after its rows, never one of them'
+        $text | Should -Match 'Savings from other findings on these accounts'
+        $text | Should -Match ([regex]::Escape("${e}0,37"))
+        $hist = $base.Clone(); $hist.reconciled = $false; $hist.Remove('other')
+        $htext = & $render $hist 'pr2-hist'
+        $htext | Should -Match 'need not sum to the subtotal'
+        $htext | Should -Not -Match 'add up to each section'
     }
 }
