@@ -319,6 +319,51 @@ Describe 'Get-LoaTagDisplay -- CategoryMap and Get-LoaPrimaryTag -Category (Code
         $sw | Should -Be @('Switch Default', 'Switch One', 'Switch Two') -Because 'switch cases are not evaluated against the argument: every case and the default count, a superset by design'
     }
 
+    It 'the scanner reads only literal shapes in a parameter test: a computed value is reported, never read as the string constants it is built from (cubic on PR 2)' {
+        $dir = Join-Path $TestDrive 'scanner-computed-rhs'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        @'
+@{
+    Tag = 'HEADER_TAG'; Category = 'Header Category'; Tier = 3; Confidence = 'Medium'; Priority = 503
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        $computedFor = {
+            param([string]$tag)
+            if ($tag -eq ('OR_ONE' + '_TAG')) { return 'Computed Category' }
+            return 'Computed Plain'
+        }
+        $computedListFor = {
+            param([string]$tag)
+            if ($tag -in @('LIST_ONE', ('LIST' + '_TWO'))) { return 'Computed List Category' }
+            return 'Computed List Plain'
+        }
+        $literalFor = {
+            param([string]$tag)
+            if ($tag -in ('LIT_ONE', 'LIT_TWO')) { return 'Literal Category' }
+            if ($tag -eq ('LIT_THREE')) { return 'Literal Three' }
+            return 'Literal Plain'
+        }
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $a = [Recommendation]::new(); $a.Tag = 'OR_ONE_TAG'; $a.Category = & $computedFor 'OR_ONE_TAG'; $results.Add($a)
+        $b = [Recommendation]::new(); $b.Tag = 'LIST_TWO'; $b.Category = & $computedListFor 'LIST_TWO'; $results.Add($b)
+        $c = [Recommendation]::new(); $c.Tag = 'LIT_TWO'; $c.Category = & $literalFor 'LIT_TWO'; $results.Add($c)
+        $d = [Recommendation]::new(); $d.Tag = 'LIT_THREE'; $d.Category = & $literalFor 'LIT_THREE'; $results.Add($d)
+        return $results
+    }
+}
+'@ | Set-Content (Join-Path $dir '996-Computed.ps1') -Encoding utf8
+        $r = Get-ScenarioTagCategoryPairs -ScenarioDir $dir
+        @($r.Unresolved | Where-Object { $_ -match 'non-literal' -and $_ -match [regex]::Escape("('OR_ONE' + '_TAG')") }).Count | Should -Be 1 -Because 'a computed -eq value is reported as unresolved, so a new shape fails the lockstep'
+        @($r.Pairs | Where-Object { $_.Tag -eq 'OR_ONE_TAG' }).Count | Should -Be 0 -Because "reading ('OR_ONE' + '_TAG') as 'OR_ONE' would skip the clause the argument takes and pair only 'Computed Plain'"
+        @($r.Unresolved | Where-Object { $_ -match 'non-literal' -and $_ -match [regex]::Escape("('LIST' + '_TWO')") }).Count | Should -Be 1 -Because 'a computed element inside an -in list is no literal either'
+        @($r.Pairs | Where-Object { $_.Tag -eq 'LIST_TWO' }).Count | Should -Be 0 -Because 'nothing is concluded from a list the scanner cannot read'
+        $lit2 = @($r.Pairs | Where-Object { $_.Tag -eq 'LIT_TWO' } | ForEach-Object { $_.Category } | Sort-Object -Unique)
+        $lit2 | Should -Contain 'Literal Category' -Because 'a parenthesized comma list of string constants is a literal list'
+        $lit2 | Should -Not -Contain 'Literal Three' -Because "LIT_TWO -eq ('LIT_THREE') is a certain 'false' from one parenthesized string constant"
+        @($r.Pairs | Where-Object { $_.Tag -eq 'LIT_THREE' } | ForEach-Object { $_.Category }) | Should -Contain 'Literal Three'
+        @($r.Unresolved | Where-Object { $_ -match 'LIT_' }).Count | Should -Be 0 -Because 'the literal shapes stay readable'
+    }
+
     It 'a multi-category tag matches any of its categories; two tags of the row category keep emission order (the winner rule''s tie-break)' {
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Unlicensed CA Scope' | Should -BeExactly 'CA_COMPLIANCE'
         Get-LoaPrimaryTag -AllTags 'DORMANT; CA_COMPLIANCE' -Category 'Compliance Gap' | Should -BeExactly 'CA_COMPLIANCE'

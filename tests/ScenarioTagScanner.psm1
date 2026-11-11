@@ -388,6 +388,33 @@ function Get-ScenarioTagCategoryPairs {
         $argValue = $Arg   # likewise for the argument, read inside $eval
         $readsParam = { param($Node) @($Node.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq $pn }, $true)).Count -gt 0 }
         if (-not (& $readsParam $Condition)) { return $null }
+        $literalList = $null
+        $literalList = {
+            # The string constants of a literal-only right-hand side, as @{ Values = ... }, or $null for any other shape.
+            # -eq/-ne take one string constant; -in/-notin also take a list of them (a comma list, @(...), or (...) around
+            # either). A variable, a member, a command, an expandable string or a computed value such as
+            # ('OR_ONE' + '_TAG') is no literal: the string constants inside it are not the value compared (cubic on PR 2).
+            param($Node, [bool]$AllowList)
+            if ($Node -is [System.Management.Automation.Language.CommandExpressionAst]) { return (& $literalList $Node.Expression $AllowList) }
+            if ($Node -is [System.Management.Automation.Language.PipelineAst]) {
+                if ($Node.PipelineElements.Count -ne 1) { return $null }
+                return (& $literalList $Node.PipelineElements[0] $AllowList)
+            }
+            if ($Node -is [System.Management.Automation.Language.ParenExpressionAst]) { return (& $literalList $Node.Pipeline $AllowList) }
+            if ($Node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return @{ Values = @($Node.Value) } }
+            if (-not $AllowList) { return $null }
+            $items = $null
+            if ($Node -is [System.Management.Automation.Language.ArrayLiteralAst]) { $items = @($Node.Elements) }
+            elseif ($Node -is [System.Management.Automation.Language.ArrayExpressionAst]) { $items = @($Node.SubExpression.Statements) }
+            if ($null -eq $items) { return $null }
+            $values = [System.Collections.Generic.List[string]]::new()
+            foreach ($item in $items) {
+                $sub = & $literalList $item $true
+                if ($null -eq $sub) { return $null }
+                foreach ($s in $sub.Values) { $values.Add($s) }
+            }
+            return @{ Values = @($values) }
+        }
         $eval = $null
         $eval = {
             param($Node)
@@ -416,13 +443,12 @@ function Get-ScenarioTagCategoryPairs {
             if ($Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
                 $Node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.Left.VariablePath.UserPath -eq $pn -and
                 -not (& $readsParam $Node.Right)) {
-                # Literals only: a list that also holds a variable, a member or a command could contain the argument at run
-                # time, so concluding 'false' from its literals alone would be invented certainty (Fable review of PR 2).
-                $dynamic = @($Node.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -or
-                    $n -is [System.Management.Automation.Language.MemberExpressionAst] -or $n -is [System.Management.Automation.Language.CommandAst] -or
-                    $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true))
-                if ($dynamic.Count -gt 0) { throw "parameter test against a non-literal: $($Node.Extent.Text)" }
-                $lits = @($Node.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+                # Literal shapes only: a list that also holds a variable, a member or a command could contain the argument at
+                # run time (Fable review of PR 2), and a computed value is not the string constants it is built from (cubic
+                # on PR 2), so concluding 'true' or 'false' from either would be invented certainty.
+                $shape = & $literalList $Node.Right ("$($Node.Operator)" -in @('Iin', 'Inotin'))
+                if ($null -eq $shape) { throw "parameter test against a non-literal: $($Node.Extent.Text)" }
+                $lits = @($shape.Values)
                 if ($lits.Count -eq 0) { throw "parameter test without literals: $($Node.Extent.Text)" }
                 $v = switch ("$($Node.Operator)") {
                     'Iin'    { $argValue -in $lits }
