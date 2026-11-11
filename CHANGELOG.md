@@ -26,8 +26,8 @@ Pester test count the change was gated on. The current release is summarised in
   stops the dashboard with an error naming its category. Unchanged: every account's card, category, tier and
   booked saving; the subtotals; Other savings; and Estimated Optimization Potential. Verified: the dashboard
   and both Word input paths rebuilt from a 48-run synthetic corpus agree with the executive summary in every
-  Tier 1, Tier 2 and Other section to the cent; 26 of 26 mutants killed by named tests; suite 16,762 passed /
-  0 failed / 2 skipped of 16,764 across 85 files.
+  Tier 1, Tier 2 and Other section to the cent; 27 of 27 mutants killed by named tests; suite 16,763 passed /
+  0 failed / 2 skipped of 16,765 across 85 files.
 
 - **Executive-summary category rows now sit under the tier their accounts carry.** A category with
   accounts in both tiers gets one row per tier, each with that tier's accounts and money.
