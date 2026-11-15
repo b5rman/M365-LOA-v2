@@ -173,3 +173,94 @@ Describe 'Source-owned memory tests' {
         } finally {Remove-Variable LoaReferenceTestsRoot -Scope Global -ErrorAction SilentlyContinue}
     }
 }
+
+
+Describe 'Memory assembly dependency boundary' {
+    It 'rejects undeclared assembly directives in <Mode> before writing' -ForEach @(
+        @{Mode='Memory';File='modules/Consumer.psm1'},
+        @{Mode='MemoryTests';File='tests/Scenarios.Tests.ps1'}
+    ) {
+        $f=New-RuntimeFixture ('assembly-'+$Mode)
+        $assembly=Join-Path $f.Root 'tools/undeclared.dll'
+        Copy-Item -LiteralPath ([Text.Json.JsonDocument].Assembly.Location) -Destination $assembly
+        $source='using assembly '''+$assembly.Replace("'","''")+''''+[Environment]::NewLine+"'fixture'"
+        [IO.File]::WriteAllText((Join-Path $f.Root $File),$source)
+        if ($Mode -eq 'Memory') {
+            $disk=Join-Path $TestDrive 'assembly-disk'
+            $null=& $exporter -SourceRoot $f.Root -OutputDirectory $disk -Mode Disk
+            [IO.File]::ReadAllText((Join-Path $disk $File)) | Should -BeExactly $source
+        }
+        $destination=Join-Path $TestDrive ('assembly-export-'+$Mode)
+        {& $exporter -SourceRoot $f.Root -OutputDirectory $destination -Mode $Mode} | Should -Throw '*Unsupported using assembly*'
+        Test-Path -LiteralPath $destination | Should -BeFalse
+    }
+    It 'retains namespace directives in <Mode>' -ForEach @(
+        @{Mode='Memory';File='modules/Consumer.psm1'},
+        @{Mode='MemoryTests';File='tests/Scenarios.Tests.ps1'}
+    ) {
+        $f=New-RuntimeFixture ('namespace-'+$Mode)
+        $source='using namespace System.Text'+[Environment]::NewLine+'[StringBuilder]::new().GetType().FullName'
+        [IO.File]::WriteAllText((Join-Path $f.Root $File),$source)
+        $destination=Join-Path $TestDrive ('namespace-export-'+$Mode)
+        $null=& $exporter -SourceRoot $f.Root -OutputDirectory $destination -Mode $Mode
+        $exported=[IO.File]::ReadAllText((Join-Path $destination $File))
+        $exported | Should -BeExactly $source
+        & ([scriptblock]::Create($exported)) | Should -BeExactly 'System.Text.StringBuilder'
+    }
+}
+
+
+
+Describe 'Memory automatic path variables' {
+    It 'preserves script-scoped roots inside nested module functions in <Mode>' -ForEach @(
+        @{Mode='Memory';File='modules/Consumer.psm1';Root='LoaMemoryModuleRoot'},
+        @{Mode='MemoryTests';File='tests/Scenarios.Tests.ps1';Root='LoaReferenceTestsRoot'}
+    ) {
+        $f=New-RuntimeFixture ('scoped-root-'+$Mode)
+        [IO.File]::WriteAllText((Join-Path $f.Root $File),'function Get-FixtureRoot { $script:PSScriptRoot }; Export-ModuleMember -Function Get-FixtureRoot')
+        $destination=Join-Path $TestDrive ('scoped-root-export-'+$Mode)
+        $null=& $exporter -SourceRoot $f.Root -OutputDirectory $destination -Mode $Mode
+        $prior=Get-Variable -Name $Root -Scope Global -ErrorAction SilentlyContinue
+        try {
+            Set-Variable -Name $Root -Scope Global -Value 'C:\synthetic\runtime'
+            $module=New-Module -ScriptBlock ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $destination $File))))
+            & $module { Get-FixtureRoot } | Should -BeExactly 'C:\synthetic\runtime'
+        } finally {
+            if ($prior) { Set-Variable -Name $Root -Scope Global -Value $prior.Value }
+            else { Remove-Variable -Name $Root -Scope Global -ErrorAction SilentlyContinue }
+        }
+    }
+    It 'rejects unsupported automatic path variables in <Mode> before writing' -ForEach @(
+        @{Mode='Memory';File='modules/Consumer.psm1'},
+        @{Mode='MemoryTests';File='tests/Scenarios.Tests.ps1'}
+    ) {
+        foreach ($name in @('PSCommandPath','script:PSCommandPath','global:PSCommandPath','local:PSCommandPath','global:PSScriptRoot','local:PSScriptRoot','private:PSScriptRoot')) {
+            $id=($Mode+'-'+$name.Replace(':','-'))
+            $f=New-RuntimeFixture $id
+            [IO.File]::WriteAllText((Join-Path $f.Root $File),('function Get-FixturePath { $'+$name+' }'))
+            $destination=Join-Path $TestDrive ($id+'-export')
+            {& $exporter -SourceRoot $f.Root -OutputDirectory $destination -Mode $Mode} | Should -Throw '*Unsupported*path variable*'
+            Test-Path -LiteralPath $destination | Should -BeFalse
+        }
+    }
+}
+
+
+Describe 'Source-owned report verification regions' {
+    It 'exports a complete independently parseable <Start> region' -ForEach @(
+        @{Start='# Distribution output setup:';End='# End distribution output setup.'},
+        @{Start='# XLSX workbook';End='# End XLSX workbook.'},
+        @{Start='# Customer deliverables.';End='# End customer deliverables.'}
+    ) {
+        $source=Get-Content (Join-Path $repo 'Invoke-M365LOA.ps1') -Raw
+        $begin=$source.IndexOf($Start,[StringComparison]::Ordinal)
+        $finish=$source.IndexOf($End,[StringComparison]::Ordinal)
+        $begin | Should -BeGreaterThan -1
+        $finish | Should -BeGreaterThan $begin
+        $region=$source.Substring($begin,$finish-$begin)
+        $tokens=$null;$errors=$null
+        $null=[Management.Automation.Language.Parser]::ParseInput($region,[ref]$tokens,[ref]$errors)
+        @($errors) | Should -BeNullOrEmpty
+        $region.Trim().Length | Should -BeGreaterThan 80
+    }
+}

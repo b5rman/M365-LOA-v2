@@ -152,6 +152,9 @@ foreach ($name in @($names | Sort-Object)) {
         $ast = [Management.Automation.Language.Parser]::ParseInput($text,$path,[ref]$tokens,[ref]$parseErrors)
         $edits = [Collections.Generic.List[object]]::new()
         foreach ($statement in $ast.FindAll({param($node) $node -is [Management.Automation.Language.UsingStatementAst]},$true)) {
+            if ($statement.UsingStatementKind -eq 'Assembly') {
+                throw "Unsupported using assembly in ${name}: memory runtimes cannot depend on undeclared assemblies."
+            }
             if ($statement.UsingStatementKind -ne 'Module') { continue }
             $reference = $statement.Name.Value
             if (-not $reference -or [IO.Path]::IsPathRooted($reference)) { throw "Unsupported using module in $name" }
@@ -173,8 +176,11 @@ foreach ($name in @($names | Sort-Object)) {
             default { 'LoaMemoryRoot' }
         }
         foreach ($variable in $ast.FindAll({param($node)
-            $node -is [Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -ieq 'PSScriptRoot'
+            $node -is [Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -imatch '(^|:)(PSScriptRoot|PSCommandPath)$'
         },$true)) {
+            if ($variable.VariablePath.UserPath -notin @('PSScriptRoot','script:PSScriptRoot')) {
+                throw "Unsupported automatic path variable in ${name}: $($variable.VariablePath.UserPath)"
+            }
             $edits.Add(@{Start=$variable.Extent.StartOffset;Length=$variable.Extent.EndOffset-$variable.Extent.StartOffset;Text=('${global:'+$rootVariable+'}')})
         }
         foreach ($edit in $edits | Sort-Object Start -Descending) {

@@ -1561,6 +1561,7 @@ Export-LicenseOptimizationXlsx `
     -ServicePlanCsvPath    $_planCsvPath `
     -OutputFolder          $OutputFolder `
     -Timestamp             $ts | Out-Null
+# End XLSX workbook.
 
 if ($OutputProfile -eq 'Secure') {
 # Customer deliverables. Source-owned policy; only completed files are promoted.
