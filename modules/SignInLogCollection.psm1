@@ -715,7 +715,11 @@ function Get-SignInLogData {
     }
     Write-Progress -Activity 'Profiling non-interactive sign-ins' -Completed
     $result.SignInLogLoaded = $true
-    Write-Host "    auditLogs/signIns : $($result.QueriedCount) candidate(s) profiled" -ForegroundColor DarkGreen
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "    auditLogs/signIns : $($result.QueriedCount) candidate(s) profiled"
+    } else {
+        Write-Host "    auditLogs/signIns : $($result.QueriedCount) candidate(s) profiled" -ForegroundColor DarkGreen
+    }
     $progressStopwatch.Stop()
     $elapsedSec = [math]::Round($progressStopwatch.Elapsed.TotalSeconds, 1)
     $ratePerSec = if ($elapsedSec -gt 0) { [math]::Round($requestCount / $elapsedSec, 3) } else { 0 }

@@ -20,6 +20,8 @@ using module .\modules\Classes.psm1
       8. Output Generation         (modules/OutputWriter.psm1, modules/SummaryEngine.psm1)
       9. Post-processors           (M365-Heatmap.ps1, M365-SummaryXLS.ps1 - optional)
 
+.PARAMETER OutputProfile
+    Standard preserves the script CLI. Secure creates a private working folder and the three customer deliverables with concise console output.
 .PARAMETER OutputFolder
     Directory for output files. Defaults to the output folder beside this script.
 .PARAMETER ReportPeriod
@@ -103,7 +105,9 @@ param(
     [switch]$NoHeatmap,
     [switch]$RestorePrivacySetting,
     [switch]$KeepHashedUPNs,
-    [string]$PriorReportPath
+    [string]$PriorReportPath,
+    [ValidateSet('Standard','Secure')]
+    [string]$OutputProfile = 'Standard'
 )
 
 # ==============================================================================
@@ -179,29 +183,102 @@ $script:_restoreProgressPreference = {
 # time on a -RestorePrivacySetting run.
 # Body is deliberately NOT re-indented: it would bury a 2-line change in an 800-line diff and
 # break the column-0 anchors OrchestratorGuards.Tests.ps1 matches on.
+$script:_priorLoaOutputProfile = [Environment]::GetEnvironmentVariable('LOA_OUTPUT_PROFILE','Process')
+$script:_hadLoaOutputProfile = Test-Path Env:LOA_OUTPUT_PROFILE
 try {
+$env:LOA_OUTPUT_PROFILE = $OutputProfile
+if ($OutputProfile -eq 'Secure') {
+    if (-not $PSBoundParameters.ContainsKey('AuditLogWaitMinutes')) { $AuditLogWaitMinutes = 30 }
+    if (-not $PSBoundParameters.ContainsKey('OutputFolder') -and $env:LOA_DISTRIBUTION_ROOT) {
+        $OutputFolder = Join-Path $env:LOA_DISTRIBUTION_ROOT 'output'
+    }
+}
 
 # ==============================================================================
 # MODULE IMPORTS
 # ==============================================================================
 # using module .\modules\Classes.psm1 - moved to line 1 (PS requires it before all other statements)
 
-Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\PstnCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\SignInLogCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\ComplianceCollection.psm1" -Force -DisableNameChecking
-Import-Module "$PSScriptRoot\modules\ExcelWriter.psm1"   -Force -DisableNameChecking
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/ScenarioEngine.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/Helpers.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/Connection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/GraphCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/PstnCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\PstnCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/SignInLogCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\SignInLogCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/AuditLogCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/SkuInventory.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/ExoCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/EntraCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/UserContext.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/SummaryEngine.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/ComplianceCollection.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\ComplianceCollection.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/ExcelWriter.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\ExcelWriter.psm1"   -Force -DisableNameChecking
+}
 
 # ── Stale-class guard ────────────────────────────────────────────────────────
 # `using module .\modules\Classes.psm1` pins the [UserContext] type to the
@@ -268,12 +345,27 @@ if ($_missing.Count -gt 0) {
 # ==============================================================================
 # STAGE 1: INITIALIZATION
 # ==============================================================================
+if ($OutputProfile -eq 'Secure') {
+# Distribution output setup: fail before authentication if the customer workbook cannot be built.
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/SecureReports.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\SecureReports.psm1" -DisableNameChecking
+}
+$secureOutput = New-LoaSecureOutputContext -OutputFolder $OutputFolder -ScriptRoot $PSScriptRoot
+$runFolder = $secureOutput.RunFolder
+$deliverablesFolder = $secureOutput.DeliverablesFolder
+$OutputFolder = $secureOutput.OutputFolder
+$deliverableErrors = $secureOutput.Errors
+# End distribution output setup.
+}
+
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile = Initialize-LogFile -OutputFolder $OutputFolder -VerboseLog:$VerboseLog
 Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, SkipPbiActivity=$SkipPbiActivity, VerboseLog=$VerboseLog"
 
 Write-Host "`nM365 License Optimization Audit" -ForegroundColor Cyan
-Write-Host "===========================================" -ForegroundColor DarkGray
+if ($OutputProfile -eq 'Standard') { Write-Host "===========================================" -ForegroundColor DarkGray }
 
 # -- Load SKU reference data --
 $SkuData = Initialize-SkuData -ScriptRoot $PSScriptRoot
@@ -283,10 +375,20 @@ Write-Log "SKU data loaded: $($SkuData.FriendlyNames.Count) names, $($SkuData.Mo
 $LoadedScenarios = Import-Scenarios -Path "$PSScriptRoot\scenarios"
 # Count sub-scenarios (unique tags/assessment paths) across all scenario files
 $subScenarioCount = 0
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    foreach ($sf in Get-LoaMemoryScenarioFiles) {
+        $subScenarioCount += @(Select-String -InputObject (Get-LoaMemoryText $sf.FullName) -Pattern '\.Tag\s*=' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Value }).Count
+    }
+} else {
 foreach ($sf in Get-ChildItem "$PSScriptRoot\scenarios\*.ps1") {
     $subScenarioCount += @(Select-String -Path $sf.FullName -Pattern '\.Tag\s*=' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Value }).Count
 }
-Write-Host "  Scenarios: $($LoadedScenarios.Count) loaded ($subScenarioCount sub-scenarios)" -ForegroundColor Gray
+}
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "  Scenarios: $($LoadedScenarios.Count) loaded ($subScenarioCount sub-scenarios)"
+} else {
+    Write-Host "  Scenarios: $($LoadedScenarios.Count) loaded ($subScenarioCount sub-scenarios)" -ForegroundColor Gray
+}
 
 # ==============================================================================
 # STAGE 2: AUTHENTICATION
@@ -348,6 +450,7 @@ $AuditLogData = Get-AuditLogDefaultResult
 if ($PowerPlatformAuditCoverageConfirmed) {
     Write-Log "Operator asserted -PowerPlatformAuditCoverageConfirmed: the customer confirmed that every relevant production environment logs to Purview for the audit window"
 }
+if ($OutputProfile -eq 'Secure' -and -not $SkipAuditLog) { Write-Host "`n[*] Preparing audit-log searches (period=$ReportPeriod); this can take a few minutes ..." -ForegroundColor Cyan }
 if (-not $SkipAuditLog) {
     $AuditLogIngestion = Get-UnifiedAuditLogIngestionState -ExoConnected $ConnectionState.ExoConnected -SkippedWarnings $SkippedWarnings
     $AuditLogHandle = Start-AuditLogQueries -ReportPeriod $ReportPeriod -Now ([datetime]::UtcNow) -IngestionEnabled $AuditLogIngestion -MaxInFlight $AuditLogMaxInFlight -SkippedWarnings $SkippedWarnings
@@ -1275,7 +1378,11 @@ if ($userFailCount -gt 0 -and $userRows.Count -eq 0) {
 $sw.Stop()
 $elapsed = $sw.Elapsed.TotalSeconds
 $_skipNote = if ($userSkipCount -gt 0) { ", $userSkipCount skipped (deleted/not in inventory)" } else { "" }
-Write-Host "  $($userRows.Count) users analyzed ($recCount recommendations$_skipNote) in $([math]::Round($elapsed, 1))s" -ForegroundColor Green
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "  $($userRows.Count) users analyzed ($recCount recommendations$_skipNote) in $([math]::Round($elapsed, 1))s"
+} else {
+    Write-Host "  $($userRows.Count) users analyzed ($recCount recommendations$_skipNote) in $([math]::Round($elapsed, 1))s" -ForegroundColor Green
+}
 Write-Log "[9/12] Per-user analysis complete: $($userRows.Count) users, $recCount recommendations$_skipNote, $([math]::Round($elapsed, 1))s"
 
 # ==============================================================================
@@ -1300,21 +1407,21 @@ $mainCsvPath = Export-LicenseOptimizationCsv -Rows $userRows -OutputFolder $Outp
 # 5b. SKU Inventory CSV
 if ($SkuInventoryData.SubscribedSkus) {
     Export-SkuInventoryCsv -SubscribedSkus $SkuInventoryData.SubscribedSkus `
-        -SkuInventoryData $SkuInventoryData -OutputFolder $OutputFolder -Timestamp $ts
+        -SkuInventoryData $SkuInventoryData -OutputFolder $OutputFolder -Timestamp $ts | Where-Object { $OutputProfile -eq 'Standard' }
 }
 
 # 5c. License Groups CSV
 if ($SkuInventoryData.GroupLicenseInventory -and $SkuInventoryData.GroupLicenseInventory.Count -gt 0) {
     Export-LicenseGroupsCsv -GroupInventory @($SkuInventoryData.GroupLicenseInventory) `
-        -OutputFolder $OutputFolder -Timestamp $ts
+        -OutputFolder $OutputFolder -Timestamp $ts | Where-Object { $OutputProfile -eq 'Standard' }
 }
 
 # 5d. Service Plan Detail CSV
-Export-ServicePlanDetailCsv -SkuInventoryData $SkuInventoryData -OutputFolder $OutputFolder -Timestamp $ts
+Export-ServicePlanDetailCsv -SkuInventoryData $SkuInventoryData -OutputFolder $OutputFolder -Timestamp $ts | Where-Object { $OutputProfile -eq 'Standard' }
 
 # 5d-bis. Copilot Adoption Trend CSV (tenant-level, only written when the trend
 # collection succeeded and returned at least one day of data)
-Export-CopilotTrendCsv -TrendRows @($Reports.copilotTrend) -OutputFolder $OutputFolder -Timestamp $ts
+Export-CopilotTrendCsv -TrendRows @($Reports.copilotTrend) -OutputFolder $OutputFolder -Timestamp $ts | Where-Object { $OutputProfile -eq 'Standard' }
 
 # 5e. Executive Summary CSV
 Write-Host "`n[11/12] Generating executive summary ..." -ForegroundColor Cyan
@@ -1406,7 +1513,7 @@ $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $Sku
     -PbiGuestConsumerCount $_pbiGuestConsumers `
     -CopilotAuditState $_cpAudit.State -CopilotAuditReason $_cpAudit.Reason -CopilotAuditWindow $_cpAudit.Window `
     -PbiCapacityCandidateCount $_pbiCapacityCandidates -PbiQualifyingCapacityState $_pbiCapacityState
-Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
+Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts | Where-Object { $OutputProfile -eq 'Standard' }
 
 # 5f. Optimization Summary Text (narrative for Assessment Doc)
 Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
@@ -1428,12 +1535,16 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
 # 5g. Delta Report (if prior report specified)
 if ($PriorReportPath) {
     Export-DeltaReport -PriorReportPath $PriorReportPath -CurrentRows $userRows `
-        -OutputFolder $OutputFolder -Timestamp $ts
+        -OutputFolder $OutputFolder -Timestamp $ts | Where-Object { $OutputProfile -eq 'Standard' }
 }
 
 # STAGE 6: POST-PROCESSORS (optional)
 # ==============================================================================
-Write-Host "`n[12/12] Post-processing ..." -ForegroundColor Cyan
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Host "`n[12/12] Creating customer reports ..." -ForegroundColor Cyan
+} else {
+    Write-Host "`n[12/12] Post-processing ..." -ForegroundColor Cyan
+}
 
 # XLSX workbook
 $_skuCsvPath   = Join-Path $OutputFolder "M365_SkuInventory_$ts.csv"
@@ -1450,7 +1561,13 @@ Export-LicenseOptimizationXlsx `
     -ServicePlanCsvPath    $_planCsvPath `
     -OutputFolder          $OutputFolder `
     -Timestamp             $ts | Out-Null
+# End XLSX workbook.
 
+if ($OutputProfile -eq 'Secure') {
+# Customer deliverables. Source-owned policy; only completed files are promoted.
+Invoke-LoaSecureReports -Context $secureOutput -ScriptRoot $PSScriptRoot -Timestamp $ts -MainCsvPath $mainCsvPath -TenantDisplayName $tenantDisplayName -ReportPeriod $ReportPeriod -NoHeatmap:$NoHeatmap
+# End customer deliverables.
+} else {
 # Heatmap HTML
 if (-not $NoHeatmap) {
     $heatmapScript = Join-Path $PSScriptRoot "postprocess\M365-Heatmap.ps1"
@@ -1518,6 +1635,8 @@ if (Test-Path $remediationDocScript) {
     }
 }
 
+}
+
 } catch {
     # Closes the Stage 3-6 crash-safe privacy restore wrap opened after Stage 2 above.
     # Any uncaught exception in Stages 3-6 that ISN'T one of the two inline abort guards
@@ -1578,14 +1697,34 @@ if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
 $totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
 $licensedCount = @($userRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
 
-Write-Host "`n===========================================" -ForegroundColor DarkGray
+if ($OutputProfile -eq 'Secure' -and $deliverableErrors.Count -gt 0) {
+    Write-Host "  Completed deliverables: $deliverablesFolder" -ForegroundColor Yellow
+    Write-Host "  Working files and log: $OutputFolder" -ForegroundColor Gray
+    throw ("Audit collected data, but report generation was incomplete: " + ($deliverableErrors -join '; '))
+}
+
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "`n==========================================="
+} else {
+    Write-Host "`n===========================================" -ForegroundColor DarkGray
+}
 Write-Host "  M365 License Optimization Audit complete" -ForegroundColor Green
-Write-Host "  Tenant: $tenantDisplayName" -ForegroundColor White
-Write-Host "  Users: $($userRows.Count) analyzed ($licensedCount licensed)" -ForegroundColor White
-Write-Host "  Potential savings: $([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))/yr" -ForegroundColor Yellow
-Write-Host "  Output: $OutputFolder" -ForegroundColor Gray
-if ($logFile) { Write-Host "  Log: $logFile" -ForegroundColor DarkGray }
-Write-Host "===========================================" -ForegroundColor DarkGray
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "  Tenant: $tenantDisplayName"
+    Write-Verbose -Message "  Users: $($userRows.Count) analyzed ($licensedCount licensed)"
+    Write-Verbose -Message "  Potential savings: $([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))/yr"
+    Write-Host "  Reports saved to: $deliverablesFolder" -ForegroundColor Gray
+    Write-Verbose -Message "  Working files: $OutputFolder"
+    if ($logFile) { Write-Verbose -Message "  Log: $logFile" }
+    Write-Verbose -Message "==========================================="
+} else {
+    Write-Host "  Tenant: $tenantDisplayName" -ForegroundColor White
+    Write-Host "  Users: $($userRows.Count) analyzed ($licensedCount licensed)" -ForegroundColor White
+    Write-Host "  Potential savings: $([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))/yr" -ForegroundColor Yellow
+    Write-Host "  Output: $OutputFolder" -ForegroundColor Gray
+    if ($logFile) { Write-Host "  Log: $logFile" -ForegroundColor DarkGray }
+    Write-Host "===========================================" -ForegroundColor DarkGray
+}
 
 Write-Log "==========================================="
 Write-Log "Run complete: $($userRows.Count) users, $licensedCount licensed, savings=$([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))"
@@ -1594,4 +1733,9 @@ Write-Log "==========================================="
 } finally {
     # Single restore point for every exit path -- see the try's own note above.
     & $script:_restoreProgressPreference
+    if ($script:_hadLoaOutputProfile) {
+        [Environment]::SetEnvironmentVariable('LOA_OUTPUT_PROFILE',$script:_priorLoaOutputProfile,'Process')
+    } else {
+        [Environment]::SetEnvironmentVariable('LOA_OUTPUT_PROFILE',$null,'Process')
+    }
 }

@@ -272,7 +272,11 @@ function Get-PstnData {
         $result.RowCount   = $allRows.Count
         $result.PageCount  = $page
         $result.PstnDataLoaded = $true
-        Write-Host "    getPstnCalls : $($allRows.Count) PSTN call row(s) across $page page(s), $($result.UserPstnProfile.Count) user(s) with PSTN calls" -ForegroundColor DarkGreen
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "    getPstnCalls : $($allRows.Count) PSTN call row(s) across $page page(s), $($result.UserPstnProfile.Count) user(s) with PSTN calls"
+        } else {
+            Write-Host "    getPstnCalls : $($allRows.Count) PSTN call row(s) across $page page(s), $($result.UserPstnProfile.Count) user(s) with PSTN calls" -ForegroundColor DarkGreen
+        }
         Write-Log "PSTN call records: $($allRows.Count) rows, $($result.UserPstnProfile.Count) users with PSTN calls ($($window.Days)-day window)"
         # Live-verification observability (run-review item H): summarise the distinct callType
         # values seen so the next live run can confirm the '^conf' prefix against real data
@@ -352,7 +356,11 @@ function Get-PstnData {
             $result.DirectRoutingRowCount  = $drRows.Count
             $result.DirectRoutingPageCount = $drPage
             $result.DirectRoutingLoaded    = $true
-            Write-Host "    getDirectRoutingCalls : $($drRows.Count) Direct Routing call row(s) across $drPage page(s), $($drCounts.Count) user(s) with Direct Routing calls" -ForegroundColor DarkGreen
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "    getDirectRoutingCalls : $($drRows.Count) Direct Routing call row(s) across $drPage page(s), $($drCounts.Count) user(s) with Direct Routing calls"
+            } else {
+                Write-Host "    getDirectRoutingCalls : $($drRows.Count) Direct Routing call row(s) across $drPage page(s), $($drCounts.Count) user(s) with Direct Routing calls" -ForegroundColor DarkGreen
+            }
             Write-Log "Direct Routing call records: $($drRows.Count) rows, $($drCounts.Count) users with Direct Routing calls ($($window.Days)-day window)"
         } catch {
             # Soft-fail the DR half only -- the getPstnCalls profile above is intact.

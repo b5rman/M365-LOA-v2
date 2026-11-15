@@ -600,7 +600,11 @@ function Get-ExoData {
     # change any gated answer. Folding it in would add precautionary MDO netting (understated
     # savings) and "not evaluated" hedges tenant-wide for a failure that provably affects nothing.
     $mdoCoverageChecked = $mdoPresetLoaded -and $mdoSafeLinksLoaded -and $mdoSafeAttachLoaded -and $mdoAntiPhishLoaded
-    Write-Host "  MDO coverage mapped for $($lkpMdoCoverageByUpn.Count) mailbox(es)." -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  MDO coverage mapped for $($lkpMdoCoverageByUpn.Count) mailbox(es)."
+    } else {
+        Write-Host "  MDO coverage mapped for $($lkpMdoCoverageByUpn.Count) mailbox(es)." -ForegroundColor Green
+    }
     Write-Log "MDO coverage: $($lkpMdoCoverageByUpn.Count) total, $($mdoAllTenantSources.Count) tenant-wide source(s)"
 
     if (-not $mdoCoverageChecked) {

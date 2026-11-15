@@ -547,7 +547,7 @@ function Download-GraphReport {
         Invoke-GraphWithRetry -Method GET -Uri $uri -OutputFilePath $tempFile
         $data = Import-CsvStripBom -Path $tempFile
         Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
-        Write-Host "    $ReportName : $($data.Count) rows" -ForegroundColor DarkGreen
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') { Write-Host "    $ReportName : $($data.Count) rows" -ForegroundColor DarkGreen }
         return $data
     } catch {
         Write-Log "Failed to download $ReportName" -Level ERROR -ErrorRecord $_
@@ -565,7 +565,7 @@ function Download-GraphReportNoPeriod {
         Invoke-GraphWithRetry -Method GET -Uri $uri -OutputFilePath $tempFile
         $data = Import-CsvStripBom -Path $tempFile
         Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
-        Write-Host "    $ReportName : $($data.Count) rows" -ForegroundColor DarkGreen
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') { Write-Host "    $ReportName : $($data.Count) rows" -ForegroundColor DarkGreen }
         return $data
     } catch {
         Write-Log "Failed to download $ReportName" -Level ERROR -ErrorRecord $_
@@ -5739,7 +5739,9 @@ function Initialize-SkuData {
         if ($_priceParseFails -gt 0) {
             Write-Warning "SKU pricing CSV: $_priceParseFails row(s) had an unparseable MonthlyPriceEUR and were skipped (those SKUs default to EUR 0.00)."
         }
-        Write-Host "  Loaded $(@($csvPrices).Count) SKU price(s) from $_pricingCsvFile" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "  Loaded $(@($csvPrices).Count) SKU price(s) from $_pricingCsvFile" -ForegroundColor Green
+        }
     } else {
         Write-Warning "SKU pricing CSV not found: $_pricingCsvFile - all SKUs will default to EUR 0.00."
     }
@@ -5776,7 +5778,9 @@ function Initialize-SkuData {
             }
             $skuNameCount  = if ($jsonData.PSObject.Properties['skuFriendlyNames']) { @($jsonData.skuFriendlyNames.PSObject.Properties).Count } else { 0 }
             $skuPriceCount = if ($jsonData.PSObject.Properties['skuMonthlyPricesEUR']) { @($jsonData.skuMonthlyPricesEUR.PSObject.Properties).Count } else { 0 }
-            Write-Host "  Loaded SKU naming/pricing from $skuJsonPath ($skuNameCount names, $skuPriceCount prices)" -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+                Write-Host "  Loaded SKU naming/pricing from $skuJsonPath ($skuNameCount names, $skuPriceCount prices)" -ForegroundColor Green
+            }
         } catch {
             Write-Log "Failed to parse SKU JSON ($skuJsonPath)" -Level ERROR -ErrorRecord $_
             Write-Warning "Failed to parse SKU JSON ($skuJsonPath): $($_.Exception.Message) - using CSV pricing only."
@@ -5889,7 +5893,9 @@ function Initialize-SkuData {
                 $mailboxQuotaOverrideGB[$prop.Name] = [int]$prop.Value
             }
         }
-        Write-Host "  Loaded licensing matrices: $($suiteIncludes.Count) suites, $($planCapabilities.Count) capability profiles, $($planCapabilityAliases.Count) aliases" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "  Loaded licensing matrices: $($suiteIncludes.Count) suites, $($planCapabilities.Count) capability profiles, $($planCapabilityAliases.Count) aliases" -ForegroundColor Green
+        }
     } elseif (-not $skuDataLoaded) {
         Write-Warning "M365SkuData.json not loaded - using minimal inline fallbacks."
     }

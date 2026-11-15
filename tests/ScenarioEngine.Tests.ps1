@@ -2,8 +2,13 @@
 using module ..\modules\Classes.psm1
 
 BeforeAll {
-    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
-    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/Helpers.psm1'
+        Import-LoaMemoryModule 'modules/ScenarioEngine.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+    }
 }
 
 Describe 'Import-Scenarios' {
@@ -37,6 +42,21 @@ Describe 'Import-Scenarios' {
         Set-Content -Path (Join-Path $tempDir '005-Throws.ps1') -Value @'
 throw "deliberate scenario load failure"
 '@
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            $script:savedMemoryFiles = $global:LoaMemoryFiles
+            $script:savedMemoryScripts = $global:LoaMemoryScripts
+            $global:LoaMemoryFiles = @{}
+            $global:LoaMemoryScripts = @{}
+            foreach ($file in Get-ChildItem -LiteralPath $tempDir -Filter '*.ps1') {
+                $global:LoaMemoryFiles['scenarios/' + $file.Name] = [IO.File]::ReadAllBytes($file.FullName)
+            }
+        }
+    }
+    AfterAll {
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            $global:LoaMemoryFiles = $script:savedMemoryFiles
+            $global:LoaMemoryScripts = $script:savedMemoryScripts
+        }
     }
 
     It 'Loads valid scenarios sorted by Priority' {
@@ -75,7 +95,15 @@ throw "deliberate scenario load failure"
     }
 
     It 'Throws on non-existent directory' {
-        { Import-Scenarios -Path 'C:\does\not\exist' } | Should -Throw
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            $saved = $global:LoaMemoryFiles
+            try {
+                $global:LoaMemoryFiles = @{}
+                { Import-Scenarios -Path $tempDir } | Should -Throw
+            } finally { $global:LoaMemoryFiles = $saved }
+        } else {
+            { Import-Scenarios -Path 'C:\does\not\exist' } | Should -Throw
+        }
     }
 
     It 'Attaches source file name' {

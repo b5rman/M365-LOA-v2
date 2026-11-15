@@ -1,0 +1,96 @@
+# Source-owned customer output policy. The Standard CLI does not invoke these functions.
+function New-LoaSecureOutputContext {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$OutputFolder,[Parameter(Mandatory)][string]$ScriptRoot)
+    if (-not (Get-Module -ListAvailable -Name ImportExcel)) {
+        throw 'ImportExcel is required. Install it with: Install-Module ImportExcel -Scope CurrentUser'
+    }
+    Import-Module ImportExcel -ErrorAction Stop -DisableNameChecking
+    foreach ($reportScript in @('M365-Heatmap.ps1','M365-SummaryXLS.ps1','M365-RemediationPlan.ps1')) {
+        $exists = if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Test-LoaMemoryFile "postprocess/$reportScript"
+        } else {
+            Test-Path -LiteralPath (Join-Path $ScriptRoot "postprocess/$reportScript") -PathType Leaf
+        }
+        if (-not $exists) { throw "The distribution is incomplete: postprocess/$reportScript is missing." }
+    }
+    $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFolder)
+    $runId = '{0}_{1}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'),([guid]::NewGuid().ToString('N').Substring(0,8))
+    $runFolder = Join-Path $root $runId
+    $working = Join-Path $runFolder 'working'
+    $deliverables = Join-Path $runFolder 'deliverables'
+    [void][IO.Directory]::CreateDirectory($working)
+    [void][IO.Directory]::CreateDirectory($deliverables)
+    return @{RunFolder=$runFolder;OutputFolder=$working;DeliverablesFolder=$deliverables;Errors=[Collections.Generic.List[string]]::new()}
+}
+function Invoke-LoaSecureRenderer {
+    [CmdletBinding()]
+    param([string]$Name,[string]$ScriptRoot,[hashtable]$Parameters)
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        & (Get-LoaMemoryScript ('postprocess/'+$Name+'.ps1')) @Parameters
+    } else {
+        & (Join-Path $ScriptRoot ('postprocess/'+$Name+'.ps1')) @Parameters
+    }
+}
+function Invoke-LoaSecureReports {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Context,
+        [Parameter(Mandatory)][string]$ScriptRoot,
+        [Parameter(Mandatory)][string]$Timestamp,
+        [Parameter(Mandatory)][string]$MainCsvPath,
+        [string]$TenantDisplayName,
+        [ValidateSet('D7','D30','D90','D180')][string]$ReportPeriod = 'D90',
+        [switch]$NoHeatmap
+    )
+    $working = $Context.OutputFolder
+    $deliverables = $Context.DeliverablesFolder
+    if (-not $NoHeatmap) {
+        try {
+            Write-Verbose 'Generating heatmap dashboard ...'
+            $heatmapPath = Join-Path $working "M365_OptimizationHeatmap_$Timestamp.html"
+            $parameters = @{OutputFolder=$working;ReportCsv=$MainCsvPath;SummaryCsv=(Join-Path $working "M365_ExecutiveSummary_$Timestamp.csv");HtmlOutput=$heatmapPath;ReportPeriod=$ReportPeriod;ErrorAction='Stop'}
+            Invoke-LoaSecureRenderer -Name 'M365-Heatmap' -ScriptRoot $ScriptRoot -Parameters $parameters | Out-Null
+            if (-not (Test-Path -LiteralPath $heatmapPath -PathType Leaf) -or (Get-Item -LiteralPath $heatmapPath).Length -eq 0) {
+                throw 'The heatmap generator did not produce a completed HTML file.'
+            }
+            Move-Item -LiteralPath $heatmapPath -Destination $deliverables -ErrorAction Stop
+            Write-Log 'Heatmap generated successfully'
+        } catch {
+            $Context.Errors.Add("Heatmap: $($_.Exception.Message)")
+            Write-Log 'Heatmap generation failed' -Level WARN -ErrorRecord $_
+            Write-Warning "Heatmap generation failed: $($_.Exception.Message)"
+        }
+    }
+    try {
+        Write-Verbose 'Generating customer-facing XLSX ...'
+        if (-not (Test-Path -LiteralPath (Join-Path $working "M365_LicenseOptimization_$Timestamp.xlsx") -PathType Leaf)) {
+            throw 'The detailed workbook was not generated; the customer workbook cannot be built.'
+        }
+        Invoke-LoaSecureRenderer -Name 'M365-SummaryXLS' -ScriptRoot $ScriptRoot -Parameters @{OutputFolder=$working;ErrorAction='Stop'} | Out-Null
+        $workbooks = @(Get-ChildItem -LiteralPath $working -Filter 'M365_LicenseAssessment_*.xlsx' -File)
+        if ($workbooks.Count -ne 1 -or $workbooks[0].Length -eq 0) {
+            throw 'The customer workbook generator did not produce exactly one completed workbook.'
+        }
+        Move-Item -LiteralPath $workbooks[0].FullName -Destination $deliverables -ErrorAction Stop
+        Write-Log 'Customer-facing XLSX generated successfully'
+    } catch {
+        $Context.Errors.Add("Customer Excel: $($_.Exception.Message)")
+        Write-Log 'Customer-facing XLSX generation failed' -Level WARN -ErrorRecord $_
+        Write-Warning "Customer-facing XLSX failed: $($_.Exception.Message)"
+    }
+    try {
+        Invoke-LoaSecureRenderer -Name 'M365-RemediationPlan' -ScriptRoot $ScriptRoot -Parameters @{OutputFolder=$working;ReportCsv=$MainCsvPath;TenantName=$TenantDisplayName;ErrorAction='Stop'} | Out-Null
+        $remediationPath = Join-Path $working "M365_RemediationPlan_$Timestamp.html"
+        if (-not (Test-Path -LiteralPath $remediationPath -PathType Leaf) -or (Get-Item -LiteralPath $remediationPath).Length -eq 0) {
+            throw 'The remediation generator did not produce a completed HTML file.'
+        }
+        Move-Item -LiteralPath $remediationPath -Destination $deliverables -ErrorAction Stop
+        Write-Log 'Remediation dashboard generated successfully'
+    } catch {
+        $Context.Errors.Add("Remediation HTML: $($_.Exception.Message)")
+        Write-Log 'Remediation dashboard generation failed' -Level WARN -ErrorRecord $_
+        Write-Warning "Remediation dashboard failed: $($_.Exception.Message)"
+    }
+}
+Export-ModuleMember -Function New-LoaSecureOutputContext,Invoke-LoaSecureReports

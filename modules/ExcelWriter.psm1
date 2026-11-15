@@ -15,7 +15,11 @@ Set-StrictMode -Version Latest
 # Deliberately NOT -Force: a forced re-import mid-pipeline would reset Helpers'
 # script-scope logging state (log path, VerboseLog).
 if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/Helpers.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+    }
 }
 
 # PR A item 23: same conditional-import guard idiom as the Helpers guard above (module
@@ -44,7 +48,11 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
 # SummaryEngine on PR #402; SummaryEngine's guard reads the same way).
 $_loaPrimaryTagCmd = Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue
 if (-not $_loaPrimaryTagCmd -or -not $_loaPrimaryTagCmd.Parameters.ContainsKey('Category')) {
-    Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/TagDisplay.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
+    }
 }
 
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────
@@ -168,15 +176,27 @@ function Export-LicenseOptimizationXlsx {
     $xlsxUserRows = @($UserRows | Select-Object -ExcludeProperty 'Savings Breakdown')
 
     $xlFile = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.xlsx"
-    Write-Host "[INFO] Output XLSX: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[INFO] Output XLSX: $([System.IO.Path]::GetFileName($xlFile))"
+    } else {
+        Write-Host "[INFO] Output XLSX: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Cyan
+    }
 
     if (Test-Path $xlFile) { Remove-Item $xlFile -Force }
 
     # ── [1/9] User Report count ────────────────────────────────────────────────
-    Write-Host "[1/9] User Report: $($UserRows.Count) rows" -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[1/9] User Report: $($UserRows.Count) rows"
+    } else {
+        Write-Host "[1/9] User Report: $($UserRows.Count) rows" -ForegroundColor Cyan
+    }
 
     # ── [2/9] User Report sheet ────────────────────────────────────────────────
-    Write-Host "[3/9] Building User Report sheet..." -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[3/9] Building User Report sheet..."
+    } else {
+        Write-Host "[3/9] Building User Report sheet..." -ForegroundColor Cyan
+    }
     # ConvertTo-XlsxSafeRows (DR-008): neutralizes a leading-'=' string property before
     # Export-Excel's row-object path can store it as a live formula (Helpers.psm1).
     # $xlsxUserRows (FIX 1 above), not raw $UserRows -- excludes 'Savings Breakdown'.
@@ -253,10 +273,18 @@ function Export-LicenseOptimizationXlsx {
         $_.Save()
         $_.Dispose()
     }
-    Write-Host "  User Report: $($UserRows.Count) rows" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  User Report: $($UserRows.Count) rows"
+    } else {
+        Write-Host "  User Report: $($UserRows.Count) rows" -ForegroundColor Green
+    }
 
     # ── [4/9] Category tabs ────────────────────────────────────────────────────
-    Write-Host "[4/9] Building category tabs..." -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[4/9] Building category tabs..."
+    } else {
+        Write-Host "[4/9] Building category tabs..." -ForegroundColor Cyan
+    }
     $categoryTabs = @(
         @{ Name = "Admin Review";         Category = "Admin Review";         Color = [System.Drawing.Color]::FromArgb(180,198,231) }
         @{ Name = "Dormant";              Category = "Dormant";              Color = [System.Drawing.Color]::FromArgb(255,199,206) }
@@ -292,14 +320,22 @@ function Export-LicenseOptimizationXlsx {
                 $_.Save()
                 $_.Dispose()
             }
-            Write-Host "  [$($catTab.Name)] $($filtered.Count) users" -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  [$($catTab.Name)] $($filtered.Count) users"
+            } else {
+                Write-Host "  [$($catTab.Name)] $($filtered.Count) users" -ForegroundColor Green
+            }
         } catch {
             Write-Warning "Category tab '$($catTab.Name)': $($_.Exception.Message)"
         }
     }
 
     # ── [5/9] Service Plans sheet ──────────────────────────────────────────────
-    Write-Host "[5/9] Building Service Plans sheet..." -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[5/9] Building Service Plans sheet..."
+    } else {
+        Write-Host "[5/9] Building Service Plans sheet..." -ForegroundColor Cyan
+    }
     if ($ServicePlanCsvPath -and (Test-Path $ServicePlanCsvPath)) {
         $planRows = @(Import-Csv $ServicePlanCsvPath)
         if ($planRows.Count -gt 0) {
@@ -335,14 +371,26 @@ function Export-LicenseOptimizationXlsx {
             # ConvertTo-XlsxSafeRows (DR-008)
             (ConvertTo-XlsxSafeRows -Rows $consolidatedRows) | Export-Excel -Path $xlFile -WorksheetName "Service Plans" `
                 -TableName "ServicePlans" -TableStyle Medium6 -FreezeTopRow -AutoFilter -AutoSize
-            Write-Host "  Service Plans: $($consolidatedRows.Count) rows (aggregated from $($planRows.Count) plan rows)" -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  Service Plans: $($consolidatedRows.Count) rows (aggregated from $($planRows.Count) plan rows)"
+            } else {
+                Write-Host "  Service Plans: $($consolidatedRows.Count) rows (aggregated from $($planRows.Count) plan rows)" -ForegroundColor Green
+            }
         }
     } else {
-        Write-Host "  Service Plans: skipped (no CSV)" -ForegroundColor DarkGray
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Service Plans: skipped (no CSV)"
+        } else {
+            Write-Host "  Service Plans: skipped (no CSV)" -ForegroundColor DarkGray
+        }
     }
 
     # ── [6/9] SKU Inventory sheet ──────────────────────────────────────────────
-    Write-Host "[6/9] Building SKU Inventory sheet..." -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[6/9] Building SKU Inventory sheet..."
+    } else {
+        Write-Host "[6/9] Building SKU Inventory sheet..." -ForegroundColor Cyan
+    }
     if ($SkuInventoryCsvPath -and (Test-Path $SkuInventoryCsvPath)) {
         $skuRows = @(Import-Csv $SkuInventoryCsvPath)
         if ($skuRows.Count -gt 0) {
@@ -368,28 +416,52 @@ function Export-LicenseOptimizationXlsx {
                 $_.Save()
                 $_.Dispose()
             }
-            Write-Host "  SKU Inventory: $($skuRows.Count) SKUs" -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  SKU Inventory: $($skuRows.Count) SKUs"
+            } else {
+                Write-Host "  SKU Inventory: $($skuRows.Count) SKUs" -ForegroundColor Green
+            }
         }
     } else {
-        Write-Host "  SKU Inventory: skipped (no CSV)" -ForegroundColor DarkGray
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  SKU Inventory: skipped (no CSV)"
+        } else {
+            Write-Host "  SKU Inventory: skipped (no CSV)" -ForegroundColor DarkGray
+        }
     }
 
     # ── [7/9] Group Licensing sheet ────────────────────────────────────────────
-    Write-Host "[7/9] Building Group Licensing sheet..." -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[7/9] Building Group Licensing sheet..."
+    } else {
+        Write-Host "[7/9] Building Group Licensing sheet..." -ForegroundColor Cyan
+    }
     if ($GroupLicensingCsvPath -and (Test-Path $GroupLicensingCsvPath)) {
         $groupRows = @(Import-Csv $GroupLicensingCsvPath)
         if ($groupRows.Count -gt 0) {
             # ConvertTo-XlsxSafeRows (DR-008)
             (ConvertTo-XlsxSafeRows -Rows $groupRows) | Export-Excel -Path $xlFile -WorksheetName "Group Licensing" `
                 -TableName "GroupLicensing" -TableStyle Medium6 -FreezeTopRow -AutoFilter -AutoSize
-            Write-Host "  Group Licensing: $($groupRows.Count) groups" -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  Group Licensing: $($groupRows.Count) groups"
+            } else {
+                Write-Host "  Group Licensing: $($groupRows.Count) groups" -ForegroundColor Green
+            }
         }
     } else {
-        Write-Host "  Group Licensing: skipped (no CSV)" -ForegroundColor DarkGray
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Group Licensing: skipped (no CSV)"
+        } else {
+            Write-Host "  Group Licensing: skipped (no CSV)" -ForegroundColor DarkGray
+        }
     }
 
     # ── [8/9] Cost by Department sheet ────────────────────────────────────────
-    Write-Host "[8/9] Building Cost by Department sheet..." -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[8/9] Building Cost by Department sheet..."
+    } else {
+        Write-Host "[8/9] Building Cost by Department sheet..." -ForegroundColor Cyan
+    }
     $deptCost = $UserRows |
         Where-Object { $null -ne $_.'Annual License Cost (EUR)' -and $_.'Annual License Cost (EUR)' -ne '' } |
         Group-Object -Property 'Department' |
@@ -430,11 +502,19 @@ function Export-LicenseOptimizationXlsx {
             $_.Save()
             $_.Dispose()
         }
-        Write-Host "  Cost by Department: $($deptCost.Count) departments" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Cost by Department: $($deptCost.Count) departments"
+        } else {
+            Write-Host "  Cost by Department: $($deptCost.Count) departments" -ForegroundColor Green
+        }
     }
 
     # ── [9/9] Assessments pivot + Intensity Analysis ──────────────────────
-    Write-Host "[9/9] Building Assessments pivot and Intensity Analysis..." -ForegroundColor Cyan
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "[9/9] Building Assessments pivot and Intensity Analysis..."
+    } else {
+        Write-Host "[9/9] Building Assessments pivot and Intensity Analysis..." -ForegroundColor Cyan
+    }
     # @() wrap (review 2026-07 fix -- same class as the codebase's other pipeline
     # zero-result collapse fixes): a fully-optimized tenant where every UserRow is
     # 'No Findings' makes this pipeline produce ZERO output objects, which PowerShell
@@ -547,7 +627,11 @@ function Export-LicenseOptimizationXlsx {
             $_.Save()
             $_.Dispose()
         }
-        Write-Host "  Assessments: $($recPivot.Count) categories" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Assessments: $($recPivot.Count) categories"
+        } else {
+            Write-Host "  Assessments: $($recPivot.Count) categories" -ForegroundColor Green
+        }
     }
 
     # @() wrap for the same zero-result collapse reason as $recPivot above -- a UserRows
@@ -568,12 +652,20 @@ function Export-LicenseOptimizationXlsx {
         # ConvertTo-XlsxSafeRows (DR-008)
         (ConvertTo-XlsxSafeRows -Rows $intensityData) | Export-Excel -Path $xlFile -WorksheetName "Intensity Analysis" `
             -TableName "IntensityMatrix" -TableStyle Medium6 -AutoSize
-        Write-Host "  Intensity Analysis: $($intensityData.Count) combinations" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Intensity Analysis: $($intensityData.Count) combinations"
+        } else {
+            Write-Host "  Intensity Analysis: $($intensityData.Count) combinations" -ForegroundColor Green
+        }
     }
 
     # ── Add Executive Summary as first tab (after all Export-Excel calls) ──────
     if ($SummaryRows -and $SummaryRows.Count -gt 0) {
-        Write-Host "Building Executive Summary sheet..." -ForegroundColor Cyan
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "Building Executive Summary sheet..."
+        } else {
+            Write-Host "Building Executive Summary sheet..." -ForegroundColor Cyan
+        }
         $pkg2 = Open-ExcelPackage -Path $xlFile
         $execWs = $pkg2.Workbook.Worksheets.Add("Executive Summary")
         $pkg2.Workbook.Worksheets.MoveToStart("Executive Summary")
@@ -662,7 +754,11 @@ function Export-LicenseOptimizationXlsx {
         $execWs.Column(5).Width = 14
         $execWs.TabColor = [System.Drawing.Color]::FromArgb(68,114,196)
 
-        Write-Host "  Executive Summary: $($SummaryRows.Count) rows" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Executive Summary: $($SummaryRows.Count) rows"
+        } else {
+            Write-Host "  Executive Summary: $($SummaryRows.Count) rows" -ForegroundColor Green
+        }
         $pkg2.Save()
         $pkg2.Dispose()
     } else {
@@ -675,7 +771,11 @@ function Export-LicenseOptimizationXlsx {
         $pkg2.Dispose()
     }
 
-    Write-Host "`n[DONE] XLSX written: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "`n[DONE] XLSX written: $([System.IO.Path]::GetFileName($xlFile))"
+    } else {
+        Write-Host "`n[DONE] XLSX written: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Green
+    }
     return $xlFile
 }
 

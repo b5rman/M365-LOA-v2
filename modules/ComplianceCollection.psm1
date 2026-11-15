@@ -120,7 +120,11 @@ function Get-CompliancePosture {
         Connect-IPPSSession -AppId $appId -CertificateThumbPrint $certThumb `
             -Organization $orgDomain -ShowBanner:$false -WarningAction SilentlyContinue
         $scConnected = $true
-        Write-Host "  S&C connected" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  S&C connected"
+        } else {
+            Write-Host "  S&C connected" -ForegroundColor Green
+        }
         Write-Log "Security & Compliance connected via cert auth (org: $orgDomain)"
     } catch {
         Write-Log "Security & Compliance connection failed (optional): $($_.Exception.Message)" -Level WARN
@@ -442,7 +446,11 @@ function Get-CompliancePosture {
                 $dlpGroupsFailed++
             }
         }
-        Write-Host "  DLP group resolution: $dlpGroupsResolved resolved, $dlpGroupsFailed failed, $dlpMembersAdded member entries added" -ForegroundColor $(if ($dlpGroupsFailed -eq 0) { 'Green' } else { 'Yellow' })
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            if ($dlpGroupsFailed -gt 0) { Write-Host "  DLP group resolution: $dlpGroupsResolved resolved, $dlpGroupsFailed failed, $dlpMembersAdded member entries added" -ForegroundColor $(if ($dlpGroupsFailed -eq 0) { 'Green' } else { 'Yellow' }) }
+        } else {
+            Write-Host "  DLP group resolution: $dlpGroupsResolved resolved, $dlpGroupsFailed failed, $dlpMembersAdded member entries added" -ForegroundColor $(if ($dlpGroupsFailed -eq 0) { 'Green' } else { 'Yellow' })
+        }
     }
     Write-Log "DLP per-user scope (after group resolution): $($dlpUserScope.Count) scoped identities"
 
@@ -482,7 +490,11 @@ function Get-CompliancePosture {
 
     $hasAnyPurview = ($dlpPolicies.Count -gt 0 -or $labels.Count -gt 0 -or $retentionPolicies.Count -gt 0)
 
-    Write-Host "  Compliance posture: $($dlpPolicies.Count) DLP policies, $($labels.Count) sensitivity labels, $($retentionPolicies.Count) retention policies" -ForegroundColor $(if ($hasAnyPurview) { 'Green' } else { 'Yellow' })
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  Compliance posture: $($dlpPolicies.Count) DLP policies, $($labels.Count) sensitivity labels, $($retentionPolicies.Count) retention policies"
+    } else {
+        Write-Host "  Compliance posture: $($dlpPolicies.Count) DLP policies, $($labels.Count) sensitivity labels, $($retentionPolicies.Count) retention policies" -ForegroundColor $(if ($hasAnyPurview) { 'Green' } else { 'Yellow' })
+    }
 
     return @{
         Loaded                = $true

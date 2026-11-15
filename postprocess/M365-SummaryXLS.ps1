@@ -96,7 +96,9 @@ if ($sourceFiles.Count -eq 0) {
     return
 }
 $sourceXlsx = $sourceFiles[0].FullName
-Write-Host "[INFO] Source: $($sourceFiles[0].Name)" -ForegroundColor Cyan
+if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+    Write-Host "[INFO] Source: $($sourceFiles[0].Name)" -ForegroundColor Cyan
+}
 
 # ── Create customer-facing copy ──────────────────────────────────────────────
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
@@ -449,7 +451,9 @@ $changesApplied = 0
 try {
 
 Copy-Item -Path $sourceXlsx -Destination $workXlsx -Force
-Write-Host "[INFO] Working copy: partial-M365_LicenseAssessment_$ts.xlsx (it becomes M365_LicenseAssessment_$ts.xlsx once every pass has finished)" -ForegroundColor Cyan
+if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+    Write-Host "[INFO] Working copy: partial-M365_LicenseAssessment_$ts.xlsx (it becomes M365_LicenseAssessment_$ts.xlsx once every pass has finished)" -ForegroundColor Cyan
+}
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PASS 1: EPPlus in-memory changes (renames, category values, chart, cleanup)
@@ -538,7 +542,9 @@ if ($userReport -and $userReport.Dimension) {
                 # Delete the old tab (removes stale table definitions)
                 $pkg.Workbook.Worksheets.Delete($existingTab)
             } else {
-                Write-Host "[INFO] Tab '$tabName': $oldCount rows — already matches" -ForegroundColor DarkGray
+                if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+                    Write-Host "[INFO] Tab '$tabName': $oldCount rows — already matches" -ForegroundColor DarkGray
+                }
             }
         }
     }
@@ -567,7 +573,9 @@ if ($recTab -and $recTab.Dimension) {
             $reason = if ($removeCategories.Contains($cellVal)) { $cellVal } else { "$cellVal (zero cost)" }
             $recTab.DeleteRow($r)
             $changesApplied++
-            Write-Host "[INFO] Removed '$reason' row from summary tab" -ForegroundColor Yellow
+            if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+                Write-Host "[INFO] Removed '$reason' row from summary tab" -ForegroundColor Yellow
+            }
         }
     }
 
@@ -603,7 +611,9 @@ if ($recTab -and $recTab.Dimension) {
                     $recTab.Cells[$keepRow, $pivotCostCol].Value = (ConvertTo-LoaDecimal $existingCost) + (ConvertTo-LoaDecimal $dupeCost)
                 }
             }
-            Write-Host "[INFO] Merged duplicate '$cat' summary row (row $r into row $keepRow)" -ForegroundColor Yellow
+            if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+                Write-Host "[INFO] Merged duplicate '$cat' summary row (row $r into row $keepRow)" -ForegroundColor Yellow
+            }
             $recTab.DeleteRow($r)
             $r--; $mergeLastRow--
             $changesApplied++
@@ -616,14 +626,18 @@ if ($recTab -and $recTab.Dimension) {
     if ($recTab.Name -eq 'Recommendations') {
         $recTab.Name = 'Assessments'
         $changesApplied++
-        Write-Host "[INFO] Renamed tab: Recommendations → Assessments" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "[INFO] Renamed tab: Recommendations → Assessments" -ForegroundColor Green
+        }
     }
 
     # Delete old chart and rebuild
     $chartNames = @($recTab.Drawings | ForEach-Object { $_.Name })
     foreach ($name in $chartNames) {
         $recTab.Drawings.Remove($name)
-        Write-Host "[INFO] Removed old chart: $name" -ForegroundColor Yellow
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "[INFO] Removed old chart: $name" -ForegroundColor Yellow
+        }
     }
 
     [int]$newLastRow = $recTab.Dimension.End.Row
@@ -642,7 +656,9 @@ if ($recTab -and $recTab.Dimension) {
         $chart.DataLabel.ShowCategory  = $true
         $chart.DataLabel.ShowLeaderLines = $true
         $changesApplied++
-        Write-Host "[INFO] Rebuilt chart: Assessment Distribution (by Cost) — $chartRows categories" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "[INFO] Rebuilt chart: Assessment Distribution (by Cost) — $chartRows categories" -ForegroundColor Green
+        }
     }
 }
 
@@ -653,7 +669,9 @@ if ($userReport) {
         if ($cf.Formula -and $cf.Formula -match '<>"OK"') {
             $cf.Formula = $cf.Formula -replace '<>"OK"', '<>"No Findings"'
             $changesApplied++
-            Write-Host "[INFO] Fixed conditional formatting: OK → No Findings" -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+                Write-Host "[INFO] Fixed conditional formatting: OK → No Findings" -ForegroundColor Green
+            }
         }
     }
 }
@@ -663,7 +681,9 @@ $execTab = $pkg.Workbook.Worksheets['Executive Summary']
 if ($execTab) {
     $pkg.Workbook.Worksheets.Delete($execTab)
     $changesApplied++
-    Write-Host "[INFO] Removed Executive Summary tab (use HTML/Word for exec summary)" -ForegroundColor Yellow
+    if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+        Write-Host "[INFO] Removed Executive Summary tab (use HTML/Word for exec summary)" -ForegroundColor Yellow
+    }
 }
 
 # ── Save Pass 1 ──────────────────────────────────────────────────────────────
@@ -731,7 +751,9 @@ if ($tabRebuildData.Count -gt 0) {
 
         [void]$rebuiltTabs.Add($tabName)
         $changesApplied++
-        Write-Host "[INFO] Tab '$tabName': rebuilt $($info.OldCount) → $($filtered.Count) rows (Export-Excel)" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "[INFO] Tab '$tabName': rebuilt $($info.OldCount) → $($filtered.Count) rows (Export-Excel)" -ForegroundColor Green
+        }
     }
 }
 
@@ -749,7 +771,9 @@ foreach ($ws in $hidePkg.Workbook.Worksheets) {
     $removed = Remove-LoaHiddenColumn -Worksheet $ws -Name $customerHiddenColumns
     if ($removed -gt 0) {
         $hiddenColumnsRemoved += $removed
-        Write-Host "[INFO] Tab '$($ws.Name)': removed $removed column(s) the customer workbook does not show" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "[INFO] Tab '$($ws.Name)': removed $removed column(s) the customer workbook does not show" -ForegroundColor Green
+        }
     }
 }
 if ($hiddenColumnsRemoved -gt 0) {
@@ -772,5 +796,7 @@ Move-Item -LiteralPath $workXlsx -Destination $customerXlsx -Force
     }
 }
 
-Write-Host "`n[DONE] Customer-facing XLSX created: $customerXlsx" -ForegroundColor Green
-Write-Host "[DONE] $changesApplied change(s) applied" -ForegroundColor Green
+if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+    Write-Host "`n[DONE] Customer-facing XLSX created: $customerXlsx" -ForegroundColor Green
+    Write-Host "[DONE] $changesApplied change(s) applied" -ForegroundColor Green
+}

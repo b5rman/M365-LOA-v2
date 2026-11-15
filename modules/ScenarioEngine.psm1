@@ -58,11 +58,15 @@ function Import-Scenarios {
         [string]$Path
     )
 
-    if (-not (Test-Path $Path)) {
-        throw "Scenario directory not found: $Path"
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        $scenarioFiles = @(Get-LoaMemoryScenarioFiles)
+        if (-not $scenarioFiles.Count) { throw "Scenario directory not found in memory runtime: $Path" }
+    } else {
+        if (-not (Test-Path $Path)) {
+            throw "Scenario directory not found: $Path"
+        }
+        $scenarioFiles = Get-ChildItem -Path $Path -Filter '*.ps1' | Sort-Object Name
     }
-
-    $scenarioFiles = Get-ChildItem -Path $Path -Filter '*.ps1' | Sort-Object Name
     $scenarios = [System.Collections.Generic.List[hashtable]]::new()
     Write-Log "Loading scenarios from: $Path ($($scenarioFiles.Count) .ps1 files found)"
 
@@ -71,7 +75,11 @@ function Import-Scenarios {
         # load of all other scenarios -- skip it and continue, mirroring the per-evaluation
         # guard in Invoke-Scenarios.
         try {
-            $scenario = & $file.FullName
+            $scenario = if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+                & (Get-LoaMemoryScript $file.FullName)
+            } else {
+                & $file.FullName
+            }
         } catch {
             Write-Log "Scenario '$($file.Name)' threw during load: $($_.Exception.Message) - skipped" -Level WARN
             Write-Warning "Scenario file '$($file.Name)' failed to load: $($_.Exception.Message) - skipped."

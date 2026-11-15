@@ -990,7 +990,11 @@ function Get-TenantSkuInventory {
         }
 
         if ($provisionedCloudPCs.Count -gt 0) {
-            Write-Host "    $($provisionedCloudPCs.Count) Cloud PC(s) provisioned - fetching usage ..." -ForegroundColor DarkGreen
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "    $($provisionedCloudPCs.Count) Cloud PC(s) provisioned - fetching usage ..."
+            } else {
+                Write-Host "    $($provisionedCloudPCs.Count) Cloud PC(s) provisioned - fetching usage ..." -ForegroundColor DarkGreen
+            }
             try {
                 $cpcUri      = 'https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/reports/getTotalAggregatedRemoteConnectionReports'
                 $cpcSkip     = 0
@@ -1088,7 +1092,11 @@ function Get-TenantSkuInventory {
                 # indistinguishable, per user, from a user who never connected.
                 $cloudPcUsageLoaded = ((-not $cpcPagingIncomplete) -and $cloudPcUsageData.Count -gt 0)
                 if ($cloudPcUsageLoaded) {
-                    Write-Host "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)" -ForegroundColor DarkGreen
+                    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                        Write-Verbose -Message "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)"
+                    } else {
+                        Write-Host "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)" -ForegroundColor DarkGreen
+                    }
                 } elseif ($cpcPagingIncomplete) {
                     Write-Log "Cloud PC aggregated report stopped early after $($cloudPcUsageData.Count) row(s) - the read is incomplete, so utilization cannot be assessed" -Level WARN
                     Write-Host "    Cloud PC usage report incomplete - utilization will not be assessed" -ForegroundColor Yellow
@@ -1130,10 +1138,18 @@ function Get-TenantSkuInventory {
                 # an unmeasured collection must never present as a measured zero.
             }
         } else {
-            Write-Host "    No Cloud PCs provisioned - skipping usage report" -ForegroundColor Yellow
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "    No Cloud PCs provisioned - skipping usage report"
+            } else {
+                Write-Host "    No Cloud PCs provisioned - skipping usage report" -ForegroundColor Yellow
+            }
         }
     } else {
-        Write-Host "  No CPC/W365 SKUs in tenant." -ForegroundColor DarkGray
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  No CPC/W365 SKUs in tenant."
+        } else {
+            Write-Host "  No CPC/W365 SKUs in tenant." -ForegroundColor DarkGray
+        }
     }
 
     # -- Cloud PC lookups --
@@ -1267,7 +1283,11 @@ function Get-TenantSkuInventory {
             }
             $subUri = $subResp['@odata.nextLink']
         }
-        Write-Host "  $($subscribedSkus.Count) SKU(s), $($lkpSubscription.Count) subscription(s)." -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  $($subscribedSkus.Count) SKU(s), $($lkpSubscription.Count) subscription(s)."
+        } else {
+            Write-Host "  $($subscribedSkus.Count) SKU(s), $($lkpSubscription.Count) subscription(s)." -ForegroundColor Green
+        }
     } catch {
         Write-Log "Subscription lifecycle retrieval failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve subscription lifecycle: $($_.Exception.Message)"
@@ -1373,7 +1393,11 @@ function Get-TenantSkuInventory {
         }
         $cloudLicensingLoaded = $true
         $trialCount = @($cloudLicensingData.GetEnumerator() | Where-Object { $_.Value.IsTrial }).Count
-        Write-Host "  Cloud Licensing: $($cloudLicensingData.Count) allotment(s), $trialCount trial(s)." -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Cloud Licensing: $($cloudLicensingData.Count) allotment(s), $trialCount trial(s)."
+        } else {
+            Write-Host "  Cloud Licensing: $($cloudLicensingData.Count) allotment(s), $trialCount trial(s)." -ForegroundColor Green
+        }
     } catch {
         Write-Log "Cloud Licensing API not available" -Level WARN -ErrorRecord $_
         Write-Warning "  Cloud Licensing API not available: $($_.Exception.Message)"
@@ -1421,7 +1445,11 @@ function Get-TenantSkuInventory {
         if ($totalUserCount % 5000 -eq 0 -and $totalUserCount -gt 0) { Write-Host "    $totalUserCount users fetched ..." -ForegroundColor DarkGray }
     } while ($userGraphUri)
 
-    Write-Host "  $totalUserCount user(s) retrieved$(if ($disabledAccountCount -gt 0) { " ($disabledAccountCount disabled)" })." -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  $totalUserCount user(s) retrieved$(if ($disabledAccountCount -gt 0) { " ($disabledAccountCount disabled)" })."
+    } else {
+        Write-Host "  $totalUserCount user(s) retrieved$(if ($disabledAccountCount -gt 0) { " ($disabledAccountCount disabled)" })." -ForegroundColor Green
+    }
 
     # -- [6/12] Sign-in & license assignment states --
     Write-Host "`n[6/12] Fetching sign-in activity & license assignment states (beta) ..." -ForegroundColor Cyan
@@ -1449,7 +1477,11 @@ function Get-TenantSkuInventory {
             catch { $groupNameCache[$gid] = $gid }
         }
         $signInDataLoaded = ($lkpSignIn.Count -gt 0)
-        Write-Host "  Sign-in: $($lkpSignIn.Count)$(if (-not $signInDataLoaded) { ' [WARNING: no signInActivity data found]' }), Lic-assignment: $($lkpLicAssignment.Count), $($groupIds.Count) group(s). ($betaPageCount pages)" -ForegroundColor $(if ($signInDataLoaded) { 'Green' } else { 'Yellow' })
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            if (-not $signInDataLoaded) { Write-Host "  Sign-in: $($lkpSignIn.Count)$(if (-not $signInDataLoaded) { ' [WARNING: no signInActivity data found]' }), Lic-assignment: $($lkpLicAssignment.Count), $($groupIds.Count) group(s). ($betaPageCount pages)" -ForegroundColor $(if ($signInDataLoaded) { 'Green' } else { 'Yellow' }) }
+        } else {
+            Write-Host "  Sign-in: $($lkpSignIn.Count)$(if (-not $signInDataLoaded) { ' [WARNING: no signInActivity data found]' }), Lic-assignment: $($lkpLicAssignment.Count), $($groupIds.Count) group(s). ($betaPageCount pages)" -ForegroundColor $(if ($signInDataLoaded) { 'Green' } else { 'Yellow' })
+        }
         # DR-023 (PR-2 Task 19): a SUCCESSFUL fetch where zero rows carried signInActivity
         # (AuditLog.Read.All not consented, or no Entra tier exposing the property) only
         # printed a console warning -- it never reached the end-of-run warning rollup, so
@@ -1497,7 +1529,11 @@ function Get-TenantSkuInventory {
                 $groupNameCache[$lg.Id] = $lg.DisplayName
             }
         }
-        if ($groupLicenseInventory.Count -gt 0) { Write-Host "  $($groupLicenseInventory.Count) licensing group(s) found." -ForegroundColor Green }
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            if ($groupLicenseInventory.Count -gt 0) { Write-Verbose -Message "  $($groupLicenseInventory.Count) licensing group(s) found." }
+        } else {
+            if ($groupLicenseInventory.Count -gt 0) { Write-Host "  $($groupLicenseInventory.Count) licensing group(s) found." -ForegroundColor Green }
+        }
     } catch {
         Write-Log "Group licensing inventory failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve group licensing inventory: $($_.Exception.Message)"
@@ -1660,7 +1696,11 @@ function Get-TenantSkuInventory {
                 $mailboxSweepAttemptCompleted = $false
                 & $script:_FetchMailboxTypes ([ref]$mailboxSweepAttemptCompleted)
                 $mailboxSweepLoaded = $mailboxSweepAttemptCompleted
-                Write-Host "  $($lkpMailboxType.Count) mailbox(es) typed." -ForegroundColor Green
+                if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                    Write-Verbose -Message "  $($lkpMailboxType.Count) mailbox(es) typed."
+                } else {
+                    Write-Host "  $($lkpMailboxType.Count) mailbox(es) typed." -ForegroundColor Green
+                }
                 break exoMbxRetry
             } catch {
                 if (-not $exoMbxRetried -and $_.Exception.Message -match '401|Unauthorized') {
@@ -1761,7 +1801,11 @@ function Get-TenantSkuInventory {
             try {
                 & $script:_FetchRecipientTypes
                 $recipientSweepLoaded = $true
-                Write-Host "  $($lkpRecipientType.Count) recipient(s) typed." -ForegroundColor Green
+                if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                    Write-Verbose -Message "  $($lkpRecipientType.Count) recipient(s) typed."
+                } else {
+                    Write-Host "  $($lkpRecipientType.Count) recipient(s) typed." -ForegroundColor Green
+                }
                 break exoRcptRetry
             } catch {
                 if (-not $exoRcptRetried -and $_.Exception.Message -match '401|Unauthorized') {

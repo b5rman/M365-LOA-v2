@@ -94,7 +94,11 @@ function Get-GraphReports {
         if (-not $graphToken) { $fallbackReason = 'no Graph token for the parallel downloads (details in the log)' }
 
         if ($graphToken) {
-            Write-Host "  Downloading $($reportDefs.Count) reports ($MaxParallel concurrent) ..." -ForegroundColor DarkGreen
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  Downloading $($reportDefs.Count) reports ($MaxParallel concurrent) ..."
+            } else {
+                Write-Host "  Downloading $($reportDefs.Count) reports ($MaxParallel concurrent) ..." -ForegroundColor DarkGreen
+            }
             Write-Log "Downloading $($reportDefs.Count) reports in parallel (max $MaxParallel)"
 
             $downloadBlock = {
@@ -240,7 +244,11 @@ function Get-GraphReports {
             foreach ($def in $reportDefs) {
                 if ($failedReports -contains $def[0]) { continue }
                 [int]$count = @($reportResults[$def[0]]).Count
-                Write-Host "    $($def[1]) : $count rows" -ForegroundColor DarkGreen
+                if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                    Write-Verbose -Message "    $($def[1]) : $count rows"
+                } else {
+                    Write-Host "    $($def[1]) : $count rows" -ForegroundColor DarkGreen
+                }
             }
 
             $parallelSuccess = $true
@@ -277,7 +285,45 @@ function Get-GraphReports {
 
     $dlStopwatch.Stop()
     $dlMode = if ($parallelSuccess) { "parallel (max $MaxParallel)" } else { "sequential" }
-    Write-Host "  Downloaded $($reportDefs.Count) reports in $([math]::Round($dlStopwatch.Elapsed.TotalSeconds, 1))s ($dlMode)" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        # Colleague report-download results: use the collector's authoritative status,
+        # including successful empty reports and results recovered by sequential retries.
+        $_consoleReportLabels = @{
+            activeUserDetail = 'Active users'
+            m365AppDetail = 'Microsoft 365 Apps usage'
+            emailActivity = 'Email activity'
+            teamsActivity = 'Teams activity'
+            oneDriveActivity = 'OneDrive activity'
+            sharePointActivity = 'SharePoint activity'
+            mailboxUsage = 'Mailbox usage'
+            emailAppUsage = 'Email app usage'
+            oneDriveUsage = 'OneDrive storage usage'
+            teamsDeviceUsage = 'Teams device usage'
+            activations = 'Office activations'
+        }
+        $_consoleDownloaded = 0
+        foreach ($_consoleDef in $reportDefs) {
+            $_consoleName = $_consoleReportLabels[$_consoleDef[0]]
+            if ($reportLoadStatus[$_consoleDef[0]] -eq $true) {
+                $_consoleDownloaded++
+                $_consoleCount = @($reportResults[$_consoleDef[0]]).Count
+                $_consoleMessage = "Downloaded: $_consoleName - $_consoleCount row(s)"
+                Write-Host "    $_consoleMessage" -ForegroundColor DarkGreen
+                Write-Log -Message $_consoleMessage
+            } else {
+                $_consoleMessage = "Report unavailable: $_consoleName - related activity data is incomplete."
+                Write-Host "    WARNING: $_consoleMessage" -ForegroundColor Yellow
+                Write-Log -Message $_consoleMessage -Level WARN
+            }
+        }
+        Write-Host "  Usage reports downloaded: $_consoleDownloaded / $($reportDefs.Count)" -ForegroundColor DarkGreen
+        # End colleague report-download results.
+    }
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  Downloaded $($reportDefs.Count) reports in $([math]::Round($dlStopwatch.Elapsed.TotalSeconds, 1))s ($dlMode)"
+    } else {
+        Write-Host "  Downloaded $($reportDefs.Count) reports in $([math]::Round($dlStopwatch.Elapsed.TotalSeconds, 1))s ($dlMode)" -ForegroundColor Green
+    }
     Write-Log "Report downloads completed in $([math]::Round($dlStopwatch.Elapsed.TotalSeconds, 1))s ($dlMode)"
 
     # Ensure all entries are arrays (not $null)
@@ -351,7 +397,11 @@ function Get-GraphReports {
         }
         Remove-Item $copilotTempFile -Force -ErrorAction SilentlyContinue
         $copilotUsageLoaded = $true
-        Write-Host "    getMicrosoft365CopilotUsageUserDetail : $(@($copilotUsageDetail).Count) rows" -ForegroundColor DarkGreen
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Host "    Downloaded: Copilot usage - $(@($copilotUsageDetail).Count) row(s)" -ForegroundColor DarkGreen
+        } else {
+            Write-Host "    getMicrosoft365CopilotUsageUserDetail : $(@($copilotUsageDetail).Count) rows" -ForegroundColor DarkGreen
+        }
     } catch {
         if ($copilotTempFile) { Remove-Item $copilotTempFile -Force -ErrorAction SilentlyContinue }
         Write-Log "Copilot usage report download failed" -Level WARN -ErrorRecord $_
@@ -491,7 +541,11 @@ function Get-CopilotAdoptionTrend {
             })
         }
 
-        Write-Host "    getMicrosoft365CopilotUserCountTrend : $($trendRows.Count) day(s)" -ForegroundColor DarkGreen
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Host "    Downloaded: Copilot adoption trend - $($trendRows.Count) day(s)" -ForegroundColor DarkGreen
+        } else {
+            Write-Host "    getMicrosoft365CopilotUserCountTrend : $($trendRows.Count) day(s)" -ForegroundColor DarkGreen
+        }
         return @{ TrendRows = $trendRows; TrendLoaded = $true }
     } catch {
         if ($trendTempFile) { Remove-Item $trendTempFile -Force -ErrorAction SilentlyContinue }
