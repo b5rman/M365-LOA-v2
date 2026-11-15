@@ -352,6 +352,13 @@ $userData = foreach ($r in $assessableRows) {
     # Raw tags for formatRec label rendering (1:1 with pipe-separated rec segments)
     $rawTagArr = if ($allTagsRaw) { @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ }) } else { @() }
 
+    # Display rows PR 2 (owner decision 2026-11-09): the account's own tier (CSV column 95, the winning card's Tier, '' when
+    # absent) and its PRIMARY tag resolved against its own category -- the same Get-LoaPrimaryTag -Category reading
+    # SummaryEngine's display rows use -- so the drill-down allocates each account exactly as the tiles and the executive
+    # summary do instead of re-deriving a primary from tag order.
+    $rowTier = if ($r.PSObject.Properties['Assessment Tier']) { "$($r.'Assessment Tier')".Trim() } else { '' }
+    $rowPrimary = Get-LoaPrimaryTag -AllTags "$allTagsRaw" -Category "$cat"
+
     [PSCustomObject]@{
         UPN      = $r.'User Principal Name'
         Name     = $r.'Display Name'
@@ -360,6 +367,8 @@ $userData = foreach ($r in $assessableRows) {
         Savings  = [math]::Round($savings, 2)
         CompCost = [math]::Round($compCost, 2)
         Category = $cat
+        Tier     = $rowTier
+        Primary  = $rowPrimary
         Tags     = $secondaryCats
         RawTags  = $rawTagArr
         Licenses = $r.'License Friendly Names'
@@ -762,7 +771,9 @@ $_catToFirstTags = @{}
 foreach ($_r in $assessableRows) {
     $_at = $_r.'All Tags'
     if (-not $_at) { continue }
-    $_first = Get-LoaPrimaryTag -AllTags "$_at"
+    # -Category (display rows PR 2): the row's own category names its winning tag exactly, so a tag that merely leads
+    # 'All Tags' (150's DATA_GAP before 176's PBI_SHELFWARE) is not handed to the other category's auto-tile TagKey.
+    $_first = Get-LoaPrimaryTag -AllTags "$_at" -Category "$($_r.'Assessment Category')"
     if (-not $_first) { continue }
     $_c = $_r.'Assessment Category'
     if (-not $_c -or $_skipCats.Contains($_c)) { continue }
@@ -842,6 +853,59 @@ foreach ($_tag in ($_tagToRows.Keys | Sort-Object)) {
     [void]$_claimedTags.Add($_tag)
 }
 
+# ── Display rows PR 2 (owner decision 2026-11-09): allocate each account by its OWN tier and PRIMARY route ──
+# Owner, 2026-11-09: "Categories containing only one tier appear under that tier. Categories containing multiple tiers
+# get separate rows under the relevant sections ... Each money-bearing account contributes exactly once: to its
+# category-and-tier partition row when its primary route is savings or compliance, or to its tier's shared residual
+# when its primary route is info." SummaryEngine's display rows have followed that since PR #402; the tiles below are
+# the same reading for the dashboard and for the Word report (M365-AssessmentDoc.ps1 builds its tables from them).
+#   - The primary tag is Get-LoaPrimaryTag -Category (the row's own category names its winner), the route TagDisplay's
+#     RouteMap, a tag absent from the map routes 'savings' -- exactly Get-LoaCategoryTierPartition's reading.
+#   - A tile definition is split by the tiers of its primary accounts: one tile per tier, labelled '<Label> (Tier N)'
+#     when there is more than one, the ordinary label when there is one. Only a definition with no primary account
+#     keeps its own Tier (a truly empty predefined tile, or a tag tile of carriers); an account's money never takes it.
+#   - Money per tile, exact to the cent: savingsExact (savings-route primaries), complianceSavings (compliance-route
+#     primaries: a compliance card's row carries other findings' money, captioned so on the page), and residual
+#     (info-route primaries: bookkeeping only -- that money is shown once, on the tier's residual tile below).
+#   - 'savings' is the whole-euro DISPLAY figure only; nothing that adds money reads it.
+#   - Secondary carriers (tag carriers whose primary is another category) stay on ONE split, the 'home' one (the
+#     definition's own tier when it has primaries there, else the lowest tier it has), and add no money -- the
+#     existing home-tile convention, without leaking carriers or money across tiers.
+#   - COPILOT_WATCHLIST has no monetary exception any more: it routes info like every other review.
+# A money-bearing account with no valid tier is a validation failure (below), never the definition's tier.
+$_validTiers = @('1', '2', '3')
+$_rowTier = { param($r) if ($r.PSObject.Properties['Assessment Tier']) { "$($r.'Assessment Tier')".Trim() } else { '' } }
+$_rowSav  = { param($r) if ($r.'Estimated Annual Savings (EUR)') { Parse-Decimal $r.'Estimated Annual Savings (EUR)' } else { [decimal]0 } }
+# The route of every assessable row, computed once and keyed by the row object's REFERENCE, so it survives the
+# Where-Object filters below. Not a hashtable: every [PSCustomObject] reports the same GetHashCode(), so a hashtable keyed
+# by rows is one collision chain and each insert or lookup walks it (Fable review of PR 2: 15,000 rows doubled the
+# heatmap's run time). A ConditionalWeakTable hashes by object identity.
+$_routeByRow = [System.Runtime.CompilerServices.ConditionalWeakTable[object, string]]::new()
+foreach ($_r in $assessableRows) {
+    $_p = Get-LoaPrimaryTag -AllTags "$($_r.'All Tags')" -Category "$($_r.'Assessment Category')"
+    $_routeByRow.Add($_r, $(if ($_p -and $_tagRouteMap.ContainsKey($_p)) { $_tagRouteMap[$_p] } else { 'savings' }))
+}
+$_rowRoute = { param($r) $v = $null; if ($_routeByRow.TryGetValue($r, [ref]$v)) { $v } else { $null } }
+
+# Validation (the rule SummaryEngine's Get-LoaTierSubtotal has applied to the subtotals since 2026-11-08): every row
+# with money must carry tier '1', '2' or '3', and must be an assessable row a tile can claim. The message names the
+# count and the categories, never an account. No HTML is written.
+$_unallocatable = [System.Collections.Generic.List[string]]::new()
+foreach ($_r in $rows) {
+    if ((& $_rowSav $_r) -eq 0) { continue }
+    $_t = & $_rowTier $_r
+    if ($_validTiers -notcontains $_t) {
+        $_shown = if ($_t -eq '') { '(blank)' } else { $_t }
+        $_unallocatable.Add("$($_r.'Assessment Category') [tier $_shown]")
+    } elseif ($null -eq (& $_rowRoute $_r)) {
+        $_unallocatable.Add("$($_r.'Assessment Category') [not an assessable row]")
+    }
+}
+if ($_unallocatable.Count -gt 0) {
+    $_byKind = @($_unallocatable | Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Name) x$($_.Count)" })
+    throw "Heatmap: $($_unallocatable.Count) money-bearing row(s) cannot be allocated to a tile: each needs an 'Assessment Tier' of '1', '2' or '3' on an assessable row, and the tier is never taken from a tile definition (owner decisions 2026-11-08 and 2026-11-09). Rows by category and tier: $($_byKind -join '; '). No heatmap is written."
+}
+
 $tileData = @($tileDefs | ForEach-Object {
     $def = $_
 
@@ -890,69 +954,121 @@ $tileData = @($tileDefs | ForEach-Object {
             }
         })
     }
-    $matched = @($primaryMatched) + @($secondaryMatched)
 
-    # Savings: only sum from primary matches (prevents double-counting across tiles).
-    # Route gate (PR A 2026-07-24, items 19a/23): a row whose PRIMARY tag (first entry of
-    # All Tags, scenario-priority order) routes 'compliance' or 'info' in TagDisplay's
-    # RouteMap books no money of its own -- its row savings are co-fired findings' euros
-    # and must not render as this tile's savings (the Stale Sign-In EUR414 class).
-    # COPILOT_WATCHLIST carve-out: exec/.txt display it advisory-style (PR #31/#113
-    # precedent), so the tile keeps the figure but flags it advisory.
-    $tileAmount = [decimal]0
-    $advAmount  = [decimal]0
-    # Fix wave 1: track what the route gate actually withheld, separately from what was
-    # never any money to begin with -- the old countOnly formula (tileAmount -eq 0 -and
-    # advAmount -eq 0) could not tell those apart, and mislabeled a genuinely-zero
-    # savings-route tile (e.g. Frontline Downgrade netting to 0 on a given run) with the
-    # "Hygiene/compliance review" tooltip, which is false for that population.
-    $suppressedAmount = [decimal]0
-    foreach ($m in $primaryMatched) {
-        $rowSav = if ($m.'Estimated Annual Savings (EUR)') { Parse-Decimal $m.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
-        # Primary-tag derivation lives in modules/TagDisplay.psm1's Get-LoaPrimaryTag -- the
-        # SINGLE implementation shared with modules/ExcelWriter.psm1's Assessments pivot
-        # (~:434-456). Both surfaces were previously hand-maintained KEEP-IN-SYNC copies of
-        # the same split/filter/trim expression (which had already drifted once on the .Trim()
-        # and once on the empty-segment filter); the shared helper removes the duplication
-        # class outright. The inline JS twin in showTileModal() mirrors it from the same
-        # injected data -- see the routeOf() comment there.
-        #
-        # It also closes the hole this comment used to merely document (cubic PR #114 P1):
-        # 'All Tags'[0] is only a PROXY for the primary tag. A deferred-group tag at Priority
-        # 9999 can appear FIRST while a later, lower-Priority finding owns the row's real
-        # primary category, so the route gate below would blank savings the row genuinely
-        # earned. Get-LoaPrimaryTag skips deferred tags alongside a peer and still returns
-        # the first one when only that group fired.
-        $rawAllTags = "$($m.'All Tags')"
-        $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags
-        $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
-        if ($firstTag -eq 'COPILOT_WATCHLIST')  { $advAmount  += $rowSav }
-        elseif ($route -eq 'savings')            { $tileAmount += $rowSav }
-        else                                      { $suppressedAmount += $rowSav }
-        # compliance/info-route primary rows: counted in users, suppressed from money
-    }
+    # The split: the primaries' own valid tiers. A primary without a valid tier carries no money (the validation above
+    # refuses one that does) and is counted on the home split, as a carrier is.
+    $defTier = if ($def.PSObject.Properties['Tier']) { [int]$def.Tier } else { 2 }
+    $splitTiers = @($primaryMatched | ForEach-Object { & $_rowTier $_ } | Where-Object { $_validTiers -contains $_ } | Sort-Object -Unique | ForEach-Object { [int]$_ })
+    $homeTier = if ($splitTiers.Count -eq 0) { $defTier } elseif ($splitTiers -contains $defTier) { $defTier } else { $splitTiers[0] }
+    if ($splitTiers.Count -eq 0) { $splitTiers = @($defTier) }
+    $isSplit = ($splitTiers.Count -gt 1)
 
-    [PSCustomObject]@{
-        label     = $def.Label
-        desc      = $def.Desc
-        color     = $def.Color
-        key       = $def.CatKey
-        tags      = $defTags
-        licFilter = $licenseFilter
-        licFilterTags = @($licenseFilterTags)
-        users     = $matched.Count
-        savings   = [math]::Round($tileAmount + $advAmount, 0)
-        advisory  = [bool]($advAmount -gt 0 -and $tileAmount -eq 0)
-        countOnly = [bool]($suppressedAmount -gt 0 -and $tileAmount -eq 0 -and $advAmount -eq 0)
-        tier      = if ($def.PSObject.Properties['Tier']) { $def.Tier } else { 2 }
+    foreach ($tier in $splitTiers) {
+        $isHome = ($tier -eq $homeTier)
+        $tierPrimaries = @($primaryMatched | Where-Object {
+            $rt = & $_rowTier $_
+            if ($_validTiers -contains $rt) { [int]$rt -eq $tier } else { $isHome }
+        })
+        [decimal]$savExact = 0
+        [decimal]$compExact = 0
+        [decimal]$resExact = 0
+        $infoPrimaries = 0
+        foreach ($m in $tierPrimaries) {
+            $rowSav = & $_rowSav $m
+            switch (& $_rowRoute $m) {
+                'info'       { $resExact += $rowSav; $infoPrimaries++ }
+                'compliance' { $compExact += $rowSav }
+                default      { $savExact += $rowSav }
+            }
+        }
+        $carriers = @(if ($isHome) { $secondaryMatched })
+        [PSCustomObject]@{
+            label     = if ($isSplit) { "$($def.Label) (Tier $tier)" } else { $def.Label }
+            desc      = $def.Desc
+            base      = $def.Label
+            color     = $def.Color
+            key       = $def.CatKey
+            # The tag leg (carriers) is the home split's alone; a non-home split lists its tier's primaries only.
+            tags      = @(if ($isHome) { $defTags })
+            licFilter = $licenseFilter
+            licFilterTags = @($licenseFilterTags)
+            users     = $tierPrimaries.Count + $carriers.Count
+            savings   = [math]::Round($savExact + $compExact, 0)
+            savingsExact      = [math]::Round($savExact, 2)
+            complianceSavings = [math]::Round($compExact, 2)
+            residual  = [math]::Round($resExact, 2)
+            # Review-only: every primary of this split is an info-route review, so the tile books no money of its own
+            # (whatever its accounts carry from other findings is the residual tile's) -- with or without such money.
+            countOnly = [bool]($tierPrimaries.Count -gt 0 -and $infoPrimaries -eq $tierPrimaries.Count)
+            tier      = $tier
+            kind      = 'category'
+            home      = $isHome
+        }
     }
 })
 
-# Sort tiles: active findings first (by savings desc), zero-count tiles at end
+# The residual tiles: one per tier holding info-route money, built from the accounts themselves (not by adding the
+# tiles' residual bookkeeping, so a category claimed by two definitions could never count it twice). Its amount IS the
+# additive residual; its count is the money-bearing review-only accounts, an overlapping subset of the tiles' counts.
+$residualTiles = @(foreach ($tier in 1, 2, 3) {
+    [decimal]$res = 0
+    $n = 0
+    foreach ($_r in $assessableRows) {
+        if ((& $_rowTier $_r) -ne "$tier") { continue }
+        $sav = & $_rowSav $_r
+        if ($sav -eq 0) { continue }
+        if ((& $_rowRoute $_r) -ne 'info') { continue }
+        $res += $sav
+        $n++
+    }
+    if ($res -eq 0) { continue }
+    [PSCustomObject]@{
+        label     = "Savings from other findings on review-only accounts (Tier $tier)"
+        desc      = "Accounts whose main finding is a review; an overlapping subset, each also counted on its own tile"
+        base      = 'Savings from other findings on review-only accounts'
+        color     = $_tierColor[$tier]
+        key       = ''
+        tags      = @()
+        licFilter = ''
+        licFilterTags = @()
+        users     = $n
+        savings   = [math]::Round($res, 0)
+        savingsExact      = [math]::Round($res, 2)
+        complianceSavings = [decimal]0
+        residual  = [decimal]0
+        countOnly = $false
+        tier      = $tier
+        kind      = 'residual'
+        home      = $false
+    }
+})
+
+# Each money-bearing account is claimed exactly once: an info-route primary by its tier's residual tile, any other by
+# the ONE category tile whose key matches its category at its tier. A category two definitions both match would book
+# its money twice; that is a validation failure too (the message names the category, never an account).
+$_claimProblems = [System.Collections.Generic.List[string]]::new()
+foreach ($_r in $assessableRows) {
+    $sav = & $_rowSav $_r
+    if ($sav -eq 0) { continue }
+    if ((& $_rowRoute $_r) -eq 'info') { continue }
+    $_t = [int](& $_rowTier $_r)
+    $_c = "$($_r.'Assessment Category')"
+    $_n = @($tileData | Where-Object { $_.tier -eq $_t -and $_.key -and $_c -match $_.key }).Count
+    if ($_n -ne 1) { $_claimProblems.Add("$_c [tier $_t, $_n tiles]") }
+}
+if ($_claimProblems.Count -gt 0) {
+    $_byKind = @($_claimProblems | Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Name) x$($_.Count)" })
+    throw "Heatmap: $($_claimProblems.Count) money-bearing row(s) are not claimed by exactly one category tile, so their savings would be missing or shown twice. Rows by category, tier and claiming tiles: $($_byKind -join '; '). No heatmap is written."
+}
+
+# Sort: active finding tiles first (by display savings, then users), then the residual tiles by tier, zero tiles last.
 $tileData = @($tileData |
     Sort-Object @{Expression={if ($_.users -gt 0 -or $_.savings -gt 0) { 0 } else { 1 }}},
                @{Expression='savings'; Descending=$true},
                @{Expression='users'; Descending=$true})
+$_activeTiles = @($tileData | Where-Object { $_.users -gt 0 -or $_.savings -gt 0 })
+$_zeroTiles = @($tileData | Where-Object { -not ($_.users -gt 0 -or $_.savings -gt 0) })
+$tileData = @($_activeTiles) + @($residualTiles) + @($_zeroTiles)
 
 # ── Unassigned Licenses tile (Pool waste -- no per-user rows) ─────────────────
 $poolDataRows = @($summaryRows | Where-Object { $_.'Tier' -eq 'Pool' -and $_.'Category' -notmatch 'TOTAL' })
@@ -962,17 +1078,24 @@ foreach ($pr in $poolDataRows) {
     $w = Parse-Decimal $pr.'Annual Amount (EUR)'
     if ($w -gt 0) { $unassignedWaste += $w; $unassignedSKUs++ }
 }
+# kind 'tenant' (display rows PR 2): a tenant-level amount no account row books, in Estimated Optimization Potential and
+# in no tier section -- the Word report leaves it out of its tier tables by this kind, not by its label.
 $poolTile = [PSCustomObject]@{
     label     = 'Unassigned Licenses'
     desc      = 'Licenses not assigned to any user'
+    base      = 'Unassigned Licenses'
     color     = '#3ddad7'
     key       = ''
     tags      = @()
     users     = $unassignedSKUs
     savings   = [math]::Round($unassignedWaste, 0)
-    advisory  = $false
+    savingsExact      = [math]::Round($unassignedWaste, 2)
+    complianceSavings = [decimal]0
+    residual  = [decimal]0
     countOnly = $false
     tier      = 1
+    kind      = 'tenant'
+    home      = $false
 }
 
 # Teams Rooms Pro to Basic tile (tenant-level, like the pool: it has no per-user rows) --------------------
@@ -1009,14 +1132,19 @@ if ($roomsSavings -gt 0) {
     $roomsTiles = @([PSCustomObject]@{
         label     = 'Teams Rooms Pro to Basic'
         desc      = 'Pro rooms that can use the free Basic licence'
+        base      = 'Teams Rooms Pro to Basic'
         color     = '#ffd166'
         key       = ''
         tags      = @()
         users     = $roomsCount
         savings   = [math]::Round($roomsSavings, 0)
-        advisory  = $false
+        savingsExact      = [math]::Round($roomsSavings, 2)
+        complianceSavings = [decimal]0
+        residual  = [decimal]0
         countOnly = $false
         tier      = 2
+        kind      = 'tenant'
+        home      = $false
     })
 }
 $tileData = @($poolTile) + @($roomsTiles) + @($tileData)
@@ -1179,7 +1307,7 @@ function To-JsonString([object]$obj) {
 # the entitlement verdict beside them, appear in both places. The modal reads only what this
 # Select-Object emits.
 $topUsers = @($userData | Sort-Object Savings -Descending |
-    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
+    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tier, Primary, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
                   PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitlement)
 
 $skuJs = @($skuData | ForEach-Object {
@@ -1885,6 +2013,8 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .dash-tile:hover{transform:translateY(-3px);box-shadow:0 8px 28px var(--shadow-md);border-color:var(--overlay-med)}
 .dash-tile.dt-active{box-shadow:0 8px 32px rgba(0,0,0,.4)}
 .dash-tile.dt-zero{opacity:.35}
+.dash-tile.dt-residual{border-style:dashed}
+.dash-tile .dt-note{font-size:10.5px;color:var(--text-dim);margin-top:4px;line-height:1.35}
 .dash-tile .dt-label{font-size:13px;font-weight:600;margin-bottom:3px;color:var(--text-primary)}
 .dash-tile .dt-desc{font-size:11px;color:var(--text-dim);margin-bottom:14px;line-height:1.4;min-height:2.8em}
 .dash-tile .dt-count{font-family:'JetBrains Mono',monospace;font-size:32px;font-weight:700;line-height:1}
@@ -3675,16 +3805,24 @@ function renderDashboard() {
     const hasData = t.users > 0 || t.savings > 0;
     const accent = '#5b89b6';
     const sym = tierSymbols[t.tier] || '';
-    return `<div class="dash-tile${hasData ? '' : ' dt-zero'}" style="border-top-color:${accent}" onclick="clickTile(${i})">
+    // Display rows PR 2: the residual tile of a tier holds the money of its review-only accounts once (dashed, so it never
+    // reads as a finding tile, its count an overlapping subset); a compliance tile's money is other findings' money on
+    // its accounts, and says so, so the card never implies the compliance finding generated it.
+    const isResidual = t.kind === 'residual';
+    const coFired = t.kind === 'category' && Number(t.complianceSavings) > 0;
+    const note = isResidual
+      ? '<div class="dt-note">An overlapping subset: each account is also counted on its own tile</div>'
+      : (coFired ? '<div class="dt-note">Savings from other findings on these accounts</div>' : '');
+    return `<div class="dash-tile${hasData ? '' : ' dt-zero'}${isResidual ? ' dt-residual' : ''}" style="border-top-color:${accent}" onclick="clickTile(${i})">
       <span class="dt-tier-dot" style="background:transparent;font-size:12px">${sym}</span>
       <div class="dt-label">${escHtml(t.label)}</div>
       <div class="dt-desc">${escHtml(t.desc)}</div>
       <div class="dt-count" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.users}</div>
       <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0
-        ? fmtEur(t.savings)+'/yr' + (t.advisory ? ' <span style="font-size:10px;color:var(--text-dim)" title="Advisory -- at-risk spend, not booked into subtotals">(advisory)</span>' : '')
+        ? fmtEur(t.savings)+'/yr'
         : (t.countOnly
-            ? '<span title="Hygiene/compliance review -- this category books no savings of its own; these users&#39; euros belong to their other findings and are shown in the per-user detail">\u2014</span>'
-            : '\u2014')}</div>
+            ? '<span title="Review -- this category books no savings of its own; any savings these accounts carry come from their other findings and are on the &#39;Savings from other findings on review-only accounts&#39; tile of their tier">\u2014</span>'
+            : '\u2014')}</div>${note}
       <div class="dt-bar" style="background:${accent}"></div>
     </div>`;
   }).join('');
@@ -3693,20 +3831,15 @@ function renderDashboard() {
   const tilesWithSavings = TILES.filter(t => t.savings > 0).sort((a,b) => b.savings - a.savings);
   if (!tilesWithSavings.length) { breakdown.innerHTML = '<p class="text-muted">No potential savings data available.</p>'; return; }
   const maxSav = tilesWithSavings[0].savings;
-  // FIX 5 (whole-branch review): this chart filters on t.savings > 0 alone, which an
-  // advisory tile (e.g. Copilot At Risk -- advAmount rolled into t.savings, see the
-  // tile-build loop's `savings = tileAmount + advAmount` above) also satisfies. Without
-  // this marker an advisory bar rendered indistinguishable from a genuine booked-savings
-  // bar. Reuses the exact same marker markup/tooltip as the dt-savings tile card above,
-  // so the two surfaces cannot disagree about which tiles are advisory.
+  // Display rows PR 2: no advisory money bucket exists any more (Copilot At Risk is a count-only review whose accounts'
+  // money is its tier's residual tile), so every bar here is booked money: category tiles, residual tiles, tenant tiles.
   const bars = tilesWithSavings.map(t => {
     const pct = (t.savings / maxSav * 100).toFixed(1);
     const idx = TILES.indexOf(t);
-    const advMark = t.advisory ? ' <span style="font-size:10px;color:var(--text-dim)" title="Advisory -- at-risk spend, not booked into subtotals">(advisory)</span>' : '';
     return `<div class="bd-row" onclick="clickTile(${idx})" style="cursor:pointer">
       <div class="bd-label">${escHtml(t.label)}</div>
       <div class="bd-track"><div class="bd-fill" style="width:${pct}%;background:#5b89b6"></div></div>
-      <div class="bd-amt">${fmtEur(t.savings)}${advMark}</div>
+      <div class="bd-amt">${fmtEur(t.savings)}</div>
     </div>`;
   }).join('');
   breakdown.innerHTML = bars;
@@ -3719,6 +3852,7 @@ let activeTileIdx = -1;
 function clickTile(idx) {
   const t = TILES[idx];
   if (!t.users && !t.savings) return;
+  if (t.kind === 'residual') { showResidualModal(idx); return; }
   // Only the two tenant-level tiles (the pool and Teams Rooms Pro to Basic) have neither a category key nor
   // tags; tag-driven tiles have key=''. Neither has per-user rows to drill into: the pool opens its own
   // modal, the Rooms tile opens nothing (the pool modal would list the wrong thing under it).
@@ -3732,6 +3866,9 @@ function clearBackState() {
 }
 
 function showTileModal(idx) {
+  // A residual tile has neither a category key nor tags, so the matching below would list nobody: every caller --
+  // clickTile and the modal-box back navigation from an account opened in its list -- gets its own renderer.
+  if (TILES[idx] && TILES[idx].kind === 'residual') { showResidualModal(idx); return; }
   activeTileIdx = idx;
   clearBackState();
   const t = TILES[idx];
@@ -3754,13 +3891,25 @@ function showTileModal(idx) {
     if (licFilterTags && licFilterTags.indexOf(tag) < 0) return true;
     return licOk(u);
   };
-  const isPrimaryMatch = u => !!(tileRx && tileRx.test(u.Category));
+  // Display rows PR 2: a category tile is ONE TIER of its category. Its primaries are the accounts of its category at
+  // its tier (u.Tier, the account's own tier, embedded by the PS side); a zero-money account without a valid tier sits on
+  // the home split, as the PS-side tile counts it. An older embed without Tier keeps the category-only match.
+  const catMatch = u => !!(tileRx && tileRx.test(u.Category));
+  const tierOk = u => {
+    if (typeof u.Tier !== 'string') return true;
+    if (u.Tier === '1' || u.Tier === '2' || u.Tier === '3') return u.Tier === String(t.tier);
+    return t.home !== false;
+  };
+  const isPrimaryMatch = u => catMatch(u) && tierOk(u);
+  // Carriers (the tag leg) are the home split's alone, and an account of this category at another tier is never a
+  // carrier here: it is that tier's tile's primary.
+  const carriesTags = !!tileTags && t.home !== false;
   // Category match (primary members) OR structured-tag match (carriers whose primary
   // went to another tile) -- mirrors the PS-side tile counting, replaces the retired
   // RecKey prose matching (dead since the advisory-tone rewrite).
   const matched = USERS.filter(u => {
-    if (isPrimaryMatch(u)) return true;
-    if (!tileTags) return false;
+    if (catMatch(u)) return tierOk(u);
+    if (!carriesTags) return false;
     const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
     return uTags.some(x => {
       const tag = String(x).trim();
@@ -3774,14 +3923,12 @@ function showTileModal(idx) {
   // counted under their OWN primary category's tile; summing every matched row here
   // silently double-booked the same euros across tiles (DR-006).
   const primaryMatched = matched.filter(isPrimaryMatch);
-  // Route gate (fix wave 1): mirrors the PS-side tile-card gate exactly (the $route test
-  // in the tile-building loop's walk over $primaryMatched) --
-  // a primary row whose FIRST tag (RawTags[0], scenario-priority order) routes
-  // 'compliance'/'info' in TAG_ROUTE_MAP books no money of its own, so this modal total
-  // can no longer contradict the card it was opened from (the Stale Sign-In
-  // total-vs-dash class -- previously the card correctly showed a bare dash while the
-  // modal it opened claimed a nonzero total). COPILOT_WATCHLIST is the one carve-out --
-  // its money is kept, matching the card's own advAmount handling.
+  // Route gate: mirrors the PS-side tile exactly (its savingsExact + complianceSavings over
+  // the split's primaries) -- a primary whose PRIMARY tag routes 'info' in TAG_ROUTE_MAP books
+  // no money of its own (its money is the residual tile's), so this modal total can never
+  // contradict the card it was opened from (the Stale Sign-In total-vs-dash class). Since the
+  // display rows PR 2 a 'compliance' primary books on its category tile, as the executive
+  // summary books it, and no review has a monetary carve-out (COPILOT_WATCHLIST included).
   // Fix wave 2 FIX 1: TAG_ROUTE_MAP lookups here must be case-insensitive to match the
   // PS-side gate's $_tagRouteMap.ContainsKey($firstTag) (a plain PowerShell hashtable's ContainsKey/-eq are
   // case-insensitive by default) -- TAG_ROUTE_MAP is a plain JS object, so bracket lookup
@@ -3789,8 +3936,7 @@ function showTileModal(idx) {
   // would gate on the card but not in this modal, reopening the card-vs-modal
   // contradiction fix wave 1 closed. Unreachable on today's SCREAMING_SNAKE tag data (this
   // is a standalone script that reads arbitrary CSVs). firstTag is normalized to upper
-  // case up front so the existing 'COPILOT_WATCHLIST' comparisons below stay
-  // case-insensitive too, without changing their literal text.
+  // case up front, so every route lookup below is case-insensitive.
   const TAG_ROUTE_MAP_UC = {};
   Object.keys(TAG_ROUTE_MAP).forEach(k => { TAG_ROUTE_MAP_UC[k.toUpperCase()] = TAG_ROUTE_MAP[k]; });
   // cubic PR #114 P1: mirrors TagDisplay's Get-LoaPrimaryTag, which the PS-side tile gate
@@ -3804,48 +3950,56 @@ function showTileModal(idx) {
   // reason as TAG_ROUTE_MAP_UC above.
   const NEVER_PRIMARY_UC = (Array.isArray(TAG_NEVER_PRIMARY_WITH_PEERS) ? TAG_NEVER_PRIMARY_WITH_PEERS : [])
     .map(t => String(t).toUpperCase());
+  // Display rows PR 2: a modern embed carries u.Primary, the primary tag the PS side resolved against the account's own
+  // category (Get-LoaPrimaryTag -Category) -- read it; the tag-order proxy above serves an older embed only.
   const routeOf = u => {
-    const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
-    const norm = uTags.map(t => String(t).trim().toUpperCase()).filter(t => t);
-    const firstTag = norm.find(t => NEVER_PRIMARY_UC.indexOf(t) === -1) || (norm.length ? norm[0] : '');
+    let firstTag;
+    if (typeof u.Primary === 'string') {
+      firstTag = u.Primary.trim().toUpperCase();
+    } else {
+      const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
+      const norm = uTags.map(t => String(t).trim().toUpperCase()).filter(t => t);
+      firstTag = norm.find(t => NEVER_PRIMARY_UC.indexOf(t) === -1) || (norm.length ? norm[0] : '');
+    }
     const route = (firstTag && TAG_ROUTE_MAP_UC[firstTag]) ? TAG_ROUTE_MAP_UC[firstTag] : 'savings';
     return { firstTag, route };
   };
-  let tileAmount = 0, advAmount = 0;
+  // The money the tile books, in integer cents: its savings- and compliance-route primaries (a compliance card's row
+  // carries other findings' money on its category row, as the executive summary books it). An info-route primary's
+  // money is its tier's residual tile's -- counted there once, not here. No monetary exception for any review.
+  let tileCents = 0;
   primaryMatched.forEach(u => {
-    const rowSav = Number(u.Savings) || 0;
-    const { firstTag, route } = routeOf(u);
-    if (firstTag === 'COPILOT_WATCHLIST') { advAmount += rowSav; }
-    else if (route === 'savings')          { tileAmount += rowSav; }
-    // compliance/info-route primary rows: counted in users, suppressed from money
+    if (routeOf(u).route !== 'info') tileCents += Math.round((Number(u.Savings) || 0) * 100);
   });
-  const totalSav = tileAmount + advAmount;
+  const totalSav = tileCents / 100;
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);
   // A listed user's savings can be missing from the total above for two different
   // reasons -- a tag-only carrier's money is booked under their OWN primary tile (dash
-  // cell below), or a route-gated primary row's money belongs to a different, co-fired
-  // finding on the same account and is not booked in ANY tile (real cell value, just
-  // excluded from this sum). The footer below deliberately makes no claim about WHERE
+  // cell below), or an info-route primary's money belongs to a different, co-fired
+  // finding on the same account and is booked on its tier's residual tile (real cell value,
+  // just excluded from this sum). The footer below deliberately makes no claim about WHERE
   // the money lives -- only that it is not counted in the total shown here. On a countOnly
   // tile the top-of-table note already carries this fact, so the footer is gated off there
   // (`&& !t.countOnly`) rather than saying the same thing twice in one modal.
   const hasUnattributedSavings = matched.some(u => {
     if (!isPrimaryMatch(u)) return u.Savings > 0;
-    const { firstTag, route } = routeOf(u);
-    return firstTag !== 'COPILOT_WATCHLIST' && route !== 'savings' && u.Savings > 0;
+    return routeOf(u).route === 'info' && u.Savings > 0;
   });
   // Count-only tiles (the $tileData countOnly computation in the PS tile-building loop --
-  // money was suppressed by the route gate AND this tile books none of its own) show a dash
+  // every primary of the split is an info-route review, so the tile books none of its own) show a dash
   // on the card while the rows below carry real euro figures earned by each user's OTHER
   // findings. The footer's disclosure below the table makes the same point, but only after
   // every row, so on a long list the reader meets the numbers before the explanation. This
   // says it up front, and the footer is suppressed for these tiles so the fact renders once.
-  // The destination deliberately matches the tile-card dash tooltip ("shown in the per-user
-  // detail"): a route-gated primary row's money is NOT booked in any tile (see the
-  // hasUnattributedSavings comment above), so pointing at another category would be false.
-  // Scoped to countOnly: on a savings-route tile the column IS the tile's own money.
+  // The destination matches the tile-card dash tooltip: since the display rows PR 2 an
+  // info-route primary's money is booked once, on its tier's residual tile, so the note
+  // names that tile. Scoped to countOnly: on a savings-route tile the column IS the tile's own money.
   const countOnlyNote = t.countOnly
-    ? `<div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">This category books no savings of its own -- the amounts in the Savings/yr column belong to each user's other findings and are shown in the per-user detail.</div>`
+    ? `<div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">This category is a review and books no savings of its own -- the amounts in the Savings/yr column come from each account's other findings and are counted once, on the 'Savings from other findings on review-only accounts' tile of the account's tier.</div>`
+    : '';
+  // A compliance tile's total is other findings' money on its accounts (the approved caption, display rows PR 2).
+  const coFiredNote = (Number(t.complianceSavings) > 0)
+    ? `<div style="margin-top:2px;text-align:right;font-size:12px;color:var(--text-dim)">Savings from other findings on these accounts</div>`
     : '';
   const tableRows = matched.map((u, i) => {
     const savCell = isPrimaryMatch(u)
@@ -3876,9 +4030,50 @@ function showTileModal(idx) {
       </thead>
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
-    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
+    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>${coFiredNote}` : ''}
     ${hasUnattributedSavings && !t.countOnly ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Some users listed above have savings not counted in the total shown here -- see each user's full assessment for the figure.</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
+    <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
+  document.getElementById('modal-overlay').classList.add('open');
+}
+
+// Display rows PR 2: the residual tile of a tier lists the accounts whose money it holds -- the money-bearing accounts of
+// that tier whose primary finding is a review (route info, read from u.Primary) -- and totals that money exactly, in
+// integer cents. Their review tiles count them too, so the count is an overlapping subset, never a population to add.
+function showResidualModal(idx) {
+  activeTileIdx = idx;
+  clearBackState();
+  const t = TILES[idx];
+  const routeUc = {};
+  Object.keys(TAG_ROUTE_MAP).forEach(k => { routeUc[k.toUpperCase()] = TAG_ROUTE_MAP[k]; });
+  const listed = USERS.filter(u => String(u.Tier) === String(t.tier)
+      && (Number(u.Savings) || 0) !== 0
+      && typeof u.Primary === 'string'
+      && routeUc[u.Primary.trim().toUpperCase()] === 'info')
+    .sort((a,b) => b.Savings - a.Savings);
+  tileModalUsers = listed;
+  const cents = listed.reduce((s,u) => s + Math.round((Number(u.Savings) || 0) * 100), 0);
+  const tableRows = listed.map((u, i) => `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
+      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}${routeBadge(u.RawTags, u.Savings)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
+      <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
+      <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
+      <td style="padding:10px 12px;text-align:right;font-weight:600;color:var(--p-teal)">${fmtEur(u.Savings)}</td>
+    </tr>`).join('');
+  document.getElementById('modal-content').innerHTML = `
+    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
+    <div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">These accounts' main finding is a review that books no savings of its own. The amounts are savings from their other findings, counted here once so the category tiles and this tile add up to the tier's total. Each account is also counted on its own review tile: an overlapping subset, never a number to add to the other tiles' counts.</div>
+    <table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead>
+        <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
+          <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">User</th>
+          <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th>
+          <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Category</th>
+          <th style="text-align:right;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Savings/yr</th>
+        </tr>
+      </thead>
+      <tbody>${tableRows || '<tr><td colspan="4" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
+    </table>
+    ${cents !== 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total savings from other findings: ${fmtEur(cents / 100)}/yr</div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');
 }
@@ -4581,6 +4776,7 @@ function showTileGuide() {
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',
+    'Savings from other findings on review-only accounts':'An account whose main finding is a review that books no savings of its own (for example an admin, stale sign-in or Copilot adoption review) can still carry savings from another finding. Those savings are counted once, on this tile of the account\'s own tier, so the category tiles of a tier and this tile add up to that tier\'s total. The accounts are also counted on their own review tiles, so this count is an overlapping subset and is not added to theirs.',
     'Copilot At Risk':'Copilot adoption to review: the user is active in M365 workloads, and either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
     'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
@@ -4716,7 +4912,8 @@ function showTileGuide() {
     html += '<tr style="color:var(--text-dim);border-bottom:1px solid var(--overlay-med)"><th style="text-align:left;padding:6px 8px;font-weight:600;width:18%;position:static">Category</th><th style="text-align:left;padding:6px 8px;font-weight:600;width:20%;position:static">What it Detects</th><th style="text-align:left;padding:6px 8px;font-weight:600;width:62%;position:static">Considerations</th></tr>';
     html += '';
     items.forEach(t => {
-      const action = actionMap[t.label] || t.desc;
+      // Display rows PR 2: a tile split by tier ('Dormant Accounts (Tier 2)') keeps its guide row through its base label.
+      const action = actionMap[t.base || t.label] || t.desc;
       html += '<tr style="border-bottom:1px solid var(--overlay-row)">';
       html += '<td style="padding:6px 8px;white-space:nowrap;color:var(--p-teal)">'+escHtml(t.label)+'</td>';
       html += '<td style="padding:6px 8px;color:#ccc">'+escHtml(t.desc)+'</td>';

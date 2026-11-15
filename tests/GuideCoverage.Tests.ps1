@@ -499,3 +499,33 @@ Describe 'M365-Heatmap.ps1 -- CAT_COLORS covers every scenario-emitted category 
         $colours.Count | Should -Be 1 -Because 'one family of finding must not render in several colours (BF-142)'
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- the Assessment Guide follows a split tile''s base label (display rows PR 2)' {
+    # Since the display rows PR 2 a category whose accounts sit at two tiers renders one tile per tier, labelled
+    # '<Label> (Tier N)'. actionMap is keyed by the predefined Label, so the guide must look a tile up by its base label
+    # (the predefined Label every split carries) or a split tile silently loses its guidance to the one-line subtitle.
+    BeforeAll {
+        $script:gcSrc = Get-Content -LiteralPath $script:heatmapPath -Raw
+    }
+
+    It 'the guide looks a tile up by its base label, never by the (possibly suffixed) display label' {
+        $script:gcSrc | Should -Match 'actionMap\[t\.base \|\| t\.label\]'
+        $script:gcSrc | Should -Not -Match 'actionMap\[t\.label\]'
+    }
+
+    It 'every category tile carries its definition''s Label as base, and the split suffix is added to the display label only' {
+        $script:gcSrc | Should -Match 'base\s+= \$def\.Label'
+        $script:gcSrc | Should -Match 'label\s+= if \(\$isSplit\) \{ "\$\(\$def\.Label\) \(Tier \$tier\)" \} else \{ \$def\.Label \}'
+    }
+
+    It 'the residual tile''s base label has its own guide entry' {
+        $script:gcSrc | Should -Match "base\s+= 'Savings from other findings on review-only accounts'"
+        $script:actionMapKeys.Contains('Savings from other findings on review-only accounts') | Should -BeTrue
+    }
+
+    It 'every predefined tile Label that has a guide entry keeps it through the base label (non-vacuity: the predefined labels are read)' {
+        $labels = @($script:tileDefLines | ForEach-Object { [regex]::Match($_, "Label='([^']+)'") } | Where-Object { $_.Success } | ForEach-Object { $_.Groups[1].Value })
+        $labels.Count | Should -BeGreaterThan 30
+        @($labels | Where-Object { $script:actionMapKeys.Contains($_) }).Count | Should -BeGreaterThan 20 -Because 'the guide covers the predefined tiles by their Label, which is exactly the base every split carries'
+    }
+}

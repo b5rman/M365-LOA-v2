@@ -119,6 +119,61 @@ function Get-Count([string]$line) {
     return ''
 }
 
+# ── Helper: a money string of the summary or the heatmap as a decimal ────────
+# Display rows PR 2: the reconciliation below adds the SERIALIZED item amounts, the strings the report prints, so it
+# proves what a reader will add up. Both spellings the outputs use are read: '1.234,56' (nl-BE / de-DE, the .txt on
+# the owner's machine and every heatmap-built item) and '1,234.56' (en-US); a euro sign and a '/yr' suffix are
+# stripped. The amounts are two-decimal by construction (N2), so the decimal separator is never ambiguous. Anything
+# else -- '--', an em dash, '' -- is $null: a count-only row, never zero money.
+function ConvertTo-LoaWordAmount([string]$Text) {
+    # Group separators of every culture the .txt may be written in are dropped first: '.' / ',' (nl-BE, en-US), a no-break
+    # or narrow no-break space (fr-BE, fr-FR) and an apostrophe (de-CH); the last '.' or ',' followed by two digits is
+    # then the decimal separator (Fable review of PR 2).
+    $t = ("$Text" -replace '[\u20AC\s\u00A0\u202F''\u2019]', '' -replace '/yr$', '').Trim()
+    if ($t -match '^-?[\d.]+,\d{1,2}$') { $t = $t -replace '\.', '' -replace ',', '.' }
+    elseif ($t -match '^-?[\d,]+\.\d{1,2}$') { $t = $t -replace ',', '' }
+    elseif ($t -notmatch '^-?\d+$') { return $null }
+    $v = [decimal]0
+    if ([decimal]::TryParse($t, [System.Globalization.NumberStyles]::Number, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
+    return $null
+}
+
+# ── Reconciliation of the three tier tables (display rows PR 2) ──────────────
+# Owner decision 2026-11-09 and the PR 2 plan: "Category savings and savings from other findings on review-only
+# accounts add up to each section's subtotal." Each section's item amounts (count-only rows aside; the residual item
+# included once) must equal its subtotal to the cent: Tier 1 and Tier 2 their 'Tier N Subtotal' lines, Other the
+# 'Other savings' line (absent = 0, the .txt omits it at zero). Returns the problems found; an empty list reconciles.
+# The messages name sections and amounts, never an account.
+function Test-LoaWordReconciliation {
+    param([Parameter(Mandatory)][hashtable]$Result)
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $sections = @(
+        @{ Key = 'tier1'; Name = 'Tier 1'; Subtotal = "$($Result.tier1.subtotal)" }
+        @{ Key = 'tier2'; Name = 'Tier 2'; Subtotal = "$($Result.tier2.subtotal)" }
+        @{ Key = 'other'; Name = 'Other'; Subtotal = "$($Result.otherSavings)" }
+    )
+    foreach ($s in $sections) {
+        [decimal]$sum = 0
+        $residuals = 0
+        foreach ($it in @($Result[$s.Key].items)) {
+            if ($null -eq $it) { continue }
+            # Items are hashtables whose optional flags may be absent (a .txt item carries none): read them by key, which
+            # StrictMode allows on a missing key, instead of by member, which it refuses.
+            $flag = { param($name) if ($it -is [System.Collections.IDictionary]) { $it[$name] } elseif ($it.PSObject.Properties[$name]) { $it.$name } else { $null } }
+            if (& $flag 'residual') { $residuals++ }
+            if (& $flag 'countOnly') { continue }
+            $a = ConvertTo-LoaWordAmount "$(& $flag 'amount')"
+            if ($null -eq $a) { $problems.Add("$($s.Name) has a row without an amount ('$(& $flag 'category')')"); continue }
+            $sum += $a
+        }
+        if ($residuals -gt 1) { $problems.Add("$($s.Name) lists the residual $residuals times") }
+        $sub = if ($s.Key -eq 'other' -and [string]::IsNullOrWhiteSpace($s.Subtotal)) { [decimal]0 } else { ConvertTo-LoaWordAmount $s.Subtotal }
+        if ($null -eq $sub) { $problems.Add("$($s.Name) has no subtotal to reconcile against"); continue }
+        if ($sum -ne $sub) { $problems.Add("$($s.Name) rows add up to $($sum.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)), its subtotal is $($sub.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture))") }
+    }
+    return , $problems
+}
+
 # ── Parse structured sections ────────────────────────────────────────────────
 $result = @{
     customerName         = $CustomerName
@@ -135,7 +190,12 @@ $result = @{
     complianceCost       = ''
     tier1                = @{ items = @(); subtotal = '' }
     tier2                = @{ items = @(); subtotal = '' }
+    # Display rows PR 2: the Tier 3 rows and their residual, with OTHER SAVINGS as the subtotal (never an item);
+    # otherSavings keeps its own meaning for the reconciliation line. reconciled turns true only after all three
+    # sections add up to their subtotals (Test-LoaWordReconciliation below), and switches the report's copy.
+    other                = @{ items = @(); subtotal = '' }
     otherSavings         = ''
+    reconciled           = $false
     poolWaste            = @{ items = @(); total = '' }
     # Teams Rooms Pro -> Basic (the TENANT RIGHT-SIZING block of the .txt): $null until that block is parsed, so a
     # tenant without it serialises to a JSON null and the report renders no section (an empty object would be truthy).
@@ -157,6 +217,21 @@ $result = @{
 }
 
 $currentSection = ''
+# Display rows PR 2: a .txt written since PR #402 always carries the detail-view heading after the Tier 2 subtotal
+# (Get-LoaTierDisplayTable prints it whatever the views hold), and none written before it does. That heading, not the
+# optional residual line (absent whenever the residual is zero), is what marks the .txt as one whose rows must add up.
+$txtModern = $false
+# Where the tier items come from: 'text' (this parse), 'heatmap-modern' (tiles with a kind) or 'heatmap-legacy'.
+$wordItemsSource = 'text'
+# A modern heatmap whose tiles lack a field: recorded inside the heatmap read and thrown after it, so the try/catch
+# around that read can never downgrade it to a warning.
+$heatmapTileError = $null
+# The Tier 2 label expansion the amount rows below apply inline, for the count-only review rows (display rows PR 2).
+# KEEP IN SYNC with the -replace chain in the 'TIER2' handler.
+$expandTier2Label = {
+    param([string]$Label)
+    $Label -replace '\bBiz\b', 'Business' -replace '\bO365\b', 'Office 365' -replace '\bEXO\b', 'Exchange Online' -replace '\bPBI\b', 'Power BI' -replace '\bPPU\b', 'Premium Per User' -replace 'F-License', 'Frontline License' -replace 'No Audio Conf\.', 'No Audio Conferencing'
+}
 
 for ($i = 0; $i -lt $lines.Count; $i++) {
     $line = $lines[$i]
@@ -195,6 +270,10 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($trimmed -eq '================================================================') { continue }
     if ($trimmed -match '^─{4,}') { continue }
     if ($trimmed -eq '' -or $trimmed -match '^NOTE:') { continue }
+    # The detail views (display rows PR 2): labelled, non-additive slices of money booked on other rows. Neither the
+    # heading nor any '[view]' line is ever an item of any table; the heading marks the .txt as modern.
+    if ($trimmed -match '^Detail views -- overlap with totals; do not add:?$') { $txtModern = $true; continue }
+    if ($trimmed -match '^\[view\]') { continue }
 
     switch ($currentSection) {
         'EXEC' {
@@ -267,15 +346,27 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             }
             if ($trimmed -match 'TIER 2') { $currentSection = 'TIER2'; continue }
             if ($trimmed -match 'UNASSIGNED') { $currentSection = 'UNASSIGNED'; continue }
-            # The residual line (owner decision 2026-11-09) is additive to the subtotal but not a category row: skipped
-            # here; the heatmap/Word change that follows restores it as an additive item (plan section 9, correction 2).
-            if ($trimmed -match ':\s*€' -and $trimmed -notmatch 'advisory' -and $trimmed -notmatch '^Savings from other findings') {
+            # The residual line (owner decision 2026-11-09) adds to the subtotal: the money of this tier's review-only
+            # accounts, counted once. Display rows PR 2 restores it as an additive item, marked so the report labels
+            # its account count an overlapping subset.
+            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') {
+                $result.tier1.items += @{ category = 'Savings from other findings on review-only accounts'; amount = $Matches[1]; count = (Get-Count $trimmed); residual = $true }
+                continue
+            }
+            # A review row with no amount ("<label> : N accounts (review -- ...)" or the review-and-carriers form) stays in
+            # the table as a count, as the heatmap path keeps a review tile (display rows PR 2: review counts are kept,
+            # zero-money reviews included). A row counting only carriers booked elsewhere is no item, as on the heatmap.
+            if ($trimmed -match '^(.+?)\s+:\s+(\d+) accounts \((?:review --|review-only accounts and carriers)') {
+                $result.tier1.items += @{ category = $Matches[1].Trim(); amount = '--'; count = $Matches[2]; countOnly = $true }
+                continue
+            }
+            if ($trimmed -match ':\s*€' -and $trimmed -notmatch 'advisory') {
                 $parts = $trimmed -split '\s*:\s*', 2
                 $cat = $parts[0].Trim()
                 $amt = ''
                 $cnt = ''
                 if ($parts.Count -gt 1) {
-                    $amt = if ($parts[1] -match '(€[\d.,]+)') { $Matches[1] } else { '' }
+                    $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') { $Matches[1] } else { '' }
                     $cnt = Get-Count $parts[1]
                 }
                 if ($amt -ne '€0,00') {
@@ -286,11 +377,21 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
         'TIER2' {
             if ($trimmed -match 'Tier 2 Subtotal\s*:\s*(.+?)\s*\(') {
                 $result.tier2.subtotal = $Matches[1]
-                $currentSection = 'EXEC'
+                # Display rows PR 2: what follows the Tier 2 subtotal is the detail views (skipped at the top of the
+                # loop), then the Other rows and their residual, then the Other savings total: the OTHER section.
+                $currentSection = 'OTHER'
                 continue
             }
             if ($trimmed -match 'TENANT POOL') { $currentSection = 'POOL'; continue }
-            if ($trimmed -match ':\s*€' -and $trimmed -notmatch '^Savings from other findings') {
+            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') {
+                $result.tier2.items += @{ category = 'Savings from other findings on review-only accounts'; amount = $Matches[1]; count = (Get-Count $trimmed); residual = $true }
+                continue
+            }
+            if ($trimmed -match '^(.+?)\s+:\s+(\d+) accounts \((?:review --|review-only accounts and carriers)') {
+                $result.tier2.items += @{ category = (& $expandTier2Label $Matches[1].Trim()); amount = '--'; count = $Matches[2]; countOnly = $true }
+                continue
+            }
+            if ($trimmed -match ':\s*€') {
                 $parts = $trimmed -split '\s*:\s*', 2
                 $cat = $parts[0].Trim()
                 # Expand abbreviations for customer-facing report
@@ -304,13 +405,42 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 $amt = ''
                 $cnt = ''
                 if ($parts.Count -gt 1) {
-                    $amt = if ($parts[1] -match '(€[\d.,]+)') { $Matches[1] } else { '' }
+                    $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') { $Matches[1] } else { '' }
                     $cnt = Get-Count $parts[1]
                 }
                 if ($amt -ne '€0,00') {
                     $result.tier2.items += @{ category = $cat; amount = $amt; count = $cnt }
                 }
             }
+        }
+        'OTHER' {
+            # Display rows PR 2: the Tier 3 rows (a category row with an amount, the residual line) become the Other
+            # table's items; the Other savings line closes the section and is stored as its subtotal only, never as an
+            # item. A count-only review line ("<category> : N accounts (review -- ...)") is no item, as in the tier
+            # sections. Any other line (the pool block, the Rooms block, a spend line -- e.g. when Other savings is zero
+            # and its line is omitted) ends the section and is handed back, unread, to the EXEC handler.
+            if ($trimmed -match '^Other savings [^:]*:\s*(.+?)/yr') {
+                $result.otherSavings = $Matches[1].Trim()
+                $result.other.subtotal = $result.otherSavings
+                $currentSection = 'EXEC'
+                continue
+            }
+            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') {
+                $result.other.items += @{ category = 'Savings from other findings on review-only accounts'; amount = $Matches[1]; count = (Get-Count $trimmed); residual = $true }
+                continue
+            }
+            if ($trimmed -match '^(.+?)\s+:\s+(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)\s+\((\d+) accounts\)$') {
+                $result.other.items += @{ category = $Matches[1].Trim(); amount = $Matches[2]; count = $Matches[3] }
+                continue
+            }
+            if ($trimmed -match '^(.+?)\s+:\s+(\d+) accounts \((?:review --|review-only accounts and carriers)') {
+                $result.other.items += @{ category = $Matches[1].Trim(); amount = '--'; count = $Matches[2]; countOnly = $true }
+                continue
+            }
+            if ($trimmed -match '^.+?\s+:\s+\d+ accounts \(') { continue }
+            $currentSection = 'EXEC'
+            $i--
+            continue
         }
         'UNASSIGNED' {
             if ($trimmed -match 'TIER 2') { $currentSection = 'TIER2'; continue }
@@ -528,54 +658,118 @@ if ($heatmapHtml) {
         # immune to a literal '];' inside a JSON string value (e.g. a rec text) that would
         # otherwise make a non-greedy match silently truncate the parsed array.
         if ($htmlContent -match 'const TILES\s*=\s*(\[.*\]);') {
-            $tiles = $Matches[1] | ConvertFrom-Json
-            $heatmapTier1 = @()
-            $heatmapTier2 = @()
-            [decimal]$tier1Sum = 0
-            [decimal]$tier2Sum = 0
-            foreach ($t in $tiles) {
-                # countOnly/advisory (Task A3): a countOnly tile books no savings of its
-                # own (its money is earned by another, co-fired finding) -- it must still
-                # surface here as a '--' row rather than silently vanishing. An advisory
-                # tile keeps its real amount (informational, e.g. Copilot At Risk) but must
-                # not be double-counted into the display sums below, which are diagnostics
-                # only now (see the "tile rows (display)" note after this loop).
-                $isCountOnly = [bool]($t.PSObject.Properties['countOnly'] -and $t.countOnly)
-                $isAdvisory  = [bool]($t.PSObject.Properties['advisory'] -and $t.advisory)
-                # The pool tile and the Teams Rooms Pro to Basic tile are tenant-level: neither is a Tier row here. The
-                # pool is rendered from POOL_SKUS below; the Rooms amount comes from the .txt's TENANT RIGHT-SIZING
-                # block (tenantRightSizing) and is NOT in the Tier 2 subtotal, so listing its tile among the Tier 2
-                # rows would show the saving twice and make that table exceed its own subtotal by the Rooms amount.
-                if (($t.savings -gt 0 -or $isCountOnly) -and $t.label -ne 'Unassigned Licenses' -and $t.label -ne 'Teams Rooms Pro to Basic') {
-                    $item = @{
-                        category  = $t.label
-                        amount    = if ($isCountOnly) { '--' } else { '€' + ([decimal]$t.savings).ToString('N2', $deDE) }
-                        count     = [string]$t.users
-                        countOnly = $isCountOnly
-                        advisory  = $isAdvisory
+            # Display rows PR 2 (owner decision 2026-11-09): a heatmap written since PR 2 gives every tile a kind --
+            # 'category' (one category at one tier: savingsExact for its savings-route accounts, complianceSavings for
+            # its compliance-route accounts, a review-only tile flagged countOnly), 'residual' (one per tier: the money
+            # of that tier's review-only accounts, counted once) or 'tenant' (the pool and Teams Rooms amounts, in no
+            # tier section). From those the three tier tables are built with EXACT amounts -- never the whole-euro
+            # display figure, so a 0,37 row survives -- and the reconciliation after this block proves each table adds
+            # up to its .txt subtotal. A heatmap whose tiles carry no kind is the historical shape and keeps the code
+            # below unchanged; a kind on some tiles with a field missing is malformed, never historical.
+            $tilesProbe = @($Matches[1] | ConvertFrom-Json)
+            # A tile carrying ANY field the display rows PR 2 introduced is of the new schema; a new-schema set in which a
+            # tile lacks its kind (or another field) is malformed, never historical (Fable review of PR 2).
+            $pr2Fields = @('kind', 'base', 'savingsExact', 'complianceSavings', 'residual', 'home')
+            $isNewSchema = @($tilesProbe | Where-Object { $t0 = $_; @($pr2Fields | Where-Object { $t0.PSObject.Properties[$_] }).Count -gt 0 }).Count -gt 0
+            if ($isNewSchema) {
+                $wordItemsSource = 'heatmap-modern'
+                # Its own try: anything that goes wrong reading a new-schema tile set refuses the report (recorded here,
+                # thrown after the outer try/catch, which would otherwise downgrade it to a warning).
+                try {
+                    $euroSign = [string][char]0x20AC
+                    $tileNum = { param($v) if ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal]) { [math]::Round([decimal]$v, 2) } else { $null } }
+                    $tileField = { param($tile, $name) if ($tile.PSObject.Properties[$name]) { $tile.$name } else { $null } }
+                    $malformed = [System.Collections.Generic.List[string]]::new()
+                    $bySection = @{ 1 = [System.Collections.Generic.List[object]]::new(); 2 = [System.Collections.Generic.List[object]]::new(); 3 = [System.Collections.Generic.List[object]]::new() }
+                    foreach ($t in $tilesProbe) {
+                        $tileName = "$(& $tileField $t 'label')"
+                        $kind = "$(& $tileField $t 'kind')"
+                        if ($kind -eq 'tenant') { continue }
+                        if ($kind -notin @('category', 'residual')) { $malformed.Add("'$tileName' has no known kind"); continue }
+                        $missing = @('label', 'base', 'tier', 'users', 'savingsExact', 'complianceSavings', 'residual', 'countOnly' | Where-Object { -not $t.PSObject.Properties[$_] })
+                        if ($missing.Count -gt 0) { $malformed.Add("'$tileName' lacks $($missing -join ', ')"); continue }
+                        $tierNum = 0
+                        if (-not [int]::TryParse("$($t.tier)", [ref]$tierNum) -or $tierNum -lt 1 -or $tierNum -gt 3) { $malformed.Add("'$tileName' has tier '$($t.tier)'"); continue }
+                        $savX = & $tileNum $t.savingsExact
+                        $compX = & $tileNum $t.complianceSavings
+                        if ($null -eq $savX -or $null -eq $compX) { $malformed.Add("'$tileName' carries a non-numeric amount"); continue }
+                        if ($kind -eq 'residual') {
+                            if ($savX -eq 0) { continue }
+                            $bySection[$tierNum].Add(@{ category = "$($t.base)"; amount = $euroSign + $savX.ToString('N2', $deDE); count = [string]$t.users; countOnly = $false; advisory = $false; residual = $true; coFired = $false })
+                            continue
+                        }
+                        $visible = $savX + $compX
+                        if ([bool]$t.countOnly) {
+                            # A review-only tile: its accounts stay in the table as a count; whatever money they carry from
+                            # other findings is this tier's residual item, counted there once.
+                            $bySection[$tierNum].Add(@{ category = "$($t.base)"; amount = '--'; count = [string]$t.users; countOnly = $true; advisory = $false; residual = $false; coFired = $false })
+                        } elseif ($visible -ne 0) {
+                            # coFired: compliance-route money is other findings' money on these accounts, and the report says so.
+                            $bySection[$tierNum].Add(@{ category = "$($t.base)"; amount = $euroSign + $visible.ToString('N2', $deDE); count = [string]$t.users; countOnly = $false; advisory = $false; residual = $false; coFired = ($compX -ne 0) })
+                        }
                     }
-                    if ($t.tier -eq 1) {
-                        $heatmapTier1 += $item
-                        if (-not $isAdvisory) { $tier1Sum += [decimal]$t.savings }
-                    } elseif ($t.tier -eq 2) {
-                        $heatmapTier2 += $item
-                        if (-not $isAdvisory) { $tier2Sum += [decimal]$t.savings }
+                    if ($malformed.Count -gt 0) {
+                        $heatmapTileError = "the heatmap's tiles are malformed (they carry the display-rows fields but $($malformed -join '; '))"
+                    } else {
+                        $result.tier1.items = @($bySection[1])
+                        $result.tier2.items = @($bySection[2])
+                        $result.other.items = @($bySection[3])
+                        Write-Host "  Tier rows from heatmap tiles: Tier 1 $($bySection[1].Count), Tier 2 $($bySection[2].Count), Other $($bySection[3].Count)" -ForegroundColor DarkGray
+                    }
+                } catch {
+                    $heatmapTileError = "the heatmap's tiles could not be read ($($_.Exception.Message))"
+                }
+            } else {
+                $wordItemsSource = 'heatmap-legacy'
+                $tiles = $tilesProbe
+                $heatmapTier1 = @()
+                $heatmapTier2 = @()
+                [decimal]$tier1Sum = 0
+                [decimal]$tier2Sum = 0
+                foreach ($t in $tiles) {
+                    # countOnly/advisory (Task A3): a countOnly tile books no savings of its
+                    # own (its money is earned by another, co-fired finding) -- it must still
+                    # surface here as a '--' row rather than silently vanishing. An advisory
+                    # tile keeps its real amount (informational, e.g. Copilot At Risk) but must
+                    # not be double-counted into the display sums below, which are diagnostics
+                    # only now (see the "tile rows (display)" note after this loop).
+                    $isCountOnly = [bool]($t.PSObject.Properties['countOnly'] -and $t.countOnly)
+                    $isAdvisory  = [bool]($t.PSObject.Properties['advisory'] -and $t.advisory)
+                    # The pool tile and the Teams Rooms Pro to Basic tile are tenant-level: neither is a Tier row here. The
+                    # pool is rendered from POOL_SKUS below; the Rooms amount comes from the .txt's TENANT RIGHT-SIZING
+                    # block (tenantRightSizing) and is NOT in the Tier 2 subtotal, so listing its tile among the Tier 2
+                    # rows would show the saving twice and make that table exceed its own subtotal by the Rooms amount.
+                    if (($t.savings -gt 0 -or $isCountOnly) -and $t.label -ne 'Unassigned Licenses' -and $t.label -ne 'Teams Rooms Pro to Basic') {
+                        $item = @{
+                            category  = $t.label
+                            amount    = if ($isCountOnly) { '--' } else { '€' + ([decimal]$t.savings).ToString('N2', $deDE) }
+                            count     = [string]$t.users
+                            countOnly = $isCountOnly
+                            advisory  = $isAdvisory
+                        }
+                        if ($t.tier -eq 1) {
+                            $heatmapTier1 += $item
+                            if (-not $isAdvisory) { $tier1Sum += [decimal]$t.savings }
+                        } elseif ($t.tier -eq 2) {
+                            $heatmapTier2 += $item
+                            if (-not $isAdvisory) { $tier2Sum += [decimal]$t.savings }
+                        }
                     }
                 }
+                if ($heatmapTier1.Count -gt 0) {
+                    $result.tier1.items = $heatmapTier1
+                }
+                if ($heatmapTier2.Count -gt 0) {
+                    $result.tier2.items = $heatmapTier2
+                }
+                # tile rows (display): the .txt-parsed partition subtotals (Tier N Subtotal,
+                # matched above from the summary text) stay authoritative -- they are the real
+                # per-user savings partition. These tile sums are primary-category-attributed
+                # display totals only (a countOnly/advisory row structurally cannot sum to the
+                # real subtotal by design) and are NEVER written back into $result.
+                Write-Host "  Tier 1 tile rows (display): $($heatmapTier1.Count) tile(s), €$($tier1Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
+                Write-Host "  Tier 2 tile rows (display): $($heatmapTier2.Count) tile(s), €$($tier2Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
             }
-            if ($heatmapTier1.Count -gt 0) {
-                $result.tier1.items = $heatmapTier1
-            }
-            if ($heatmapTier2.Count -gt 0) {
-                $result.tier2.items = $heatmapTier2
-            }
-            # tile rows (display): the .txt-parsed partition subtotals (Tier N Subtotal,
-            # matched above from the summary text) stay authoritative -- they are the real
-            # per-user savings partition. These tile sums are primary-category-attributed
-            # display totals only (a countOnly/advisory row structurally cannot sum to the
-            # real subtotal by design) and are NEVER written back into $result.
-            Write-Host "  Tier 1 tile rows (display): $($heatmapTier1.Count) tile(s), €$($tier1Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
-            Write-Host "  Tier 2 tile rows (display): $($heatmapTier2.Count) tile(s), €$($tier2Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
         }
 
         # ── POOL_SKUS → Pool waste ───────────────────────────────────────────
@@ -673,6 +867,33 @@ if ($heatmapHtml) {
     }
 } else {
     Write-Host "[WARN] No heatmap HTML found — Word report will use text summary data only" -ForegroundColor Yellow
+}
+
+# ── Reconciliation gate (display rows PR 2) ──────────────────────────────────
+# Deliberately OUTSIDE the heatmap try/catch above, which downgrades any error to a warning: a malformed modern
+# heatmap or tier tables that do not add up must stop the report, not print it with a caveat. The modern inputs are a
+# heatmap whose tiles carry a kind, or (no heatmap) a .txt carrying the detail-view heading PR #402 always prints; the
+# absence of the optional residual line proves nothing (it is omitted whenever the residual is zero). Only an input
+# identified as historical -- tiles without kinds, a .txt without that heading -- keeps the earlier caveat, because its
+# rows follow the retired category convention and were never meant to add up. The messages carry sections and
+# amounts, never an account.
+if ($heatmapTileError) {
+    throw "Word report: $heatmapTileError. The report is not written; regenerate the heatmap with the same version as this script."
+}
+if ($result.otherSavings) { $result.other.subtotal = $result.otherSavings }
+# A modern .txt makes the input modern whatever tiles are beside it: a historical heatmap paired with it (the newest-file
+# fallback of Resolve-RunFile, or a heatmap regenerated by an older script) must add up or fail, never fall back to the
+# earlier caveat (Fable review of PR 2).
+$wordModern = $txtModern -or ($wordItemsSource -eq 'heatmap-modern')
+if ($wordModern) {
+    $wordProblems = Test-LoaWordReconciliation -Result $result
+    if ($wordProblems.Count -gt 0) {
+        throw "Word report: the tier tables do not add up to the summary's subtotals ($($wordProblems -join '; ')). Every booked euro must appear once, on a category row or its tier's residual row; the report is not written. Check that the heatmap and the summary text come from the same run."
+    }
+    $result.reconciled = $true
+    Write-Host "  Tier tables reconciled to the subtotals (Tier 1, Tier 2, Other) from $wordItemsSource" -ForegroundColor DarkGray
+} else {
+    Write-Host "  Tier tables from a historical input ($wordItemsSource): shown with the earlier caveat, not reconciled" -ForegroundColor DarkGray
 }
 
 # ── Load SKU Inventory from CSV ──────────────────────────────────────────────

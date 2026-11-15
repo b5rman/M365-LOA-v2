@@ -171,8 +171,14 @@ coverChildren.push(emptyPara());
 coverChildren.push(para([
   txt('About the figures in this report', { bold: true })
 ]));
+// Display rows PR 2: M365-AssessmentDoc.ps1 sets d.reconciled only after every tier table (Tier 1, Tier 2, Other) adds
+// up to its subtotal to the cent, so the report may then say so. A historical input (heatmap tiles without kinds, or a
+// summary text written before the display rows) keeps the earlier caveat, which is what its rows actually are. The
+// report presents no detail views, so the sentence about them has no place here.
 coverChildren.push(para([
-  txt('This report and the interactive HTML dashboard attribute each user\'s findings to one primary category. Category rows show that attribution; tier subtotals are computed from the per-user savings partition, so rows marked \'—\' or \'(advisory)\' are excluded and displayed rows need not sum to the subtotal. The Excel workbook carries the full per-user detail, where a user may appear under multiple findings.', { italics: true })
+  txt(d.reconciled
+    ? 'This report and the interactive HTML dashboard attribute each user\'s findings to one primary category. Category savings and savings from other findings on review-only accounts add up to each section\'s subtotal. The Excel workbook carries the full per-user detail, where a user may appear under multiple findings.'
+    : 'This report and the interactive HTML dashboard attribute each user\'s findings to one primary category. Category rows show that attribution; tier subtotals are computed from the per-user savings partition, so rows marked \'—\' or \'(advisory)\' are excluded and displayed rows need not sum to the subtotal. The Excel workbook carries the full per-user detail, where a user may appear under multiple findings.', { italics: true })
 ]));
 
 coverChildren.push(pageBreak());
@@ -225,16 +231,31 @@ function tierAmountCell(item) {
   return item.amount;
 }
 
+// Display rows PR 2: the rows of a tier table. A co-fired row (compliance-route money: other findings' money on the
+// row's accounts) carries the approved caption under its category, so the table never implies the compliance finding
+// generated the saving; the residual row's account count is an overlapping subset (those accounts are counted on their
+// own review rows too), labelled so it is never added to the other counts.
+/**
+ * Rows for a tier table: [category cell, amount cell, users cell].
+ * @param {Array<{category: *, amount: *, count: *, countOnly?: boolean, advisory?: boolean, residual?: boolean, coFired?: boolean}>} items
+ * @returns {Array<Array>}
+ */
+function tierRows(items) {
+  return items.map(i => [
+    i.coFired
+      ? [brand.cellPara(capText(i.category)), brand.cellPara([txt('Savings from other findings on these accounts', { italics: true, size: 16 })])]
+      : capText(i.category),
+    capText(tierAmountCell(i)),
+    capText(i.residual ? `${i.count} (overlapping subset)` : i.count)
+  ]);
+}
+
 // Tier 1 Quick Wins
 const tier1Items = d.tier1 ? asArray(d.tier1.items) : [];
 if (tier1Items.length > 0) {
   coverChildren.push(heading('Tier 1 — Quick Wins', HeadingLevel.HEADING_2));
   coverChildren.push(para('Potential license cost that may be recoverable by reviewing dormant, disabled, or unused licenses.'));
-  coverChildren.push(dataTable(
-    ['Category', 'Potential Annual Savings', 'Users'],
-    tier1Items.map(i => [i.category, tierAmountCell(i), i.count]),
-    [5000, 2500, 1860]
-  ));
+  coverChildren.push(brand.gridTable(['Category', 'Potential Annual Savings', 'Users'], tierRows(tier1Items), [5000, 2500, 1860]));
   if (d.tier1.subtotal) {
     coverChildren.push(para([
       txt('Tier 1 Subtotal: ', { bold: true }),
@@ -248,11 +269,7 @@ const tier2Items = d.tier2 ? asArray(d.tier2.items) : [];
 if (tier2Items.length > 0) {
   coverChildren.push(heading('Tier 2 — Right-Sizing Opportunities', HeadingLevel.HEADING_2));
   coverChildren.push(para('Potential savings identified through SKU downgrades, consolidation, and plan alignment. These opportunities should be reviewed with stakeholders before implementation.'));
-  coverChildren.push(dataTable(
-    ['Opportunity', 'Potential Annual Savings', 'Users'],
-    tier2Items.map(i => [i.category, tierAmountCell(i), i.count]),
-    [5000, 2500, 1860]
-  ));
+  coverChildren.push(brand.gridTable(['Opportunity', 'Potential Annual Savings', 'Users'], tierRows(tier2Items), [5000, 2500, 1860]));
   if (d.tier2.subtotal) {
     coverChildren.push(para([
       txt('Tier 2 Subtotal: ', { bold: true }),
@@ -270,13 +287,21 @@ const tenantRs = (d.tenantRightSizing && d.tenantRightSizing.amount) ? d.tenantR
 // compliance-primary users; since 2026-11-08 the subtotals follow each account's own tier, so
 // only a Tier-3 card's row lands here) with zero Tier 2 tile rows, and the reconciliation
 // line's meaning does not depend on Tier 2 having any rows to show either.
+// Display rows PR 2: the Other table -- the Tier 3 rows and their residual, both input paths -- with OTHER SAVINGS as
+// its subtotal line, never as a row. Every amount here is other findings' money by construction: OutputWriter never
+// adds a Tier 3 card's own savings to its row. A historical input has no Other rows and keeps the single line below.
+const otherItems = d.other ? asArray(d.other.items) : [];
+if (otherItems.length > 0) {
+  coverChildren.push(heading('Other — Compliance and Review Findings', HeadingLevel.HEADING_2));
+  coverChildren.push(para('Accounts whose main finding is a compliance or review finding. These findings book no savings of their own; any amount on these rows comes from other findings on the same accounts.'));
+  coverChildren.push(brand.gridTable(['Finding', 'Potential Annual Savings', 'Users'], tierRows(otherItems), [5000, 2500, 1860]));
+}
 if (d.otherSavings) {
   // FIX 2: append the /yr unit so this figure matches its Tier 1/Tier 2 subtotal siblings,
   // which already carry it in the captured .txt value (e.g. "Tier 2 Subtotal: €4.745,64/yr").
-  coverChildren.push(para([
-    txt('Other savings (secondary findings on compliance-primary users): '),
-    txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })
-  ], { after: 80 }));
+  coverChildren.push(para(otherItems.length > 0
+    ? [txt('Other Subtotal: ', { bold: true }), txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })]
+    : [txt('Other savings (secondary findings on compliance-primary users): '), txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })], { after: 80 }));
   // FIX 1: prefer the .txt-parsed exact-cents figure so this equation's two sides actually
   // balance; fall back to the (whole-euro, heatmap-KPI-derived) optimizationPotential for an
   // older output folder whose .txt predates the exact field.

@@ -38,7 +38,12 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
 # stale, (b) TagDisplay.psm1 holds no script-scope state to reset (contrast Helpers'
 # log path / VerboseLog, the reason that guard stays non-forced), and (c) -Force is already
 # the established idiom for this module in M365-Heatmap.ps1 and M365-RemediationPlan.ps1.
-if (-not (Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue)) {
+# The probe keys on the CAPABILITY the pivot calls (-Category, display rows PR 2), not on the function's name alone: a
+# long-lived session still holding a TagDisplay from before 2026-11-09 has Get-LoaPrimaryTag WITHOUT -Category, which a
+# name probe keeps, and the pivot's call would then fail to bind and abort Stage 6 (the class cubic raised for
+# SummaryEngine on PR #402; SummaryEngine's guard reads the same way).
+$_loaPrimaryTagCmd = Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue
+if (-not $_loaPrimaryTagCmd -or -not $_loaPrimaryTagCmd.Parameters.ContainsKey('Category')) {
     Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
 }
 
@@ -488,7 +493,12 @@ function Export-LicenseOptimizationXlsx {
                 # 'Duplicate Coverage', EUR 271.80 hidden). Get-LoaPrimaryTag skips tags that
                 # provably cannot be primary alongside a peer; see its docstring for why the
                 # 'Savings Breakdown' column is deliberately NOT the signal used here.
-                $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags
+                #
+                # -Category (display rows PR 2): the row's own category names its winning tag exactly, so a tag that only
+                # LEADS 'All Tags' -- 150's DATA_GAP (Priority 282) before 176's PBI_SHELFWARE (176) -- no longer routes a
+                # Power BI Activity Review row 'info' and blanks the Pro saving its own card earned. The reading
+                # SummaryEngine's display rows (PR #402) and the heatmap tiles (PR 2) use.
+                $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags -Category "$($row.'Assessment Category')"
                 # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
                 # lockstep guard is honored, but not this module's contract to enforce), or a
                 # missing/empty primary tag, defaults to 'savings' -- fail-open FOR THAT CASE,

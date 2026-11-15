@@ -8,6 +8,32 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased -- The executive summary's rows and subtotals follow each account's assessed tier
 
+- **The dashboard tiles and the Word report's tables follow each account's assessed tier too.** On the
+  dashboard a category with accounts in two tiers shows one tile per tier (`Dormant Accounts (Tier 1)`,
+  `Dormant Accounts (Tier 2)`), each with that tier's accounts and money; a category in one tier keeps its
+  name and sits under the tier its accounts carry. A review finding (Admin Review, Stale Sign-In, Copilot At
+  Risk, a retained shared mailbox) shows as a count; its accounts' savings from other findings are on one
+  `Savings from other findings on review-only accounts (Tier N)` tile per tier, whose account count is an
+  overlapping subset. A compliance tile shows the savings from other findings on its accounts, captioned
+  so. Copilot At Risk no longer carries an advisory amount. The Word report gains an Other table (the Tier 3
+  rows, their residual row, the Other subtotal), builds all three tables from exact amounts (a saving under
+  one euro no longer disappears behind the dashboard's whole-euro figure), and says "Category savings and
+  savings from other findings on review-only accounts add up to each section's subtotal." only after
+  checking every table against its subtotal to the cent; a report whose tables would not add up is not
+  written. A report built from the output of v0.9.234 or an earlier release keeps the earlier wording (output
+  of a development build made between the two parts of this change pairs the new summary with the old
+  dashboard and is refused until the dashboard is regenerated). The Excel Assessments sheet reads each
+  account's main finding from its own category, so a Power BI saving recorded after a data-gap note is no
+  longer blanked. A dashboard row that books a saving without a valid tier now stops the dashboard with an
+  error naming its category. Unchanged: every account's card, category, tier and booked saving; the
+  subtotals; Other savings; and Estimated Optimization Potential. Verified: the dashboard
+  and both Word input paths rebuilt from a 48-run synthetic corpus and from 43 real assessment runs agree with
+  the executive summary in every Tier 1, Tier 2 and Other section to the cent (on the real runs the previous
+  version's Word tables matched 23 of 129 sections when built from the dashboard and 66 of 129 when built from
+  the summary text, and had no Other table); the Excel Assessments pivot of the real runs is unchanged (0 of
+  963 cells moved); 28 of 28 mutants killed by named tests; suite 16,764 passed / 0 failed / 2 skipped of
+  16,766 across 85 files.
+
 - **Executive-summary category rows now sit under the tier their accounts carry.** A category with
   accounts in both tiers gets one row per tier, each with that tier's accounts and money.
   The main finding that places an account is taken from the account's own card, never from the
@@ -24,8 +50,8 @@ Pester test count the change was gated on. The current release is summarised in
   summary prefixes each with `[view]`. A new `License Arbitrage` row carries its money once. Tier 3
   money prints by category under the Tier value `Other`. Unchanged: every account's card, category,
   tier and booked saving; the TIER 1 and TIER 2 subtotals; Other savings; and the headline Estimated
-  Optimization Potential. The heatmap and the Word report are not changed by this PR and keep the
-  previous convention; a second PR follows. Verified: 16,702 passed / 0 failed / 2 skipped of 16,704 across 85 files; the executive
+  Optimization Potential. The heatmap and the Word report follow the same rule since the entry above.
+  Verified: 16,702 passed / 0 failed / 2 skipped of 16,704 across 85 files; the executive
   summary rebuilt from 44 real audit runs on both versions -- headline, both subtotals and Other
   savings identical on every run, every section's rows plus its residual line equal to its subtotal.
 

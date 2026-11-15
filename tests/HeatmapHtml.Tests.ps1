@@ -21,7 +21,12 @@ BeforeAll {
             [string]$Savings = '0', [string]$CompCost = '0', [string]$Cost = '0',
             [string]$Recommendation = 'Review whether the license is still needed.',
             [string]$Licenses = 'Microsoft 365 E3',
-            [string]$Tier = '',
+            # 'Assessment Tier' (CSV column 95, the winning card's tier). Since PR 2 of the display rows (owner decision
+            # 2026-11-09) the tiles allocate each account by this cell and a money-bearing row without a valid tier is a
+            # validation failure, exactly as SummaryEngine's subtotals have refused it since 2026-11-08. A fixture that
+            # does not pass -Tier gets the tier its card conventionally writes (the rule of SummaryEngine.Tests.ps1's
+            # New-MockUserRow, plus the heatmap's own Tier-3 review categories); a test ABOUT the tier rule passes it.
+            [object]$Tier,
             [string]$Confidence = '',
             [string]$CopilotApps = '',
             [string]$MailboxLocation = '',
@@ -36,6 +41,12 @@ BeforeAll {
             # hides the activity block, so every pre-existing caller keeps the row it had.
             [string]$PbiEntitlement = 'Unknown'
         )
+        if (-not $PSBoundParameters.ContainsKey('Tier')) {
+            $Tier = if ($Category -in @('Dormant', 'Dormant Admin Review', 'Disabled Account', 'No Activity', 'Background Sync Only', 'Shared Mailbox', 'Shared Mailbox Candidate', 'Automation Account', 'Never Signed In', 'Exchange Shelfware', 'Guest Account Review', 'Teams Standalone Shelfware')) { '1' }
+                    elseif ($Category -in @('Compliance Gap', 'Security Gap', 'Licensing Compliance Gap', 'Unlicensed CA Scope', 'Shared Mailbox Compliance', 'Compliance Posture Review', 'Data Gap', 'Mailbox Storage Warning', 'Archive Storage Warning', 'Unlicensed Data Risk', 'Inactive Mailbox', 'Viral Cleanup', 'Windows License Waste', 'External Sharing Review', 'Power BI Unlicensed Consumer', 'Unattended License Compliance')) { '3' }
+                    elseif ($Category -in @('No Findings', 'Unlicensed', '')) { '' }
+                    else { '2' }
+        }
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
             'Display Name'                     = $Name
@@ -399,14 +410,14 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
     It 'Count-only tile modals carry a top-of-table disclosure (Stale Sign-In modal fix)' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-countonly-note')
-        $html | Should -Match 'books no savings of its own -- the amounts in the Savings/yr column belong to each user''s other findings and are shown in the per-user detail'
+        # Display rows PR 2: a review-only primary's money is booked once, on its tier's residual tile, so the note names
+        # that tile (it used to say "shown in the per-user detail" while that money was booked nowhere).
+        $html | Should -Match 'books no savings of its own -- the amounts in the Savings/yr column come from each account''s other findings and are counted once, on the ''Savings from other findings on review-only accounts'' tile of the account''s tier'
         # The note must be gated on t.countOnly, not unconditional:
         $html | Should -Match 't\.countOnly\s*\?'
 
-        # The destination must be the one the sibling disclosures name. A route-gated primary
-        # row's money is NOT booked in any tile (see the hasUnattributedSavings comment), so
-        # "already shown under those categories" would be a false pointer -- the tile-card dash
-        # tooltip already says "shown in the per-user detail" and this note must agree.
+        # The destination must be the one the sibling disclosures name: the tile-card dash tooltip names the same
+        # residual tile, and "already shown under those categories" would be a false pointer.
         $html | Should -Not -Match 'already shown under those categories'
 
         # RENDER-SITE PIN: the assertions above all pass if the interpolation is deleted and the
@@ -2447,7 +2458,10 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
     }
 
     It 'showTileModal sums totalSav from primary-category matches only, not every tile-matched row' {
-        $script:heatmapSrc | Should -Match 'const isPrimaryMatch\s*=\s*u\s*=>\s*!!\(tileRx\s*&&\s*tileRx\.test\(u\.Category\)\)'
+        # Display rows PR 2: a primary is an account of the tile's category AT THE TILE'S TIER (the split), so the
+        # predicate is the category match AND the tier check.
+        $script:heatmapSrc | Should -Match 'const catMatch\s*=\s*u\s*=>\s*!!\(tileRx\s*&&\s*tileRx\.test\(u\.Category\)\)'
+        $script:heatmapSrc | Should -Match 'const isPrimaryMatch\s*=\s*u\s*=>\s*catMatch\(u\)\s*&&\s*tierOk\(u\)'
         $script:heatmapSrc | Should -Match 'const primaryMatched\s*=\s*matched\.filter\(isPrimaryMatch\)'
     }
 
@@ -2461,9 +2475,11 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
         # counted a route-gated row's money (already suppressed on the card) into the modal
         # total. The route gate must now run before the sum.
         $script:heatmapSrc | Should -Not -Match 'const totalSav\s*=\s*primaryMatched\.reduce\(\(s,\s*u\)\s*=>\s*s\s*\+\s*u\.Savings,\s*0\)'
-        $script:heatmapSrc | Should -Match 'const totalSav\s*=\s*tileAmount\s*\+\s*advAmount'
-        $script:heatmapSrc | Should -Match "firstTag\s*===\s*'COPILOT_WATCHLIST'"
-        $script:heatmapSrc | Should -Match "route\s*===\s*'savings'"
+        # Display rows PR 2: the gate keeps savings- and compliance-route primaries (the money the tile books) and leaves
+        # an info-route primary's money to its tier's residual tile; the sum is integer cents; no review is carved out.
+        $script:heatmapSrc | Should -Match "if \(routeOf\(u\)\.route !== 'info'\) tileCents \+= Math\.round\(\(Number\(u\.Savings\) \|\| 0\) \* 100\)"
+        $script:heatmapSrc | Should -Match 'const totalSav\s*=\s*tileCents\s*/\s*100'
+        $script:heatmapSrc | Should -Not -Match "firstTag\s*===\s*'COPILOT_WATCHLIST'" -Because 'COPILOT_WATCHLIST has no monetary exception any more'
     }
 
     It 'Renders an unattributed marker in the Savings cell for a tag-only carrier row instead of double-booking their euros' {
@@ -2509,22 +2525,20 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         return ($m.Groups[1].Value | ConvertFrom-Json)
     }
 
-    # Fix wave 1 helper: mirrors showTileModal's JS route-gate logic (routeOf/tileAmount/
-    # advAmount) exactly, against the SAME embedded USERS data and the SAME RouteMap the
-    # real JS receives as TAG_ROUTE_MAP -- lets Pester (which has no JS execution harness)
-    # assert what the modal total would be for a real generated report, without the source
-    # -pattern assertions alone having to carry the whole weight of proving no contradiction.
+    # Fix wave 1 helper: mirrors showTileModal's JS route gate against the SAME embedded USERS data and the SAME
+    # RouteMap the real JS receives as TAG_ROUTE_MAP. Display rows PR 2: the route is read off u.Primary (the primary
+    # the PS side resolved against the account's own category), an info-route primary's money is its tier's residual
+    # tile's, a compliance-route primary books on the tile, and no review is carved out. (The node Describe of the
+    # display rows PR 2 runs the page's own showTileModal; this mirror stays as the quick behavioural check.)
     function script:Get-ModalTotalA3([array]$Users, [string]$CategoryRegex, [hashtable]$RouteMap) {
         $primary = @($Users | Where-Object { $_.Category -match $CategoryRegex })
-        $tileAmount = 0; $advAmount = 0
+        [decimal]$tileAmount = 0
         foreach ($u in $primary) {
-            $tags = @($u.RawTags)
-            $firstTag = if ($tags.Count -gt 0) { [string]$tags[0] } else { '' }
+            $firstTag = [string]$u.Primary
             $route = if ($firstTag -and $RouteMap.ContainsKey($firstTag)) { $RouteMap[$firstTag] } else { 'savings' }
-            if ($firstTag -eq 'COPILOT_WATCHLIST') { $advAmount += $u.Savings }
-            elseif ($route -eq 'savings')           { $tileAmount += $u.Savings }
+            if ($route -ne 'info') { $tileAmount += [decimal]$u.Savings }
         }
-        return $tileAmount + $advAmount
+        return $tileAmount
     }
 
     It 'Fix wave 1: the modal total (mirroring showTileModal''s route gate against real generated data) is 0 for Stale Sign-In and unchanged for Dormant -- the modal can no longer contradict the card it opened from' {
@@ -2556,7 +2570,11 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile.users | Should -Be 1 -Because 'the user is still counted, only the money is suppressed'
         [decimal]$tile.savings | Should -Be 0
         $tile.countOnly | Should -Be $true
-        $tile.advisory | Should -Be $false
+        # Display rows PR 2: the money is not dropped -- it is the Tier 2 residual tile's, counted there once.
+        [decimal]$tile.residual | Should -Be 414
+        $res = @($tiles | Where-Object { $_.kind -eq 'residual' -and $_.tier -eq 2 })
+        $res.Count | Should -Be 1
+        [decimal]$res[0].savingsExact | Should -Be 414
     }
 
     It 'cubic PR #114 P1: a row led by ONBOARDING_WATCH still books the money its real primary finding earned' {
@@ -2594,7 +2612,10 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile.countOnly | Should -Be $true
     }
 
-    It 'A Security Gap primary row is route-gated compliance -- countOnly true, savings 0' {
+    It 'A Security Gap primary row books its co-fired money on its own compliance tile at its tier (display rows PR 2), captioned, not count-only' {
+        # Since the display rows PR 2 a compliance-route primary books its row's money on its category row, exactly as
+        # the executive summary's Other section books it (owner decision 2026-11-09); the page captions it "Savings from
+        # other findings on these accounts" so the card never implies the compliance finding generated the saving.
         $rows = @(
             (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Security Gap' -AllTags 'SECURITY_GAP' -Savings '200' -Tier '3')
         )
@@ -2603,12 +2624,15 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile = $tiles | Where-Object { $_.label -eq 'Security Gap' }
         $tile | Should -Not -BeNullOrEmpty
         $tile.users | Should -Be 1
-        [decimal]$tile.savings | Should -Be 0
-        $tile.countOnly | Should -Be $true
-        $tile.advisory | Should -Be $false
+        [int]$tile.tier | Should -Be 3
+        [decimal]$tile.complianceSavings | Should -Be 200
+        [decimal]$tile.savingsExact | Should -Be 0
+        [decimal]$tile.savings | Should -Be 200 -Because 'the display figure is the visible category money'
+        $tile.countOnly | Should -Be $false
+        @($tiles | Where-Object { $_.kind -eq 'residual' }).Count | Should -Be 0 -Because 'compliance money is category money, not residual money'
     }
 
-    It 'A Compliance Gap primary row is route-gated compliance -- countOnly true, savings 0 (lands on the Licensing Compliance tile)' {
+    It 'A Compliance Gap primary row books its co-fired money on the Licensing Compliance tile as compliance-route money (display rows PR 2)' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'c@c.com' -Name 'Cara' -Category 'Compliance Gap' -AllTags 'COMPLIANCE_GAP' -Savings '300' -Tier '3')
         )
@@ -2616,8 +2640,9 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tiles = Get-TilesA3 $html
         $tile = $tiles | Where-Object { $_.label -eq 'Licensing Compliance' }
         $tile | Should -Not -BeNullOrEmpty
-        [decimal]$tile.savings | Should -Be 0
-        $tile.countOnly | Should -Be $true
+        [decimal]$tile.complianceSavings | Should -Be 300
+        [decimal]$tile.savingsExact | Should -Be 0
+        $tile.countOnly | Should -Be $false
     }
 
     It 'Licensing Compliance tile does not count unlicensed CA primaries (the reference tenant 149 split)' {
@@ -2742,7 +2767,9 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
     It 'showTileModal applies licFilter to CA-family tag matches only, not primary category' {
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
         $xls = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1" -Raw
-        $src | Should -Match '(?s)if \(isPrimaryMatch\(u\)\) return true;'
+        # Display rows PR 2: the category leg decides primaries (tier-checked) before the tag leg runs, so the license
+        # filter still touches CA-family tag matches only.
+        $src | Should -Match '(?s)if \(catMatch\(u\)\) return tierOk\(u\);'
         $src | Should -Match 'licFilterTags'
         $src | Should -Match 'tagLicOk\(u, tag\)'
         $src | Should -Not -Match '(?s)const matched = USERS\.filter\(u => \{\s*if \(!licOk\(u\)\) return false;\s*if \(isPrimaryMatch'
@@ -2752,7 +2779,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $xls | Should -Match "@\('CA_COMPLIANCE', 'CA_MDO_COMBINED', 'RISK_CA_COMPLIANCE'\)"
     }
 
-    It 'A Copilot At Risk primary row keeps its figure but is flagged advisory, not countOnly (PR #31/#113 precedent carve-out)' {
+    It 'A Copilot At Risk primary row has no monetary exception: count-only tile, its money on the Tier 2 residual tile (display rows PR 2; the PR #31/#113 advisory carve-out is retired)' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'd@c.com' -Name 'Dana' -Category 'Copilot At Risk' -AllTags 'COPILOT_WATCHLIST' -Savings '150' -Tier '2')
         )
@@ -2760,9 +2787,11 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tiles = Get-TilesA3 $html
         $tile = $tiles | Where-Object { $_.label -eq 'Copilot At Risk' }
         $tile | Should -Not -BeNullOrEmpty
-        [decimal]$tile.savings | Should -Be 150 -Because 'the carve-out keeps the figure visible instead of hiding it like the compliance/info route'
-        $tile.advisory | Should -Be $true
-        $tile.countOnly | Should -Be $false
+        [decimal]$tile.savings | Should -Be 0
+        $tile.countOnly | Should -Be $true
+        $tile.PSObject.Properties['advisory'] | Should -BeNullOrEmpty -Because 'no advisory money bucket exists'
+        $tile.desc | Should -Be 'Copilot adoption to review, active in M365' -Because 'the review wording survives'
+        [decimal](@($tiles | Where-Object { $_.kind -eq 'residual' -and $_.tier -eq 2 })[0].savingsExact) | Should -Be 150
     }
 
     It 'A Dormant primary row is unaffected -- a savings-route tag keeps its full money, neither flag set' {
@@ -2774,17 +2803,19 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
         $tile | Should -Not -BeNullOrEmpty
         [decimal]$tile.savings | Should -Be 500
-        $tile.advisory | Should -Be $false
+        [decimal]$tile.savingsExact | Should -Be 500
+        $tile.PSObject.Properties['advisory'] | Should -BeNullOrEmpty
         $tile.countOnly | Should -Be $false
     }
 
-    It 'The pool tile always carries advisory=false and countOnly=false' {
+    It 'The pool tile is a tenant tile: kind tenant, countOnly=false, no advisory flag (display rows PR 2)' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-pool')
         $tiles = Get-TilesA3 $html
         $poolTile = $tiles | Where-Object { $_.label -eq 'Unassigned Licenses' }
         $poolTile | Should -Not -BeNullOrEmpty
-        $poolTile.advisory | Should -Be $false
+        $poolTile.kind | Should -Be 'tenant' -Because 'the Word report keeps a tenant amount out of its tier tables by this kind, not by its label'
+        $poolTile.PSObject.Properties['advisory'] | Should -BeNullOrEmpty
         $poolTile.countOnly | Should -Be $false
     }
 
@@ -2799,7 +2830,9 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $bdTile = $tiles | Where-Object { $_.label -eq 'Business Downgrade' }
         $bdTile | Should -Not -BeNullOrEmpty
         $bdTile.countOnly | Should -Be $false
-        $bdTile.advisory | Should -Be $false
+        $bdTile.kind | Should -Be 'category'
+        $bdTile.home | Should -Be $true -Because 'a tile of carriers only is its own home split, at its definition''s tier'
+        [decimal]$bdTile.savingsExact | Should -Be 0 -Because 'carriers add no money'
     }
 
     It 'Fix wave 1: a genuinely-zero savings-route tile (Frontline Downgrade netting to 0 this run) stays countOnly=false, not mislabeled as a route-suppressed tile' {
@@ -2820,7 +2853,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile.users | Should -Be 1
         [decimal]$tile.savings | Should -Be 0
         $tile.countOnly | Should -Be $false -Because 'FRONTLINE_DOWNGRADE routes savings -- this is a genuinely-zero tile, not a route-gated one'
-        $tile.advisory | Should -Be $false
+        [decimal]$tile.residual | Should -Be 0
     }
 
     It 'Source: the route gate binds the RouteMap next to the existing DisplayMap binding, ahead of the tile-build loop (not the later $_td binding)' {
@@ -2833,22 +2866,25 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $bindIdx | Should -BeLessThan $loopIdx -Because 'the RouteMap must be bound before the tile-build loop that consumes it, near the existing $_tagDisplayMap binding'
     }
 
-    It 'Source: the COPILOT_WATCHLIST carve-out comment ships with the route-gate code' {
+    It 'Source: the COPILOT_WATCHLIST carve-out is retired from the route-gate code (display rows PR 2: no monetary exception)' {
         $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
-        $script:heatmapSrcA3 | Should -Match "COPILOT_WATCHLIST"
-        $script:heatmapSrcA3 | Should -Match 'firstTag -eq .COPILOT_WATCHLIST.'
+        $script:heatmapSrcA3 | Should -Not -Match 'firstTag -eq .COPILOT_WATCHLIST.'
+        $script:heatmapSrcA3 | Should -Not -Match 'advAmount'
+        $script:heatmapSrcA3 | Should -Match 'COPILOT_WATCHLIST has no monetary exception'
     }
 
     It 'Source: the JS tile card branches on countOnly with an explanatory tooltip instead of a bare dash' {
         $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match 't\.countOnly' -Because 'the JS tile-card renderer must branch on the countOnly flag'
-        $script:heatmapSrcA3 | Should -Match 'Hygiene/compliance review'
+        # Display rows PR 2: the tooltip names where a review-only account's money is counted.
+        $script:heatmapSrcA3 | Should -Match 'Review -- this category books no savings of its own; any savings these accounts carry come from their other findings and are on the &#39;Savings from other findings on review-only accounts&#39; tile of their tier'
+        $script:heatmapSrcA3 | Should -Not -Match 'Hygiene/compliance review'
     }
 
-    It 'Source: the JS tile card renders an "(advisory)" marker when a tile''s savings figure is advisory' {
+    It 'Source: no "(advisory)" money marker is left on the tile card or anywhere in the page (display rows PR 2 retired the advisory bucket)' {
         $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
-        $script:heatmapSrcA3 | Should -Match 't\.advisory'
-        $script:heatmapSrcA3 | Should -Match '\(advisory\)'
+        $script:heatmapSrcA3 | Should -Not -Match 't\.advisory'
+        $script:heatmapSrcA3 | Should -Not -Match 'not booked into subtotals'
     }
 
     It 'Source: the opportunity bar chart (dash-breakdown) marks an advisory tile''s bar consistently with its card (FIX 5, whole-branch review)' {
@@ -2864,8 +2900,11 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $breakdownStart | Should -BeGreaterThan 0
         $breakdownEnd   | Should -BeGreaterThan $breakdownStart
         $breakdownBlock = $script:heatmapSrcA3.Substring($breakdownStart, $breakdownEnd - $breakdownStart)
-        $breakdownBlock | Should -Match 't\.advisory' -Because 'the bar chart must branch on the same advisory flag the tile card already uses'
-        $breakdownBlock | Should -Match '\(advisory\)' -Because 'the bar must carry the same "(advisory)" marker the card renders, not a silent bare figure'
+        # Display rows PR 2: no tile carries advisory money any more (Copilot At Risk is count-only and its accounts'
+        # money is its tier's residual tile), so every bar is booked money and the marker is gone with the bucket.
+        $breakdownBlock | Should -Not -Match 't\.advisory'
+        $breakdownBlock | Should -Not -Match '\(advisory\)'
+        $breakdownBlock | Should -Match 'TILES\.filter\(t => t\.savings > 0\)' -Because 'non-vacuity: the block is the bar chart'
     }
 
     It 'Source: no literal em-dash or curly apostrophe was introduced -- JS keeps the escape-text convention' {
@@ -2967,7 +3006,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $script:heatmapSrcA3 | Should -Match 'TAG_ROUTE_MAP_UC\[k\.toUpperCase\(\)\]\s*=\s*TAG_ROUTE_MAP\[k\]'
     }
 
-    It 'Fix wave 2 FIX 1: Source -- firstTag is normalized with .toUpperCase() before both the map lookup and the COPILOT_WATCHLIST comparisons, whose literal text stays unchanged' {
+    It 'Fix wave 2 FIX 1: Source -- firstTag is normalized with .toUpperCase() before the map lookup, on both the embedded-Primary path and the older-embed tag-order path' {
         $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -Raw
         # Rebaselined for cubic PR #114 P1: firstTag is no longer uTags[0] verbatim -- it now
         # skips tags that provably cannot be the row's primary (TAG_NEVER_PRIMARY_WITH_PEERS,
@@ -2977,14 +3016,12 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         # case-insensitive without rewording. Both halves are asserted separately so a future
         # edit cannot drop the normalization while keeping the skip (or vice versa).
         $script:heatmapSrcA3 | Should -Match "const norm\s*=\s*uTags\.map\(t\s*=>\s*String\(t\)\.trim\(\)\.toUpperCase\(\)\)\.filter\(t\s*=>\s*t\)" -Because 'every tag must be trimmed and upper-cased (and empty segments dropped) before firstTag is chosen from the normalized list'
-        $script:heatmapSrcA3 | Should -Match "const firstTag\s*=\s*norm\.find\(" -Because 'firstTag must be derived from the already-normalized list, so it is upper-cased by construction'
+        $script:heatmapSrcA3 | Should -Match "firstTag\s*=\s*norm\.find\(" -Because 'firstTag must be derived from the already-normalized list, so it is upper-cased by construction'
         $script:heatmapSrcA3 | Should -Match "\(norm\.length\s*\?\s*norm\[0\]\s*:\s*''\)" -Because 'the fallback (every tag is never-primary, e.g. a lone ONBOARDING_WATCH row) must also come from the normalized list, never the raw uTags'
-        # The pre-existing fix-wave-1 pins (still present, unmoved) already assert these two
-        # comparisons are literally 'firstTag === ''COPILOT_WATCHLIST''' /
-        # 'firstTag !== ''COPILOT_WATCHLIST''' -- re-asserted here as the explicit fix-wave-2
-        # regression guard tying the two facts together (normalize once, compare literally).
-        $script:heatmapSrcA3 | Should -Match "firstTag\s*===\s*'COPILOT_WATCHLIST'"
-        $script:heatmapSrcA3 | Should -Match "firstTag\s*!==\s*'COPILOT_WATCHLIST'"
+        # Display rows PR 2: a modern embed's Primary (resolved on the PS side against the account's own category) is
+        # upper-cased the same way before the lookup; the COPILOT_WATCHLIST comparisons are gone with its carve-out.
+        $script:heatmapSrcA3 | Should -Match "firstTag\s*=\s*u\.Primary\.trim\(\)\.toUpperCase\(\)"
+        $script:heatmapSrcA3 | Should -Not -Match "firstTag\s*[!=]==\s*'COPILOT_WATCHLIST'"
     }
 
     It 'Fix wave 2 FIX 2: a row whose "All Tags" starts with a stray "; " segment before the real first tag produces the identical tile amount as a clean row (mirrors the $rawTagArr filtered-split idiom)' {
@@ -6580,6 +6617,366 @@ $out.mxUsage = @(New-CaRealRow -Upn 'mxusage1@contoso.com' -Active $true -WithCo
             $src = Get-Content -LiteralPath $script:scriptPath -Raw
             $src | Should -Match '\$copilotUsageMeasured = -not \(@\(\$copilotHolders\) \| Where-Object \{ \$_\.''Assessment'' -match ''Copilot usage report was unavailable'' \}'
             $src | Should -Not -Match 'Copilot usage report was unavailable this run'' \}'
+        }
+    }
+}
+
+# -- PR 2 of the display rows (owner decision 2026-11-09): the tiles follow each account's own tier and primary route --
+# Owner, 2026-11-09: "Categories containing only one tier appear under that tier. Categories containing multiple tiers
+# get separate rows under the relevant sections ... Each money-bearing account contributes exactly once: to its
+# category-and-tier partition row when its primary route is savings or compliance, or to its tier's shared residual
+# when its primary route is info." PR 1 made the executive summary and the .txt follow that rule; these tiles are the
+# heatmap's and the Word report's side of it. The primary is resolved against the row's own category
+# (Get-LoaPrimaryTag -Category), the route from TagDisplay's route map; a tile's exact money never passes through the
+# whole-euro display figure.
+Describe 'M365-Heatmap.ps1 -- tiles follow each account''s own tier and primary route (display rows PR 2)' {
+    BeforeAll {
+        function script:Get-Pr2Const {
+            param([string]$Html, [string]$Name)
+            $m = [regex]::Match($Html, "(?m)^const $Name\s*=\s*(.*);\s*$")
+            if (-not $m.Success) { throw "const $Name not found" }
+            return @($m.Groups[1].Value | ConvertFrom-Json -NoEnumerate)
+        }
+        function script:Get-Pr2Tile {
+            param([array]$Tiles, [string]$Label)
+            $hit = @($Tiles | Where-Object { $_.label -eq $Label })
+            if ($hit.Count -ne 1) { throw "expected exactly one tile labelled '$Label', found $($hit.Count): $((@($Tiles | ForEach-Object { $_.label }) -join ' | '))" }
+            return $hit[0]
+        }
+        # Category exact money = savings route + compliance route; never the rounded display figure.
+        function script:Get-Pr2CategoryExact {
+            param([array]$Tiles, [int]$Tier)
+            [decimal]$sum = 0
+            foreach ($t in $Tiles) { if ($t.PSObject.Properties['kind'] -and $t.kind -eq 'category' -and [int]$t.tier -eq $Tier) { $sum += [decimal]$t.savingsExact + [decimal]$t.complianceSavings } }
+            return $sum
+        }
+        function script:Get-Pr2Residual {
+            param([array]$Tiles, [int]$Tier)
+            return @($Tiles | Where-Object { $_.PSObject.Properties['kind'] -and $_.kind -eq 'residual' -and [int]$_.tier -eq $Tier })
+        }
+        # Runs the page's own JavaScript in node against a stub DOM: clickTile(i) for the tiles named, returning what each
+        # drill-down lists (rows, carrier rows marked with the dash) and the total it prints. -UsersOverride swaps the USERS
+        # literal, to exercise an older embed without Tier and Primary. -Back opens the first listed account
+        # (showTileUserDetail(0)) and then clicks the modal background, which returns to the tile: what is recorded is the
+        # list shown after that return.
+        function script:Invoke-Pr2Modal {
+            param([string]$Html, [string[]]$Labels, [string]$UsersOverride, [switch]$Back)
+            $blocks = [regex]::Matches($Html, '(?s)<script>(.*?)</script>')
+            $js = @($blocks | Where-Object { $_.Groups[1].Value -match '(?m)^const USERS\s*=' })[0].Groups[1].Value
+            if ($UsersOverride) { $js = [regex]::Replace($js, '(?m)^const USERS\s*=.*;\s*$', { param($m) "const USERS = $UsersOverride;" }) }
+            $result = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-pr2-modal-$([guid]::NewGuid().ToString('N')).json")
+            $jsFile = [System.IO.Path]::ChangeExtension($result, '.js')
+            $stub = @'
+const __boxes = {};
+const __any = new Proxy(function () {}, { get: (t, p) => (p === Symbol.toPrimitive ? () => '' : __any), apply: () => __any, construct: () => __any, set: () => true });
+function __box(id) {
+  if (!__boxes[id]) {
+    __boxes[id] = { id, innerHTML: '', textContent: '', value: '', style: {}, dataset: {}, __h: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, addEventListener(type, fn) { this.__h[type] = fn; }, appendChild() {}, insertAdjacentHTML() {},
+      querySelector() { return __any; }, querySelectorAll() { return []; }, getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; } };
+  }
+  return __boxes[id];
+}
+var document = { getElementById: __box, querySelector: () => __any, querySelectorAll: () => [], addEventListener() {}, createElement: () => __box('__new' + Math.random()),
+  documentElement: { getAttribute: () => 'dark', setAttribute() {}, style: {} }, body: __box('__body') };
+var window = { innerWidth: 1200, innerHeight: 800, matchMedia: () => ({ matches: false }), addEventListener() {} };
+var localStorage = { getItem: () => '1', setItem() {} };
+var navigator = { clipboard: { writeText() {} } };
+'@
+            # -Back: showUserDetail arms the return with setTimeout(0), so the probe yields to the timer queue before it fires
+            # the modal-box click handler the page registered (the stub records it), as a background click would.
+            $backJs = if ($Back) {
+                " showTileUserDetail(0); await new Promise(r => setTimeout(r, 5)); const mb = __box('modal-box');" +
+                " if (!mb.__h.click) throw new Error('the page registered no modal-box click handler');" +
+                " mb.__h.click.call(mb, { target: { closest: () => null }, stopPropagation() {} });"
+            } else { '' }
+            $probe = ";(async function(){ const want = $(ConvertTo-Json -InputObject @($Labels) -Compress); const out = {};" +
+                " for (let i = 0; i < TILES.length; i++) { const t = TILES[i]; if (want.indexOf(t.label) < 0) continue; __box('modal-content').innerHTML = ''; clickTile(i);" +
+                $backJs +
+                " const h = __box('modal-content').innerHTML || ''; const body = (h.match(/<tbody>([\s\S]*?)<\/tbody>/) || ['', ''])[1];" +
+                " const upns = (body.match(/font-size:11px;color:var\(--text-dim\)`">([^<]*)</g) || []).map(s => s.replace(/^.*`">/, '').replace(/<$/, ''));" +
+                " out[t.label] = { rows: (body.match(/<tr /g) || []).length, carriers: (body.match(/Savings attributed under this user/g) || []).length," +
+                " upns: upns, total: ((h.match(/Total (?:potential savings|savings from other findings): ([^<]*)/) || [null, null])[1]), html: h }; }" +
+                " require('fs').writeFileSync($(ConvertTo-Json $result), JSON.stringify(out), 'utf8'); })().catch(e => { console.error(e); process.exit(1); });"
+            try {
+                [System.IO.File]::WriteAllText($jsFile, $stub + "`n" + $js + "`n" + $probe, [System.Text.UTF8Encoding]::new($false))
+                $raw = (& node $jsFile 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0 -or -not (Test-Path $result)) { throw "node modal probe failed (exit $LASTEXITCODE):`n$raw" }
+                return ([System.IO.File]::ReadAllText($result, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally { Remove-Item -LiteralPath $jsFile, $result -Force -ErrorAction SilentlyContinue }
+        }
+
+        # The owner's shape in miniature: Dormant at both tiers, a one-tier category whose definition says Tier 1, a group
+        # holding savings-, compliance- and info-route primaries (the compliance one reached through the order-proxy
+        # fallback both readers share), a category-aware primary behind a leading DATA_GAP, Copilot At Risk with money, a
+        # zero-money review, a secondary carrier, and the plan's cents fixture at Tier 3.
+        $script:pr2Rows = @(
+            (New-HeatmapUserRow -Upn 'd1@c.com' -Name 'D1' -Category 'Dormant' -AllTags 'DORMANT' -Savings '300.10' -Tier '1')
+            (New-HeatmapUserRow -Upn 'd2@c.com' -Name 'D2' -Category 'Dormant' -AllTags 'DORMANT' -Savings '40.25' -Tier '2')
+            (New-HeatmapUserRow -Upn 's1@c.com' -Name 'S1' -Category 'Shelfware' -AllTags 'INACTIVE_ADDON' -Savings '60.00' -Tier '2')
+            (New-HeatmapUserRow -Upn 'm1@c.com' -Name 'M1' -Category 'Shared Mailbox' -AllTags 'SHARED_MAILBOX' -Savings '100.00' -Tier '1')
+            (New-HeatmapUserRow -Upn 'm2@c.com' -Name 'M2' -Category 'Shared Mailbox' -AllTags 'SHARED_MAILBOX_RETAIN; DUPLICATE' -Savings '30.00' -Tier '1')
+            (New-HeatmapUserRow -Upn 'm3@c.com' -Name 'M3' -Category 'Shared Mailbox' -AllTags 'CA_COMPLIANCE; INACTIVE_ADDON' -Savings '7.50' -Tier '1')
+            (New-HeatmapUserRow -Upn 'p1@c.com' -Name 'P1' -Category 'Power BI Activity Review' -AllTags 'DATA_GAP; PBI_SHELFWARE' -Savings '120.00' -Tier '2')
+            (New-HeatmapUserRow -Upn 'c1@c.com' -Name 'C1' -Category 'Copilot At Risk' -AllTags 'COPILOT_WATCHLIST; DUPLICATE' -Savings '0.23' -Tier '2')
+            (New-HeatmapUserRow -Upn 'a1@c.com' -Name 'A1' -Category 'Admin Review' -AllTags 'ADMIN_REVIEW' -Savings '0' -Tier '2')
+            (New-HeatmapUserRow -Upn 'g1@c.com' -Name 'G1' -Category 'Never Signed In' -AllTags 'NEVER_SIGNED_IN; DORMANT' -Savings '55.00' -Tier '1')
+            (New-HeatmapUserRow -Upn 'w1@c.com' -Name 'W1' -Category 'Windows License Waste' -AllTags 'WINDOWS_WASTE' -Savings '0.37' -Tier '3')
+            (New-HeatmapUserRow -Upn 'k1@c.com' -Name 'K1' -Category 'Compliance Gap' -AllTags 'COMPLIANCE_GAP; INACTIVE_ADDON' -Savings '2.19' -Tier '3')
+            (New-HeatmapUserRow -Upn 'k2@c.com' -Name 'K2' -Category 'Mailbox Storage Warning' -AllTags 'MAILBOX_STORAGE; DUPLICATE' -Savings '1.43' -Tier '3')
+        )
+        $script:pr2Html = Invoke-Heatmap -Rows $script:pr2Rows -Folder (Join-Path $TestDrive 'pr2-main')
+        $script:pr2Tiles = Get-Pr2Const $script:pr2Html 'TILES'
+        $script:pr2Users = Get-Pr2Const $script:pr2Html 'USERS'
+    }
+
+    It 'a category with accounts at two tiers gets one tile per tier, suffixed with its tier, each with that tier''s accounts and exact money' {
+        $t1 = Get-Pr2Tile $script:pr2Tiles 'Dormant Accounts (Tier 1)'
+        $t2 = Get-Pr2Tile $script:pr2Tiles 'Dormant Accounts (Tier 2)'
+        $t1.base | Should -Be 'Dormant Accounts'
+        $t2.base | Should -Be 'Dormant Accounts'
+        [int]$t1.tier | Should -Be 1
+        [int]$t2.tier | Should -Be 2
+        [decimal]$t1.savingsExact | Should -Be 300.10
+        [decimal]$t2.savingsExact | Should -Be 40.25
+        @($script:pr2Tiles | Where-Object { $_.label -eq 'Dormant Accounts' }).Count | Should -Be 0 -Because 'a split category has no unsuffixed tile'
+    }
+
+    It 'a category at one tier keeps its ordinary label and takes the ACCOUNTS'' tier, not its definition''s (Unused Add-Ons is defined at Tier 1; its cards are Tier 2)' {
+        $t = Get-Pr2Tile $script:pr2Tiles 'Unused Add-Ons'
+        [int]$t.tier | Should -Be 2
+        $t.kind | Should -Be 'category'
+        [decimal]$t.savingsExact | Should -Be 60
+    }
+
+    It 'a truly empty predefined tile keeps its definition''s tier and ordinary label' {
+        $t = Get-Pr2Tile $script:pr2Tiles 'Automation Accounts'
+        [int]$t.users | Should -Be 0
+        [int]$t.tier | Should -Be 1
+        $t.kind | Should -Be 'category'
+    }
+
+    It 'one category and tier holding savings-, compliance- and info-route primaries: each account''s money follows its OWN route (no group-wide shortcut)' {
+        $t = Get-Pr2Tile $script:pr2Tiles 'Shared Mailbox'
+        [int]$t.tier | Should -Be 1
+        [decimal]$t.savingsExact | Should -Be 100 -Because 'SHARED_MAILBOX books its own money'
+        [decimal]$t.complianceSavings | Should -Be 7.50 -Because 'the compliance-route primary books on its category row'
+        [decimal]$t.residual | Should -Be 30 -Because 'the retained mailbox is a review-only primary: its co-fired money is the residual''s'
+        $t.countOnly | Should -BeFalse
+        [int]$t.users | Should -Be 3
+    }
+
+    It 'the primary is resolved against the row''s own category: a leading DATA_GAP does not turn the Power BI saving into residual money' {
+        $t = Get-Pr2Tile $script:pr2Tiles 'Power BI Activity Review'
+        [decimal]$t.savingsExact | Should -Be 120
+        $u = @($script:pr2Users | Where-Object { $_.UPN -eq 'p1@c.com' })[0]
+        $u.Primary | Should -Be 'PBI_SHELFWARE'
+        "$($u.Tier)" | Should -Be '2'
+    }
+
+    It 'an auto tile claims only the tags its rows'' categories name: a leading DATA_GAP is not handed to the Power BI tile (category-aware primary, BF-141 class)' {
+        $t = Get-Pr2Tile $script:pr2Tiles 'Power BI Activity Review'
+        @($t.tags) | Should -Contain 'PBI_SHELFWARE'
+        @($t.tags) | Should -Not -Contain 'DATA_GAP' -Because 'with the tag-order proxy every DATA_GAP carrier would join this tile''s drill-down'
+    }
+
+    It 'Copilot At Risk has no monetary exception: its tile is count-only and its account''s EUR 0.23 is the Tier 2 residual''s' {
+        $t = Get-Pr2Tile $script:pr2Tiles 'Copilot At Risk'
+        [decimal]$t.savingsExact | Should -Be 0
+        [decimal]$t.complianceSavings | Should -Be 0
+        [decimal]$t.residual | Should -Be 0.23
+        $t.countOnly | Should -BeTrue
+        $t.PSObject.Properties['advisory'] | Should -BeNullOrEmpty -Because 'no advisory money bucket exists any more'
+        $r = @(Get-Pr2Residual $script:pr2Tiles 2)
+        $r.Count | Should -Be 1
+        [decimal]$r[0].savingsExact | Should -Be 0.23
+    }
+
+    It 'a zero-money review stays visible: Admin Review is a count-only tile with its account, and a zero residual does not hide it' {
+        $t = Get-Pr2Tile $script:pr2Tiles 'Admin Review'
+        [int]$t.users | Should -Be 1
+        [int]$t.tier | Should -Be 2
+        $t.countOnly | Should -BeTrue
+        [decimal]$t.savingsExact | Should -Be 0
+    }
+
+    It 'the plan''s cents fixture at Tier 3: category exact EUR 2.56 (0.37 savings route + 2.19 compliance route), residual EUR 1.43, EUR 3.99 in all, each once' {
+        (Get-Pr2CategoryExact $script:pr2Tiles 3) | Should -Be 2.56
+        $w = Get-Pr2Tile $script:pr2Tiles 'Windows License Review'
+        [decimal]$w.savingsExact | Should -Be 0.37
+        [int]$w.savings | Should -Be 0 -Because 'the display figure rounds to whole euros; the exact field carries the cents'
+        $k = Get-Pr2Tile $script:pr2Tiles 'Licensing Compliance'
+        [decimal]$k.complianceSavings | Should -Be 2.19
+        [decimal]$k.savingsExact | Should -Be 0
+        $r = @(Get-Pr2Residual $script:pr2Tiles 3)
+        $r.Count | Should -Be 1
+        [decimal]$r[0].savingsExact | Should -Be 1.43
+        ((Get-Pr2CategoryExact $script:pr2Tiles 3) + [decimal]$r[0].savingsExact) | Should -Be 3.99
+    }
+
+    It 'each tier''s category exact money plus its residual tile equals the sum of that tier''s per-account savings, to the cent' {
+        foreach ($tier in 1, 2, 3) {
+            [decimal]$want = 0
+            foreach ($row in $script:pr2Rows) { if ("$($row.'Assessment Tier')" -eq "$tier") { $want += [decimal]::Parse($row.'Estimated Annual Savings (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) } }
+            [decimal]$res = 0
+            foreach ($r in (Get-Pr2Residual $script:pr2Tiles $tier)) { $res += [decimal]$r.savingsExact }
+            ((Get-Pr2CategoryExact $script:pr2Tiles $tier) + $res) | Should -Be $want -Because "tier $tier"
+        }
+    }
+
+    It 'a residual tile per tier with positive residual money: its own kind, tier, label and base, the money-bearing review-only accounts as its count, no further residual of its own' {
+        $r1 = @(Get-Pr2Residual $script:pr2Tiles 1)[0]
+        $r1.label | Should -Be 'Savings from other findings on review-only accounts (Tier 1)'
+        $r1.base | Should -Be 'Savings from other findings on review-only accounts'
+        [decimal]$r1.savingsExact | Should -Be 30
+        [decimal]$r1.complianceSavings | Should -Be 0
+        [decimal]$r1.residual | Should -Be 0
+        [int]$r1.users | Should -Be 1
+        $r1.key | Should -Be ''
+        @($r1.tags).Count | Should -Be 0
+        $r1.desc | Should -Match 'overlapping subset'
+    }
+
+    It 'no residual tile for a tier whose review-only accounts carry no money' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'x1@c.com' -Name 'X1' -Category 'Admin Review' -AllTags 'ADMIN_REVIEW' -Savings '0' -Tier '2')
+            (New-HeatmapUserRow -Upn 'x2@c.com' -Name 'X2' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10' -Tier '1')
+        )
+        $tiles = Get-Pr2Const (Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pr2-nores')) 'TILES'
+        @($tiles | Where-Object { $_.PSObject.Properties['kind'] -and $_.kind -eq 'residual' }).Count | Should -Be 0
+        (Get-Pr2Tile $tiles 'Admin Review').countOnly | Should -BeTrue
+    }
+
+    It 'a money-bearing account with a missing or invalid tier is a validation failure (never the definition''s tier); the message names the count and category, never an account' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'secret.person@c.com' -Name 'Secret' -Category 'Dormant' -AllTags 'DORMANT' -Savings '50' -Tier '')
+            (New-HeatmapUserRow -Upn 'y2@c.com' -Name 'Y2' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10' -Tier '4')
+        )
+        $folder = Join-Path $TestDrive 'pr2-badtier'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $rows | Export-Csv -Path (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        $err = $null
+        try { & $script:scriptPath -OutputFolder $folder *> $null } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty
+        "$err" | Should -Match '2 money-bearing'
+        "$err" | Should -Match 'Dormant'
+        "$err" | Should -Not -Match 'secret\.person'
+        @(Get-ChildItem $folder -Filter 'M365_OptimizationHeatmap_*.html').Count | Should -Be 0
+    }
+
+    It 'a zero-money account with a blank tier stays visible on its category''s home tile (counted, no money)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'z1@c.com' -Name 'Z1' -Category 'Admin Review' -AllTags 'ADMIN_REVIEW' -Savings '0' -Tier '')
+        )
+        $tiles = Get-Pr2Const (Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pr2-zerotier')) 'TILES'
+        $t = Get-Pr2Tile $tiles 'Admin Review'
+        [int]$t.users | Should -Be 1
+        $t.home | Should -BeTrue
+    }
+
+    It 'secondary carriers sit on the home split only and add no money: a DORMANT carrier whose primary is Never Signed In is on Dormant Accounts (Tier 1), not Tier 2' {
+        $t1 = Get-Pr2Tile $script:pr2Tiles 'Dormant Accounts (Tier 1)'
+        $t2 = Get-Pr2Tile $script:pr2Tiles 'Dormant Accounts (Tier 2)'
+        $t1.home | Should -BeTrue
+        $t2.home | Should -BeFalse
+        [int]$t1.users | Should -Be 2 -Because 'its Tier 1 primary and the carrier'
+        [int]$t2.users | Should -Be 1 -Because 'its Tier 2 primary only'
+        [decimal]$t1.savingsExact | Should -Be 300.10 -Because 'the carrier''s money is booked on Never Signed In'
+    }
+
+    It 'the tier suffix cannot create a duplicate tag tile: every tag is claimed through the base definition, one tile per tier' {
+        @($script:pr2Tiles | Where-Object { $_.label -like 'Dormant Accounts*' }).Count | Should -Be 2
+        @($script:pr2Tiles | Where-Object { $_.label -eq 'Dormant' -or $_.label -like 'Dormant (Tier*' }).Count | Should -Be 0
+        @($script:pr2Tiles | Where-Object { @($_.tags) -contains 'DORMANT' -and $_.home }).Count | Should -Be 1 -Because 'the tag leg lives on the home split'
+    }
+
+    It 'an unclaimed tag whose label is a split auto tile''s attaches to that definition: no duplicate tile, its carrier on the home split only (Fable review: the label-attach path)' {
+        # BIZ_BASIC_REVIEW's display label is 'Business Downgrade', the category of the auto tile its sibling BIZ_DOWNGRADE
+        # rows open. It never wins a primary here, so the tag pass attaches it by label to the auto definition -- BEFORE the
+        # split, so it must not reappear as a second 'Business Downgrade' tile, nor on both tiers.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'bd1@c.com' -Name 'BD1' -Category 'Business Downgrade' -AllTags 'BIZ_DOWNGRADE' -Savings '50' -Tier '2')
+            (New-HeatmapUserRow -Upn 'bd2@c.com' -Name 'BD2' -Category 'Business Downgrade' -AllTags 'BIZ_DOWNGRADE' -Savings '70' -Tier '1')
+            (New-HeatmapUserRow -Upn 'dc1@c.com' -Name 'DC1' -Category 'Dormant' -AllTags 'DORMANT; BIZ_BASIC_REVIEW' -Savings '30' -Tier '1')
+        )
+        $tiles = Get-Pr2Const (Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pr2-labelattach')) 'TILES'
+        @($tiles | Where-Object { $_.label -eq 'Business Downgrade' }).Count | Should -Be 0 -Because 'no unsuffixed duplicate tag tile'
+        @($tiles | Where-Object { $_.label -like 'Business Downgrade (Tier *)' }).Count | Should -Be 2
+        $carrying = @($tiles | Where-Object { @($_.tags) -contains 'BIZ_BASIC_REVIEW' })
+        $carrying.Count | Should -Be 1
+        $carrying[0].home | Should -BeTrue
+        ([int](@($tiles | Where-Object { $_.label -like 'Business Downgrade (Tier *)' } | Measure-Object -Property users -Sum).Sum)) | Should -Be 3 -Because 'two primaries and one carrier, each counted once'
+    }
+
+    It 'USERS carries Tier and Primary for every embedded account' {
+        foreach ($u in $script:pr2Users) {
+            $u.PSObject.Properties['Tier'] | Should -Not -BeNullOrEmpty
+            $u.PSObject.Properties['Primary'] | Should -Not -BeNullOrEmpty
+        }
+        (@($script:pr2Users | Where-Object { $_.UPN -eq 'm2@c.com' })[0]).Primary | Should -Be 'SHARED_MAILBOX_RETAIN'
+    }
+
+    It 'the Assessment Guide and tile descriptions look up the BASE label, so a split tile keeps its guide row' {
+        $src = Get-Content -LiteralPath $script:scriptPath -Raw
+        $src | Should -Match 'actionMap\[t\.base'
+        $src | Should -Not -Match 'actionMap\[t\.label\]'
+    }
+
+    It 'a compliance tile with co-fired money carries the approved caption, and the residual tile its overlapping-count explanation' {
+        $src = Get-Content -LiteralPath $script:scriptPath -Raw
+        $src | Should -Match 'Savings from other findings on these accounts'
+        $src | Should -Match 'overlapping subset'
+    }
+
+    Context 'the drill-down (the page''s own JavaScript in node)' -Skip:(-not $script:hasNode) {
+        BeforeAll {
+            $script:pr2Modal = Invoke-Pr2Modal -Html $script:pr2Html -Labels @('Dormant Accounts (Tier 1)', 'Dormant Accounts (Tier 2)', 'Savings from other findings on review-only accounts (Tier 1)', 'Savings from other findings on review-only accounts (Tier 2)', 'Shared Mailbox', 'Licensing Compliance', 'Power BI Activity Review')
+        }
+        It 'a split tile lists only its tier''s primaries (and, on the home split, the carriers marked with the dash)' {
+            $m1 = $script:pr2Modal.'Dormant Accounts (Tier 1)'
+            $m2 = $script:pr2Modal.'Dormant Accounts (Tier 2)'
+            @($m1.upns) | Should -Contain 'd1@c.com'
+            @($m1.upns) | Should -Contain 'g1@c.com'
+            @($m1.upns) | Should -Not -Contain 'd2@c.com'
+            [int]$m1.carriers | Should -Be 1
+            @($m2.upns) | Should -Be @('d2@c.com')
+            [int]$m2.carriers | Should -Be 0
+            $m1.total | Should -Match '300'
+            $m2.total | Should -Match '40'
+        }
+        It 'a residual tile lists only the money-bearing review-only primaries of its tier and totals their exact residual' {
+            $r1 = $script:pr2Modal.'Savings from other findings on review-only accounts (Tier 1)'
+            @($r1.upns) | Should -Be @('m2@c.com')
+            $r1.total | Should -Match '30'
+            $r2 = $script:pr2Modal.'Savings from other findings on review-only accounts (Tier 2)'
+            @($r2.upns) | Should -Be @('c1@c.com') -Because 'the zero-money Admin Review account is not residual money'
+        }
+        It 'a mixed-route tile totals its savings- and compliance-route primaries and leaves the review-only one''s money to the residual' {
+            $m = $script:pr2Modal.'Shared Mailbox'
+            @($m.upns).Count | Should -Be 3
+            $m.total | Should -Match '108' -Because '100.00 + 7.50, shown in whole euros'
+        }
+        It 'the drill-down reads the embedded Primary: the Power BI row behind a leading DATA_GAP totals its EUR 120 saving, as its tile does' {
+            $m = $script:pr2Modal.'Power BI Activity Review'
+            @($m.upns) | Should -Be @('p1@c.com')
+            $m.total | Should -Match '120' -Because 'with the tag-order proxy the row would route info and the drill-down would contradict its tile'
+        }
+        It 'a compliance tile''s drill-down carries the approved caption' {
+            $script:pr2Modal.'Licensing Compliance'.html | Should -Match 'Savings from other findings on these accounts'
+        }
+        It 'returning from an account opened in a residual tile''s list shows that list again, with its total (Codex on PR 2)' {
+            $m = Invoke-Pr2Modal -Html $script:pr2Html -Back -Labels @('Savings from other findings on review-only accounts (Tier 1)', 'Dormant Accounts (Tier 2)')
+            $r1 = $m.'Savings from other findings on review-only accounts (Tier 1)'
+            @($r1.upns) | Should -Be @('m2@c.com') -Because 'the back navigation re-renders the residual tile, not a key/tag match that lists nobody'
+            $r1.total | Should -Match '30'
+            $r1.html | Should -Not -Match 'No matching users found'
+            @($m.'Dormant Accounts (Tier 2)'.upns) | Should -Be @('d2@c.com') -Because 'a category tile still returns to its own list'
+        }
+        It 'an older embed without Tier and Primary still opens: the drill-down falls back to the tag-order route and every tier' {
+            $old = @($script:pr2Users | ForEach-Object { $o = [ordered]@{}; foreach ($p in $_.PSObject.Properties) { if ($p.Name -notin 'Tier', 'Primary') { $o[$p.Name] = $p.Value } }; $o })
+            $m = Invoke-Pr2Modal -Html $script:pr2Html -Labels @('Unused Add-Ons') -UsersOverride (ConvertTo-Json -InputObject $old -Depth 5 -Compress)
+            @($m.'Unused Add-Ons'.upns) | Should -Contain 's1@c.com'
         }
     }
 }
