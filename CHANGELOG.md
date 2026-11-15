@@ -1,12 +1,12 @@
 # Changelog
 
-Current: **v0.9.234**
+Current: **v0.9.235**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The executive summary's rows and subtotals follow each account's assessed tier
+### v0.9.235 -- The executive summary, the dashboard tiles, the Word report's tables and the Excel pivot follow each account's assessed tier; dormant admin accounts count in Tier 1; a shared mailbox swap moves to Tier 2
 
 - **The dashboard tiles and the Word report's tables follow each account's assessed tier too.** On the
   dashboard a category with accounts in two tiers shows one tile per tier (`Dormant Accounts (Tier 1)`,
@@ -98,6 +98,17 @@ Pester test count the change was gated on. The current release is summarised in
   in this section (the dormant-admin line and the shared-mailbox swap) the same rebuild of three of
   those runs showed Tier 1 going from EUR 7,265.64 to 7,948.80 and Tier 2 from 1,324.80 to 641.64
   on the 2026-11-08 run (20 accounts), with the headline unchanged.
+
+- **Verified at release scale.** Full Pester suite on the release head: 16,764 passed, 0 failed, 2
+  skipped, of 16,766 tests across 85 files (v0.9.234 recorded 16,663 across 85 files). No seat sweep:
+  no assessment card, savings figure, tier or confidence and no per-account row changes in this
+  release, and the sweep never builds the executive summary, the dashboard or the Word report.
+  Instead each output these changes touch was rebuilt from real runs with the previous and the new
+  code, as the entries above describe: the executive summary from 48 real runs and its rows from 44,
+  with Estimated Optimization Potential identical on every run; the dashboard, both Word input paths
+  and the Excel pivot from 43, with every Tier 1, Tier 2 and Other section adding up to its subtotal
+  to the cent. No Graph permission is added and no collected data changes, so no re-consent is
+  needed.
 
 ### v0.9.234 -- The Exchange Kiosk card stops pricing a Kiosk the account already holds; a licence assigned inside a shelfware card's window is held back; downgrades that take Intune away read Intune app protection; the Entra ID P2 downgrade reads Entra governance
 
