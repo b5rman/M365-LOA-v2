@@ -251,7 +251,7 @@ try/catch, so one that fails logs a warning and does not stop the others.
 | 2 | **M365_ServicePlanDetail_{ts}.csv** | SKU and service plan per user, with provisioning status |
 | 3 | **M365_SkuInventory_{ts}.csv** | Tenant licence inventory: friendly names, consumed and available counts, prices, subscription status, expiry dates, and the month a licence was withdrawn from sale (`Retired`) |
 | 4 | **M365_OptimizationSummary_{ts}.txt** | Readable summary: tiered savings, cost analysis, assessment distribution, Copilot reclaim pipeline, data collection warnings, and the manual checklist from the rule pack |
-| 5 | **M365_ExecutiveSummary_{ts}.csv** | Executive summary rows: Tier 1 and Tier 2 savings with subtotals, pool and tenant-level savings, and product, Copilot, admin, risk, security posture, spend and Cloud PC rows |
+| 5 | **M365_ExecutiveSummary_{ts}.csv** | Executive summary rows: Tier 1, Tier 2 and Other savings by category and tier, each section with a line for savings from other findings on review-only accounts and its subtotal (the Tier 2 detail views follow its subtotal and are not added), pool and tenant-level savings, and product, Copilot, admin, risk, security posture, spend and Cloud PC rows |
 | 6 | **M365_LicenseGroups_{ts}.csv** | Entra ID licensing groups with membership type, member count and assigned SKUs |
 | 7 | **M365_CopilotTrend_{ts}.csv** | *(when the tenant's Copilot trend report returns rows)* Copilot user-count trend, read by the heatmap |
 | 8 | **M365_OptimizationLog_{ts}.log** | The run log |
@@ -259,7 +259,7 @@ try/catch, so one that fails logs a warning and does not stop the others.
 | 10 | **M365_LicenseDelta_{ts}.csv** | *(with `-PriorReportPath`)* Changes since the previous run: users, cost, assessments, dormancy and Copilot adoption |
 | 11 | **M365_OptimizationHeatmap_{ts}.html** | Interactive dashboard with up to 8 tabs: Overview, Assessments by Category, by SKU and by User, License Groups, Workload Usage Matrix, Licenses & Subscriptions (when there is something to show) and Copilot Adoption (when Copilot is present); with a decision framework overlay and a tile legend |
 | 12 | **M365_LicenseAssessment_{ts}.xlsx** | Customer-facing Excel workbook: a copy of file 9 in assessment language, with category colours, tabs rebuilt by primary category, zero-cost and informational rows left out of the summary, and the audit-log columns left out |
-| 13 | **M365_AssessmentReport_{ts}.docx** | The Word assessment in the house document template (cover, Table of Contents, numbered sections): executive financial summary, tiered findings, compliance cost callout and disclaimers |
+| 13 | **M365_AssessmentReport_{ts}.docx** | The Word assessment in the house document template (cover, Table of Contents, numbered sections): executive financial summary, tiered findings (Tier 1, Tier 2 and Other tables that add up to the summary's subtotals), compliance cost callout and disclaimers |
 | 14 | **M365_RemediationPlan_{ts}.html** | Interactive remediation dashboard: a phased work plan (Phase 1 quick wins, Phase 2 verification-gated right-sizing, Phase 3 structural projects) plus a compliance-investment lane, package cards with savings, risk and renewal-deadline chips, per-user drill-down, progress tracking saved in the browser (with export, import and reset), and markers for users in more than one package |
 | 15 | **M365_RemediationProposal_{ts}.docx** | Printable remediation proposal in the same template: payback summary, a page per phase with package tables and per-package steps, prerequisites and verification questions, a compliance-investment section, an appendix for savings-bearing findings not yet mapped to a package, and an editable closing page for the next-step quotation |
 
@@ -500,7 +500,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.234**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.235**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
