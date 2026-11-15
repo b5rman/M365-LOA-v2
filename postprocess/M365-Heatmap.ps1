@@ -91,12 +91,21 @@ if (-not $HtmlOutput) {
     $HtmlOutput = Join-Path (Split-Path $ReportCsv) "M365_OptimizationHeatmap_$base.html"
 }
 
-Write-Host "Reading report : $ReportCsv" -ForegroundColor Cyan
-if ($SummaryCsv) { Write-Host "Reading summary: $SummaryCsv" -ForegroundColor Cyan }
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "Reading report : $ReportCsv"
+    if ($SummaryCsv) { Write-Verbose -Message "Reading summary: $SummaryCsv" }
+} else {
+    Write-Host "Reading report : $ReportCsv" -ForegroundColor Cyan
+    if ($SummaryCsv) { Write-Host "Reading summary: $SummaryCsv" -ForegroundColor Cyan }
+}
 
 # ── Load CSVs ────────────────────────────────────────────────────────────────
 $rows = @(Import-Csv -Path $ReportCsv -Encoding UTF8)
-Write-Host "  Loaded $($rows.Count) user rows" -ForegroundColor Gray
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "  Loaded $($rows.Count) user rows"
+} else {
+    Write-Host "  Loaded $($rows.Count) user rows" -ForegroundColor Gray
+}
 
 $summaryRows = @()
 if ($SummaryCsv -and (Test-Path $SummaryCsv)) {
@@ -109,7 +118,11 @@ $groupsCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_License
     Sort-Object LastWriteTime -Descending)
 if ($groupsCsv) {
     $groupRows = @(Import-Csv -Path $groupsCsv[0].FullName -Encoding UTF8)
-    Write-Host "  Loaded $($groupRows.Count) licensing group(s)" -ForegroundColor Gray
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  Loaded $($groupRows.Count) licensing group(s)"
+    } else {
+        Write-Host "  Loaded $($groupRows.Count) licensing group(s)" -ForegroundColor Gray
+    }
 }
 
 # ── Auto-discover Copilot Adoption Trend CSV ─────────────────────────────────
@@ -118,7 +131,11 @@ $copilotTrendCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_C
     Sort-Object LastWriteTime -Descending)
 if ($copilotTrendCsv) {
     $copilotTrendRows = @(Import-Csv -Path $copilotTrendCsv[0].FullName -Encoding UTF8)
-    Write-Host "  Loaded $($copilotTrendRows.Count) day(s) of Copilot adoption trend" -ForegroundColor Gray
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  Loaded $($copilotTrendRows.Count) day(s) of Copilot adoption trend"
+    } else {
+        Write-Host "  Loaded $($copilotTrendRows.Count) day(s) of Copilot adoption trend" -ForegroundColor Gray
+    }
 }
 
 # ── Auto-discover SKU Inventory CSV (group table context + License Inventory tab) ──
@@ -150,7 +167,11 @@ if ($skuInvCsv) {
             Consumed = [int]($si.'ConsumedUnits' -replace '\D','')
         }
     }
-    Write-Host "  Loaded $($skuInvRows.Count) SKU inventory row(s)" -ForegroundColor Gray
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  Loaded $($skuInvRows.Count) SKU inventory row(s)"
+    } else {
+        Write-Host "  Loaded $($skuInvRows.Count) SKU inventory row(s)" -ForegroundColor Gray
+    }
 }
 
 # ── Report-period-derived window labels -- computed early (right after $ReportPeriod
@@ -270,12 +291,20 @@ function Get-EstimatedComplianceCost([string]$recommendation) {
 }
 
 # ── Build per-user heatmap data ───────────────────────────────────────────────
-Write-Host "  Processing users..." -ForegroundColor Gray
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "  Processing users..."
+} else {
+    Write-Host "  Processing users..." -ForegroundColor Gray
+}
 # This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
 $repoRoot = Split-Path -Parent $PSScriptRoot
 # ── Tag → display name mapping (for secondary tag bubbles) ───────────────────
 # Maps rec.Tag values from the 'All Tags' CSV column to friendly display names.
-Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/TagDisplay.psm1'
+} else {
+    Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
+}
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 # Route gate (PR A 2026-07-24, task A3, items 19a/23): bound here, ahead of the tile-build
 # loop (its $route lookup) that consumes it, next to the existing DisplayMap binding. A second
@@ -399,7 +428,11 @@ $userData = foreach ($r in $assessableRows) {
     }
 }
 $userData = @($userData)
-Write-Host "  $($userData.Count) users with savings opportunities" -ForegroundColor Gray
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "  $($userData.Count) users with savings opportunities"
+} else {
+    Write-Host "  $($userData.Count) users with savings opportunities" -ForegroundColor Gray
+}
 
 # ── SKU waste rollup ──────────────────────────────────────────────────────────
 # Categories where savings are attributable to a specific SKU family, not the full portfolio.
@@ -810,7 +843,11 @@ foreach ($cat in $liveCategories) {
             Color  = $_tierColor[$autoTier]
             Tier   = $autoTier
         }
-        Write-Host "    + Auto-tile: $cat (Tier $autoTier)" -ForegroundColor DarkGray
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "    + Auto-tile: $cat (Tier $autoTier)"
+        } else {
+            Write-Host "    + Auto-tile: $cat (Tier $autoTier)" -ForegroundColor DarkGray
+        }
     }
 }
 
@@ -848,7 +885,11 @@ foreach ($_tag in ($_tagToRows.Keys | Sort-Object)) {
             Color  = $_tierColor[2]
             Tier   = 2
         }
-        Write-Host "    + Tag-tile: $_lbl [$_tag]" -ForegroundColor DarkGray
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "    + Tag-tile: $_lbl [$_tag]"
+        } else {
+            Write-Host "    + Tag-tile: $_lbl [$_tag]" -ForegroundColor DarkGray
+        }
     }
     [void]$_claimedTags.Add($_tag)
 }
@@ -1893,7 +1934,11 @@ $_cspFontSrc  = if ($_fontsEmbedded) { "'self' data:" } else { "'self' data: htt
 $_cspContent  = "default-src 'self'; script-src 'unsafe-inline'; style-src $_cspStyleSrc; img-src 'self' data:; font-src $_cspFontSrc; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 # ── HTML generation ───────────────────────────────────────────────────────────
-Write-Host "  Building HTML..." -ForegroundColor Gray
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message "  Building HTML..."
+} else {
+    Write-Host "  Building HTML..." -ForegroundColor Gray
+}
 
 $html = @"
 <!DOCTYPE html>
@@ -5010,8 +5055,16 @@ renderGroupTable();
 # ── Write output ──────────────────────────────────────────────────────────────
 [System.IO.File]::WriteAllText($HtmlOutput, $html, [System.Text.Encoding]::UTF8)
 $size = [math]::Round((Get-Item $HtmlOutput).Length / 1KB, 1)
-Write-Host ""
-Write-Host "  Heatmap dashboard written:" -ForegroundColor Green
-Write-Host "  $HtmlOutput ($size KB)" -ForegroundColor Cyan
-Write-Host ""
-Write-Host "  Open in your browser to present to the customer." -ForegroundColor Gray
+if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+    Write-Verbose -Message ""
+    Write-Verbose -Message "  Heatmap dashboard written:"
+    Write-Verbose -Message "  $HtmlOutput ($size KB)"
+    Write-Verbose -Message ""
+    Write-Verbose -Message "  Open in your browser to present to the customer."
+} else {
+    Write-Host ""
+    Write-Host "  Heatmap dashboard written:" -ForegroundColor Green
+    Write-Host "  $HtmlOutput ($size KB)" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "  Open in your browser to present to the customer." -ForegroundColor Gray
+}

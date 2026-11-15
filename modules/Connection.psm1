@@ -90,7 +90,11 @@ function Connect-LOA {
             Write-Host "  Install with: Install-Module ImportExcel -Scope CurrentUser" -ForegroundColor Yellow
         }
     } else {
-        Write-Host "  Excel output disabled via -NoExcel switch." -ForegroundColor DarkGray
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Excel output disabled via -NoExcel switch."
+        } else {
+            Write-Host "  Excel output disabled via -NoExcel switch." -ForegroundColor DarkGray
+        }
     }
 
     # ── Auto-detect LOA-Connection.json ──
@@ -108,8 +112,13 @@ function Connect-LOA {
                     $ClientId              = $cfg.ClientId
                     $TenantId              = $cfg.TenantId
                     $CertificateThumbprint = $cfg.CertificateThumbprint
-                    Write-Host "  Auto-detected connection config: $cfgPath" -ForegroundColor Green
-                    Write-Host "    Tenant: $TenantId  App: $ClientId" -ForegroundColor Gray
+                    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                        Write-Verbose -Message "  Auto-detected connection config: $cfgPath"
+                        Write-Verbose -Message "    Tenant: $TenantId  App: $ClientId"
+                    } else {
+                        Write-Host "  Auto-detected connection config: $cfgPath" -ForegroundColor Green
+                        Write-Host "    Tenant: $TenantId  App: $ClientId" -ForegroundColor Gray
+                    }
                     break
                 } catch {
                     throw "LOA-Connection.json found at '$cfgPath' but could not be parsed: $($_.Exception.Message)"
@@ -130,7 +139,11 @@ function Connect-LOA {
         $importedCert = Import-PfxCertificate -FilePath $CertificatePath `
             -CertStoreLocation Cert:\CurrentUser\My -Password $CertificatePassword -ErrorAction Stop
         $CertificateThumbprint = $importedCert.Thumbprint
-        Write-Host "  Certificate imported (thumbprint: $CertificateThumbprint)" -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Certificate imported (thumbprint: $CertificateThumbprint)"
+        } else {
+            Write-Host "  Certificate imported (thumbprint: $CertificateThumbprint)" -ForegroundColor Green
+        }
     }
 
     Write-Host "`n[1/12] Connecting to Microsoft Graph ..." -ForegroundColor Cyan
@@ -139,7 +152,11 @@ function Connect-LOA {
     Connect-MgGraph -ClientId $ClientId -TenantId $TenantId `
                     -CertificateThumbprint $CertificateThumbprint -NoWelcome
     $ctx = Get-MgContext
-    Write-Host "  Connected via certificate auth  App: $ClientId  Tenant: $($ctx.TenantId)" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  Connected via certificate auth  App: $ClientId  Tenant: $($ctx.TenantId)"
+    } else {
+        Write-Host "  Connected via certificate auth  App: $ClientId  Tenant: $($ctx.TenantId)" -ForegroundColor Green
+    }
 
     $tenantDisplayName = ""
     try {
@@ -147,6 +164,14 @@ function Connect-LOA {
         if ($tenantDisplayName) { Write-Log "Tenant display name: $tenantDisplayName" }
     } catch {
         Write-Log "Could not fetch tenant display name: $($_.Exception.Message)" -Level WARN
+    }
+
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        if ($tenantDisplayName) {
+            Write-Host "  Connected tenant: $tenantDisplayName ($($ctx.TenantId))" -ForegroundColor Green
+        } else {
+            Write-Host "  Connected tenant ID: $($ctx.TenantId)" -ForegroundColor Green
+        }
     }
 
     $exoConnected = $false
@@ -158,7 +183,11 @@ function Connect-LOA {
             Connect-ExchangeOnline -AppId $ClientId -CertificateThumbprint $CertificateThumbprint `
                                    -Organization $orgDomain -ShowBanner:$false
             $exoConnected = $true
-            Write-Host "  Exchange Online connected." -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  Exchange Online connected."
+            } else {
+                Write-Host "  Exchange Online connected." -ForegroundColor Green
+            }
         } catch {
             Write-Log "Exchange Online connection failed" -Level ERROR -ErrorRecord $_
             Write-Warning "  Could not connect to Exchange Online: $($_.Exception.Message)"
@@ -187,7 +216,11 @@ function Connect-LOA {
                     Write-Host "  Skipped - privacy setting not changed (user declined or -WhatIf)." -ForegroundColor DarkGray
                 }
             } else {
-                Write-Host "  User data already visible." -ForegroundColor Green
+                if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                    Write-Verbose -Message "  User data already visible."
+                } else {
+                    Write-Host "  User data already visible." -ForegroundColor Green
+                }
             }
         } catch {
             Write-Log "Could not update privacy setting" -Level ERROR -ErrorRecord $_
@@ -222,7 +255,11 @@ function Restore-LOAPrivacySetting {
         $body = @{ displayConcealedNames = $true } | ConvertTo-Json
         Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
             -Body $body -ContentType "application/json"
-        Write-Host "  Report privacy setting restored." -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  Report privacy setting restored."
+        } else {
+            Write-Host "  Report privacy setting restored." -ForegroundColor Green
+        }
         Write-Log "Report privacy setting restored (displayConcealedNames = true)"
         return $true
     } catch {

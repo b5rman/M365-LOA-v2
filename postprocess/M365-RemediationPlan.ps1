@@ -290,9 +290,21 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 # no unapproved verbs today -- the flag is on them for uniformity, so the rule is "every
 # repo-module import carries it" rather than a list someone has to keep current.
 # Reuse the caller's Helpers instance so its initialized run logger remains active.
-Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
-Import-Module "$repoRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
-Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/Helpers.psm1'
+} else {
+    Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/RemediationEngine.psm1'
+} else {
+    Import-Module "$repoRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/TagDisplay.psm1'
+} else {
+    Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
+}
 
 $actionsPath = Join-Path $repoRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
@@ -2866,8 +2878,10 @@ $realHtml = $htmlHead + "`n" + $realHeaderLine + "`n" + $htmlTail + $realScriptH
 
 [System.IO.File]::WriteAllText($htmlOutput, $realHtml, [System.Text.Encoding]::UTF8)
 $size = [math]::Round((Get-Item -LiteralPath $htmlOutput).Length / 1KB, 1)
-Write-Host ""
-Write-Host "  Remediation plan written: $htmlOutput ($size KB)" -ForegroundColor Green
+if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+    Write-Host ""
+    Write-Host "  Remediation plan written: $htmlOutput ($size KB)" -ForegroundColor Green
+}
 
 if ($DemoOutput) {
     # Share-safe export (DR-012, decision D4): the plan is anonymized BEFORE

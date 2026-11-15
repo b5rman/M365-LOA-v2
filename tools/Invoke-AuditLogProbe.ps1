@@ -131,7 +131,11 @@ Set-StrictMode -Version Latest
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 foreach ($moduleName in 'Helpers', 'Connection', 'ExoCollection', 'AuditLogCollection') {
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule "modules/$moduleName.psm1"
+    } else {
     Import-Module (Join-Path (Join-Path $repoRoot 'modules') "$moduleName.psm1") -Force -DisableNameChecking -ErrorAction Stop
+    }
 }
 
 # The parameter table of Connect-LOA, with the ten keys the orchestrator passes (a bare call omits keys it requires). The credentials are $null so

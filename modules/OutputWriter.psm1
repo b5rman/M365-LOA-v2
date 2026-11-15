@@ -21,7 +21,11 @@ using module .\Classes.psm1
 # audit-log columns of an account that holds no Copilot licence, 2026-10-19). A session that holds a Helpers from before any one of
 # them has the others, and a guard that names fewer would let it through to a call that does not exist.
 if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\Helpers.psm1" -Force -DisableNameChecking
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/Helpers.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\Helpers.psm1" -Force -DisableNameChecking
+    }
 }
 
 function Build-UserRow {
@@ -571,7 +575,11 @@ function Export-LicenseOptimizationCsv {
     }
 
     Write-Log "M365_LicenseOptimization CSV written: $($Rows.Count) rows -> $csvPath"
-    Write-Host "  M365_LicenseOptimization: $($Rows.Count) users -> $csvPath" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_LicenseOptimization: $($Rows.Count) users -> $csvPath"
+    } else {
+        Write-Host "  M365_LicenseOptimization: $($Rows.Count) users -> $csvPath" -ForegroundColor Green
+    }
     return $csvPath
 }
 
@@ -644,7 +652,11 @@ function Export-SkuInventoryCsv {
 
     (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_SkuInventory CSV written: $($rows.Count) SKUs -> $csvPath"
-    Write-Host "  M365_SkuInventory: $($rows.Count) SKUs -> $csvPath" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_SkuInventory: $($rows.Count) SKUs -> $csvPath"
+    } else {
+        Write-Host "  M365_SkuInventory: $($rows.Count) SKUs -> $csvPath" -ForegroundColor Green
+    }
     return $csvPath
 }
 
@@ -669,7 +681,11 @@ function Export-LicenseGroupsCsv {
     $csvPath = Join-Path $OutputFolder "M365_LicenseGroups_$Timestamp.csv"
     (ConvertTo-CsvSafeRows -Rows $GroupInventory) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_LicenseGroups CSV written: $($GroupInventory.Count) groups -> $csvPath"
-    Write-Host "  M365_LicenseGroups: $($GroupInventory.Count) groups -> $csvPath" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_LicenseGroups: $($GroupInventory.Count) groups -> $csvPath"
+    } else {
+        Write-Host "  M365_LicenseGroups: $($GroupInventory.Count) groups -> $csvPath" -ForegroundColor Green
+    }
     return $csvPath
 }
 
@@ -737,7 +753,11 @@ function Export-ServicePlanDetailCsv {
 
     (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_ServicePlanDetail CSV written: $($rows.Count) rows -> $csvPath"
-    Write-Host "  M365_ServicePlanDetail: $($rows.Count) rows -> $csvPath" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_ServicePlanDetail: $($rows.Count) rows -> $csvPath"
+    } else {
+        Write-Host "  M365_ServicePlanDetail: $($rows.Count) rows -> $csvPath" -ForegroundColor Green
+    }
     return $csvPath
 }
 
@@ -776,7 +796,11 @@ function Export-CopilotTrendCsv {
     $csvPath = Join-Path $OutputFolder "M365_CopilotTrend_$Timestamp.csv"
     (ConvertTo-CsvSafeRows -Rows $TrendRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_CopilotTrend CSV written: $($TrendRows.Count) day(s) -> $csvPath"
-    Write-Host "  M365_CopilotTrend: $($TrendRows.Count) day(s) -> $csvPath" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_CopilotTrend: $($TrendRows.Count) day(s) -> $csvPath"
+    } else {
+        Write-Host "  M365_CopilotTrend: $($TrendRows.Count) day(s) -> $csvPath" -ForegroundColor Green
+    }
     return $csvPath
 }
 

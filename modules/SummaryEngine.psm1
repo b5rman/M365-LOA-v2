@@ -13,7 +13,11 @@ using module .\Classes.psm1
 # name probe would keep it, so the call below would fail to bind and abort both summary outputs (cubic on PR #402).
 $_loaPrimaryTagCmd = Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue
 if (-not $_loaPrimaryTagCmd -or -not $_loaPrimaryTagCmd.Parameters.ContainsKey('Category')) {
-    Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/TagDisplay.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
+    }
 }
 
 function Get-LoaSubscriptionAlertRows {
@@ -1744,7 +1748,11 @@ function Export-ExecutiveSummaryCsv {
     # ServicePlanDetail already do (ConvertTo-CsvSafeRows, Helpers.psm1).
     (ConvertTo-CsvSafeRows -Rows $SummaryRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_ExecutiveSummary CSV written: $($SummaryRows.Count) rows -> $csvPath"
-    Write-Host "  M365_ExecutiveSummary: $($SummaryRows.Count) rows -> $csvPath" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_ExecutiveSummary: $($SummaryRows.Count) rows -> $csvPath"
+    } else {
+        Write-Host "  M365_ExecutiveSummary: $($SummaryRows.Count) rows -> $csvPath" -ForegroundColor Green
+    }
     return $csvPath
 }
 
@@ -1805,6 +1813,9 @@ function Export-OptimizationSummaryText {
         [Parameter()][string]$CopilotAuditReason = '',
         [Parameter()][string]$CopilotAuditWindow = ''
     )
+
+    # Secure does not produce the Word narrative; preserve the shared caller's data wiring.
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') { return }
 
     $sb = [System.Text.StringBuilder]::new()
     $E = [char]0x20AC  # Euro sign
@@ -3038,7 +3049,11 @@ function Export-OptimizationSummaryText {
     $summaryFile = Join-Path $OutputFolder "M365_OptimizationSummary_$Timestamp.txt"
     $sb.ToString() | Out-File -FilePath $summaryFile -Encoding utf8NoBOM
     Write-Log "M365_OptimizationSummary written: $summaryFile"
-    Write-Host "  M365_OptimizationSummary: $summaryFile" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_OptimizationSummary: $summaryFile"
+    } else {
+        Write-Host "  M365_OptimizationSummary: $summaryFile" -ForegroundColor Green
+    }
     return $summaryFile
 }
 
@@ -3101,7 +3116,11 @@ function Export-DeltaReport {
         Write-Log "Prior report uses pre-rename column headers -- normalized on import" -Level INFO
     }
 
-    Write-Host "  Prior report: $($priorRows.Count) users loaded from $PriorReportPath" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  Prior report: $($priorRows.Count) users loaded from $PriorReportPath"
+    } else {
+        Write-Host "  Prior report: $($priorRows.Count) users loaded from $PriorReportPath" -ForegroundColor Green
+    }
 
     # Build lookups by UPN
     $priorByUpn = @{}
@@ -3195,7 +3214,11 @@ function Export-DeltaReport {
     # way SkuInventory/LicenseGroups/ServicePlanDetail already do (ConvertTo-CsvSafeRows).
     (ConvertTo-CsvSafeRows -Rows $deltaRows) | Export-Csv -Path $deltaFile -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_LicenseDelta CSV written: $($deltaRows.Count) rows -> $deltaFile"
-    Write-Host "  M365_LicenseDelta: $($deltaRows.Count) comparison rows -> $deltaFile" -ForegroundColor Green
+    if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+        Write-Verbose -Message "  M365_LicenseDelta: $($deltaRows.Count) comparison rows -> $deltaFile"
+    } else {
+        Write-Host "  M365_LicenseDelta: $($deltaRows.Count) comparison rows -> $deltaFile" -ForegroundColor Green
+    }
     return $deltaFile
 }
 

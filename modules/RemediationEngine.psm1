@@ -15,7 +15,11 @@
 # one way only -- RemediationEngine imports TargetLicense -- so TargetLicense importing this module
 # to reuse the parser would make the pair circular.
 if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\TargetLicense.psm1" -DisableNameChecking
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/TargetLicense.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\TargetLicense.psm1" -DisableNameChecking
+    }
 }
 # Same guard for the per-server licence check the true-down package shares with SummaryEngine, for the
 # Teams Rooms Pro -> Basic reading (Get-TeamsRoomsBasicOpportunity) the tenant package shares with it, and for the
@@ -23,7 +27,11 @@ if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue) -or
     -not (Get-Command Get-TeamsRoomsBasicOpportunity -ErrorAction SilentlyContinue) -or
     -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/Helpers.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+    }
 }
 
 function ConvertTo-RemDecimal {

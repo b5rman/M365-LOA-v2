@@ -6,6 +6,12 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased — supported Secure runtime packaging
+
+- Added a versioned source-owned runtime inventory, semantic memory exporter and explicit memory-host hooks. Secure packaging no longer needs source text patches for future contract versions.
+- Added an opt-in Secure output profile with concise progress, three completed customer reports and isolated working files; the default Standard CLI remains unchanged.
+- Added export-boundary, profile-lifetime and report-failure regression tests. See [the runtime contract](packaging/README.md) for the host and verification interfaces.
+
 ### v0.9.235 -- The executive summary, the dashboard tiles, the Word report's tables and the Excel pivot follow each account's assessed tier; dormant admin accounts count in Tier 1; a shared mailbox swap moves to Tier 2
 
 - **The dashboard tiles and the Word report's tables follow each account's assessed tier too.** On the

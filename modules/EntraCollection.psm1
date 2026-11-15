@@ -101,7 +101,11 @@ function Get-EntraData {
         }
 
         $pimDataLoaded = $true
-        Write-Host "  PIM eligible: $($lkpPimEligibleRoles.Count) user(s); Active: $($lkpPimActiveRoles.Count) user(s)." -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  PIM eligible: $($lkpPimEligibleRoles.Count) user(s); Active: $($lkpPimActiveRoles.Count) user(s)."
+        } else {
+            Write-Host "  PIM eligible: $($lkpPimEligibleRoles.Count) user(s); Active: $($lkpPimActiveRoles.Count) user(s)." -ForegroundColor Green
+        }
     } catch {
         Write-Log "PIM not available (requires Entra P2)" -Level WARN -ErrorRecord $_
         Write-Host "  PIM not available (requires Entra ID P2) - skipping." -ForegroundColor DarkGray
@@ -151,7 +155,11 @@ function Get-EntraData {
             }
         }
         $adminRolesLoaded = $true
-        Write-Host "  $($lkpAdminRoles.Count) user(s) with admin roles." -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  $($lkpAdminRoles.Count) user(s) with admin roles."
+        } else {
+            Write-Host "  $($lkpAdminRoles.Count) user(s) with admin roles." -ForegroundColor Green
+        }
     } catch {
         Write-Log "Admin role assignments retrieval failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve admin roles: $($_.Exception.Message)"
@@ -286,9 +294,17 @@ function Get-EntraData {
 
         $caDataLoaded = $true
         if ($riskPolicyCount -gt 0 -or $caPolicyCount -gt 0) {
-            Write-Host "  CA policies: $caPolicyCount general (P1), $riskPolicyCount risk-based (P2)." -ForegroundColor Green
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  CA policies: $caPolicyCount general (P1), $riskPolicyCount risk-based (P2)."
+            } else {
+                Write-Host "  CA policies: $caPolicyCount general (P1), $riskPolicyCount risk-based (P2)." -ForegroundColor Green
+            }
         } else {
-            Write-Host "  No enabled Conditional Access policies detected." -ForegroundColor DarkGray
+            if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+                Write-Verbose -Message "  No enabled Conditional Access policies detected."
+            } else {
+                Write-Host "  No enabled Conditional Access policies detected." -ForegroundColor DarkGray
+            }
         }
     } catch {
         Write-Log "Conditional Access policies retrieval failed" -Level ERROR -ErrorRecord $_
@@ -378,7 +394,11 @@ function Get-EntraData {
             $mdUri = $mdPage['@odata.nextLink']
         }
         $managedDevicesLoaded = $true
-        Write-Host "  $mdTotal managed device(s) across $($lkpManagedDeviceCount.Count) user(s)." -ForegroundColor Green
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "  $mdTotal managed device(s) across $($lkpManagedDeviceCount.Count) user(s)."
+        } else {
+            Write-Host "  $mdTotal managed device(s) across $($lkpManagedDeviceCount.Count) user(s)." -ForegroundColor Green
+        }
     } catch {
         Write-Log "Intune managed devices retrieval failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Could not retrieve managed devices: $($_.Exception.Message)"

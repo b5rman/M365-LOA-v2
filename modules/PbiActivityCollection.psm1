@@ -1893,7 +1893,11 @@ function Get-PbiData {
             $principalNote = ", $principalRowsSkipped service-principal row(s) skipped"
         }
 
-        Write-Host "    Power BI activity: $($allRows.Count) event(s) over $($result.DayCount) day(s), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), $($result.DatasetMap.Count) dataset(s)" -ForegroundColor DarkGreen
+        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
+            Write-Verbose -Message "    Power BI activity: $($allRows.Count) event(s) over $($result.DayCount) day(s), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), $($result.DatasetMap.Count) dataset(s)"
+        } else {
+            Write-Host "    Power BI activity: $($allRows.Count) event(s) over $($result.DayCount) day(s), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), $($result.DatasetMap.Count) dataset(s)" -ForegroundColor DarkGreen
+        }
         # INFO, not DEBUG: a 3,000-user tenant is exactly the run nobody starts with
         # -VerboseLog, and this line is the evidence that the collector actually ran. The
         # dataset count is the evidence that $expand=datasets was honoured.

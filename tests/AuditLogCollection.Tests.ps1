@@ -6301,7 +6301,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $control | Should -Contain 'Invoke-MgGraphRequest PATCH' -Because 'control: without KeepHashedUPNs the same Connect-LOA lowers displayConcealedNames'
     }
     It 'can only write to the console: a closed list of commands, no file or network command, no redirection to anything but $null' {
-        $allowed = @('Set-StrictMode', 'Split-Path', 'Join-Path', 'Import-Module', 'Write-Host', 'Get-AuditLogProbeSummary', 'Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Test-AuditLogErrorHandling', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Get-Command', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline')
+        $allowed = @('Set-StrictMode', 'Split-Path', 'Join-Path', 'Import-Module', 'Import-LoaMemoryModule', 'Write-Host', 'Get-AuditLogProbeSummary', 'Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Test-AuditLogErrorHandling', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Get-Command', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline')
         $names = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
         $names.Count | Should -BeGreaterThan 8 -Because 'a closed list over no commands proves nothing'
         @($names | Where-Object { $allowed -notcontains $_ } | Sort-Object -Unique) | Should -BeNullOrEmpty -Because 'every other command is a new way for the probe to write or to call out'
@@ -6318,6 +6318,23 @@ $global:ProbeCalls | ForEach-Object { $_ }
         $imports.Count | Should -BeGreaterThan 0
         $script:probeSource | Should -Match "'Helpers', 'Connection', 'ExoCollection', 'AuditLogCollection'"
         $script:probeSource | Should -Match "'modules'"
+        # The memory provider is an alternative loader for the same fixed inventory,
+        # available only to the explicitly registered host; it adds no file/network command.
+        $memoryImports = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Import-LoaMemoryModule' }, $true))
+        $memoryImports.Count | Should -Be 1
+        $memoryImports[0].CommandElements.Count | Should -Be 2
+        $memoryImports[0].CommandElements[1].Extent.Text | Should -BeExactly '"modules/$moduleName.psm1"'
+        $guard = $memoryImports[0].Parent
+        while ($guard -and $guard -isnot [System.Management.Automation.Language.IfStatementAst]) { $guard = $guard.Parent }
+        $guard | Should -Not -BeNullOrEmpty
+        $guard.Clauses.Count | Should -Be 1
+        $guard.Clauses[0].Item1.Extent.Text | Should -BeExactly '$env:LOA_RUNTIME_HOST -eq ''MemoryV1'''
+        $guard.ElseClause.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Import-Module' }, $true).Count | Should -Be 1
+        $loop = $guard.Parent
+        while ($loop -and $loop -isnot [System.Management.Automation.Language.ForEachStatementAst]) { $loop = $loop.Parent }
+        $loop | Should -Not -BeNullOrEmpty
+        $loop.Variable.VariablePath.UserPath | Should -BeExactly 'moduleName'
+        $loop.Condition.Extent.Text | Should -BeExactly "'Helpers', 'Connection', 'ExoCollection', 'AuditLogCollection'"
     }
 
     It 'prints with Write-Host only: every stream record is an information record, and a tenant-naming console line or warning from the connect step is dropped' {

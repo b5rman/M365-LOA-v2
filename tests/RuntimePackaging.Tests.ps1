@@ -1,0 +1,175 @@
+BeforeAll {
+    $repo=Split-Path -Parent $PSScriptRoot
+    $exporter=Join-Path $repo 'tools/Export-LoaRuntime.ps1'
+    function New-RuntimeFixture([string]$Name) {
+        $root=Join-Path $TestDrive $Name
+        $contract=@{
+            schemaVersion=1;memorySourceVersion=1;profiles=@('Standard','Secure')
+            entryPoints=@{audit='Invoke-M365LOA.ps1';auditLogProbe='tools/Invoke-AuditLogProbe.ps1'}
+            classSource='modules/Classes.psm1';moduleDirectory='modules';scenarioDirectory='scenarios'
+            moduleFiles=@('modules/Classes.psm1','modules/Consumer.psm1');scenarioFiles=@('scenarios/010-Fake.ps1')
+            memoryTestFiles=@('tests/Classes.Tests.ps1','tests/Scenarios.Tests.ps1','tests/ScenarioEngine.Tests.ps1')
+            reportScripts=@('postprocess/M365-Heatmap.ps1','postprocess/M365-SummaryXLS.ps1','postprocess/M365-RemediationPlan.ps1')
+            dataFiles=@('data/LOA_RulePack_M365.json')
+            testModules=@{Pester='5.7.1';'Microsoft.Graph.Authentication'='2.36.1';'Microsoft.Graph.Identity.DirectoryManagement'='2.36.1';ImportExcel='7.8.10'}
+        }
+        foreach($name in @($contract.entryPoints.Values)+$contract.reportScripts+$contract.dataFiles+$contract.memoryTestFiles+@('modules/Classes.psm1','modules/Consumer.psm1','scenarios/010-Fake.ps1')){
+            $target=Join-Path $root $name;[void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+            [IO.File]::WriteAllText($target,"# fixture $name")
+        }
+        [IO.File]::WriteAllText((Join-Path $root 'modules/Classes.psm1'),'class RuntimeContractFixture { [string]$Name = "shared" }')
+        [IO.File]::WriteAllText((Join-Path $root 'modules/Consumer.psm1'),@'
+using module ./Classes.psm1
+# $PSScriptRoot in comments must remain untouched.
+function Get-RootFixture {
+    [pscustomobject]@{Root=$PSScriptRoot;Expanded="${PSScriptRoot}suffix";Literal='$PSScriptRoot';Shared=[RuntimeContractFixture]::new().Name}
+}
+Export-ModuleMember -Function Get-RootFixture
+'@)
+        [IO.File]::WriteAllText((Join-Path $root 'Invoke-M365LOA.ps1'),("using module ./modules/Classes.psm1","param()","'normal source'" -join [Environment]::NewLine))
+        $manifest=Join-Path $root 'packaging/loa-runtime-contract.json'
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $manifest))
+        $contract | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifest -Encoding utf8
+        @{Root=$root;Contract=$contract;Manifest=$manifest}
+    }
+    function Save-RuntimeContract($Fixture) {$Fixture.Contract | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Fixture.Manifest -Encoding utf8}
+}
+Describe 'Source-owned runtime packaging contract' {
+    It 'exports disk bytes exactly and ignores unrelated developer tools' {
+        $f=New-RuntimeFixture 'disk';$dest=Join-Path $TestDrive 'disk-export'
+        [IO.File]::WriteAllText((Join-Path $f.Root 'tools/NewDeveloperProbe.ps1'),'throw "must not ship"')
+        $row=(& $exporter -SourceRoot $f.Root -OutputDirectory $dest -Mode Disk) | ConvertFrom-Json -AsHashtable
+        $row.schemaVersion | Should -Be 1;$row.mode | Should -Be 'Disk';$row.scenarioCount | Should -Be 1
+        $row.files.ContainsKey('tools/NewDeveloperProbe.ps1') | Should -BeFalse
+        $row.files.ContainsKey('packaging/loa-runtime-contract.json') | Should -BeFalse
+        foreach($name in $row.files.Keys){(Get-FileHash -LiteralPath (Join-Path $f.Root $name)).Hash | Should -Be (Get-FileHash -LiteralPath (Join-Path $dest $name)).Hash}
+    }
+    It 'loads memory code with shared classes and stable roots inside nested module functions' {
+        $f=New-RuntimeFixture 'memory';$dest=Join-Path $TestDrive 'memory-export'
+        $null=& $exporter -SourceRoot $f.Root -OutputDirectory $dest -Mode Memory
+        (Get-Content -LiteralPath (Join-Path $dest 'modules/Consumer.psm1') -Raw) | Should -Match '\# \$PSScriptRoot in comments'
+        $probe=Join-Path $TestDrive 'memory-probe.ps1'
+        @'
+param($Root)
+$global:LoaMemoryModuleRoot='C:\synthetic runtime\modules'
+. ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $Root 'modules/Classes.psm1'))))
+$module=New-Module -Name RuntimeConsumer -ScriptBlock ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $Root 'modules/Consumer.psm1'))))
+$module | Import-Module
+Get-RootFixture | ConvertTo-Json -Compress
+'@ | Set-Content -LiteralPath $probe -Encoding utf8
+        $actual=(& pwsh -NoProfile -File $probe $dest) | ConvertFrom-Json
+        $LASTEXITCODE | Should -Be 0
+        $actual.Root | Should -Be 'C:\synthetic runtime\modules'
+        $actual.Expanded | Should -Be 'C:\synthetic runtime\modulessuffix'
+        $actual.Literal | Should -Be '$PSScriptRoot';$actual.Shared | Should -Be 'shared'
+    }
+    It 'accepts an external contract for a runtime-only snapshot' {
+        $f=New-RuntimeFixture 'external';$manifest=Join-Path $TestDrive 'external.json'
+        Move-Item -LiteralPath $f.Manifest -Destination $manifest
+        $row=(& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'external-export') -Mode Disk -ContractPath $manifest) | ConvertFrom-Json
+        $row.scenarioCount | Should -Be 1
+    }
+    It 'rejects unsupported schema before writing' {
+        $f=New-RuntimeFixture 'schema';$f.Contract.schemaVersion=2;Save-RuntimeContract $f
+        $dest=Join-Path $TestDrive 'schema-export'
+        {& $exporter -SourceRoot $f.Root -OutputDirectory $dest -Mode Disk} | Should -Throw '*contract*'
+        Test-Path $dest | Should -BeFalse
+    }
+    It 'rejects parent traversal in assets' {
+        $f=New-RuntimeFixture 'traversal';$f.Contract.dataFiles=@('../private.json');Save-RuntimeContract $f
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'traversal-export') -Mode Disk} | Should -Throw '*path*'
+    }
+    It 'rejects scripts disguised as data' {
+        $f=New-RuntimeFixture 'data';$f.Contract.dataFiles=@('data/unapproved.ps1');Save-RuntimeContract $f
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'data-export') -Mode Disk} | Should -Throw '*data*'
+    }
+    It 'rejects duplicate paths regardless of case' {
+        $f=New-RuntimeFixture 'collision';$f.Contract.reportScripts+=@('POSTPROCESS/M365-Heatmap.ps1');Save-RuntimeContract $f
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'collision-export') -Mode Disk} | Should -Throw '*duplicate*'
+    }
+    It 'rejects unexpected file types inside module directories' {
+        $f=New-RuntimeFixture 'extra';[IO.File]::WriteAllText((Join-Path $f.Root 'modules/unreviewed.json'),'{}')
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'extra-export') -Mode Disk} | Should -Throw '*runtime directory*'
+    }
+    It 'rejects unsupported using module rather than stripping it' {
+        $f=New-RuntimeFixture 'using'
+        [IO.File]::WriteAllText((Join-Path $f.Root 'modules/Consumer.psm1'),('using module ./Other.psm1',"'bad'" -join [Environment]::NewLine))
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'using-export') -Mode Memory} | Should -Throw '*using module*'
+    }
+    It 'exports the real runtime with current test pins' {
+        $manifest=Get-Content (Join-Path $repo 'packaging/loa-runtime-contract.json') -Raw | ConvertFrom-Json
+        $manifest.testModules.Pester | Should -Be '5.7.1';$manifest.testModules.ImportExcel | Should -Be '7.8.10'
+        $row=(& $exporter -SourceRoot $repo -OutputDirectory (Join-Path $TestDrive 'actual-export') -Mode Memory) | ConvertFrom-Json -AsHashtable
+        $row.files.ContainsKey('modules/SecureReports.psm1') | Should -BeTrue
+        $row.files.ContainsKey('postprocess/M365-AssessmentDoc.ps1') | Should -BeFalse
+        $row.scenarioCount | Should -Be @(Get-ChildItem (Join-Path $repo 'scenarios') -Filter '*.ps1' -File).Count
+    }
+}
+
+Describe 'Runtime contract input hardening' {
+    It 'rejects missing declared non-class modules' {
+        $f=New-RuntimeFixture 'missing-module'
+        Remove-Item -LiteralPath (Join-Path $f.Root 'modules/Consumer.psm1')
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'missing-module-export') -Mode Disk} | Should -Throw '*runtime*'
+    }
+    It 'rejects a missing declared scenario' {
+        $f=New-RuntimeFixture 'missing-scenario'
+        $f.Contract.scenarioFiles+=@('scenarios/020-Missing.ps1');Save-RuntimeContract $f
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'missing-scenario-export') -Mode Disk} | Should -Throw '*runtime*'
+    }
+    It 'rejects an undeclared module rather than silently shipping it' {
+        $f=New-RuntimeFixture 'unlisted-module'
+        [IO.File]::WriteAllText((Join-Path $f.Root 'modules/Unlisted.psm1'),'# unreviewed')
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'unlisted-module-export') -Mode Disk} | Should -Throw '*runtime*'
+    }
+    It 'rejects undeclared data instead of omitting a dependency' {
+        $f=New-RuntimeFixture 'unlisted-data'
+        [IO.File]::WriteAllText((Join-Path $f.Root 'data/Unlisted.json'),'{}')
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'unlisted-data-export') -Mode Disk} | Should -Throw '*data*'
+    }
+    It 'rejects coercible schema values' -ForEach @(@{Value=$true},@{Value='1'}) {
+        $f=New-RuntimeFixture ('schema-'+[guid]::NewGuid().ToString('N'));$f.Contract.schemaVersion=$Value;Save-RuntimeContract $f
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) -Mode Disk} | Should -Throw '*contract*'
+    }
+    It 'rejects duplicate JSON properties' {
+        $f=New-RuntimeFixture 'duplicate-json'
+        $text=Get-Content -LiteralPath $f.Manifest -Raw
+        $text=$text.Replace('"schemaVersion": 1','"schemaVersion": 1, "schemaVersion": 1')
+        [IO.File]::WriteAllText($f.Manifest,$text)
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'duplicate-json-export') -Mode Disk} | Should -Throw '*Duplicate*'
+    }
+    It 'rejects a reserved Windows device name in a declared path' {
+        $f=New-RuntimeFixture 'device';$f.Contract.dataFiles=@('data/CON.json');Save-RuntimeContract $f
+        {& $exporter -SourceRoot $f.Root -OutputDirectory (Join-Path $TestDrive 'device-export') -Mode Disk} | Should -Throw '*Invalid*path*'
+    }
+    It 'keeps contract test pins equal to source CI pins' {
+        $contract=Get-Content (Join-Path $repo 'packaging/loa-runtime-contract.json') -Raw | ConvertFrom-Json -AsHashtable
+        $workflow=Get-Content (Join-Path $repo '.github/workflows/pester.yml') -Raw
+        $pinBlock=[regex]::Match($workflow,'(?s)\$pins\s*=\s*\[ordered\]@\{(.*?)\n\s*\}').Groups[1].Value
+        $actual=@{}
+        foreach($match in [regex]::Matches($pinBlock,"'([A-Za-z0-9.]+)'\s*=\s*'(\d+\.\d+\.\d+)'")){
+            $actual[$match.Groups[1].Value]=$match.Groups[2].Value
+        }
+        @($contract.testModules.Keys).Count | Should -Be 4
+        @($contract.nodeTestDependencies.Keys).Count | Should -Be 1
+        $workflow | Should -Match ('(?m)^\s*run: npm install[^\r\n]+docx@'+[regex]::Escape($contract.nodeTestDependencies.docx)+'\s*$')
+        foreach($name in $contract.testModules.Keys){$contract.testModules[$name] | Should -Be $actual[$name]}
+    }
+}
+
+
+Describe 'Source-owned memory tests' {
+    It 'exports only declared verification tests with the shared reference root' {
+        $f=New-RuntimeFixture 'memory-tests'
+        [IO.File]::WriteAllText((Join-Path $f.Root 'tests/Scenarios.Tests.ps1'),'$PSScriptRoot')
+        $dest=Join-Path $TestDrive 'memory-tests-export'
+        $row=(& $exporter -SourceRoot $f.Root -OutputDirectory $dest -Mode MemoryTests) | ConvertFrom-Json -AsHashtable
+        $row.files.Count | Should -Be 3
+        $row.scenarioCount | Should -Be 0
+        $row.files.ContainsKey('tests/Classes.Tests.ps1') | Should -BeTrue
+        $global:LoaReferenceTestsRoot='C:\synthetic reference\tests'
+        try {
+            & ([scriptblock]::Create((Get-Content (Join-Path $dest 'tests/Scenarios.Tests.ps1') -Raw))) | Should -Be 'C:\synthetic reference\tests'
+        } finally {Remove-Variable LoaReferenceTestsRoot -Scope Global -ErrorAction SilentlyContinue}
+    }
+}

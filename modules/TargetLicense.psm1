@@ -7,7 +7,11 @@ Set-StrictMode -Version Latest
 # call sites would throw CommandNotFound. Deliberately NOT -Force (would reset Helpers'
 # script-scope logging state) and NOT -Global (nested visibility is sufficient).
 if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/Helpers.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+    }
 }
 
 # -- Realizing-tag sets (spec 3.2). A base slice can be realized by a ladder-down tag OR the

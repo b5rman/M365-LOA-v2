@@ -2,8 +2,16 @@
 using module ..\modules\Classes.psm1
 
 BeforeAll {
-    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
-    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/Helpers.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    }
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/ScenarioEngine.psm1'
+    } else {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+    }
 
     $script:minimalSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
     $script:scenarioDir = "$PSScriptRoot\..\scenarios"
@@ -340,7 +348,11 @@ BeforeAll {
 
 Describe 'Scenario 200 missing Entra ID P1 target price' {
     BeforeAll {
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
         $script:e200Scenario = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
         $script:e232Scenario = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
         $script:e200OriginalP1Price = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']
@@ -2868,7 +2880,11 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
 
     Context 'Removed suites cannot become providers' {
         BeforeAll {
-            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+            if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+                Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+            } else {
+                Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+            }
             $script:dupInventory = @{
                 LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
                 CloudLicensingData = $null; UserDisabledPlansMap = @{}
@@ -19769,7 +19785,11 @@ Describe 'Scenario evaluation -- 040-Dormant base rec admin-aware Tier (PR6-T2, 
         $script:t2Tenant = New-TestTenantContext
         # OutputWriter for the end-to-end money-booking assertion (scenario -> Build-UserRow).
         # Scoped to this Describe so the shared global BeforeAll is untouched.
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+        }
         function script:New-T2SkuInventoryData {
             @{
                 LkpCloudPcType       = @{}
@@ -39411,7 +39431,11 @@ Describe 'ChromeOS-only Teams users reach the right scenarios (BF-060)' {
     #>
 
     BeforeAll {
-        Import-Module "$PSScriptRoot\..\modules\UserContext.psm1" -Force
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/UserContext.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\UserContext.psm1" -Force
+        }
 
         $script:bf060Sc050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $script:bf060Sc040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
@@ -66733,7 +66757,11 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # The scenario calls Resolve-PbiViewerEligibility, and the fixtures below build their
         # profiles with the REAL ConvertTo-PbiUserProfile rather than hand-shaping a
         # hashtable -- a hand-built profile keeps passing after the collector's shape moves.
-        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        }
         $script:s176 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
         # Read the figure from the live price list, never a hardcoded 145.20: a CSV price
         # change must move this test's expectation with it, not break it.
@@ -68443,7 +68471,11 @@ Describe 'A4 -- 177-PowerBiUnlicensedConsumer (Power BI consumed without a Power
         # The scenario calls Get-PbiSharedConsumptionFacts, and the fixtures below build their
         # profiles with the REAL ConvertTo-PbiUserProfile rather than hand-shaping a hashtable
         # -- a hand-built profile keeps passing after the collector's shape moves (176's rule).
-        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        }
         $script:s177 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' }
         # Read the figure from the live price list, never a hardcoded 145.20.
         $script:p177Monthly = Get-SkuMonthlyPrice 'POWER_BI_PRO'
@@ -69212,7 +69244,11 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
     BeforeAll {
         # Profiles are built with the REAL ConvertTo-PbiUserProfile, never hand-shaped: a
         # hand-built hashtable keeps passing after the collector's shape moves.
-        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        }
         $script:s178 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' }
         $script:s095b1 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
         $script:s175b1 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
@@ -70822,7 +70858,11 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
 # ============================================================
 Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and 175 Path 3 stands down' {
     BeforeAll {
-        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        }
         $script:b4s175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
         $script:b4s178 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' }
         # Every figure from the live price list -- the sum pin is "the stack's Power BI cost",
@@ -71097,7 +71137,11 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
 # ============================================================
 Describe 'B5 -- a Pro-only viewer is not read as automation (030/040 Power BI human signal)' {
     BeforeAll {
-        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        }
         $script:b5s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $script:b5s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $script:b5s176 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
@@ -71315,7 +71359,11 @@ Describe 'B5 -- a Pro-only viewer is not read as automation (030/040 Power BI hu
 # ============================================================
 Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 option floor' {
     BeforeAll {
-        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        }
         $script:t4s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $script:t4s050 = $script:allScenarios | Where-Object { $_.Priority -eq 50 }
         $script:t4s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
@@ -73062,7 +73110,11 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         # under -FullNameFilter only the file-level BeforeAll and this Describe's own run, so
         # anything parked in a sibling Describe's BeforeAll is invisible -- which is exactly
         # how the mutation harness exercises this file.
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
 
         function script:Get-NhpScen {
             param([Parameter(Mandatory)][string]$DefTag)
@@ -73485,7 +73537,11 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         # OutputWriter for the row composition below; the helpers live HERE because under
         # -FullNameFilter only the file-level BeforeAll and this Describe's own run, which is how
         # the mutation harness exercises this file.
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
         $script:p2gScenarioPath = Join-Path $PSScriptRoot '..\scenarios\232-EntraSuiteOverlap.ps1'
 
         function script:Get-P2gScen {
@@ -73803,7 +73859,11 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         # The composition pin below calls Build-UserRow. A helper parked in another Describe's
         # BeforeAll is invisible when Pester runs this Describe on its own via -FullNameFilter,
         # which is exactly how the mutation harness exercises it -- so the import lives here.
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
         function script:Get-SsgScen {
             param([Parameter(Mandatory)][string]$DefTag)
             $s = $script:allScenarios | Where-Object { $_.Tag -eq $DefTag }
@@ -74711,7 +74771,11 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # scenarios read, and a seat with no events has no row, as the collector leaves it. The collector module
         # is imported here: 176 calls its helpers, Invoke-Scenarios swallows an Evaluate that throws, and a
         # Describe run alone would otherwise see "no card" where the card threw.
-        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/PbiActivityCollection.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        }
         function script:Set-SsmPbiTenant {
             param([hashtable]$Tenant, [string]$Upn, [string]$Role)
             $wsId = '00000000-0000-4000-8000-0000000000a1'
@@ -77339,7 +77403,11 @@ Describe 'Tier-1 stamping -- a licensed guest that is also dormant: the stamped 
         $script:t1gd125 = $script:allScenarios | Where-Object { $_._SourceFile -like '*125-GuestReview.ps1' }
         $script:t1gd040 | Should -Not -BeNullOrEmpty
         $script:t1gd125 | Should -Not -BeNullOrEmpty
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
         function script:New-T1gdCtx {
             param([switch]$Dormant)
             $ctx = New-BaseUserContext
@@ -77930,7 +77998,11 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
         foreach ($d in @($script:e185s185, $script:e185s020, $script:e185s125)) {
             $d | Should -Not -BeNullOrEmpty -Because 'non-vacuity: every definition under test must have been imported'
         }
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
 
         $script:e185Trio = [string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
 
@@ -78292,7 +78364,11 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         foreach ($d in @($script:e215s215, $script:e215s020, $script:e215s125, $script:e215s025)) {
             $d | Should -Not -BeNullOrEmpty -Because 'non-vacuity: every definition under test must have been imported'
         }
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
 
         $script:e215Trio = [string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
 
@@ -78725,7 +78801,11 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         foreach ($d in @($script:e256s256, $script:e256s125, $script:e256s090)) {
             $d | Should -Not -BeNullOrEmpty -Because 'non-vacuity: every definition under test must have been imported'
         }
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
 
         $script:e256Trio = [string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
 
@@ -79112,7 +79192,11 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         foreach ($d in @($script:g255s125, $script:g255s090)) {
             $d | Should -Not -BeNullOrEmpty -Because 'non-vacuity: every definition under test must have been imported'
         }
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
 
         # A licensed guest with a mailbox, Mac/iOS activations only (215's premise) and no
         # Teams evidence at all (090's). One switch per dependency axis, so each It states
@@ -79386,7 +79470,11 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
         foreach ($d in @($script:r5s125, $script:r5s090, $script:r5s215)) {
             $d | Should -Not -BeNullOrEmpty -Because 'non-vacuity: every definition under test must have been imported'
         }
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
 
         function script:New-R5Ctx {
             param([string[]]$Skus, [switch]$Ca, [switch]$Mdo, [switch]$NoMailbox, [int]$OdMB = 0)
@@ -81217,7 +81305,11 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
     derived from the live price list beside the literal it pins.
     #>
     BeforeAll {
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
         $script:q5s125 = $script:allScenarios | Where-Object { $_._SourceFile -like '*125-GuestReview.ps1' }
         $script:q5s125 | Should -Not -BeNullOrEmpty
 
@@ -83059,7 +83151,11 @@ Describe '040 -- a dormant admin whose only activity is received mail takes DORM
     BeforeAll {
         # Build-UserRow below: imported here, as every Describe that books a row does, so the
         # Describe also passes when run on its own (the mutation runner runs it that way).
-        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        }
         $script:da040 = $script:allScenarios | Where-Object { $_._SourceFile -like '*040-Dormant.ps1' }
         $script:daTenant = New-TestTenantContext
         function script:New-DaCtx {
