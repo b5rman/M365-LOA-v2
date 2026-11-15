@@ -49,7 +49,7 @@ jobs:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
       # base commit 3d8c8a6 through `git show`, which a shallow clone does not carry (their
       # non-vacuity gate then fails loudly on an empty snapshot, as it should).
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -104,9 +104,13 @@ jobs:
       # happening to ship node rather than running unconditionally on every build.
       - name: Set up Node.js
         if: steps.scope.outputs.docs_only != 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 'lts/*'
+          # setup-node v5 and later turn on dependency caching by themselves when package.json names a
+          # package manager; this job installs one exact package (docx below) and wants no cache, so
+          # the default stays off whatever a later package.json declares.
+          package-manager-cache: false
 
       # tests/DocxBrand.Tests.ps1 renders both Word deliverables through node and asserts on
       # the produced document parts; it self-skips when node_modules/docx is absent, so this
@@ -265,7 +269,7 @@ jobs:
       # and, for each shard, the NUnit XML (shard-N.xml; the shards' files together hold every
       # test), the result and the console log.
       - name: Upload Test Results
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.scope.outputs.docs_only != 'true'
         with:
           name: test-results
