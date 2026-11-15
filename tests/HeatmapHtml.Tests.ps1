@@ -6656,9 +6656,11 @@ Describe 'M365-Heatmap.ps1 -- tiles follow each account''s own tier and primary 
         }
         # Runs the page's own JavaScript in node against a stub DOM: clickTile(i) for the tiles named, returning what each
         # drill-down lists (rows, carrier rows marked with the dash) and the total it prints. -UsersOverride swaps the USERS
-        # literal, to exercise an older embed without Tier and Primary.
+        # literal, to exercise an older embed without Tier and Primary. -Back opens the first listed account
+        # (showTileUserDetail(0)) and then clicks the modal background, which returns to the tile: what is recorded is the
+        # list shown after that return.
         function script:Invoke-Pr2Modal {
-            param([string]$Html, [string[]]$Labels, [string]$UsersOverride)
+            param([string]$Html, [string[]]$Labels, [string]$UsersOverride, [switch]$Back)
             $blocks = [regex]::Matches($Html, '(?s)<script>(.*?)</script>')
             $js = @($blocks | Where-Object { $_.Groups[1].Value -match '(?m)^const USERS\s*=' })[0].Groups[1].Value
             if ($UsersOverride) { $js = [regex]::Replace($js, '(?m)^const USERS\s*=.*;\s*$', { param($m) "const USERS = $UsersOverride;" }) }
@@ -6669,9 +6671,9 @@ const __boxes = {};
 const __any = new Proxy(function () {}, { get: (t, p) => (p === Symbol.toPrimitive ? () => '' : __any), apply: () => __any, construct: () => __any, set: () => true });
 function __box(id) {
   if (!__boxes[id]) {
-    __boxes[id] = { id, innerHTML: '', textContent: '', value: '', style: {}, dataset: {},
+    __boxes[id] = { id, innerHTML: '', textContent: '', value: '', style: {}, dataset: {}, __h: {},
       classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, addEventListener() {}, appendChild() {}, insertAdjacentHTML() {},
+      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, addEventListener(type, fn) { this.__h[type] = fn; }, appendChild() {}, insertAdjacentHTML() {},
       querySelector() { return __any; }, querySelectorAll() { return []; }, getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; } };
   }
   return __boxes[id];
@@ -6682,13 +6684,21 @@ var window = { innerWidth: 1200, innerHeight: 800, matchMedia: () => ({ matches:
 var localStorage = { getItem: () => '1', setItem() {} };
 var navigator = { clipboard: { writeText() {} } };
 '@
-            $probe = ";(function(){ const want = $(ConvertTo-Json -InputObject @($Labels) -Compress); const out = {};" +
-                " TILES.forEach((t, i) => { if (want.indexOf(t.label) < 0) return; __box('modal-content').innerHTML = ''; clickTile(i);" +
+            # -Back: showUserDetail arms the return with setTimeout(0), so the probe yields to the timer queue before it fires
+            # the modal-box click handler the page registered (the stub records it), as a background click would.
+            $backJs = if ($Back) {
+                " showTileUserDetail(0); await new Promise(r => setTimeout(r, 5)); const mb = __box('modal-box');" +
+                " if (!mb.__h.click) throw new Error('the page registered no modal-box click handler');" +
+                " mb.__h.click.call(mb, { target: { closest: () => null }, stopPropagation() {} });"
+            } else { '' }
+            $probe = ";(async function(){ const want = $(ConvertTo-Json -InputObject @($Labels) -Compress); const out = {};" +
+                " for (let i = 0; i < TILES.length; i++) { const t = TILES[i]; if (want.indexOf(t.label) < 0) continue; __box('modal-content').innerHTML = ''; clickTile(i);" +
+                $backJs +
                 " const h = __box('modal-content').innerHTML || ''; const body = (h.match(/<tbody>([\s\S]*?)<\/tbody>/) || ['', ''])[1];" +
                 " const upns = (body.match(/font-size:11px;color:var\(--text-dim\)`">([^<]*)</g) || []).map(s => s.replace(/^.*`">/, '').replace(/<$/, ''));" +
                 " out[t.label] = { rows: (body.match(/<tr /g) || []).length, carriers: (body.match(/Savings attributed under this user/g) || []).length," +
-                " upns: upns, total: ((h.match(/Total (?:potential savings|savings from other findings): ([^<]*)/) || [null, null])[1]), html: h }; });" +
-                " require('fs').writeFileSync($(ConvertTo-Json $result), JSON.stringify(out), 'utf8'); })();"
+                " upns: upns, total: ((h.match(/Total (?:potential savings|savings from other findings): ([^<]*)/) || [null, null])[1]), html: h }; }" +
+                " require('fs').writeFileSync($(ConvertTo-Json $result), JSON.stringify(out), 'utf8'); })().catch(e => { console.error(e); process.exit(1); });"
             try {
                 [System.IO.File]::WriteAllText($jsFile, $stub + "`n" + $js + "`n" + $probe, [System.Text.UTF8Encoding]::new($false))
                 $raw = (& node $jsFile 2>&1 | Out-String)
@@ -6954,6 +6964,14 @@ var navigator = { clipboard: { writeText() {} } };
         }
         It 'a compliance tile''s drill-down carries the approved caption' {
             $script:pr2Modal.'Licensing Compliance'.html | Should -Match 'Savings from other findings on these accounts'
+        }
+        It 'returning from an account opened in a residual tile''s list shows that list again, with its total (Codex on PR 2)' {
+            $m = Invoke-Pr2Modal -Html $script:pr2Html -Back -Labels @('Savings from other findings on review-only accounts (Tier 1)', 'Dormant Accounts (Tier 2)')
+            $r1 = $m.'Savings from other findings on review-only accounts (Tier 1)'
+            @($r1.upns) | Should -Be @('m2@c.com') -Because 'the back navigation re-renders the residual tile, not a key/tag match that lists nobody'
+            $r1.total | Should -Match '30'
+            $r1.html | Should -Not -Match 'No matching users found'
+            @($m.'Dormant Accounts (Tier 2)'.upns) | Should -Be @('d2@c.com') -Because 'a category tile still returns to its own list'
         }
         It 'an older embed without Tier and Primary still opens: the drill-down falls back to the tag-order route and every tier' {
             $old = @($script:pr2Users | ForEach-Object { $o = [ordered]@{}; foreach ($p in $_.PSObject.Properties) { if ($p.Name -notin 'Tier', 'Primary') { $o[$p.Name] = $p.Value } }; $o })

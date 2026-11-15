@@ -3866,6 +3866,9 @@ function clearBackState() {
 }
 
 function showTileModal(idx) {
+  // A residual tile has neither a category key nor tags, so the matching below would list nobody: every caller --
+  // clickTile and the modal-box back navigation from an account opened in its list -- gets its own renderer.
+  if (TILES[idx] && TILES[idx].kind === 'residual') { showResidualModal(idx); return; }
   activeTileIdx = idx;
   clearBackState();
   const t = TILES[idx];
