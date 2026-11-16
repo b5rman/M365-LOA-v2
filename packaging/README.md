@@ -4,8 +4,9 @@ The normal PowerShell CLI defaults to `-OutputProfile Standard` and keeps its re
 `-OutputProfile Secure` selects a concise console and a unique run folder with private working files
 and three customer deliverables: the HTML dashboard, Excel summary and HTML remediation plan.
 `-NoHeatmap` still omits the dashboard. Incomplete generation fails after normal cleanup; completed
-reports remain available. Secure defaults audit-log collection to 30 minutes and honors an explicit
-`-AuditLogWaitMinutes`. The previous process `LOA_OUTPUT_PROFILE` value is restored on success or failure.
+reports remain available. Secure defaults audit-log collection to 90 minutes and honors an explicit
+`-AuditLogWaitMinutes`. Collection finishes earlier when its searches are complete; a request already
+in progress can finish after the limit. The previous process `LOA_OUTPUT_PROFILE` value is restored on success or failure.
 
 ## Export a supported runtime
 

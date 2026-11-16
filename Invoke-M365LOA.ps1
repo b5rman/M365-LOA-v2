@@ -41,7 +41,7 @@ using module .\modules\Classes.psm1
     Skip the Purview unified audit log collection (Power Apps, Power Automate and Copilot activity, read through Graph audit search).
     With this switch no audit search is submitted and the audit-log columns of the CSV stay blank (unread).
 .PARAMETER AuditLogWaitMinutes
-    Minutes the drain at the end of stage 3 may spend reading the audit log searches, 1 to 180. No new request starts after that limit; a request already running can end later. Default: 15.
+    Minutes the drain at the end of stage 3 may spend reading the audit log searches, 1 to 180. No new request starts after that limit; a request already running can end later. Default: 15 (Standard), 90 (Secure). Collection finishes earlier when the searches are complete.
 .PARAMETER AuditLogMaxInFlight
     Most audit log searches submitted at once, 1 to 50. Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it. Default: 40.
 .PARAMETER PowerPlatformAuditCoverageConfirmed
@@ -188,7 +188,7 @@ $script:_hadLoaOutputProfile = Test-Path Env:LOA_OUTPUT_PROFILE
 try {
 $env:LOA_OUTPUT_PROFILE = $OutputProfile
 if ($OutputProfile -eq 'Secure') {
-    if (-not $PSBoundParameters.ContainsKey('AuditLogWaitMinutes')) { $AuditLogWaitMinutes = 30 }
+    if (-not $PSBoundParameters.ContainsKey('AuditLogWaitMinutes')) { $AuditLogWaitMinutes = 90 }
     if (-not $PSBoundParameters.ContainsKey('OutputFolder') -and $env:LOA_DISTRIBUTION_ROOT) {
         $OutputFolder = Join-Path $env:LOA_DISTRIBUTION_ROOT 'output'
     }
@@ -364,7 +364,7 @@ $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile = Initialize-LogFile -OutputFolder $OutputFolder -VerboseLog:$VerboseLog
 Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, SkipPbiActivity=$SkipPbiActivity, VerboseLog=$VerboseLog"
 
-Write-Host "`nM365 License Optimization Audit" -ForegroundColor Cyan
+Write-Host "`nM365 License Optimization Assessment" -ForegroundColor Cyan
 if ($OutputProfile -eq 'Standard') { Write-Host "===========================================" -ForegroundColor DarkGray }
 
 # -- Load SKU reference data --
@@ -1708,7 +1708,7 @@ if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
 } else {
     Write-Host "`n===========================================" -ForegroundColor DarkGray
 }
-Write-Host "  M365 License Optimization Audit complete" -ForegroundColor Green
+Write-Host "  M365 License Optimization Assessment complete" -ForegroundColor Green
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
     Write-Verbose -Message "  Tenant: $tenantDisplayName"
     Write-Verbose -Message "  Users: $($userRows.Count) analyzed ($licensedCount licensed)"
