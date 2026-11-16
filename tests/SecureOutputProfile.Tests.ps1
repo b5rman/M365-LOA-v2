@@ -127,11 +127,11 @@ try { & $Entry @argsForEntry } catch {}
     It 'uses Secure defaults without overriding explicit wait minutes' {
         $result=(& pwsh -NoProfile -File $probe (Join-Path $repo 'Invoke-M365LOA.ps1') 'Secure' '') | ConvertFrom-Json
         $result.Captured.Profile | Should -Be 'Secure'
-        $result.Captured.Wait | Should -Be 30
+        $result.Captured.Wait | Should -Be 90
         $result.Captured.Output | Should -Be 'C:\distribution path\output'
         $result.Restored | Should -Be 'prior-value'
-        $explicit=(& pwsh -NoProfile -File $probe (Join-Path $repo 'Invoke-M365LOA.ps1') 'Secure' '60') | ConvertFrom-Json
-        $explicit.Captured.Wait | Should -Be 60
+        $explicit=(& pwsh -NoProfile -File $probe (Join-Path $repo 'Invoke-M365LOA.ps1') 'Secure' '30') | ConvertFrom-Json
+        $explicit.Captured.Wait | Should -Be 30
     }
 }
 
