@@ -2824,3 +2824,164 @@ Describe 'Orchestrator wiring -- the Entra governance evidence (Lane C)' {
         (Get-EntraGovernanceState -Ctx @{ UPN = 'a@contoso.com' } -Tenant @{ EntraGovernance = $out }).State | Should -Be 'NotRun'
     }
 }
+
+Describe 'The completion banner states analysis gaps (SF-2, orchestrator wiring, AST assertions)' {
+    # The orchestrator counts the users whose analysis threw ($userFailCount of $userCount) and the scenario evaluations that threw
+    # ($scenarioErrorTotal), and warns about each in yellow in the middle of the run, but its closing banner said "complete" in green
+    # whatever the counts were. Helpers' Get-LoaAnalysisGapLine turns the counts into one sentence ('' for a clean run) and the banner now
+    # prints it, in BOTH output profiles, under the green line, and logs it as a WARN. The helper is tested on its own in
+    # tests/Helpers.Tests.ps1; what cannot run here is the orchestrator's own wiring (top-level code behind a live connection), so it is
+    # read off the AST ($script:orchestratorAst, parsed with its error list asserted empty in the file-level BeforeAll), never matched on
+    # source text: the call and the names of its parameters (CommandParameterAst), the order of things (extents), and whether a Write-Host
+    # sits in a branch that tests the output profile (the ancestor IfStatementAst conditions). Banner only: the Secure deliverable-errors
+    # throw and the privacy code are not part of this.
+    BeforeAll {
+        # The finders emit their matches one by one, never `, $array`: a caller wraps the call in @() to get an array, and may pipe it. An array
+        # returned whole travels down a pipeline as ONE item, so every filter after it would read the whole list at once (found the hard way).
+        function script:Find-AgCommands {
+            # Every command of the orchestrator with one of these names, in source order.
+            param([string[]]$Name)
+            $script:orchestratorAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $Name -contains $n.GetCommandName() }, $true) |
+                Sort-Object { $_.Extent.StartOffset }
+        }
+        function script:Get-AgNamedArguments {
+            # The argument of each named parameter of a command: "-Name value" and "-Name:value" alike. Positional elements are not named.
+            param($Command)
+            $named = @{}
+            $elements = @($Command.CommandElements)
+            for ($i = 1; $i -lt $elements.Count; $i++) {
+                $element = $elements[$i]
+                if ($element -isnot [System.Management.Automation.Language.CommandParameterAst]) { continue }
+                if ($null -ne $element.Argument) { $named[$element.ParameterName] = $element.Argument }
+                elseif (($i + 1) -lt $elements.Count -and $elements[$i + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+                    $named[$element.ParameterName] = $elements[$i + 1]
+                    $i++
+                }
+            }
+            return $named
+        }
+        function script:Get-AgVariableNames {
+            # The variables a node reads, nested expressions of an expandable string included.
+            param($Node)
+            $Node.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) | ForEach-Object { $_.VariablePath.UserPath }
+        }
+        function script:Find-AgReaders {
+            # The commands with this name that read the variable the answer of Get-LoaAnalysisGapLine is assigned to.
+            param([string]$Name)
+            Find-AgCommands $Name | Where-Object { $null -ne $script:agVariable -and @(Get-AgVariableNames $_) -contains $script:agVariable }
+        }
+        function script:Test-AgInProfileBranch {
+            # True when an ancestor if tests the output profile: both of its branches then depend on it, so a command inside either one
+            # does not print in both profiles.
+            param($Node)
+            for ($ancestor = $Node.Parent; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+                if ($ancestor -isnot [System.Management.Automation.Language.IfStatementAst]) { continue }
+                foreach ($clause in $ancestor.Clauses) {
+                    if ($clause.Item1.Extent.Text -match 'LOA_OUTPUT_PROFILE|OutputProfile') { return $true }
+                }
+            }
+            return $false
+        }
+
+        $script:agCalls = @(Find-AgCommands 'Get-LoaAnalysisGapLine')
+        $script:agCall = if ($script:agCalls.Count -eq 1) { $script:agCalls[0] } else { $null }
+        # CommandAst -> PipelineAst -> AssignmentStatementAst: the variable the answer is assigned to.
+        $script:agVariable = $null
+        if ($null -ne $script:agCall -and $script:agCall.Parent -is [System.Management.Automation.Language.PipelineAst] -and
+            $script:agCall.Parent.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $script:agCall.Parent.Parent.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
+            $script:agVariable = $script:agCall.Parent.Parent.Left.VariablePath.UserPath
+        }
+        $script:agHosts = @(Find-AgReaders 'Write-Host')
+        $script:agVerbose = @(Find-AgReaders 'Write-Verbose')
+        $script:agLogs = @(Find-AgReaders 'Write-Log')
+        $script:agComplete = @(Find-AgCommands 'Write-Host' | Where-Object { $_.Extent.Text -like '*Optimization Assessment complete*' })
+        $script:agRunComplete = @(Find-AgCommands 'Write-Log' | Where-Object { $_.Extent.Text -like 'Write-Log "Run complete:*' })
+    }
+
+    It 'calls Get-LoaAnalysisGapLine exactly once and keeps its answer in one variable' {
+        $script:agCalls.Count | Should -Be 1
+        $script:agVariable | Should -Not -BeNullOrEmpty -Because 'the banner and the log both read the answer, so it has to be assigned to a variable'
+    }
+
+    It 'passes -<Parameter> from $<Variable>' -ForEach @(
+        @{ Parameter = 'UserFailCount'; Variable = 'userFailCount' }
+        @{ Parameter = 'UserCount'; Variable = 'userCount' }
+        @{ Parameter = 'ScenarioErrorTotal'; Variable = 'scenarioErrorTotal' }
+    ) {
+        $script:agCall | Should -Not -BeNullOrEmpty
+        $named = Get-AgNamedArguments $script:agCall
+        $named.ContainsKey($Parameter) | Should -BeTrue -Because "the call names -$Parameter (it names: $(@($named.Keys | Sort-Object) -join ', '))"
+        $named[$Parameter] | Should -BeOfType ([System.Management.Automation.Language.VariableExpressionAst])
+        $named[$Parameter].VariablePath.UserPath | Should -BeExactly $Variable
+    }
+
+    It 'passes those three parameters and nothing else, every one by name' {
+        $script:agCall | Should -Not -BeNullOrEmpty
+        @((Get-AgNamedArguments $script:agCall).Keys | Sort-Object) -join ',' | Should -BeExactly 'ScenarioErrorTotal,UserCount,UserFailCount'
+        @($script:agCall.CommandElements).Count | Should -Be 7 -Because 'the command name and three parameter-and-value pairs: no positional element rides along'
+    }
+
+    It 'asks only after Get-ScenarioErrorTotal has assigned $scenarioErrorTotal, and after the per-user loop has finished counting' {
+        $script:agCall | Should -Not -BeNullOrEmpty
+        $assignments = @($script:orchestratorAst.FindAll({ param($n)
+                    $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                    $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'scenarioErrorTotal' }, $true))
+        $assignments.Count | Should -Be 1 -Because 'one place assigns the run-level scenario error total'
+        @($assignments[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-ScenarioErrorTotal' }, $true)).Count | Should -Be 1
+        $assignments[0].Extent.EndOffset | Should -BeLessThan $script:agCall.Extent.StartOffset -Because 'read before it is assigned, the total would be $null and read as no gap'
+        $loops = @($script:orchestratorAst.FindAll({ param($n)
+                    $n -is [System.Management.Automation.Language.ForEachStatementAst] -and $n.Variable.VariablePath.UserPath -eq 'upn' -and $n.Condition.Extent.Text -eq '$allUPNs' }, $true))
+        $loops.Count | Should -Be 1 -Because 'one loop walks every user'
+        $loops[0].Extent.EndOffset | Should -BeLessThan $script:agCall.Extent.StartOffset -Because '$userFailCount and $userCount are final only once the loop is done'
+    }
+
+    It 'prints the line with exactly one Write-Host, in yellow' {
+        $script:agHosts.Count | Should -Be 1 -Because "one Write-Host reads the variable (it is `$$($script:agVariable))"
+        $named = Get-AgNamedArguments $script:agHosts[0]
+        $named.ContainsKey('ForegroundColor') | Should -BeTrue
+        $named['ForegroundColor'].Value | Should -BeExactly 'Yellow'
+    }
+
+    It 'prints it in BOTH output profiles: the Write-Host sits in no branch that tests the profile, which the same check does tell apart elsewhere in the banner' {
+        $script:agHosts.Count | Should -Be 1
+        Test-AgInProfileBranch $script:agHosts[0] | Should -BeFalse -Because 'a Secure operator has to see a gap, and so does a Standard one'
+        # CONTROLS: the same walk calls the green complete line unconditional, and the Tenant lines of the banner -- one in each branch of the profile if -- profile-dependent.
+        $script:agComplete.Count | Should -Be 1
+        Test-AgInProfileBranch $script:agComplete[0] | Should -BeFalse
+        $tenantPrints = @(Find-AgCommands 'Write-Host', 'Write-Verbose' | Where-Object { $_.Extent.Text -like '*"  Tenant: $tenantDisplayName"*' })
+        $tenantPrints.Count | Should -Be 2 -Because 'the banner prints the tenant once through Write-Verbose (Secure) and once through Write-Host (Standard)'
+        foreach ($print in $tenantPrints) { Test-AgInProfileBranch $print | Should -BeTrue }
+    }
+
+    It 'never hands the line to Write-Verbose: verbose output is exactly what a Secure operator does not see' {
+        $script:agCall | Should -Not -BeNullOrEmpty
+        $script:agVariable | Should -Not -BeNullOrEmpty -Because 'with no variable to look for, zero readers would prove nothing'
+        $script:agVerbose.Count | Should -Be 0
+        # CONTROL: the walk does read a variable out of the expandable string of a Write-Verbose (the banner's Tenant line, Secure branch).
+        $tenantVerbose = @(Find-AgCommands 'Write-Verbose' | Where-Object { $_.Extent.Text -like '*"  Tenant: $tenantDisplayName"*' })
+        $tenantVerbose.Count | Should -Be 1
+        @(Get-AgVariableNames $tenantVerbose[0]) | Should -Contain 'tenantDisplayName'
+    }
+
+    It 'sits directly under the green complete line: the call comes first and nothing else is printed between the two' {
+        $script:agComplete.Count | Should -Be 1
+        $script:agHosts.Count | Should -Be 1
+        $script:agCall | Should -Not -BeNullOrEmpty
+        $script:agComplete[0].Extent.EndOffset | Should -BeLessThan $script:agCall.Extent.StartOffset
+        $script:agCall.Extent.EndOffset | Should -BeLessThan $script:agHosts[0].Extent.StartOffset
+        $between = @(Find-AgCommands 'Write-Host', 'Write-Verbose' |
+            Where-Object { $_.Extent.StartOffset -gt $script:agComplete[0].Extent.EndOffset -and $_.Extent.EndOffset -lt $script:agHosts[0].Extent.StartOffset })
+        $between.Count | Should -Be 0 -Because 'any banner line printed in between would push the gap line away from the complete line it qualifies'
+    }
+
+    It 'logs the same line as a WARN, in no profile branch, after the Run complete line' {
+        $script:agLogs.Count | Should -Be 1 -Because 'one Write-Log reads the variable'
+        $named = Get-AgNamedArguments $script:agLogs[0]
+        $named.ContainsKey('Level') | Should -BeTrue
+        $named['Level'].Value | Should -BeExactly 'WARN'
+        $script:agRunComplete.Count | Should -Be 1
+        $script:agLogs[0].Extent.StartOffset | Should -BeGreaterThan $script:agRunComplete[0].Extent.EndOffset
+        Test-AgInProfileBranch $script:agLogs[0] | Should -BeFalse
+    }
+}

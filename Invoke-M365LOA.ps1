@@ -1709,6 +1709,13 @@ if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
     Write-Host "`n===========================================" -ForegroundColor DarkGray
 }
 Write-Host "  M365 License Optimization Assessment complete" -ForegroundColor Green
+# Analysis gaps (users skipped after an error, scenario evaluations that threw) were warned about in the middle of the
+# run only, and this banner said "complete" in green whatever the counts were. Banner only: the same Write-Host in
+# BOTH profiles (never Write-Verbose -- a gap is exactly what a Secure operator has to see), and a WARN log line below.
+$analysisGapLine = Get-LoaAnalysisGapLine -UserFailCount $userFailCount -UserCount $userCount -ScenarioErrorTotal $scenarioErrorTotal
+if ($analysisGapLine) {
+    Write-Host "  $analysisGapLine" -ForegroundColor Yellow
+}
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
     Write-Verbose -Message "  Tenant: $tenantDisplayName"
     Write-Verbose -Message "  Users: $($userRows.Count) analyzed ($licensedCount licensed)"
@@ -1728,6 +1735,7 @@ if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
 
 Write-Log "==========================================="
 Write-Log "Run complete: $($userRows.Count) users, $licensedCount licensed, savings=$([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))"
+if ($analysisGapLine) { Write-Log $analysisGapLine -Level WARN }
 Write-Log "==========================================="
 
 } finally {

@@ -5764,7 +5764,17 @@ function Initialize-SkuData {
             }
             if ($jsonData.PSObject.Properties['skuMonthlyPricesEUR']) {
                 foreach ($prop in $jsonData.skuMonthlyPricesEUR.PSObject.Properties) {
-                    $skuMonthlyPrices[$prop.Name] = [decimal]$prop.Value
+                    $_jsonPrice = [decimal]$prop.Value
+                    # The JSON price block wins over the CSV (last-wins, kept). When it changes a price the CSV
+                    # already holds, say so in the log, as the CSV's own duplicate-partnumber case above does: a
+                    # silent override lets a catalogue figure decide savings math without anyone having chosen it.
+                    # An equal price is no override, and a part number only in the JSON is an addition.
+                    if ($skuMonthlyPrices.ContainsKey($prop.Name) -and $skuMonthlyPrices[$prop.Name] -ne $_jsonPrice) {
+                        $_csvText  = $skuMonthlyPrices[$prop.Name].ToString('0.00##', [System.Globalization.CultureInfo]::InvariantCulture)
+                        $_jsonText = $_jsonPrice.ToString('0.00##', [System.Globalization.CultureInfo]::InvariantCulture)
+                        Write-Log -Message "SKU pricing: M365SkuData.json skuMonthlyPricesEUR overrides the CSV list price for partnumber '$($prop.Name)' (EUR $_csvText in the CSV vs EUR $_jsonText in the JSON) - last-wins, using the JSON price, EUR $_jsonText." -Level WARN
+                    }
+                    $skuMonthlyPrices[$prop.Name] = $_jsonPrice
                 }
             }
             $skuDataLoaded = $true
@@ -10498,6 +10508,45 @@ function Get-LoaCountPhrase {
     return "$Count $Plural"
 }
 
+function Get-LoaAnalysisGapLine {
+    <#
+        .SYNOPSIS
+        ONE plain sentence for the run's closing banner and log when the analysis had holes, or ''
+        when it had none.
+
+        .DESCRIPTION
+        The orchestrator counts the users whose analysis threw (skipped; the run goes on) and the
+        scenario evaluations that threw (left out; the user keeps every other finding). Each had its
+        own yellow warning in the middle of the run, but the closing banner said "complete" in green
+        whatever the counts were, so a run with holes read as clean. This is the sentence the banner
+        and the log add under that line. Pure: the counts in, text out.
+
+        '' when both counts are 0, so a clean run's banner is exactly what it was. Otherwise one
+        sentence naming only the part or parts that happened, worded as the mid-run warnings word them
+        ("user(s)", "scenario evaluation(s)"), pointing at the log. There is no threshold: one failure
+        is a gap. The banner is the whole of it -- nothing here stops a run or changes an output.
+
+        .PARAMETER UserFailCount
+        Users whose per-user analysis threw and were skipped.
+
+        .PARAMETER UserCount
+        Users the per-user loop started on: the denominator of the user part.
+
+        .PARAMETER ScenarioErrorTotal
+        Scenario evaluations that threw across the run (ScenarioEngine's Get-ScenarioErrorTotal).
+    #>
+    param(
+        [int]$UserFailCount,
+        [int]$UserCount,
+        [int]$ScenarioErrorTotal
+    )
+    $parts = [System.Collections.Generic.List[string]]::new()
+    if ($UserFailCount -gt 0) { $parts.Add("$UserFailCount of $UserCount user(s) were skipped after an error") }
+    if ($ScenarioErrorTotal -gt 0) { $parts.Add("$ScenarioErrorTotal scenario evaluation(s) failed and were left out") }
+    if ($parts.Count -eq 0) { return '' }
+    return ('Analysis gaps: ' + ($parts -join '; ') + ' -- details in the log.')
+}
+
 function Get-LicenseGroupNote {
     <#
         .SYNOPSIS
@@ -11462,6 +11511,7 @@ Export-ModuleMember -Function @(
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',
+    'Get-LoaAnalysisGapLine',
     'Get-LicenseGroupNote',
     'Get-LoaLicenseStateEvidence',
     'Get-LicenseGraceDecision',
