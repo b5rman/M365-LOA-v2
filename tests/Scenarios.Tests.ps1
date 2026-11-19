@@ -20442,6 +20442,22 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Not -BeLike '*Teams Unbundling option*'
+    }
+
+    It 'CALLING_PLAN_SHELFWARE names a co-fired TEAMS_UNBUNDLING as a compatible suite option (text-only)' {
+        $tuSentence = 'A separate Teams Unbundling option also appears in this assessment -- that suite swap and reclaiming this calling plan address different licences and fit together.'
+        $ctx = New-B4CallingPlanContext
+        $gateOff = @((& $script:b4s105.Evaluate $ctx @{} $script:b4Tenant) | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })[0]
+        $stubPrior = @{ 'TEAMS_UNBUNDLING' = @([PSCustomObject]@{ Tag = 'TEAMS_UNBUNDLING'; Savings = [decimal]100; Tier = 2; Text = 'prior' }) }
+        $gateOn = @((& $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant) | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })[0]
+        $gateOff | Should -Not -BeNullOrEmpty
+        $gateOn | Should -Not -BeNullOrEmpty
+        $gateOff.Text | Should -Not -BeLike '*Teams Unbundling option*'
+        $gateOn.Text | Should -BeLike "*$tuSentence*"
+        $gateOn.Savings | Should -Be $gateOff.Savings
+        $gateOn.Confidence | Should -Be $gateOff.Confidence
+        $gateOn.Tier | Should -Be $gateOff.Tier
     }
 
     It 'Suppresses CALLING_PLAN_SHELFWARE when DORMANT already fired' {
@@ -51890,7 +51906,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
                 # this downgrade are alternatives, which is verbatim the reading 255's own
                 # BF-160 comment block records.
                 #
-                # THE BAN STAYS BLANKET; ONLY THE AUDITED LINE IS EXEMPT. A first attempt
+                # THE BAN STAYS BLANKET; ONLY THE AUDITED e5Xref LINE IS EXEMPT. A first attempt
                 # restated the ban as a SHAPE regex ("ContainsKey\('E5_CONSOLIDATION'\)[^{]*
                 # \{\s*return") and that had a real hole: [^{]* cannot cross an intervening
                 # brace, and the repo's DOMINANT savings-aware defer idiom contains one --
@@ -51898,8 +51914,9 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
                 #         (@($priorResults['E5_CONSOLIDATION'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
                 # -- because of the Where-Object scriptblock. Measured, not reasoned about: the
                 # naive one-liner was caught and the form a developer would actually write was
-                # NOT. A shape regex would also have relaxed the guard for 256 and 185, neither
-                # of which ever needed relaxing; only the one reviewed use in 255 did.
+                # NOT. A shape regex would also have relaxed the guard for 185. The audited
+                # text-only cross-reference (e5Xref) is the permitted form -- 255/190 first,
+                # then 256 (scenario-logic-text audit M4).
                 #
                 # So: scan LINE-WISE, blanket-ban the token, and exempt only a line that also
                 # carries the audited cross-reference variable. Any other construction on any
@@ -58256,23 +58273,73 @@ Describe 'PR-A A12 -- coherence wording' {
             $rec.Text | Should -BeLike "*$script:a12XrefSentence*"
         }
 
-        It 'TWINS: 190 and 255 carry the byte-identical cross-reference sentence, spliced at every arm' {
+        It 'TWINS: 190, 255 and 256 carry the byte-identical cross-reference sentence, spliced at every arm' {
             $src190 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\190-Arbitrage.ps1" -Raw
             $src255 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+            $src256 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\256-ExoOnlyDowngrade.ps1" -Raw
             $src190.Length | Should -BeGreaterThan 3000
             $src255.Length | Should -BeGreaterThan 3000
+            $src256.Length | Should -BeGreaterThan 3000
             $src190 | Should -BeLike "*$script:a12XrefSentence*"
             $src255 | Should -BeLike "*$script:a12XrefSentence*"
-            # Every arm that renders an E3 -> E1 card carries the splice: 2 in 190, 5 in 255.
-            # A brief that names "the arms" understates the count, and missing one leaves the
-            # contradiction live on that path. Counted on the BRACED form, which is the splice
-            # form: a bare $e5Xref190 followed by a letter is parsed by PowerShell as ONE
-            # variable name ($e5Xref190Potential), silently swallowing the next word -- the
-            # exact defect this pin would otherwise fail to distinguish from a correct splice.
+            $src256 | Should -BeLike "*$script:a12XrefSentence*"
+            # Every arm that renders the card carries the splice: 2 in 190, 5 in 255, 3 in 256
+            # (CPC + booked + review). Counted on the BRACED form, which is the splice form: a
+            # bare $e5Xref190 followed by a letter is parsed by PowerShell as ONE variable
+            # name ($e5Xref190Potential), silently swallowing the next word -- the exact
+            # defect this pin would otherwise fail to distinguish from a correct splice.
             ([regex]::Matches($src190, [regex]::Escape('${e5Xref190}'))).Count | Should -Be 2
             ([regex]::Matches($src255, [regex]::Escape('${e5Xref255}'))).Count | Should -Be 5
+            ([regex]::Matches($src256, [regex]::Escape('${e5Xref256}'))).Count | Should -Be 3
             $src190 | Should -Match '\$e5Xref190 = if \(\$priorResults\.ContainsKey'
             $src255 | Should -Match '\$e5Xref255 = if \(\$priorResults\.ContainsKey'
+            $src256 | Should -Match '\$e5Xref256 = if \(\$priorResults\.ContainsKey'
+        }
+
+        It '256: the cross-reference renders on a REAL chained 085 E5_CONSOLIDATION and precedes the money sentence' {
+            # Email-only SPE_E3 + POWER_BI_PRO: 085 takes its "not cheaper" E5_CONSOLIDATION
+            # arm; 256 still offers the Exchange-only downgrade. TEXT-ONLY -- money unchanged.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+            $gateOff = @((Invoke-Scenarios -Scenarios @($s256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }))[0]
+            $gateOnResults = @(Invoke-Scenarios -Scenarios @($script:a12s085, $s256) -Context $ctx -TenantContext (New-TestTenantContext))
+            @($gateOnResults | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1 -Because '085 must genuinely fire or this chain proves nothing'
+            $gateOn = @($gateOnResults | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $gateOff | Should -Not -BeNullOrEmpty
+            $gateOn | Should -Not -BeNullOrEmpty
+            $gateOff.Text | Should -Not -BeLike "*A separate E5 consolidation option*"
+            $gateOn.Text | Should -BeLike "*$script:a12XrefSentence*"
+            Assert-A12MoneyEqual (Get-A12Money $gateOff) (Get-A12Money $gateOn) 'B3 256 gate off vs on'
+            $gateOn.Savings | Should -BeGreaterThan 0
+            $xrefAt = $gateOn.Text.IndexOf($script:a12XrefSentence)
+            $moneyAt = $gateOn.Text.IndexOf('Potential annual savings:')
+            $moneyAt | Should -BeGreaterThan -1
+            $xrefAt | Should -BeLessThan $moneyAt -Because 'money-last: the cross-reference goes BEFORE the money sentence'
+        }
+
+        It '255: STALE_SIGNIN co-fire gets a soft hygiene cross-reference and moves no money' {
+            $staleSentence = 'A separate Stale Sign-In review also appears in this assessment -- that review is about sign-in hygiene, and this downgrade is a license option beside it, not a contradiction of it.'
+            $staleStub = New-B3wTagStub -Tag 'STALE_SIGNIN' -Savings ([decimal]0) -Priority 45
+            $ctx = New-A12E3Ctx @('SPE_E3')
+            $gateOff = @(Invoke-Scenarios -Scenarios @($script:a12s255) -Context $ctx -TenantContext (New-TestTenantContext))[0]
+            $gateOn = @(Invoke-Scenarios -Scenarios @($staleStub, $script:a12s255) -Context $ctx -TenantContext (New-TestTenantContext) |
+                Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $gateOff.Tag | Should -Be 'E3_TO_E1'
+            $gateOn | Should -Not -BeNullOrEmpty
+            $gateOff.Text | Should -Not -BeLike '*Stale Sign-In review*'
+            $gateOn.Text | Should -BeLike "*$staleSentence*"
+            Assert-A12MoneyEqual (Get-A12Money $gateOff) (Get-A12Money $gateOn) '255 STALE soft xref gate off vs on'
+            $gateOn.Savings | Should -BeGreaterThan 0
+            # Source pin: every arm that carries ${e5Xref255} also carries ${staleXref255}.
+            $src255 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+            ([regex]::Matches($src255, [regex]::Escape('${staleXref255}'))).Count | Should -Be 5
         }
     }
 
