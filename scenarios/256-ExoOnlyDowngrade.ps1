@@ -896,8 +896,10 @@
         # so this card stays live -- but without the sentence 255/190 already carry, the
         # Assessment reads upgrade-to-E5 and Exchange-only downgrade as additive. BYTE-IDENTICAL
         # to $e5Xref255 / $e5Xref190 (twins rule). Leading space outside, trailing space inside.
-        # Changes no figure, Confidence, Tier or FlaggedSkus. The SOURCE PIN in
-        # Scenarios.Tests.ps1 permits ContainsKey('E5_CONSOLIDATION') ONLY on an e5Xref line.
+        # Changes no figure, Confidence, Tier or FlaggedSkus.
+        # CONTRACT: ContainsKey('E5_CONSOLIDATION') is forbidden on 256 except on this e5Xref
+        # line (BF-138 SOURCE PIN + BF-160 SOURCE PIN). Never put it in the presence chain or
+        # a collection/return guard.
         $e5Xref256 = if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) {
             "A separate E5 consolidation option appears in this assessment -- that option and this downgrade are alternative directions for this account's suite licensing, not additive actions. "
         } else { "" }

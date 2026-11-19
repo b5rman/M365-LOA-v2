@@ -49751,11 +49751,20 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
             foreach ($kept in @('BIZ_DOWNGRADE', 'E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX')) {
                 $presenceChain | Should -Match "ContainsKey\('$kept'\)" -Because "$kept was not in scope and must stay exactly as it was"
             }
-            # FRONTLINE_BLOCKED and E5_CONSOLIDATION are DROPPED outright, so unlike the
-            # upgraded terms they must not appear anywhere in the file -- not even as a
-            # collection guard.
+            # FRONTLINE_BLOCKED stays DROPPED outright (whole-file ban) -- no soft-xref path.
             $src | Should -Not -Match "ContainsKey\('FRONTLINE_BLOCKED'\)"
-            $src | Should -Not -Match "ContainsKey\('E5_CONSOLIDATION'\)"
+            # E5_CONSOLIDATION left the presence/defer list (BF-160), but the audited text-only
+            # cross-reference ($e5Xref256) may name it -- same exemption BF-160's SOURCE PIN
+            # grants for 255/190/256. Presence chain above already proves it is not a bare
+            # return term. Line-wise: every ContainsKey('E5_CONSOLIDATION') must sit on an
+            # e5Xref line (never a collection guard or return $null).
+            $e5ConsolHits256 = 0
+            foreach ($srcLine in ($src -split "`r?`n")) {
+                if ($srcLine -notmatch "ContainsKey\('E5_CONSOLIDATION'\)") { continue }
+                $e5ConsolHits256++
+                $srcLine | Should -Match 'e5Xref' -Because "256: E5_CONSOLIDATION may only appear on the audited e5Xref soft-xref line -- this line is something else"
+            }
+            $e5ConsolHits256 | Should -BeGreaterThan 0 -Because 'non-vacuity: 256 must carry the e5Xref soft-xref that names E5_CONSOLIDATION'
 
             $pickIdx = $src.IndexOf('$userSuite = @($suiteCandidates')
             $pickIdx | Should -BeGreaterThan 0
@@ -51921,10 +51930,9 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
                 # So: scan LINE-WISE, blanket-ban the token, and exempt only a line that also
                 # carries the audited cross-reference variable. Any other construction on any
                 # other line -- suppression, collection guard, compound, multi-line, or a shape
-                # nobody has thought of yet -- fails at the ORIGINAL strength. This also puts
-                # this guard back in agreement with the whole-file blanket ban 256 already
-                # carries (see 'FRONTLINE_BLOCKED and E5_CONSOLIDATION are DROPPED outright'),
-                # which said "not even as a collection guard" while this one had gone soft.
+                # nobody has thought of yet -- fails at the ORIGINAL strength. BF-138's 256
+                # SOURCE PIN uses the same e5Xref-line exemption for E5_CONSOLIDATION (FRONTLINE_BLOCKED
+                # stays a hard whole-file ban there).
                 #
                 # The invariant that actually matters is pinned BEHAVIOURALLY, at full
                 # strength, by the three 'NO-OP EVIDENCE: E5_CONSOLIDATION suppresses at NO
