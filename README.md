@@ -116,7 +116,7 @@ pwsh -File .\Invoke-M365LOA.ps1
 | Microsoft.Graph.Reports | Yes | Usage report downloads |
 | Microsoft.Graph.Identity.DirectoryManagement | Yes | SKU inventory, admin roles |
 | ExchangeOnlineManagement | Optional | Mailbox, archive, Defender for Office 365 and Purview data; without it those checks are skipped. Version 3.7.2 is recommended: 3.9.x has a known `Connect-IPPSSession` regression and the run warns about it |
-| ImportExcel | Optional | The two Excel workbooks; without it they are not written, and every other output still is |
+| ImportExcel | Optional | The two Excel workbooks; without it they are not written, and every other output still is. Required with `-OutputProfile Secure`, which stops before connecting when it is missing |
 
 If a required module is missing, the run **stops with an error** listing the `Install-Module`
 commands to run; install them and run again.
@@ -187,7 +187,9 @@ Each setup run writes a timestamped log to a `Logs` folder next to the script; i
 cannot be written, the run says so and carries on without a log. The log holds the tenant's own
 ids, so it stays on the machine that ran the setup and is not part of the auditor package. The run
 ends with a banner that names any permission or role it could not grant or could not confirm;
-`App-Registration-Details.txt` in the package has the line for each.
+`App-Registration-Details.txt` in the package has the line for each. The package also holds the
+certificate as a password-protected PFX file: use a long, random password when the setup script
+asks for it, and send that password by a different channel than the package.
 
 ## Usage
 
@@ -217,6 +219,7 @@ ends with a banner that names any permission or role it could not grant or could
 |-----------|---------|-------------|
 | `-ReportPeriod` | D90 | Usage window: D7, D30, D90, D180 |
 | `-OutputFolder` | `<script folder>\output` | Folder for output files (created if missing) |
+| `-OutputProfile` | Standard | `Standard` or `Secure`. `Secure` writes a separate run folder with three customer deliverables, prints a concise console and needs the ImportExcel module; see [Standard and Secure output profiles](#standard-and-secure-output-profiles) |
 | `-InactiveSignInDays` | 30 | Days without sign-in before an account counts as dormant (1-365) |
 | `-SignInMaxConcurrency` | 4 | Simultaneous non-interactive sign-in log queries (1-8). Lower it only if a tenant returns throttling errors on that endpoint; raising it does not help, because Microsoft's rate limit for this data sets the ceiling |
 | `-SkipEXO` | Off | Run without Exchange Online (no mailbox type, litigation hold or Defender for Office 365 data) |
@@ -224,7 +227,7 @@ ends with a banner that names any permission or role it could not grant or could
 | `-MaxArchiveMailboxes` | 2000 | Cap on the archive mailboxes to measure. If more are selected, the whole archive-size stage is skipped before any mailbox statistics call |
 | `-SkipPbiActivity` | Off | Skip the Power BI activity log. The Power BI activity check is skipped; the SKU-only Power BI checks remain |
 | `-SkipAuditLog` | Off | Skip the Purview audit log (Power Apps, Power Automate and Copilot activity). No audit search is submitted and the audit-log columns stay blank (unread) |
-| `-AuditLogWaitMinutes` | 15 | Minutes the run may spend reading the audit searches back once the sign-in log stage has finished (1-180). No new request starts after that; a request already running can end later (the Graph SDK's own timeout per call is 5 minutes). What was read is kept; what was not read stays blank, never zero, and a warning names each area not read completely |
+| `-AuditLogWaitMinutes` | 15 (90 with `-OutputProfile Secure`) | Minutes the run may spend reading the audit searches back once the sign-in log stage has finished (1-180). No new request starts after that; a request already running can end later (the Graph SDK's own timeout per call is 5 minutes). What was read is kept; what was not read stays blank, never zero, and a warning names each area not read completely |
 | `-AuditLogMaxInFlight` | 40 | Most audit searches submitted at once (1-50). Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications |
 | `-PowerPlatformAuditCoverageConfirmed` | Off | The consultant's statement that the customer confirmed every relevant production environment logs to Purview for the audit window; get that confirmation before passing it. The run logs the statement. It is necessary, not sufficient, for an absence of activity to count as a measured zero: audit ingestion confirmed on, a complete read, an observed pipeline and a confirmed area are needed too (an area is confirmed only once a probe run has proved its operation names) |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip the Security & Compliance stage (DLP, sensitivity labels, retention) |
@@ -243,7 +246,10 @@ Two notes on the audit-log switches:
 
 A full run writes up to 15 files with a timestamp suffix. The orchestrator builds the internal
 workbook and then runs the five post-processors itself. Each post-processor is wrapped in
-try/catch, so one that fails logs a warning and does not stop the others.
+try/catch, so one that fails logs a warning and does not stop the others. This list is the
+`Standard` profile; `-OutputProfile Secure` does not produce files 4, 13 and 15 and keeps the
+others in a run folder (see
+[Standard and Secure output profiles](#standard-and-secure-output-profiles)).
 
 | # | File | Description |
 |---|------|-------------|
@@ -294,6 +300,9 @@ deliverable in this pipeline that is safe to share outside the engagement.
 
 ## Output Pipeline
 
+The diagram shows the default `Standard` profile; the `Secure` profile is described under
+[Standard and Secure output profiles](#standard-and-secure-output-profiles), after the diagram.
+
 ```
 Invoke-M365LOA.ps1  (orchestrator)
 │
@@ -336,6 +345,28 @@ postprocess/M365-MakeXLS.ps1 (reads the CSVs → rebuilds the XLSX without a new
 └── M365_LicenseOptimization_<ts>.xlsx
 ```
 
+### Standard and Secure output profiles
+
+`Standard` (the default) is the pipeline above. `Secure` creates a run folder with a unique name
+under the output folder, holding a `working` folder and a `deliverables` folder:
+
+| File | Standard | Secure |
+|------|----------|--------|
+| Heatmap dashboard, HTML (file 11; not with `-NoHeatmap`) | Output folder | `deliverables` |
+| Customer-facing Excel summary (file 12) | Output folder | `deliverables` |
+| Remediation plan, HTML (file 14) | Output folder | `deliverables` |
+| Assessment report, Word (file 13) | Output folder | Not produced |
+| Remediation proposal, Word (file 15) | Output folder | Not produced |
+| Summary text (file 4) | Output folder | Not produced |
+| The CSVs, run log and full workbook (files 1-3 and 5-10) | Output folder | `working` |
+
+`Secure` also prints a concise console (most progress lines go to the verbose stream or are not
+printed) and needs the ImportExcel module: without it the run stops before it connects. If a
+deliverable cannot be generated, the others are still tried and the run ends with an error after
+the usual cleanup (the privacy restore if requested, the disconnect), with the completed files
+left in `deliverables`; under `Standard` a failed post-processor is logged as a warning and the
+run completes. The runtime packaging contract is in [packaging/README.md](packaging/README.md).
+
 ## Performance
 
 License processing happens in memory, with no Graph call per user. The run time depends on:
@@ -346,8 +377,8 @@ License processing happens in memory, with no Graph call per user. The run time 
   per tenant; the run sends four at a time paced to that average, so about 100 candidates take
   4-5 minutes. Tenants without Entra ID P1/P2, or without consent, skip the stage and add no time.
 - **The Purview audit log** -- the searches run in the background during collection; once the
-  sign-in stage has finished the run waits at most `-AuditLogWaitMinutes` (15 by default) to read
-  them back.
+  sign-in stage has finished the run waits at most `-AuditLogWaitMinutes` (15 by default, 90
+  with `-OutputProfile Secure`) to read them back.
 - **Archive sizes** -- one statistics call per selected archive mailbox, capped by
   `-MaxArchiveMailboxes`.
 
@@ -479,6 +510,16 @@ LICENSE                                  # Licence terms
   - Move or archive the `output` folder (CSVs, XLSX, HTML, Word documents, the run log) to wherever
     the engagement's customer data is kept, and remove it from any local or shared location it is
     not meant to stay in
+  - Delete the app registration the setup script created (`M365 License Optimization Audit` by
+    default) in the Microsoft Entra admin center, or at least its certificates, once the final run
+    is done -- this is what ends the audit's access; each certificate also expires by itself three
+    months after it was created, which is a backstop, not the close-out
+  - Remove the certificate and its private key from every certificate store it was installed in,
+    identified by its thumbprint (the `CertificateThumbprint` in `LOA-Connection.json`): the setup
+    script leaves it in `Cert:\CurrentUser\My` on the machine where it ran, so the audit can be
+    re-run, and the auditor's machine holds it too if the PFX was imported there
+  - Delete or vault every copy of the PFX file and of the auditor package ZIP, and do not keep the
+    PFX password next to them
   - Never send a standard deliverable, a screenshot of one, or the log file outside the engagement
     team -- see [Sharing Deliverables Outside the Engagement](#sharing-deliverables-outside-the-engagement)
     for the one file that is safe to hand over (the remediation plan's `-DemoOutput` file) and the
