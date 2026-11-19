@@ -960,6 +960,8 @@ if ($LogoPath) {
 }
 
 & node @nodeArgs
+# node's exit code, kept for the failure message below
+$nodeExit = $LASTEXITCODE
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "Report saved to: $docxPath" -ForegroundColor Green
@@ -973,4 +975,6 @@ if ($LASTEXITCODE -eq 0) {
     }
 } else {
     Write-Host "Report generation failed. JSON data preserved at: $jsonPath" -ForegroundColor Red
+    # Stop here: the orchestrator logs a script that throws nothing as generated. The payload stays on disk for diagnosis.
+    throw "generate-report.js failed (exit $nodeExit). JSON data preserved at: $jsonPath"
 }
