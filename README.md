@@ -124,8 +124,9 @@ commands to run; install them and run again.
 ### Node.js and Word
 
 The two Word deliverables are built with Node.js and the `docx` package. Node.js must be on the
-path; the first run installs `docx` (major version 9) into the repository's `node_modules` folder
-if it is missing. Microsoft Word is optional: when it is installed, it refreshes each document's
+path; the first run installs `docx` (exactly version 9.6.1) into the repository's `node_modules`
+folder if it is missing, and a run on which that fails ends as incomplete. Microsoft Word is
+optional: when it is installed, it refreshes each document's
 Table of Contents after generation (see [Notes](#notes)).
 
 ### Graph API Permissions
@@ -364,8 +365,12 @@ under the output folder, holding a `working` folder and a `deliverables` folder:
 printed) and needs the ImportExcel module: without it the run stops before it connects. If a
 deliverable cannot be generated, the others are still tried and the run ends with an error after
 the usual cleanup (the privacy restore if requested, the disconnect), with the completed files
-left in `deliverables`; under `Standard` a failed post-processor is logged as a warning and the
-run completes. The runtime packaging contract is in [packaging/README.md](packaging/README.md).
+left in `deliverables`. Under `Standard`, a Word document (file 13 or 15) that cannot be generated
+ends the run with `Assessment run INCOMPLETE`, a list of what failed and an error, after the CSVs,
+the workbook and the dashboard are written; a failed dashboard, customer workbook or remediation
+dashboard is logged as a warning and the run completes. In both profiles the closing banner adds
+an `Analysis gaps:` line when users were skipped after an error or scenario evaluations failed.
+The runtime packaging contract is in [packaging/README.md](packaging/README.md).
 
 ## Performance
 
@@ -456,7 +461,7 @@ postprocess/
   M365-MakeXLS.ps1                       # Standalone: rebuild the XLSX from CSVs without a new run
 report/
   docx-brand.js                          # The house Word template as code, shared by both Word builders
-  generate-report.js                     # Word builder for the assessment (Node.js, docx 9)
+  generate-report.js                     # Word builder for the assessment (Node.js, docx 9.6.1)
   remediation-doc.js                     # Word builder for the remediation proposal
 data/
   M365SkuData.json                       # SKU reference data (names, suite maps, capabilities, aliases)
@@ -541,7 +546,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.235**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.236**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
