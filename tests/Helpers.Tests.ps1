@@ -14396,3 +14396,188 @@ Describe 'The licence-state helpers -- exports, no clock of their own, and the z
         { & { Set-StrictMode -Version Latest; $o = [pscustomobject]@{}; $o.Missing } } | Should -Throw
     }
 }
+
+# ============================================================
+# SF-2: the completion banner states analysis gaps. Get-LoaAnalysisGapLine is the pure half: the counts the orchestrator already keeps
+# (users whose analysis threw, users it started on, scenario evaluations that threw) in, ONE plain sentence out, and '' for a clean run.
+# The orchestrator's wiring (the call, the Write-Host in both output profiles, the WARN log line) is pinned from its AST in
+# tests/OrchestratorGuards.Tests.ps1. Banner only: no parameter, no threshold, nothing that stops a run.
+# ============================================================
+Describe 'Get-LoaAnalysisGapLine -- the completion banner states analysis gaps (SF-2)' {
+    It 'is exported by Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-LoaAnalysisGapLine') | Should -BeTrue
+    }
+
+    It 'gives an empty string, never $null, when no user and no scenario evaluation failed: <Users> users' -ForEach @(
+        @{ Users = 0 }
+        @{ Users = 1 }
+        @{ Users = 500 }
+    ) {
+        $line = Get-LoaAnalysisGapLine -UserFailCount 0 -UserCount $Users -ScenarioErrorTotal 0
+        $line | Should -BeOfType ([string])
+        $line | Should -BeExactly ''
+    }
+
+    It 'names only the user part when only users failed' {
+        $line = Get-LoaAnalysisGapLine -UserFailCount 3 -UserCount 500 -ScenarioErrorTotal 0
+        $line | Should -BeExactly 'Analysis gaps: 3 of 500 user(s) were skipped after an error -- details in the log.'
+        $line | Should -Not -Match 'scenario'
+    }
+
+    It 'names only the scenario part when only scenario evaluations failed' {
+        $line = Get-LoaAnalysisGapLine -UserFailCount 0 -UserCount 500 -ScenarioErrorTotal 7
+        $line | Should -BeExactly 'Analysis gaps: 7 scenario evaluation(s) failed and were left out -- details in the log.'
+        $line | Should -Not -Match 'user'
+    }
+
+    It 'names both parts in one sentence when both happened, users first' {
+        $line = Get-LoaAnalysisGapLine -UserFailCount 3 -UserCount 500 -ScenarioErrorTotal 7
+        $line | Should -BeExactly 'Analysis gaps: 3 of 500 user(s) were skipped after an error; 7 scenario evaluation(s) failed and were left out -- details in the log.'
+    }
+
+    It 'carries the counts it was given, written as plain digits: <Failed> of <Users> users, <Scenarios> scenario evaluations' -ForEach @(
+        @{ Failed = 1; Users = 1; Scenarios = 0; Expected = 'Analysis gaps: 1 of 1 user(s) were skipped after an error -- details in the log.' }
+        @{ Failed = 12; Users = 3456; Scenarios = 0; Expected = 'Analysis gaps: 12 of 3456 user(s) were skipped after an error -- details in the log.' }
+        @{ Failed = 0; Users = 3456; Scenarios = 1; Expected = 'Analysis gaps: 1 scenario evaluation(s) failed and were left out -- details in the log.' }
+        @{ Failed = 41; Users = 120; Scenarios = 9876; Expected = 'Analysis gaps: 41 of 120 user(s) were skipped after an error; 9876 scenario evaluation(s) failed and were left out -- details in the log.' }
+    ) {
+        Get-LoaAnalysisGapLine -UserFailCount $Failed -UserCount $Users -ScenarioErrorTotal $Scenarios | Should -BeExactly $Expected
+    }
+
+    It 'is one line of plain ASCII, so the console and the log both carry it as one record' {
+        $line = Get-LoaAnalysisGapLine -UserFailCount 3 -UserCount 500 -ScenarioErrorTotal 7
+        $line | Should -Not -BeNullOrEmpty
+        $line | Should -Not -Match '[^ -~]' -Because 'a line break, a tab or a non-ASCII character would split or garble the log record'
+    }
+
+    It 'reads a negative count as no failure, never as a gap' {
+        Get-LoaAnalysisGapLine -UserFailCount -1 -UserCount 10 -ScenarioErrorTotal -5 | Should -BeExactly ''
+    }
+}
+
+# ============================================================
+# SF-8: the catalogue JSON's skuMonthlyPricesEUR block is read AFTER the pricing CSV and wins (last-wins, kept). When it changes a price
+# the CSV already holds, Initialize-SkuData now says so in the log -- a WARN through Write-Log, in the wording of the CSV's own
+# duplicate-partnumber case. Equal prices and part numbers only in the JSON stay silent, and nothing here fails the run. The shipped
+# catalogue has no such block today, so the path is dormant; the warning is cheap honesty about a figure nobody chose.
+# ============================================================
+Describe 'Initialize-SkuData -- a catalogue JSON price that overrides a CSV list price is logged (SF-8)' {
+    BeforeAll {
+        $script:sfpRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $global:LoaSfpLog = [System.Collections.Generic.List[object]]::new()
+        # Initialize-SkuData reports through Helpers' Write-Log (a line in the run's log file, not a console stream), so its calls
+        # are captured here; the global list is how the mock body, which runs in the module's scope, hands them back.
+        Mock Write-Log -ModuleName Helpers { if ($null -ne $global:LoaSfpLog) { $global:LoaSfpLog.Add(@{ Message = [string]$Message; Level = [string]$Level }) } }
+        # One load of two fixture files through the real Initialize-SkuData: the prices it built, the override lines it logged and every
+        # WARN it logged. Initialize-SkuData also sets the module-scope catalogue, so the shipped one is put back at once and every It
+        # starts with it in place.
+        function script:Read-SfpCatalogue {
+            param([string]$CsvText, [string]$JsonText, [string]$Name)
+            $csv = Join-Path $TestDrive "$Name.csv"
+            $json = Join-Path $TestDrive "$Name.json"
+            [System.IO.File]::WriteAllText($csv, $CsvText, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText($json, $JsonText, [System.Text.UTF8Encoding]::new($false))
+            $global:LoaSfpLog.Clear()
+            try {
+                $loaded = Initialize-SkuData -ScriptRoot $script:sfpRoot -PricingCsvPath $csv -SkuDataPath $json -WarningAction SilentlyContinue 6> $null
+                $captured = @($global:LoaSfpLog.ToArray())
+            } finally {
+                $null = Initialize-SkuData -ScriptRoot $script:sfpRoot -WarningAction SilentlyContinue 6> $null
+            }
+            return [pscustomobject]@{
+                Prices    = $loaded.MonthlyPrices
+                Overrides = @($captured | Where-Object { $_.Message -like '*overrides the CSV list price*' })
+                Warnings  = @($captured | Where-Object { $_.Level -eq 'WARN' })
+            }
+        }
+    }
+    AfterAll {
+        # The shipped catalogue back first, while the capture list still exists for the mock to write to.
+        $null = Initialize-SkuData -ScriptRoot $script:sfpRoot -WarningAction SilentlyContinue 6> $null
+        Remove-Variable -Name LoaSfpLog -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'a JSON price that differs from the CSV price wins, and exactly one WARN names the part number, both prices and the JSON value as the one used' {
+        $csv = @('SkuPartNumber,MonthlyPriceEUR', 'SKU_A,10.00') -join "`n"
+        $json = '{ "skuFriendlyNames": { "SKU_A": "Sku A" }, "skuMonthlyPricesEUR": { "SKU_A": 12.5 } }'
+        $read = Read-SfpCatalogue -CsvText $csv -JsonText $json -Name 'override'
+        $read.Prices.ContainsKey('SKU_A') | Should -BeTrue
+        $read.Prices['SKU_A'] | Should -BeOfType ([decimal])
+        $read.Prices['SKU_A'] | Should -Be ([decimal]12.5) -Because 'the JSON stays last-wins: it is not made to lose, only to say so'
+        $read.Overrides.Count | Should -Be 1
+        $read.Overrides[0].Level | Should -BeExactly 'WARN'
+        $read.Overrides[0].Message | Should -BeLike "*partnumber 'SKU_A'*"
+        $read.Overrides[0].Message | Should -BeLike '*EUR 10.00 in the CSV*'
+        $read.Overrides[0].Message | Should -BeLike '*EUR 12.50 in the JSON*'
+        $read.Overrides[0].Message | Should -BeLike '*using the JSON price, EUR 12.50.'
+    }
+
+    It 'an equal price in the JSON is no override: the price stands and no override is logged, even where the two numbers are written differently' {
+        $csv = @('SkuPartNumber,MonthlyPriceEUR', 'SKU_A,10.00') -join "`n"
+        $json = '{ "skuFriendlyNames": { "SKU_A": "Sku A" }, "skuMonthlyPricesEUR": { "SKU_A": 10 } }'
+        $read = Read-SfpCatalogue -CsvText $csv -JsonText $json -Name 'equal'
+        $read.Prices['SKU_A'] | Should -BeOfType ([decimal])
+        $read.Prices['SKU_A'] | Should -Be ([decimal]10)
+        $read.Overrides.Count | Should -Be 0 -Because '10 and 10.00 are the same price'
+    }
+
+    It 'a part number only in the JSON is an addition, not an override: its price is present, the CSV price beside it stands, and no override is logged' {
+        $csv = @('SkuPartNumber,MonthlyPriceEUR', 'SKU_A,10.00') -join "`n"
+        $json = '{ "skuFriendlyNames": { "SKU_B": "Sku B" }, "skuMonthlyPricesEUR": { "SKU_B": 7.25 } }'
+        $read = Read-SfpCatalogue -CsvText $csv -JsonText $json -Name 'jsononly'
+        $read.Prices.ContainsKey('SKU_B') | Should -BeTrue
+        $read.Prices['SKU_B'] | Should -BeOfType ([decimal])
+        $read.Prices['SKU_B'] | Should -Be ([decimal]7.25)
+        $read.Prices['SKU_A'] | Should -Be ([decimal]10.00)
+        $read.Overrides.Count | Should -Be 0 -Because 'nothing the CSV priced was changed'
+    }
+
+    It 'CONTROL: a catalogue without the skuMonthlyPricesEUR block leaves the CSV price standing and logs no override' {
+        $csv = @('SkuPartNumber,MonthlyPriceEUR', 'SKU_A,10.00') -join "`n"
+        $json = '{ "skuFriendlyNames": { "SKU_A": "Sku A" } }'
+        $read = Read-SfpCatalogue -CsvText $csv -JsonText $json -Name 'noblock'
+        $read.Prices['SKU_A'] | Should -BeOfType ([decimal])
+        $read.Prices['SKU_A'] | Should -Be ([decimal]10.00)
+        $read.Overrides.Count | Should -Be 0
+    }
+
+    It 'matches the part number without regard to case, as the price table does: the JSON still replaces the CSV row, and says so' {
+        $csv = @('SkuPartNumber,MonthlyPriceEUR', 'SKU_A,10.00') -join "`n"
+        $json = '{ "skuFriendlyNames": { "sku_a": "Sku A" }, "skuMonthlyPricesEUR": { "sku_a": 12.5 } }'
+        $read = Read-SfpCatalogue -CsvText $csv -JsonText $json -Name 'case'
+        $read.Prices['SKU_A'] | Should -Be ([decimal]12.5) -Because 'one entry, replaced: the table does not tell the two spellings apart'
+        $read.Overrides.Count | Should -Be 1 -Because 'a silent override under another spelling is the same override'
+        $read.Overrides[0].Message | Should -BeLike "*'sku_a'*"
+    }
+
+    It 'formats both prices with the invariant culture whatever the host culture: a comma-decimal host still reads 10.00 and 12.50' {
+        $csv = @('SkuPartNumber,MonthlyPriceEUR', 'SKU_A,10.00') -join "`n"
+        $json = '{ "skuFriendlyNames": { "SKU_A": "Sku A" }, "skuMonthlyPricesEUR": { "SKU_A": 12.5 } }'
+        $original = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('nl-NL')
+            $read = Read-SfpCatalogue -CsvText $csv -JsonText $json -Name 'culture'
+        } finally {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = $original
+        }
+        $read.Overrides.Count | Should -Be 1
+        $read.Overrides[0].Message | Should -BeLike '*EUR 10.00 in the CSV*'
+        $read.Overrides[0].Message | Should -BeLike '*EUR 12.50 in the JSON*'
+        $read.Overrides[0].Message | Should -Not -Match '[0-9],[0-9]' -Because 'a decimal comma in a price would read as a different number'
+    }
+
+    It 'one load with every case at once logs exactly one override per changed price, and no more: changed, equal, only in the JSON, only in the CSV' {
+        $csv = @('SkuPartNumber,MonthlyPriceEUR', 'SKU_A,10.00', 'SKU_B,5.00', 'SKU_C,8.70', 'SKU_E,2.10') -join "`n"
+        $json = '{ "skuFriendlyNames": { "SKU_A": "Sku A" }, "skuMonthlyPricesEUR": { "SKU_A": 12.5, "SKU_B": 5, "SKU_C": 9.99, "SKU_D": 3 } }'
+        $read = Read-SfpCatalogue -CsvText $csv -JsonText $json -Name 'mixed'
+        $read.Overrides.Count | Should -Be 2
+        @($read.Overrides | Where-Object { $_.Message -like "*partnumber 'SKU_A'*" }).Count | Should -Be 1
+        @($read.Overrides | Where-Object { $_.Message -like "*partnumber 'SKU_C'*" }).Count | Should -Be 1
+        @($read.Overrides | Where-Object { $_.Level -ne 'WARN' }).Count | Should -Be 0
+        $read.Prices['SKU_A'] | Should -Be ([decimal]12.5)
+        $read.Prices['SKU_B'] | Should -Be ([decimal]5)
+        $read.Prices['SKU_C'] | Should -Be ([decimal]9.99)
+        $read.Prices['SKU_D'] | Should -Be ([decimal]3)
+        $read.Prices['SKU_E'] | Should -Be ([decimal]2.10)
+    }
+}
