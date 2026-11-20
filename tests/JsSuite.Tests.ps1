@@ -177,7 +177,7 @@ if (-not $script:jsDiscovery.CanRun) {
         'the docx npm package is not installed'
     }
     Write-Warning ("tests/js (the Node suite for the two docx generators) is SKIPPED: $jsWhy" +
-        " -- install Node $($script:jsDiscovery.MinMajor)+ and run 'npm install docx@^9.6.1' in $($script:jsDiscovery.Root) to run it.")
+        " -- install Node $($script:jsDiscovery.MinMajor)+ and run 'npm install --no-save docx@9.6.1' in $($script:jsDiscovery.Root) to run it.")
 }
 
 Describe 'tests/js -- the Node test suite for the two docx generators' -Skip:(-not $script:jsDiscovery.CanRun) {

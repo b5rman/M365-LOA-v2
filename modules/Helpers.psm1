@@ -210,11 +210,76 @@ function New-RetryAttemptStopwatch {
     return [System.Diagnostics.Stopwatch]::StartNew()
 }
 
+function Get-RetryClockUtc {
+    <#
+    .SYNOPSIS
+        The current UTC time, as Invoke-GraphWithRetry reads it after a failed attempt to count an HTTP-date Retry-After from. Exists purely as a
+        mockable seam, like New-RetryAttemptStopwatch -- Pester cannot mock a static .NET property -- so a test can fix the instant, and move it
+        between the attempt and the wait.
+    #>
+    [OutputType([datetime])]
+    param()
+    return [datetime]::UtcNow
+}
+
+function Get-GraphRetryAfterDelay {
+    <#
+    .SYNOPSIS
+        The whole seconds a failed Graph response's Retry-After header asks for, or 0 when the response carries no usable one.
+    .DESCRIPTION
+        Two forms are read, the two RFC 9110 defines. A delay in seconds, digits alone (NumberStyles.None, invariant culture): a sign, a decimal
+        point, text, an empty value, non-ASCII digits and a number too large for an Int32 all read as 0, and a header of 0 is 0. An HTTP-date in the
+        IMF-fixdate form ('Fri, 20 Nov 2026 12:00:30 GMT'), counted from -Now: it is read as a DateTimeOffset with the 'r' format and the invariant
+        culture, so neither the culture nor the machine's time zone changes how it reads (another zone than GMT, the obsolete RFC 850 and asctime
+        forms and a wrong weekday are not read); the wait is the date minus -Now, rounded UP so it never ends before the date, and at least 1, so a
+        date at or before -Now is 0; a date beyond the Int32 range is clamped to the largest Int32. Without a -Now there is nothing to count a date
+        from and the answer is 0: this function never reads the clock, the caller passes its reading in. The header name is matched without regard
+        to case.
+        The caller applies its own back-off whenever the answer is not above 0.
+        A real response's header collection hands over every date its HTTP stack can parse (RFC 850, asctime and a zone offset too) as the
+        IMF-fixdate of the same instant, so such a date arrives in the one form read here (measured on pwsh 7.6.4 with a real HttpResponseMessage).
+        Modelled on Get-AuditLogRetryAfterDelay and Get-AuditLogHttpDateDelay (AuditLogCollection.psm1), which the audit-log lane keeps for itself.
+    .PARAMETER Response
+        The failed request's response: an HttpResponseMessage, or any object whose Headers hold Key/Value pairs. $null, an object without a Headers
+        collection and one with no Retry-After header give 0.
+    .PARAMETER Now
+        The clock reading the caller took after the failed attempt, converted with DateTime.ToUniversalTime(): a Kind Utc value is used as it is, a
+        Kind Local value is converted from local time, and a Kind Unspecified value is read as LOCAL time too, never as UTC. Pass a UTC reading (as
+        Get-RetryClockUtc gives) unless the machine's own zone is the one the reading was taken in. $null or omitted: a date gives 0.
+    .OUTPUTS
+        [int]
+    #>
+    [OutputType([int])]
+    param($Response, [Nullable[datetime]]$Now)
+
+    if ($null -eq $Response) { return 0 }
+    $headerProperty = $Response.PSObject.Properties['Headers']
+    if ($null -eq $headerProperty) { return 0 }
+    foreach ($header in $headerProperty.Value) {
+        if ($header.Key -ne 'Retry-After') { continue }
+        $text = [string]($header.Value | Select-Object -First 1)
+        $seconds = 0
+        if ([int]::TryParse($text, [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) { return $seconds }
+        if ($null -eq $Now) { return 0 }
+        $at = [datetimeoffset]::MinValue
+        # A DateTimeOffset parse of the 'r' format is GMT by definition: the offset comes out 0 whatever the style and whatever the machine's time zone
+        # (measured on pwsh 7.6.4 in a UTC+01:00 zone with every style tried, AssumeLocal included), where [datetime]::TryParseExact returns Utc, Local or
+        # Unspecified by style and is off by the zone's offset unless the styles are exactly right. AssumeUniversal says what is meant.
+        if (-not [datetimeoffset]::TryParseExact($text, 'r', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$at)) { return 0 }
+        # $at.UtcDateTime is UTC whatever the zone; only -Now can arrive in another Kind, so it alone is converted (an Unspecified reading is read as local time).
+        $waitSeconds = [math]::Ceiling(($at.UtcDateTime - $Now.ToUniversalTime()).TotalSeconds)
+        if ($waitSeconds -lt 1) { return 0 }
+        return [int][math]::Min($waitSeconds, [int]::MaxValue)
+    }
+    return 0
+}
+
 function Invoke-GraphWithRetry {
     <#
     .SYNOPSIS
         Calls Invoke-MgGraphRequest with exponential/Retry-After-aware retry on
-        429/5xx.
+        429/5xx. A Retry-After given in seconds or as an HTTP-date replaces the
+        back-off (Get-GraphRetryAfterDelay); every wait is capped at 120 seconds.
     .PARAMETER MinRetryDelaySeconds
         Optional floor under the computed retry wait (exponential backoff or a
         server Retry-After header, whichever applies) -- never shortens a longer
@@ -283,15 +348,12 @@ function Invoke-GraphWithRetry {
             $isRetryable = ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
             if ($isRetryable -and $attempt -le $MaxRetries) {
                 $retryAfter = $BaseDelaySeconds * [math]::Pow(2, $attempt - 1)
-                if ($_.Exception.Response -and $_.Exception.Response.Headers) {
-                    try {
-                        $raHeader = $_.Exception.Response.Headers | Where-Object { $_.Key -eq 'Retry-After' }
-                        if ($raHeader -and $raHeader.Value) {
-                            $parsedRA = [int]($raHeader.Value | Select-Object -First 1)
-                            if ($parsedRA -gt 0) { $retryAfter = $parsedRA }
-                        }
-                    } catch { }
-                }
+                # A Retry-After from the server replaces the back-off when it is usable: a whole number of seconds, or an HTTP-date counted from the
+                # clock reading taken HERE, after the failed attempt, so the wait ends AT the date and the time the attempt itself took is not slept a
+                # second time. The parser never reads the clock, and a header it cannot use (absent, text, a decimal, a date at or before now) answers 0,
+                # which keeps the back-off above.
+                $serverWait = Get-GraphRetryAfterDelay -Response $_.Exception.Response -Now (Get-RetryClockUtc)
+                if ($serverWait -gt 0) { $retryAfter = $serverWait }
                 if ($MinRetryDelaySeconds -gt 0) { $retryAfter = [math]::Max($retryAfter, $MinRetryDelaySeconds) }
                 $retryAfter = [math]::Min($retryAfter, 120)
                 Write-Log "Graph API throttled/error ($statusCode) on $Uri - retry $attempt/$MaxRetries in ${retryAfter}s" -Level WARN
@@ -11384,6 +11446,7 @@ Export-ModuleMember -Function @(
     'Write-Log',
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',
+    'Get-GraphRetryAfterDelay',
     'Read-GraphListComplete',
     'Test-EvidenceEnumerationComplete',
     'Get-Intensity',

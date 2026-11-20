@@ -6,6 +6,12 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- The Word reports install one exact docx version; a Retry-After date is honoured
+
+- The Word assessment report and the Word remediation proposal now install exactly version 9.6.1 of the `docx` package on a machine that does not have it, instead of the newest 9.x release. The install no longer writes a `package.json` or a `package-lock.json` into the tool folder, and a failed install names that exact version in the message that tells you how to install it by hand.
+- When Microsoft Graph throttles or fails a request and gives the wait as a date (`Retry-After: Wed, 21 Oct 2026 07:28:00 GMT`) instead of a number of seconds, the retry now waits until that date, up to the same 120-second limit, instead of using the audit's own back-off. A wait in seconds works as before. A value that is not a whole number of seconds, such as `1.5` or `+30`, is ignored and the audit's own back-off applies.
+- No assessment and no figure changes. Tests: 17,020 passed, 0 failed, 2 skipped of 17,022 across 88 files.
+
 ### Unreleased -- The closing banner states analysis gaps; a catalogue price that overrides the price list is logged
 
 - **The closing banner says when the analysis had gaps.** When users were skipped after an error,

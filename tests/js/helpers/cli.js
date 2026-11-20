@@ -33,7 +33,7 @@ if (!DOCX_PATH) {
   throw new Error(
     'the "docx" package is not installed under ' + REPO_ROOT + ', so generate-report.js ' +
     'and remediation-doc.js cannot be run. Install it in the repo root: ' +
-    'npm install docx@^9.6.1'
+    'npm install --no-save docx@9.6.1'
   );
 }
 

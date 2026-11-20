@@ -939,25 +939,38 @@ Describe 'Repo layout (R3) -- the post-processors reach the repository through i
         (Get-LayoutShape $path[0].Right) | Should -Be "Join-Path `$generatorDir $Generator" -Because 'the generator path is joined from the generator folder and its own file'
     }
 
-    It '<Script>: probes node_modules\docx at the repository root, not beside the generator or the script' -ForEach @(
+    # The install block moved out of the two wrappers into Install-LoaDocxPackage (modules/DocxFinalize.psm1): a wrapper hands $repoRoot to it, and the three
+    # properties this Describe pinned on the wrappers (the probe, npm's working directory, the folder named in the manual-install message) are pinned on the helper.
+    It '<Script>: hands $repoRoot to the shared docx install helper, and defines no $scriptDir' -ForEach @(
         @{ Script = 'M365-AssessmentDoc.ps1' }
         @{ Script = 'M365-RemediationDoc.ps1' }
     ) {
         $ast = Get-PostprocessAst $Script
-        $probe = Get-LayoutAssignment $ast 'docxModulePath'
-        $probe.Count | Should -Be 1
-        (Get-LayoutShape $probe[0].Right) | Should -Be 'Join-Path $repoRoot node_modules docx' -Because 'a probe under report/ or postprocess/ would run npm install there and create a second node_modules without a word'
+        $calls = Get-LayoutCommandNode $ast 'Install-LoaDocxPackage'
+        $calls.Count | Should -Be 1
+        (Get-LayoutShape $calls[0]) | Should -Be 'Install-LoaDocxPackage -RepositoryRoot $repoRoot' -Because 'the helper probes, runs npm in and names the folder it is given, and a folder under report/ or postprocess/ would grow a second node_modules without a word'
+        (Get-LayoutVariableNode $ast 'scriptDir').Count | Should -Be 0 -Because 'the old $scriptDir (the script folder) is gone'
     }
 
-    It '<Script>: runs npm install with the repository root as its working directory' -ForEach @(
-        @{ Script = 'M365-AssessmentDoc.ps1' }
-        @{ Script = 'M365-RemediationDoc.ps1' }
-    ) {
-        $ast = Get-PostprocessAst $Script
-        $push = Get-LayoutCommandNode $ast 'Push-Location'
+    It 'DocxFinalize.psm1: Install-LoaDocxPackage probes node_modules\docx under -RepositoryRoot, not beside the generator or the script' {
+        $parsed = Get-LayoutAstFromFile (Join-Path $script:repoRoot 'modules\DocxFinalize.psm1')
+        $parsed.Errors.Count | Should -Be 0
+        $helper = @((Get-LayoutNode $parsed.Ast ([System.Management.Automation.Language.FunctionDefinitionAst])) | Where-Object { $_.Name -eq 'Install-LoaDocxPackage' })
+        $helper.Count | Should -Be 1
+        $probe = Get-LayoutAssignment $helper[0].Body 'docxModulePath'
+        $probe.Count | Should -Be 1
+        (Get-LayoutShape $probe[0].Right) | Should -Be 'Join-Path $RepositoryRoot node_modules\docx' -Because 'a probe under report/ or postprocess/ would run npm install there and create a second node_modules without a word'
+    }
+
+    It 'DocxFinalize.psm1: Install-LoaDocxPackage runs npm install with -RepositoryRoot as its working directory' {
+        $parsed = Get-LayoutAstFromFile (Join-Path $script:repoRoot 'modules\DocxFinalize.psm1')
+        $parsed.Errors.Count | Should -Be 0
+        $helper = @((Get-LayoutNode $parsed.Ast ([System.Management.Automation.Language.FunctionDefinitionAst])) | Where-Object { $_.Name -eq 'Install-LoaDocxPackage' })
+        $helper.Count | Should -Be 1
+        $push = Get-LayoutCommandNode $helper[0].Body 'Push-Location'
         $push.Count | Should -Be 1
-        (Get-LayoutShape $push[0]) | Should -Be 'Push-Location $repoRoot' -Because 'npm install reads and writes package.json and node_modules in its working directory'
-        $commands = Get-LayoutNode $ast ([System.Management.Automation.Language.CommandAst])
+        (Get-LayoutShape $push[0]) | Should -Be 'Push-Location -LiteralPath $RepositoryRoot' -Because 'npm install reads and writes node_modules in its working directory'
+        $commands = Get-LayoutNode $helper[0].Body ([System.Management.Automation.Language.CommandAst])
         $installs = @($commands | Where-Object {
                 $_.CommandElements.Count -ge 2 -and $_.CommandElements[0] -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.CommandElements[0].Value -ieq 'npm' -and
                 $_.CommandElements[1] -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.CommandElements[1].Value -ieq 'install' })
@@ -965,20 +978,18 @@ Describe 'Repo layout (R3) -- the post-processors reach the repository through i
         $push[0].Extent.StartOffset | Should -BeLessThan $installs[0].Extent.StartOffset -Because 'the working directory is changed BEFORE npm install runs'
     }
 
-    It '<Script>: names $repoRoot in the manual-install message and defines no $scriptDir' -ForEach @(
-        @{ Script = 'M365-AssessmentDoc.ps1' }
-        @{ Script = 'M365-RemediationDoc.ps1' }
-    ) {
-        $ast = Get-PostprocessAst $Script
-        $errorCalls = Get-LayoutCommandNode $ast 'Write-Error'
-        $messages = @($errorCalls | Where-Object {
-                $_.CommandElements.Count -ge 2 -and $_.CommandElements[1] -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and $_.CommandElements[1].Value -like '*npm install*' })
+    It 'DocxFinalize.psm1: Install-LoaDocxPackage names -RepositoryRoot in the manual-install message' {
+        $parsed = Get-LayoutAstFromFile (Join-Path $script:repoRoot 'modules\DocxFinalize.psm1')
+        $parsed.Errors.Count | Should -Be 0
+        $helper = @((Get-LayoutNode $parsed.Ast ([System.Management.Automation.Language.FunctionDefinitionAst])) | Where-Object { $_.Name -eq 'Install-LoaDocxPackage' })
+        $helper.Count | Should -Be 1
+        $strings = Get-LayoutNode $helper[0].Body ([System.Management.Automation.Language.ExpandableStringExpressionAst])
+        $messages = @($strings | Where-Object { $_.Value -like '*npm install*' })
         $messages.Count | Should -Be 1 -Because 'one manual-install message'
-        $names = @($messages[0].CommandElements[1].NestedExpressions | ForEach-Object { Get-LayoutPlainName $_ })
-        $names | Should -Contain 'repoRoot' -Because 'the message tells the user where to run npm install'
-        $names | Should -Not -Contain 'scriptDir'
+        $names = @($messages[0].NestedExpressions | ForEach-Object { Get-LayoutPlainName $_ })
+        $names | Should -Contain 'RepositoryRoot' -Because 'the message tells the user where to run npm install'
         $names | Should -Not -Contain 'PSScriptRoot'
-        (Get-LayoutVariableNode $ast 'scriptDir').Count | Should -Be 0 -Because 'the old $scriptDir (the script folder) is gone'
+        $messages[0].Value | Should -BeLike '*Run ''npm install --no-save $pin'' manually in $RepositoryRoot then retry.*' -Because 'the sentence tells the user to run the install the helper runs, --no-save included: a plain npm install saves by default and writes the package.json this repository does not track'
     }
 
     It '<Script>: shows its command line with the postprocess path in its help examples' -ForEach @(

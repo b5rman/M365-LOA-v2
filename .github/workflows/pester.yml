@@ -116,8 +116,9 @@ jobs:
       # the produced document parts; it self-skips when node_modules/docx is absent, so this
       # install is what keeps that coverage running on a fresh runner (package.json is not
       # tracked, hence the explicit package name). The version is pinned EXACTLY, to 9.6.1:
-      # the wrappers' own range is `docx@^9.6.1`, so this is the lowest version they accept,
-      # and the suite runs against one known build instead of whichever 9.x is newest on the
+      # the wrappers install the same exact version (one constant in modules/DocxFinalize.psm1,
+      # kept equal to packaging/loa-runtime-contract.json by a test), so the suite runs against
+      # the build the wrappers install instead of whichever 9.x is newest on the
       # day. --ignore-scripts keeps every package lifecycle script (preinstall/install/
       # postinstall) off the owner's machine; nothing is lost, since none of docx 9.6.1's
       # dependencies declares one (checked).
