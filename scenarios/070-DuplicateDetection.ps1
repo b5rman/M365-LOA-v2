@@ -16,8 +16,14 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
         if (Test-DisabledForRemoval $priorResults) { return $null }
-        # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
-        # removal (zero workload activity) must not also get a partial duplicate-removal rec.
+        # Defer to 050-NoActivity (Priority 50) whenever it fired, whatever it booked. This defer is
+        # presence-based on purpose (owner decision BF-051, 2026-08-15): 050's Tier-1 right-size
+        # branches stamp Metadata.NoActRightsizeSave, and Build-UserRow takes a Tier-1 card's stamp
+        # as the row's exact figure in place of the summed Tier-2 savings, so a duplicate card
+        # beside one would show euros the row does not book. 050's released Cloud PC arm is Tier 2
+        # and carries the stamp as a marker only (Build-UserRow reads it from Tier-1 cards, so that
+        # row still sums); the defer stays presence-based there too, under the same decision. Do
+        # not make this savings-aware.
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
         # A full-cost Tier-1 removal (030/040) already claims the user's entire AnnualCost,
         # so a partial duplicate-removal rec on the same row would be contradictory.

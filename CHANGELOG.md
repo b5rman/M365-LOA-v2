@@ -10,7 +10,30 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The Word assessment report and the Word remediation proposal now install exactly version 9.6.1 of the `docx` package on a machine that does not have it, instead of the newest 9.x release. The install no longer writes a `package.json` or a `package-lock.json` into the tool folder, and a failed install names that exact version in the message that tells you how to install it by hand.
 - When Microsoft Graph throttles or fails a request and gives the wait as a date (`Retry-After: Wed, 21 Oct 2026 07:28:00 GMT`) instead of a number of seconds, the retry now waits until that date, up to the same 120-second limit, instead of using the audit's own back-off. A wait in seconds works as before. A decimal such as `1.5` is no longer rounded: the audit's own back-off applies.
-- No assessment and no figure changes. Tests: TESTCOUNT.
+- No assessment and no figure changes. Tests: 17,017 passed, 0 failed, 2 skipped of 17,019 across 88 files.
+
+### Unreleased -- The closing banner states analysis gaps; a catalogue price that overrides the price list is logged
+
+- **The closing banner says when the analysis had gaps.** When users were skipped after an error,
+  or scenario evaluations failed and were left out, the run already warned mid-run; the closing banner still
+  said "complete" in green and nothing else. It now adds one yellow line under that line with the counts, for
+  example `Analysis gaps: 3 of 500 user(s) were skipped after an error; 7 scenario evaluation(s) failed and
+  were left out -- details in the log.` The line appears in both output profiles (Standard and Secure)
+  and is written to the run log as a warning. A run without gaps prints exactly what it printed before. The
+  run is not stopped and no output file changes.
+
+- **A catalogue price that overrides the price list is logged.** A `skuMonthlyPricesEUR` block in
+  `M365SkuData.json` replaces the price from `M365SkuPricing.csv` for the same part number. That happened
+  silently. The run log now carries a warning naming the part number, both prices and that the catalogue
+  price is used. An equal price and a part number that is only in the catalogue give no warning. The shipped
+  catalogue has no such block, so no price changes.
+
+- **The test run on CI fails when Node.js, the docx package or ImportExcel is missing.** Tests that need one
+  of them skip themselves on a machine without it, which is intended on a laptop. On the CI runners a missing
+  one now fails the run instead of ending green with tests skipped. Node.js 18 or later is required there.
+
+- **Verified.** No assessment, figure, tier, card text or output file changes. Gated on the
+  full Pester suite: 16,934 passed, 0 failed, 2 skipped of 16,936 across 88 files.
 
 ### Unreleased -- a failed Word report or a failed privacy restore no longer ends a run as complete
 
