@@ -6,6 +6,29 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- The closing banner states analysis gaps; a catalogue price that overrides the price list is logged
+
+- **The closing banner says when the analysis had gaps.** When users were skipped after an error,
+  or scenario evaluations failed and were left out, the run already warned mid-run; the closing banner still
+  said "complete" in green and nothing else. It now adds one yellow line under that line with the counts, for
+  example `Analysis gaps: 3 of 500 user(s) were skipped after an error; 7 scenario evaluation(s) failed and
+  were left out -- details in the log.` The line appears in both output profiles (Standard and Secure)
+  and is written to the run log as a warning. A run without gaps prints exactly what it printed before. The
+  run is not stopped and no output file changes.
+
+- **A catalogue price that overrides the price list is logged.** A `skuMonthlyPricesEUR` block in
+  `M365SkuData.json` replaces the price from `M365SkuPricing.csv` for the same part number. That happened
+  silently. The run log now carries a warning naming the part number, both prices and that the catalogue
+  price is used. An equal price and a part number that is only in the catalogue give no warning. The shipped
+  catalogue has no such block, so no price changes.
+
+- **The test run on CI fails when Node.js, the docx package or ImportExcel is missing.** Tests that need one
+  of them skip themselves on a machine without it, which is intended on a laptop. On the CI runners a missing
+  one now fails the run instead of ending green with tests skipped. Node.js 18 or later is required there.
+
+- **Verified.** No assessment, figure, tier, card text or output file changes. Gated on the
+  full Pester suite: 16,880 passed, 0 failed, 2 skipped of 16,882 across 88 files.
+
 ### Unreleased — supported Secure runtime packaging
 
 - Added a versioned source-owned runtime inventory, semantic memory exporter and explicit memory-host hooks. Secure packaging no longer needs source text patches for future contract versions.
