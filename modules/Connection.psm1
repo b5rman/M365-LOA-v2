@@ -201,13 +201,13 @@ function Connect-LOA {
     if (-not $KeepHashedUPNs) {
         Write-Host "`n[*] Checking report privacy setting ..." -ForegroundColor Yellow
         try {
-            $settings = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings"
+            $settings = Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings"
             if ($settings['displayConcealedNames'] -eq $true) {
                 if ($PSCmdlet.ShouldProcess("Tenant report privacy setting", "Set displayConcealedNames to false")) {
                     Write-Host "  Unhiding user data in reports ..." -ForegroundColor Yellow
                     $body = @{ displayConcealedNames = $false } | ConvertTo-Json
                     # A successful SDK PATCH can emit a null pipeline item; only our connection state returns.
-                    [void](Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
+                    [void](Invoke-GraphWithRetry -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
                         -Body $body -ContentType "application/json"
                     )
                     $privacyChanged = $true
@@ -253,8 +253,10 @@ function Restore-LOAPrivacySetting {
     try {
         Write-Host "`n[*] Restoring report privacy setting (displayConcealedNames = true) ..." -ForegroundColor Yellow
         $body = @{ displayConcealedNames = $true } | ConvertTo-Json
-        Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
+        # A successful SDK PATCH can emit a null pipeline item; only the Boolean returns.
+        [void](Invoke-GraphWithRetry -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
             -Body $body -ContentType "application/json"
+        )
         if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
             Write-Verbose -Message "  Report privacy setting restored."
         } else {

@@ -1,7 +1,9 @@
-# Connection.Tests.ps1 -- the Graph report-settings PATCH has no response body.
+# Connection.Tests.ps1 -- the Graph report-settings PATCH has no response body, and every report-settings request
+# (the unhide GET and PATCH in Connect-LOA, the restore PATCH) goes through Invoke-GraphWithRetry, never the raw SDK cmdlet.
 
 BeforeAll {
     $script:connectionModulePath = Join-Path $PSScriptRoot '..\modules\Connection.psm1'
+    $script:reportSettingsUri = 'https://graph.microsoft.com/v1.0/admin/reportSettings'
     Import-Module (Join-Path $PSScriptRoot '..\modules\Helpers.psm1') -Force -DisableNameChecking
     Import-Module $script:connectionModulePath -Force
     $script:connectionModule = Get-Module Connection
@@ -20,7 +22,8 @@ BeforeAll {
                     'Get-MgOrganization' { { [pscustomobject]@{ DisplayName = 'Contoso' } } }
                     'Invoke-MgGraphRequest' {
                         {
-                            param([string]$Method)
+                            # Declares every parameter a production call passes, so a Pester mock of this stand-in can read $Uri in a -ParameterFilter.
+                            param([string]$Method, [string]$Uri, [string]$Body, [string]$ContentType)
                             [void]$script:task16GraphRequestCalls.Add($Method)
                             if ($Method -eq 'GET') { return @{ displayConcealedNames = $script:task16GraphConcealed } }
                             if ($Method -eq 'PATCH' -and $script:task16GraphPatchMode -eq 'Null') { return ,$null }
@@ -56,6 +59,62 @@ BeforeAll {
             Should -Invoke -ModuleName Connection -CommandName Invoke-MgGraphRequest -ParameterFilter { $Method -eq $expectedMethod } -Times $Expected -Exactly
         }
     }
+
+    # The PATCH body as the tenant reads it: a JSON object whose only member is displayConcealedNames, a real boolean of the wanted value.
+    function script:Test-ReportSettingsBody {
+        param([string]$Body, [bool]$Concealed)
+        try { $parsed = $Body | ConvertFrom-Json -ErrorAction Stop } catch { return $false }
+        $members = @($parsed.PSObject.Properties.Name)
+        return ($members.Count -eq 1 -and $members[0] -ceq 'displayConcealedNames' -and $parsed.displayConcealedNames -is [bool] -and $parsed.displayConcealedNames -eq $Concealed)
+    }
+
+    # Connect-LOA's result once it reached the privacy check: ONE hashtable (no null item rode ahead of it) holding a real Boolean.
+    function script:Assert-ConnectionResult {
+        param($Result, [bool]$PrivacyChanged)
+        @($Result).Count | Should -Be 1 -Because 'a null pipeline item must not ride ahead of the connection hashtable'
+        $Result[0] | Should -BeOfType [hashtable]
+        $Result[0].ContainsKey('PrivacyChanged') | Should -BeTrue
+        $Result[0]['PrivacyChanged'] | Should -BeOfType [bool]
+        $Result[0]['PrivacyChanged'] | Should -Be $PrivacyChanged
+    }
+
+    # Restore-LOAPrivacySetting's result: exactly ONE value, a real Boolean.
+    function script:Assert-RestoreResult {
+        param($Result, [bool]$Expected)
+        @($Result).Count | Should -Be 1 -Because 'the function returns the Boolean and nothing else'
+        $Result[0] | Should -BeOfType [bool]
+        $Result[0] | Should -Be $Expected
+    }
+
+    # What went through Invoke-GraphWithRetry and what did not: the GET and PATCH counts, the PATCH's URI, content type and body, every call accounted for,
+    # and no raw SDK request for report settings from the Connection module.
+    function script:Assert-ReportSettingsRequests {
+        param([Parameter(Mandatory)][int]$Get, [Parameter(Mandatory)][int]$Patch, [bool]$PatchConcealed = $false)
+        $expectedUri = $script:reportSettingsUri
+        $expectedConcealed = $PatchConcealed
+        Should -Invoke -ModuleName Connection -CommandName Invoke-GraphWithRetry -ParameterFilter { $Method -eq 'GET' -and $Uri -eq $expectedUri } -Times $Get -Exactly
+        Should -Invoke -ModuleName Connection -CommandName Invoke-GraphWithRetry -ParameterFilter { $Method -eq 'PATCH' -and $Uri -eq $expectedUri -and $ContentType -eq 'application/json' -and (Test-ReportSettingsBody -Body $Body -Concealed $expectedConcealed) } -Times $Patch -Exactly
+        Should -Invoke -ModuleName Connection -CommandName Invoke-GraphWithRetry -Times ($Get + $Patch) -Exactly
+        Should -Invoke -ModuleName Connection -CommandName Invoke-MgGraphRequest -ParameterFilter { $Uri -like '*reportSettings*' } -Times 0 -Exactly
+    }
+
+    # The commands of one name (a module-qualified spelling counts as that name) that carry an argument naming reportSettings.
+    function script:Get-ReportSettingsCommands {
+        param(
+            [Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast,
+            [Parameter(Mandatory)][string]$CommandName
+        )
+        $isString = { param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }
+        foreach ($command in $Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+            $name = $command.GetCommandName()
+            if (-not $name -or $name.Substring($name.LastIndexOf('\') + 1) -ne $CommandName) { continue }
+            $named = $false
+            foreach ($element in @($command.CommandElements | Select-Object -Skip 1)) {
+                foreach ($literal in $element.FindAll($isString, $true)) { if ($literal.Value -match 'reportSettings') { $named = $true } }
+            }
+            if ($named) { $command }
+        }
+    }
 }
 
 AfterAll {
@@ -77,6 +136,10 @@ Describe 'Connect-LOA report privacy update' {
             Mock Get-Module { [pscustomobject]@{ Name = $Name; Version = [version]'2.36.1' } }
             Mock Import-Module {}
             Mock Start-Sleep {}
+            # Connect-LOA reaches Graph through Invoke-GraphWithRetry, which calls the SDK from Helpers' own scope, where the SDK stand-ins of these
+            # three tests are not visible. Forward the helper to them, so each test still drives the SDK-level outcome it names. That the requests
+            # DO go through the helper is pinned by the next Describe and by the AST Describe, not here.
+            Mock Invoke-GraphWithRetry { Invoke-MgGraphRequest @PesterBoundParameters }
         }
         if (-not $script:usingGraphStubs) {
             InModuleScope Connection {
@@ -159,6 +222,198 @@ Describe 'Connect-LOA report privacy update' {
         $connection[0].PrivacyChanged | Should -BeFalse
         Assert-ConnectionGraphCallCount -Method GET -Expected 1
         Assert-ConnectionGraphCallCount -Method PATCH -Expected 1
+    }
+}
+
+Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
+    BeforeEach {
+        InModuleScope Connection {
+            Mock Write-Log {}
+            Mock Write-Host {}
+            Mock Get-Module { [pscustomobject]@{ Name = $Name; Version = [version]'2.36.1' } }
+            Mock Import-Module {}
+            Mock Start-Sleep {}
+            Mock Connect-MgGraph {}
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 'contoso-tenant' } }
+            Mock Get-MgOrganization { [pscustomobject]@{ DisplayName = 'Contoso' } }
+            # The raw SDK request cmdlet is a tripwire. The mock takes every call, so none can reach the SDK, a stand-in or a connected
+            # session; each test asserts that the module never asked it for report settings.
+            Mock Invoke-MgGraphRequest {}
+        }
+        $script:privacyParams = @{
+            SkipEXO = $true; NoExcel = $true; AutoInstallModules = $false; KeepHashedUPNs = $false
+            ClientId = 'app-id'; TenantId = 'contoso-tenant'; CertificateThumbprint = 'thumbprint'
+            CertificatePath = $null; CertificatePassword = $null; ScriptRoot = $TestDrive
+        }
+    }
+
+    Context 'Connect-LOA' {
+        It 'sends the unhide GET and PATCH through the helper, never through the raw SDK cmdlet' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry {
+                    if ($Method -eq 'GET') { return @{ displayConcealedNames = $true } }
+                    if ($Method -eq 'PATCH') { return ,$null }
+                    throw "unexpected Graph method: $Method"
+                }
+            }
+
+            $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false)
+
+            Assert-ConnectionResult $connection -PrivacyChanged $true
+            Assert-ReportSettingsRequests -Get 1 -Patch 1 -PatchConcealed $false
+            Should -Invoke -ModuleName Connection -CommandName Start-Sleep -ParameterFilter { $Seconds -eq 5 } -Times 1 -Exactly
+        }
+
+        It 'sends only the GET when the report setting is already visible' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry {
+                    if ($Method -eq 'GET') { return @{ displayConcealedNames = $false } }
+                    throw "unexpected Graph method: $Method"
+                }
+            }
+
+            $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false)
+
+            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ReportSettingsRequests -Get 1 -Patch 0
+        }
+
+        It 'keeps its result and reports no privacy change when the helper fails on the GET' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry { throw 'simulated GET failure' }
+            }
+
+            $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false -WarningVariable warned -WarningAction SilentlyContinue)
+
+            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ReportSettingsRequests -Get 1 -Patch 0
+            @($warned).Count | Should -Be 1
+            [string]$warned[0] | Should -Match 'Could not update privacy setting: simulated GET failure' -Because 'the failure that reached the catch is the helper''s'
+        }
+
+        It 'keeps its result and reports no privacy change when the helper fails on the PATCH' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry {
+                    if ($Method -eq 'GET') { return @{ displayConcealedNames = $true } }
+                    if ($Method -eq 'PATCH') { throw 'simulated PATCH failure' }
+                    throw "unexpected Graph method: $Method"
+                }
+            }
+
+            $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false -WarningVariable warned -WarningAction SilentlyContinue)
+
+            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ReportSettingsRequests -Get 1 -Patch 1 -PatchConcealed $false
+            @($warned).Count | Should -Be 1
+            [string]$warned[0] | Should -Match 'Could not update privacy setting: simulated PATCH failure' -Because 'the failure that reached the catch is the helper''s'
+        }
+
+        It 'reads the setting through the helper and sends no PATCH under -WhatIf' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry {
+                    if ($Method -eq 'GET') { return @{ displayConcealedNames = $true } }
+                    throw "unexpected Graph method: $Method"
+                }
+            }
+
+            $connection = @(Connect-LOA -Params $script:privacyParams -WhatIf)
+
+            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ReportSettingsRequests -Get 1 -Patch 0
+        }
+
+        It 'neither reads nor changes the report setting when KeepHashedUPNs is set' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry { throw 'unexpected Graph request' }
+            }
+            $keepParams = $script:privacyParams.Clone()
+            $keepParams.KeepHashedUPNs = $true
+
+            $connection = @(Connect-LOA -Params $keepParams -Confirm:$false)
+
+            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ReportSettingsRequests -Get 0 -Patch 0
+        }
+    }
+
+    Context 'Restore-LOAPrivacySetting' {
+        It 'sends one PATCH with displayConcealedNames true through the helper, never through the raw SDK cmdlet' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry {}
+            }
+
+            $result = @(Restore-LOAPrivacySetting)
+
+            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $result -Expected $true
+        }
+
+        It 'returns exactly one Boolean true when the helper emits a null item' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry { return ,$null }
+            }
+
+            $result = @(Restore-LOAPrivacySetting)
+
+            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true  # the control: the helper did run, so the null item was emitted
+            Assert-RestoreResult $result -Expected $true
+        }
+
+        It 'returns exactly one Boolean true when the helper emits a hashtable' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry { return @{ displayConcealedNames = $true } }
+            }
+
+            $result = @(Restore-LOAPrivacySetting)
+
+            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true  # the control: the helper did run, so the hashtable was emitted
+            Assert-RestoreResult $result -Expected $true
+        }
+
+        It 'returns exactly one Boolean false and warns, without throwing, when the helper throws' {
+            InModuleScope Connection {
+                Mock Invoke-GraphWithRetry { throw 'simulated PATCH failure' }
+            }
+
+            $result = @(Restore-LOAPrivacySetting -WarningVariable warned -WarningAction SilentlyContinue)
+
+            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $result -Expected $false
+            @($warned).Count | Should -Be 1
+            [string]$warned[0] | Should -Match 'Could not restore the tenant report privacy setting'
+            Should -Invoke -ModuleName Connection -CommandName Write-Log -ParameterFilter { $Level -eq 'ERROR' -and $Message -eq 'Failed to restore report privacy setting' -and $ErrorRecord.Exception.Message -eq 'simulated PATCH failure' } -Times 1 -Exactly
+        }
+    }
+}
+
+Describe 'Connection.psm1 sends every report-settings request through Invoke-GraphWithRetry' {
+    # The scan reads the arguments written in each command. A URI built in a variable first is outside its reach; on the paths the tests above
+    # drive, the raw-cmdlet tripwire (never called with a reportSettings URI) sees that spelling at run time.
+    It 'has no Invoke-MgGraphRequest command naming reportSettings and exactly three Invoke-GraphWithRetry commands that do' {
+        Test-Path -LiteralPath $script:connectionModulePath | Should -BeTrue -Because 'the control: the module file was found'
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:connectionModulePath, [ref]$null, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+        $commandNames = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+        $commandNames | Should -Contain 'Connect-MgGraph' -Because 'the control: the scan read the commands of the file'
+        $commandNames.Count | Should -BeGreaterThan 10
+        @(Get-ReportSettingsCommands -Ast $ast -CommandName 'Invoke-MgGraphRequest').Count | Should -Be 0 -Because 'a raw SDK request skips the retry on throttling and server errors that Invoke-GraphWithRetry gives every Graph call'
+        @(Get-ReportSettingsCommands -Ast $ast -CommandName 'Invoke-GraphWithRetry').Count | Should -Be 3 -Because 'the unhide GET and PATCH in Connect-LOA and the restore PATCH in Restore-LOAPrivacySetting'
+    }
+
+    It 'control: the scan flags a raw reportSettings request however it is spelled and counts a helper call as a helper call' {
+        $source = @(
+            'function Raw { Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" }'
+            'function Qualified { Microsoft.Graph.Authentication\Invoke-MgGraphRequest -Method PATCH -Uri ''https://graph.microsoft.com/v1.0/admin/reportSettings'' -Body $body }'
+            'function Interpolated { Invoke-MgGraphRequest -Method GET -Uri "$base/admin/reportSettings" }'
+            'function Unrelated { Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/users" }'
+            'function Helper { Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" }'
+        ) -join "`n"
+        $errors = $null
+        $control = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$errors)
+        $errors | Should -BeNullOrEmpty -Because 'the control source parses'
+        @(Get-ReportSettingsCommands -Ast $control -CommandName 'Invoke-MgGraphRequest').Count | Should -Be 3 -Because 'the plain, the module-qualified and the interpolated spellings are flagged; the request for another resource is not'
+        @(Get-ReportSettingsCommands -Ast $control -CommandName 'Invoke-GraphWithRetry').Count | Should -Be 1
     }
 }
 

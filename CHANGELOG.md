@@ -6,6 +6,14 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- a failed Word report or a failed privacy restore no longer ends a run as complete
+
+- On a Standard run, if the Word assessment report or the Word remediation proposal cannot be generated, the run now ends with `Assessment run INCOMPLETE`, lists what failed and exits with an error, instead of the completion line. This includes a machine where Node.js is missing or the `docx` package cannot be installed. The CSV files, the Excel workbook and the dashboard are still written first. A failed dashboard, customer workbook or remediation dashboard remains a warning, as before.
+- Running `postprocess/M365-AssessmentDoc.ps1` by hand now ends with an error when the report generator fails. The report data file is kept for diagnosis, as before.
+- Reading and changing the usage-report privacy setting (`displayConcealedNames`) is now retried on throttling and server errors.
+- With `-RestorePrivacySetting`, a restore that fails now ends the run with an error that names it and the manual steps. Before, the run showed a warning and then the completion line. The default is unchanged: without the switch the setting stays lowered for follow-up runs.
+- No assessment and no figure changes. Tests: 16,856 passed, 0 failed, 2 skipped of 16,858 across 87 containers.
+
 ### Unreleased — supported Secure runtime packaging
 
 - Added a versioned source-owned runtime inventory, semantic memory exporter and explicit memory-host hooks. Secure packaging no longer needs source text patches for future contract versions.

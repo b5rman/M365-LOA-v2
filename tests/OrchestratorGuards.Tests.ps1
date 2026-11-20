@@ -176,7 +176,9 @@ Describe 'Invoke-M365LOA.ps1 privacy-setting restore is opt-in (review 2026-07 S
     }
 
     It 'Every Restore-LOAPrivacySetting call site is gated on $RestorePrivacySetting' {
-        $calls = [regex]::Matches($script:orchestratorSource, 'Restore-LOAPrivacySetting \| Out-Null')
+        # Two call shapes: the three abort-path sites pipe the Boolean to Out-Null; the COMPLETION site reads it into
+        # $privacyRestoreFailed ('@(Restore-LOAPrivacySetting)[-1]') so a failed restore cannot end on the green banner.
+        $calls = [regex]::Matches($script:orchestratorSource, 'Restore-LOAPrivacySetting(?: \| Out-Null|\)\[-1\])')
         # empty-tenant abort path + catastrophic-failure abort path + COMPLETION + the D4
         # Stage 3-6 crash-safe wrap's outer catch (added on top of the pre-existing 3).
         $calls.Count | Should -Be 4
@@ -2777,6 +2779,430 @@ Describe 'The orchestrator dispatches the five post-processors from postprocess/
         $dispatch.Count | Should -Be 1 -Because "exactly one Join-Path call ends in $Name"
         $target = Join-Path $script:ppRepoRoot $dispatch[0].Child
         Test-Path -LiteralPath $target -PathType Leaf | Should -BeTrue -Because "the orchestrator joins the folder of $Name from its own folder and skips the script when it is not there: $($dispatch[0].Child)"
+    }
+}
+
+Describe 'The orchestrator refuses the green banner after a failed Word deliverable or a failed privacy restore (close-out gate, AST assertions)' {
+    # A Standard-profile run whose Word generator threw, and a run that asked for -RestorePrivacySetting whose restore failed, both used to end on the green
+    # banner with exit code 0: the dispatch catches only logged a warning, and the completion site piped the restore's Boolean to Out-Null. The orchestrator
+    # cannot be invoked in a unit test, so every fact below is read off its AST (the source is parsed again here and the error list asserted empty), never
+    # matched on source text where a node exists: which dispatch catches record into $standardWordErrors, where that list is assigned, the completion restore
+    # that feeds $privacyRestoreFailed, and the close-out gate (a throw under an if on $closeOutErrors) with its place between the session disconnect, the Secure
+    # incomplete block and the banner. The last Its run the gate's own text, cut out of the AST by its extent, against stand-ins for Write-Host and Write-Log.
+    # The owner's rule must stay untouched: the privacy setting stays LOWERED unless -RestorePrivacySetting is passed, so one It pins that every
+    # Restore-LOAPrivacySetting command is still under an if that gates on the switch, and the gate reader has controls that must reject a negated or or-ed condition.
+    BeforeAll {
+        $coErrors = $null
+        $script:coSource = $script:orchestratorSource
+        $script:coAst = [System.Management.Automation.Language.Parser]::ParseInput($script:coSource, [ref]$null, [ref]$coErrors)
+        $script:coParseErrors = @($coErrors)
+
+        # Node lists, found once with typed predicates; the pins read these and the helpers below.
+        $script:coCommands = @($script:coAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+        $script:coIfs = @($script:coAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] }, $true))
+        $script:coAssignments = @($script:coAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+        $script:coMemberCalls = @($script:coAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true))
+
+        # Helpers are scriptblocks assigned here: a function defined at the top of the file exists during discovery only.
+        $script:coWithin = { param($Inner, $Outer) $Inner.Extent.StartOffset -ge $Outer.Extent.StartOffset -and $Inner.Extent.EndOffset -le $Outer.Extent.EndOffset }
+        $script:coAncestor = {
+            param($Node, [type]$Type)
+            $up = $Node.Parent
+            while ($null -ne $up -and -not ($up -is $Type)) { $up = $up.Parent }
+            $up
+        }
+        $script:coIsVariable = { param($Node, [string]$Name) $Node -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.VariablePath.UserPath -eq $Name }
+        $script:coReads = {
+            param($Root, [string]$Name)
+            @($Root.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) | Where-Object { $_.VariablePath.UserPath -eq $Name })
+        }
+        $script:coMemberCallsOn = {
+            # The calls of .Member on a variable, e.g. $standardWordErrors.Add(...).
+            param([string]$Variable, [string]$Member)
+            @($script:coMemberCalls | Where-Object {
+                (& $script:coIsVariable $_.Expression $Variable) -and
+                $_.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                $_.Member.Value -eq $Member })
+        }
+        $script:coGateRead = {
+            # True when the variable reaches the root of the condition through nothing but -and and grouping, so the condition is false whenever the variable is.
+            param($Condition, [string]$Name)
+            foreach ($use in (& $script:coReads $Condition $Name)) {
+                $node = $use
+                $positive = $true
+                while (-not [object]::ReferenceEquals($node, $Condition)) {
+                    $up = $node.Parent
+                    $passes = $null -ne $up -and (
+                        ($up -is [System.Management.Automation.Language.PipelineAst]) -or
+                        ($up -is [System.Management.Automation.Language.CommandExpressionAst]) -or
+                        ($up -is [System.Management.Automation.Language.ParenExpressionAst]) -or
+                        (($up -is [System.Management.Automation.Language.BinaryExpressionAst]) -and $up.Operator -eq [System.Management.Automation.Language.TokenKind]::And))
+                    if (-not $passes) { $positive = $false; break }
+                    $node = $up
+                }
+                if ($positive) { return $true }
+            }
+            return $false
+        }
+        $script:coGatesOf = {
+            # The if statements whose THEN body holds the command, innermost first, each with its clause condition and whether that condition gates on $RestorePrivacySetting.
+            param($Call)
+            $chain = [System.Collections.Generic.List[object]]::new()
+            $up = $Call.Parent
+            while ($null -ne $up) {
+                if ($up -is [System.Management.Automation.Language.IfStatementAst]) {
+                    foreach ($clause in $up.Clauses) {
+                        if (& $script:coWithin $Call $clause.Item2) {
+                            $chain.Add([pscustomobject]@{
+                                IfNode        = $up
+                                ConditionText = $clause.Item1.Extent.Text
+                                Gates         = [bool](& $script:coGateRead $clause.Item1 'RestorePrivacySetting')
+                            })
+                        }
+                    }
+                }
+                $up = $up.Parent
+            }
+            [pscustomobject]@{ Chain = $chain.ToArray() }
+        }
+        $script:coRunCloseOut = {
+            # Runs the close-out block's own text under strict mode, with Write-Host and Write-Log replaced by recorders and the three variables it reads defined.
+            param([string]$BlockText, [string[]]$Words, [bool]$RestoreFailed)
+            $sink = [pscustomobject]@{ Host = [System.Collections.Generic.List[object]]::new(); Log = [System.Collections.Generic.List[object]]::new() }
+            $frame = @'
+param($sink, $Words, $RestoreFailed, $OutputFolder)
+Set-StrictMode -Version Latest
+function Write-Host { param([Parameter(Position = 0)][object]$Object, [string]$ForegroundColor) $sink.Host.Add([pscustomobject]@{ Color = $ForegroundColor; Text = [string]$Object }) }
+function Write-Log { param([string]$Message, [string]$Level = 'INFO') $sink.Log.Add([pscustomobject]@{ Level = $Level; Text = $Message }) }
+$standardWordErrors = [System.Collections.Generic.List[string]]::new()
+foreach ($word in $Words) { $standardWordErrors.Add($word) }
+$privacyRestoreFailed = $RestoreFailed
+'@
+            $runner = [scriptblock]::Create($frame + "`n" + $BlockText)
+            $threw = $false
+            $message = ''
+            try { & $runner $sink $Words $RestoreFailed 'C:\audit\output' } catch { $threw = $true; $message = $_.Exception.Message }
+            [pscustomobject]@{ Threw = $threw; Message = $message; Host = @($sink.Host); Log = @($sink.Log) }
+        }
+        $script:coPrivacyEntry = 'The report privacy setting could not be restored: displayConcealedNames is still lowered. Restore it manually (M365 admin center > Settings > Org settings > Reports).'
+
+        # The five dispatches, each found by the script variable it invokes: the nearest try that holds the call, its one catch, and what that catch does.
+        $script:coDispatch = @{}
+        $ampersandCalls = @($script:coCommands | Where-Object {
+            $_.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -and
+            $_.CommandElements.Count -gt 0 -and
+            $_.CommandElements[0] -is [System.Management.Automation.Language.VariableExpressionAst] })
+        foreach ($variable in 'heatmapScript', 'summaryXlsScript', 'assessmentDocScript', 'remediationScript', 'remediationDocScript') {
+            $calls = @($ampersandCalls | Where-Object { $_.CommandElements[0].VariablePath.UserPath -eq $variable })
+            $inTryBody = $false
+            $catchCount = 0
+            $adds = @()
+            $catchCommands = @()
+            if ($calls.Count -eq 1) {
+                $try = & $script:coAncestor $calls[0] ([System.Management.Automation.Language.TryStatementAst])
+                if ($null -ne $try) {
+                    $inTryBody = [bool](& $script:coWithin $calls[0] $try.Body)
+                    $catchCount = $try.CatchClauses.Count
+                    if ($catchCount -eq 1) {
+                        $catchBody = $try.CatchClauses[0].Body
+                        $adds = @($script:coMemberCalls | Where-Object {
+                            (& $script:coWithin $_ $catchBody) -and
+                            (& $script:coIsVariable $_.Expression 'standardWordErrors') -and
+                            $_.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                            $_.Member.Value -eq 'Add' })
+                        $catchCommands = @($script:coCommands | Where-Object { & $script:coWithin $_ $catchBody } | ForEach-Object { $_.GetCommandName() })
+                    }
+                }
+            }
+            $script:coDispatch[$variable] = [pscustomobject]@{ Calls = $calls; InTryBody = $inTryBody; CatchCount = $catchCount; Adds = $adds; CatchCommands = $catchCommands }
+        }
+
+        # The profile if, the assignments and restores, and the close-out gate with its neighbours.
+        $script:coStandardAssignments = @($script:coAssignments | Where-Object { & $script:coIsVariable $_.Left 'standardWordErrors' })
+        $script:coStandardAdds = @(& $script:coMemberCallsOn 'standardWordErrors' 'Add')
+        $script:coSecureReports = @($script:coCommands | Where-Object { $_.GetCommandName() -eq 'Invoke-LoaSecureReports' })
+        $script:coProfileIf = $null
+        if ($script:coSecureReports.Count -eq 1) { $script:coProfileIf = & $script:coAncestor $script:coSecureReports[0] ([System.Management.Automation.Language.IfStatementAst]) }
+        $script:coRestores = @($script:coCommands | Where-Object { $_.GetCommandName() -eq 'Restore-LOAPrivacySetting' })
+        $script:coCompletionFeeds = @($script:coAssignments | Where-Object {
+            (& $script:coIsVariable $_.Left 'privacyRestoreFailed') -and
+            @($_.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -eq 'Restore-LOAPrivacySetting' }).Count -gt 0 })
+        $script:coRestoreInitial = @($script:coAssignments | Where-Object { (& $script:coIsVariable $_.Left 'privacyRestoreFailed') -and $_.Right.Extent.Text -eq '$false' })
+        $script:coBuilds = @($script:coAssignments | Where-Object { & $script:coIsVariable $_.Left 'closeOutErrors' })
+        $script:coCloseOutAdds = @(& $script:coMemberCallsOn 'closeOutErrors' 'Add')
+        $script:coGateIfs = @(foreach ($ifNode in $script:coIfs) {
+            foreach ($clause in $ifNode.Clauses) {
+                if ((& $script:coReads $clause.Item1 'closeOutErrors').Count -gt 0) { $ifNode; break }
+            }
+        })
+        $script:coSecureIncompleteIfs = @(foreach ($ifNode in $script:coIfs) {
+            foreach ($clause in $ifNode.Clauses) {
+                if ((& $script:coReads $clause.Item1 'deliverableErrors').Count -gt 0) { $ifNode; break }
+            }
+        })
+        $script:coDisconnects = @($script:coCommands | Where-Object { $_.GetCommandName() -eq 'Disconnect-MgGraph' })
+        $script:coBanners = @($script:coCommands | Where-Object {
+            $_.GetCommandName() -eq 'Write-Host' -and
+            @($_.CommandElements | Where-Object {
+                ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and
+                $_.Value -like '*M365 License Optimization Assessment complete*' }).Count -gt 0 })
+        $script:coBlockText = $null
+        if ($script:coBuilds.Count -eq 1 -and $script:coGateIfs.Count -eq 1 -and $script:coGateIfs[0].Extent.EndOffset -gt $script:coBuilds[0].Extent.StartOffset) {
+            $blockStart = $script:coBuilds[0].Extent.StartOffset
+            $script:coBlockText = $script:coSource.Substring($blockStart, $script:coGateIfs[0].Extent.EndOffset - $blockStart)
+        }
+    }
+
+    It 'parses the orchestrator with no parse errors, and the tree is the whole file' {
+        $script:coParseErrors.Count | Should -Be 0 -Because (($script:coParseErrors | ForEach-Object { $_.Message }) -join '; ')
+        $script:coAst.Extent.EndOffset | Should -Be $script:coSource.Length -Because 'non-vacuity: the tree spans the whole source, so a node list that comes back short is a real absence'
+        $script:coCommands.Count | Should -BeGreaterThan 150 -Because 'non-vacuity: the orchestrator holds well over 150 commands, so an empty find is not a pass'
+    }
+
+    It 'the <Variable> dispatch catch records a failure in $standardWordErrors (expected: <Records>) and keeps its WARN log and Write-Warning' -ForEach @(
+        @{ Variable = 'assessmentDocScript'; Records = $true; Label = 'Assessment Word report: ' }
+        @{ Variable = 'remediationDocScript'; Records = $true; Label = 'Remediation proposal Word document: ' }
+        @{ Variable = 'heatmapScript'; Records = $false; Label = '' }
+        @{ Variable = 'summaryXlsScript'; Records = $false; Label = '' }
+        @{ Variable = 'remediationScript'; Records = $false; Label = '' }
+    ) {
+        $dispatch = $script:coDispatch[$Variable]
+        $dispatch.Calls.Count | Should -Be 1 -Because ('exactly one & $' + $Variable + ' call exists, so the finder is looking at the real dispatch')
+        $dispatch.InTryBody | Should -BeTrue -Because 'the call sits in the try body, not in a catch'
+        $dispatch.CatchCount | Should -Be 1
+        $dispatch.CatchCommands | Should -Contain 'Write-Log' -Because 'the WARN log stays beside the record'
+        $dispatch.CatchCommands | Should -Contain 'Write-Warning' -Because 'the console warning stays beside the record'
+        $dispatch.Adds.Count | Should -Be ([int]$Records) -Because 'only the two Word generators record; Heatmap, SummaryXLS and RemediationPlan stay WARN-only by decision'
+        if ($Records) {
+            $argument = @($dispatch.Adds[0].Arguments)
+            $argument.Count | Should -Be 1
+            $argument[0] | Should -BeOfType ([System.Management.Automation.Language.ExpandableStringExpressionAst])
+            $argument[0].Value.StartsWith($Label, [System.StringComparison]::Ordinal) | Should -BeTrue -Because 'the entry opens with the deliverable it names'
+            $argument[0].NestedExpressions.Count | Should -Be 1
+            $argument[0].NestedExpressions[0].Extent.Text | Should -BeExactly '$($_.Exception.Message)' -Because 'the entry carries the real failure message, not a fixed text'
+        } else {
+            $script:coDispatch['assessmentDocScript'].Adds.Count | Should -Be 1 -Because 'non-vacuity: the same finder sees the record in the Assessment catch, so the zero here is a measured zero'
+        }
+    }
+
+    It 'records into $standardWordErrors from exactly two places, the Assessment and Remediation Word catches, and nowhere else' {
+        $script:coStandardAdds.Count | Should -Be 2 -Because 'a third writer, or a record outside a dispatch catch, changes what a failed run is called'
+        $owners = @($script:coDispatch.Keys | Where-Object { $script:coDispatch[$_].Adds.Count -gt 0 } | Sort-Object)
+        ($owners -join ';') | Should -BeExactly 'assessmentDocScript;remediationDocScript'
+        $inCatches = @($script:coDispatch.Values | ForEach-Object { $_.Adds })
+        $inCatches.Count | Should -Be 2
+        foreach ($add in $script:coStandardAdds) {
+            @($inCatches | Where-Object { [object]::ReferenceEquals($_, $add) }).Count | Should -Be 1 -Because 'every record sits inside a dispatch catch'
+        }
+    }
+
+    It 'assigns $standardWordErrors once, as an empty List[string], before the profile if and outside both of its branches' {
+        $script:coStandardAssignments.Count | Should -Be 1 -Because 'one assignment, so no branch can quietly re-point the list'
+        $assignment = $script:coStandardAssignments[0]
+        $new = $assignment.Right.Find({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)
+        $new | Should -Not -BeNullOrEmpty
+        $new.Static | Should -BeTrue
+        $new.Member.Value | Should -BeExactly 'new'
+        $new.Expression.TypeName.FullName | Should -BeExactly 'System.Collections.Generic.List[string]'
+        $new.Arguments.Count | Should -Be 0 -Because 'the list starts empty'
+
+        $script:coSecureReports.Count | Should -Be 1 -Because 'the single Invoke-LoaSecureReports command identifies the profile if'
+        $profileIf = $script:coProfileIf
+        $profileIf | Should -Not -BeNullOrEmpty
+        $profileIf.Clauses[0].Item1.Extent.Text | Should -BeExactly "`$OutputProfile -eq 'Secure'"
+        $profileIf.ElseClause | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the profile if has two branches, so outside both of them means something'
+        foreach ($variable in $script:coDispatch.Keys) {
+            (& $script:coWithin $script:coDispatch[$variable].Calls[0] $profileIf.ElseClause) | Should -BeTrue -Because ('the ' + $variable + ' dispatch is in the Standard (else) branch')
+        }
+
+        $assignment.Extent.EndOffset | Should -BeLessOrEqual $profileIf.Extent.StartOffset -Because 'assigned before the profile if'
+        (& $script:coWithin $assignment $profileIf) | Should -BeFalse -Because 'not inside either branch'
+        [object]::ReferenceEquals($assignment.Parent, $profileIf.Parent) | Should -BeTrue -Because 'the same statement list as the profile if, so it runs on both profiles'
+        $conditional = @()
+        $depth = 0
+        $up = $assignment.Parent
+        while ($null -ne $up) {
+            $depth++
+            if ($up -is [System.Management.Automation.Language.IfStatementAst] -or $up -is [System.Management.Automation.Language.SwitchStatementAst] -or
+                $up -is [System.Management.Automation.Language.ForEachStatementAst] -or $up -is [System.Management.Automation.Language.ForStatementAst] -or
+                $up -is [System.Management.Automation.Language.WhileStatementAst] -or $up -is [System.Management.Automation.Language.DoWhileStatementAst] -or
+                $up -is [System.Management.Automation.Language.DoUntilStatementAst]) { $conditional += $up.GetType().Name }
+            $up = $up.Parent
+        }
+        $depth | Should -BeGreaterThan 2 -Because 'non-vacuity: the walk climbed through the enclosing try blocks'
+        $conditional.Count | Should -Be 0 -Because ('no condition or loop above the assignment; found: ' + ($conditional -join ', '))
+    }
+
+    It 'tells a gate on $RestorePrivacySetting from a condition that only mentions it: <Condition>' -ForEach @(
+        @{ Condition = '$RestorePrivacySetting'; Gates = $true }
+        @{ Condition = '$RestorePrivacySetting -and $ConnectionState.PrivacyChanged'; Gates = $true }
+        @{ Condition = '$ConnectionState.PrivacyChanged -and ($RestorePrivacySetting)'; Gates = $true }
+        @{ Condition = '-not $RestorePrivacySetting'; Gates = $false }
+        @{ Condition = '!$RestorePrivacySetting'; Gates = $false }
+        @{ Condition = '$RestorePrivacySetting -or $ConnectionState.PrivacyChanged'; Gates = $false }
+        @{ Condition = '($RestorePrivacySetting -and $other) -or $third'; Gates = $false }
+        @{ Condition = '$ConnectionState.PrivacyChanged'; Gates = $false }
+    ) {
+        # Controls for the gate reader the next It relies on: it must be able to say no.
+        $snippetErrors = $null
+        $snippet = [System.Management.Automation.Language.Parser]::ParseInput("if ($Condition) { 1 }", [ref]$null, [ref]$snippetErrors)
+        @($snippetErrors).Count | Should -Be 0
+        $ifNode = $snippet.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] }, $true)
+        $ifNode | Should -Not -BeNullOrEmpty
+        [bool](& $script:coGateRead $ifNode.Clauses[0].Item1 'RestorePrivacySetting') | Should -Be $Gates
+    }
+
+    It 'keeps all four Restore-LOAPrivacySetting commands under an if that gates on $RestorePrivacySetting (the opt-in decision is untouched)' {
+        $script:coRestores.Count | Should -Be 4 -Because 'empty-tenant abort, catastrophic-failure abort, the Stage 3-6 crash-safe catch and the completion site; a fifth command is a new restore path that needs the owner'
+        foreach ($call in $script:coRestores) {
+            $chain = (& $script:coGatesOf $call).Chain
+            $conditions = ($chain | ForEach-Object { $_.ConditionText }) -join ' / '
+            $chain.Count | Should -BeGreaterThan 0 -Because ('the restore at line ' + $call.Extent.StartLineNumber + ' sits under no if at all')
+            @($chain | Where-Object { $_.Gates }).Count | Should -BeGreaterThan 0 -Because ('the restore at line ' + $call.Extent.StartLineNumber + ' is not under an if that reads $RestorePrivacySetting as a gate; its conditions: ' + $conditions)
+        }
+    }
+
+    It 'feeds $privacyRestoreFailed from the completion restore, inside if ($RestorePrivacySetting) nested in if ($ConnectionState.PrivacyChanged), and does not pipe the result to Out-Null' {
+        $script:coCompletionFeeds.Count | Should -Be 1 -Because 'exactly one assignment to $privacyRestoreFailed holds a Restore-LOAPrivacySetting command: the completion site'
+        $feed = $script:coCompletionFeeds[0]
+        $call = @($feed.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -eq 'Restore-LOAPrivacySetting' })[0]
+        $chain = (& $script:coGatesOf $call).Chain
+        $chain.Count | Should -Be 2 -Because 'under the opt-in if and the PrivacyChanged if, and under nothing else'
+        $chain[0].ConditionText | Should -BeExactly '$RestorePrivacySetting'
+        $chain[0].Gates | Should -BeTrue
+        $chain[1].ConditionText | Should -BeExactly '$ConnectionState.PrivacyChanged'
+        $call.Parent | Should -BeOfType ([System.Management.Automation.Language.PipelineAst])
+        $call.Parent.PipelineElements.Count | Should -Be 1 -Because 'the result goes nowhere but the read: no Out-Null or any other pipe'
+        @($feed.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -in @('Out-Null', 'Out-Default', 'Out-Host', 'Out-String') }).Count | Should -Be 0
+
+        $script:coRestoreInitial.Count | Should -Be 1 -Because '$privacyRestoreFailed is declared $false once, so an unrequested restore reads as not failed'
+        $initial = $script:coRestoreInitial[0]
+        $initial.Extent.EndOffset | Should -BeLessOrEqual $chain[1].IfNode.Extent.StartOffset -Because 'declared before the PrivacyChanged if'
+        [object]::ReferenceEquals($initial.Parent, $chain[1].IfNode.Parent) | Should -BeTrue -Because 'in the same statement list, so no branch skips the declaration'
+    }
+
+    It 'reads the completion restore as restored only for $true: <Case>' -ForEach @(
+        @{ Case = 'the function returns $true'; Stand = { $true }; Failed = $false }
+        @{ Case = 'the function returns $false'; Stand = { $false }; Failed = $true }
+        @{ Case = 'a stray item comes first, then $true'; Stand = { [pscustomobject]@{ Stray = 1 }; $true }; Failed = $false }
+        @{ Case = 'a stray item comes first, then $false'; Stand = { 'stray'; $false }; Failed = $true }
+        @{ Case = 'the function returns nothing'; Stand = { }; Failed = $true }
+        @{ Case = 'the function returns $null'; Stand = { $null }; Failed = $true }
+        @{ Case = 'the function returns the text yes'; Stand = { 'yes' }; Failed = $true }
+        @{ Case = 'the function returns 0'; Stand = { 0 }; Failed = $true }
+    ) {
+        $script:coCompletionFeeds.Count | Should -Be 1 -Because 'the expression is cut out of the completion assignment; absent means the change is not there'
+        $expression = $script:coCompletionFeeds[0].Right.Extent.Text
+        $runner = [scriptblock]::Create('param($Stand) function Restore-LOAPrivacySetting { & $Stand }' + "`n" + $expression)
+        $result = & $runner $Stand
+        $result | Should -BeOfType ([bool])
+        $result | Should -Be $Failed
+    }
+
+    It 'places the close-out gate after the completion restore, the session disconnect and the Secure incomplete block, and before the banner and its separator' {
+        $script:coGateIfs.Count | Should -Be 1 -Because 'exactly one if reads $closeOutErrors in its condition: the gate'
+        $script:coCompletionFeeds.Count | Should -Be 1
+        $script:coDisconnects.Count | Should -Be 1 -Because 'one Disconnect-MgGraph command, the session disconnect'
+        $script:coSecureIncompleteIfs.Count | Should -Be 1 -Because 'one if reads $deliverableErrors: the Secure incomplete block'
+        $script:coBanners.Count | Should -Be 1 -Because 'one Write-Host prints the complete banner'
+        $gate = $script:coGateIfs[0]
+        $gate.Extent.StartOffset | Should -BeGreaterThan $script:coCompletionFeeds[0].Extent.EndOffset -Because 'the restore result exists before the gate reads it'
+        $gate.Extent.StartOffset | Should -BeGreaterThan $script:coDisconnects[0].Extent.EndOffset -Because 'the session is disconnected before a failed run throws'
+        $gate.Extent.StartOffset | Should -BeGreaterThan $script:coSecureIncompleteIfs[0].Extent.EndOffset -Because 'a Secure run''s own incomplete message wins'
+        $banner = $script:coBanners[0]
+        $gate.Extent.EndOffset | Should -BeLessThan $banner.Extent.StartOffset -Because 'a failed run never reaches the green banner'
+        $bannerStatement = $banner.Parent
+        $statements = @($bannerStatement.Parent.Statements)
+        $position = [array]::IndexOf($statements, $bannerStatement)
+        $position | Should -BeGreaterThan 0
+        $separator = $statements[$position - 1]
+        $separator | Should -BeOfType ([System.Management.Automation.Language.IfStatementAst]) -Because 'non-vacuity: the statement before the banner is the separator-line if'
+        $gate.Extent.EndOffset | Should -BeLessOrEqual $separator.Extent.StartOffset -Because 'the gate sits before the banner''s separator lines'
+        [object]::ReferenceEquals($gate.Parent, $bannerStatement.Parent) | Should -BeTrue -Because 'a statement of the same list as the banner, so no condition can skip it'
+    }
+
+    It 'builds $closeOutErrors from the Word entries and, under $privacyRestoreFailed, the privacy entry, and throws from the body of the gate' {
+        $script:coGateIfs.Count | Should -Be 1
+        $gate = $script:coGateIfs[0]
+        $gate.Clauses.Count | Should -Be 1
+        $gate.Clauses[0].Item1.Extent.Text | Should -BeExactly '$closeOutErrors.Count -gt 0'
+        $direct = @($gate.Clauses[0].Item2.Statements | Where-Object { $_ -is [System.Management.Automation.Language.ThrowStatementAst] })
+        $direct.Count | Should -Be 1 -Because 'the throw is a direct statement of the gate body, not nested under another condition'
+        (& $script:coReads $direct[0] 'closeOutErrors').Count | Should -BeGreaterThan 0 -Because 'the thrown message carries the entries'
+        $direct[0].Extent.Text | Should -Match 'did not complete cleanly'
+
+        $script:coBuilds.Count | Should -Be 1 -Because 'one assignment builds the list'
+        $build = $script:coBuilds[0]
+        $new = $build.Right.Find({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)
+        $new.Static | Should -BeTrue
+        $new.Expression.TypeName.FullName | Should -BeExactly 'System.Collections.Generic.List[string]'
+        $build.Extent.EndOffset | Should -BeLessThan $gate.Extent.StartOffset
+        @((& $script:coReads $script:coAst 'standardWordErrors') | Where-Object { $_.Extent.StartOffset -ge $build.Extent.StartOffset -and $_.Extent.EndOffset -le $gate.Extent.EndOffset }).Count |
+            Should -BeGreaterThan 0 -Because 'the Word entries flow into the list inside the block'
+
+        $script:coCloseOutAdds.Count | Should -Be 1 -Because 'one Add on the list: the privacy entry'
+        $privacyAdd = $script:coCloseOutAdds[0]
+        $privacyIf = & $script:coAncestor $privacyAdd ([System.Management.Automation.Language.IfStatementAst])
+        $privacyIf | Should -Not -BeNullOrEmpty
+        $privacyIf.Clauses[0].Item1.Extent.Text | Should -BeExactly '$privacyRestoreFailed'
+        (& $script:coGateRead $privacyIf.Clauses[0].Item1 'privacyRestoreFailed') | Should -BeTrue
+        $privacyIf.Extent.StartOffset | Should -BeGreaterThan $build.Extent.StartOffset
+        $privacyIf.Extent.EndOffset | Should -BeLessThan $gate.Extent.StartOffset
+        $privacyAdd.Arguments.Count | Should -Be 1
+        $privacyAdd.Arguments[0] | Should -BeOfType ([System.Management.Automation.Language.StringConstantExpressionAst])
+        $privacyAdd.Arguments[0].Value | Should -BeExactly $script:coPrivacyEntry
+    }
+
+    It 'runs the close-out block against stand-ins: <Case>' -ForEach @(
+        @{ Case = 'no Word error and the restore fine: no throw, nothing printed or logged'; Words = @(); RestoreFailed = $false; Entries = @(); Message = $null }
+        @{ Case = 'one Word error: one throw that carries it'; Words = @('Assessment Word report: node exited with code 1'); RestoreFailed = $false
+           Entries = @('Assessment Word report: node exited with code 1'); Message = 'Audit collected data, but the run did not complete cleanly: Assessment Word report: node exited with code 1' }
+        @{ Case = 'two Word errors: one throw that carries both, in order'; Words = @('Assessment Word report: first', 'Remediation proposal Word document: second'); RestoreFailed = $false
+           Entries = @('Assessment Word report: first', 'Remediation proposal Word document: second')
+           Message = 'Audit collected data, but the run did not complete cleanly: Assessment Word report: first; Remediation proposal Word document: second' }
+        @{ Case = 'the restore failed alone: one throw that names displayConcealedNames'; Words = @(); RestoreFailed = $true
+           Entries = @('{PRIVACY}'); Message = 'Audit collected data, but the run did not complete cleanly: {PRIVACY}' }
+        @{ Case = 'a Word error and a failed restore: one throw that names both'; Words = @('Assessment Word report: node exited with code 1'); RestoreFailed = $true
+           Entries = @('Assessment Word report: node exited with code 1', '{PRIVACY}')
+           Message = 'Audit collected data, but the run did not complete cleanly: Assessment Word report: node exited with code 1; {PRIVACY}' }
+    ) {
+        $script:coBlockText | Should -Not -BeNullOrEmpty -Because 'the block is cut out of the AST from the $closeOutErrors assignment to the end of the gate; absent means the change is not there'
+        $blockErrors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseInput($script:coBlockText, [ref]$null, [ref]$blockErrors)
+        @($blockErrors).Count | Should -Be 0 -Because 'the cut-out text is a complete, parseable block'
+        $result = & $script:coRunCloseOut $script:coBlockText $Words $RestoreFailed
+        if ($null -eq $Message) {
+            $result.Threw | Should -BeFalse -Because ('a clean run falls through to the banner; it threw: ' + $result.Message)
+            $result.Host.Count | Should -Be 0 -Because 'a clean run prints nothing from the gate'
+            $result.Log.Count | Should -Be 0 -Because 'a clean run logs nothing from the gate'
+        } else {
+            $expectedMessage = $Message.Replace('{PRIVACY}', $script:coPrivacyEntry)
+            $expectedEntries = @($Entries | ForEach-Object { $_.Replace('{PRIVACY}', $script:coPrivacyEntry) })
+            $result.Threw | Should -BeTrue
+            $result.Message | Should -BeExactly $expectedMessage
+            $red = @($result.Host | Where-Object { $_.Color -eq 'Red' })
+            $red.Count | Should -Be (1 + $expectedEntries.Count) -Because 'a red heading and one red line per entry'
+            $red[0].Text.TrimEnd().EndsWith('Assessment run INCOMPLETE', [System.StringComparison]::Ordinal) | Should -BeTrue -Because 'the red heading names the state'
+            for ($i = 0; $i -lt $expectedEntries.Count; $i++) {
+                $red[$i + 1].Text.Contains($expectedEntries[$i]) | Should -BeTrue -Because ('red line ' + ($i + 1) + ' holds entry ' + ($i + 1))
+            }
+            @($result.Host | Where-Object { $_.Text -like '*C:\audit\output*' }).Count | Should -Be 1 -Because 'the output folder is named once'
+            $result.Log.Count | Should -Be 1 -Because 'one log line for the incomplete run'
+            $result.Log[0].Level | Should -BeExactly 'ERROR'
+            foreach ($entry in $expectedEntries) { $result.Log[0].Text.Contains($entry) | Should -BeTrue }
+        }
+    }
+
+    It 'keeps every string the close-out change adds plain ASCII' {
+        $script:coBlockText | Should -Not -BeNullOrEmpty
+        $script:coBlockText | Should -Match 'displayConcealedNames' -Because 'non-vacuity: the cut-out block is the one holding the privacy entry'
+        $texts = @($script:coBlockText) +
+            @($script:coStandardAdds | ForEach-Object { $_.Extent.Text }) +
+            @($script:coStandardAssignments | ForEach-Object { $_.Extent.Text }) +
+            @($script:coCompletionFeeds | ForEach-Object { $_.Extent.Text }) +
+            @($script:coRestoreInitial | ForEach-Object { $_.Extent.Text })
+        $texts.Count | Should -Be 6 -Because 'the block, the two records, the list assignment, the completion read and the declaration'
+        foreach ($text in $texts) { [regex]::IsMatch($text, '[^\x00-\x7F]') | Should -BeFalse }
     }
 }
 

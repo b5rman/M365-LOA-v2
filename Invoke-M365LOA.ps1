@@ -1563,6 +1563,12 @@ Export-LicenseOptimizationXlsx `
     -Timestamp             $ts | Out-Null
 # End XLSX workbook.
 
+# The Standard profile's Word deliverables fail one at a time (each dispatch below logs a warning
+# and carries on); the catches of the two Word generators record the failure here so the close-out
+# gate in the completion section can refuse the green banner. Assigned before the profile branch
+# so that read is safe on both profiles.
+$standardWordErrors = [System.Collections.Generic.List[string]]::new()
+
 if ($OutputProfile -eq 'Secure') {
 # Customer deliverables. Source-owned policy; only completed files are promoted.
 Invoke-LoaSecureReports -Context $secureOutput -ScriptRoot $PSScriptRoot -Timestamp $ts -MainCsvPath $mainCsvPath -TenantDisplayName $tenantDisplayName -ReportPeriod $ReportPeriod -NoHeatmap:$NoHeatmap
@@ -1606,6 +1612,7 @@ if (Test-Path $assessmentDocScript) {
     } catch {
         Write-Log "Assessment document generation failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Assessment document failed: $($_.Exception.Message)"
+        $standardWordErrors.Add("Assessment Word report: $($_.Exception.Message)")
     }
 }
 
@@ -1632,6 +1639,7 @@ if (Test-Path $remediationDocScript) {
     } catch {
         Write-Log "Remediation proposal generation failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Remediation proposal generation failed: $($_.Exception.Message)"
+        $standardWordErrors.Add("Remediation proposal Word document: $($_.Exception.Message)")
     }
 }
 
@@ -1663,9 +1671,14 @@ if (Test-Path $remediationDocScript) {
 # run the LOA multiple times, and displayConcealedNames changes take time to
 # propagate into Graph usage reports -- an automatic restore after every run made
 # the next run's reports come back with hashed UPNs (review 2026-07 S15).
+# True only when -RestorePrivacySetting was passed and the restore did not succeed; the close-out
+# gate below reads it.
+$privacyRestoreFailed = $false
 if ($ConnectionState.PrivacyChanged) {
     if ($RestorePrivacySetting) {
-        Restore-LOAPrivacySetting | Out-Null
+        # The last item is the function's Boolean (a stray pipeline item before it is ignored); an empty
+        # or non-true result counts as not restored, so an unknown result can never read as success.
+        $privacyRestoreFailed = -not (@(Restore-LOAPrivacySetting)[-1] -eq $true)
     } else {
         Write-Host "`n[i] Report privacy setting (displayConcealedNames) remains LOWERED for follow-up runs." -ForegroundColor Yellow
         Write-Host "    On the engagement's final run, pass -RestorePrivacySetting to restore it (GDPR close-out)," -ForegroundColor Yellow
@@ -1701,6 +1714,24 @@ if ($OutputProfile -eq 'Secure' -and $deliverableErrors.Count -gt 0) {
     Write-Host "  Completed deliverables: $deliverablesFolder" -ForegroundColor Yellow
     Write-Host "  Working files and log: $OutputFolder" -ForegroundColor Gray
     throw ("Audit collected data, but report generation was incomplete: " + ($deliverableErrors -join '; '))
+}
+
+# Close-out gate for what must not end on the green banner: a Standard-profile Word deliverable
+# whose generator failed ($standardWordErrors) and a privacy restore that was attempted and
+# failed ($privacyRestoreFailed). It sits here, after the privacy close-out and the session
+# disconnect, so those two always run first, and after the Secure incomplete block, so a Secure
+# run's own incomplete message wins. Restore-LOAPrivacySetting has already printed its manual-restore
+# warning by now, so the entry below only names the consequence.
+$closeOutErrors = [System.Collections.Generic.List[string]]::new($standardWordErrors)
+if ($privacyRestoreFailed) {
+    $closeOutErrors.Add('The report privacy setting could not be restored: displayConcealedNames is still lowered. Restore it manually (M365 admin center > Settings > Org settings > Reports).')
+}
+if ($closeOutErrors.Count -gt 0) {
+    Write-Host "`n  Assessment run INCOMPLETE" -ForegroundColor Red
+    foreach ($closeOutError in $closeOutErrors) { Write-Host "  - $closeOutError" -ForegroundColor Red }
+    Write-Host "  Output: $OutputFolder" -ForegroundColor Gray
+    Write-Log "Run incomplete: $($closeOutErrors -join '; ')" -Level ERROR
+    throw ("Audit collected data, but the run did not complete cleanly: " + ($closeOutErrors -join '; '))
 }
 
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
