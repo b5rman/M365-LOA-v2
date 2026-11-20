@@ -388,6 +388,15 @@
             # static-literal budget gate counts each copy of a sentence over 40 tokens).
             $cpProxyCaveat = " The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing."
 
+            # TEXT-ONLY compatibility note when 090-TeamsUnbundling co-fired (scenario-logic-text
+            # audit H2, owner disposition 2026-11-19). The suite's no-Teams delta and this
+            # calling-plan reclaim are different licences and fit together; without the sentence
+            # the Assessment can read as two competing remedies. Presence-based (even a
+            # Savings=0 090 card is still a co-fired option worth naming). Changes no figure.
+            $tuCompatNote105 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
+                " A separate Teams Unbundling option also appears in this assessment -- that suite swap and reclaiming this calling plan address different licences and fit together."
+            } else { "" }
+
             foreach ($cpSku in $userCallingPlanSkus) {
                 $cpPrice = Get-SkuMonthlyPrice $cpSku
                 $rec = [Recommendation]::new()
@@ -395,11 +404,11 @@
                 if ($cpPrice -gt 0) {
                     $cpAnnual = [math]::Round($cpPrice * 12, 2)
                     if ($pstnAvailable) {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote$tuCompatNote105 Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
                         $rec.Confidence = 'High'
                         $rec.Savings = $cpAnnual
                     } else {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat$tuCompatNote105 Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
                         $rec.Confidence = 'Review'
                         # BF-106 (second half): the Savings assignment used to sit outside this
                         # if/else and booked $cpAnnual on BOTH arms. This arm's own text says
@@ -420,9 +429,9 @@
                     # The two bases keep their own window and proxy sentences.
                     $cpUnpricedNote = " A savings figure is unavailable because this calling plan is not in the current price list."
                     if ($pstnAvailable) {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote$cpUnpricedNote"
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote$tuCompatNote105$cpUnpricedNote"
                     } else {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat$cpUnpricedNote"
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat$tuCompatNote105$cpUnpricedNote"
                     }
                     $rec.Confidence = 'Review'
                     $rec.Savings = [decimal]0

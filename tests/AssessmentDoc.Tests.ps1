@@ -1846,3 +1846,113 @@ Describe 'generate-report.js -- the Other table and the reconciliation copy (dis
         $htext | Should -Not -Match 'add up to each section'
     }
 }
+
+Describe 'M365-AssessmentDoc.ps1 -- a failed node run throws, and a failed npm install already stops the script (the orchestrator logs a script that throws nothing as generated)' {
+    # The orchestrator calls this script inside try/catch and logs 'Assessment document generated successfully' when nothing is thrown.
+    # A node run that failed used to print one red line and fall off the end, so the caller read it as a success; M365-RemediationDoc.ps1
+    # already throws, and now so does this script. The npm install failure was not changed: its Write-Error already terminates, because
+    # the script sets $ErrorActionPreference = 'Stop'; the npm It below pins that the script still stops there and never reaches node.
+    BeforeAll {
+        # The shipped script is driven end to end, node call included, from a FIXTURE REPOSITORY: a byte copy of the script sits in
+        # <fixture>\postprocess, so its $repoRoot is the fixture and node, npm, the generator path and the node_modules probe never reach the
+        # real repository or its shared node_modules. node and npm are in-session function stubs that record their arguments and set
+        # $LASTEXITCODE the way a native command does; DocxFinalize is a stub module, so Word is never started. The summary is the smallest
+        # one the parser takes (a historical input: no heatmap, nothing to reconcile).
+        function script:New-NodeRunFixture {
+            param([Parameter(Mandatory)][string]$Name, [switch]$NoDocxPackage)
+            $root = Join-Path $TestDrive $Name
+            $folders = @('postprocess', 'modules', 'out')
+            if (-not $NoDocxPackage) { $folders += 'node_modules\docx' }
+            foreach ($f in $folders) { $null = New-Item -ItemType Directory -Path (Join-Path $root $f) -Force }
+            $copy = Join-Path $root 'postprocess\M365-AssessmentDoc.ps1'
+            Copy-Item -LiteralPath $script:docPath -Destination $copy
+            [System.IO.File]::WriteAllLines((Join-Path $root 'modules\DocxFinalize.psm1'), @(
+                    'function Complete-LoaWordDocument {'
+                    '    param([Parameter(Mandatory)][string]$Path)'
+                    '    [pscustomobject]@{ Finalized = $false; Reason = ''test stub'' }'
+                    '}'
+                ))
+            [System.IO.File]::WriteAllLines((Join-Path $root 'out\M365_OptimizationSummary_20991231_235959.txt'), @('M365 LICENSE ASSESSMENT SUMMARY', '2026-11-10', 'Report Period: D90', 'EXECUTIVE FINANCIAL SUMMARY'))
+            return @{ Root = $root; Script = $copy; Out = (Join-Path $root 'out') }
+        }
+
+        # Runs the fixture's script in this session and returns what a caller could see: the exception, every console line in order
+        # (with the colour of a Write-Host line), the stubs' calls and the payloads left in the output folder.
+        function script:Invoke-NodeRun {
+            param([Parameter(Mandatory)][hashtable]$Fixture, [int]$NodeExit = 0)
+            # The stubs reach $loaStub through the scope chain: a $script: variable read inside a function that the script under test
+            # calls resolves to THAT script's scope, not to this file's (measured: "variable ... has not been set").
+            $loaStub = @{ NodeExit = $NodeExit; NodeCalls = [System.Collections.Generic.List[object]]::new(); NpmCalls = [System.Collections.Generic.List[object]]::new(); NpmFolders = [System.Collections.Generic.List[string]]::new() }
+            function node { $loaStub.NodeCalls.Add(@($args | ForEach-Object { "$_" })); $global:LASTEXITCODE = $loaStub.NodeExit }
+            function npm { $loaStub.NpmCalls.Add(@($args | ForEach-Object { "$_" })); $loaStub.NpmFolders.Add((Get-Location).Path); $global:LASTEXITCODE = 1; 'npm ERR! the registry could not be reached' }
+            foreach ($tool in 'node', 'npm') {
+                if ((Get-Command $tool -ErrorAction Stop).CommandType -ne 'Function') { throw "the $tool stub is not what resolves: a real $tool would run" }
+            }
+            $lastExitVar = Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+            $savedExit = if ($lastExitVar) { $lastExitVar.Value } else { $null }
+            $lines = [System.Collections.Generic.List[object]]::new()
+            $err = $null
+            try {
+                & $Fixture.Script -OutputFolder $Fixture.Out -CustomerName 'Contoso' *>&1 | ForEach-Object {
+                    $color = if ($_ -is [System.Management.Automation.InformationRecord] -and $_.MessageData -is [System.Management.Automation.HostInformationMessage]) { "$($_.MessageData.ForegroundColor)" } else { '' }
+                    $lines.Add([pscustomobject]@{ Text = "$_"; Color = $color })
+                }
+            }
+            catch { $err = $_ }
+            finally {
+                # The stubs set the session's exit code, and the script imports its DocxFinalize with -Force under the module's own name.
+                if ($null -ne $savedExit) { $global:LASTEXITCODE = $savedExit } else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+                Remove-Module -Name DocxFinalize -Force -ErrorAction SilentlyContinue
+            }
+            return @{
+                Fixture = $Fixture; Error = $err; Lines = $lines
+                NodeCalls = @($loaStub.NodeCalls); NpmCalls = @($loaStub.NpmCalls); NpmFolders = @($loaStub.NpmFolders)
+                Payloads = @(Get-ChildItem -LiteralPath $Fixture.Out -Filter 'report_data_*.json' -File)
+            }
+        }
+
+        $script:nodeFailRun = Invoke-NodeRun -Fixture (New-NodeRunFixture -Name 'node-fail') -NodeExit 3
+        $script:nodeOkRun = Invoke-NodeRun -Fixture (New-NodeRunFixture -Name 'node-ok') -NodeExit 0
+        $script:npmFailRun = Invoke-NodeRun -Fixture (New-NodeRunFixture -Name 'npm-fail' -NoDocxPackage)
+    }
+
+    It 'a non-zero exit of generate-report.js throws "generate-report.js failed (exit <Code>)" and names the preserved payload' -ForEach @(
+        @{ Code = 3 }, @{ Code = 101 }
+    ) {
+        $run = Invoke-NodeRun -Fixture (New-NodeRunFixture -Name "node-exit-$Code") -NodeExit $Code
+        $run.Error | Should -Not -BeNullOrEmpty -Because 'a run that throws nothing is logged by the orchestrator as generated'
+        $run.NodeCalls.Count | Should -Be 1 -Because 'the node stub ran once, a real node never'
+        $run.Payloads.Count | Should -Be 1
+        $run.Error.Exception.Message | Should -Be "generate-report.js failed (exit $Code). JSON data preserved at: $($run.Payloads[0].FullName)"
+    }
+
+    It 'a failed node run keeps the payload on disk and still prints the red failure line, never the saved-document line' {
+        $run = $script:nodeFailRun
+        $run.Payloads.Count | Should -Be 1
+        (Get-Content -LiteralPath $run.Payloads[0].FullName -Raw | ConvertFrom-Json).customerName | Should -Be 'Contoso' -Because 'the preserved payload is the real one, not an empty file'
+        $red = @($run.Lines | Where-Object { $_.Text -eq "Report generation failed. JSON data preserved at: $($run.Payloads[0].FullName)" })
+        $red.Count | Should -Be 1
+        $red[0].Color | Should -Be 'Red'
+        @($run.Lines | Where-Object { $_.Text -match 'Report saved to|Word refresh' }).Count | Should -Be 0
+    }
+
+    It 'control: with the same fixture a zero exit throws nothing, reports the saved document and removes the payload' {
+        $run = $script:nodeOkRun
+        $run.Error | Should -BeNullOrEmpty -Because 'the fixture reaches the success branch, so the failing runs above differ by the node exit code alone'
+        $run.NodeCalls.Count | Should -Be 1
+        $run.NodeCalls[0][0] | Should -Be (Join-Path $run.Fixture.Root 'report\generate-report.js') -Because 'the generator is looked up under the repository root, which here is the fixture'
+        $run.Payloads.Count | Should -Be 0
+        @($run.Lines | Where-Object { $_.Text -match '^Report saved to: .*M365_AssessmentReport_\d{8}_\d{6}\.docx$' }).Count | Should -Be 1
+        @($run.Lines | Where-Object { $_.Text -match 'generation failed' }).Count | Should -Be 0
+    }
+
+    It 'an npm install that leaves no docx package throws the manual-install message and never reaches node' {
+        $run = $script:npmFailRun
+        $run.Error | Should -Not -BeNullOrEmpty
+        $run.Error.Exception.Message | Should -Match ('^Failed to install ''docx@\S+'' npm package\. Run ''npm install docx@\S+'' manually in ' + [regex]::Escape($run.Fixture.Root) + ' then retry\.$')
+        $run.NpmCalls.Count | Should -Be 1 -Because 'the npm stub ran once, a real npm never'
+        $run.NpmCalls[0][0] | Should -Be 'install'
+        $run.NpmFolders[0] | Should -Be $run.Fixture.Root -Because 'npm install runs in the repository root, which here is the fixture'
+        $run.NodeCalls.Count | Should -Be 0
+    }
+}

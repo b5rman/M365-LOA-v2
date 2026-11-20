@@ -27,7 +27,15 @@ Pester test count the change was gated on. The current release is summarised in
   one now fails the run instead of ending green with tests skipped. Node.js 18 or later is required there.
 
 - **Verified.** No assessment, figure, tier, card text or output file changes. Gated on the
-  full Pester suite: 16,880 passed, 0 failed, 2 skipped of 16,882 across 88 files.
+  full Pester suite: 16,934 passed, 0 failed, 2 skipped of 16,936 across 88 files.
+
+### Unreleased -- a failed Word report or a failed privacy restore no longer ends a run as complete
+
+- On a Standard run, if the Word assessment report or the Word remediation proposal cannot be generated, the run now ends with `Assessment run INCOMPLETE`, lists what failed and exits with an error, instead of the completion line. This includes a machine where Node.js is missing or the `docx` package cannot be installed. The CSV files, the Excel workbook and the dashboard are still written first. A failed dashboard, customer workbook or remediation dashboard remains a warning, as before.
+- Running `postprocess/M365-AssessmentDoc.ps1` by hand now ends with an error when the report generator fails. The report data file is kept for diagnosis, as before.
+- Reading and changing the usage-report privacy setting (`displayConcealedNames`) is now retried on throttling and server errors.
+- With `-RestorePrivacySetting`, a restore that fails now ends the run with an error that names it and the manual steps. Before, the run showed a warning and then the completion line. The default is unchanged: without the switch the setting stays lowered for follow-up runs.
+- No assessment and no figure changes. Tests: 16,856 passed, 0 failed, 2 skipped of 16,858 across 87 containers.
 
 ### Unreleased — supported Secure runtime packaging
 
