@@ -121,8 +121,10 @@ try { & $Entry @argsForEntry } catch {}
     It 'keeps Standard as default and restores an inherited environment value after failure' {
         $result=(& pwsh -NoProfile -File $probe (Join-Path $repo 'Invoke-M365LOA.ps1') '' '') | ConvertFrom-Json
         $result.Captured.Profile | Should -Be 'Standard'
-        $result.Captured.Wait | Should -Be 15
+        $result.Captured.Wait | Should -Be 90
         $result.Restored | Should -Be 'prior-value'
+        $explicit=(& pwsh -NoProfile -File $probe (Join-Path $repo 'Invoke-M365LOA.ps1') 'Standard' '30') | ConvertFrom-Json
+        $explicit.Captured.Wait | Should -Be 30
     }
     It 'uses Secure defaults without overriding explicit wait minutes' {
         $result=(& pwsh -NoProfile -File $probe (Join-Path $repo 'Invoke-M365LOA.ps1') 'Secure' '') | ConvertFrom-Json

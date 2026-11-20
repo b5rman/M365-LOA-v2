@@ -513,7 +513,7 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
     It 'Imports AuditLogCollection.psm1 with -DisableNameChecking' { $script:orchestratorSource | Should -Match 'Import-Module\s+"\$PSScriptRoot\\modules\\AuditLogCollection\.psm1"\s+-Force\s+-DisableNameChecking' }
     It 'Declares the four audit-log parameters' {
         $script:orchestratorSource | Should -Match '\[switch\]\$SkipAuditLog\s*,'
-        $script:orchestratorSource | Should -Match '\[ValidateRange\(1,\s*180\)\]\s*\[int\]\$AuditLogWaitMinutes\s*=\s*15'
+        $script:orchestratorSource | Should -Match '\[ValidateRange\(1,\s*180\)\]\s*\[int\]\$AuditLogWaitMinutes\s*=\s*90'
         $script:orchestratorSource | Should -Match '\[ValidateRange\(1,\s*50\)\]\s*\[int\]\$AuditLogMaxInFlight\s*=\s*40'
         $script:orchestratorSource | Should -Match '\[switch\]\$PowerPlatformAuditCoverageConfirmed'
     }
@@ -588,7 +588,7 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
             $parameters[$switchName] | Should -Not -BeNullOrEmpty -Because "$switchName must be declared"
             $parameters[$switchName].StaticType | Should -Be ([System.Management.Automation.SwitchParameter])
         }
-        foreach ($case in @(@{ Name = 'AuditLogWaitMinutes'; Default = 15; Command = 'Complete-AuditLogQueries'; Parameter = 'WaitMinutes' }, @{ Name = 'AuditLogMaxInFlight'; Default = 40; Command = 'Start-AuditLogQueries'; Parameter = 'MaxInFlight' })) {
+        foreach ($case in @(@{ Name = 'AuditLogWaitMinutes'; Default = 90; Command = 'Complete-AuditLogQueries'; Parameter = 'WaitMinutes' }, @{ Name = 'AuditLogMaxInFlight'; Default = 40; Command = 'Start-AuditLogQueries'; Parameter = 'MaxInFlight' })) {
             $declared = $parameters[$case.Name]
             $declared | Should -Not -BeNullOrEmpty -Because "$($case.Name) must be declared"
             $declared.StaticType | Should -Be ([int])

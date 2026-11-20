@@ -228,7 +228,7 @@ asks for it, and send that password by a different channel than the package.
 | `-MaxArchiveMailboxes` | 2000 | Cap on the archive mailboxes to measure. If more are selected, the whole archive-size stage is skipped before any mailbox statistics call |
 | `-SkipPbiActivity` | Off | Skip the Power BI activity log. The Power BI activity check is skipped; the SKU-only Power BI checks remain |
 | `-SkipAuditLog` | Off | Skip the Purview audit log (Power Apps, Power Automate and Copilot activity). No audit search is submitted and the audit-log columns stay blank (unread) |
-| `-AuditLogWaitMinutes` | 15 (90 with `-OutputProfile Secure`) | Minutes the run may spend reading the audit searches back once the sign-in log stage has finished (1-180). No new request starts after that; a request already running can end later (the Graph SDK's own timeout per call is 5 minutes). What was read is kept; what was not read stays blank, never zero, and a warning names each area not read completely |
+| `-AuditLogWaitMinutes` | 90 | Minutes the run may spend reading the audit searches back once the sign-in log stage has finished (1-180). No new request starts after that; a request already running can end later (the Graph SDK's own timeout per call is 5 minutes). What was read is kept; what was not read stays blank, never zero, and a warning names each area not read completely |
 | `-AuditLogMaxInFlight` | 40 | Most audit searches submitted at once (1-50). Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications |
 | `-PowerPlatformAuditCoverageConfirmed` | Off | The consultant's statement that the customer confirmed every relevant production environment logs to Purview for the audit window; get that confirmation before passing it. The run logs the statement. It is necessary, not sufficient, for an absence of activity to count as a measured zero: audit ingestion confirmed on, a complete read, an observed pipeline and a confirmed area are needed too (an area is confirmed only once a probe run has proved its operation names) |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip the Security & Compliance stage (DLP, sensitivity labels, retention) |
@@ -382,8 +382,7 @@ License processing happens in memory, with no Graph call per user. The run time 
   per tenant; the run sends four at a time paced to that average, so about 100 candidates take
   4-5 minutes. Tenants without Entra ID P1/P2, or without consent, skip the stage and add no time.
 - **The Purview audit log** -- the searches run in the background during collection; once the
-  sign-in stage has finished the run waits at most `-AuditLogWaitMinutes` (15 by default, 90
-  with `-OutputProfile Secure`) to read them back.
+  sign-in stage has finished the run waits at most `-AuditLogWaitMinutes` (90 by default) to read them back.
 - **Archive sizes** -- one statistics call per selected archive mailbox, capped by
   `-MaxArchiveMailboxes`.
 
