@@ -1,18 +1,31 @@
 # Changelog
 
-Current: **v0.9.235**
+Current: **v0.9.236**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Word reports install one exact docx version; a Retry-After date is honoured
+### v0.9.236 -- A failed Word report or privacy restore no longer ends a run as complete; the closing banner states analysis gaps; three cards say how they relate to another card on the same account; the Word reports install one exact docx version
 
-- The Word assessment report and the Word remediation proposal now install exactly version 9.6.1 of the `docx` package on a machine that does not have it, instead of the newest 9.x release. The install no longer writes a `package.json` or a `package-lock.json` into the tool folder, and a failed install names that exact version in the message that tells you how to install it by hand.
-- When Microsoft Graph throttles or fails a request and gives the wait as a date (`Retry-After: Wed, 21 Oct 2026 07:28:00 GMT`) instead of a number of seconds, the retry now waits until that date, up to the same 120-second limit, instead of using the audit's own back-off. A wait in seconds works as before. A value that is not a whole number of seconds, such as `1.5` or `+30`, is ignored and the audit's own back-off applies.
-- No assessment and no figure changes. Tests: 17,020 passed, 0 failed, 2 skipped of 17,022 across 88 files.
+- **Three cards say how they relate to another card on the same account.** Each gains one sentence, and
+  only when the other card is there. The Exchange-only downgrade card beside an E5 consolidation or suite
+  inversion option: "A separate E5 consolidation option appears in this assessment -- that option and this
+  downgrade are alternative directions for this account's suite licensing, not additive actions." The E3 to
+  E1 downgrade card beside a Stale Sign-In review: "A separate Stale Sign-In review also appears in this
+  assessment -- that review is about sign-in hygiene, and this downgrade is a license option beside it, not a
+  contradiction of it." The unused calling plan card beside a Teams Unbundling option: "A separate Teams
+  Unbundling option also appears in this assessment -- that suite swap and reclaiming this calling plan
+  address different licences and fit together." No saving, tier or confidence changes, and no card is added
+  or withdrawn.
 
-### Unreleased -- The closing banner states analysis gaps; a catalogue price that overrides the price list is logged
+- On a Standard run, if the Word assessment report or the Word remediation proposal cannot be generated, the run now ends with `Assessment run INCOMPLETE`, lists what failed and exits with an error, instead of the completion line. This includes a machine where Node.js is missing or the `docx` package cannot be installed. The CSV files, the Excel workbook and the dashboard are still written first. A failed dashboard, customer workbook or remediation dashboard remains a warning, as before.
+
+- Running `postprocess/M365-AssessmentDoc.ps1` by hand now ends with an error when the report generator fails. The report data file is kept for diagnosis, as before.
+
+- Reading and changing the usage-report privacy setting (`displayConcealedNames`) is now retried on throttling and server errors.
+
+- With `-RestorePrivacySetting`, a restore that fails now ends the run with an error that names it and the manual steps. Before, the run showed a warning and then the completion line. The default is unchanged: without the switch the setting stays lowered for follow-up runs.
 
 - **The closing banner says when the analysis had gaps.** When users were skipped after an error,
   or scenario evaluations failed and were left out, the run already warned mid-run; the closing banner still
@@ -28,26 +41,33 @@ Pester test count the change was gated on. The current release is summarised in
   price is used. An equal price and a part number that is only in the catalogue give no warning. The shipped
   catalogue has no such block, so no price changes.
 
+- The Word assessment report and the Word remediation proposal now install exactly version 9.6.1 of the `docx` package on a machine that does not have it, instead of the newest 9.x release. The install no longer writes a `package.json` or a `package-lock.json` into the tool folder, and a failed install names that exact version in the message that tells you how to install it by hand.
+
+- When Microsoft Graph throttles or fails a request and gives the wait as a date (`Retry-After: Wed, 21 Oct 2026 07:28:00 GMT`) instead of a number of seconds, the retry now waits until that date, up to the same 120-second limit, instead of using the audit's own back-off. A wait in seconds works as before. A value that is not a whole number of seconds, such as `1.5` or `+30`, is ignored and the audit's own back-off applies.
+
+- **The console says "Assessment"; the Secure profile waits up to 90 minutes for the audit log.**
+  The start line, the completion line and the run log header now read "M365 License
+  Optimization Assessment" (before: "Audit"). With the Secure output profile, the default
+  audit-log wait is 90 minutes (before: 30); Standard stays at 15. A value you pass is used as
+  given in both profiles. Collection still ends as soon as the audit-log searches are read; the
+  wait is an upper limit. No assessment or figure changes.
+
+- Added a versioned source-owned runtime inventory, semantic memory exporter and explicit memory-host hooks. Secure packaging no longer needs source text patches for future contract versions.
+
+- Added an opt-in Secure output profile with concise progress, three completed customer reports and isolated working files; the default Standard CLI remains unchanged.
+
+- Added export-boundary, profile-lifetime and report-failure regression tests. See [the runtime contract](packaging/README.md) for the host and verification interfaces.
+
 - **The test run on CI fails when Node.js, the docx package or ImportExcel is missing.** Tests that need one
   of them skip themselves on a machine without it, which is intended on a laptop. On the CI runners a missing
   one now fails the run instead of ending green with tests skipped. Node.js 18 or later is required there.
 
-- **Verified.** No assessment, figure, tier, card text or output file changes. Gated on the
-  full Pester suite: 16,934 passed, 0 failed, 2 skipped of 16,936 across 88 files.
-
-### Unreleased -- a failed Word report or a failed privacy restore no longer ends a run as complete
-
-- On a Standard run, if the Word assessment report or the Word remediation proposal cannot be generated, the run now ends with `Assessment run INCOMPLETE`, lists what failed and exits with an error, instead of the completion line. This includes a machine where Node.js is missing or the `docx` package cannot be installed. The CSV files, the Excel workbook and the dashboard are still written first. A failed dashboard, customer workbook or remediation dashboard remains a warning, as before.
-- Running `postprocess/M365-AssessmentDoc.ps1` by hand now ends with an error when the report generator fails. The report data file is kept for diagnosis, as before.
-- Reading and changing the usage-report privacy setting (`displayConcealedNames`) is now retried on throttling and server errors.
-- With `-RestorePrivacySetting`, a restore that fails now ends the run with an error that names it and the manual steps. Before, the run showed a warning and then the completion line. The default is unchanged: without the switch the setting stays lowered for follow-up runs.
-- No assessment and no figure changes. Tests: 16,856 passed, 0 failed, 2 skipped of 16,858 across 87 containers.
-
-### Unreleased — supported Secure runtime packaging
-
-- Added a versioned source-owned runtime inventory, semantic memory exporter and explicit memory-host hooks. Secure packaging no longer needs source text patches for future contract versions.
-- Added an opt-in Secure output profile with concise progress, three completed customer reports and isolated working files; the default Standard CLI remains unchanged.
-- Added export-boundary, profile-lifetime and report-failure regression tests. See [the runtime contract](packaging/README.md) for the host and verification interfaces.
+- **Verified at release scale.** Tests: 17,020 passed, 0 failed, 2 skipped of 17,022 across 88 files. The
+  release was compared with v0.9.235 on 386,120 synthetic accounts: no saving, compliance cost, tier or
+  category moved and no card was added or withdrawn; 1,822 accounts differ in card text only (910 unused
+  calling plan cards, 912 Exchange-only downgrade cards), each by the new sentence. The comparison has no
+  account that shows the E3 to E1 downgrade card beside a Stale Sign-In review, so that sentence is covered
+  by the tests alone.
 
 ### v0.9.235 -- The executive summary, the dashboard tiles, the Word report's tables and the Excel pivot follow each account's assessed tier; dormant admin accounts count in Tier 1; a shared mailbox swap moves to Tier 2
 
