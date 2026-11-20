@@ -295,8 +295,8 @@ Population, consequence, idiom, test -- in four sentences.
 
 ## 7. Meta-files and scope
 
-- When the changelog entry (CHANGELOG.md, mirrored as the current-release summary in
-  README.md's Version section) and the PR description disagree on a figure (test counts,
+- When the changelog entry (CHANGELOG.md; README.md's Version section holds only the
+  `Current:` line and a link to it) and the PR description disagree on a figure (test counts,
   euro deltas), report the discrepancy and ask which is current; do not pick a direction
   and propose an edit to one of them.
 - Code outside the PR's diff: tag findings `[Pre-existing]`, keep them separate from the
@@ -326,8 +326,12 @@ Population, consequence, idiom, test -- in four sentences.
 - Literal identity-SKU lists (`Test-IdentityOnlyLicenseStack`) are literal by design --
   the alias map has no entries for that family.
 - Business Basic/Standard/Premium mailbox quota is 100 GB (July 2026 change) -- not a bug.
-- `ExchangeOnlineManagement` is pinned below 3.9.x on purpose (cert-auth regression).
-- CI is disabled for billing reasons; the PR description's test counts are the gate.
+- `ExchangeOnlineManagement` below 3.9.x is preferred on purpose (cert-auth regression): the
+  setup script installs 3.7.2, and the run imports the highest installed version below 3.9 and
+  only warns when 3.9.x is all there is. The warning instead of a refusal is deliberate.
+- CI runs the full suite and the static analysis on the owner's self-hosted runners. A hosted
+  check that ends red within seconds with no steps is a billing refusal, not a test failure. A
+  change to Markdown only may end green without running the tests.
 - Not findings in this repository: comment or code line length; the
   `Where-Object { $_sku = $_; ... }` outer-item capture idiom; leading-underscore local
   variable names (`$_cpCandidates`, `$_tagDisplayMap`, `$_combinedArbitrageSeats` -- an
