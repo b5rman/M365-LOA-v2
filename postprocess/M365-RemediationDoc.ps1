@@ -216,28 +216,17 @@ if ($PayloadOnly) {
 }
 
 # ── Node step: auto-install docx, invoke remediation-doc.js ──────────────────
-# KEEP IN SYNC with docx auto-install mechanism in M365-AssessmentDoc.ps1
 $generatorDir = Join-Path $repoRoot 'report'
 $generatorPath = Join-Path $generatorDir 'remediation-doc.js'
 $docxPath = Join-Path $OutputFolder "M365_RemediationProposal_$runStamp.docx"
 
-# Pin to major 9 -- the remediation-doc.js API surface is verified against docx 9.x
-$docxPin = 'docx@^9.6.1'
-$docxModulePath = Join-Path $repoRoot 'node_modules' 'docx'
-if (-not (Test-Path $docxModulePath)) {
-    Write-Host "  Installing required Node package: $docxPin..." -ForegroundColor DarkYellow
-    Push-Location $repoRoot
-    # Capture install output so it can be surfaced on failure -- silencing npm's stderr with
-    # Out-Null made install failures (proxy, registry, EACCES) undiagnosable in the field.
-    # try/finally: a terminating npm error must not leave the caller (the orchestrator
-    # session) stranded in this directory
-    try { $npmOut = & npm install $docxPin --save 2>&1 }
-    finally { Pop-Location }
-    if (-not (Test-Path $docxModulePath)) {
-        if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
-        Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $repoRoot then retry."
-        return
-    }
+# Make sure the docx package is installed: the same shared helper as M365-AssessmentDoc.ps1 (modules/DocxFinalize.psm1) installs
+# the one pinned version. The helper writes no error: this script's $ErrorActionPreference = 'Stop' is what makes the
+# Write-Error below stop the run, and a module function does not see it.
+$docxInstall = Install-LoaDocxPackage -RepositoryRoot $repoRoot
+if (-not $docxInstall.Available) {
+    Write-Error $docxInstall.Reason
+    return
 }
 
 Write-Host "  Generating remediation proposal document..." -ForegroundColor Cyan

@@ -931,25 +931,13 @@ $result | ConvertTo-Json -Depth 10 | Set-Content -Path $jsonPath -Encoding UTF8
 $generatorDir = Join-Path $repoRoot 'report'
 $generatorPath = Join-Path $generatorDir 'generate-report.js'
 
-# Auto-install docx if missing (package.json is not distributed, install by name directly).
-# Pin to major 9 -- the generate-report.js API surface is verified against docx 9.x, so a
-# future breaking major (10+) must not be silently pulled on a customer machine.
-$docxPin = 'docx@^9.6.1'
-$docxModulePath = Join-Path $repoRoot 'node_modules' 'docx'
-if (-not (Test-Path $docxModulePath)) {
-    Write-Host "  Installing required Node package: $docxPin..." -ForegroundColor DarkYellow
-    Push-Location $repoRoot
-    # Capture install output so it can be surfaced on failure -- silencing npm's stderr with
-    # Out-Null made install failures (proxy, registry, EACCES) undiagnosable in the field.
-    # try/finally: a terminating npm error must not leave the caller (the orchestrator
-    # session) stranded in this directory
-    try { $npmOut = & npm install $docxPin --save 2>&1 }
-    finally { Pop-Location }
-    if (-not (Test-Path $docxModulePath)) {
-        if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
-        Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $repoRoot then retry."
-        return
-    }
+# Make sure the docx package is installed (package.json is not distributed, so the shared helper installs the one pinned
+# version by name; modules/DocxFinalize.psm1). The helper writes no error: this script's $ErrorActionPreference = 'Stop' is
+# what makes the Write-Error below stop the run, and a module function does not see it.
+$docxInstall = Install-LoaDocxPackage -RepositoryRoot $repoRoot
+if (-not $docxInstall.Available) {
+    Write-Error $docxInstall.Reason
+    return
 }
 
 Write-Host "Generating Word document..." -ForegroundColor Cyan

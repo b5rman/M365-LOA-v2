@@ -24,8 +24,17 @@
 #     millisecond window) in a side file, and cleanup stops that id only if it still names a
 #     WINWORD process started after this call began. A user's own Word is never touched.
 # The contract is pinned by tests/DocxFinalize.Tests.ps1.
+#
+# The module also holds the one install of the docx npm package both Word wrappers need before they start node
+# (Install-LoaDocxPackage, below the Word refresh); its pinned version is the $script:LoaDocxPin constant.
 
 Set-StrictMode -Version Latest
+
+# The docx npm package both Word generators (report/generate-report.js and report/remediation-doc.js) are verified against, as ONE exact
+# version: a range would let the first run on a customer machine pull whichever release was newest that day. This is the only place the
+# version is written in production code. tests/DocxFinalize.Tests.ps1 fails when it differs from nodeTestDependencies.docx in
+# packaging/loa-runtime-contract.json, and the CI install step in .github/workflows/pester.yml installs the same version.
+$script:LoaDocxPin = 'docx@9.6.1'
 
 function Invoke-LoaStagedReplace {
     <#
@@ -181,4 +190,58 @@ function Complete-LoaWordDocument {
     return [pscustomobject]@{ Finalized = $outcome.Succeeded; Reason = $outcome.Reason }
 }
 
-Export-ModuleMember -Function Complete-LoaWordDocument
+function Install-LoaDocxPackage {
+    <#
+    .SYNOPSIS
+        Makes sure the docx npm package is installed under the repository root, installing the one pinned version when it is missing.
+    .DESCRIPTION
+        Both Word wrappers (postprocess/M365-AssessmentDoc.ps1 and postprocess/M365-RemediationDoc.ps1) call this before they start node.
+        It does nothing when node_modules\docx exists. Otherwise it runs `npm install --no-save <pin>` with the repository root as the
+        working directory (the generators resolve require('docx') upward from report/, so a second node_modules under report/ or
+        postprocess/ would never be found) and looks for the folder again: the folder decides, not npm's exit code.
+        The install is --no-save because package.json is not distributed: an install on a customer machine must not write one. In an empty
+        folder npm 11.13.0 wrote only node_modules with --no-save, where the same install with --save also wrote package.json and
+        package-lock.json (measured 2026-11-20 against npm's cache, offline).
+        The caller's location is restored when npm throws. That exception, and npm not being installed at all, reach the caller.
+    .PARAMETER RepositoryRoot
+        The folder that holds node_modules: the repository root.
+    .OUTPUTS
+        [pscustomobject] @{ Available = [bool]; Reason = [string] }
+        Available is $true when node_modules\docx exists after the call. When it is $false, Reason is the error text for the caller to
+        write: it names the pinned package and the folder.
+    .NOTES
+        The function writes no error of its own, on purpose. A module function reads $ErrorActionPreference from the GLOBAL scope, never from
+        the calling script's own scope, so a Write-Error here would not stop a wrapper that sets 'Stop' for itself, and the orchestrator
+        would log the report as generated. The wrapper writes the error from its own scope and returns, as the install block it replaces did.
+        For the same reason the function sets the preference for itself: that block ran under the wrapper's 'Stop', and a Push-Location that
+        cannot find the folder must stop here instead of running npm in the caller's folder.
+        The progress line and, after a failed install, npm's own output go to the host.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$RepositoryRoot)
+
+    $ErrorActionPreference = 'Stop'
+    $pin = $script:LoaDocxPin
+    $docxModulePath = Join-Path $RepositoryRoot 'node_modules\docx'
+    if (Test-Path -LiteralPath $docxModulePath) {
+        return [pscustomobject]@{ Available = $true; Reason = 'docx is already installed' }
+    }
+    Write-Host "  Installing required Node package: $pin..." -ForegroundColor DarkYellow
+    Push-Location -LiteralPath $RepositoryRoot
+    # Capture install output so it can be surfaced on failure -- silencing npm's stderr with Out-Null made install failures (proxy, registry,
+    # EACCES) undiagnosable in the field. try/finally: a terminating npm error must not leave the caller (the orchestrator session)
+    # stranded in this directory.
+    try { $npmOut = & npm install --no-save $pin 2>&1 }
+    finally { Pop-Location }
+    if (Test-Path -LiteralPath $docxModulePath) {
+        return [pscustomobject]@{ Available = $true; Reason = "installed $pin" }
+    }
+    if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
+    return [pscustomobject]@{
+        Available = $false
+        Reason    = "Failed to install '$pin' npm package. Run 'npm install $pin' manually in $RepositoryRoot then retry."
+    }
+}
+
+Export-ModuleMember -Function Complete-LoaWordDocument, Install-LoaDocxPackage

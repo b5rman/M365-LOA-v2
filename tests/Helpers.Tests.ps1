@@ -5194,6 +5194,412 @@ Describe 'Invoke-GraphWithRetry -- LastAttemptStopwatch tracks the MOST RECENT a
     }
 }
 
+Describe 'Get-GraphRetryAfterDelay -- the whole seconds a failed response''s Retry-After asks for (seconds, or an HTTP-date counted from -Now), 0 for no usable header' {
+    BeforeAll {
+        # The fake response has the shape the Invoke-GraphWithRetry Describes above use, which is also the shape of a real response's header collection: Headers
+        # holds objects with a Key and a Value that is a list of strings. Another header comes first, so finding the right one is part of every case.
+        function script:New-RetryAfterResponse {
+            param($Value, [string]$Key = 'Retry-After')
+            $headers = [System.Collections.Generic.List[object]]::new()
+            $headers.Add([PSCustomObject]@{ Key = 'Date'; Value = @('Fri, 14 Mar 2031 11:59:00 GMT') })
+            if ($null -ne $Value) { $headers.Add([PSCustomObject]@{ Key = $Key; Value = @([string]$Value) }) }
+            return [PSCustomObject]@{ StatusCode = 429; Headers = $headers }
+        }
+        # The clock reading every date case counts from. The date texts are built from it, so a weekday is never wrong by hand.
+        $script:raNow = [datetime]::new(2031, 3, 14, 12, 0, 0, [DateTimeKind]::Utc)
+        function script:Format-RetryAfterDate {
+            param([double]$SecondsAhead, [string]$Format = 'r')
+            return $script:raNow.AddSeconds($SecondsAhead).ToString($Format, [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+    }
+
+    It 'reads the header text <Text> as <Expected> seconds' -ForEach @(
+        @{ Text = '17'; Expected = 17 }
+        @{ Text = '1'; Expected = 1 }
+        @{ Text = '007'; Expected = 7 }
+        @{ Text = '120'; Expected = 120 }
+        @{ Text = '2147483647'; Expected = 2147483647 }
+        @{ Text = '0'; Expected = 0 }
+    ) {
+        $answer = Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $Text) -Now $script:raNow
+        $answer | Should -BeOfType ([int])
+        $answer | Should -Be $Expected
+    }
+
+    It 'gives 0 for the header text of <Label>, with or without a clock reading' -ForEach @(
+        @{ Label = 'a plus sign'; Text = '+5' }
+        @{ Label = 'a minus sign'; Text = '-5' }
+        @{ Label = 'a decimal'; Text = '1.5' }
+        @{ Label = 'a decimal with a zero fraction'; Text = '2.0' }
+        @{ Label = 'a leading decimal point'; Text = '.5' }
+        @{ Label = 'text'; Text = 'soon' }
+        @{ Label = 'a number with a unit'; Text = '17 seconds' }
+        @{ Label = 'an exponent'; Text = '1e3' }
+        @{ Label = 'a thousands separator'; Text = '1,000' }
+        @{ Label = 'leading padding'; Text = ' 5' }
+        @{ Label = 'trailing padding'; Text = '5 ' }
+        @{ Label = 'an empty value'; Text = '' }
+        @{ Label = 'a blank value'; Text = ' ' }
+        @{ Label = 'a hexadecimal number'; Text = '0x10' }
+        @{ Label = 'a number one above the Int32 range'; Text = '2147483648' }
+        @{ Label = 'a number far above the Int32 range'; Text = '99999999999' }
+    ) {
+        $answer = Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $Text) -Now $script:raNow
+        $answer | Should -BeOfType ([int]) -Because 'a blank answer must not pass for 0'
+        $answer | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $Text)) | Should -Be 0
+    }
+
+    It 'gives 0 for digits that are not ASCII digits (the digits of another script)' {
+        $text = [string][char]0x0661 + [string][char]0x0662
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $text) -Now $script:raNow) | Should -Be 0
+    }
+
+    It 'counts an HTTP-date from -Now: whole seconds, rounded UP so the wait never ends before the date, and at least 1' {
+        $date = Format-RetryAfterDate 30
+        $date | Should -Be 'Fri, 14 Mar 2031 12:00:30 GMT' -Because 'non-vacuity: the text is the IMF-fixdate form the function reads'
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now $script:raNow) | Should -Be 30
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now ($script:raNow.AddMilliseconds(400))) | Should -Be 30 -Because '29.6 seconds are left, which rounds up to 30'
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now ($script:raNow.AddMilliseconds(999))) | Should -Be 30 -Because '29.001 seconds are left, which rounds up to 30'
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now ($script:raNow.AddMilliseconds(-1))) | Should -Be 31 -Because '30.001 seconds are left, which rounds up to 31'
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value (Format-RetryAfterDate 1)) -Now ($script:raNow.AddMilliseconds(600))) | Should -Be 1 -Because 'a date 0.4 seconds ahead is one second, never 0'
+        $answer = Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now $script:raNow
+        $answer | Should -BeOfType ([int])
+    }
+
+    It 'accepts -Now of any DateTimeKind: a local reading and the same instant in UTC give the same answer' {
+        $date = Format-RetryAfterDate 30
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now ($script:raNow.ToLocalTime())) | Should -Be 30
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now ($script:raNow.ToUniversalTime())) | Should -Be 30
+    }
+
+    It 'gives 0 for a date at or before -Now' {
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value (Format-RetryAfterDate 0)) -Now $script:raNow) | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value (Format-RetryAfterDate -1)) -Now $script:raNow) | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value (Format-RetryAfterDate -86400)) -Now $script:raNow) | Should -Be 0
+    }
+
+    It 'gives 0 for a date when no -Now is passed, because the function never reads the clock' {
+        $date = Format-RetryAfterDate 30
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date)) | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now $null) | Should -Be 0
+    }
+
+    It 'clamps a date beyond the Int32 range to the largest Int32' {
+        $far = [datetime]::MaxValue.ToString('r', [System.Globalization.CultureInfo]::InvariantCulture)
+        $answer = Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $far) -Now $script:raNow
+        $answer | Should -BeOfType ([int])
+        $answer | Should -Be ([int]::MaxValue)
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value (Format-RetryAfterDate 2147483648)) -Now $script:raNow) | Should -Be ([int]::MaxValue) -Because 'one second beyond the range'
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value (Format-RetryAfterDate 2147483647)) -Now $script:raNow) | Should -Be ([int]::MaxValue) -Because 'exactly the range'
+    }
+
+    It 'reads only the IMF-fixdate form: RFC 850, asctime, a zone offset, an ISO timestamp and a wrong weekday give 0' {
+        $forms = [ordered]@{
+            'an RFC 850 date'       = (Format-RetryAfterDate 30 'dddd, dd-MMM-yy HH:mm:ss') + ' GMT'
+            'an asctime date'       = (Format-RetryAfterDate 30 'ddd MMM d HH:mm:ss yyyy')
+            'a date with an offset' = (Format-RetryAfterDate 30 'ddd, dd MMM yyyy HH:mm:ss') + ' +0000'
+            'an ISO 8601 timestamp' = (Format-RetryAfterDate 30 "yyyy-MM-dd'T'HH:mm:ss'Z'")
+            'a wrong weekday'       = 'Mon, 14 Mar 2031 12:00:30 GMT'
+        }
+        foreach ($label in $forms.Keys) {
+            (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $forms[$label]) -Now $script:raNow) | Should -Be 0 -Because "$label is not the one form read ($($forms[$label]))"
+        }
+    }
+
+    It 'matches the header name <Key> without regard to case' -ForEach @(
+        @{ Key = 'retry-after' }
+        @{ Key = 'RETRY-AFTER' }
+        @{ Key = 'Retry-after' }
+    ) {
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value '17' -Key $Key) -Now $script:raNow) | Should -Be 17
+    }
+
+    It 'does not read the header <Key>, whose name only contains Retry-After' -ForEach @(
+        @{ Key = 'X-Retry-After' }
+        @{ Key = 'Retry-After-Hint' }
+    ) {
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value '17' -Key $Key) -Now $script:raNow) | Should -Be 0
+    }
+
+    It 'gives 0 when there is nothing to read: no Retry-After header, a null response, a response without Headers, Headers $null and an empty Headers' {
+        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $null) -Now $script:raNow) | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response $null -Now $script:raNow) | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response ([PSCustomObject]@{ StatusCode = 429 }) -Now $script:raNow) | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response ([PSCustomObject]@{ StatusCode = 429; Headers = $null }) -Now $script:raNow) | Should -Be 0
+        (Get-GraphRetryAfterDelay -Response ([PSCustomObject]@{ StatusCode = 429; Headers = @() }) -Now $script:raNow) | Should -Be 0
+    }
+
+    It 'does not throw under Set-StrictMode -Version Latest when the response has no Headers property (a bare read of it would)' {
+        $answer = InModuleScope Helpers {
+            Set-StrictMode -Version Latest
+            Get-GraphRetryAfterDelay -Response ([PSCustomObject]@{ StatusCode = 429 }) -Now ([datetime]::new(2031, 3, 14, 12, 0, 0, [DateTimeKind]::Utc))
+        }
+        $answer | Should -Be 0
+    }
+
+    It 'reads a real HttpResponseMessage: seconds, an IMF date, and the other date forms its HTTP stack hands over as the IMF date' {
+        $cases = [ordered]@{
+            'seconds'                    = @{ Text = '23'; Expected = 23 }
+            'an IMF-fixdate'             = @{ Text = (Format-RetryAfterDate 45); Expected = 45 }
+            'an RFC 850 date'            = @{ Text = ((Format-RetryAfterDate 45 'dddd, dd-MMM-yy HH:mm:ss') + ' GMT'); Expected = 45 }
+            'an asctime date'            = @{ Text = (Format-RetryAfterDate 45 'ddd MMM d HH:mm:ss yyyy'); Expected = 45 }
+            'a date with a zone offset'  = @{ Text = ($script:raNow.AddSeconds(45).AddHours(2).ToString('ddd, dd MMM yyyy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) + ' +0200'); Expected = 45 }
+        }
+        foreach ($label in $cases.Keys) {
+            $response = [System.Net.Http.HttpResponseMessage]::new(429)
+            try {
+                [void]$response.Headers.TryAddWithoutValidation('Retry-After', $cases[$label].Text)
+                (Get-GraphRetryAfterDelay -Response $response -Now $script:raNow) | Should -Be $cases[$label].Expected -Because "$label ($($cases[$label].Text)) arrives from a real header collection"
+            }
+            finally { $response.Dispose() }
+        }
+        $lower = [System.Net.Http.HttpResponseMessage]::new(429)
+        try {
+            [void]$lower.Headers.TryAddWithoutValidation('retry-after', '9')
+            (Get-GraphRetryAfterDelay -Response $lower -Now $script:raNow) | Should -Be 9
+        }
+        finally { $lower.Dispose() }
+    }
+
+    It 'never reads the clock itself: no UtcNow, Now, Get-Date or Get-RetryClockUtc in its body' {
+        $ast = (Get-Command Get-GraphRetryAfterDelay).ScriptBlock.Ast
+        $commands = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+        $commands | Should -Not -Contain 'Get-Date'
+        $commands | Should -Not -Contain 'Get-RetryClockUtc'
+        $members = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true) | ForEach-Object { $_.Member.Extent.Text })
+        $members | Should -Not -Contain 'UtcNow'
+        $members | Should -Not -Contain 'Now'
+        $members | Should -Contain 'TryParseExact' -Because 'non-vacuity: the member scan sees the date parse'
+    }
+
+    It 'is exported, and the clock seam stays private like New-RetryAttemptStopwatch' {
+        (Get-Module Helpers).ExportedFunctions.Keys | Should -Contain 'Get-GraphRetryAfterDelay'
+        (Get-Module Helpers).ExportedFunctions.Keys | Should -Not -Contain 'Get-RetryClockUtc'
+        (InModuleScope Helpers { [bool](Get-Command Get-RetryClockUtc -ErrorAction SilentlyContinue) }) | Should -BeTrue -Because 'the pin must see the seam, which the module is expected to hold'
+    }
+}
+
+Describe 'Invoke-GraphWithRetry -- a Retry-After in seconds or as an HTTP-date sets the wait, and the cap, the floor and the single-attempt rule stay' {
+    BeforeAll {
+        # The same fake as the Describes above, kept here so this one reads no sibling's helper (a test never depends on a sibling having run first).
+        function script:New-FakeRetryAfterException {
+            param([int]$StatusCode, $RetryAfter)
+            $headers = [System.Collections.Generic.List[object]]::new()
+            if ($null -ne $RetryAfter) { $headers.Add([PSCustomObject]@{ Key = 'Retry-After'; Value = @([string]$RetryAfter) }) }
+            $response = [PSCustomObject]@{ StatusCode = $StatusCode; Headers = $headers }
+            $ex = [System.Exception]::new("Simulated $StatusCode")
+            $ex | Add-Member -MemberType NoteProperty -Name Response -Value $response -Force
+            return $ex
+        }
+        # The instant the mocked clock reports; the header dates are built from it. It is a fixed instant years from now, so a clock that is NOT the mocked one
+        # reads a date far ahead and the wait comes out capped, never as the figure a test expects.
+        $script:rtNow = [datetime]::new(2031, 3, 14, 12, 0, 0, [DateTimeKind]::Utc)
+        function script:Format-RtDate {
+            param([double]$SecondsAhead)
+            return $script:rtNow.AddSeconds($SecondsAhead).ToString('r', [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+    }
+
+    BeforeEach {
+        Mock Start-Sleep -ModuleName Helpers {}
+        Mock Write-Log   -ModuleName Helpers {}
+        Mock Write-Host  -ModuleName Helpers {}
+        Mock Get-RetryClockUtc -ModuleName Helpers { [datetime]::new(2031, 3, 14, 12, 0, 0, [DateTimeKind]::Utc) }
+    }
+
+    It 'an HTTP-date 30 seconds ahead sets the wait to 30 seconds, not the back-off, and the log and host lines say so' {
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            if ($script:rtCall -eq 1) { throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter (Format-RtDate 30)) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 30 } -Times 1 -Exactly
+        Should -Invoke Write-Log -ModuleName Helpers -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*(429)*retry 1/5 in 30s' } -Times 1 -Exactly
+        Should -Invoke Write-Host -ModuleName Helpers -ParameterFilter { "$Object" -eq '    Graph API throttled/error (429) - retry 1/5 in 30s ...' -and $ForegroundColor -eq 'Yellow' } -Times 1 -Exactly
+    }
+
+    It 'a delay in seconds still sets the wait (10 seconds is 10)' {
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            if ($script:rtCall -eq 1) { throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter '10') }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 10 } -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly
+    }
+
+    It 'the 120-second cap still applies to a Retry-After of <Seconds> as <Kind>: the wait is 120' -ForEach @(
+        @{ Kind = 'date'; Seconds = 500 }
+        @{ Kind = 'seconds'; Seconds = 600 }
+    ) {
+        $script:rtKind = $Kind
+        $script:rtSeconds = $Seconds
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            $header = if ($script:rtKind -eq 'date') { Format-RtDate $script:rtSeconds } else { "$($script:rtSeconds)" }
+            if ($script:rtCall -eq 1) { throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter $header) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 120 } -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly
+    }
+
+    It 'the MinRetryDelaySeconds floor still applies to a date-derived wait: a date <Ahead> seconds ahead under a floor of 45 waits <Expected>' -ForEach @(
+        @{ Ahead = 30; Expected = 45 }
+        @{ Ahead = 90; Expected = 90 }
+    ) {
+        $script:rtAhead = $Ahead
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            if ($script:rtCall -eq 1) { throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter (Format-RtDate $script:rtAhead)) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -MinRetryDelaySeconds 45 | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq $Expected } -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly
+    }
+
+    It 'a date <Ahead> seconds from now (at or before it) keeps the exponential back-off: BaseDelaySeconds 7 waits 7' -ForEach @(
+        @{ Ahead = 0 }
+        @{ Ahead = -10 }
+    ) {
+        $script:rtAhead = $Ahead
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            if ($script:rtCall -eq 1) { throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter (Format-RtDate $script:rtAhead)) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -BaseDelaySeconds 7 | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 7 } -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly
+    }
+
+    It 'a header the parser cannot use (<Label>) keeps the back-off: BaseDelaySeconds 5 waits 5, where rounding a decimal would wait 8' -ForEach @(
+        @{ Label = 'a decimal'; Text = '7.5' }
+        @{ Label = 'text'; Text = 'soon' }
+        @{ Label = 'a negative number'; Text = '-3' }
+        @{ Label = 'zero'; Text = '0' }
+        @{ Label = 'an empty value'; Text = '' }
+    ) {
+        $script:rtText = $Text
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            if ($script:rtCall -eq 1) { throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter $script:rtText) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -BaseDelaySeconds 5 | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 5 } -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly
+    }
+
+    It 'counts the date from the clock reading taken AFTER the failed attempt: an attempt that took 20 seconds leaves 10 of a date 30 seconds after the start' {
+        $script:rtAttemptDone = $false
+        $script:rtCall = 0
+        Mock Get-RetryClockUtc -ModuleName Helpers {
+            if ($script:rtAttemptDone) { [datetime]::new(2031, 3, 14, 12, 0, 20, [DateTimeKind]::Utc) } else { [datetime]::new(2031, 3, 14, 12, 0, 0, [DateTimeKind]::Utc) }
+        }
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            if ($script:rtCall -eq 1) {
+                $script:rtAttemptDone = $true
+                throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter (Format-RtDate 30))
+            }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 10 } -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 1 -Exactly
+        Should -Invoke Get-RetryClockUtc -ModuleName Helpers -Times 1 -Exactly -Because 'one reading per retried failure'
+    }
+
+    It 'with -MaxRetries 0 it makes exactly one attempt, never sleeps and never reads the clock, whatever the header says' {
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            throw (New-FakeRetryAfterException -StatusCode 429 -RetryAfter (Format-RtDate 30))
+        }
+        { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -MaxRetries 0 } | Should -Throw
+        Should -Invoke Invoke-MgGraphRequest -ModuleName Helpers -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 0 -Exactly
+        Should -Invoke Get-RetryClockUtc -ModuleName Helpers -Times 0 -Exactly
+    }
+
+    It 'a status that is not retried (404) throws at once: no sleep, no clock reading, one attempt, even with a date header' {
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            throw (New-FakeRetryAfterException -StatusCode 404 -RetryAfter (Format-RtDate 30))
+        }
+        { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' } | Should -Throw
+        Should -Invoke Invoke-MgGraphRequest -ModuleName Helpers -Times 1 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Helpers -Times 0 -Exactly
+        Should -Invoke Get-RetryClockUtc -ModuleName Helpers -Times 0 -Exactly
+    }
+
+    It 'every retried status reads the header: <Status> with a date 30 seconds ahead waits 30' -ForEach @(
+        @{ Status = 429 }
+        @{ Status = 500 }
+        @{ Status = 503 }
+        @{ Status = 599 }
+    ) {
+        $script:rtStatus = $Status
+        $script:rtCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:rtCall++
+            if ($script:rtCall -eq 1) { throw (New-FakeRetryAfterException -StatusCode $script:rtStatus -RetryAfter (Format-RtDate 30)) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 30 } -Times 1 -Exactly
+    }
+
+    It 'reads a real HttpResponseMessage inside the failure: an IMF date 30 seconds ahead waits 30' {
+        $script:rtReal = [System.Net.Http.HttpResponseMessage]::new(429)
+        [void]$script:rtReal.Headers.TryAddWithoutValidation('Retry-After', (Format-RtDate 30))
+        $script:rtCall = 0
+        try {
+            Mock Invoke-MgGraphRequest -ModuleName Helpers {
+                $script:rtCall++
+                if ($script:rtCall -eq 1) {
+                    $ex = [System.Exception]::new('Simulated 429')
+                    $ex | Add-Member -MemberType NoteProperty -Name Response -Value $script:rtReal -Force
+                    throw $ex
+                }
+                return @{ value = @() }
+            }
+            Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' | Out-Null
+            Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 30 } -Times 1 -Exactly
+        }
+        finally { $script:rtReal.Dispose() }
+    }
+
+    It 'keeps no empty catch around the header read, and takes its clock reading inside the failure handler, after the attempt' {
+        $ast = (Get-Command Invoke-GraphWithRetry).ScriptBlock.Ast
+        $catches = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CatchClauseAst] }, $true))
+        $catches.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the failure handler is a catch clause'
+        @($catches | Where-Object { $_.Body.Statements.Count -eq 0 }).Count | Should -Be 0 -Because 'an empty catch is how an HTTP-date header was swallowed and replaced by the back-off'
+        $clock = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-RetryClockUtc' }, $true))
+        $clock.Count | Should -Be 1
+        $parent = $clock[0].Parent
+        while ($null -ne $parent -and $parent -isnot [System.Management.Automation.Language.CatchClauseAst]) { $parent = $parent.Parent }
+        $parent | Should -Not -BeNullOrEmpty -Because 'the clock is read in the catch clause, after the failed attempt, never before the request'
+        $parsers = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-GraphRetryAfterDelay' }, $true))
+        $parsers.Count | Should -Be 1
+        $parsers[0].Extent.Text | Should -Match '-Now \(Get-RetryClockUtc\)' -Because 'the parser gets the clock reading from the caller and reads none itself'
+    }
+}
+
 Describe 'PR-2 Task 18 -- Initialize-SkuData E3Suites completions (DR-020a)' {
     BeforeAll {
         $repoRoot = Split-Path $PSScriptRoot -Parent

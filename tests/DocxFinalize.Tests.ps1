@@ -8,6 +8,12 @@
 # document node wrote is still the deliverable, and Word fills the contents on first open.
 # The Word path itself runs only when LOA_TEST_WORD=1 (it needs Word and an interactive
 # desktop); everything else here runs everywhere.
+#
+# The module also holds Install-LoaDocxPackage, the one install of the pinned docx npm package
+# that both Word wrappers call before they start node. Its Describes are at the end of the file:
+# the helper itself (npm answered by a function in the module's scope, a temp folder as the
+# repository root), the pin (exact, and equal to packaging/loa-runtime-contract.json), and the
+# source pins that keep an install block out of the two wrappers.
 
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\DocxFinalize.psm1" -Force -DisableNameChecking
@@ -222,5 +228,344 @@ Describe 'the two Word wrappers hand the document to Word after node succeeds (s
         if ($null -ne $enclosingTry -and $null -ne $enclosingTry.Finally) {
             ($calls[0].Extent.StartOffset -ge $enclosingTry.Finally.Extent.StartOffset -and $calls[0].Extent.EndOffset -le $enclosingTry.Finally.Extent.EndOffset) | Should -BeFalse
         }
+    }
+}
+
+Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under the repository root, or says why it could not' {
+    BeforeAll {
+        # npm is a program on a developer machine, may be absent on a runner, and a real one would reach the registry. The module's own `& npm` is answered
+        # here by a function injected into the MODULE scope: a function defined in a test's scope is invisible to a module function, and a function in the
+        # module's scope is what `& npm` resolves to, ahead of any program (both checked before this was built on). The shim records its arguments as one JSON
+        # text per call, so the argument list is compared whole, and the folder it ran in. Its mode says what a call does: 'install' creates node_modules\docx
+        # the way a working install does, 'fail' prints one line and writes one error line (as npm's stderr arrives through 2>&1: an error record, no exception)
+        # and leaves nothing behind, 'throw' throws, 'exit0-nothing' exits 0 and leaves nothing behind, 'exit1-folder' creates the folder and exits 1.
+        # A mode that creates the folder creates it under the -Root the test names and NEVER relative to the working directory: were the helper to run npm in
+        # the wrong folder, the shim must not litter that folder (a mutant run once left an empty node_modules\docx in the scratch copy, and the node-based tests
+        # that skip without docx then ran and failed).
+        function script:Set-NpmShim {
+            param([ValidateSet('install', 'fail', 'throw', 'exit0-nothing', 'exit1-folder')][string]$Mode, [string]$Root = '')
+            InModuleScope DocxFinalize -Parameters @{ Mode = $Mode; Root = $Root } {
+                $script:npmShimMode = $Mode
+                $script:npmShimRoot = $Root
+                $script:npmShimCalls = [System.Collections.Generic.List[string]]::new()
+                $script:npmShimFolders = [System.Collections.Generic.List[string]]::new()
+                function script:npm {
+                    $script:npmShimCalls.Add((ConvertTo-Json -InputObject @($args | ForEach-Object { "$_" }) -Compress))
+                    $script:npmShimFolders.Add((Get-Location).Path)
+                    $folder = ''
+                    if ($script:npmShimRoot) { $folder = Join-Path $script:npmShimRoot 'node_modules\docx' }
+                    switch ($script:npmShimMode) {
+                        'install' { if ($folder) { $null = New-Item -ItemType Directory -Path $folder -Force }; $global:LASTEXITCODE = 0; 'added 1 package' }
+                        'fail' { $global:LASTEXITCODE = 1; 'npm WARN registry is slow'; Write-Error 'npm ERR! the registry could not be reached' -ErrorAction Continue }
+                        'throw' { throw 'npm exploded' }
+                        'exit0-nothing' { $global:LASTEXITCODE = 0; 'up to date' }
+                        'exit1-folder' { if ($folder) { $null = New-Item -ItemType Directory -Path $folder -Force }; $global:LASTEXITCODE = 1; 'npm WARN something odd' }
+                    }
+                }
+            }
+        }
+
+        function script:Remove-NpmShim {
+            InModuleScope DocxFinalize {
+                Remove-Item -Path Function:\npm -ErrorAction SilentlyContinue
+                Remove-Variable -Name npmShimMode, npmShimRoot, npmShimCalls, npmShimFolders -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+
+        function script:Get-NpmShimCall { @(InModuleScope DocxFinalize { $script:npmShimCalls.ToArray() }) }
+        function script:Get-NpmShimFolder { @(InModuleScope DocxFinalize { $script:npmShimFolders.ToArray() }) }
+
+        # A fake repository root in a temp folder: never the real node_modules.
+        function script:New-DocxRoot {
+            param([switch]$WithDocx, [switch]$WithOtherPackage)
+            $root = Join-Path $script:work ('root-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            $null = New-Item -ItemType Directory -Path $root -Force
+            if ($WithDocx) { $null = New-Item -ItemType Directory -Path (Join-Path $root 'node_modules\docx') -Force }
+            if ($WithOtherPackage) { $null = New-Item -ItemType Directory -Path (Join-Path $root 'node_modules\some-other-package') -Force }
+            return $root
+        }
+
+        # Runs the helper the way a wrapper does and returns everything a caller could see: what it returned, every console line with its colour, anything
+        # on the error stream, the exception, and whether the caller's location and location stack came back.
+        function script:Invoke-DocxInstall {
+            param([Parameter(Mandatory)][string]$Root)
+            $before = (Get-Location).Path
+            $stackBefore = @(Get-Location -Stack).Count
+            $lines = [System.Collections.Generic.List[object]]::new()
+            $results = [System.Collections.Generic.List[object]]::new()
+            $errorsSeen = [System.Collections.Generic.List[object]]::new()
+            $thrown = $null
+            try {
+                Install-LoaDocxPackage -RepositoryRoot $Root *>&1 | ForEach-Object {
+                    if ($_ -is [System.Management.Automation.InformationRecord]) {
+                        $color = ''
+                        $text = "$($_.MessageData)"
+                        if ($_.MessageData -is [System.Management.Automation.HostInformationMessage]) { $color = "$($_.MessageData.ForegroundColor)"; $text = $_.MessageData.Message }
+                        $lines.Add([pscustomobject]@{ Text = $text; Color = $color })
+                    }
+                    elseif ($_ -is [System.Management.Automation.ErrorRecord]) { $errorsSeen.Add($_) }
+                    else { $results.Add($_) }
+                }
+            }
+            catch { $thrown = $_ }
+            return @{
+                Results = @($results); Lines = @($lines); Errors = @($errorsSeen); Thrown = $thrown
+                LocationRestored = ((Get-Location).Path -eq $before); StackBalanced = (@(Get-Location -Stack).Count -eq $stackBefore)
+            }
+        }
+    }
+
+    BeforeEach {
+        $lastExit = Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        $script:savedExit = if ($lastExit) { $lastExit.Value } else { $null }
+    }
+
+    AfterEach {
+        Remove-NpmShim
+        if ($null -ne $script:savedExit) { $global:LASTEXITCODE = $script:savedExit } else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'is one of the two exported functions, with a mandatory -RepositoryRoot, and the module exports nothing else' {
+        $names = @((Get-Module DocxFinalize).ExportedFunctions.Keys | Sort-Object)
+        ($names -join ',') | Should -Be 'Complete-LoaWordDocument,Install-LoaDocxPackage'
+        $parameter = (Get-Command Install-LoaDocxPackage).Parameters['RepositoryRoot']
+        $parameter | Should -Not -BeNullOrEmpty
+        $attribute = @($parameter.Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] })[0]
+        $attribute.Mandatory | Should -BeOfType ([bool])
+        $attribute.Mandatory | Should -Be $true
+    }
+
+    It 'does nothing when node_modules\docx already exists: Available, no npm call, nothing printed' {
+        $root = New-DocxRoot -WithDocx
+        Set-NpmShim -Mode install -Root $root
+        $run = Invoke-DocxInstall -Root $root
+        $run.Thrown | Should -BeNullOrEmpty
+        $run.Results.Count | Should -Be 1 -Because 'the helper returns one object and nothing else reaches the pipeline'
+        $run.Results[0].Available | Should -BeOfType ([bool])
+        $run.Results[0].Available | Should -Be $true
+        $run.Results[0].Reason | Should -Be 'docx is already installed'
+        (Get-NpmShimCall).Count | Should -Be 0 -Because 'a package that is present is never installed again'
+        $run.Lines.Count | Should -Be 0
+        $run.Errors.Count | Should -Be 0
+    }
+
+    It 'installs the pinned version when docx is missing: one npm call, exactly install --no-save docx@9.6.1, run in the repository root, location restored' {
+        $root = New-DocxRoot
+        Set-NpmShim -Mode install -Root $root
+        $run = Invoke-DocxInstall -Root $root
+        $run.Thrown | Should -BeNullOrEmpty
+        $run.Results.Count | Should -Be 1 -Because 'the helper returns one object and nothing else reaches the pipeline'
+        $run.Results[0].Available | Should -BeOfType ([bool])
+        $run.Results[0].Available | Should -Be $true
+        $run.Results[0].Reason | Should -Be 'installed docx@9.6.1'
+        $calls = @(Get-NpmShimCall)
+        $calls.Count | Should -Be 1 -Because 'the npm shim ran once, a real npm never'
+        $calls[0] | Should -Be '["install","--no-save","docx@9.6.1"]' -Because 'the argument list is install, --no-save and the pinned package, in that order and nothing else'
+        $folders = @(Get-NpmShimFolder)
+        $folders[0] | Should -Be (Resolve-Path -LiteralPath $root).Path -Because 'npm runs in the repository root, where the generators find node_modules'
+        $run.Lines.Count | Should -Be 1
+        $run.Lines[0].Text | Should -Be '  Installing required Node package: docx@9.6.1...'
+        $run.Lines[0].Color | Should -Be 'DarkYellow'
+        $run.Errors.Count | Should -Be 0
+        $run.LocationRestored | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue
+    }
+
+    It 'installs when node_modules exists but holds no docx (the probe is the docx folder, not node_modules)' {
+        $root = New-DocxRoot -WithOtherPackage
+        Set-NpmShim -Mode install -Root $root
+        $run = Invoke-DocxInstall -Root $root
+        $run.Results[0].Available | Should -Be $true
+        (Get-NpmShimCall).Count | Should -Be 1
+    }
+
+    It 'reports a failed install without writing an error: Available is false, Reason is the manual-install sentence, npm''s own output is printed in dark red' {
+        $root = New-DocxRoot
+        Set-NpmShim -Mode fail
+        $run = Invoke-DocxInstall -Root $root
+        $run.Thrown | Should -BeNullOrEmpty
+        $run.Results.Count | Should -Be 1
+        $run.Results[0].Available | Should -BeOfType ([bool])
+        $run.Results[0].Available | Should -Be $false
+        $run.Results[0].Reason | Should -Be "Failed to install 'docx@9.6.1' npm package. Run 'npm install docx@9.6.1' manually in $root then retry."
+        (Get-NpmShimCall).Count | Should -Be 1
+        $run.Lines.Count | Should -Be 2
+        $run.Lines[0].Color | Should -Be 'DarkYellow'
+        $run.Lines[1].Color | Should -Be 'DarkRed'
+        $run.Lines[1].Text | Should -Match 'npm WARN registry is slow' -Because 'npm''s output line is printed'
+        $run.Lines[1].Text | Should -Match 'npm ERR! the registry could not be reached' -Because 'npm''s error line arrives through 2>&1 and is printed with it, not left on the error stream'
+        $run.Errors.Count | Should -Be 0 -Because 'the wrapper writes the error from its own scope; written here it would run under the global preference and not stop the wrapper'
+        $run.LocationRestored | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue
+    }
+
+    It 'decides by the folder, not by npm''s exit code: exit 1 with the folder present is Available, exit 0 without it is not' -ForEach @(
+        @{ Mode = 'exit1-folder'; Expected = $true }
+        @{ Mode = 'exit0-nothing'; Expected = $false }
+    ) {
+        $root = New-DocxRoot
+        Set-NpmShim -Mode $Mode -Root $root
+        $run = Invoke-DocxInstall -Root $root
+        $run.Thrown | Should -BeNullOrEmpty
+        $run.Results[0].Available | Should -BeOfType ([bool])
+        $run.Results[0].Available | Should -Be $Expected
+    }
+
+    It 'lets an exception from npm reach the caller, and puts the caller back in its own folder first' {
+        $root = New-DocxRoot
+        Set-NpmShim -Mode throw
+        $run = Invoke-DocxInstall -Root $root
+        $run.Thrown | Should -Not -BeNullOrEmpty
+        $run.Thrown.Exception.Message | Should -Be 'npm exploded'
+        $run.Results.Count | Should -Be 0
+        (Get-NpmShimCall).Count | Should -Be 1
+        $run.LocationRestored | Should -BeTrue -Because 'the working directory changes for the install and must come back even when npm throws'
+        $run.StackBalanced | Should -BeTrue
+    }
+
+    It 'lets a missing npm reach the caller as a CommandNotFoundException, with the location restored (no shim: PATH holds an empty folder only)' {
+        # npm_config_offline is belt and braces: were the real npm ever found, it could not reach a registry.
+        $root = New-DocxRoot
+        $emptyBin = Join-Path $script:work ('emptybin-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = New-Item -ItemType Directory -Path $emptyBin -Force
+        $savedPath = $env:PATH
+        $savedOffline = $env:npm_config_offline
+        $env:PATH = $emptyBin
+        $env:npm_config_offline = 'true'
+        try { $run = Invoke-DocxInstall -Root $root }
+        finally {
+            $env:PATH = $savedPath
+            if ($null -ne $savedOffline) { $env:npm_config_offline = $savedOffline } else { Remove-Item -Path Env:npm_config_offline -ErrorAction SilentlyContinue }
+        }
+        $run.Thrown | Should -Not -BeNullOrEmpty -Because 'a missing npm is an error the caller must see, not an empty answer'
+        $run.Thrown.Exception | Should -BeOfType ([System.Management.Automation.CommandNotFoundException])
+        $run.Results.Count | Should -Be 0
+        $run.LocationRestored | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue
+    }
+
+    It 'stops at a root that does not exist before any npm call, even when the global error preference is Continue' {
+        # A module function reads the GLOBAL preference, never the calling script's own, so the helper sets 'Stop' for itself. Without that, Push-Location would
+        # write a non-terminating error and npm would run in the caller's own folder.
+        $missing = Join-Path $script:work ('missing-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        Set-NpmShim -Mode fail
+        $preference = $global:ErrorActionPreference
+        $global:ErrorActionPreference = 'Continue'
+        try { $run = Invoke-DocxInstall -Root $missing }
+        finally { $global:ErrorActionPreference = $preference }
+        $run.Thrown | Should -Not -BeNullOrEmpty -Because 'a Push-Location that finds no folder stops the helper'
+        (Get-NpmShimCall).Count | Should -Be 0 -Because 'npm must never run in the caller''s own folder'
+        $run.LocationRestored | Should -BeTrue
+    }
+}
+
+Describe 'the docx pin -- one exact version in one constant, equal to the packaging contract' {
+    BeforeAll {
+        $script:pinRepo = (Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
+        $pinContract = Get-Content -LiteralPath (Join-Path $script:pinRepo 'packaging\loa-runtime-contract.json') -Raw | ConvertFrom-Json -AsHashtable
+        $script:contractDocx = [string]$pinContract.nodeTestDependencies.docx
+        $script:modulePin = InModuleScope DocxFinalize { $script:LoaDocxPin }
+        $script:moduleText = Get-Content -LiteralPath (Join-Path $script:pinRepo 'modules\DocxFinalize.psm1') -Raw
+    }
+
+    It 'is ONE exact version: docx@ then major.minor.patch, no range operator' {
+        $script:modulePin | Should -Match '^docx@\d+\.\d+\.\d+$'
+    }
+
+    It 'equals nodeTestDependencies.docx of packaging/loa-runtime-contract.json, so the shipped install and the tested build are one version' {
+        $script:contractDocx | Should -Match '^\d+\.\d+\.\d+$' -Because 'non-vacuity: the contract names an exact version too'
+        $script:modulePin | Should -Be ('docx@' + $script:contractDocx)
+    }
+
+    It 'is written once in modules/DocxFinalize.psm1: one assignment, and no other docx@version in the file' {
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:moduleText, [ref]$null, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        $assignments = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:LoaDocxPin' }, $true))
+        $assignments.Count | Should -Be 1
+        [regex]::Matches($script:moduleText, 'docx@\d').Count | Should -Be 1 -Because 'the install command and the manual-install sentence read the constant, never a second literal'
+    }
+
+    It '<File> quotes the pin as an exact version and not the old range' -ForEach @(
+        @{ File = 'tests\JsSuite.Tests.ps1' }
+        @{ File = 'tests\js\helpers\cli.js' }
+        @{ File = '.github\workflows\pester.yml' }
+    ) {
+        $text = Get-Content -LiteralPath (Join-Path $script:pinRepo $File) -Raw
+        $text | Should -Not -Match 'docx@\^' -Because 'the wrappers install one exact version, so a hint that names a range sends a developer to a different build'
+        $text | Should -Match ('docx@' + [regex]::Escape($script:contractDocx) + '(?![\d.])')
+    }
+}
+
+Describe 'the two Word wrappers install docx through the shared helper and keep no install block of their own (source pins)' {
+    BeforeAll {
+        $script:wrapperRepo = (Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
+        function script:Get-WrapperSource {
+            param([string]$Name)
+            $path = Join-Path $script:wrapperRepo "postprocess\$Name"
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
+            if (@($errors).Count -gt 0) { throw "$Name does not parse: $(@($errors)[0].Message)" }
+            return @{ Ast = $ast; Text = (Get-Content -LiteralPath $path -Raw) }
+        }
+    }
+
+    It '<Script> holds no install block: no npm call, no npm install text, no node_modules probe, no docx pin variable' -ForEach @(
+        @{ Script = 'M365-AssessmentDoc.ps1' }
+        @{ Script = 'M365-RemediationDoc.ps1' }
+    ) {
+        $source = Get-WrapperSource $Script
+        $npmCalls = @($source.Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and "$($n.GetCommandName())" -match '^(?i)npm(\.cmd|\.ps1)?$' }, $true))
+        $npmCalls.Count | Should -Be 0 -Because 'npm runs inside Install-LoaDocxPackage and nowhere else'
+        $source.Text | Should -Not -Match '(?i)npm\s+install'
+        $source.Text | Should -Not -Match 'node_modules'
+        $source.Text | Should -Not -Match 'docxPin|docxModulePath|npmOut'
+        $source.Text | Should -Not -Match 'KEEP IN SYNC with docx'
+    }
+
+    It '<Script> calls Install-LoaDocxPackage once with -RepositoryRoot $repoRoot, keeps the answer, and stops with its Reason before node starts when docx is not Available' -ForEach @(
+        @{ Script = 'M365-AssessmentDoc.ps1' }
+        @{ Script = 'M365-RemediationDoc.ps1' }
+    ) {
+        $ast = (Get-WrapperSource $Script).Ast
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Install-LoaDocxPackage' }, $true))
+        $calls.Count | Should -Be 1
+        $elements = @($calls[0].CommandElements)
+        $elements.Count | Should -Be 3
+        $elements[1] | Should -BeOfType ([System.Management.Automation.Language.CommandParameterAst])
+        $elements[1].ParameterName | Should -Be 'RepositoryRoot'
+        $elements[2].Extent.Text | Should -Be '$repoRoot'
+        $assignment = $calls[0].Parent
+        while ($null -ne $assignment -and $assignment -isnot [System.Management.Automation.Language.AssignmentStatementAst]) { $assignment = $assignment.Parent }
+        $assignment | Should -Not -BeNullOrEmpty -Because 'the helper''s answer is kept and read'
+        $assignment.Left.Extent.Text | Should -Be '$docxInstall'
+
+        $guards = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and ($n.Clauses[0].Item1.Extent.Text -replace '\s+', ' ') -eq '-not $docxInstall.Available' }, $true))
+        $guards.Count | Should -Be 1
+        $guards[0].Clauses.Count | Should -Be 1
+        $guards[0].ElseClause | Should -BeNullOrEmpty
+        $guards[0].Extent.StartOffset | Should -BeGreaterThan $assignment.Extent.EndOffset -Because 'the answer is read after the call'
+        $body = $guards[0].Clauses[0].Item2
+        $writeErrors = @($body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Write-Error' }, $true))
+        $writeErrors.Count | Should -Be 1
+        $writeErrors[0].Extent.Text | Should -Be 'Write-Error $docxInstall.Reason' -Because 'the wrapper writes the error from its own scope, where its $ErrorActionPreference = ''Stop'' makes it stop the run'
+        $returns = @($body.FindAll({ param($n) $n -is [System.Management.Automation.Language.ReturnStatementAst] }, $true))
+        $returns.Count | Should -Be 1
+        $returns[0].Extent.StartOffset | Should -BeGreaterThan $writeErrors[0].Extent.StartOffset
+
+        $nodeCalls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'node' }, $true))
+        $nodeCalls.Count | Should -Be 1
+        $nodeCalls[0].Extent.StartOffset | Should -BeGreaterThan $guards[0].Extent.EndOffset -Because 'node starts only when the guard let the script through'
+    }
+
+    It '<Script> sets $ErrorActionPreference = ''Stop'' at the top of its own script scope: the Write-Error after a failed install relies on it, and a module function never sees it' -ForEach @(
+        @{ Script = 'M365-AssessmentDoc.ps1' }
+        @{ Script = 'M365-RemediationDoc.ps1' }
+    ) {
+        $ast = (Get-WrapperSource $Script).Ast
+        $assignments = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ErrorActionPreference' -and $n.Right.Extent.Text -eq "'Stop'" }, $true))
+        $assignments.Count | Should -Be 1
+        $assignments[0].Parent | Should -BeOfType ([System.Management.Automation.Language.NamedBlockAst]) -Because 'the assignment is a top-level statement of the script, not inside a function or a condition'
+        [object]::ReferenceEquals($assignments[0].Parent.Parent, $ast) | Should -BeTrue
     }
 }
