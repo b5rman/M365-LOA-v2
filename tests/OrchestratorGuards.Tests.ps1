@@ -2835,6 +2835,12 @@ Describe 'The completion banner states analysis gaps (SF-2, orchestrator wiring,
     # source text: the call and the names of its parameters (CommandParameterAst), the order of things (extents), and whether a Write-Host
     # sits in a branch that tests the output profile (the ancestor IfStatementAst conditions). Banner only: the Secure deliverable-errors
     # throw and the privacy code are not part of this.
+    # A clean run's banner stays as it was, and "both profiles" cannot be defeated through a variable: the two guards (the `if ($gap)` around
+    # the Write-Host and around the Write-Log) are read as SHAPES, not as text. The first condition is ONE bare read of the gap variable (a
+    # `$gap -and $showStandard` prints in one profile only, a `$true` prints on every clean run); there is no elseif or else (those run
+    # exactly when there is NO gap); the guard is in the same statement block as the line it qualifies (an enclosing `if ($showStandard)`
+    # would pass the profile-name check above); and the variable is assigned in one place (a later `$gap = ''` for one profile would leave
+    # both guards intact).
     BeforeAll {
         # The finders emit their matches one by one, never `, $array`: a caller wraps the call in @() to get an array, and may pipe it. An array
         # returned whole travels down a pipeline as ONE item, so every filter after it would read the whole list at once (found the hard way).
@@ -2881,6 +2887,38 @@ Describe 'The completion banner states analysis gaps (SF-2, orchestrator wiring,
                 }
             }
             return $false
+        }
+        function script:Get-AgGuard {
+            # The if statement a command is a statement of, one level up: CommandAst -> PipelineAst -> StatementBlockAst -> IfStatementAst.
+            # $null for a command that sits anywhere else (a bare statement of the try body, a loop, a function): "no if around it" is an answer.
+            param($Command)
+            if ($null -eq $Command) { return $null }
+            if ($Command.Parent -isnot [System.Management.Automation.Language.PipelineAst]) { return $null }
+            $block = $Command.Parent.Parent
+            if ($block -isnot [System.Management.Automation.Language.StatementBlockAst]) { return $null }
+            if ($block.Parent -isnot [System.Management.Automation.Language.IfStatementAst]) { return $null }
+            return $block.Parent
+        }
+        function script:Test-AgGuardIsBareRead {
+            # True when the FIRST condition of the if is nothing but a read of this variable: one pipeline element, a CommandExpressionAst with
+            # no redirection whose expression is a VariableExpressionAst of that name, not splatted. `$v -and $w`, `-not $v`, `$v -eq 1`, `($v)`
+            # and `$env:X -eq 'y'` are all something else, whatever names they mention.
+            param($IfAst, [string]$Name)
+            $condition = $IfAst.Clauses[0].Item1
+            if ($condition -isnot [System.Management.Automation.Language.PipelineAst]) { return $false }
+            if (@($condition.PipelineElements).Count -ne 1) { return $false }
+            $element = $condition.PipelineElements[0]
+            if ($element -isnot [System.Management.Automation.Language.CommandExpressionAst]) { return $false }
+            if (@($element.Redirections).Count -ne 0) { return $false }
+            if ($element.Expression -isnot [System.Management.Automation.Language.VariableExpressionAst]) { return $false }
+            return ((-not $element.Expression.Splatted) -and ($element.Expression.VariablePath.UserPath -eq $Name))
+        }
+        function script:Find-AgAssignments {
+            # Every assignment statement (=, +=, ...) in the tree whose left side is a plain read of this variable.
+            param($Ast, [string]$Name)
+            $Ast.FindAll({ param($n)
+                    $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                    $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq $Name }, $true)
         }
 
         $script:agCalls = @(Find-AgCommands 'Get-LoaAnalysisGapLine')
@@ -2983,5 +3021,78 @@ Describe 'The completion banner states analysis gaps (SF-2, orchestrator wiring,
         $script:agRunComplete.Count | Should -Be 1
         $script:agLogs[0].Extent.StartOffset | Should -BeGreaterThan $script:agRunComplete[0].Extent.EndOffset
         Test-AgInProfileBranch $script:agLogs[0] | Should -BeFalse
+    }
+
+    It 'the <Printer> of the gap line runs only when there is one: its if has the gap variable as its whole condition, and no elseif or else' -ForEach @(
+        @{ Printer = 'Write-Host' }
+        @{ Printer = 'Write-Log' }
+    ) {
+        # A clean run has no gap line. Without the guard the Write-Host prints a line of two spaces and the Write-Log logs an empty WARN on every run.
+        $readerTable = @{ 'Write-Host' = $script:agHosts; 'Write-Log' = $script:agLogs }
+        $commands = @($readerTable[$Printer])
+        $commands.Count | Should -Be 1 -Because "one $Printer reads the gap variable"
+        $script:agVariable | Should -Not -BeNullOrEmpty -Because 'with no variable to look for, the guard cannot be checked'
+        $guard = Get-AgGuard $commands[0]
+        $guard | Should -Not -BeNullOrEmpty -Because "a $Printer that is not a statement of an if runs on every run, a clean one included"
+        [object]::ReferenceEquals($guard.Clauses[0].Item2, $commands[0].Parent.Parent) | Should -BeTrue -Because "the $Printer has to be in the body of the FIRST clause, not in an else"
+        Test-AgGuardIsBareRead $guard $script:agVariable | Should -BeTrue -Because "the whole condition has to be one read of `$$($script:agVariable) and nothing else (it is: $($guard.Clauses[0].Item1.Extent.Text))"
+        @($guard.Clauses).Count | Should -Be 1 -Because 'an elseif is a second branch, and it runs when there is no gap line'
+        $guard.ElseClause | Should -BeNullOrEmpty -Because 'an else branch runs exactly when there is no gap line, so a clean run would print or log something extra'
+    }
+
+    It 'the guard of the <Printer> shares a statement block with <Anchor>: nothing wraps the guard without wrapping that line too' -ForEach @(
+        @{ Printer = 'Write-Host'; Anchor = 'the green complete line' }
+        @{ Printer = 'Write-Log'; Anchor = 'the Run complete log line' }
+    ) {
+        # The profile-name walk above reads the TEXT of the enclosing conditions, so `if ($showStandard) { if ($gap) { ... } }` passes it. The anchor
+        # prints in both profiles and the guard is a sibling of it, so a wrapper around the guard would have to wrap the anchor as well.
+        $readerTable = @{ 'Write-Host' = $script:agHosts; 'Write-Log' = $script:agLogs }
+        $anchorTable = @{ 'Write-Host' = $script:agComplete; 'Write-Log' = $script:agRunComplete }
+        $commands = @($readerTable[$Printer])
+        $anchorLines = @($anchorTable[$Printer])
+        $commands.Count | Should -Be 1 -Because "one $Printer reads the gap variable"
+        $anchorLines.Count | Should -Be 1 -Because "$Anchor is found by its text"
+        $guard = Get-AgGuard $commands[0]
+        $guard | Should -Not -BeNullOrEmpty -Because "the $Printer has to be a statement of an if"
+        [object]::ReferenceEquals($guard.Parent, $anchorLines[0].Parent.Parent) | Should -BeTrue -Because "the guard and $Anchor have to be statements of one block"
+    }
+
+    It 'nothing assigns the gap variable but the Get-LoaAnalysisGapLine call' {
+        $script:agCall | Should -Not -BeNullOrEmpty
+        $script:agVariable | Should -Not -BeNullOrEmpty
+        $assignments = @(Find-AgAssignments $script:orchestratorAst $script:agVariable)
+        $assignments.Count | Should -Be 1 -Because "a later assignment to `$$($script:agVariable) could blank it for one profile and leave both guards as they are"
+        [object]::ReferenceEquals($assignments[0], $script:agCall.Parent.Parent) | Should -BeTrue -Because 'the one assignment is the Get-LoaAnalysisGapLine call'
+        # CONTROL: the finder counts several assignments of one variable, += included, and keeps another variable's apart.
+        $synthetic = [System.Management.Automation.Language.Parser]::ParseInput('$gap = 1; if ($x) { $gap = 2 }; $gap += 3; $other = 4', [ref]$null, [ref]$null)
+        @(Find-AgAssignments $synthetic 'gap').Count | Should -Be 3
+        @(Find-AgAssignments $synthetic 'other').Count | Should -Be 1
+    }
+
+    It 'the guard checks can fail: another variable''s bare read, a comparison, an else, a line outside any if and a line in another block are all told apart' {
+        # CONTROLS on lines of the same banner. The log path is printed once through Write-Verbose (Secure) and once through Write-Host (Standard),
+        # each behind `if ($logFile)`: the shape of the gap guard, for another variable.
+        $logPrints = @(Find-AgCommands 'Write-Host', 'Write-Verbose' | Where-Object { $_.Extent.Text -like '*"  Log: $logFile"*' })
+        $logPrints.Count | Should -Be 2 -Because 'the banner prints the log path once per profile, each behind if ($logFile)'
+        foreach ($print in $logPrints) {
+            $guard = Get-AgGuard $print
+            $guard | Should -Not -BeNullOrEmpty
+            Test-AgGuardIsBareRead $guard 'logFile' | Should -BeTrue
+            Test-AgGuardIsBareRead $guard $script:agVariable | Should -BeFalse -Because 'the name is compared, not only the shape'
+        }
+        # The Tenant lines sit one in each branch of the profile if: its condition is a comparison that names the profile variable, never a bare
+        # read of it, and it has an else.
+        $tenantPrints = @(Find-AgCommands 'Write-Host', 'Write-Verbose' | Where-Object { $_.Extent.Text -like '*"  Tenant: $tenantDisplayName"*' })
+        $tenantPrints.Count | Should -Be 2
+        foreach ($print in $tenantPrints) {
+            $guard = Get-AgGuard $print
+            $guard | Should -Not -BeNullOrEmpty
+            Test-AgGuardIsBareRead $guard 'env:LOA_OUTPUT_PROFILE' | Should -BeFalse -Because 'a comparison that mentions the profile variable is not a bare read of it'
+            ($null -ne $guard.ElseClause) | Should -BeTrue -Because 'the profile if has an else, so the else check has something to find'
+            [object]::ReferenceEquals($print.Parent.Parent, $script:agComplete[0].Parent.Parent) | Should -BeFalse -Because 'a line inside the profile if is in a block of its own, not the one the green line is in'
+        }
+        # A line that is a statement of no if answers $null: the green complete line is a bare statement of the try body.
+        $script:agComplete.Count | Should -Be 1
+        ($null -eq (Get-AgGuard $script:agComplete[0])) | Should -BeTrue
     }
 }

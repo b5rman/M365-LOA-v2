@@ -210,4 +210,77 @@ Describe 'CI prerequisites -- a missing optional test dependency fails the run o
         Test-LoaCiModuleAvailable -Name 'Pester' | Should -BeTrue
         Test-LoaCiModuleAvailable -Name 'LoaNoSuchModuleGuard' | Should -BeFalse
     }
+
+    # The reader of the real state, field by field. The first It of this Describe only RUNS Get-LoaCiRealState, and on a machine that has
+    # everything (a laptop, a healthy runner) a reader stuck on "not CI", on "ImportExcel present", on one node major or on one docx answer
+    # passes it: off CI nothing is asserted, and a true answer from a machine that has the module cannot be told from a stuck one. So each
+    # field is forced through its own source and must come out as that source said, both ways, on any machine: OnCi through the real
+    # environment variable (put back exactly, in a finally: the rest of the run reads it too), the others through a Mock of the probe they
+    # call (the mock answers without a ParameterFilter, so there is no fall-through to the real probe; the asked name is asserted after).
+    It 'OnCi follows GITHUB_ACTIONS: the value true says CI, no variable and any other value say not CI: <Case>' -ForEach @(
+        @{ Case = 'set to true'; Present = $true; Value = 'true'; Expected = $true }
+        @{ Case = 'not set'; Present = $false; Value = $null; Expected = $false }
+        @{ Case = 'set to false'; Present = $true; Value = 'false'; Expected = $false }
+    ) {
+        $hadVariable = Test-Path Env:GITHUB_ACTIONS
+        $priorValue = $env:GITHUB_ACTIONS
+        try {
+            if ($Present) { $env:GITHUB_ACTIONS = $Value }
+            elseif ($hadVariable) { Remove-Item Env:GITHUB_ACTIONS }
+            $state = Get-LoaCiRealState
+        }
+        finally {
+            # Exactly as it was: removed when it was not set (an empty string would still be a set variable), the old value otherwise.
+            if ($hadVariable) { $env:GITHUB_ACTIONS = $priorValue }
+            elseif (Test-Path Env:GITHUB_ACTIONS) { Remove-Item Env:GITHUB_ACTIONS }
+        }
+        $state.OnCi | Should -BeOfType ([bool])
+        $state.OnCi | Should -Be $Expected -Because "the case is: $Case"
+        # The restore is asserted too: a test that left the variable changed would change what every later test in this process reads.
+        (Test-Path Env:GITHUB_ACTIONS) | Should -Be $hadVariable -Because 'the variable is put back as it was found'
+        [string]$env:GITHUB_ACTIONS | Should -BeExactly ([string]$priorValue)
+    }
+
+    It 'HasImportExcel is what the module probe answers for ImportExcel on this machine, and that probe does not answer yes to everything' {
+        (Get-LoaCiRealState).HasImportExcel | Should -Be (Test-LoaCiModuleAvailable -Name 'ImportExcel')
+        # Without this the equality above is true-equals-true on a machine that has the module and a probe stuck on $true.
+        Test-LoaCiModuleAvailable -Name 'LoaNoSuchModuleGuard' | Should -BeFalse -Because 'a probe that says yes for a module that cannot exist proves nothing about ImportExcel'
+    }
+
+    It 'HasImportExcel carries the module probe''s answer for ImportExcel, whichever way it answers: <Case>' -ForEach @(
+        @{ Case = 'the probe says the module is missing'; Answer = $false }
+        @{ Case = 'the probe says the module is there'; Answer = $true }
+    ) {
+        Mock Test-LoaCiModuleAvailable { $Answer }
+        $state = Get-LoaCiRealState
+        $state.HasImportExcel | Should -BeOfType ([bool])
+        $state.HasImportExcel | Should -Be $Answer -Because "the case is: $Case"
+        Should -Invoke Test-LoaCiModuleAvailable -Times 1 -Exactly -ParameterFilter { $Name -eq 'ImportExcel' } -Because 'the state asks about ImportExcel, once, and about no other module'
+    }
+
+    It 'NodeMajor carries the node probe''s answer unchanged, whatever it is: <Case>' -ForEach @(
+        @{ Case = 'no usable node (-1)'; Answer = -1 }
+        @{ Case = 'node 17, one below the bar'; Answer = 17 }
+        @{ Case = 'node 24'; Answer = 24 }
+    ) {
+        Mock Get-LoaCiNodeMajor { $Answer }
+        $state = Get-LoaCiRealState
+        $state.NodeMajor | Should -BeOfType ([int])
+        $state.NodeMajor | Should -Be $Answer -Because "the case is: $Case"
+    }
+
+    It 'HasDocx needs both halves, node resolving docx from the root and its folder in the root: <Case>' -ForEach @(
+        @{ Case = 'resolvable, and the folder is in the root'; Id = 'both'; Resolvable = $true; Folder = $true; Expected = $true }
+        @{ Case = 'resolvable from a folder above, none in the root'; Id = 'above'; Resolvable = $true; Folder = $false; Expected = $false }
+        @{ Case = 'the folder is in the root, node cannot resolve it'; Id = 'unresolvable'; Resolvable = $false; Folder = $true; Expected = $false }
+        @{ Case = 'neither'; Id = 'neither'; Resolvable = $false; Folder = $false; Expected = $false }
+    ) {
+        $fixtureRoot = Join-Path $TestDrive "docx-halves-$Id"
+        New-Item -ItemType Directory -Path $fixtureRoot -Force | Out-Null
+        if ($Folder) { New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'node_modules\docx') -Force | Out-Null }
+        Mock Test-LoaCiNodePackageResolvable { $Resolvable }
+        $state = Get-LoaCiRealState -RepoRoot $fixtureRoot
+        $state.HasDocx | Should -BeOfType ([bool])
+        $state.HasDocx | Should -Be $Expected -Because "the case is: $Case"
+    }
 }
