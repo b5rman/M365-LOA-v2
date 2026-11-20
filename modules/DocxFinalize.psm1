@@ -208,13 +208,15 @@ function Install-LoaDocxPackage {
     .OUTPUTS
         [pscustomobject] @{ Available = [bool]; Reason = [string] }
         Available is $true when node_modules\docx exists after the call. When it is $false, Reason is the error text for the caller to
-        write: it names the pinned package and the folder.
+        write: it names the pinned package, the exact command to run by hand (the one this function ran, --no-save included) and the folder.
     .NOTES
-        The function writes no error of its own, on purpose. A module function reads $ErrorActionPreference from the GLOBAL scope, never from
-        the calling script's own scope, so a Write-Error here would not stop a wrapper that sets 'Stop' for itself, and the orchestrator
-        would log the report as generated. The wrapper writes the error from its own scope and returns, as the install block it replaces did.
-        For the same reason the function sets the preference for itself: that block ran under the wrapper's 'Stop', and a Push-Location that
-        cannot find the folder must stop here instead of running npm in the caller's folder.
+        A module function reads $ErrorActionPreference from the GLOBAL scope, never from the calling script's own scope, so the function sets
+        'Stop' for itself: the install block it replaces ran under the wrapper's 'Stop', and a Push-Location that cannot find the folder must
+        stop here, before npm, instead of running npm in the caller's folder.
+        It turns $PSNativeCommandUseErrorActionPreference off for itself: a session that has it on would otherwise throw on npm's non-zero exit
+        and never reach the folder check or the manual-install sentence below.
+        It still writes no error of its own and returns a result: the wrapper raises the failure from its own script, under its own
+        $ErrorActionPreference = 'Stop', exactly as the install block it replaces did before the helper existed.
         The progress line and, after a failed install, npm's own output go to the host.
     #>
     [CmdletBinding()]
@@ -228,6 +230,9 @@ function Install-LoaDocxPackage {
         return [pscustomobject]@{ Available = $true; Reason = 'docx is already installed' }
     }
     Write-Host "  Installing required Node package: $pin..." -ForegroundColor DarkYellow
+    # npm's exit code is never read (the folder decides below). A session that turned $PSNativeCommandUseErrorActionPreference on would throw on a
+    # non-zero exit under the 'Stop' above, and the folder check and the manual-install sentence would never be reached.
+    $PSNativeCommandUseErrorActionPreference = $false
     Push-Location -LiteralPath $RepositoryRoot
     # Capture install output so it can be surfaced on failure -- silencing npm's stderr with Out-Null made install failures (proxy, registry,
     # EACCES) undiagnosable in the field. try/finally: a terminating npm error must not leave the caller (the orchestrator session)
@@ -240,7 +245,7 @@ function Install-LoaDocxPackage {
     if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
     return [pscustomobject]@{
         Available = $false
-        Reason    = "Failed to install '$pin' npm package. Run 'npm install $pin' manually in $RepositoryRoot then retry."
+        Reason    = "Failed to install '$pin' npm package. Run 'npm install --no-save $pin' manually in $RepositoryRoot then retry."
     }
 }
 

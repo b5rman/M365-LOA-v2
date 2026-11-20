@@ -1987,13 +1987,14 @@ Describe 'M365-AssessmentDoc.ps1 -- a failed node run throws, and a failed npm i
     It 'an npm install that leaves no docx package throws the manual-install message and never reaches node' {
         $run = $script:npmFailRun
         $run.Error | Should -Not -BeNullOrEmpty
-        $run.Error.Exception.Message | Should -Match ('^Failed to install ''docx@\S+'' npm package\. Run ''npm install docx@\S+'' manually in ' + [regex]::Escape($run.Fixture.Root) + ' then retry\.$')
+        $run.Error.Exception.Message | Should -Match ('^Failed to install ''docx@\S+'' npm package\. Run ''npm install --no-save docx@\S+'' manually in ' + [regex]::Escape($run.Fixture.Root) + ' then retry\.$')
         $run.NpmCalls.Count | Should -Be 1 -Because 'the npm stub ran once, a real npm never'
         $run.NpmCalls[0][0] | Should -Be 'install'
         $run.NpmCalls[0].Count | Should -Be 3 -Because 'install, --no-save and the package, nothing else'
         $run.NpmCalls[0][1] | Should -Be '--no-save' -Because 'package.json is not distributed, so the install must not write one'
         $run.NpmCalls[0][2] | Should -Match '^docx@\d+\.\d+\.\d+$' -Because 'one exact version, never a range'
         $run.Error.Exception.Message | Should -Match ([regex]::Escape("'$($run.NpmCalls[0][2])'")) -Because 'the message names the package the install asked for'
+        $run.Error.Exception.Message | Should -Match ([regex]::Escape("Run 'npm $($run.NpmCalls[0] -join ' ')' manually in")) -Because 'the sentence tells the user to run the very command the install ran, --no-save included: a plain npm install writes the package.json this repository does not track'
         $run.NpmFolders[0] | Should -Be $run.Fixture.Root -Because 'npm install runs in the repository root, which here is the fixture'
         $run.NodeCalls.Count | Should -Be 0
     }

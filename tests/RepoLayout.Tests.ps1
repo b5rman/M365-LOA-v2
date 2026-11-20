@@ -989,6 +989,7 @@ Describe 'Repo layout (R3) -- the post-processors reach the repository through i
         $names = @($messages[0].NestedExpressions | ForEach-Object { Get-LayoutPlainName $_ })
         $names | Should -Contain 'RepositoryRoot' -Because 'the message tells the user where to run npm install'
         $names | Should -Not -Contain 'PSScriptRoot'
+        $messages[0].Value | Should -BeLike '*Run ''npm install --no-save $pin'' manually in $RepositoryRoot then retry.*' -Because 'the sentence tells the user to run the install the helper runs, --no-save included: a plain npm install saves by default and writes the package.json this repository does not track'
     }
 
     It '<Script>: shows its command line with the postprocess path in its help examples' -ForEach @(

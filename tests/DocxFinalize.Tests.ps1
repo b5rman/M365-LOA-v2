@@ -285,12 +285,22 @@ Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under t
             return $root
         }
 
+        # The depth of the MODULE's own location stack. A location stack belongs to a session state, so a Push-Location made inside the module cannot be seen
+        # from a test's scope; and @(Get-Location -Stack).Count reads 1 whatever the depth, because the stack is ONE object (a count taken that way could not
+        # fail). A helper that put the folder back with Set-Location and left its push on the stack would read as balanced from the test's scope. The depth
+        # must read as a number or the function throws: a missing reading must never compare equal to another missing reading.
+        function script:Get-DocxModuleStackDepth {
+            $depth = InModuleScope DocxFinalize { (Get-Location -Stack).Count }
+            if ($depth -isnot [int]) { throw "the module's location stack depth did not read as a number: [$depth]" }
+            return $depth
+        }
+
         # Runs the helper the way a wrapper does and returns everything a caller could see: what it returned, every console line with its colour, anything
-        # on the error stream, the exception, and whether the caller's location and location stack came back.
+        # on the error stream, the exception, whether the caller's location came back and how deep the module's own location stack was before and after.
         function script:Invoke-DocxInstall {
             param([Parameter(Mandatory)][string]$Root)
             $before = (Get-Location).Path
-            $stackBefore = @(Get-Location -Stack).Count
+            $stackBefore = Get-DocxModuleStackDepth
             $lines = [System.Collections.Generic.List[object]]::new()
             $results = [System.Collections.Generic.List[object]]::new()
             $errorsSeen = [System.Collections.Generic.List[object]]::new()
@@ -308,9 +318,11 @@ Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under t
                 }
             }
             catch { $thrown = $_ }
+            $stackAfter = Get-DocxModuleStackDepth
             return @{
                 Results = @($results); Lines = @($lines); Errors = @($errorsSeen); Thrown = $thrown
-                LocationRestored = ((Get-Location).Path -eq $before); StackBalanced = (@(Get-Location -Stack).Count -eq $stackBefore)
+                LocationRestored = ((Get-Location).Path -eq $before)
+                StackBefore = $stackBefore; StackAfter = $stackAfter; StackBalanced = ($stackAfter -eq $stackBefore)
             }
         }
     }
@@ -368,7 +380,7 @@ Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under t
         $run.Lines[0].Color | Should -Be 'DarkYellow'
         $run.Errors.Count | Should -Be 0
         $run.LocationRestored | Should -BeTrue
-        $run.StackBalanced | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue -Because "the install pushes the repository root onto the module's own location stack and must pop it (depth $($run.StackBefore) before, $($run.StackAfter) after)"
     }
 
     It 'installs when node_modules exists but holds no docx (the probe is the docx folder, not node_modules)' {
@@ -387,16 +399,20 @@ Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under t
         $run.Results.Count | Should -Be 1
         $run.Results[0].Available | Should -BeOfType ([bool])
         $run.Results[0].Available | Should -Be $false
-        $run.Results[0].Reason | Should -Be "Failed to install 'docx@9.6.1' npm package. Run 'npm install docx@9.6.1' manually in $root then retry."
-        (Get-NpmShimCall).Count | Should -Be 1
+        $run.Results[0].Reason | Should -Be "Failed to install 'docx@9.6.1' npm package. Run 'npm install --no-save docx@9.6.1' manually in $root then retry."
+        $calls = @(Get-NpmShimCall)
+        $calls.Count | Should -Be 1
+        $ranArguments = @($calls[0] | ConvertFrom-Json)
+        $ranArguments.Count | Should -Be 3
+        $run.Results[0].Reason | Should -BeLike "*Run 'npm $($ranArguments -join ' ')' manually in*" -Because 'the sentence tells the user to run the very command this function ran, --no-save included: a plain npm install saves by default and writes the package.json this repository does not track'
         $run.Lines.Count | Should -Be 2
         $run.Lines[0].Color | Should -Be 'DarkYellow'
         $run.Lines[1].Color | Should -Be 'DarkRed'
         $run.Lines[1].Text | Should -Match 'npm WARN registry is slow' -Because 'npm''s output line is printed'
         $run.Lines[1].Text | Should -Match 'npm ERR! the registry could not be reached' -Because 'npm''s error line arrives through 2>&1 and is printed with it, not left on the error stream'
-        $run.Errors.Count | Should -Be 0 -Because 'the wrapper writes the error from its own scope; written here it would run under the global preference and not stop the wrapper'
+        $run.Errors.Count | Should -Be 0 -Because 'the helper writes no error of its own: it returns the result, and the wrapper raises the failure from its own script, as the install block it replaces did'
         $run.LocationRestored | Should -BeTrue
-        $run.StackBalanced | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue -Because "the install pushes the repository root onto the module's own location stack and must pop it (depth $($run.StackBefore) before, $($run.StackAfter) after)"
     }
 
     It 'decides by the folder, not by npm''s exit code: exit 1 with the folder present is Available, exit 0 without it is not' -ForEach @(
@@ -420,7 +436,7 @@ Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under t
         $run.Results.Count | Should -Be 0
         (Get-NpmShimCall).Count | Should -Be 1
         $run.LocationRestored | Should -BeTrue -Because 'the working directory changes for the install and must come back even when npm throws'
-        $run.StackBalanced | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue -Because "the push must be popped even when npm throws (depth $($run.StackBefore) before, $($run.StackAfter) after)"
     }
 
     It 'lets a missing npm reach the caller as a CommandNotFoundException, with the location restored (no shim: PATH holds an empty folder only)' {
@@ -441,7 +457,7 @@ Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under t
         $run.Thrown.Exception | Should -BeOfType ([System.Management.Automation.CommandNotFoundException])
         $run.Results.Count | Should -Be 0
         $run.LocationRestored | Should -BeTrue
-        $run.StackBalanced | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue -Because "the push must be popped even when npm is not there (depth $($run.StackBefore) before, $($run.StackAfter) after)"
     }
 
     It 'stops at a root that does not exist before any npm call, even when the global error preference is Continue' {
@@ -456,6 +472,73 @@ Describe 'Install-LoaDocxPackage -- installs the one pinned docx version under t
         $run.Thrown | Should -Not -BeNullOrEmpty -Because 'a Push-Location that finds no folder stops the helper'
         (Get-NpmShimCall).Count | Should -Be 0 -Because 'npm must never run in the caller''s own folder'
         $run.LocationRestored | Should -BeTrue
+    }
+
+    It 'still reports a failed install, with npm''s own output printed, when the session has $PSNativeCommandUseErrorActionPreference on and npm exits non-zero (a real stand-in program: an exit code set by a function never raises that exception)' -Skip:(-not $IsWindows) {
+        # With the setting on, a native command's non-zero exit is an exception under 'Stop', and the helper runs under its own 'Stop': without the helper's own
+        # $PSNativeCommandUseErrorActionPreference = $false the exception would leave before the folder check, npm's output and the manual-install sentence.
+        # A function cannot raise it, so npm is answered by a real program: npm.cmd in a folder placed first on PATH. It leaves a marker, so the test knows the
+        # stand-in ran and a real npm did not (npm_config_offline is belt and braces). A .cmd file is the stand-in, so the test runs on Windows only.
+        $root = New-DocxRoot
+        $bin = Join-Path $script:work ('nativebin-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = New-Item -ItemType Directory -Path $bin -Force
+        $marker = Join-Path $bin 'npm-ran.txt'
+        $standIn = @('@echo off', "echo ran> `"$marker`"", 'echo npm WARN registry is slow', 'echo npm ERR! the registry could not be reached 1>&2', 'exit /b 1') -join "`r`n"
+        [System.IO.File]::WriteAllText((Join-Path $bin 'npm.cmd'), ($standIn + "`r`n"))
+        $savedPath = $env:PATH
+        $savedOffline = $env:npm_config_offline
+        # The VALUE, not the variable: Get-Variable returns the live variable, whose .Value follows the assignment below, so a restore from it would restore nothing.
+        $hadSetting = $null -ne (Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue)
+        $settingBefore = if ($hadSetting) { $global:PSNativeCommandUseErrorActionPreference } else { $null }
+        $control = $null
+        $standInRanForControl = $false
+        try {
+            $env:PATH = $bin + [System.IO.Path]::PathSeparator + $savedPath
+            $env:npm_config_offline = 'true'
+            $global:PSNativeCommandUseErrorActionPreference = $true
+            # CONTROL: the setting is live in this session, so a plain call of the same program throws under 'Stop'.
+            try { & { $ErrorActionPreference = 'Stop'; & npm install --no-save docx@9.6.1 2>&1 | Out-Null } }
+            catch { $control = $_ }
+            $standInRanForControl = Test-Path -LiteralPath $marker
+            Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+            $run = Invoke-DocxInstall -Root $root
+        }
+        finally {
+            $env:PATH = $savedPath
+            if ($null -ne $savedOffline) { $env:npm_config_offline = $savedOffline } else { Remove-Item -Path Env:npm_config_offline -ErrorAction SilentlyContinue }
+            if ($hadSetting) { $global:PSNativeCommandUseErrorActionPreference = $settingBefore }
+            else { Remove-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue }
+        }
+        $standInRanForControl | Should -BeTrue -Because 'non-vacuity: the stand-in program is what npm resolved to'
+        $control | Should -Not -BeNullOrEmpty -Because 'the setting is live in this session, so the control call must throw'
+        $control.Exception.Message | Should -Match 'non-zero exit code'
+        $run.Thrown | Should -BeNullOrEmpty -Because 'the helper turns the setting off for itself, so npm''s non-zero exit never throws and the folder decides'
+        (Test-Path -LiteralPath $marker) | Should -BeTrue -Because 'the stand-in program ran inside the helper too'
+        $run.Results.Count | Should -Be 1
+        $run.Results[0].Available | Should -BeOfType ([bool])
+        $run.Results[0].Available | Should -Be $false
+        $run.Results[0].Reason | Should -Be "Failed to install 'docx@9.6.1' npm package. Run 'npm install --no-save docx@9.6.1' manually in $root then retry."
+        $run.Lines.Count | Should -Be 2
+        $run.Lines[1].Color | Should -Be 'DarkRed'
+        $run.Lines[1].Text | Should -Match 'npm WARN registry is slow'
+        $run.Lines[1].Text | Should -Match 'npm ERR! the registry could not be reached'
+        $run.Errors.Count | Should -Be 0
+        $run.LocationRestored | Should -BeTrue
+        $run.StackBalanced | Should -BeTrue -Because "the push must be popped (depth $($run.StackBefore) before, $($run.StackAfter) after)"
+        ($null -ne (Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue)) | Should -Be $hadSetting -Because 'the setting exists after the test exactly when it existed before'
+        if ($hadSetting) { $global:PSNativeCommandUseErrorActionPreference | Should -Be $settingBefore -Because 'the test puts the setting back as it found it' }
+    }
+
+    It 'the stack probe sees a push made inside the module, which the test scope''s own location stack never shows: the measure behind the StackBalanced assertions can report an imbalance' {
+        $depthBefore = Get-DocxModuleStackDepth
+        $outsideBefore = (Get-Location -Stack).Count
+        InModuleScope DocxFinalize { Push-Location -LiteralPath ([System.IO.Path]::GetTempPath()) }
+        try {
+            (Get-DocxModuleStackDepth) | Should -Be ($depthBefore + 1) -Because 'the probe reads the module''s own stack'
+            (Get-Location -Stack).Count | Should -Be $outsideBefore -Because 'a push made inside the module is invisible from the test''s scope, which is why a count taken there could not fail'
+        }
+        finally { InModuleScope DocxFinalize { Pop-Location } }
+        (Get-DocxModuleStackDepth) | Should -Be $depthBefore
     }
 }
 
@@ -486,14 +569,20 @@ Describe 'the docx pin -- one exact version in one constant, equal to the packag
         [regex]::Matches($script:moduleText, 'docx@\d').Count | Should -Be 1 -Because 'the install command and the manual-install sentence read the constant, never a second literal'
     }
 
-    It '<File> quotes the pin as an exact version and not the old range' -ForEach @(
-        @{ File = 'tests\JsSuite.Tests.ps1' }
-        @{ File = 'tests\js\helpers\cli.js' }
-        @{ File = '.github\workflows\pester.yml' }
+    It '<File> quotes the pin as an exact version and not the old range, and a manual-install hint tells the reader to install it with --no-save' -ForEach @(
+        @{ File = 'tests\JsSuite.Tests.ps1'; Hint = 'npm install --no-save docx@' }
+        @{ File = 'tests\js\helpers\cli.js'; Hint = 'npm install --no-save docx@' }
+        @{ File = '.github\workflows\pester.yml'; Hint = '' }
     ) {
         $text = Get-Content -LiteralPath (Join-Path $script:pinRepo $File) -Raw
         $text | Should -Not -Match 'docx@\^' -Because 'the wrappers install one exact version, so a hint that names a range sends a developer to a different build'
         $text | Should -Match ('docx@' + [regex]::Escape($script:contractDocx) + '(?![\d.])')
+        if ($Hint) {
+            # The hint is the sentence a developer reads and runs. The wrappers install with --no-save because package.json is not tracked, and a plain
+            # npm install saves by default: it would write the package.json (and a lock file) the helper avoids.
+            $text | Should -Match ([regex]::Escape($Hint + $script:contractDocx) + '(?![\d.])') -Because 'the hint tells the reader to run npm install --no-save with the pinned version'
+            $text | Should -Not -Match 'npm install docx@' -Because 'a hint without --no-save writes a package.json the repository does not track'
+        }
     }
 }
 
@@ -558,14 +647,24 @@ Describe 'the two Word wrappers install docx through the shared helper and keep 
         $nodeCalls[0].Extent.StartOffset | Should -BeGreaterThan $guards[0].Extent.EndOffset -Because 'node starts only when the guard let the script through'
     }
 
-    It '<Script> sets $ErrorActionPreference = ''Stop'' at the top of its own script scope: the Write-Error after a failed install relies on it, and a module function never sees it' -ForEach @(
+    It '<Script> writes $ErrorActionPreference exactly once, as ''Stop'' at the top of its own script scope and before the install call: the Write-Error after a failed install relies on it, and a module function never sees it' -ForEach @(
         @{ Script = 'M365-AssessmentDoc.ps1' }
         @{ Script = 'M365-RemediationDoc.ps1' }
     ) {
         $ast = (Get-WrapperSource $Script).Ast
-        $assignments = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ErrorActionPreference' -and $n.Right.Extent.Text -eq "'Stop'" }, $true))
-        $assignments.Count | Should -Be 1
-        $assignments[0].Parent | Should -BeOfType ([System.Management.Automation.Language.NamedBlockAst]) -Because 'the assignment is a top-level statement of the script, not inside a function or a condition'
-        [object]::ReferenceEquals($assignments[0].Parent.Parent, $ast) | Should -BeTrue
+        # EVERY write to the preference, whatever the value or the scope prefix, and Set-Variable / New-Variable / sv / set by name. A later 'Continue' before the
+        # install call would make the Write-Error after a failed install return quietly, and the orchestrator logs a script that throws nothing as generated.
+        $writes = @($ast.FindAll({ param($n)
+                    ($n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '(?i)^\$((global|script|local|private):)?ErrorActionPreference$') -or
+                    ($n -is [System.Management.Automation.Language.CommandAst] -and "$($n.GetCommandName())" -match '(?i)^(Set-Variable|New-Variable|sv|set)$' -and $n.Extent.Text -match '(?i)ErrorActionPreference') }, $true))
+        $writes.Count | Should -Be 1 -Because 'one write, the Stop at the top: any other write could turn the failed-install Write-Error into a quiet return'
+        $writes[0] | Should -BeOfType ([System.Management.Automation.Language.AssignmentStatementAst])
+        $writes[0].Left.Extent.Text | Should -Be '$ErrorActionPreference'
+        $writes[0].Right.Extent.Text | Should -Be "'Stop'"
+        $writes[0].Parent | Should -BeOfType ([System.Management.Automation.Language.NamedBlockAst]) -Because 'the assignment is a top-level statement of the script, not inside a function or a condition'
+        [object]::ReferenceEquals($writes[0].Parent.Parent, $ast) | Should -BeTrue
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Install-LoaDocxPackage' }, $true))
+        $calls.Count | Should -Be 1
+        $writes[0].Extent.EndOffset | Should -BeLessThan $calls[0].Extent.StartOffset -Because 'the preference is in force before the helper is called'
     }
 }

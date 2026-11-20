@@ -5267,10 +5267,24 @@ Describe 'Get-GraphRetryAfterDelay -- the whole seconds a failed response''s Ret
         $answer | Should -BeOfType ([int])
     }
 
-    It 'accepts -Now of any DateTimeKind: a local reading and the same instant in UTC give the same answer' {
-        $date = Format-RetryAfterDate 30
-        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now ($script:raNow.ToLocalTime())) | Should -Be 30
-        (Get-GraphRetryAfterDelay -Response (New-RetryAfterResponse -Value $date) -Now ($script:raNow.ToUniversalTime())) | Should -Be 30
+    It 'accepts -Now of any DateTimeKind: Utc and Local readings of one instant give the same answer, and an Unspecified reading is read as LOCAL time, never as UTC' {
+        $response = New-RetryAfterResponse -Value (Format-RetryAfterDate 30)
+        # One instant built with an explicit +02:00 offset (12:00:00 UTC), handed over as a Kind Utc and as a Kind Local reading: the same answer on any host.
+        # On a host whose zone is UTC the Local reading IS the UTC one, so only a host in another zone can fail the conversion here; the AST pin below holds it
+        # on every host.
+        $instant = [datetimeoffset]::new(2031, 3, 14, 14, 0, 0, [timespan]::FromHours(2))
+        $instant.UtcDateTime | Should -Be $script:raNow -Because 'non-vacuity: the +02:00 instant is the 12:00:00 UTC reading the date is counted from'
+        $instant.UtcDateTime.Kind | Should -Be ([DateTimeKind]::Utc)
+        $instant.LocalDateTime.Kind | Should -Be ([DateTimeKind]::Local)
+        (Get-GraphRetryAfterDelay -Response $response -Now $instant.UtcDateTime) | Should -Be 30
+        (Get-GraphRetryAfterDelay -Response $response -Now $instant.LocalDateTime) | Should -Be 30
+        # An Unspecified reading is read as local time (DateTime.ToUniversalTime does that). The same instant as this machine's clock face, Kind left
+        # Unspecified, is the same instant again; the UTC clock face with the Kind left Unspecified is read as local too, so the instant moves by the zone's
+        # offset. That expectation is built from the offset, so it holds in any zone (in UTC the two Unspecified readings coincide).
+        (Get-GraphRetryAfterDelay -Response $response -Now ([datetime]::SpecifyKind($instant.LocalDateTime, [DateTimeKind]::Unspecified))) | Should -Be 30
+        $utcFace = [datetime]::SpecifyKind($script:raNow, [DateTimeKind]::Unspecified)
+        $offsetSeconds = [int][TimeZoneInfo]::Local.GetUtcOffset($utcFace).TotalSeconds
+        (Get-GraphRetryAfterDelay -Response $response -Now $utcFace) | Should -Be ([math]::Max(0, 30 + $offsetSeconds))
     }
 
     It 'gives 0 for a date at or before -Now' {
@@ -5371,6 +5385,25 @@ Describe 'Get-GraphRetryAfterDelay -- the whole seconds a failed response''s Ret
         $members | Should -Not -Contain 'UtcNow'
         $members | Should -Not -Contain 'Now'
         $members | Should -Contain 'TryParseExact' -Because 'non-vacuity: the member scan sees the date parse'
+    }
+
+    It 'keeps the machine''s time zone out of the wait through two expressions, pinned by AST because a host in UTC cannot tell a wrong conversion from the right one: the date parsed as a DateTimeOffset, and -Now converted with ToUniversalTime()' {
+        # On a host whose zone is UTC a Local-kind clock reads as the UTC one and a [datetime] parse with a wrong style reads as the right one, so no input
+        # fails a behavioural test of either there; the zone-dependent tests above fail only on a host in another zone. The SHAPE of the two expressions holds
+        # on every host. The parse: a DateTimeOffset parse of the 'r' format is GMT by definition and gives offset 0 whatever the style and the zone
+        # ([datetime]::TryParseExact gives Utc, Local or Unspecified by style). The subtraction: the parsed instant as UTC minus -Now converted to UTC.
+        $ast = (Get-Command Get-GraphRetryAfterDelay).ScriptBlock.Ast
+        $parses = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Member.Extent.Text -eq 'TryParseExact' }, $true))
+        $parses.Count | Should -Be 1 -Because 'one date parse'
+        $parses[0].Static | Should -BeTrue
+        $parses[0].Expression.Extent.Text | Should -Match '^\[(System\.)?datetimeoffset\]$' -Because 'the parse is the DateTimeOffset one, which no style or zone can move'
+        $parses[0].Arguments.Count | Should -Be 5
+        $parses[0].Arguments[1].Extent.Text | Should -Be "'r'"
+        $parses[0].Arguments[2].Extent.Text | Should -Match '\[(System\.Globalization\.)?CultureInfo\]::InvariantCulture$'
+        $parses[0].Arguments[3].Extent.Text | Should -Match '\[(System\.Globalization\.)?DateTimeStyles\]::AssumeUniversal$' -Because 'AssumeUniversal states what is meant: the text is GMT'
+        $subtractions = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and $n.Operator -eq [System.Management.Automation.Language.TokenKind]::Minus }, $true))
+        $subtractions.Count | Should -Be 1 -Because 'one subtraction: the date minus the clock reading'
+        ($subtractions[0].Extent.Text -replace '\s+', ' ') | Should -Be '$at.UtcDateTime - $Now.ToUniversalTime()' -Because 'both sides are UTC; a -Now left unconverted is off by the zone''s offset on any host not in UTC'
     }
 
     It 'is exported, and the clock seam stays private like New-RetryAttemptStopwatch' {
