@@ -890,6 +890,20 @@
         # test false. Windows 365 BUSINESS stays out -- Learn states it needs no prerequisites.
         # ADDITIVE (`-or`), never a replacement, so a context that sets the flag alone keeps
         # blocking exactly as today.
+        # TEXT-ONLY cross-reference for a co-fired E5 consolidation / suite inversion (M4 of
+        # the scenario-logic-text audit, owner disposition 2026-11-19). BF-160 correctly
+        # dropped the PRESENCE defer on E5_CONSOLIDATION (always Savings=0, keeps the suite),
+        # so this card stays live -- but without the sentence 255/190 already carry, the
+        # Assessment reads upgrade-to-E5 and Exchange-only downgrade as additive. BYTE-IDENTICAL
+        # to $e5Xref255 / $e5Xref190 (twins rule). Leading space outside, trailing space inside.
+        # Changes no figure, Confidence, Tier or FlaggedSkus.
+        # CONTRACT: ContainsKey('E5_CONSOLIDATION') is forbidden on 256 except on this e5Xref
+        # line (BF-138 SOURCE PIN + BF-160 SOURCE PIN). Never put it in the presence chain or
+        # a collection/return guard.
+        $e5Xref256 = if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) {
+            "A separate E5 consolidation option appears in this assessment -- that option and this downgrade are alternative directions for this account's suite licensing, not additive actions. "
+        } else { "" }
+
         $cpcPrereqHeld256 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0
         $cpcSourceSupplies = ($ctx.HasCpcEnterprise -or $cpcPrereqHeld256) -and (Test-SkuBundlesCpcPrereq -Sku $userSuite -SkuData $tenant.SkuData)
         # The card names a PRODUCT, so it follows the licence actually held (255's rule).
@@ -952,7 +966,9 @@
             # PR S6 (assessment-text plan, Task 7): same 44-word blocker run-on as 255's and
             # 265's twins, split at the same boundary. Facts, hedged verb and conditional
             # prerequisite list all unchanged.
-            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote$cpcMamNote"
+            # e5Xref256 carries its own leading space when open; gate-off (empty) keeps
+            # the pre-xref byte string -- no literal space before the interpolation.
+            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.${e5Xref256}$cpcFigureNote$cpcMamNote"
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
@@ -989,7 +1005,12 @@
             # before the closing sentence either way.
             $moneyTail256 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
             if ($mamWithhold256) { $moneyTail256 = Get-IntuneAppProtectionSentence -Leg $mamLeg256 -Form Conditional -Annual $netBeforeMam256 }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$mamNote256$exoTeamsAddonNote$moneyTail256"
+            # Same space contract as 255's ` ${e5Xref255}$moneyTail255`: a literal space before
+            # the interpolation, and the money tail trimmed of its own leading space so a
+            # gate-on card does not render "actions.  Potential". Gate-off stays a single
+            # space before the money sentence (byte-identical to the pre-xref form once the
+            # TrimStart undoes moneyTail256's baked-in leading space).
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$mamNote256$exoTeamsAddonNote ${e5Xref256}$($moneyTail256.TrimStart())"
             # a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone
             $rec.Savings = if ($mamWithhold256) { [decimal]0 } else { $netAnnualSave }; $rec.Confidence = if ($mamForcesReview256) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         } else {
@@ -1017,7 +1038,11 @@
             # $mdoUnpricedNote renders only in this arm by construction -- the flag that sets it
             # is the same flag that forces this arm, so adding it to the confident text above
             # would be dead code.
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$mamNoteNoFigure256$exoTeamsAddonNote$annualCostNote"
+            # When the xref is open, trim the leading space off $annualCostNote so the
+            # trailing space inside $e5Xref256 is the only separator ("actions. Annual…").
+            # Gate-off keeps $annualCostNote's own leading space and the pre-xref bytes.
+            $annualCostSplice256 = if ($e5Xref256 -and $annualCostNote) { $annualCostNote.TrimStart() } else { $annualCostNote }
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$mamNoteNoFigure256$exoTeamsAddonNote${e5Xref256}$annualCostSplice256"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 
