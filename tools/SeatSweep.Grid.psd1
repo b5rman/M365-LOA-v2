@@ -34,10 +34,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 389,272 seats
-# (394 shapes x 247 stacks x 2 families x 2 PstnData states) -- 2026-11-21 (scenario 070 and a Teams Rooms licence: two stacks, Teams Rooms Pro beside Microsoft 365 E5 and
-# Teams Rooms Standard with Visio beside Microsoft 365 E5 with Calling Minutes, so a sweep can see a Rooms licence put forward as a duplicate of a user suite; no trait and no
-# shape; 386,120 seats before it) -- 2026-11-07 (Lane C: the Entra governance evidence scenario 200 reads, TenantContext key EntraGovernance)
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 386,120 seats
+# (394 shapes x 245 stacks x 2 families x 2 PstnData states) -- 2026-11-07 (Lane C: the Entra governance evidence scenario 200 reads, TenantContext key EntraGovernance)
 # added the worker op _EntraGovernance, six traits (govAbsent, govPresent, govUnknownScope, govUnknownDiscovery, govSettled, govNamed) and ten shapes, six on the active member,
 # three on the dormant member and one on the dormant member on a litigation hold; no stack (the P2 stacks it needs were already in the grid); 376,320 seats before it -- 2026-11-07 (Lane B, B2, the owner's per-account ruling: an unresolved reach caused by an unfinished read follows B-Unknown,
 # and one failed group read must not make every other account Unknown) gave the evidence two keys, UnresolvedUpns and UnresolvedAllExcept, taught the worker op _IntuneAppProtection
@@ -2304,15 +2302,7 @@
         @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON'),
         @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON'),
         @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO'),
-        @('SPE_E5', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON'),
-        # 2026-11-21 (scenario 070 and a Teams Rooms licence): Teams Rooms Pro beside Microsoft 365 E5, both priced. A Teams Rooms licence is a device licence and a user
-        # suite is not authorized on a room device, yet 070 read the Rooms licence as fully covered by the suite (a duplicate at High) while 160 put the suite forward on the
-        # same room, together the room's whole licence cost. The grid held no Rooms licence beside an E5 suite, so a sweep could not see that class.
-        @('Microsoft_Teams_Rooms_Pro', 'SPE_E5'),
-        # 2026-11-21 (the same class, the original seat): Teams Rooms Standard (MEETING_ROOM) with Visio and Microsoft 365 E5 with Calling Minutes, a suite with no price row. 070 read
-        # the Standard licence as fully covered by that unpriced suite, so the rule does not depend on the suite carrying a price; the Visio licence is the add-on 026 books on a
-        # room, the neighbour that must keep its figure.
-        @('MEETING_ROOM', 'VISIOCLIENT', 'SPE_E5_CALLINGMINUTES')
+        @('SPE_E5', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

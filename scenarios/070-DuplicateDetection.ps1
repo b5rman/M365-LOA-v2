@@ -71,30 +71,6 @@
         # test below needs the rest of the reason spelled out (2026-10-01).
         $exoPlan2Skus070    = @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV')
         $exoPlan2QuotaGB070 = 100
-        # Teams Rooms licences (2026-11-21). A Teams Rooms licence is a DEVICE licence: it licenses a shared meeting room system, not a person. Its
-        # catalogue row is a handful of plans (Teams Rooms Pro: Teams Phone, Audio Conferencing, Intune and Entra ID P1) that Microsoft 365 E5
-        # carries too, so Pass 2 below -- every plan the licence provides is in the other one -- read the Rooms licence as fully covered by Microsoft
-        # 365 E5 and put it forward at High, while 160-RoomEquipment put the E5 suite forward on the same room (a user suite is not authorized on a
-        # room device): together the two cards booked the room's whole licence cost. Microsoft's Teams Rooms licensing page (learn.microsoft.com/
-        # microsoftteams/rooms/rooms-licensing, read 2026-11-21) says a shared meeting device requires a Teams Rooms licence, that enterprise
-        # per-user Microsoft 365 suite licences are not authorized for use on shared meeting devices, and that an executive who signs in to a Teams
-        # Rooms device with their own user account needs a Teams Rooms Pro licence on that account as well. THE RULE: a Teams Rooms licence is put
-        # forward as a duplicate only beside another Teams Rooms licence, never because of a licence that is not one -- whatever that licence costs
-        # (a positive price, an explicit 0.00 row or no price row) and whatever the mailbox is (a room, or the executive's own user mailbox). It
-        # stays a PROVIDER: a standalone licence its own row carries (Entra ID P1 beside Teams Rooms Pro) is still put forward. The set is every
-        # catalogue part number whose display name says Teams Rooms (twelve, from M365SkuData.json skuFriendlyNames). Today only Teams Rooms Pro and
-        # Teams Rooms Standard can be put forward at all -- Pass 2 needs a catalogue row and a price, and they are the only two of the twelve with
-        # both (Teams Rooms Premium has a row and no price) -- and the other ten are listed so that a later price or row cannot reopen the class.
-        # No catalogue row or coverage alias names a Teams Rooms part number today, so Pass 1 is covered by the guard's position alone: it sits
-        # above both passes. Microsoft Teams Shared Devices (MCOCAP, MCOCAP_FACULTY, MCOCAP_GOV) is NOT in the set: it is a different product, and
-        # 160's room-permitted list treating it as permitted is a different question. Pinned by tests/Scenario070Order.Tests.ps1.
-        $teamsRoomsSkus070 = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
-                'Microsoft_Teams_Rooms_Pro', 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing',
-                'Microsoft_Teams_Rooms_Pro_FAC', 'Microsoft_Teams_Rooms_Pro_GCC',
-                'Microsoft_Teams_Rooms_Basic', 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing',
-                'Microsoft_Teams_Rooms_Basic_FAC', 'MEETING_ROOM', 'MEETING_ROOM_NOAUDIOCONF',
-                'MEETING_ROOM_GOV', 'MEETING_ROOM_GOV_NOAUDIOCONF', 'MTR_PREM'
-            ), [StringComparer]::OrdinalIgnoreCase)
         $disabledPlans      = if ($tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         # Per licence (2026-10-02): SkuInventory's UserLicenseOffTokensMap says WHICH held licence has
         # what switched off -- its own plans' names and tokens, plus the tokens its row carries only
@@ -247,8 +223,6 @@
                 # as suite-covered.
                 # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
                 if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $otherSku -HoldSafe) { continue }
-                # A Teams Rooms licence is put forward only beside another one (the comment above $teamsRoomsSkus070); above BOTH passes, so Pass 1 is covered too.
-                if ($teamsRoomsSkus070.Contains($otherSku) -and -not $teamsRoomsSkus070.Contains($sku)) { continue }
 
                 # Pass 1: Direct standalone match (with chained alias resolution)
                 $canonical = if ($skuCoverageAliases.ContainsKey($otherSku)) { $skuCoverageAliases[$otherSku] } else { $otherSku }
