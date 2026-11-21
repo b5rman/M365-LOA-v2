@@ -1690,7 +1690,8 @@
         #   nonGuestActive    -- the active member: 260's Business Premium -> Business Standard card books on it (SPB, and beside EMS, whose Intune survives the downgrade); the member uses
         #                        the desktop apps and Teams, so no frontline card, no Teams unbundling and no email-only card claims the seat first
         #   nonGuestEmailOnly -- the member who uses email alone: 255's Microsoft 365 E3 -> Office 365 E1 card books on it (SPE_E3; beside EMS, which 070 books as a duplicate of the
-        #                        suite and so cannot survive; beside Teams Rooms Pro, which carries Intune and which nothing claims; Office 365 E3 carries none). The web-only seats
+        #                        suite and so cannot survive; beside Teams Rooms Pro, whose row carries Intune but which is a device licence, so since the 2026-11-21 owner ruling it keeps
+        #                        neither Intune nor Entra ID P1 for the person and the seat reads like Microsoft 365 E3 alone; Office 365 E3 carries none). The web-only seats
         #                        are the frontline cards' (080 books the suite's move to F3 first), so 255 never books on them
         nonGuestActiveMamAbsent = @('active', 'mamAbsent')
         nonGuestActiveMamCovered = @('active', 'mamCovered')

@@ -4924,7 +4924,8 @@ Describe 'SeatSweep.Grid.psd1 -- the Intune app-protection evidence traits and s
     It 'holds the stacks the Intune controls ride on, and the catalogue still says which of them carry Intune' {
         # The base seats book on these stacks; the controls are the stacks that tell a plain source licence from one beside another Intune provider. SPB and SPE_E3 are the sources; EMS
         # carries Intune (beside Business Premium nothing claims it; beside Microsoft 365 E3 070 books it as a duplicate of the suite, which is why it cannot survive there), Teams Rooms Pro
-        # carries Intune and nothing claims it beside Microsoft 365 E3, and Office 365 E3 carries none. Whether a card claims a licence is the scenarios' business; that the catalogue says
+        # carries Intune in its row but is a device licence (owner ruling 2026-11-21: beside Microsoft 365 E3 it keeps nothing for the person, so the seat reads like E3 alone), and Office 365
+        # E3 carries none. Whether a card claims or keeps a licence is the scenarios' business; that the catalogue says
         # Intune is in each of these rows is a fact of the data this pin reads, so a catalogue edit that moves it shows up here.
         $keys = @($script:miGrid.Stacks | ForEach-Object { @($_) -join '+' })
         $controls = @('SPB', 'SPB+EMS', 'SPE_E3', 'SPE_E3+EMS', 'Microsoft_Teams_Rooms_Pro+SPE_E3', 'ENTERPRISEPACK')

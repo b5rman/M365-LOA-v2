@@ -8084,12 +8084,18 @@ Describe 'Get-SkuTokenSupply / Test-SkuCarriesArchiveAddOnBase (one licence''s s
         $skus = @(@($script:stsSkuData.FriendlyNames.Keys) + @($script:stsSkuData.SuiteIncludes.Keys) | Sort-Object -Unique)
         $skus.Count | Should -BeGreaterThan 500 -Because 'non-vacuity: the sweep covers the whole catalogue'
         $mismatch = [System.Collections.Generic.List[string]]::new()
+        $deviceOnly = [System.Collections.Generic.List[string]]::new()
         $checked = 0
         foreach ($s in $skus) {
             $isAddOn = Test-SkuIsArchiveAddOn -Sku $s -SkuData $script:stsSkuData
             foreach ($t in $tokens) {
                 if ($isAddOn -and $t -eq 'EXCHANGE_ARCHIVE') { continue }
-                $old = Test-ComplianceTokenSurvives -SkuList @($s) -RemovedSku '' -Token $t -SkuData $script:stsSkuData
+                # RE-PINNED 2026-11-21 (owner ruling: a Teams Rooms licence is a device licence). The oracle reads each licence as the DEVICE does, so the reference read is
+                # Test-ComplianceTokenSurvives WITH -IncludeDeviceLicenses; without it (the PERSON's reading) a Teams Rooms licence is skipped. Parity with the device reading
+                # stays exact for every catalogue licence; the pairs where the person's reading differs are collected in $deviceOnly and asserted to be Teams Rooms licences.
+                $old = Test-ComplianceTokenSurvives -SkuList @($s) -RemovedSku '' -Token $t -SkuData $script:stsSkuData -IncludeDeviceLicenses
+                $person = Test-ComplianceTokenSurvives -SkuList @($s) -RemovedSku '' -Token $t -SkuData $script:stsSkuData
+                if ($person -ne $old) { $deviceOnly.Add("$s/$t") }
                 $bare = & $script:stsSupply $s $t @()
                 $paired = & $script:stsSupply $s $t @('EXCHANGESTANDARD', 'EXCHANGEDESKLESS')
                 if ($bare.Supplies -ne $old -or $paired.Supplies -ne $old -or @($bare.BaseSkus).Count -ne 0 -or @($paired.BaseSkus).Count -ne 0) { $mismatch.Add("$s/$t") }
@@ -8098,6 +8104,11 @@ Describe 'Get-SkuTokenSupply / Test-SkuCarriesArchiveAddOnBase (one licence''s s
         }
         $checked | Should -BeGreaterThan 3000
         @($mismatch) | Should -BeNullOrEmpty
+        # The person's reading differs from the oracle's on Teams Rooms licences alone (RE-PINNED 2026-11-21, see the comment in the loop).
+        @($deviceOnly).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: Teams Rooms Pro and Premium carry Entra ID P1, which the device reading counts and the person reading skips'
+        foreach ($pair in $deviceOnly) {
+            Test-SkuIsTeamsRoomsLicense -Sku ($pair -split '/')[0] | Should -BeTrue -Because "only a Teams Rooms licence reads differently for the person and for the device: $pair"
+        }
     }
 
     It 'the switched-on and switched-off reads reach the same add-ons: Get-SwitchedOffArchiveLicenses names every archive add-on whose archive is off' {
