@@ -1170,7 +1170,8 @@ function Get-IntuneAppProtectionLeg {
           TargetBundles  the target's does
           Survives       another held licence still supplies INTUNE_A after the swap: Test-ComplianceTokenSurvives over -SurvivorPool, which the CALLER
                          has already filtered by the licences earlier cards claim for removal (ASSIGN Get-PriorClaimedSkus, then filter: piping it nests
-                         the array); the per-licence switched-off map is read when it is passed, else the flat set
+                         the array); the per-licence switched-off map is read when it is passed, else the flat set. A Teams Rooms licence in the pool is a
+                         device licence and does not count (owner ruling, 2026-11-21: Test-ComplianceTokenSurvives skips it unless asked about the device)
           Required       PRESENT, the policy reaches the account (Covered), the source carries Intune, and neither the target nor a survivor keeps it:
                          the loaded Intune Plan 1 price (Get-SkuMonthlyPrice 'INTUNE_A', never a literal) is deducted once
           Review         Required, or PRESENT with the reach not resolved (PossiblyCovered / Unresolved) and nothing keeping Intune: the card is at
@@ -4753,6 +4754,45 @@ function Test-SkuIsPerServerLicense {
     return ($clean -in @('MDATP_Server'))
 }
 
+# THE ONE set of Teams Rooms part numbers: every catalogue part number whose display name says Teams Rooms (twelve, read off M365SkuData.json
+# skuFriendlyNames on 2026-11-21). Microsoft Teams Shared Devices (MCOCAP, MCOCAP_FACULTY, MCOCAP_GOV) is a different product and is NOT in it.
+# Read only through Test-SkuIsTeamsRoomsLicense below: scenario 070 and the two survivor readers ask that function and keep no list of their own.
+# Case-insensitive, like every part-number set in this module. tests/Scenario070Order.Tests.ps1 (test D) keeps it equal to the catalogue's names.
+$script:TeamsRoomsLicenseSkus = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
+        'Microsoft_Teams_Rooms_Pro', 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing',
+        'Microsoft_Teams_Rooms_Pro_FAC', 'Microsoft_Teams_Rooms_Pro_GCC',
+        'Microsoft_Teams_Rooms_Basic', 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing',
+        'Microsoft_Teams_Rooms_Basic_FAC', 'MEETING_ROOM', 'MEETING_ROOM_NOAUDIOCONF',
+        'MEETING_ROOM_GOV', 'MEETING_ROOM_GOV_NOAUDIOCONF', 'MTR_PREM'
+    ), [StringComparer]::OrdinalIgnoreCase)
+
+function Test-SkuIsTeamsRoomsLicense {
+    <#
+    .SYNOPSIS
+        True when the licence is a Teams Rooms licence: a licence for a shared meeting-room DEVICE, not for a person. Returns [bool].
+    .DESCRIPTION
+        2026-11-21. Microsoft's Teams Rooms licensing page (learn.microsoft.com/microsoftteams/rooms/rooms-licensing, read 2026-11-21) says a shared meeting
+        device needs a Teams Rooms licence and that enterprise per-user Microsoft 365 suite licences are not authorized for use on one: the licence belongs to
+        the DEVICE. Its catalogue row names plans (Teams Phone, Audio Conferencing, Intune, Entra ID P1) that Microsoft 365 E5 carries too, and the readers
+        that ask this question do it so that none of them reads those plans as a person's:
+          * scenario 070 puts a Teams Rooms licence forward as a duplicate only beside another Teams Rooms licence;
+          * Test-ComplianceTokenSurvives skips a Teams Rooms licence among the licences that STAY, unless the caller passes -IncludeDeviceLicenses (the room
+            oracle, Get-SkuTokenSupply, and through it Test-SkuCarriesArchiveAddOnBase, are the callers that do);
+          * Get-CpcPrereqSurvivors reads a Teams Rooms licence as supplying none of the three Cloud PC prerequisites (a Cloud PC is a person's).
+        The set is the twelve catalogue part numbers whose display name says Teams Rooms: the Pro, Basic, Standard and Premium spellings and their
+        without-Audio-Conferencing, FAC, GCC and GOV editions. Microsoft Teams Shared Devices (MCOCAP, MCOCAP_FACULTY, MCOCAP_GOV) is a different product and is
+        not in it. A literal list on purpose: the catalogue carries no device flag, and the rule is keyed on the product class, never on a price or a row.
+        The part number is zero-width-stripped and trimmed, and the comparison ignores case. A blank or null part number is not a Teams Rooms licence ($false);
+        callers skip blanks before they ask. Never throws, so it is safe inside an Evaluate block.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Sku)
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    return $script:TeamsRoomsLicenseSkus.Contains($clean)
+}
+
 function Get-TeamsRoomsBasicOpportunity {
     <#
     .SYNOPSIS
@@ -7525,6 +7565,11 @@ function Get-CpcPrereqSurvivors {
         Only ONE occurrence of $RemovedSku is dropped: a user can hold two seats of the
         same partnumber, and the second one genuinely survives the first's removal.
 
+        A TEAMS ROOMS LICENCE SUPPLIES NO LEG (owner ruling, 2026-11-21). The prerequisites are a person's: a Cloud PC is assigned to a user. A Teams Rooms
+        licence (Test-SkuIsTeamsRoomsLicense) is a DEVICE licence whose row names Intune and Entra ID P1, and those plans belong to the room device, so beside the
+        licence being removed it does not keep the person's Intune, Entra ID P1 or Windows. It is skipped before any leg is read -- the same rule
+        Test-ComplianceTokenSurvives applies to every caller that is not the room oracle.
+
         The CALLER owns how many legs it needs. 255/256 require all three (their targets
         strip all three); 265 requires only Windows (F1 retains Intune and Entra) -- see
         each scenario's own comment. This helper deliberately states facts, not verdicts.
@@ -7557,6 +7602,8 @@ function Get-CpcPrereqSurvivors {
 
     foreach ($s in $remaining) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        # A Teams Rooms licence is a DEVICE licence (owner ruling, 2026-11-21; see the help): it supplies none of the three legs to a person.
+        if (Test-SkuIsTeamsRoomsLicense -Sku $s) { continue }
 
         # -- partnumber-level reads --
         if ($s -eq 'INTUNE_A') { $survivors.Intune = $true }
@@ -7634,6 +7681,16 @@ function Test-ComplianceTokenSurvives {
 
         Only ONE occurrence of $RemovedSku is dropped: a user can hold two seats of the same
         partnumber and the second genuinely survives the first's removal.
+
+        WHO THE QUESTION IS ABOUT (owner ruling, 2026-11-21). The question is whether a licence that stays supplies the token to the USER. A Teams Rooms
+        licence (Test-SkuIsTeamsRoomsLicense) is a DEVICE licence: its row names Intune, Entra ID P1 and other plans, and they belong to the room device, so on a
+        person's account it is NOT a survivor -- its presence alone is not evidence that the person's Intune app protection or Entra ID P1 survives the removal of
+        an E3 or an E5. Without -IncludeDeviceLicenses a Teams Rooms licence in -SkuList is skipped, on the partnumber path and the bundle path alike, and the
+        answer reads as if it were not in the list. -IncludeDeviceLicenses gives the device reading back to the one caller whose question IS about the device:
+        the room oracle (Get-SkuTokenSupply, and through it Test-SkuCarriesArchiveAddOnBase), which 160-RoomEquipment asks per licence about a room. Every other
+        caller asks about a person, and a new caller asks about a person unless it says otherwise.
+    .PARAMETER IncludeDeviceLicenses
+        Count a Teams Rooms licence among the licences that supply the token. Only the room oracle passes it (see above).
     .OUTPUTS
         System.Boolean
     #>
@@ -7646,7 +7703,8 @@ function Test-ComplianceTokenSurvives {
         [AllowEmptyString()] [AllowNull()] [string]$Token,
         $SkuData,
         [AllowNull()] $DisabledPlans,
-        [AllowNull()] $LicenseOffTokens
+        [AllowNull()] $LicenseOffTokens,
+        [switch]$IncludeDeviceLicenses
     )
     if ([string]::IsNullOrWhiteSpace($Token)) { return $false }
     if ($null -eq $SkuList -or $SkuList.Count -eq 0) { return $false }
@@ -7688,6 +7746,9 @@ function Test-ComplianceTokenSurvives {
 
     foreach ($s in $remaining) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        # A Teams Rooms licence is a DEVICE licence (owner ruling, 2026-11-21; see the help): it supplies nothing to a person, so unless the caller asks about the
+        # device (-IncludeDeviceLicenses, the room oracle) it is not a survivor, on the partnumber path and the bundle path below alike.
+        if (-not $IncludeDeviceLicenses -and (Test-SkuIsTeamsRoomsLicense -Sku $s)) { continue }
         # Per licence: the satisfiers this licence has not switched off itself.
         $ownSatisfiers = $satisfiers
         if ($perLicence -and $LicenseOffTokens.Contains($s)) {
@@ -7760,6 +7821,10 @@ function Test-SkuCarriesArchiveAddOnBase {
         Test-ComplianceTokenSurvives, filtered by that licence's own switched-off plans
         (-DisabledPlansByLicense) or, without one, the user's flat set (-DisabledPlans). FAILS CLOSED
         to $false on a blank licence.
+
+        It is the room oracle's half, so it asks about the DEVICE: it passes -IncludeDeviceLicenses to
+        Test-ComplianceTokenSurvives, which otherwise skips a Teams Rooms licence (owner ruling, 2026-11-21;
+        a Teams Rooms licence supplies nothing to a person, but the room oracle is not asking about one).
     .OUTPUTS
         System.Boolean
     #>
@@ -7772,7 +7837,7 @@ function Test-SkuCarriesArchiveAddOnBase {
     if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
     $off = Get-LoaLicenseDisabledPlanSet -Sku $Sku -DisabledPlans $DisabledPlans -DisabledPlansByLicense $DisabledPlansByLicense
     foreach ($baseToken in (Get-LoaArchiveAddOnBaseTokenList)) {
-        if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($Sku)) -RemovedSku '' -Token $baseToken -SkuData $SkuData -DisabledPlans $off) { return $true }
+        if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($Sku)) -RemovedSku '' -Token $baseToken -SkuData $SkuData -DisabledPlans $off -IncludeDeviceLicenses) { return $true }
     }
     return $false
 }
@@ -7815,6 +7880,11 @@ function Get-SkuTokenSupply {
         FAILS CLOSED to no supply, as Test-ComplianceTokenSurvives does: a blank licence or token,
         and no catalogue (the add-on leg needs one). The base is the caller's to keep: a caller
         that keeps the add-on for a right must keep a licence from BaseSkus with it.
+
+        THE DEVICE READING (owner ruling, 2026-11-21). This is the room oracle: it asks what ONE licence on a ROOM supplies, and a Teams Rooms licence
+        supplies the room device its plans (Intune, Entra ID P1). Both of its reads (here and in Test-SkuCarriesArchiveAddOnBase) therefore pass
+        -IncludeDeviceLicenses to Test-ComplianceTokenSurvives, which otherwise skips a Teams Rooms licence because on a PERSON's account it supplies
+        nothing. 160-RoomEquipment is the only caller, and its answers are exactly what they were before the rule.
     .PARAMETER Sku
         The licence asked about, in the spelling held.
     .PARAMETER Token
@@ -7864,8 +7934,8 @@ function Get-SkuTokenSupply {
         return @{ Supplies = $true; BaseSkus = [string[]]$bases.ToArray() }
     }
 
-    # The raw spelling, exactly as callers passed it before this helper existed.
-    if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($Sku)) -RemovedSku '' -Token $Token -SkuData $SkuData -DisabledPlans $own) {
+    # The raw spelling, exactly as callers passed it before this helper existed. -IncludeDeviceLicenses: this is the room oracle, which asks about the device (see the help).
+    if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($Sku)) -RemovedSku '' -Token $Token -SkuData $SkuData -DisabledPlans $own -IncludeDeviceLicenses) {
         return @{ Supplies = $true; BaseSkus = [string[]]@() }
     }
     return $none
@@ -11510,6 +11580,7 @@ Export-ModuleMember -Function @(
     'Get-LoaUnknownSkus',
     'Get-LoaUnpricedPaidSkus',
     'Test-SkuIsPerServerLicense',
+    'Test-SkuIsTeamsRoomsLicense',
     'Get-TeamsRoomsBasicOpportunity',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
