@@ -481,6 +481,71 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
         ((Get-O70rFlagged $twin.Recs) -join ',') | Should -BeExactly 'AAD_PREMIUM'
     }
 
+    It 'B7: a Rooms licence beside Microsoft 365 E5 with its Teams Phone plan switched off (<Path>) is not put forward' -ForEach @(
+        @{ Path = 'the per-licence map and the flat set, as a real run supplies them'; PerLicence = $true }
+        @{ Path = 'the flat set alone, as an inventory from before the per-licence map supplies it'; PerLicence = $false }
+    ) {
+        # B5 switches the Rooms licence's OWN plans off; here it is the PROVIDER's plan. MCOEV (Teams Phone), which the Teams Rooms Pro row names, is
+        # switched off on Microsoft 365 E5. Before the guard 070 reached the Rooms licence on this seat by two routes: with the per-licence map its held
+        # phase (a suite whose own plan is off covers a standalone only once the plan is back on) put it forward at Review as "fully covered by
+        # Microsoft 365 E5, whose Microsoft Teams Phone Standard plan is switched off for this user"; read through the flat set alone the same seat was
+        # put forward at High. The guard sits above both phases and both passes, so neither route may reopen it.
+        $skus = @('Microsoft_Teams_Rooms_Pro', 'SPE_E5')
+        @($script:o70rSku.SuiteIncludes['SPE_E5']) | Should -Contain 'MCOEV' -Because 'non-vacuity: Microsoft 365 E5 carries the Teams Phone plan, so switching it off leaves a plan that E5 holds and does not provide'
+        @($script:o70rSku.SuiteIncludes['Microsoft_Teams_Rooms_Pro']) | Should -Contain 'MCOEV' -Because 'non-vacuity: the Teams Rooms Pro row names the same plan, so the held path has a plan to wait for'
+        $maps = Get-O70rOffMaps -Skus $skus -OffSku 'SPE_E5' -OffTokens @('MCOEV')
+        # non-vacuity: SkuInventory's own maps record MCOEV as switched off on Microsoft 365 E5 and nothing switched off on the Rooms licence
+        ($maps.Flat -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue -Because 'the inventory builds the flat set as a case-insensitive HashSet, and the seat must carry exactly that'
+        ($maps.OffMap['SPE_E5'] -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue -Because 'the per-licence entry is a HashSet too'
+        $maps.Flat.Contains('MCOEV') | Should -BeTrue -Because 'the flat set records MCOEV as switched off'
+        $maps.OffMap['SPE_E5'].Contains('MCOEV') | Should -BeTrue -Because 'the per-licence map records MCOEV as switched off on Microsoft 365 E5'
+        $roomsOff = if ($maps.OffMap.ContainsKey('Microsoft_Teams_Rooms_Pro')) { @($maps.OffMap['Microsoft_Teams_Rooms_Pro']) } else { @() }
+        $roomsOff.Count | Should -Be 0 -Because 'the per-licence map records no switched-off plan on the Rooms licence itself (B5 is the case where it has every one off)'
+        $offMapForSeat = $null
+        if ($PerLicence) { $offMapForSeat = $maps.OffMap }
+        $run = Invoke-O70rAlone (New-O70rSeat -Skus $skus -FlatSet $maps.Flat -OffMap $offMapForSeat)
+        Assert-O70rNoRoomsClaim -Recs $run.Recs -Where 'the provider''s Teams Phone plan switched off'
+        (Get-O70rDuplicates $run.Recs).Count | Should -Be 0 -Because "no DUPLICATE or DUPLICATE_REVIEW card on this room: $(Get-O70rTexts $run.Recs)"
+        if ($PerLicence) {
+            # The twin proves the held phase is live for this very off-map on a licence that is NOT a Rooms licence: a standalone Teams Phone licence
+            # beside the same Microsoft 365 E5 is put forward at Review, the plan to be switched back on first. It has no Rooms licence on its seat
+            # because that licence would provide Teams Phone live itself and claim the standalone first, at High. The flat set has one phase and no
+            # held path, so there is no twin for it.
+            $twin = Invoke-O70rAlone (New-O70rSeat -Skus @('SPE_E5', 'MCOEV') -FlatSet $maps.Flat -OffMap $maps.OffMap)
+            $twinCards = Get-O70rDuplicates $twin.Recs
+            $twinCards.Count | Should -Be 1 -Because "the held phase puts the standalone Teams Phone licence forward: $(Get-O70rTexts $twin.Recs)"
+            $twinCards[0].Tag | Should -BeExactly 'DUPLICATE'
+            $twinCards[0].Confidence | Should -BeExactly 'Review' -Because 'the held path is put forward at Review'
+            ((Get-O70rFlagged $twinCards) -join ',') | Should -BeExactly 'MCOEV'
+            $twinCards[0].Savings | Should -Be (Get-O70rAnnual 'MCOEV')
+            $twinCards[0].Text | Should -Match 'whose Microsoft Teams Phone Standard plan is switched off for this user'
+        }
+    }
+
+    It 'B8: Pass 1 for a Rooms spelling with no catalogue row (SYNTHETIC catalogue) -- a coverage alias that Microsoft 365 E5 carries does not put it forward' {
+        # B6 reaches Pass 1 through a Rooms spelling that HAS a catalogue row. Microsoft Teams Rooms Pro without Audio Conferencing is a Rooms spelling
+        # with a price and NO row: it can never be a provider or a Pass 2 child, so only Pass 1 (a coverage alias, or a parent row that names it) can
+        # reach it, and a guard that asked for a catalogue row first would let exactly this spelling through. The real catalogue has neither (B6
+        # asserts both), so the alias below is SYNTHETIC.
+        $roomsSpelling = 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'
+        $script:o70rRooms.Contains($roomsSpelling) | Should -BeTrue -Because 'non-vacuity: the catalogue names it a Teams Rooms part number'
+        [decimal](Get-SkuMonthlyPrice $roomsSpelling) | Should -BeGreaterThan 0 -Because 'non-vacuity: it is priced, so Pass 1 can reach it'
+        $script:o70rSku.SuiteIncludes.ContainsKey($roomsSpelling) | Should -BeFalse -Because 'non-vacuity: it has no catalogue row'
+        # SYNTHETIC from here: a deep copy of the catalogue in which that spelling is covered by a token Microsoft 365 E5's row carries.
+        $aliasTarget = 'MCOEV'
+        @($script:o70rSku.SuiteIncludes['SPE_E5']) | Should -Contain $aliasTarget -Because 'the alias target is a token Microsoft 365 E5 carries'
+        $clone = Copy-O70rValue -Value $script:o70rSku
+        $clone.SkuCoverageAliases[$roomsSpelling] = $aliasTarget
+        $script:o70rSku.SkuCoverageAliases.ContainsKey($roomsSpelling) | Should -BeFalse -Because 'the real catalogue is untouched by the synthetic one'
+        $run = Invoke-O70rAlone (New-O70rSeat -Skus @($roomsSpelling, 'SPE_E5') -SkuData $clone)
+        $flagged = Get-O70rFlagged $run.Recs
+        ($flagged -contains $roomsSpelling) | Should -BeFalse -Because "a Rooms spelling without a catalogue row is not put forward through a coverage alias either (Pass 1): $(Get-O70rTexts $run.Recs)"
+        $run.Recs.Count | Should -Be 0
+        # The twin proves 070 ran on the synthetic catalogue and still puts forward what the suite really duplicates.
+        $twin = Invoke-O70rAlone (New-O70rSeat -Skus @($roomsSpelling, 'SPE_E5', 'AAD_PREMIUM') -SkuData $clone)
+        ((Get-O70rFlagged $twin.Recs) -join ',') | Should -BeExactly 'AAD_PREMIUM'
+    }
+
     It 'C3: a valid duplicate on the same seat survives -- Entra ID P1 beside Microsoft 365 E5 is put forward and the Rooms licence is not' {
         $p1Annual = Get-O70rAnnual 'AAD_PREMIUM'
         $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, derived from the live price map'
