@@ -4,22 +4,30 @@ using module ..\modules\Classes.psm1
 #
 # THE RULING. On a person's mailbox, a Teams Rooms licence alone is insufficient evidence that personal Intune app protection or Entra ID P1 survives the removal
 # of Microsoft 365 E3 or E5. Teams Rooms Pro can cover the room DEVICE; its presence on the same account does not establish coverage for the person. A Teams
-# Rooms licence is a device licence: its catalogue row names Intune, Entra ID P1, Teams Phone and Audio Conferencing, and those plans belong to the room.
+# Rooms licence is a device licence: the catalogue rows of Teams Rooms Pro and Premium name Intune, Entra ID P1, Teams Phone and Audio Conferencing (Standard's row
+# names Teams Phone, Audio Conferencing and Intune and no Entra ID P1; nine of the twelve spellings have no row), and those plans belong to the room. The same
+# holds for a SHARED MAILBOX, which is no room device either (owner ruling 2026-11-21, the last Describe): scenario 025 keeps netting the Entra ID P1 replacement.
 #
 # THE CLOSED CLASS. Every reader of "does a licence that STAYS on the account still supply this to the USER": Helpers' Test-ComplianceTokenSurvives (and through
 # it Get-IntuneAppProtectionLeg and scenarios 025, 080, 190, 255, 256 and 260) and Get-CpcPrereqSurvivors. Both skip a Teams Rooms licence (one set,
 # Test-SkuIsTeamsRoomsLicense, which scenario 070 asks too). The room device keeps its reading: Get-SkuTokenSupply and Test-SkuCarriesArchiveAddOnBase (scenario
 # 160's per-licence oracle) pass -IncludeDeviceLicenses and answer exactly as before.
 #
-# WHAT THIS FILE HOLDS. (1) The predicate. (2) The two readers, unit by unit, with the room oracle beside them. (3) The whole scenario set on a PERSON's seat, built
-# the way the seat sweep builds it (the grid's own Base seat and trait property bags, the app-protection evidence converted by the sweep worker's own converter
-# from the grid's own plain data), run through the real Build-UserContext, the real scenario set in its real order and the real Build-UserRow: every Rooms seat
-# must read exactly like its twin without the Rooms licence. (4) The positive control: a genuine user licence that stays (Business Premium + EMS) still releases
-# the netting and still says so.
+# WHAT THIS FILE HOLDS. (1) The predicate. (2) The two readers, unit by unit, with the room oracle beside them (the survivor reader's per-licence path included). (3) The
+# whole scenario set on a PERSON's seat, built the way the seat sweep builds it (the grid's own Base seat and trait property bags, the app-protection evidence converted by the
+# sweep worker's own converter from the grid's own plain data), run through the real Build-UserContext, the real scenario set in its real order and the real Build-UserRow:
+# every Rooms seat must read exactly like its twin without the Rooms licence. (4) The positive control: a genuine user licence that stays (Business Premium + EMS) still
+# releases the netting and still says so. (5) Scenario 025 on a SHARED MAILBOX holding Teams Rooms Premium: a PAIR of seats, Conditional Access in scope and Conditional Access
+# collected with the mailbox outside its scope.
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master as well; it is there so that a change cannot satisfy the regressions by deleting what a genuine
 # survivor does. The room-oracle pins of the third Describe (what a Teams Rooms licence supplies to the ROOM) and the Rooms Standard row of the 080 test (its row carries no
-# Entra ID P1) pass on master too. Every other test fails on the code from before the ruling.
+# Entra ID P1) pass on master too. Every other test fails on the code from before the ruling, except the second seat of the shared-mailbox pair (Conditional Access collected, the
+# mailbox outside its scope), which passes there as well and is the control inside that test.
+#
+# REACH OF THE SYNTAX-TREE PIN. The pin on -IncludeDeviceLicenses (the 'every caller that is not the room oracle' It of the second Describe) reads a literal -IncludeDeviceLicenses
+# parameter token on a call to Test-ComplianceTokenSurvives. It cannot see a switch that is splatted (a hashtable or @args) or abbreviated (-IncludeDevice), which PowerShell binds just
+# as well, so a scenario that passed the switch in one of those ways would not fail the pin.
 
 BeforeAll {
     # Every module this file needs, imported here so any Describe of it passes when run alone. Helpers' catalogue and price state is built AFTER the imports (as the
@@ -198,6 +206,18 @@ BeforeAll {
         $clone['SuiteIncludes'] = $rows
         return $clone
     }
+    # A per-licence switched-off map in SkuInventory's own shape (Get-LoaUserLicenseOffTokenMap): part number -> a case-insensitive HashSet of the plans switched off on that licence.
+    # This is what the scenarios hand Test-ComplianceTokenSurvives as -LicenseOffTokens (Get-LoaUserLicenseOffEntry); a dictionary there selects the per-licence reading.
+    function script:New-RlpOffMap {
+        param([Parameter(Mandatory)][hashtable]$Entries)
+        $map = @{}
+        foreach ($licence in @($Entries.Keys)) {
+            $plans = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($plan in @($Entries[$licence])) { [void]$plans.Add([string]$plan) }
+            $map[$licence] = $plans
+        }
+        return $map
+    }
 }
 
 Describe 'Test-SkuIsTeamsRoomsLicense -- the one set of Teams Rooms part numbers' {
@@ -313,6 +333,37 @@ Describe 'Test-ComplianceTokenSurvives -- a Teams Rooms licence is not a survivo
         Test-ComplianceTokenSurvives -SkuList ([string[]]@('MEETING_ROOM')) -RemovedSku '' -Token 'MEETING_ROOM' -SkuData $script:rlpSku | Should -BeFalse
         Test-ComplianceTokenSurvives -SkuList ([string[]]@('MEETING_ROOM')) -RemovedSku '' -Token 'MEETING_ROOM' -SkuData $script:rlpSku -IncludeDeviceLicenses | Should -BeTrue
         Test-ComplianceTokenSurvives -SkuList ([string[]]@('AAD_PREMIUM')) -RemovedSku '' -Token 'AAD_PREMIUM' -SkuData $script:rlpSku | Should -BeTrue -Because 'control: the standalone Entra ID P1 licence is a user licence'
+    }
+
+    It 'the per-licence path (-LicenseOffTokens) skips a <Rooms> licence too: no <Token> for the person, <Token> for the device (-IncludeDeviceLicenses)' -ForEach @(
+        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Token = 'AAD_PREMIUM' }
+        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Token = 'INTUNE_A' }
+        @{ Rooms = 'MTR_PREM'; Token = 'AAD_PREMIUM' }
+        @{ Rooms = 'MTR_PREM'; Token = 'INTUNE_A' }
+    ) {
+        # With a dictionary as -LicenseOffTokens the function reads each licence by ITS OWN switched-off plans and never the flat set; that is the call every scenario makes when the
+        # inventory has a per-licence map (Get-LoaUserLicenseOffEntry). The skip of a Rooms licence must hold on that path as it does on the flat one: the licence being removed
+        # (Microsoft 365 E3) has one plan off, nothing is off on the Rooms licence, the person reading is still False and the device reading still True.
+        $licenseOff = New-RlpOffMap -Entries @{ 'SPE_E3' = @('TEAMS1') }
+        ($licenseOff -is [System.Collections.IDictionary]) | Should -BeTrue -Because 'non-vacuity: this is the per-licence path (a dictionary), not the flat one'
+        @($script:rlpSku.SuiteIncludes['SPE_E3']) | Should -Contain 'TEAMS1' -Because 'non-vacuity: the plan switched off is one that Microsoft 365 E3 really carries'
+        @($script:rlpSku.SuiteIncludes[$Rooms]) | Should -Contain $Token -Because "non-vacuity: the $Rooms row names $Token, so the skip and not the catalogue is what answers False"
+        $skuList = [string[]]@('SPE_E3', $Rooms)
+        $person = Test-ComplianceTokenSurvives -SkuList $skuList -RemovedSku 'SPE_E3' -Token $Token -SkuData $script:rlpSku -LicenseOffTokens $licenseOff
+        $person | Should -BeOfType ([bool])
+        $person | Should -BeFalse -Because "a $Rooms licence is a device licence on the per-licence path too: it is no evidence that the PERSON keeps $Token"
+        $device = Test-ComplianceTokenSurvives -SkuList $skuList -RemovedSku 'SPE_E3' -Token $Token -SkuData $script:rlpSku -LicenseOffTokens $licenseOff -IncludeDeviceLicenses
+        $device | Should -BeOfType ([bool])
+        $device | Should -BeTrue -Because "for the room device the licence does supply $Token (nothing is switched off on it)"
+    }
+
+    It 'the per-licence path still reads every other licence: EMS beside a Rooms licence keeps Entra ID P1 and Intune for the person (control)' {
+        $licenseOff = New-RlpOffMap -Entries @{ 'SPE_E3' = @('TEAMS1') }
+        ($licenseOff -is [System.Collections.IDictionary]) | Should -BeTrue -Because 'non-vacuity: this is the per-licence path'
+        foreach ($token in @('AAD_PREMIUM', 'INTUNE_A')) {
+            Test-ComplianceTokenSurvives -SkuList ([string[]]@('SPE_E3', 'Microsoft_Teams_Rooms_Pro', 'EMS')) -RemovedSku 'SPE_E3' -Token $token -SkuData $script:rlpSku -LicenseOffTokens $licenseOff | Should -BeTrue -Because "EMS carries $token and is a user licence, whatever sits beside it"
+            Test-ComplianceTokenSurvives -SkuList ([string[]]@('SPE_E3', 'EMS', 'Microsoft_Teams_Rooms_Pro')) -RemovedSku 'SPE_E3' -Token $token -SkuData $script:rlpSku -LicenseOffTokens $licenseOff | Should -BeTrue -Because "EMS carries $token, on either side of the Rooms licence"
+        }
     }
 
     It 'every caller that is not the room oracle asks about the person: no production file passes -IncludeDeviceLicenses except Helpers'' two oracle reads' {
@@ -643,5 +694,71 @@ Describe 'POSITIVE CONTROL -- a genuine user licence that stays still releases t
         $cards = Get-RlpCards -Recs $run.Recs -Tags $script:rlpClassTags
         $cards.Count | Should -Be 1
         $cards[0].Savings | Should -Be ([decimal]187.20)
+    }
+}
+
+Describe 'Scenario 025 on a shared mailbox holding Teams Rooms Premium beside Microsoft 365 E3 or E5 -- the Entra ID P1 replacement is netted while Conditional Access is in scope, and only then (owner ruling 2026-11-21)' {
+    # THE RULING (owner, 2026-11-21): the reading of the Describes above holds for a SHARED MAILBOX too, which is no room device either. The Entra ID P1 in Teams Rooms Premium's row is
+    # real, but assigning that SKU to a shared mailbox does not establish that the mailbox qualifies for the device rights, so scenario 025 does not read the Rooms licence as keeping the
+    # mailbox's Entra ID P1 and the replacement stays netted. The 76.92 a year (6.41 a month on the price list of 2026-11-21) is a replacement-cost assumption for a mailbox whose
+    # Conditional Access dependency the card preserves, never a rule that every shared mailbox needs P1: with Conditional Access COLLECTED and the mailbox OUTSIDE its scope nothing is
+    # deducted (the second seat of each pair), and 025's existing precautionary netting for a failed Conditional Access collection is unchanged (it is not exercised here, and scenario
+    # 025 itself is not touched by this change).
+    #
+    # WHY PREMIUM. It is the Rooms licence that reaches the survivor reader on a shared mailbox: 025's survivor pool keeps the licences that are unpriced or not assessable, and Teams
+    # Rooms Premium has no price row, while Teams Rooms Pro is priced, so it sits inside the card's own claim and never reaches the reader.
+    #
+    # THE PAIR. Two seats of the grid's own shapes, identical but for the Conditional Access trait (asserted below): nonGuestSharedMbxBigCaMdo (a policy in scope) and
+    # nonGuestSharedMbxBigMdo (Conditional Access collected, no policy in scope for the mailbox). Each is built with the Rooms licence and without it (the twin). WHAT IS COMPARED with
+    # the twin: the NON_HUMAN_PREMIUM card's Savings, Confidence, Tier, stamped licences and Text (byte for byte, so the netted add-on sentence and the figure are the twin's) and the row's
+    # money. Across the two seats the difference is exactly the Entra ID P1 replacement. The second seat passes on master as well: it is the control inside this test.
+    It 'a shared mailbox holding <Base> and Teams Rooms Premium books its twin''s figure: the P1 replacement netted with a Conditional Access policy in scope, none with Conditional Access collected and the mailbox outside it' -ForEach @(
+        @{ Base = 'SPE_E3'; WithCa = [decimal]295.56; WithoutCa = [decimal]372.48 }
+        @{ Base = 'SPE_E5'; WithCa = [decimal]552.00; WithoutCa = [decimal]628.92 }
+    ) {
+        $rooms = 'MTR_PREM'
+        # non-vacuity: why Premium is the licence that matters here, and what the replacement costs
+        [decimal](Get-SkuMonthlyPrice $rooms) | Should -Be ([decimal]0) -Because 'Teams Rooms Premium has no price row, so scenario 025 leaves it in the pool of licences that stay'
+        @($script:rlpSku.SuiteIncludes[$rooms]) | Should -Contain 'AAD_PREMIUM' -Because 'the Premium row names Entra ID P1: the entitlement is real, the question is whose it is'
+        $p1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12, 2)
+        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, derived from the live price map'
+        # the pair is a pair: the two grid shapes differ by the Conditional Access trait alone
+        $traitsWithCa = @($script:rlpGrid.Shapes['nonGuestSharedMbxBigCaMdo'])
+        $traitsWithoutCa = @($script:rlpGrid.Shapes['nonGuestSharedMbxBigMdo'])
+        $traitsWithCa | Should -Contain 'ca'
+        $traitsWithoutCa | Should -Not -Contain 'ca'
+        (@($traitsWithCa | Where-Object { $_ -ne 'ca' }) -join ',') | Should -BeExactly ($traitsWithoutCa -join ',') -Because 'the two seats differ by the Conditional Access trait alone'
+        $booked = @{}
+        foreach ($state in @(
+                @{ Key = 'WithCa'; Shape = 'nonGuestSharedMbxBigCaMdo'; Amount = $WithCa; InScope = $true; Scope = 'a Conditional Access policy in scope' }
+                @{ Key = 'WithoutCa'; Shape = 'nonGuestSharedMbxBigMdo'; Amount = $WithoutCa; InScope = $false; Scope = 'Conditional Access collected, the mailbox outside its scope' }
+            )) {
+            $where = "$Base + $rooms, shared mailbox, $($state.Scope)"
+            $seat = New-RlpShapeSeat -Skus @($Base, $rooms) -Shape $state.Shape
+            # non-vacuity: a SHARED MAILBOX (not a person's, not a room), Conditional Access COLLECTED on both seats, and a policy in scope on the first one only
+            $seat.Ctx.IsSharedMailbox | Should -BeTrue -Because "$where : a shared mailbox"
+            $seat.Ctx.IsRoomOrEquipment | Should -BeFalse -Because "$where : not a room device"
+            $seat.Tenant.CaDataLoaded | Should -BeTrue -Because "$where : Conditional Access was collected"
+            if ($state.InScope) { $seat.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because "$where : a policy is in scope" }
+            else { ([string]$seat.Ctx.CaPolicies) | Should -BeNullOrEmpty -Because "$where : no policy is in scope for this mailbox" }
+            $run = Invoke-RlpSet $seat
+            $twin = Invoke-RlpShape -Skus @($Base) -Shape $state.Shape
+            $twinCards = Get-RlpCards -Recs $twin.Recs -Tags @('NON_HUMAN_PREMIUM')
+            $twinCards.Count | Should -Be 1 -Because "$where : the twin without the Rooms licence books the downgrade (non-vacuity): $(Get-RlpTexts $twin.Recs)"
+            $twinCards[0].Savings | Should -BeOfType ([decimal])
+            $twinCards[0].Savings | Should -Be $state.Amount -Because "$where : the twin's figure"
+            $cards = Get-RlpCards -Recs $run.Recs -Tags @('NON_HUMAN_PREMIUM')
+            $cards.Count | Should -Be 1 -Because "$where : $(Get-RlpTexts $run.Recs)"
+            $cards[0].Savings | Should -BeOfType ([decimal])
+            $cards[0].Savings | Should -Be $state.Amount -Because "$where : the Rooms licence is not read as keeping the mailbox's Entra ID P1, so the P1 replacement is $(if ($state.InScope) { 'netted' } else { 'not owed' }) exactly as on the twin"
+            $cards[0].Confidence | Should -BeExactly 'High' -Because $where
+            Assert-RlpEqualsTwin -Run $run -Twin $twin -Tags @('NON_HUMAN_PREMIUM') -Where $where
+            Assert-RlpRow -Run $run -Amount $state.Amount -Where $where
+            # the card names Conditional Access (Entra ID P1) among what the replacement costs exactly when a policy is in scope
+            if ($state.InScope) { $cards[0].Text | Should -Match 'does not include Conditional Access \(Entra ID P1\)' -Because "$where : replacing it costs Conditional Access (Entra ID P1), and the card says so" }
+            else { $cards[0].Text | Should -Not -Match 'Conditional Access' -Because "$where : no Conditional Access dependency is owed, so the card names none" }
+            $booked[$state.Key] = [decimal]$cards[0].Savings
+        }
+        ($booked['WithoutCa'] - $booked['WithCa']) | Should -Be $p1Annual -Because 'across the two seats the whole difference is the Entra ID P1 replacement'
     }
 }

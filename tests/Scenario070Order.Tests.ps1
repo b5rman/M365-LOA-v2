@@ -298,6 +298,24 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
             $predicateCalls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Test-SkuIsTeamsRoomsLicense' }, $true))
             return @{ RoomsConstants = $roomsConstants; PredicateCalls = $predicateCalls.Count }
         }
+        # What Helpers' one set holds, read through the parser (the parse must be clean): the literal assigned to $script:TeamsRoomsLicenseSkus -- exactly one assignment, whose
+        # right-hand side holds exactly one @( ... ) list. Returns the string constants of that list in file order and the number of elements the list has (equal when every element
+        # is a constant, so an entry that is a variable or an expression cannot hide). Only the list's own quoted constants: ::new and [StringComparer]::OrdinalIgnoreCase are bare
+        # words outside it.
+        function script:Get-O70rSetLiteral {
+            $path = Join-Path $script:o70rRoot 'modules\Helpers.psm1'
+            $tokens = $null; $parseErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+            @($parseErrors).Count | Should -Be 0 -Because 'Helpers parses without errors'
+            $assignments = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'script:TeamsRoomsLicenseSkus' }, $true))
+            $assignments.Count | Should -Be 1 -Because 'Helpers assigns $script:TeamsRoomsLicenseSkus exactly once'
+            $lists = @($assignments[0].Right.FindAll({ param($node) $node -is [System.Management.Automation.Language.ArrayExpressionAst] }, $true))
+            $lists.Count | Should -Be 1 -Because 'the set is built from exactly one @( ... ) list of part numbers'
+            $literals = @($lists[0].FindAll({ param($node) $node -is [System.Management.Automation.Language.ArrayLiteralAst] }, $true))
+            $literals.Count | Should -Be 1 -Because 'the list is one comma-separated literal'
+            $constants = @($lists[0].FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { [string]$_.Value })
+            return @{ Constants = $constants; ElementCount = $literals[0].Elements.Count }
+        }
     }
 
     # ---- Controls: what 070 already did, and must keep doing ------------------------------------------------------------------------------
@@ -559,13 +577,25 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
 
     # ---- The closed class ---------------------------------------------------------------------------------------------------------------
 
-    It 'D: the closed class -- Helpers'' Test-SkuIsTeamsRoomsLicense is true for exactly the twelve catalogue Teams Rooms part numbers and no Teams Shared Devices spelling, and 070 keeps no list of its own' {
+    It 'D: the closed class -- Helpers'' one set (its literal and Test-SkuIsTeamsRoomsLicense) is exactly the twelve catalogue Teams Rooms part numbers and no Teams Shared Devices spelling, and 070 keeps no list of its own' {
         # RE-PINNED 2026-11-21 (owner ruling: a Teams Rooms licence is a device licence, so the readers of "what still supplies this to the person" skip it too). The set moved
-        # out of this scenario into Helpers so that 070 and those readers ask ONE question. D used to read the twelve names off 070's own assignment through the parser; it now
-        # asks the predicate itself, behaviourally, about EVERY catalogue part number, and pins the scenario's side by its syntax tree. Not loosened: the same twelve names, the
-        # same three Teams Shared Devices exclusions, and two new pins (no list left in 070; exactly the guard's two calls).
+        # out of this scenario into Helpers so that 070 and those readers ask ONE question, and D pins it three ways. (1) The set's LITERAL, read off Helpers' syntax tree (the
+        # assignment to $script:TeamsRoomsLicenseSkus): exactly twelve string constants, no duplicate, equal to the catalogue part numbers whose display name says Teams Rooms, so an
+        # entry the catalogue does not name, a duplicate, a missing name or a renamed one fails. (2) The PREDICATE itself, behaviourally, about EVERY part number the catalogue names:
+        # true for the twelve, false for the three Teams Shared Devices spellings. (3) Scenario 070's side, by its syntax tree: no list left in 070, and exactly the guard's two
+        # calls. Before the move D read the twelve names off 070's own assignment through the parser; (1) is that read, at the set's new home.
         $catalogueRooms = @($script:o70rRooms | Sort-Object)
         $catalogueRooms.Count | Should -Be 12 -Because 'non-vacuity: the catalogue names twelve Teams Rooms part numbers (a thirteenth must join the set)'
+        # (1) the literal. A part number the catalogue does not name (added in advance) changes no answer about a catalogue part number, and a duplicate changes none at all (the
+        # HashSet collapses it), so the predicate checks below cannot see either; the literal can.
+        $literal = Get-O70rSetLiteral
+        $literalCount = @($literal.Constants).Count
+        $literal.ElementCount | Should -Be 12 -Because 'the set literal has twelve elements'
+        $literalCount | Should -Be 12 -Because "and every element is a string constant: $(@($literal.Constants) -join ', ')"
+        $distinctNames = [System.Collections.Generic.HashSet[string]]::new([string[]]@($literal.Constants), [StringComparer]::OrdinalIgnoreCase)
+        $distinctNames.Count | Should -Be $literalCount -Because "no part number is listed twice: $(@($literal.Constants) -join ', ')"
+        ((@($literal.Constants) | Sort-Object) -join ',') | Should -BeExactly ($catalogueRooms -join ',') -Because 'the literal is exactly the catalogue part numbers whose display name says Teams Rooms, with no entry the catalogue does not name'
+        # (2) the predicate, about every part number the catalogue names.
         $allNames = @($script:o70rJson.skuFriendlyNames.PSObject.Properties | ForEach-Object { [string]$_.Name })
         $allNames.Count | Should -BeGreaterThan 600 -Because 'non-vacuity: every part number the catalogue names is asked'
         $predicateTrue = @($allNames | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ } | Sort-Object)
@@ -579,6 +609,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
             [string]$script:o70rJson.skuFriendlyNames.$shared | Should -Match 'Teams Shared Devices' -Because "$shared is Microsoft Teams Shared Devices, a different product"
             Test-SkuIsTeamsRoomsLicense -Sku $shared | Should -BeFalse -Because "$shared is not a Teams Rooms licence"
         }
+        # (3) scenario 070's side.
         $pins = Get-O70rSourcePins
         @($pins.RoomsConstants).Count | Should -Be 0 -Because "scenario 070 keeps no list of Teams Rooms part numbers of its own; it asks Helpers: $(@($pins.RoomsConstants) -join ', ')"
         $pins.PredicateCalls | Should -Be 2 -Because 'the guard has two halves, the candidate is a Teams Rooms licence and the provider is not, and each asks the one predicate'
