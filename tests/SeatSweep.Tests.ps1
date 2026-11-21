@@ -581,9 +581,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 394 -Because '348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes)'
-        $script:grid.Stacks.Count | Should -Be 245
+        $script:grid.Stacks.Count | Should -Be 247 -Because '245 before the two Teams Rooms stacks of 2026-11-21'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 386120
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 389272
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -1589,6 +1589,27 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         foreach ($pair in @(@('exMeasuredWebDisF3Kiosk', 'exMeasuredWeb'), @('exMeasuredArchiveWeb0DisF3Kiosk', 'exMeasuredArchiveWeb0'))) {
             @($script:skGrid.Shapes[$pair[0]]) | Should -Be (@($script:skGrid.Shapes[$pair[1]]) + 'disF3Kiosk') -Because "$($pair[0]) is its twin $($pair[1]) plus the trait and nothing else"
         }
+    }
+    It 'the 2026-11-21 Teams Rooms stacks are in the grid by name, once each, and every licence they hold is named, the Rooms, Visio and Microsoft 365 E5 licences priced and the Calling Minutes suite not' {
+        # Scenario 070 read a Teams Rooms licence as fully covered by a Microsoft 365 E5 suite and put it forward as a duplicate while 160 put the suite forward on the same room, and the grid held no
+        # Rooms licence beside an E5 suite, so no sweep could see that class. Teams Rooms Pro beside Microsoft 365 E5 is the priced pair; Teams Rooms Standard with Visio beside Microsoft 365 E5 with
+        # Calling Minutes is the original seat, whose suite has no price row: the unpriced provider the rule must not depend on. No trait and no shape was added for either.
+        $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $teamsRoomsStacks = @('Microsoft_Teams_Rooms_Pro+SPE_E5', 'MEETING_ROOM+VISIOCLIENT+SPE_E5_CALLINGMINUTES')
+        $teamsRoomsStacks.Count | Should -Be 2
+        foreach ($k in $teamsRoomsStacks) {
+            @($keys | Where-Object { $_ -ceq $k }).Count | Should -Be 1 -Because "$k is in the grid exactly once"
+        }
+        $sd = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
+        foreach ($sku in @('Microsoft_Teams_Rooms_Pro', 'MEETING_ROOM', 'VISIOCLIENT', 'SPE_E5', 'SPE_E5_CALLINGMINUTES')) {
+            Test-SkuKnown $sku | Should -BeTrue -Because "$sku is a catalogue part number"
+            $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named"
+            $script:skAllowedUnknown | Should -Not -Contain $sku
+        }
+        foreach ($sku in @('Microsoft_Teams_Rooms_Pro', 'MEETING_ROOM', 'VISIOCLIENT', 'SPE_E5')) {
+            [decimal]$sd.MonthlyPrices[$sku] | Should -BeGreaterThan 0 -Because "$sku is a paid licence"
+        }
+        $sd.MonthlyPrices.ContainsKey('SPE_E5_CALLINGMINUTES') | Should -BeFalse -Because 'the second stack is the unpriced-provider seat; the day the suite is priced it stops being one, and a stack with another unpriced suite replaces it'
     }
 }
 
