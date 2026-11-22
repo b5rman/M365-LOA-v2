@@ -12,6 +12,8 @@
 # machine shared with other sessions (11.7 s to 32.4 s, one process at a time); no other value changed.
 # 2026-11-22: RoomsWholeAccountReads.Tests.ps1 (the whole-account reads of scenarios 260, 025 and 080, the follow-up to PR #419) added by hand at 14.3 s, the median of
 # five standalone runs of the file on this machine, not a shard run; no other value changed.
+# 2026-11-22: RoomProviderSurvives.Tests.ps1 (the follow-up to PR #419, a provider used as cover must survive) added by hand at 15.4 s, the median of three
+# standalone runs of the file on this machine, not a shard run; no other value changed.
 #
 # A file that is not listed is estimated from its size: EstimateSecondsPerKilobyte per KB (1024 bytes),
 # never below MinimumSeconds; both are kept from the file this one replaces.
@@ -89,6 +91,7 @@
         'RetainedArchiveAddOn.Tests.ps1' = 3.7
         'RetainedArchiveEntitlement.Tests.ps1' = 2.9
         'RoomsWholeAccountReads.Tests.ps1' = 14.3
+        'RoomProviderSurvives.Tests.ps1' = 15.4
         'Scenario070Order.Tests.ps1' = 4.1
         'Scenario275Archive.Tests.ps1' = 3.3
         'ScenarioEngine.Tests.ps1' = 3.3

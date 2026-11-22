@@ -176,6 +176,11 @@
         # that can flag it -- the P2 has no suiteIncludes row of its own), read by the Governance
         # prerequisite sentence below.
         $p2CoveredBy070 = $null
+        # The provider each claimed licence rests on (2026-11-22, the follow-up to PR #419): claimed part number -> the part number of the licence whose row put it
+        # forward, written at every claim site below (Pass 1, the held phase and both Pass 2 arms) beside the add to $alreadyFlagged and stamped on the card as
+        # Metadata.CoveredBy, with the same keys as FlaggedSkus. 160-RoomEquipment reads it: on a room or equipment account it books the removal of the licences the room
+        # should not carry, a provider among them, and asks whether this card's claim still holds when it does. No figure, tier, text or stamp in this scenario moves.
+        $coveredBy070 = @{}
 
         # Held but switched off on the providing licence (per-licence map only; owner decision
         # 2026-10-02): the licence it duplicates is still put forward -- the money is the same once
@@ -266,7 +271,7 @@
                 $canonical2 = if ($canonical -ne $otherSku -and $skuCoverageAliases.ContainsKey($canonical)) { $skuCoverageAliases[$canonical] } else { $null }
                 if ($parentComponents.Contains($otherSku) -or $parentComponents.Contains($canonical) -or ($null -ne $canonical2 -and $parentComponents.Contains($canonical2))) {
                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku))")
-                    [void]$alreadyFlagged.Add($otherSku)
+                    [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
                     continue
                 }
@@ -295,7 +300,7 @@
                         $switchOnSkus070.Add($otherSku)
                         foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
                     }
-                    [void]$alreadyFlagged.Add($otherSku)
+                    [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku; $p2HeldPlans070 = $plans070 }
                     continue
                 }
@@ -378,7 +383,7 @@
                         } else {
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         }
-                        [void]$alreadyFlagged.Add($otherSku)
+                        [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
                         if ($null -eq $offByLicense070) { foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) } }
                         $hasVacuousChildHit = $true
                     } else {
@@ -421,7 +426,7 @@
                             } else {
                                 $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
                             }
-                            [void]$alreadyFlagged.Add($otherSku)
+                            [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
                             if ($null -eq $offByLicense070 -and $childEnabledComponents.Count -lt $childComponents.Count) {
                                 foreach ($p in $childComponents) {
                                     if ($childOff070 -and $childOff070.Contains($p)) { [void]$disabledPlanEvidence.Add($p) }
@@ -532,7 +537,7 @@
         }
         $rec.Savings = $dupAnnualWaste
         $rec.Tier    = 2
-        $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged) }
+        $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged); CoveredBy = $coveredBy070 }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $results.Add($rec)

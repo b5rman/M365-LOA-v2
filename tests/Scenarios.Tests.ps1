@@ -46251,8 +46251,15 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
         $src | Should -Match ([regex]::Escape('-Tags $roomClaimTags -Sku $_'))
         # Comment lines are stripped: the block note above the exclusion EXPLAINS why a
         # savings-aware form was rejected, and a raw substring scan would read that as code.
-        $codeOnly = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
-            Where-Object { -not $_.TrimStart().StartsWith('#') }) -join "`n"
+        # Re-pinned 2026-11-22 (the follow-up to PR #419; tests/RoomProviderSurvives.Tests.ps1): the provider resolver further down reads 070's card to learn which provider a
+        # claim rests on, and it asks whether that card BOOKS money -- a different question from the one this It guards (which licences 160 leaves out of its own list),
+        # on exactly ONE code line, the one holding `$dupRec160.Savings -gt 0`. The scan leaves that one line out and pins that it is the only such line, so the exclusion
+        # above stays presence-based and no second savings test can arrive unnoticed.
+        $codeLines = @(Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
+            Where-Object { -not $_.TrimStart().StartsWith('#') })
+        $resolverReads = @($codeLines | Where-Object { $_.Contains('$dupRec160.Savings -gt 0') })
+        $resolverReads.Count | Should -Be 1 -Because 'the resolver''s claim reader is the one place 160 tests a prior card''s Savings'
+        $codeOnly = ($codeLines | Where-Object { -not $_.Contains('$dupRec160.Savings -gt 0') }) -join "`n"
         $codeOnly.Length | Should -BeGreaterThan 1500 -Because 'non-vacuity: the comment strip must not have eaten the file'
         $codeOnly | Should -Not -Match 'Savings -gt 0'
     }
