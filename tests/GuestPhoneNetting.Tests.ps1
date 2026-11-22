@@ -20,6 +20,11 @@ using module ..\modules\Classes.psm1
 #   D6  the room and equipment arm stays unstamped and at 0 (control)
 #   D7  where the swap alone is the better route (Exchange Online Plan 1 + Teams Phone) the guest card books nothing further, and what that releases
 #   D8  the executive summary and the remediation plan follow the row for the Rooms-hold, Rooms-big and E3 representatives
+#   D9  fixture P (owner ruling 2026-11-22): Exchange Online Plan 1 + Teams Phone on a 60 GB guest shared mailbox -- the proposal: one swap package at 74.40, no word of the guest action anywhere, the mailbox licence untouched
+#   D10 fixture C: Entra ID P2 + Teams Phone with Conditional Access in scope -- the swap and the P2 downgrade both survive (107.16): the row, the proposal, the Exchange coverage before and after, no licence relied on by the
+#       other change, and the disclosed limit (the package says the swap's step only)
+#   D11 the same stack with Exchange Online Plan 1: the guest route books a remainder and the P2 downgrade stands down -- a different class, the row is the route once
+#   D12 controls: ordinary guest reclamation keeps its package and step; a guest card that books nothing never claims the account (the filing rule, on hand-written rows)
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master 84e9e2f, before this change: it is there so that the change cannot satisfy the regressions by deleting what must stay. Every other test
 # fails on master. The frozen text hashes of the controls were measured on master 84e9e2f UNDER THE INVARIANT CULTURE, which this file sets for its whole run (the product formats a figure with the current
@@ -69,6 +74,7 @@ BeforeAll {
             [ValidateSet('Enterprise', 'Business')][string]$Family = 'Enterprise',
             [bool]$Pstn = $true,
             [switch]$Mdo,
+            [switch]$Ca,
             [int]$Receive = 300
         )
         $upn = 'seat@contoso.com'
@@ -113,6 +119,8 @@ BeforeAll {
         # The policy scope the orchestrator's batch sets (none here; Defender for Office 365 scope on request): the base seat's contract is '' and not $null.
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.MdoCoverageNonBuiltIn = $false
         if ($Mdo) { $ctx.MdoPolicyCoverage = 'Standard Preset'; $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoSharedDomainOk = $true; $ctx.MdoPolicySummary = 'Safe Links' }
+        # A Conditional Access policy in scope of the account (the orchestrator's batch sets the two fields): what makes a guest's Entra ID P1 a licence the whole-account route must buy back.
+        if ($Ca) { $ctx.CaPolicies = 'Require MFA'; $ctx.MatchedScopedCaPolicy = $true }
         # The seat is what it says it is, or the test fails here and not three assertions later.
         if ([bool]$ctx.IsGuest -ne ($UserType -eq 'Guest')) { throw "the seat is not a $UserType -- IsGuest reads $($ctx.IsGuest)" }
         if ([bool]$ctx.IsSharedMailbox -ne ($Mailbox -eq 'SharedMailbox')) { throw "the seat is not a $Mailbox -- IsSharedMailbox reads $($ctx.IsSharedMailbox)" }
@@ -204,6 +212,58 @@ BeforeAll {
     function script:Get-GpnPackages {
         param($Plan)
         return , @(foreach ($phase in @($Plan.Phases)) { foreach ($package in @($phase.Packages)) { $package } })
+    }
+    # The plan the post-processors build from the run's row: through the CSV round trip, with the engine's own action data and the run's catalogue.
+    function script:Get-GpnPlan {
+        param($Run)
+        $rows = ConvertTo-GpnCsvRows -Rows @($Run.Row)
+        return Build-RemediationPlan -UserRows $rows -ActionData $script:gpnActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:gpnSku
+    }
+    # The assessment segment of a plan member for one tag: the member's Rec is the row's assessment text, ' | ' separated and 1:1 with its All Tags (the contract the dashboard's formatRec reads).
+    function script:Get-GpnMemberSegment {
+        param($Member, [string]$Tag)
+        $tags = @("$($Member.AllTags)" -split '\s*;\s*' | Where-Object { $_ })
+        $segments = @("$($Member.Rec)" -split ' \| ')
+        if ($segments.Count -ne $tags.Count) { throw "the member's assessment has $($segments.Count) segments for $($tags.Count) tags -- the 1:1 contract the dashboard reads is broken" }
+        $at = [array]::IndexOf($tags, $Tag)
+        if ($at -lt 0) { throw "the member's All Tags '$($Member.AllTags)' does not list $Tag" }
+        return $segments[$at]
+    }
+    # Every word of a package that tells the consultant what to do, as one text (the dashboard prints the steps and the prerequisites, the proposal prints the same fields and the verification question).
+    function script:Get-GpnPackageText {
+        param($Package)
+        return "$($Package.Action) $($Package.Steps) $(@($Package.Prerequisites) -join ' ') $($Package.VerificationQuestion)"
+    }
+    # Fixture C's seat as a spec: an Entra ID P2 beside Teams Phone on a guest shared mailbox with a Conditional Access policy in scope. 'hold' = a 1.5 GB hold-bound mailbox in a Business-family tenant (the retained
+    # mailbox path); 'big' = a 60 GB mailbox in an Enterprise tenant (the oversized path).
+    function script:Get-GpnFixtureCSpec {
+        param([ValidateSet('hold', 'big')][string]$Variant, [bool]$Pstn)
+        $spec = @{ Skus = @('AAD_PREMIUM_P2', 'MCOEV'); UserType = 'Guest'; Ca = $true; Pstn = $Pstn }
+        if ($Variant -eq 'hold') { $spec.Hold = $true; $spec.MailboxMb = 1500; $spec.Family = 'Business' } else { $spec.MailboxMb = 60000 }
+        return $spec
+    }
+    function script:Get-GpnFixtureCRun {
+        param([string]$Variant, [bool]$Pstn)
+        return Get-GpnRun -Key "fixtureC/$Variant/$Pstn" -Spec (Get-GpnFixtureCSpec -Variant $Variant -Pstn $Pstn)
+    }
+    # One scenario by itself over a seat: the card it writes with no other card in play. A card's premise is what changes this when a licence the card does not read is taken off the account.
+    function script:Invoke-GpnAlone {
+        param($Seat, [int]$Priority)
+        $one = @($script:gpnScenarios | Where-Object { $_.Priority -eq $Priority })
+        if ($one.Count -ne 1) { throw "expected exactly one scenario at priority $Priority, found $($one.Count)" }
+        Reset-ScenarioErrorTotal
+        $recs = @(Invoke-Scenarios -Scenarios $one -Context $Seat.Ctx -TenantContext $Seat.Tenant)
+        if ((Get-ScenarioErrorTotal) -gt 0) { throw "scenario $Priority threw on this seat, which would read as no card" }
+        return $recs
+    }
+    # A row as the plan's engine reads it, written by hand: the tags, the breakdown and the figure are all the filing rule reads of it.
+    function script:New-GpnPlanRow {
+        param([string]$AllTags, [string]$Breakdown, [decimal]$Savings)
+        return [pscustomobject]@{
+            'User Principal Name' = 'seat@contoso.com'; 'Display Name' = 'Seat'; 'Department' = 'Sales'; 'All Tags' = $AllTags
+            'Estimated Annual Savings (EUR)' = $Savings.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture); 'Estimated Compliance Cost (EUR)' = '0'
+            'Savings Breakdown' = $Breakdown
+        }
     }
 }
 
@@ -599,5 +659,323 @@ Describe 'One Teams Phone licence funds one action -- the executive summary and 
         $plan.Totals.SavingsEUR | Should -Be $Row -Because 'no account''s plan total is above what the row books'
         $plan.Totals.UserCount | Should -Be 1
         @($plan.Unplanned).Count | Should -Be 0
+    }
+}
+
+# ===================================================================================================================================================================================================
+# ROUND 2 (owner ruling 2026-11-22 on the guest card that books 0 when the swap alone is worth more): the swap is accepted (74.40), the independent Entra ID P2 downgrade books its 32.76 where both can be
+# carried out together (107.16), the guest route is an ALTERNATIVE to the swap and booking it at 0 prevents the 138.00 double count, and the guest route's proposal step stands down with it. These Describes pin
+# both seats through the final row AND the remediation plan, the Exchange coverage before and after the selected changes, that neither change relies on a licence the other one changes, and the controls.
+# Nothing here changes a product file: the combined head already books these figures, so the tests that hold on it are the guard on the merged behaviour and the ones that fail on master 84e9e2f are the figure rows.
+# ===================================================================================================================================================================================================
+
+Describe 'One Teams Phone licence funds one action -- fixture P (owner ruling 2026-11-22): Exchange Online Plan 1 + Teams Phone on a 60 GB guest shared mailbox, the row and the proposal' {
+
+    It 'pstn=<Pstn>: the row is the swap alone -- 74.40 on a 146.40 account, not the 138.00 of two routes on one licence -- and the guest card on the account earns nothing' -ForEach @(
+        @{ Pstn = $true }, @{ Pstn = $false }
+    ) {
+        $run = Get-GpnRun -Key "exo1big/$Pstn" -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV'); UserType = 'Guest'; MailboxMb = 60000; Pstn = $Pstn }
+        $swap = Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE'
+        Assert-GpnSaving -Rec $swap -Amount 74.40d -Where "fixture P pstn=$Pstn"
+        (Get-GpnFlagged $swap) | Should -BeExactly 'MCOEV'
+        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
+        Assert-GpnSaving -Rec $guest -Amount 0d -Where "fixture P pstn=$Pstn"
+        $guest.Confidence | Should -BeExactly 'Review'
+        Assert-GpnRowMoney -Row $run.Row -Amount 74.40d -Where "fixture P pstn=$Pstn"
+        $run.Seat.Ctx.AnnualCost | Should -Be 146.40d
+        $run.Row.$($script:gpnMoney) | Should -BeLessOrEqual $run.Seat.Ctx.AnnualCost
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40' -Because 'the guest card earns nothing, so it is not in the breakdown'
+        (@($run.Row.'All Tags' -split '\s*;\s*') -contains 'GUEST_REVIEW') | Should -BeTrue -Because 'the card is on the account: a card at 0 is still a card'
+    }
+
+    It 'pstn=<Pstn>: the plan keeps the account in ONE package, the swap, at 74.40 -- the guest action is no package, and no word of it is in any package, step, prerequisite or verification question' -ForEach @(
+        @{ Pstn = $true }, @{ Pstn = $false }
+    ) {
+        $run = Get-GpnRun -Key "exo1big/$Pstn" -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV'); UserType = 'Guest'; MailboxMb = 60000; Pstn = $Pstn }
+        $plan = Get-GpnPlan -Run $run
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $package = $packages[0]
+        $package.Action | Should -BeExactly 'Right-size Teams Phone seats'
+        (@($package.Tags) -join ',') | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE'
+        $package.SavingsEUR | Should -BeOfType ([decimal])
+        $package.SavingsEUR | Should -Be 74.40d
+        $package.UserCount | Should -Be 1
+        $plan.Totals.SavingsEUR | Should -BeOfType ([decimal])
+        $plan.Totals.SavingsEUR | Should -Be 74.40d
+        $plan.Totals.UserCount | Should -Be 1
+        @($plan.Unplanned).Count | Should -Be 0
+        $package.Steps | Should -BeExactly $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps -Because 'one action is selected for the account, so the package says that action''s own step'
+        # The guest action by its own words: not a package, and none of its title or clauses in what the consultant is told to do.
+        $guestDef = $script:gpnActions.Actions['GUEST_REVIEW']
+        $guestDef.Steps | Should -BeExactly 'Review guest activity; remove paid SKU; B2B basic access remains' -Because 'non-vacuity: the clauses searched for below are the ones the guest action carries'
+        @($packages | Where-Object { @($_.Tags) -contains 'GUEST_REVIEW' }).Count | Should -Be 0
+        @(($plan.Phases | Where-Object { $_.Number -eq 1 }).Packages).Count | Should -Be 0 -Because 'the guest action is a Phase 1 action and Phase 1 holds nothing for this account'
+        $text = Get-GpnPackageText $package
+        $text | Should -Not -Match ([regex]::Escape($guestDef.Action))
+        foreach ($clause in @("$($guestDef.Steps)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+            $text | Should -Not -Match ([regex]::Escape($clause)) -Because "the guest step '$clause' must not reach the proposal"
+        }
+    }
+
+    It 'pstn=<Pstn>: the member line of the account carries the swap''s figure alone and the guest card''s own text says nothing further is booked -- no reclaim instruction, no money sentence' -ForEach @(
+        @{ Pstn = $true }, @{ Pstn = $false }
+    ) {
+        $run = Get-GpnRun -Key "exo1big/$Pstn" -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV'); UserType = 'Guest'; MailboxMb = 60000; Pstn = $Pstn }
+        $package = (Get-GpnPackages -Plan (Get-GpnPlan -Run $run))[0]
+        @($package.Users).Count | Should -Be 1
+        $member = @($package.Users)[0]
+        $member.SavingsEUR | Should -BeOfType ([decimal])
+        $member.SavingsEUR | Should -Be 74.40d
+        $member.ContainsKey('JointReview') | Should -BeFalse
+        $guestSegment = Get-GpnMemberSegment -Member $member -Tag 'GUEST_REVIEW'
+        $guestSegment | Should -Match 'so nothing further is booked here\.$'
+        $guestSegment | Should -Not -Match 'Potential savings' -Because 'a card that books nothing writes no money sentence'
+        (Get-GpnMemberSegment -Member $member -Tag 'TEAMS_PHONE_RIGHTSIZE') | Should -Match ([regex]::Escape("Savings: $(Format-GpnEuro 6.20d)/mo ($(Format-GpnEuro 74.40d)/yr)."))
+    }
+
+    It 'the mailbox keeps the Exchange Online licence it has: the swap trades Teams Phone for Teams Shared Devices, neither is a mailbox plan, Plan 1 is held, unclaimed and at the same quota before and after -- and two cards that book nothing already say the 60 GB sits on a 50 GB plan' {
+        $run = Get-GpnRun -Key 'exo1big/True' -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV'); UserType = 'Guest'; MailboxMb = 60000; Pstn = $true }
+        $after = New-GpnSeat -Skus @('EXCHANGESTANDARD', 'MCOCAP') -UserType Guest -MailboxMb 60000 -Pstn $true
+        (Get-SkuMailboxGrant -Sku 'EXCHANGESTANDARD' -SkuData $script:gpnSku) | Should -BeExactly 'Yes'
+        foreach ($sku in @('MCOEV', 'MCOCAP')) {
+            (Test-SkuGrantsMailbox -Sku $sku -SkuData $script:gpnSku) | Should -BeFalse -Because "$sku carries no Exchange plan in the catalogue"
+        }
+        foreach ($ctx in @($run.Seat.Ctx, $after.Ctx)) {
+            [bool]$ctx.HasExchangeEntitlement | Should -BeTrue
+            $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') | Should -BeTrue
+            $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE') | Should -BeFalse
+            (Get-MailboxQuotaGB -SkuData $script:gpnSku -Skus @($ctx.SkuList)) | Should -Be 50
+        }
+        $claimed = @($run.Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { Get-GpnFlagged $_ })
+        ($claimed -join ';') | Should -BeExactly 'MCOEV' -Because 'the licences the booked cards claim: the Teams Phone licence alone, never the mailbox licence'
+        $retain = Get-GpnCard -Run $run -Tag 'SHARED_MAILBOX_RETAIN'
+        Assert-GpnSaving -Rec $retain -Amount 0d -Where 'fixture P'
+        $retain.Text | Should -Match 'over 50 GB'
+        $storage = Get-GpnCard -Run $run -Tag 'MAILBOX_STORAGE'
+        Assert-GpnSaving -Rec $storage -Amount 0d -Where 'fixture P'
+        $storage.Text | Should -Match '117% of 50 GB Plan 1 limit'
+    }
+}
+
+Describe 'One Teams Phone licence funds one action -- fixture C (owner ruling 2026-11-22): Entra ID P2 + Teams Phone with Conditional Access in scope, the swap and the P2 downgrade survive together' {
+
+    It '<Seat>, pstn=<Pstn>: the swap (74.40, MCOEV) and the independent P2 downgrade (32.76, AAD_PREMIUM_P2) both book, the guest route books nothing, and the row is both -- 107.16 on a 214.08 account' -ForEach @(
+        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold'; Pstn = $true }, @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold'; Pstn = $false }
+        @{ Seat = '60 GB mailbox'; Variant = 'big'; Pstn = $true }, @{ Seat = '60 GB mailbox'; Variant = 'big'; Pstn = $false }
+    ) {
+        $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $Pstn
+        $run.Seat.Ctx.AnnualCost | Should -BeOfType ([decimal])
+        $run.Seat.Ctx.AnnualCost | Should -Be 214.08d
+        $swap = Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE'
+        Assert-GpnSaving -Rec $swap -Amount 74.40d -Where "fixture C $Seat pstn=$Pstn"
+        $swap.Tier | Should -Be 2
+        $swap.Confidence | Should -BeExactly 'High'
+        (Get-GpnFlagged $swap) | Should -BeExactly 'MCOEV'
+        $p2 = Get-GpnCard -Run $run -Tag 'ENTRA_P2_DOWNGRADE'
+        Assert-GpnSaving -Rec $p2 -Amount 32.76d -Where "fixture C $Seat pstn=$Pstn"
+        $p2.Tier | Should -Be 2
+        $p2.Confidence | Should -BeExactly 'Medium'
+        (Get-GpnFlagged $p2) | Should -BeExactly 'AAD_PREMIUM_P2'
+        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
+        Assert-GpnSaving -Rec $guest -Amount 0d -Where "fixture C $Seat pstn=$Pstn"
+        $guest.Confidence | Should -BeExactly 'Review'
+        Assert-GpnRowMoney -Row $run.Row -Amount 107.16d -Where "fixture C $Seat pstn=$Pstn"
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76'
+        ([decimal]$swap.Savings + [decimal]$p2.Savings) | Should -Be 107.16d -Because 'both savings survive aggregation: the row is the two cards and nothing else'
+        $run.Row.$($script:gpnMoney) | Should -BeLessOrEqual $run.Seat.Ctx.AnnualCost
+        (@($run.Row.'All Tags' -split '\s*;\s*') -join ';') | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE;GUEST_REVIEW;ENTRA_P2_DOWNGRADE'
+    }
+
+    It '<Seat>: the guest route is an ALTERNATIVE to the swap and worth less -- the card says removing everything would free <Route>/yr in total, against the 74.40 the swap already puts forward, so nothing further is booked' -ForEach @(
+        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold'; Route = 63.96d }
+        @{ Seat = '60 GB mailbox'; Variant = 'big'; Route = 54.36d }
+    ) {
+        $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $true
+        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
+        $guest.Text | Should -Match ([regex]::Escape("would free $(Format-GpnEuro $Route)/yr in total, and the separate assessment of $($script:gpnPhoneName) already put forward $(Format-GpnEuro 74.40d)/yr, so nothing further is booked here."))
+        $Route | Should -BeLessThan 74.40d -Because 'the premise of the stand-down: the swap alone is worth more than the whole guest route'
+    }
+
+    It '<Seat>: the plan keeps the account in ONE package, the swap, at the whole row 107.16; the guest action is no package, step or member line, and the member entry lists both selected actions' -ForEach @(
+        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold' }
+        @{ Seat = '60 GB mailbox'; Variant = 'big' }
+    ) {
+        $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $true
+        $plan = Get-GpnPlan -Run $run
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $package = $packages[0]
+        $package.Action | Should -BeExactly 'Right-size Teams Phone seats'
+        (@($package.Tags) -join ',') | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE'
+        $package.SavingsEUR | Should -BeOfType ([decimal])
+        $package.SavingsEUR | Should -Be 107.16d
+        $package.UserCount | Should -Be 1
+        $plan.Totals.SavingsEUR | Should -BeOfType ([decimal])
+        $plan.Totals.SavingsEUR | Should -Be 107.16d
+        $plan.Totals.UserCount | Should -Be 1
+        @($plan.Unplanned).Count | Should -Be 0
+        $guestDef = $script:gpnActions.Actions['GUEST_REVIEW']
+        @($packages | Where-Object { @($_.Tags) -contains 'GUEST_REVIEW' }).Count | Should -Be 0
+        @(($plan.Phases | Where-Object { $_.Number -eq 1 }).Packages).Count | Should -Be 0
+        $text = Get-GpnPackageText $package
+        $text | Should -Not -Match ([regex]::Escape($guestDef.Action))
+        foreach ($clause in @("$($guestDef.Steps)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+            $text | Should -Not -Match ([regex]::Escape($clause)) -Because "the guest step '$clause' must not reach the proposal"
+        }
+        @($package.Users).Count | Should -Be 1
+        $member = @($package.Users)[0]
+        $member.SavingsEUR | Should -BeOfType ([decimal])
+        $member.SavingsEUR | Should -Be 107.16d
+        $member.AllTags | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE; GUEST_REVIEW; ENTRA_P2_DOWNGRADE'
+        (Get-GpnMemberSegment -Member $member -Tag 'GUEST_REVIEW') | Should -Match 'so nothing further is booked here\.$'
+        (Get-GpnMemberSegment -Member $member -Tag 'TEAMS_PHONE_RIGHTSIZE') | Should -Match ([regex]::Escape("Savings: $(Format-GpnEuro 6.20d)/mo ($(Format-GpnEuro 74.40d)/yr)."))
+        (Get-GpnMemberSegment -Member $member -Tag 'ENTRA_P2_DOWNGRADE') | Should -Match ([regex]::Escape("Savings: $(Format-GpnEuro 2.73d)/mo ($(Format-GpnEuro 32.76d)/yr)."))
+    }
+
+    It '(control) DISCLOSED LIMIT (<Seat>): the package''s step is the swap''s own step and the P2 downgrade''s step is in no package text -- its card is on the member entry (what the dashboard''s account view prints), and the proposal document prints package fields only; the owner decides the rule that lists both steps' -ForEach @(
+        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold' }
+        @{ Seat = '60 GB mailbox'; Variant = 'big' }
+    ) {
+        # The one test of this file that pins a limit rather than a requirement. It fails the day a rule puts both steps in the package: re-pin it then, deliberately, with the rule's reach measured.
+        $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $true
+        $package = (Get-GpnPackages -Plan (Get-GpnPlan -Run $run))[0]
+        $package.Steps | Should -BeExactly $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        $script:gpnActions.Actions['ENTRA_P2_DOWNGRADE'].Steps | Should -BeExactly 'Confirm no P2 feature dependence; swap to P1' -Because 'non-vacuity: the step searched for is the P2 downgrade''s own'
+        (Get-GpnPackageText $package) | Should -Not -Match ([regex]::Escape('Confirm no P2 feature dependence'))
+        $package.Action | Should -Not -Match 'P2'
+    }
+
+    It '(control) <Seat>: no licence on the account grants a mailbox, before or after the two changes -- the four licences carry no Exchange plan in the catalogue, the account has no Exchange entitlement either way, no storage card fires, and the mailbox size is named only in the guest card''s note' -ForEach @(
+        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold'; Mb = 1500 }
+        @{ Seat = '60 GB mailbox'; Variant = 'big'; Mb = 60000 }
+    ) {
+        $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $true
+        $afterSpec = Get-GpnFixtureCSpec -Variant $Variant -Pstn $true
+        $afterSpec.Skus = @('MCOCAP', 'AAD_PREMIUM')
+        $after = New-GpnSeat @afterSpec
+        foreach ($sku in @('MCOEV', 'MCOCAP', 'AAD_PREMIUM_P2', 'AAD_PREMIUM')) {
+            (Test-SkuGrantsMailbox -Sku $sku -SkuData $script:gpnSku) | Should -BeFalse -Because "$sku carries no Exchange plan in the catalogue"
+            (Get-SkuMailboxGrant -Sku $sku -SkuData $script:gpnSku) | Should -Not -BeExactly 'Yes' -Because "$sku is not a mailbox plan (the catalogue has no row for it, so the three-state answer is 'Unknown', never 'Yes')"
+        }
+        foreach ($ctx in @($run.Seat.Ctx, $after.Ctx)) {
+            [bool]$ctx.HasExchangeEntitlement | Should -BeFalse
+            @($ctx.EffectiveSkuSet | Where-Object { "$_" -like 'EXCHANGE*' }).Count | Should -Be 0
+        }
+        @($run.Recs | Where-Object { $_.Tag -in @('MAILBOX_STORAGE', 'STORAGE_WARNING', 'SHARED_MAILBOX_RETAIN', 'SHARED_MAILBOX_HOLD') }).Count | Should -Be 0 -Because 'with no Exchange licence the storage and shared-mailbox cards have nothing to read'
+        (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW').Text | Should -Match ([regex]::Escape("has a SharedMailbox mailbox ($Mb MB)"))
+    }
+
+    It '<Seat>: neither change relies on the licence the other one changes -- the two stamps share nothing, and each card is the same card on an account that does not hold the other licence' -ForEach @(
+        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold' }
+        @{ Seat = '60 GB mailbox'; Variant = 'big' }
+    ) {
+        $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $true
+        $swapStamp = @((Get-GpnFlagged (Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE')) -split ',' | Where-Object { $_ })
+        $p2Stamp = @((Get-GpnFlagged (Get-GpnCard -Run $run -Tag 'ENTRA_P2_DOWNGRADE')) -split ',' | Where-Object { $_ })
+        $swapStamp.Count | Should -Be 1
+        $p2Stamp.Count | Should -Be 1
+        @($swapStamp | Where-Object { $p2Stamp -contains $_ }).Count | Should -Be 0 -Because 'a licence one booked card claims is never claimed by the other'
+        $spec = Get-GpnFixtureCSpec -Variant $Variant -Pstn $true
+        $phoneOnly = $spec.Clone(); $phoneOnly.Skus = @('MCOEV')
+        $p2Only = $spec.Clone(); $p2Only.Skus = @('AAD_PREMIUM_P2')
+        # 105 by itself, with and without the Entra ID P2 on the account
+        $swapBoth = Invoke-GpnAlone -Seat (New-GpnSeat @spec) -Priority 105 | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' } | Select-Object -First 1
+        $swapAlone = Invoke-GpnAlone -Seat (New-GpnSeat @phoneOnly) -Priority 105 | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' } | Select-Object -First 1
+        Assert-GpnSaving -Rec $swapBoth -Amount 74.40d -Where "105 beside the P2, $Seat"
+        Assert-GpnSaving -Rec $swapAlone -Amount 74.40d -Where "105 without the P2, $Seat"
+        $swapAlone.Text | Should -BeExactly $swapBoth.Text -Because 'the swap card does not read the Entra ID P2'
+        $swapAlone.Confidence | Should -BeExactly $swapBoth.Confidence
+        # 200 by itself, with and without the Teams Phone licence on the account
+        $p2Both = Invoke-GpnAlone -Seat (New-GpnSeat @spec) -Priority 200 | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' } | Select-Object -First 1
+        $p2Alone = Invoke-GpnAlone -Seat (New-GpnSeat @p2Only) -Priority 200 | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' } | Select-Object -First 1
+        Assert-GpnSaving -Rec $p2Both -Amount 32.76d -Where "200 beside the Teams Phone licence, $Seat"
+        Assert-GpnSaving -Rec $p2Alone -Amount 32.76d -Where "200 without the Teams Phone licence, $Seat"
+        $p2Alone.Text | Should -BeExactly $p2Both.Text -Because 'the P2 downgrade card does not read the Teams Phone licence'
+        $p2Alone.Confidence | Should -BeExactly $p2Both.Confidence
+    }
+}
+
+Describe 'One Teams Phone licence funds one action -- the guest route books a remainder instead (Exchange Online Plan 1 + Teams Phone + Entra ID P2 on a 60 GB guest shared mailbox): a different class, the P2 downgrade stands down' {
+
+    It 'Conditional Access <Scope>: the swap (74.40) and the guest card''s remainder (<Remainder>) book, no P2 downgrade card exists, and the row is the whole-account route once -- <Row>, the stack less what the route buys back' -ForEach @(
+        @{ Scope = 'in scope'; Ca = $true; Remainder = 21.96d; Row = 96.36d; BuyBack = 159.72d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=21.96' }
+        @{ Scope = 'not collected'; Ca = $false; Remainder = 98.88d; Row = 173.28d; BuyBack = 82.80d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=98.88' }
+    ) {
+        $run = Get-GpnRun -Key "fixtureCc/$Ca" -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV', 'AAD_PREMIUM_P2'); UserType = 'Guest'; MailboxMb = 60000; Ca = $Ca; Pstn = $true }
+        $run.Seat.Ctx.AnnualCost | Should -BeOfType ([decimal])
+        $run.Seat.Ctx.AnnualCost | Should -Be 256.08d
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE') -Amount 74.40d -Where "Cc CA $Scope"
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW') -Amount $Remainder -Where "Cc CA $Scope"
+        @($run.Recs | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0 -Because '200 stands down beside a booked guest card: the P2 is inside the guest route'
+        Assert-GpnRowMoney -Row $run.Row -Amount $Row -Where "Cc CA $Scope"
+        $run.Row.'Savings Breakdown' | Should -BeExactly $Breakdown
+        ($run.Seat.Ctx.AnnualCost - [decimal]$run.Row.$($script:gpnMoney)) | Should -Be $BuyBack -Because 'the row leaves exactly the mailbox plan (and the Entra ID P1 where Conditional Access is in scope) the guest route buys back'
+        $expectedBuyBack = [decimal](12 * ((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + $(if ($Ca) { Get-SkuMonthlyPrice 'AAD_PREMIUM' } else { [decimal]0 })))
+        $expectedBuyBack | Should -Be $BuyBack
+        $plan = Get-GpnPlan -Run $run
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Right-size Teams Phone seats'
+        $packages[0].SavingsEUR | Should -BeOfType ([decimal])
+        $packages[0].SavingsEUR | Should -Be $Row
+        $plan.Totals.SavingsEUR | Should -Be $Row
+    }
+}
+
+Describe 'One Teams Phone licence funds one action -- controls: ordinary guest reclamation keeps its package and step, and a guest card that books nothing never claims the account' {
+
+    It '(control) <Seat> pstn=<Pstn>: where the guest route books, the plan files the account under the guest action -- Reclaim guest-account licenses, Phase 1, the whole row <Figure>, the guest action''s own step' -ForEach @(
+        @{ Seat = 'Rooms Pro + Plan 1, hold'; Pstn = $true;  Key = 'rooms-hold'; Figure = 385.20d }
+        @{ Seat = 'Rooms Pro + Plan 1, hold'; Pstn = $false; Key = 'rooms-hold'; Figure = 385.20d }
+        @{ Seat = 'E3, hold';                 Pstn = $true;  Key = 'e3-hold';    Figure = 402.84d }
+        @{ Seat = 'E3, hold';                 Pstn = $false; Key = 'e3-hold';    Figure = 402.84d }
+    ) {
+        $spec = switch ($Key) {
+            'rooms-hold' { @{ Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); UserType = 'Guest'; Hold = $true; Pstn = $Pstn } }
+            'e3-hold'    { @{ Skus = @('SPE_E3'); UserType = 'Guest'; Hold = $true; Pstn = $Pstn } }
+        }
+        $run = Get-GpnRun -Key "nophone/$Key/$Pstn" -Spec $spec
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW') -Amount $Figure -Where "$Seat pstn=$Pstn"
+        Assert-GpnRowMoney -Row $run.Row -Amount $Figure -Where "$Seat pstn=$Pstn"
+        $plan = Get-GpnPlan -Run $run
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $package = $packages[0]
+        $package.Action | Should -BeExactly 'Reclaim guest-account licenses'
+        (@($package.Tags) -join ',') | Should -BeExactly 'GUEST_REVIEW'
+        $package.Phase | Should -BeOfType ([int])
+        $package.Phase | Should -Be 1
+        $package.SavingsEUR | Should -BeOfType ([decimal])
+        $package.SavingsEUR | Should -Be $Figure
+        $package.Steps | Should -BeExactly $script:gpnActions.Actions['GUEST_REVIEW'].Steps
+        @($package.Users).Count | Should -Be 1
+        @($package.Users)[0].SavingsEUR | Should -Be $Figure
+        $plan.Totals.SavingsEUR | Should -Be $Figure
+    }
+
+    It '(control) a guest card that books nothing never claims the account, wherever it stands in the account''s tags: GUEST_REVIEW listed FIRST, only the P2 downgrade earning 32.76 -- the plan files the account under the downgrade' {
+        $row = New-GpnPlanRow -AllTags 'GUEST_REVIEW; ENTRA_P2_DOWNGRADE' -Breakdown 'ENTRA_P2_DOWNGRADE=32.76' -Savings 32.76d
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:gpnActions -Config @{ HourlyRateEUR = [decimal]125 }
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Downgrade Entra P2 to P1'
+        (@($packages[0].Tags) -join ',') | Should -BeExactly 'ENTRA_P2_DOWNGRADE'
+        $packages[0].SavingsEUR | Should -BeOfType ([decimal])
+        $packages[0].SavingsEUR | Should -Be 32.76d
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['ENTRA_P2_DOWNGRADE'].Steps
+        @($packages | Where-Object { @($_.Tags) -contains 'GUEST_REVIEW' }).Count | Should -Be 0
+        $plan.Totals.SavingsEUR | Should -Be 32.76d
+    }
+
+    It '(control) the same tags with the GUEST card earning the 32.76 and the downgrade nothing: the plan files the account under the guest action -- the rule follows the money, not the tag position' {
+        $row = New-GpnPlanRow -AllTags 'GUEST_REVIEW; ENTRA_P2_DOWNGRADE' -Breakdown 'GUEST_REVIEW=32.76' -Savings 32.76d
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:gpnActions -Config @{ HourlyRateEUR = [decimal]125 }
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Reclaim guest-account licenses'
+        (@($packages[0].Tags) -join ',') | Should -BeExactly 'GUEST_REVIEW'
+        $packages[0].SavingsEUR | Should -Be 32.76d
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['GUEST_REVIEW'].Steps
     }
 }
