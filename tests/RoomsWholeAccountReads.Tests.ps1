@@ -26,7 +26,8 @@ using module ..\modules\Classes.psm1
 # WHAT IS PINNED. (1) The census: where the whole-account set is still read in the three files, and that the Entra ID P1 reads go through the person's set; the catalogue fact the Defender rows rest on.
 # (2) Per scenario, a PAIR of seats holding the same licences -- the account and its twin without the Rooms licence -- with the suite's own plan off (the regression) and on (the control), the
 # Rooms licences with a P1 row (Pro, legacy Premium), without one (Standard), and a genuine user licence (EMS) beside the Rooms licence. (3) The room device of each pair: the same licences on a room
-# mailbox get none of the three cards (160 owns the room), so the person's reading is never consulted for a room.
+# mailbox get none of the three cards (160 owns the room), so the person's reading is never consulted for a room. (4) The owner ruling of 2026-11-22 on 025's priced Teams Rooms Pro as one pair of
+# seats, and what the row shows for the mailbox's own Conditional Access licensing gap (measured through the real chain, no product code changed for it).
 #
 # HOW THE SEATS ARE BUILT. The REAL Build-UserContext over synthetic lookups (contoso.com), the grid's own Base seat, Tenant block and trait property bags (tools/SeatSweep.Grid.psd1, read as data), the
 # whole scenario set in its real order (Import-Scenarios / Invoke-Scenarios) and the real Build-UserRow. A plan switched off on a licence reaches the seat as a real run delivers it: SkuInventory's OWN
@@ -237,6 +238,23 @@ BeforeAll {
         $Twin.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because "$Where : non-vacuity, the twin's own plan is switched off and nothing else supplies P1"
         $Run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because "$Where : non-vacuity, the account's own set holds the P1 of the Rooms licence"
         (Get-LoaPersonalEffectiveSkuSet -Ctx $Run.Ctx -Tenant $Run.Seat.Tenant).Contains('AAD_PREMIUM') | Should -BeFalse -Because "$Where : the set of the licences that cover the account holds none"
+    }
+
+    # The held licences whose OWN row, minus what is switched off on THAT licence, still lists Entra ID P1. The account's set is a union over the licences, each row losing only what its own licence has
+    # off (Get-LoaEffectiveSkuSet with the per-licence map), so the same call over one licence says which licences effectively supply the token. A Teams Rooms licence is not left out here: telling it
+    # from a user licence is the caller's step (Test-SkuIsTeamsRoomsLicense).
+    function script:Get-RwaEffectiveP1Bearers {
+        param($Run)
+        $tenant = $Run.Seat.Tenant
+        $flat = $null
+        if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey([string]$Run.Ctx.UPN)) { $flat = $tenant.UserDisabledPlansMap[[string]$Run.Ctx.UPN] }
+        $perLicence = Get-LoaUserLicenseOffEntry -Ctx $Run.Ctx -Tenant $tenant
+        $bearers = [System.Collections.Generic.List[string]]::new()
+        foreach ($sku in @($Run.Ctx.SkuList)) {
+            $own = Get-LoaEffectiveSkuSet -SkuList @($sku) -SuiteIncludes $script:rwaSku.SuiteIncludes -DisabledPlans $flat -LicenseOffTokens $perLicence
+            if ($own.Contains('AAD_PREMIUM')) { $bearers.Add([string]$sku) }
+        }
+        return , $bearers.ToArray()
     }
 }
 
@@ -505,6 +523,115 @@ Describe 'Scenario 025 on a shared mailbox holding a premium suite beside a Team
         $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]316.32 + $roomsAnnual) -Confidence 'High' -Where $label
         $card.Text | Should -Not -Match 'Defender for Office 365 \(MDO P1\)' -Because "$label : no Defender replacement is netted on the twin, so none on the seat -- $($card.Text)"
         Assert-RwaRow -Run $run -Amount ([decimal]316.32 + $roomsAnnual) -Where $label
+    }
+}
+
+Describe 'Owner ruling 2026-11-22 on scenario 025''s priced Teams Rooms Pro -- the deciding question is whether the proposed change removes VALID Entra ID P1 coverage from the mailbox, and a device-scoped P1 never covered a shared mailbox' {
+    # THE RULING (owner, 2026-11-22; it settles the one design choice the follow-up to PR #419 made for 025). Scenario 025 replaces the account's whole priced stack with Exchange Online (Plan 2), so a priced
+    # Teams Rooms licence counts toward the spend the card removes. Whether the switch owes a Conditional Access (Entra ID P1) replacement is a different question: does it remove VALID P1 coverage from this
+    # mailbox. The P1 in a Rooms row is device-scoped (owner ruling 2026-11-21), so on a shared mailbox it was never valid coverage and removing the Rooms licence creates no P1 replacement cost; the P1 of the
+    # suite itself is valid coverage, so removing the suite does. The pair, each seat a shared mailbox with a Conditional Access policy in scope:
+    #   (i)  SPE_E3 with its OWN Entra ID P1 plan switched off + the PRICED Microsoft_Teams_Rooms_Pro. SPE_E3's row lists Entra ID P1 and the plan switch takes it away, so the Rooms licence is the only
+    #        licence that effectively supplies it; it is device-scoped, so the figure is the twin's plus the Rooms licence's own price and nothing is netted for P1.
+    #   (ii) the positive control, SPE_E3 with its P1 ON + the unpriced legacy Premium: the suite's own P1 is valid coverage, the switch removes it, and the replacement IS deducted and named.
+    # The settled controls and the priced-Pro Its of the Describe above assert the same figures; this Describe adds what they do not: the licence-by-licence reading of who supplies the P1, the sentence that
+    # says what is netted, and the card of the mailbox's own Conditional Access licensing gap. That gap is a different statement from the savings figure and stays visible apart from it: the card is
+    # scenario 110's, MEASURED here through the real chain -- no product code was changed for it.
+
+    It 'fixture (i), SPE_E3 with its own Entra ID P1 plan off beside the priced Microsoft_Teams_Rooms_Pro: Rooms Pro is the only licence that effectively supplies Entra ID P1, so the switch removes no valid P1 coverage -- 788.88, no P1 replacement in the figure or the text, Rooms Pro in the stamp' {
+        $rooms = 'Microsoft_Teams_Rooms_Pro'
+        $off = @{ 'SPE_E3' = @('AAD_PREMIUM') }
+        $label = 'SPE_E3 (own Entra ID P1 off) + Microsoft_Teams_Rooms_Pro, shared mailbox, a Conditional Access policy in scope'
+        $run = Get-RwaRun -Skus @('SPE_E3', $rooms) -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
+        $twin = Get-RwaRun -Skus @('SPE_E3') -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
+        $run.Ctx.IsSharedMailbox | Should -BeTrue -Because "$label : a shared mailbox"
+        $run.Ctx.IsRoomOrEquipment | Should -BeFalse -Because "$label : not a room device"
+        $run.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because "$label : a policy is in scope"
+        # who supplies Entra ID P1, licence by licence: both rows list it, the plan switch takes SPE_E3's away, so the Rooms licence is the only effective bearer
+        (@($script:rwaSku.SuiteIncludes['SPE_E3']) -contains 'AAD_PREMIUM') | Should -BeTrue -Because 'non-vacuity: the SPE_E3 row lists Entra ID P1, so it is the plan switch that takes it away'
+        (@($script:rwaSku.SuiteIncludes[$rooms]) -contains 'AAD_PREMIUM') | Should -BeTrue -Because 'non-vacuity: the Teams Rooms Pro row lists Entra ID P1'
+        Test-SkuIsTeamsRoomsLicense -Sku $rooms | Should -BeTrue -Because 'non-vacuity: Teams Rooms Pro is a Rooms licence, a device licence on this account'
+        $bearers = Get-RwaEffectiveP1Bearers -Run $run
+        ($bearers -join ',') | Should -BeExactly $rooms -Because "$label : the only held licence that effectively supplies Entra ID P1 is the Rooms licence"
+        # so removing the Rooms licence removes no valid P1 coverage: nothing is netted for P1, in the figure or in the text
+        $roomsAnnual = Get-RwaRoomsAnnual -Rooms $rooms
+        $roomsAnnual | Should -Be ([decimal]416.40) -Because 'non-vacuity: Teams Rooms Pro is priced (34.70 a month), so it counts toward the spend removed'
+        $twinCard = Assert-RwaCard -Run $twin -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]372.48) -Confidence 'High' -Where "$label (twin)"
+        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]788.88) -Confidence 'High' -Where $label
+        ([decimal]$card.Savings - [decimal]$twinCard.Savings) | Should -Be $roomsAnnual -Because "$label : the whole difference from the twin is the Rooms licence's own price, so no P1 replacement is deducted"
+        $card.Text | Should -Not -Match $script:rwaNettedP1Needle -Because "$label : no Conditional Access (Entra ID P1) replacement is named -- $($card.Text)"
+        $card.Text | Should -Match 'does not include Defender for Office 365 coverage \(MDO P1\)' -Because "$label : the netting sentence names Defender alone -- $($card.Text)"
+        $card.Text | Should -Match 'Microsoft Teams Rooms Pro' -Because "$label : the card names the priced Rooms licence among the licences the figure assumes removed"
+        (Get-RwaFlagged $card) | Should -BeExactly "SPE_E3,$rooms" -Because "$label : the stamp claims the Rooms licence"
+        Assert-RwaRow -Run $run -Amount ([decimal]788.88) -Where $label
+    }
+
+    It 'the positive control (ii), SPE_E3 with its own Entra ID P1 plan ON beside the unpriced Teams Rooms Premium: the suite''s P1 is valid coverage, so the switch removes it -- 295.56, the replacement (76.92) is deducted and the card names it (control)' {
+        $rooms = 'MTR_PREM'
+        $label = 'SPE_E3 (own Entra ID P1 on) + MTR_PREM, shared mailbox, a Conditional Access policy in scope'
+        $run = Get-RwaRun -Skus @('SPE_E3', $rooms) -Shape 'nonGuestSharedMbxBigCaMdo'
+        $outside = Get-RwaRun -Skus @('SPE_E3', $rooms) -Shape 'nonGuestSharedMbxBigMdo'
+        $p1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12, 2)
+        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, from the live price map'
+        $run.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because "$label : a policy is in scope"
+        $outside.Ctx.CaPolicies | Should -BeNullOrEmpty -Because "$label : the twin seat has the mailbox outside Conditional Access"
+        # valid coverage: the suite's own plan is on, so a USER licence supplies Entra ID P1 to the mailbox; the Rooms licence's P1 is the device's
+        $bearers = Get-RwaEffectiveP1Bearers -Run $run
+        (@($bearers | Where-Object { -not (Test-SkuIsTeamsRoomsLicense -Sku $_) }) -join ',') | Should -BeExactly 'SPE_E3' -Because "$label : the suite is the user licence that supplies Entra ID P1"
+        (Get-LoaPersonalEffectiveSkuSet -Ctx $run.Ctx -Tenant $run.Seat.Tenant).Contains('AAD_PREMIUM') | Should -BeTrue -Because "$label : the licences that cover the mailbox hold Entra ID P1"
+        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]295.56) -Confidence 'High' -Where $label
+        $outsideCard = Assert-RwaCard -Run $outside -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]372.48) -Confidence 'High' -Where "$label, the mailbox outside Conditional Access"
+        ([decimal]$outsideCard.Savings - [decimal]$card.Savings) | Should -Be $p1Annual -Because "$label : the whole difference between the two seats is the Entra ID P1 replacement"
+        $card.Text | Should -Match 'does not include Conditional Access \(Entra ID P1\) and Defender for Office 365 coverage \(MDO P1\)' -Because "$label : the replacement is named -- $($card.Text)"
+        $outsideCard.Text | Should -Not -Match $script:rwaNettedP1Needle -Because "$label : no Conditional Access dependency is owed outside its scope"
+        Assert-RwaRow -Run $run -Amount ([decimal]295.56) -Where $label
+    }
+
+    It 'the mailbox''s own Conditional Access licensing gap stays visible on a card of its own, apart from the savings: fixture (i) shows CA_COMPLIANCE at Review with the P1 not counted (compliance cost 0), its twin shows it at High with the P1 priced (76.92)' {
+        $off = @{ 'SPE_E3' = @('AAD_PREMIUM') }
+        $rooms = 'Microsoft_Teams_Rooms_Pro'
+        $costColumn = 'Estimated Compliance Cost (EUR)'
+        $run = Get-RwaRun -Skus @('SPE_E3', $rooms) -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
+        $twin = Get-RwaRun -Skus @('SPE_E3') -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
+        # neither seat has a valid Entra ID P1 under a policy that needs one: the twin holds none at all, the seat's own set holds the Rooms licence's and the person's set holds none
+        Assert-RwaRoomsOnlyP1 -Run $run -Twin $twin -Where 'fixture (i)'
+        # the seat with the Rooms licence: scenario 110's review branch -- the account's set holds P1 only through a Rooms licence -- at Review, the P1 not counted
+        $gapCards = Get-RwaCards -Recs $run.Recs -Tags @('CA_COMPLIANCE')
+        $gapCards.Count | Should -Be 1 -Because "fixture (i): one Conditional Access licensing card -- $(Get-RwaTexts $run.Recs)"
+        $gap = $gapCards[0]
+        $gap.Tier | Should -Be 3
+        $gap.Confidence | Should -BeExactly 'Review'
+        $gap.Savings | Should -BeOfType ([decimal])
+        $gap.Savings | Should -Be ([decimal]0)
+        $gap.ComplianceCost | Should -BeOfType ([decimal])
+        $gap.ComplianceCost | Should -Be ([decimal]0) -Because 'fixture (i): the Rooms licence''s P1 is not counted as a person''s entitlement, and the P1 of a user licence is not priced here either'
+        $gap.Text | Should -Match '^User is targeted by 1 Conditional Access policy\. ' -Because 'fixture (i): the card opens on the policy'
+        $gap.Text | Should -Match 'The only Entra ID P1 on the account comes with Teams Rooms licensing \(Microsoft Teams Rooms Pro\)' -Because "fixture (i): the card names the Rooms licence -- $($gap.Text)"
+        $gap.Text | Should -Match 'is not counted as a person''s entitlement' -Because "fixture (i): the card says the P1 is not counted -- $($gap.Text)"
+        ($run.Row.'All Tags' -split ';\s*') | Should -Contain 'CA_COMPLIANCE' -Because 'fixture (i): the row lists the card'
+        $run.Row.PSObject.Properties[$costColumn] | Should -Not -BeNullOrEmpty -Because "fixture (i): the row carries the '$costColumn' column"
+        $run.Row.$costColumn | Should -BeOfType ([decimal])
+        $run.Row.$costColumn | Should -Be ([decimal]0) -Because 'fixture (i): the row prices no compliance cost for the gap'
+        # apart from the savings: the gap card carries no savings, and the row's savings breakdown lists only the card that books
+        $run.Row.'Savings Breakdown' | Should -Match '^NON_HUMAN_PREMIUM=' -Because 'fixture (i): the savings breakdown lists the 025 card'
+        $run.Row.'Savings Breakdown' | Should -Not -Match 'CA_COMPLIANCE' -Because 'fixture (i): the gap card books no savings, so the breakdown does not list it'
+        # the twin: scenario 110's gap branch -- no Entra ID P1 entitlement at all -- at High, the P1 priced as the compliance cost
+        $twinGapCards = Get-RwaCards -Recs $twin.Recs -Tags @('CA_COMPLIANCE')
+        $twinGapCards.Count | Should -Be 1 -Because "twin: one Conditional Access licensing card -- $(Get-RwaTexts $twin.Recs)"
+        $twinGap = $twinGapCards[0]
+        $twinGap.Tier | Should -Be 3
+        $twinGap.Confidence | Should -BeExactly 'High'
+        $twinGap.Savings | Should -BeOfType ([decimal])
+        $twinGap.Savings | Should -Be ([decimal]0)
+        $twinGap.ComplianceCost | Should -BeOfType ([decimal])
+        $twinGap.ComplianceCost | Should -Be ([decimal]76.92) -Because 'twin: Conditional Access requires Entra ID P1, 6.41 x 12'
+        $twinGap.Text | Should -Match '^User is targeted by 1 Conditional Access policy but has no Entra ID P1 entitlement\. ' -Because "twin: the card says the account has no Entra ID P1 entitlement -- $($twinGap.Text)"
+        ($twin.Row.'All Tags' -split ';\s*') | Should -Contain 'CA_COMPLIANCE' -Because 'twin: the row lists the card'
+        $twin.Row.PSObject.Properties[$costColumn] | Should -Not -BeNullOrEmpty -Because "twin: the row carries the '$costColumn' column"
+        $twin.Row.$costColumn | Should -BeOfType ([decimal])
+        $twin.Row.$costColumn | Should -Be ([decimal]76.92) -Because 'twin: the row prices the gap as a compliance cost'
+        $twin.Row.'Savings Breakdown' | Should -Match '^NON_HUMAN_PREMIUM=' -Because 'twin: the savings breakdown lists the 025 card'
+        $twin.Row.'Savings Breakdown' | Should -Not -Match 'CA_COMPLIANCE' -Because 'twin: the gap card books no savings, so the breakdown does not list it'
     }
 }
 
