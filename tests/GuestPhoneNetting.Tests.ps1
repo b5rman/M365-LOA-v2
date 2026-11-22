@@ -25,6 +25,9 @@ using module ..\modules\Classes.psm1
 #       other change, and the disclosed limit (the package says the swap's step only)
 #   D11 the same stack with Exchange Online Plan 1: the guest route books a remainder and the P2 downgrade stands down -- a different class, the row is the route once
 #   D12 controls: ordinary guest reclamation keeps its package and step; a guest card that books nothing never claims the account (the filing rule, on hand-written rows)
+#   D13 the paired step (round 3, owner option 2): compatibility by construction (the stamps, the accepted spellings, premise independence over a spread of seats) and the paired step itself -- the member,
+#       phone-only and P2-only cases, the all-qualifying and the mixed package, the fallback cases, the accounts that get nothing, the conflicting rows, the filing and JointReview limits
+#   D14 the GENERATED Word proposal (the real post-processor, then node report/remediation-doc.js, the paragraphs read out of word/document.xml): the mixed, all-qualifying, phone-only, capped and conflicting packages
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master 84e9e2f, before this change: it is there so that the change cannot satisfy the regressions by deleting what must stay. Every other test
 # fails on master. The frozen text hashes of the controls were measured on master 84e9e2f UNDER THE INVARIANT CULTURE, which this file sets for its whole run (the product formats a figure with the current
@@ -32,6 +35,9 @@ using module ..\modules\Classes.psm1
 #
 # HOW THE SEATS ARE BUILT. Every seat goes through the real Build-UserContext over synthetic lookups: UserType makes IsGuest, the mailbox type makes IsSharedMailbox or IsRoomOrEquipment, the litigation-hold
 # lookup makes IsLitigationHold, the mailbox report row makes the size; AnnualCost and EffectiveSkuSet come from product code. PstnData on means the tenant holds an authoritative call log with zero calls.
+
+# The generated-Word Describe needs node and the docx package (optional dependencies: it self-skips without them, DocxBrand.Tests.ps1's idiom). File-level variables feed the -Skip switches at DISCOVERY.
+$script:gpnCanRender = [bool](Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\node_modules\docx'))
 
 BeforeAll {
     # Every module this file needs, imported here so it passes when run alone. Helpers' catalogue and price state is built AFTER the imports (as the post-processors do); TargetLicense and the engine come after it so
@@ -43,6 +49,10 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
     $script:gpnRoot = (Resolve-Path "$PSScriptRoot\..").Path
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    # The render gate again, for the run phase (a file-level variable is not reliably visible there), and the folders the Word Describe writes, removed in AfterAll.
+    $script:gpnCanRender = [bool](Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $script:gpnRoot 'node_modules\docx'))
+    $script:gpnWordDirs = [System.Collections.Generic.List[string]]::new()
     # THE INVARIANT CULTURE for the whole file (restored in AfterAll): the card texts hold figures formatted with the current culture, and the frozen hashes below were measured under this one.
     $script:gpnOldCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
     [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
@@ -258,16 +268,111 @@ BeforeAll {
     }
     # A row as the plan's engine reads it, written by hand: the tags, the breakdown and the figure are all the filing rule reads of it.
     function script:New-GpnPlanRow {
-        param([string]$AllTags, [string]$Breakdown, [decimal]$Savings)
+        param([string]$AllTags, [string]$Breakdown, [decimal]$Savings, [string]$Upn = 'seat@contoso.com')
         return [pscustomobject]@{
-            'User Principal Name' = 'seat@contoso.com'; 'Display Name' = 'Seat'; 'Department' = 'Sales'; 'All Tags' = $AllTags
+            'User Principal Name' = $Upn; 'Display Name' = $Upn; 'Department' = 'Sales'; 'All Tags' = $AllTags
             'Estimated Annual Savings (EUR)' = $Savings.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture); 'Estimated Compliance Cost (EUR)' = '0'
             'Savings Breakdown' = $Breakdown
         }
     }
+    # ---- round 3 (the paired step) ---------------------------------------------------------------------------------------------------------------------------------------------------------
+    # The two sentences the owner gave for a package that holds an account whose estimate includes more than the Teams Phone change. Typed here, never read from the engine.
+    $script:gpnFallback = 'This estimate includes more than the Teams Phone change. Review the account-level recommendations before acting on the full amount.'
+    $script:gpnFallbackMixed = 'Some account estimates in this package include more than the Teams Phone change. Review the account-level recommendations before acting on the full package amount.'
+    # A run's row as another account: the real row, copied under its own identity (one package holds several accounts, and the plan counts people by UPN).
+    function script:Get-GpnRowAs {
+        param($Run, [string]$Upn)
+        $copy = $Run.Row | Select-Object *
+        $copy.'User Principal Name' = $Upn
+        $copy.'Display Name' = $Upn
+        return $copy
+    }
+    # The plan of several rows, real or hand-written, through the CSV round trip.
+    function script:Get-GpnPlanOfRows {
+        param($Rows)
+        return Build-RemediationPlan -UserRows (ConvertTo-GpnCsvRows -Rows @($Rows)) -ActionData $script:gpnActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:gpnSku
+    }
+    # The step the engine must write for a package whose every account holds the pair: the swap's own step, then the P2 downgrade scoped to every account in the package with its step, then the two amounts
+    # counted once. Built here from the two action definitions and the two figures, so it is the expectation and not the engine's own text.
+    function script:Get-GpnPairStepText {
+        param([decimal]$Own, [decimal]$Other)
+        $swapDef = $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE']
+        $p2Def = $script:gpnActions.Actions['ENTRA_P2_DOWNGRADE']
+        $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+        $ownText = $Own.ToString('0.00', $invariant)
+        $otherText = $Other.ToString('0.00', $invariant)
+        $bothText = ($Own + $Other).ToString('0.00', $invariant)
+        return "$($swapDef.Steps); this package also carries $($p2Def.Action) on every account in it (EUR $otherText per account): $($p2Def.Steps); each account in this package books EUR $bothText in all, $($swapDef.Action) (EUR $ownText) plus $($p2Def.Action) (EUR $otherText), counted once"
+    }
+    # One scenario by itself, the card it writes under one tag and booking money (a seat the scenario does not book for gives an empty array).
+    function script:Get-GpnAloneCards {
+        param($Spec, [int]$Priority, [string]$Tag)
+        $seat = New-GpnSeat @Spec
+        return , @(Invoke-GpnAlone -Seat $seat -Priority $Priority | Where-Object { $_.Tag -eq $Tag -and $_.Savings -gt 0 })
+    }
+    # The same card, as one comparable string (a card that is not there reads as '').
+    function script:Get-GpnCardKey {
+        param($Cards)
+        $one = @($Cards)
+        if ($one.Count -eq 0) { return '' }
+        return "$($one[0].Savings)|$($one[0].Tier)|$($one[0].Confidence)|$($one[0].Text)"
+    }
+    # The spread the compatibility tests run over: account type, mailbox state, tenant family, Conditional Access, Defender scope, PstnData, and the licences held BESIDE the pair.
+    function script:Get-GpnSpread {
+        return @(
+            @{ Name = 'guest, hold-bound 1.5 GB, Business, CA'; Shape = @{ UserType = 'Guest'; Hold = $true; MailboxMb = 1500; Family = 'Business'; Ca = $true }; Extras = @() }
+            @{ Name = 'guest, 60 GB, CA'; Shape = @{ UserType = 'Guest'; MailboxMb = 60000; Ca = $true }; Extras = @() }
+            @{ Name = 'guest, 60 GB, no CA, PstnData off'; Shape = @{ UserType = 'Guest'; MailboxMb = 60000; Pstn = $false }; Extras = @() }
+            @{ Name = 'guest, 60 GB, Exchange Online Plan 1 beside'; Shape = @{ UserType = 'Guest'; MailboxMb = 60000 }; Extras = @('EXCHANGESTANDARD') }
+            @{ Name = 'member, small mailbox'; Shape = @{ UserType = 'Member' }; Extras = @() }
+            @{ Name = 'member, hold-bound, Business'; Shape = @{ UserType = 'Member'; Hold = $true; Family = 'Business' }; Extras = @() }
+            @{ Name = 'member, 60 GB, Defender scope'; Shape = @{ UserType = 'Member'; MailboxMb = 60000; Mdo = $true }; Extras = @() }
+            @{ Name = 'member, PstnData off, Business'; Shape = @{ UserType = 'Member'; Pstn = $false; Family = 'Business' }; Extras = @() }
+            @{ Name = 'member, calling plan beside'; Shape = @{ UserType = 'Member' }; Extras = @('MCOPSTN1') }
+            @{ Name = 'member, Teams and a free flow plan beside'; Shape = @{ UserType = 'Member' }; Extras = @('TEAMS1', 'FLOW_FREE') }
+            @{ Name = 'member, Visio and Power BI beside'; Shape = @{ UserType = 'Member' }; Extras = @('VISIOONLINE_PLAN1', 'PBI_PREMIUM_PER_USER') }
+            @{ Name = 'member, hold-bound, Exchange Online Plan 1 beside'; Shape = @{ UserType = 'Member'; Hold = $true }; Extras = @('EXCHANGESTANDARD') }
+        )
+    }
+    # The paragraphs of a generated Word document, in order, as plain text (table cells included): word/document.xml read out of the ZIP, one string per paragraph, entities decoded.
+    function script:Get-GpnDocxParagraphs {
+        param([string]$Docx)
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($Docx)
+        try {
+            $entry = $zip.GetEntry('word/document.xml')
+            $reader = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::UTF8)
+            try { $xml = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $zip.Dispose() }
+        $paragraphs = foreach ($match in [regex]::Matches($xml, '<w:p[ >].*?</w:p>', 'Singleline')) {
+            $runs = foreach ($run in [regex]::Matches($match.Value, '<w:t(?: [^>]*)?>(.*?)</w:t>', 'Singleline')) { $run.Groups[1].Value }
+            [System.Net.WebUtility]::HtmlDecode(($runs -join ''))
+        }
+        return , @($paragraphs | Where-Object { $_ -ne '' })
+    }
+    # THE REAL PATH to the Word proposal: the rows as the LicenseOptimization CSV, the real post-processor (the engine re-run from that CSV, Users[] stripped, the payload written -- its -PayloadOnly hook, so
+    # no Word refresh), then the real generator (node report/remediation-doc.js). Returns the document's paragraphs.
+    function script:New-GpnWordProposal {
+        param($Rows)
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('loa-gpn-word-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $script:gpnWordDirs.Add($dir)
+        $csv = Join-Path $dir 'M365_LicenseOptimization_20261122_120000.csv'
+        @($Rows) | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $script:gpnRoot 'postprocess\M365-RemediationDoc.ps1') -OutputFolder $dir -ReportCsv $csv -CustomerName 'Contoso' -PayloadOnly *>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "the post-processor exited $LASTEXITCODE" }
+        $payload = Join-Path $dir 'M365_RemediationProposal_20261122_120000.json'
+        if (-not (Test-Path -LiteralPath $payload)) { throw 'the post-processor wrote no payload' }
+        $docx = Join-Path $dir 'proposal.docx'
+        & node (Join-Path $script:gpnRoot 'report\remediation-doc.js') $payload $docx *>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $docx)) { throw "the generator exited $LASTEXITCODE" }
+        return Get-GpnDocxParagraphs -Docx $docx
+    }
 }
 
 AfterAll {
+    foreach ($wordDir in @($script:gpnWordDirs)) {
+        try { Remove-Item -LiteralPath $wordDir -Recurse -Force -ErrorAction Stop } catch { Write-Verbose "could not remove $wordDir" }
+    }
     [System.Threading.Thread]::CurrentThread.CurrentCulture = $script:gpnOldCulture
 }
 
@@ -833,17 +938,17 @@ Describe 'One Teams Phone licence funds one action -- fixture C (owner ruling 20
         (Get-GpnMemberSegment -Member $member -Tag 'ENTRA_P2_DOWNGRADE') | Should -Match ([regex]::Escape("Savings: $(Format-GpnEuro 2.73d)/mo ($(Format-GpnEuro 32.76d)/yr)."))
     }
 
-    It '(control) DISCLOSED LIMIT (<Seat>): the package''s step is the swap''s own step and the P2 downgrade''s step is in no package text -- its card is on the member entry (what the dashboard''s account view prints), and the proposal document prints package fields only; the owner decides the rule that lists both steps' -ForEach @(
+    It '<Seat>: the package step names BOTH actions and says they apply to every account in the package -- the swap''s own step, the P2 downgrade''s step scoped to every account, and the two amounts counted once (the limit round 2 pinned here is gone)' -ForEach @(
         @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold' }
         @{ Seat = '60 GB mailbox'; Variant = 'big' }
     ) {
-        # The one test of this file that pins a limit rather than a requirement. It fails the day a rule puts both steps in the package: re-pin it then, deliberately, with the rule's reach measured.
         $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $true
         $package = (Get-GpnPackages -Plan (Get-GpnPlan -Run $run))[0]
-        $package.Steps | Should -BeExactly $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
         $script:gpnActions.Actions['ENTRA_P2_DOWNGRADE'].Steps | Should -BeExactly 'Confirm no P2 feature dependence; swap to P1' -Because 'non-vacuity: the step searched for is the P2 downgrade''s own'
-        (Get-GpnPackageText $package) | Should -Not -Match ([regex]::Escape('Confirm no P2 feature dependence'))
-        $package.Action | Should -Not -Match 'P2'
+        $package.Steps | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+        $package.Action | Should -BeExactly 'Right-size Teams Phone seats' -Because 'one package per account: the account stays in the swap''s package'
+        $package.SavingsEUR | Should -Be 107.16d -Because 'the account is counted once, at 74.40 + 32.76'
+        @($package.Users)[0].PairedStep.Kind | Should -BeExactly 'TwoAction'
     }
 
     It '(control) <Seat>: no licence on the account grants a mailbox, before or after the two changes -- the four licences carry no Exchange plan in the catalogue, the account has no Exchange entitlement either way, no storage card fires, and the mailbox size is named only in the guest card''s note' -ForEach @(
@@ -977,5 +1082,362 @@ Describe 'One Teams Phone licence funds one action -- controls: ordinary guest r
         (@($packages[0].Tags) -join ',') | Should -BeExactly 'GUEST_REVIEW'
         $packages[0].SavingsEUR | Should -Be 32.76d
         $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['GUEST_REVIEW'].Steps
+    }
+}
+
+# ===================================================================================================================================================================================================
+# ROUND 3 (owner ruling 2026-11-22, option 2, refined): THE PAIRED STEP. For the Teams Phone swap + Entra ID P2 downgrade pair ONLY, guests and members alike, the Teams Phone package's step says what the
+# account's amount holds: every account in the package holds the pair -> the step names both actions and says they apply to every account in the package; some do and some do not -> the step keeps the
+# second action OUT of the package-wide steps and says that some estimates hold more than the Teams Phone change (the Word proposal carries no account identifier, so it cannot say which); a pair that does
+# not qualify gets the fallback sentence. The two-action wording is written ONLY on a record of both cards booking (the Savings Breakdown) AND a proof that both amounts survived row selection and capping (the
+# two are the only positive contributors and add up to the row's own amount within 0.005 EUR), and only because the two changes are compatible BY CONSTRUCTION -- which the first Describe below tests.
+# ===================================================================================================================================================================================================
+
+Describe 'One Teams Phone licence funds one action -- the paired step: compatibility by construction -- each change touches only its own licence, and neither relies on the licence the other one changes' {
+
+    It 'the stamps name only the licence each card changes: the swap books on MCOEV and stamps MCOEV alone, the P2 downgrade books on AAD_PREMIUM_P2 and stamps AAD_PREMIUM_P2 alone -- on every seat of the spread, whatever else the account holds' {
+        $swapSeen = 0
+        $p2Seen = 0
+        $failures = [System.Collections.Generic.List[string]]::new()
+        foreach ($entry in (Get-GpnSpread)) {
+            $spec = $entry.Shape.Clone()
+            $spec.Skus = @('AAD_PREMIUM_P2', 'MCOEV') + @($entry.Extras)
+            $swap = Get-GpnAloneCards -Spec $spec -Priority 105 -Tag 'TEAMS_PHONE_RIGHTSIZE'
+            if ($swap.Count -gt 1) { $failures.Add("$($entry.Name): $($swap.Count) swap cards book") }
+            elseif ($swap.Count -eq 1) {
+                $swapSeen++
+                if ((Get-GpnFlagged $swap[0]) -ne 'MCOEV') { $failures.Add("$($entry.Name): the swap stamps [$(Get-GpnFlagged $swap[0])]") }
+            }
+            $p2 = Get-GpnAloneCards -Spec $spec -Priority 200 -Tag 'ENTRA_P2_DOWNGRADE'
+            if ($p2.Count -gt 1) { $failures.Add("$($entry.Name): $($p2.Count) P2 downgrade cards book") }
+            elseif ($p2.Count -eq 1) {
+                $p2Seen++
+                if ((Get-GpnFlagged $p2[0]) -ne 'AAD_PREMIUM_P2') { $failures.Add("$($entry.Name): the P2 downgrade stamps [$(Get-GpnFlagged $p2[0])]") }
+            }
+        }
+        $swapSeen | Should -BeGreaterOrEqual 10 -Because 'non-vacuity: the swap books on most seats of the spread'
+        $p2Seen | Should -BeGreaterOrEqual 10 -Because 'non-vacuity: the P2 downgrade books on most seats of the spread'
+        $failures | Should -BeNullOrEmpty -Because ($failures -join ' | ')
+    }
+
+    It 'the spellings each card accepts are one each: the swap books for no Teams Phone spelling the catalogue lists but MCOEV, and the P2 downgrade books for no seat without the standalone AAD_PREMIUM_P2' {
+        $otherPhone = @($script:gpnSku.TeamsPhoneSkus | Where-Object { $_ -ne 'MCOEV' })
+        $otherPhone.Count | Should -BeGreaterOrEqual 4 -Because 'non-vacuity: the catalogue lists several other Teams Phone spellings'
+        foreach ($sku in $otherPhone) {
+            $cards = Get-GpnAloneCards -Spec @{ Skus = @($sku, 'AAD_PREMIUM_P2'); UserType = 'Member'; Hold = $true } -Priority 105 -Tag 'TEAMS_PHONE_RIGHTSIZE'
+            $cards.Count | Should -Be 0 -Because "a seat holding $sku and no MCOEV books no swap"
+        }
+        foreach ($sku in @('EMSPREMIUM', 'SPE_E5', 'ENTRA_SUITE', 'ENTRA_ID_GOVERNANCE_P2', 'AAD_PREMIUM', 'MCOEV')) {
+            $cards = Get-GpnAloneCards -Spec @{ Skus = @($sku); UserType = 'Member'; Hold = $true } -Priority 200 -Tag 'ENTRA_P2_DOWNGRADE'
+            $cards.Count | Should -Be 0 -Because "a seat holding $sku and no standalone AAD_PREMIUM_P2 books no P2 downgrade"
+        }
+    }
+
+    It 'neither change relies on the licence the other one changes: across the spread the swap card is the same card with and without the Entra ID P2 on the account, and the P2 downgrade card is the same card with and without the Teams Phone licence' {
+        $swapCompared = 0
+        $p2Compared = 0
+        $failures = [System.Collections.Generic.List[string]]::new()
+        foreach ($entry in (Get-GpnSpread)) {
+            $both = $entry.Shape.Clone(); $both.Skus = @('AAD_PREMIUM_P2', 'MCOEV') + @($entry.Extras)
+            $phoneOnly = $entry.Shape.Clone(); $phoneOnly.Skus = @('MCOEV') + @($entry.Extras)
+            $p2Only = $entry.Shape.Clone(); $p2Only.Skus = @('AAD_PREMIUM_P2') + @($entry.Extras)
+            $withP2 = Get-GpnAloneCards -Spec $both -Priority 105 -Tag 'TEAMS_PHONE_RIGHTSIZE'
+            $withoutP2 = Get-GpnAloneCards -Spec $phoneOnly -Priority 105 -Tag 'TEAMS_PHONE_RIGHTSIZE'
+            if ($withP2.Count -gt 0) { $swapCompared++ }
+            if ((Get-GpnCardKey $withP2) -ne (Get-GpnCardKey $withoutP2)) { $failures.Add("$($entry.Name): the swap card changes with the P2 on the account") }
+            $withPhone = Get-GpnAloneCards -Spec $both -Priority 200 -Tag 'ENTRA_P2_DOWNGRADE'
+            $withoutPhone = Get-GpnAloneCards -Spec $p2Only -Priority 200 -Tag 'ENTRA_P2_DOWNGRADE'
+            if ($withPhone.Count -gt 0) { $p2Compared++ }
+            if ((Get-GpnCardKey $withPhone) -ne (Get-GpnCardKey $withoutPhone)) { $failures.Add("$($entry.Name): the P2 downgrade card changes with the Teams Phone licence on the account") }
+        }
+        $swapCompared | Should -BeGreaterOrEqual 10 -Because 'non-vacuity: the swap card is there on most seats of the spread'
+        $p2Compared | Should -BeGreaterOrEqual 10 -Because 'non-vacuity: the P2 downgrade card is there on most seats of the spread'
+        $failures | Should -BeNullOrEmpty -Because ($failures -join ' | ')
+    }
+}
+
+Describe 'One Teams Phone licence funds one action -- the paired step (owner ruling 2026-11-22): the two-action wording, the fallback sentences, and the accounts and packages that get nothing' {
+
+    It 'MEMBER case: a member shared mailbox holding Teams Phone and an Entra ID P2 -- no guest card at all -- books 74.40 + 32.76 = 107.16, and its package names both actions for every account in it' {
+        $run = Get-GpnRun -Key 'memberPair/True' -Spec @{ Skus = @('AAD_PREMIUM_P2', 'MCOEV'); UserType = 'Member'; Hold = $true; Family = 'Business'; Pstn = $true }
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE') -Amount 74.40d -Where 'member pair'
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'ENTRA_P2_DOWNGRADE') -Amount 32.76d -Where 'member pair'
+        @($run.Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }).Count | Should -Be 0 -Because 'a member has no guest card: the wording needs none'
+        Assert-GpnRowMoney -Row $run.Row -Amount 107.16d -Where 'member pair'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76'
+        $plan = Get-GpnPlan -Run $run
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Right-size Teams Phone seats'
+        $packages[0].SavingsEUR | Should -BeOfType ([decimal])
+        $packages[0].SavingsEUR | Should -Be 107.16d
+        $packages[0].Steps | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+        @($packages[0].Users)[0].PairedStep.Kind | Should -BeExactly 'TwoAction'
+        $plan.Totals.SavingsEUR | Should -Be 107.16d
+    }
+
+    It 'phone-swap-only control: a member shared mailbox holding Teams Phone alone stays at 74.40 and its package says the swap only -- the swap''s own step, no second action, no amount sentence, no mark on the account' {
+        $run = Get-GpnRun -Key 'memberPhoneOnly/True' -Spec @{ Skus = @('MCOEV'); UserType = 'Member'; Hold = $true; Pstn = $true }
+        Assert-GpnRowMoney -Row $run.Row -Amount 74.40d -Where 'member phone only'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40'
+        $plan = Get-GpnPlan -Run $run
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Right-size Teams Phone seats'
+        $packages[0].SavingsEUR | Should -Be 74.40d
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        $packages[0].Steps | Should -Not -Match 'Entra|P2|per account|counted once|more than the Teams Phone change'
+        @($packages[0].Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+    }
+
+    It 'P2-downgrade-only control: a member shared mailbox holding the Entra ID P2 alone stays at 32.76 in its own package and says the downgrade only -- the downgrade''s own step, nothing about the swap' {
+        $run = Get-GpnRun -Key 'memberP2Only/True' -Spec @{ Skus = @('AAD_PREMIUM_P2'); UserType = 'Member'; Hold = $true; Pstn = $true }
+        Assert-GpnRowMoney -Row $run.Row -Amount 32.76d -Where 'member P2 only'
+        $plan = Get-GpnPlan -Run $run
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Downgrade Entra P2 to P1'
+        $packages[0].SavingsEUR | Should -Be 32.76d
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['ENTRA_P2_DOWNGRADE'].Steps
+        @($packages[0].Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+    }
+
+    It 'an ALL-QUALIFYING package -- a guest pair and a member pair -- names both actions once and says they apply to every account in it; each account is counted once, 107.16 + 107.16 = 214.32' {
+        $guest = Get-GpnFixtureCRun -Variant 'big' -Pstn $true
+        $member = Get-GpnRun -Key 'memberPair/True' -Spec @{ Skus = @('AAD_PREMIUM_P2', 'MCOEV'); UserType = 'Member'; Hold = $true; Family = 'Business'; Pstn = $true }
+        $plan = Get-GpnPlanOfRows -Rows @((Get-GpnRowAs -Run $guest -Upn 'guest.pair@contoso.com'), (Get-GpnRowAs -Run $member -Upn 'member.pair@contoso.com'))
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].UserCount | Should -Be 2
+        $packages[0].SavingsEUR | Should -BeOfType ([decimal])
+        $packages[0].SavingsEUR | Should -Be 214.32d
+        $plan.Totals.SavingsEUR | Should -Be 214.32d
+        $plan.Totals.UserCount | Should -Be 2
+        $packages[0].Steps | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+        (@($packages[0].Users | ForEach-Object { $_.PairedStep.Kind }) -join ',') | Should -BeExactly 'TwoAction,TwoAction'
+    }
+
+    It 'a MIXED package -- a guest pair, a member pair and a phone-only account -- keeps the second action OUT of the package-wide steps and says only that some estimates hold more than the Teams Phone change; each account is counted once, 107.16 + 107.16 + 74.40 = 288.72' {
+        $guest = Get-GpnFixtureCRun -Variant 'big' -Pstn $true
+        $member = Get-GpnRun -Key 'memberPair/True' -Spec @{ Skus = @('AAD_PREMIUM_P2', 'MCOEV'); UserType = 'Member'; Hold = $true; Family = 'Business'; Pstn = $true }
+        $phoneOnly = Get-GpnRun -Key 'memberPhoneOnly/True' -Spec @{ Skus = @('MCOEV'); UserType = 'Member'; Hold = $true; Pstn = $true }
+        $plan = Get-GpnPlanOfRows -Rows @((Get-GpnRowAs -Run $guest -Upn 'guest.pair@contoso.com'), (Get-GpnRowAs -Run $member -Upn 'member.pair@contoso.com'), (Get-GpnRowAs -Run $phoneOnly -Upn 'member.phone@contoso.com'))
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].UserCount | Should -Be 3
+        $packages[0].SavingsEUR | Should -BeOfType ([decimal])
+        $packages[0].SavingsEUR | Should -Be 288.72d
+        $plan.Totals.SavingsEUR | Should -Be 288.72d
+        $plan.Totals.UserCount | Should -Be 3
+        $packages[0].Steps | Should -BeExactly "$($script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps); $($script:gpnFallbackMixed)"
+        $packages[0].Steps | Should -Not -Match 'Downgrade Entra P2 to P1|P2 feature dependence|counted once|per account' -Because 'a mixed package carries no second action package-wide: the phone-only account must never read one'
+        $members = @($packages[0].Users)
+        @($members | Where-Object { $_.ContainsKey('PairedStep') }).Count | Should -Be 2
+        @($members | Where-Object { -not $_.ContainsKey('PairedStep') }).Count | Should -Be 1 -Because 'the phone-only account carries no mark'
+    }
+
+    It '<Case>: a pair that does not qualify gets the fallback sentence and never the two-action wording -- filed and counted as before' -ForEach @(
+        @{ Case = 'capped: both cards booked, the row holds 90.00'; Tags = 'TEAMS_PHONE_RIGHTSIZE; GUEST_REVIEW; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76'; RowEUR = 90.00d }
+        @{ Case = 'a third positive contributor: the calling plan, 20.76, and the row is the three added up'; Tags = 'TEAMS_PHONE_RIGHTSIZE; CALLING_PLAN_SHELFWARE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;CALLING_PLAN_SHELFWARE=20.76;ENTRA_P2_DOWNGRADE=32.76'; RowEUR = 127.92d }
+        @{ Case = 'a third positive contributor whose amount the cap took away: the row holds exactly the pair''s 107.16 beside a 20.76 third entry'; Tags = 'TEAMS_PHONE_RIGHTSIZE; CALLING_PLAN_SHELFWARE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;CALLING_PLAN_SHELFWARE=20.76;ENTRA_P2_DOWNGRADE=32.76'; RowEUR = 107.16d }
+        @{ Case = 'not reconciling upward: the row holds 200.00 against 107.16 booked'; Tags = 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76'; RowEUR = 200.00d }
+        @{ Case = 'not reconciling downward but above the swap: the row holds 100.00 against 107.16 booked'; Tags = 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76'; RowEUR = 100.00d }
+    ) {
+        $row = New-GpnPlanRow -AllTags $Tags -Breakdown $Breakdown -Savings $RowEUR
+        $plan = Get-GpnPlanOfRows -Rows @($row)
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Right-size Teams Phone seats'
+        $packages[0].SavingsEUR | Should -BeOfType ([decimal])
+        $packages[0].SavingsEUR | Should -Be $RowEUR
+        $packages[0].Steps | Should -BeExactly "$($script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps); $($script:gpnFallback)"
+        $packages[0].Steps | Should -Not -Match 'Downgrade Entra P2 to P1|counted once|per account'
+        @($packages[0].Users)[0].PairedStep.Kind | Should -BeExactly 'Fallback'
+    }
+
+    It '<Case>: the account gets NOTHING -- the ordinary swap step, no fallback, no second action' -ForEach @(
+        @{ Case = 'capped to the swap''s own amount: both cards booked, the row holds 74.40'; Tags = 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76'; RowEUR = 74.40d }
+        @{ Case = 'the swap alone books'; Tags = 'TEAMS_PHONE_RIGHTSIZE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40'; RowEUR = 74.40d }
+        @{ Case = 'the swap and a booked guest remainder, no downgrade (not the pair)'; Tags = 'TEAMS_PHONE_RIGHTSIZE; GUEST_REVIEW'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=21.96'; RowEUR = 96.36d }
+        @{ Case = 'the swap, and a downgrade card that books nothing (not in the breakdown)'; Tags = 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40'; RowEUR = 74.40d }
+        @{ Case = 'the swap, and a downgrade written at 0.00 (a zero amount is no contributor)'; Tags = 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=0.00'; RowEUR = 74.40d }
+        @{ Case = 'the swap written at 0.00 and the downgrade booking 32.76 (the swap contributes nothing)'; Tags = 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE'; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=0.00;ENTRA_P2_DOWNGRADE=32.76'; RowEUR = 32.76d }
+    ) {
+        $row = New-GpnPlanRow -AllTags $Tags -Breakdown $Breakdown -Savings $RowEUR
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($row))
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Right-size Teams Phone seats'
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        @($packages[0].Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+    }
+
+    It 'the tolerance is 0.005 EUR: a row 0.004 off the two amounts is the pair (two-action wording); a row 0.006 off is not (fallback)' {
+        $near = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d
+        $near.'Estimated Annual Savings (EUR)' = '107.164'
+        $far = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d
+        $far.'Estimated Annual Savings (EUR)' = '107.166'
+        $nearPackage = (Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($near)))[0]
+        $farPackage = (Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($far)))[0]
+        $nearPackage.Steps | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+        $farPackage.Steps | Should -BeExactly "$($script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps); $($script:gpnFallback)"
+    }
+
+    It 'two cards of the swap''s tag (40.00 and 34.40) beside the downgrade (32.76), the row 107.16: the booked amounts are summed per tag, so the pair qualifies with the swap at 74.40' {
+        $row = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=40.00;TEAMS_PHONE_RIGHTSIZE=34.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($row))
+        $packages.Count | Should -Be 1
+        $packages[0].Steps | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+    }
+
+    It 'a card written at 0.00 beside the pair is no contributor: the pair is still the only positive contributors and qualifies' {
+        $row = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; GUEST_REVIEW; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=0.00;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($row))
+        $packages.Count | Should -Be 1
+        $packages[0].Steps | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+    }
+
+    It 'a row without a Savings Breakdown column (a trimmed or older CSV) is never marked: the tags and the amount alone prove nothing, so nothing is inferred from them' {
+        $row = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; GUEST_REVIEW; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d
+        $bare = $row | Select-Object -ExcludeProperty 'Savings Breakdown'
+        $bare.PSObject.Properties['Savings Breakdown'] | Should -BeNullOrEmpty -Because 'non-vacuity: the column is really gone'
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($bare))
+        $packages.Count | Should -Be 1
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        @($packages[0].Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+    }
+
+    It 'without the downgrade in the action data the pair is not marked: the step names only what the engine can describe' {
+        $trimmed = @{ Settings = $script:gpnActions.Settings; Actions = @{} }
+        foreach ($tag in @($script:gpnActions.Actions.Keys)) { if ($tag -ne 'ENTRA_P2_DOWNGRADE') { $trimmed.Actions[$tag] = $script:gpnActions.Actions[$tag] } }
+        $row = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d
+        $plan = Build-RemediationPlan -UserRows (ConvertTo-GpnCsvRows -Rows @($row)) -ActionData $trimmed -Config @{ HourlyRateEUR = [decimal]125 }
+        $packages = Get-GpnPackages -Plan $plan
+        $packages.Count | Should -Be 1
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        @($packages[0].Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+    }
+
+    It 'two accounts that both qualify but at different amounts (74.40 + 32.76 and 74.40 + 30.00) make a MIXED package: the one text would be false for one of them' {
+        $first = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d -Upn 'first@contoso.com'
+        $second = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=30.00' -Savings 104.40d -Upn 'second@contoso.com'
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($first, $second))
+        $packages.Count | Should -Be 1
+        (@($packages[0].Users | ForEach-Object { $_.PairedStep.Kind }) -join ',') | Should -BeExactly 'TwoAction,TwoAction' -Because 'both accounts qualify on their own record'
+        $packages[0].Steps | Should -BeExactly "$($script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps); $($script:gpnFallbackMixed)"
+    }
+
+    It 'the compliance lane is untouched: the same account is also a member of a compliance package (Defender for Office 365 scope), and that package''s step is its own -- the mark belongs to the savings package' {
+        $run = Get-GpnRun -Key 'memberPairMdo/False' -Spec @{ Skus = @('MCOEV', 'AAD_PREMIUM_P2'); UserType = 'Member'; MailboxMb = 1500; Mdo = $true; Family = 'Business'; Pstn = $false }
+        Assert-GpnRowMoney -Row $run.Row -Amount 107.16d -Where 'member pair, Defender scope'
+        (@($run.Row.'All Tags' -split '\s*;\s*') -contains 'MDO_COMPLIANCE') | Should -BeTrue -Because 'non-vacuity: the account is also in a compliance package'
+        $plan = Get-GpnPlan -Run $run
+        (Get-GpnPackages -Plan $plan)[0].Steps | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+        $compliance = @($plan.ComplianceLane)
+        $compliance.Count | Should -BeGreaterOrEqual 1
+        foreach ($package in $compliance) {
+            $package.Steps | Should -BeExactly $script:gpnActions.Actions[@($package.Tags)[0]].Steps
+            $package.Steps | Should -Not -Match 'also carries|counted once|per account|more than the Teams Phone change|Some account estimates'
+        }
+    }
+
+    It 'a package of two accounts that both fall back says the fallback sentence; a package of a fallback account and a two-action account is MIXED' {
+        $cappedA = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 90.00d -Upn 'capped.a@contoso.com'
+        $cappedB = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 95.00d -Upn 'capped.b@contoso.com'
+        $pair = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 107.16d -Upn 'pair@contoso.com'
+        $swapSteps = $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        (Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($cappedA, $cappedB)))[0].Steps | Should -BeExactly "$swapSteps; $($script:gpnFallback)"
+        (Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($cappedA, $pair)))[0].Steps | Should -BeExactly "$swapSteps; $($script:gpnFallbackMixed)"
+    }
+
+    It 'conflicting rows never get a "carry out both" instruction, the fallback or the pair wording: a NON_HUMAN_PREMIUM + SUITE_INVERSION row and a DUPLICATE + E5_VOICE row (both transcribed from the random population, where both cards claim the same licences) are filed under their own packages and get those packages'' ordinary step' {
+        $premium = New-GpnPlanRow -AllTags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM; SUITE_INVERSION; CA_COMPLIANCE; GUEST_REVIEW' -Breakdown 'NON_HUMAN_PREMIUM=497.76;SUITE_INVERSION=58.68' -Savings 556.44d -Upn 'premium.inversion@contoso.com'
+        $duplicate = New-GpnPlanRow -AllTags 'SHARED_MAILBOX_HOLD; DUPLICATE; GUEST_REVIEW; E5_VOICE' -Breakdown 'DUPLICATE=836.88;E5_VOICE=77.28' -Savings 836.88d -Upn 'duplicate.voice@contoso.com'
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($premium, $duplicate))
+        $packages.Count | Should -Be 2
+        $byTag = @{}
+        foreach ($package in $packages) { $byTag[(@($package.Tags) -join ',')] = $package }
+        $byTag.ContainsKey('NON_HUMAN_PREMIUM') | Should -BeTrue
+        $byTag.ContainsKey('DUPLICATE') | Should -BeTrue
+        $byTag['NON_HUMAN_PREMIUM'].Steps | Should -BeExactly $script:gpnActions.Actions['NON_HUMAN_PREMIUM'].Steps
+        $byTag['DUPLICATE'].Steps | Should -BeExactly $script:gpnActions.Actions['DUPLICATE'].Steps
+        foreach ($package in $packages) {
+            $package.Steps | Should -Not -Match 'also carries|counted once|per account|more than the Teams Phone change|Some account estimates' -Because "$($package.Action) is not the Teams Phone package and the pair is not on its accounts"
+            @($package.Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+        }
+    }
+
+    It 'the pair step belongs to the Teams Phone package: a row that lists the downgrade BEFORE the swap is filed under the downgrade''s package and gets that package''s ordinary step' {
+        $row = New-GpnPlanRow -AllTags 'ENTRA_P2_DOWNGRADE; TEAMS_PHONE_RIGHTSIZE' -Breakdown 'ENTRA_P2_DOWNGRADE=32.76;TEAMS_PHONE_RIGHTSIZE=74.40' -Savings 107.16d
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($row))
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly 'Downgrade Entra P2 to P1'
+        $packages[0].Steps | Should -BeExactly $script:gpnActions.Actions['ENTRA_P2_DOWNGRADE'].Steps
+        @($packages[0].Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+    }
+
+    It 'JointReview cannot coincide with the pair: a room-style row filed under a duplicate claim with a booked room removal, the swap and the downgrade keeps the JointReview step and carries no pair mark' {
+        $row = New-GpnPlanRow -AllTags 'DUPLICATE; ROOM_EQUIPMENT; TEAMS_PHONE_RIGHTSIZE; ENTRA_P2_DOWNGRADE' -Breakdown 'DUPLICATE=50.00;ROOM_EQUIPMENT=60.00;TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 217.16d
+        $packages = Get-GpnPackages -Plan (Get-GpnPlanOfRows -Rows @($row))
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly $script:gpnActions.Actions['DUPLICATE'].Action
+        @($packages[0].Users)[0].JointReview | Should -BeTrue
+        @($packages[0].Users)[0].ContainsKey('PairedStep') | Should -BeFalse
+        $packages[0].Steps | Should -Match '^Review the account''s listed license changes together'
+        $packages[0].Steps | Should -Not -Match 'also carries|counted once|per account|more than the Teams Phone change'
+    }
+}
+
+Describe 'One Teams Phone licence funds one action -- the GENERATED Word proposal: can the consultant tell where the second action applies, or that the account view must be checked first?' {
+
+    It 'the MIXED package (a guest pair, a member pair, a phone-only account): the proposal''s package paragraph is the swap''s step and then the mixed sentence -- the second action is nowhere package-wide, so the phone-only account can never read it, and the total is each account once' -Skip:(-not $script:gpnCanRender) {
+        $guest = Get-GpnFixtureCRun -Variant 'big' -Pstn $true
+        $member = Get-GpnRun -Key 'memberPair/True' -Spec @{ Skus = @('AAD_PREMIUM_P2', 'MCOEV'); UserType = 'Member'; Hold = $true; Family = 'Business'; Pstn = $true }
+        $phoneOnly = Get-GpnRun -Key 'memberPhoneOnly/True' -Spec @{ Skus = @('MCOEV'); UserType = 'Member'; Hold = $true; Pstn = $true }
+        $doc = New-GpnWordProposal -Rows @((Get-GpnRowAs -Run $guest -Upn 'guest.pair@contoso.com'), (Get-GpnRowAs -Run $member -Upn 'member.pair@contoso.com'), (Get-GpnRowAs -Run $phoneOnly -Upn 'member.phone@contoso.com'))
+        $swapSteps = $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        $paragraphs = @($doc | Where-Object { $_.StartsWith($swapSteps) })
+        $paragraphs.Count | Should -Be 1 -Because 'the package is one paragraph of steps'
+        $paragraphs[0] | Should -BeExactly "$swapSteps; $($script:gpnFallbackMixed)"
+        @($doc | Where-Object { $_ -match 'Downgrade Entra P2 to P1|P2 feature dependence|counted once|per account' }).Count | Should -Be 0 -Because 'the document names the second action nowhere'
+        @($doc | Where-Object { $_ -match 'seat@contoso|@contoso\.com' }).Count | Should -Be 0 -Because 'the Word proposal carries no account identifier'
+    }
+
+    It 'an ALL-QUALIFYING package (a guest pair and a member pair): the paragraph names both actions once and says they apply to every account in the package' -Skip:(-not $script:gpnCanRender) {
+        $guest = Get-GpnFixtureCRun -Variant 'big' -Pstn $true
+        $member = Get-GpnRun -Key 'memberPair/True' -Spec @{ Skus = @('AAD_PREMIUM_P2', 'MCOEV'); UserType = 'Member'; Hold = $true; Family = 'Business'; Pstn = $true }
+        $doc = New-GpnWordProposal -Rows @((Get-GpnRowAs -Run $guest -Upn 'guest.pair@contoso.com'), (Get-GpnRowAs -Run $member -Upn 'member.pair@contoso.com'))
+        $paragraphs = @($doc | Where-Object { $_.StartsWith($script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps) })
+        $paragraphs.Count | Should -Be 1
+        $paragraphs[0] | Should -BeExactly (Get-GpnPairStepText -Own 74.40d -Other 32.76d)
+        $paragraphs[0] | Should -Match 'on every account in it'
+    }
+
+    It 'the PHONE-ONLY package: the paragraph is the swap''s own step and nothing else, and the document names no second action' -Skip:(-not $script:gpnCanRender) {
+        $phoneOnly = Get-GpnRun -Key 'memberPhoneOnly/True' -Spec @{ Skus = @('MCOEV'); UserType = 'Member'; Hold = $true; Pstn = $true }
+        $doc = New-GpnWordProposal -Rows @((Get-GpnRowAs -Run $phoneOnly -Upn 'member.phone@contoso.com'))
+        $swapSteps = $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        $paragraphs = @($doc | Where-Object { $_.StartsWith($swapSteps) })
+        $paragraphs.Count | Should -Be 1
+        $paragraphs[0] | Should -BeExactly $swapSteps
+        @($doc | Where-Object { $_ -match 'Entra|P2|per account|counted once|more than the Teams Phone change' }).Count | Should -Be 0
+    }
+
+    It 'a CAPPED pair (both tags, two positive entries, the row holds 90.00): the paragraph is the swap''s step and the fallback sentence -- seeing both tags and two positive entries cannot trigger the two-action wording' -Skip:(-not $script:gpnCanRender) {
+        $row = New-GpnPlanRow -AllTags 'TEAMS_PHONE_RIGHTSIZE; GUEST_REVIEW; ENTRA_P2_DOWNGRADE' -Breakdown 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' -Savings 90.00d -Upn 'capped@contoso.com'
+        $doc = New-GpnWordProposal -Rows @($row)
+        $swapSteps = $script:gpnActions.Actions['TEAMS_PHONE_RIGHTSIZE'].Steps
+        $paragraphs = @($doc | Where-Object { $_.StartsWith($swapSteps) })
+        $paragraphs.Count | Should -Be 1
+        $paragraphs[0] | Should -BeExactly "$swapSteps; $($script:gpnFallback)"
+        @($doc | Where-Object { $_ -match 'Downgrade Entra P2 to P1|counted once|per account' }).Count | Should -Be 0
+    }
+
+    It 'CONFLICTING rows (NON_HUMAN_PREMIUM + SUITE_INVERSION and DUPLICATE + E5_VOICE, both cards on the same licences): the document gives each package its own ordinary step and never a "carry out both" instruction, the fallback or the pair wording' -Skip:(-not $script:gpnCanRender) {
+        $premium = New-GpnPlanRow -AllTags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM; SUITE_INVERSION; CA_COMPLIANCE; GUEST_REVIEW' -Breakdown 'NON_HUMAN_PREMIUM=497.76;SUITE_INVERSION=58.68' -Savings 556.44d -Upn 'premium.inversion@contoso.com'
+        $duplicate = New-GpnPlanRow -AllTags 'SHARED_MAILBOX_HOLD; DUPLICATE; GUEST_REVIEW; E5_VOICE' -Breakdown 'DUPLICATE=836.88;E5_VOICE=77.28' -Savings 836.88d -Upn 'duplicate.voice@contoso.com'
+        $doc = New-GpnWordProposal -Rows @($premium, $duplicate)
+        @($doc | Where-Object { $_ -eq $script:gpnActions.Actions['NON_HUMAN_PREMIUM'].Steps }).Count | Should -Be 1
+        @($doc | Where-Object { $_ -eq $script:gpnActions.Actions['DUPLICATE'].Steps }).Count | Should -Be 1
+        @($doc | Where-Object { $_ -match 'also carries|counted once|per account|more than the Teams Phone change|Some account estimates' }).Count | Should -Be 0
     }
 }
