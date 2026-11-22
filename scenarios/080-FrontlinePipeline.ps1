@@ -495,7 +495,7 @@
                 # legs now read the same three variables so they cannot disagree:
                 #   $addX = $inXScope -and $rescueSrcBundlesX -and -not $rescueSurvivesX
                 # (A) the SOURCE grants it TODAY -- the row AND, where the held spelling has
-                #     its OWN suiteIncludes row, the disabled-aware EffectiveSkuSet: an
+                #     its OWN suiteIncludes row, the disabled-aware EffectiveSkuSet (the Entra ID P1 leg its copy without Teams Rooms licences, $personalSet080 below): an
                 #     admin-disabled service plan grants this user nothing and its replacement
                 #     is not owed (050's BF-120 rule). The EffectiveSkuSet conjunct applies
                 #     ONLY when the held row exists (Fable round-4 PR 3 review HIGH): for a
@@ -516,12 +516,18 @@
                 $disabledPlans080 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                         $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
                 $rescueHeldRow080 = [bool]($rescueSuiteMap -and $rescueSuiteMap.ContainsKey($userPremiumSku))
+                # THE CONDITIONAL ACCESS LEG'S ENTRA ID P1 READ IS THE PERSON'S (2026-11-22, the follow-up to PR #419; owner ruling 2026-11-21). Teams Rooms Pro and Premium name Entra ID P1 in their rows and a Teams
+                # Rooms licence is a DEVICE licence, so with the suite's own Entra ID P1 plan switched off the account's own set still held AAD_PREMIUM, from the Rooms licence: the term below that reads the set was true,
+                # conjunct (B) (Test-ComplianceTokenSurvives skips a Rooms licence for a person) found no survivor, and the rescue target was priced with an Entra ID P1 the downgrade does not take away.
+                # Helpers' Get-LoaPersonalEffectiveSkuSet is the account's own set for a room device and for an account holding no Rooms licence. The Defender leg keeps the account's own set: no Teams Rooms row
+                # names ATP_ENTERPRISE (tests/RoomsWholeAccountReads.Tests.ps1 reads every Teams Rooms row in the catalogue). The standard path further down reads the Defender token alone, so it has no Entra ID P1 read to change.
+                $personalSet080 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant
                 $rescueSrcBundlesMdo = [bool](($rescueSuiteIncludes -contains 'ATP_ENTERPRISE') -and
                                               ((-not $rescueHeldRow080) -or
                                                ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'))))
                 $rescueSrcBundlesCa  = [bool](($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and
                                               ((-not $rescueHeldRow080) -or
-                                               ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM'))))
+                                               $personalSet080.Contains('AAD_PREMIUM')))
                 # $claimedSkus080 / $survivorPool080 are computed once at the top of this
                 # branch (cubic PR #190 P1 reuses them for the Cloud PC dependency check);
                 # the survivor rationale and PRECISION NOTE live there.
