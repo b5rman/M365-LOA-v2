@@ -1421,8 +1421,16 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
             $run = Get-RwaRun -Skus @('EXCHANGESTANDARD', 'Microsoft_Teams_Rooms_Pro', 'MCOEV') -Shape $Shape -ExtraTraits $extra
             if ($scoped) { $run.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because "$label : non-vacuity" }
             else { ([string]$run.Ctx.CaPolicies) | Should -BeNullOrEmpty -Because "$label : non-vacuity" }
+            # Beside scenario 105's stamped Teams Phone swap (the netting of this lane, 2026-11-22) the guest card books the REMAINDER of the route and the row is the route once: the
+            # figure a policy in scope must not move is the row, and the card is that figure less the swap already put forward.
+            $swap = @(Get-RwaCards -Recs $run.Recs -Tags @('TEAMS_PHONE_RIGHTSIZE'))
+            $swap.Count | Should -Be 1 -Because "$label : the Teams Phone swap books beside the guest card"
+            $swap[0].Savings | Should -BeOfType ([decimal])
+            $swap[0].Savings | Should -Be ([decimal]74.40) -Because "$label : (8.70 - 2.50) x 12"
             $card = Get-Rwa125Card -Run $run -Where $label
-            $card.Savings | Should -Be $Expected -Because "$label : $($card.Text)"
+            $card.Savings | Should -BeOfType ([decimal])
+            $card.Savings | Should -Be ($Expected - [decimal]74.40) -Because "$label : $($card.Text)"
+            Assert-RwaRow -Run $run -Amount $Expected -Where $label
         }
     }
 }

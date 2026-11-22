@@ -34,9 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 412,800 seats
-# (400 shapes x 258 stacks x 2 families x 2 PstnData states) -- 2026-11-22 (the guest Teams Phone netting and the room provider rule: one trait, a creation date
-# Entra's sign-in records cover whole; six shapes, a room with sign-in blocked, created 2024, blocked past 50 GB and blocked with an unmeasured size, and the guest shared mailbox past 50 GB and on hold with a policy in scope; four stacks, Teams Rooms Pro beside
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 413,832 seats
+# (401 shapes x 258 stacks x 2 families x 2 PstnData states) -- 2026-11-22 (the guest Teams Phone netting and the room provider rule: one trait, a creation date
+# Entra's sign-in records cover whole; seven shapes, a guest with no mailbox on a run without Exchange, a room with sign-in blocked, created 2024, blocked past 50 GB and blocked with an unmeasured size, and the guest shared mailbox past 50 GB and on hold with a policy in scope; four stacks, Teams Rooms Pro beside
 # Microsoft 365 E5 and Teams Phone, Exchange Online Plan 1 beside Teams Phone, Business Premium beside Teams Rooms Pro and Office 365 E3 beside the legacy Teams Rooms Premium;
 # 400,304 seats before it) -- 2026-11-22 (the five Teams Rooms follow-ups: seven stacks, Teams Rooms Pro beside a standalone Entra ID P1,
 # Intune and Teams Phone, the Microsoft 365 E3 control, the legacy Teams Rooms Premium beside the current Pro with and without a standalone Entra ID P1, and Enterprise Mobility +
@@ -1410,6 +1410,9 @@
         # same seat. The four gSharedMbx* shapes above carry no policy, so no seat showed whether a Teams Rooms licence was read as the guest's Entra ID P1.
         gSharedMbxBigCa                = @('guest', 'sharedMbx', 'bigMbx', 'ca')
         gSharedMbxHoldCa               = @('guest', 'sharedMbx', 'hold', 'ca')
+        # 2026-11-22: a guest whose mailbox type the audit did not read because Exchange was not collected on the run (the other blank-type guest shapes, gNoMbx*, are all
+        # 'no mailbox object' on a run that did collect Exchange) -- 125's classification review of a Teams Rooms licence on such a guest.
+        gNoMbxExoNotCollected          = @('guest', 'noMbx', 'exoUnverified')
         # 2026-10-03: a room with an auto-expanding archive and no hold, sign-in blocked -- the
         # closed-negative arm that BOOKS -- beside its switched-off twin. With no such shape no
         # seat showed 160 booking the archiving add-on and the Exchange Online plan it sits on
