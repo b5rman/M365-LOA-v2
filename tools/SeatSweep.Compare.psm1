@@ -520,6 +520,10 @@ function Get-SweepInvariantCensus {
         $claimed = Get-SweepNumber (Get-SweepProp -Object $s -Name 'unassessedClaimed' -Default 0)
         $ceiling = $annual + $claimed
         if ($row -gt ($ceiling + $Tolerance)) { $rows.Add([PSCustomObject]@{ seat = $id; rowSav = $row; annual = $annual; claimed = $claimed }) }
+        # The seat carries 125's GUEST_ROOM_REVIEW card: a guest-typed room, or a guest that holds a Teams Rooms licence the audit could not place (owner rulings 2026-11-21 and 2026-11-22).
+        # Only the second kind can also carry a guest card, which is assessed without that licence (see the Tier-1 guest check below).
+        $roomReviewSeat = $false
+        foreach ($rr in @(Get-SweepProp $s 'recs' @())) { if ([string](Get-SweepProp $rr 'tag' '') -ceq 'GUEST_ROOM_REVIEW') { $roomReviewSeat = $true } }
         $sum = [decimal]0
         foreach ($r in @(Get-SweepProp $s 'recs' @())) {
             $sav = Get-SweepNumber (Get-SweepProp $r 'savings' 0)
@@ -539,8 +543,12 @@ function Get-SweepInvariantCensus {
             }
             if ($tag -ceq 'GUEST_REVIEW') {
                 # Structural for 125: every leg is a subset of its whole-view twin, so a Tier-1
-                # guest figure IS the AnnualCost. A miss here is a FAIL.
-                if ([math]::Abs($sav - $annual) -gt $Tolerance) { $guest.Add([PSCustomObject]@{ seat = $id; savings = $sav; annual = $annual }) }
+                # guest figure IS the AnnualCost. A miss here is a FAIL. ONE exception, by owner
+                # ruling 2026-11-22: on a seat that also carries the GUEST_ROOM_REVIEW card the guest
+                # card is assessed without the Teams Rooms licences that card names, so its Tier-1
+                # figure is the AnnualCost less the price of those licences -- at or below the AnnualCost, never above it.
+                $gap = $sav - $annual
+                if ($gap -gt $Tolerance -or ($gap -lt (-1 * $Tolerance) -and -not $roomReviewSeat)) { $guest.Add([PSCustomObject]@{ seat = $id; savings = $sav; annual = $annual }) }
             } elseif ($sav -lt ($annual - $Tolerance)) {
                 # Other whole-stack producers may legitimately keep an add-on (030/040 retained
                 # arms), so a Tier-1 figure below the cost is a census for review, not a FAIL.

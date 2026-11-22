@@ -66,6 +66,76 @@
         if ($null -ne $priorResults -and $priorResults.ContainsKey('SHARED_MAILBOX') -and
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
+        # A GUEST WHOSE MAILBOX TYPE THE AUDIT DID NOT ESTABLISH (owner rulings of 2026-11-22, the sibling of the guest-typed room above). The room gate above reads the mailbox type, and an
+        # account the audit never typed has none (ctx.MailboxType is blank), so a guest that holds a Teams Rooms licence passed it unseen and had the licence reclaimed with the rest of its stack
+        # on guest status alone. A Teams Rooms licence is a device licence and the type is the fact that says whether a Teams Rooms device is behind the account, so where the type is blank and
+        # a Teams Rooms licence is held (Helpers' Test-SkuIsTeamsRoomsLicense, the one set of those part numbers) this scenario asks for a classification review instead of a reclaim: it adds ONE
+        # Savings-0 card under GUEST_ROOM_REVIEW, the tag of the room card above, and assesses the account's OTHER licences as it would assess the same account without the Teams Rooms licences.
+        # What decides is whether the audit established the type. A completed Exchange sweep does not establish the type of an account it left out, and an Exchange Online mail user establishes
+        # only the recipient type visible in the cloud while the type of the on-premises mailbox stays unknown, so every way the type can go unread gets the same card, and its
+        # Metadata.MailboxEvidence says which one it was. The first test asks Helpers' Test-ExoDataVerified about the tenant; the rest read ctx.MailboxLocation, which Build-UserContext derives
+        # from the mailbox sweep, the recipient sweep and the Graph mailbox reports:
+        #   ExchangeNotCollected      the run holds no Exchange mailbox data: -SkipEXO, a failed connection, or a sweep that returned no mailbox at all
+        #   OnPremisesMailUser        the recipient sweep lists the account as a mail user, so Exchange Online holds no mailbox for it and any mailbox it has is on-premises
+        #   NoMailboxObject           the recipient sweep lists the account as something that holds no user mailbox (a guest mail user, a group mailbox) or does not list it, and no Graph mailbox report shows one
+        #   AbsentFromCompletedSweep  the mailbox sweep returned mailboxes but none for the account, and another source indicates a mailbox or the recipient sweep could not be read
+        # The mailbox sweep's completion flag stays in the inventory and reaches neither the context nor the tenant (the recipient sweep's reaches the context only as ctx.MailboxLocation's 'Unknown'), so a
+        # mailbox sweep that stopped part way and still returned mailboxes reads as complete here.
+        # The guest arms below run on a copy of the context that holds the other licences: what they book, stamp and write is what they book, stamp and write for the account without the Teams
+        # Rooms licences, so no Teams Rooms licence is in a removal list, a FlaggedSkus stamp, a replacement leg or a figure, and the card is that account's card. A Tier-1 arm keeps its Tier and
+        # books the copy's AnnualCost as an explicit figure, which is below the account's wherever a Teams Rooms licence carries a price: OutputWriter honors an explicit positive Tier-1 figure as it stands and lets it replace the Tier-2
+        # deltas on the stack, exactly as it does for the account without the Teams Rooms licences (the same card at Tier 2 would ADD to a co-fired Tier-2 card that claims the same licence), and
+        # the stamp names the licences the figure covers. Where nothing is left to assess (the copy's AnnualCost is 0) the review card is the whole answer: the free-licence card below books
+        # Tier 1 at Savings 0, which OutputWriter re-inflates to the whole AnnualCost (the Teams Rooms licences' price included), and its wording ("free SKU only -- no financial waste", "No Microsoft 365
+        # license cost is involved") is false of an account that also holds a priced Teams Rooms licence, so that card cannot be reached on the copy. Every other seat gets the identity finisher and reads exactly as before.
+        $guestFinish125 = { param($Card) $Card }
+        $guestUnreadRooms125 = @()
+        if ([string]::IsNullOrWhiteSpace([string]$ctx.MailboxType)) {
+            $guestUnreadRooms125 = @($ctx.SkuList | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ })
+        }
+        if ($guestUnreadRooms125.Count -gt 0) {
+            $guestMailboxEvidence125 = if (-not (Test-ExoDataVerified -Tenant $tenant)) { 'ExchangeNotCollected' }
+                                       elseif ($ctx.MailboxLocation -eq 'OnPremises') { 'OnPremisesMailUser' }
+                                       elseif ($ctx.MailboxLocation -eq 'None') { 'NoMailboxObject' }
+                                       else { 'AbsentFromCompletedSweep' }
+            $guestMailboxEvidenceSentence125 = switch ($guestMailboxEvidence125) {
+                'ExchangeNotCollected' { 'Exchange Online mailbox data was not collected on this run, so the mailbox type of this account was not read.' }
+                'OnPremisesMailUser' { 'Exchange Online lists this account only as a mail user, so any mailbox it has is on-premises and its type is not visible from the cloud.' }
+                'NoMailboxObject' { 'Exchange Online returned no mailbox for this account, so its mailbox type was not established.' }
+                default { 'The Exchange Online mailbox sweep returned mailboxes but none for this account, so its mailbox type was not read.' }
+            }
+            # The copy of the context. Every field is carried over, then the ones that follow from the licence list are rebuilt the way Build-UserContext builds them for a list without the Teams
+            # Rooms licences: the list, its raw and friendly forms, the assessable cost (a Teams Rooms licence leaves it only where Test-SkuIsAssessable says its price is in AnnualCost), the
+            # capability profile and the effective plan set (Get-LoaPersonalEffectiveSkuSet: this account's own maps, nothing a Teams Rooms licence supplies; a null set stays null).
+            $guestKeptSkus125 = @($ctx.SkuList | Where-Object { -not (Test-SkuIsTeamsRoomsLicense -Sku $_) })
+            [decimal]$guestRoomsMonthly125 = 0
+            foreach ($guestRoomSku125 in $guestUnreadRooms125) { if (-not (Test-SkuIsAssessable -Sku $guestRoomSku125)) { continue }; $guestRoomsMonthly125 += (Get-SkuMonthlyPrice $guestRoomSku125) }
+            $guestWithoutRooms125 = [UserContext]::new()
+            foreach ($guestField125 in $guestWithoutRooms125.PSObject.Properties) { $guestField125.Value = $ctx.PSObject.Properties[$guestField125.Name].Value }
+            $guestWithoutRooms125.SkuList = [string[]]$guestKeptSkus125
+            $guestWithoutRooms125.AssignedSkus = $guestKeptSkus125 -join '; '
+            $guestWithoutRooms125.LicenseFriendly = (@($guestKeptSkus125 | ForEach-Object { Resolve-SkuFriendlyName $_ }) | Sort-Object) -join '; '
+            $guestWithoutRooms125.MonthlyCost = [math]::Max([decimal]0, [math]::Round($ctx.MonthlyCost - $guestRoomsMonthly125, 2))
+            $guestWithoutRooms125.AnnualCost = [math]::Max([decimal]0, [math]::Round($ctx.AnnualCost - [math]::Round($guestRoomsMonthly125 * 12, 2), 2))
+            $guestWithoutRooms125.Capabilities = Merge-UserCapabilities -SkuList ([string[]]$guestKeptSkus125)
+            if ($null -ne $ctx.EffectiveSkuSet) { $guestWithoutRooms125.EffectiveSkuSet = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant }
+            # The review card: Savings 0 and Tier 2 (a Tier-1 card at Savings 0 would be re-inflated to the whole AnnualCost), Priority 282 (the informational band, so it never wins the row's
+            # category over a card that books money), no licence stamped. The sentence that asks the reader to confirm is the owner's wording, one instruction for all four reasons; the sentence
+            # about the other licences is written only where a guest card for them follows.
+            $guestRoomsOtherSentence125 = if ($guestWithoutRooms125.AnnualCost -gt 0) { ' The other paid licenses on the account are assessed as they would be on any guest account.' } else { '' }
+            $guestRoomsReview125 = [Recommendation]::new()
+            $guestRoomsReview125.Tag = 'GUEST_ROOM_REVIEW'; $guestRoomsReview125.Category = 'Guest Room Classification Review'; $guestRoomsReview125.Priority = 282
+            $guestRoomsReview125.Text = "This account is a guest in the directory and holds $(Format-LicenseNameList -Skus $guestUnreadRooms125). $guestMailboxEvidenceSentence125 " +
+                'A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it. ' +
+                'Teams Rooms licenses on the account are kept out of the guest assessment and no saving is counted for them. ' +
+                "Confirm whether this account serves a Teams Rooms device before reclaiming its Rooms license.$guestRoomsOtherSentence125"
+            $guestRoomsReview125.Savings = 0; $guestRoomsReview125.Confidence = 'Review'; $guestRoomsReview125.Tier = 2
+            $guestRoomsReview125.Metadata['MailboxEvidence'] = $guestMailboxEvidence125
+            if ($guestWithoutRooms125.AnnualCost -le 0) { return $guestRoomsReview125 }
+            $ctx = $guestWithoutRooms125
+            $guestFinish125 = { param($Card) return @($Card, $guestRoomsReview125) }
+        }
+
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
 
         # The Dynamics 365 sentence (owner decision 2026-10-12, the class rule of 2026-10-12 applied to every card that books).
@@ -1559,7 +1629,7 @@
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
-                return $rec
+                return (& $guestFinish125 $rec)
             }
             # No dependencies -- full removal candidate. Ord 44 (RC1 fold-in): when the guest
             # shows measured activity, a High-confidence removal claim is not proportionate to
@@ -1657,6 +1727,6 @@
             # early exit at :38 stays unstamped -- it books 0 and claims nothing.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
         }
-        return $rec
+        return (& $guestFinish125 $rec)
     }
 }

@@ -77432,11 +77432,14 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # RE-PINNED 2026-11-21 (owner ruling, the guest-typed room, tests/RoomsFollowupsGuestRoom.Tests.ps1): 125-GuestReview gained a THIRD rec site, the Savings-0 Tier-2
         # GUEST_ROOM_REVIEW card that returns before every arm, and its own Tier write -- 125 went from 2 to 3 sites and from 7 to 8 Tier writes, and the total below from 39 to 40.
         # The new site writes its own Tier (2), so this guard's concern -- a site that inherits the header Tier 1 -- is unchanged.
+        # RE-PINNED 2026-11-22 (owner rulings, a guest whose mailbox type the audit did not establish, tests/RoomsFollowupsGuestRoom.Tests.ps1): 125-GuestReview gained a FOURTH rec site, the
+        # Savings-0 Tier-2 GUEST_ROOM_REVIEW card of that account, and its own Tier write -- 125 went from 3 to 4 sites and from 8 to 9 Tier writes, and the total below from 40 to 41. The arms
+        # of 125 keep the Tier they always wrote: they run on a copy of the context, and two of their returns pass the card through a finisher that adds the review card where one is due.
         $expectedNew  = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 7; '040-Dormant' = 8
-                           '050-NoActivity' = 7; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 3
+                           '050-NoActivity' = 7; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 4
                            '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
         $expectedTier = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 9; '040-Dormant' = 12
-                           '050-NoActivity' = 9; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 8
+                           '050-NoActivity' = 9; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 9
                            '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
         $totalNew = 0
         foreach ($f in $script:t1hdFiles) {
@@ -77449,7 +77452,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # every per-file assertion above by comparing 0 against 0 only if the expectation
         # were 0 -- it is not, but the total is the cheap belt-and-braces on the loop
         # actually having run over all eight.
-        $totalNew | Should -Be 40 -Because 'the eight files hold 40 rec-creation sites between them (39 before 125 gained the guest-typed room card, 2026-11-21)'
+        $totalNew | Should -Be 41 -Because 'the eight files hold 41 rec-creation sites between them (39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
     }
 
     It '(c) every rec-creation site is followed by a Tier write on the same variable' {
@@ -77465,7 +77468,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
                 }
             }
         }
-        $checked | Should -Be 40 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (40 sites since 125 gained the guest-typed room card, 2026-11-21; 39 before)'
+        $checked | Should -Be 41 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
         $offenders -join '; ' | Should -BeNullOrEmpty `
             -Because 'a rec left at Tier 0 in a header-Tier-1 scenario silently becomes a full-cost removal claim'
     }

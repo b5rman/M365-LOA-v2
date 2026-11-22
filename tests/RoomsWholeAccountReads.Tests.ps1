@@ -380,12 +380,20 @@ Describe 'The census -- where the three scenarios still read the account''s whol
 
     It '125''s supplier census takes the account''s own set from Helpers'' person reading (left $null when the context has none) and clears the Entra ID P1 answer of a Teams Rooms licence -- review finding B2' {
         $code125 = @(Get-Content -LiteralPath (Join-Path $script:rwaRoot 'scenarios\125-GuestReview.ps1') | Where-Object { $_ -notmatch '^\s*#' })
-        # non-vacuity: the census reads real code (the file holds 572 lines that are not comments)
+        # non-vacuity: the census reads real code (the file holds more than 500 lines that are not comments)
         $code125.Count | Should -BeGreaterThan 500
+        # Two lines read the set: the census's own, and (2026-11-22) the copy of the context that the classification review of a guest with an unplaced Teams Rooms licence hands the arms, whose set is
+        # the person's reading of the account for the licences it keeps. Both ask Helpers' reader and leave a context with no set at $null.
         $setReads = @($code125 | Where-Object { $_ -match '\.EffectiveSkuSet\b' })
-        $setReads.Count | Should -Be 1 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
-        $setReads[0] | Should -Match '\$null -ne \$ctx\.EffectiveSkuSet' -Because 'a context that never built a set stays $null, which filters no token'
-        $setReads[0] | Should -Match '\$guestEffSet125 = Get-LoaPersonalEffectiveSkuSet -Ctx \$ctx -Tenant \$tenant'
+        $setReads.Count | Should -Be 2 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
+        $censusRead = @($setReads | Where-Object { $_ -match '\$guestEffSet125 = ' })
+        $censusRead.Count | Should -Be 1 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
+        $censusRead[0] | Should -Match '\$null -ne \$ctx\.EffectiveSkuSet' -Because 'a context that never built a set stays $null, which filters no token'
+        $censusRead[0] | Should -Match '\$guestEffSet125 = Get-LoaPersonalEffectiveSkuSet -Ctx \$ctx -Tenant \$tenant'
+        $copyRead = @($setReads | Where-Object { $_ -match '\$guestWithoutRooms125\.EffectiveSkuSet = ' })
+        $copyRead.Count | Should -Be 1 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
+        $copyRead[0] | Should -Match '\$null -ne \$ctx\.EffectiveSkuSet' -Because 'a null set stays null on the copy too'
+        $copyRead[0] | Should -Match 'Get-LoaPersonalEffectiveSkuSet -Ctx \$ctx -Tenant \$tenant'
         @($code125 | Where-Object { $_ -match 'Test-SkuIsTeamsRoomsLicense' -and $_ -match '\$_sP1' }).Count | Should -Be 1 -Because 'the census clears the P1 answer of a Rooms licence once, ahead of the list it feeds'
     }
 }
@@ -1261,23 +1269,21 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $cards[0].Savings | Should -Be ([decimal]0)
     }
 
-    It 'a guest with no mailbox object holding Teams Rooms Pro alone: the whole account at Tier 1 with nothing to buy in exchange, and 110''s card is the Review card of finding B1' {
+    It 'a guest with no mailbox object holding Teams Rooms Pro alone is a classification review (2026-11-22), no longer the whole account at Tier 1 with the Rooms licence stamped (416.40): 125 books no guest figure, and 110''s card is still the Review card of finding B1' {
         $rooms = 'Microsoft_Teams_Rooms_Pro'
         $label = 'Rooms Pro alone, guest, no mailbox object'
         $run = Get-RwaRun -Skus @($rooms) -Shape 'gNoMbxCa'
         $twin = Get-RwaRun -Skus @('INTUNE_A') -Shape 'gNoMbxCa'
         $run.Ctx.MailboxLocation | Should -BeExactly 'None' -Because "$label : non-vacuity"
         $run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because "$label : non-vacuity, the account's own set holds the Rooms P1"
-        $card = Get-Rwa125Card -Run $run -Where $label
-        $card.Tier | Should -Be 1 -Because "$label : nothing is bought in exchange"
-        $card.Confidence | Should -BeExactly 'Review'
-        $card.Savings | Should -Be ([decimal]$run.Ctx.AnnualCost) -Because "$label : the whole account"
-        $card.Savings | Should -Be ([decimal]416.40)
-        (Get-RwaFlagged $card) | Should -BeExactly $rooms -Because "$label : the Tier-1 stamp names the paid stack"
-        $card.Text | Should -Match 'The dependencies detected on this account \(Conditional Access policy scope\) are not supplied by the licenses held on it' -Because $card.Text
-        $card.Text | Should -Match ([regex]::Escape($script:rwa125Lane))
-        $card.Text | Should -Not -Match 'review whether replacing with' -Because $card.Text
-        # the twin without the Rooms licence reads the same way (its figure is its own cost)
+        [decimal]$run.Ctx.AnnualCost | Should -Be ([decimal]416.40) -Because "$label : non-vacuity, this is what a Tier-1 re-inflation would book"
+        (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_REVIEW')).Count | Should -Be 0 -Because "$label : the Rooms licence is not reclaimed on guest status alone -- $(Get-RwaTexts $run.Recs)"
+        $review = Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')
+        $review.Count | Should -Be 1 -Because (Get-RwaTexts $run.Recs)
+        $review[0].Savings | Should -BeOfType ([decimal])
+        $review[0].Savings | Should -Be ([decimal]0)
+        $review[0].Metadata['MailboxEvidence'] | Should -BeExactly 'NoMailboxObject' -Because "$label : the grid's noMbx trait is a loaded run with no mailbox object for the account"
+        # the twin without the Rooms licence reads as it always did (its figure is its own cost): the guest claim the Rooms seat no longer makes
         $twinCard = Get-Rwa125Card -Run $twin -Where "$label (twin)"
         $twinCard.Tier | Should -Be 1
         $twinCard.Text | Should -Match 'are not supplied by the licenses held on it'
@@ -1288,22 +1294,25 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $caCards[0].Priority | Should -Be 282
         $caCards[0].ComplianceCost | Should -BeOfType ([decimal])
         $caCards[0].ComplianceCost | Should -Be ([decimal]0)
-        Assert-RwaRow -Run $run -Amount ([decimal]416.40) -Where $label
+        Assert-RwaRow -Run $run -Amount ([decimal]0) -Where $label
         $run.Row.$($script:rwa125ComplianceColumn) | Should -BeOfType ([decimal])
         $run.Row.$($script:rwa125ComplianceColumn) | Should -Be ([decimal]0)
-        $run.Row.'Assessment Category' | Should -BeExactly 'Guest Account Review'
     }
 
-    It 'a guest on a run without Exchange reads as the twin does: the Rooms licence''s P1 is cleared whether or not the mailbox type was read, and 110 keeps its Review card there' {
+    It 'a guest on a run without Exchange reads as the twin does (2026-11-22): the guest card is the twin''s own card -- 42.00, the account less the Rooms licence -- and no longer the whole account at 458.40; the classification review stands beside it and 110 keeps its Review card' {
         $rooms = 'Microsoft_Teams_Rooms_Pro'
         $run = Get-RwaRun -Skus @('EXCHANGESTANDARD', $rooms) -Shape 'gActiveCa' -NoExchange
         $twin = Get-RwaRun -Skus @('EXCHANGESTANDARD') -Shape 'gActiveCa' -NoExchange
         $run.Ctx.MailboxType | Should -BeExactly '' -Because 'non-vacuity: no mailbox type was read'
+        [decimal]$run.Ctx.AnnualCost | Should -Be ([decimal]458.40) -Because 'non-vacuity: the account holds the Rooms licence the guest card used to book'
         $card = Get-Rwa125Card -Run $run -Where 'Plan 1 + Rooms Pro, guest, no Exchange'
         $twinCard = Get-Rwa125Card -Run $twin -Where 'Plan 1, guest, no Exchange'
-        $card.Savings | Should -Be ([decimal]$run.Ctx.AnnualCost) -Because "no mailbox is read, so no mailbox plan and no P1 is owed -- the whole account, as the twin's is its own cost: $($card.Text)"
         $twinCard.Savings | Should -Be ([decimal]$twin.Ctx.AnnualCost)
-        $card.Savings | Should -Be ([decimal]458.40)
+        $card.Savings | Should -Be ([decimal]42.00) -Because "the account's own cost less the Rooms licence, as the twin's is its own cost: $($card.Text)"
+        Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW') -Where 'Plan 1 + Rooms Pro, guest, no Exchange'
+        $review = Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')
+        $review.Count | Should -Be 1 -Because (Get-RwaTexts $run.Recs)
+        $review[0].Metadata['MailboxEvidence'] | Should -BeExactly 'ExchangeNotCollected'
         $caCards = Get-RwaCards -Recs $run.Recs -Tags @('CA_COMPLIANCE')
         $caCards.Count | Should -Be 1
         $caCards[0].Confidence | Should -BeExactly 'Review'
@@ -1311,13 +1320,33 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $caCards[0].ComplianceCost | Should -Be ([decimal]0)
     }
 
-    It 'the residual route reads the same list (<Seat>): a guest on Microsoft 365 F1 beside the Teams Rooms licence(s), the F1 swap already put forward by 090, books the Rooms licence in full and names no replacement P1 for it' -ForEach @(
+    It 'the residual route on a seat with no mailbox object (<Seat>) is the F1''s twin plus the classification review (2026-11-22): the Rooms licence(s) are out of the guest assessment, so the guest card books what the F1 alone books and the row is 090''s swap alone' -ForEach @(
         @{ Seat = 'Teams Rooms Pro'; Rooms = @('Microsoft_Teams_Rooms_Pro') }
-        @{ Seat = 'Teams Rooms Pro and the legacy Premium -- through the F1''s live P1 every Rooms row token would pass a filter that only clears one of them'; Rooms = @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM') }
+        @{ Seat = 'Teams Rooms Pro and the legacy Premium'; Rooms = @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM') }
     ) {
         $label = "F1 + $($Rooms -join ' + '), guest, no mailbox object, 090 holding the F1"
         $run = Get-RwaRun -Skus (@('M365_F1') + $Rooms) -Shape 'gNoMbxCa'
         $twin = Get-RwaRun -Skus @('M365_F1') -Shape 'gNoMbxCa'
+        $prior = Get-RwaCards -Recs $run.Recs -Tags @('TEAMS_UNBUNDLING')
+        $prior.Count | Should -Be 1 -Because "$label : non-vacuity, 090's swap of the F1 stands -- $(Get-RwaTexts $run.Recs)"
+        $prior[0].Savings | Should -Be ([decimal]5.52)
+        (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')).Count | Should -Be 1 -Because "$label : $(Get-RwaTexts $run.Recs)"
+        Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW', 'TEAMS_UNBUNDLING') -Where $label
+        (Get-Rwa125Card -Run $run -Where $label).Savings | Should -Be ([decimal]0) -Because "$label : the F1 alone books nothing here, as its twin does"
+        Assert-RwaRow -Run $run -Amount ([decimal]5.52) -Where $label
+        Assert-RwaRow -Run $twin -Amount ([decimal]5.52) -Where "$label (twin)"
+    }
+
+    It 'the residual route reads the same list (<Seat>): a guest on Microsoft 365 F1 beside the Teams Rooms licence(s) on a mailbox the audit read, the F1 swap already put forward by 090, books the Rooms licence in full and names no replacement P1 for it' -ForEach @(
+        @{ Seat = 'Teams Rooms Pro'; Rooms = @('Microsoft_Teams_Rooms_Pro') }
+        @{ Seat = 'Teams Rooms Pro and the legacy Premium -- through the F1''s live P1 every Rooms row token would pass a filter that only clears one of them'; Rooms = @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM') }
+    ) {
+        $label = "F1 + $($Rooms -join ' + '), guest, a user mailbox the audit read, 090 holding the F1"
+        # the grid's no-mailbox shape (so 090 swaps the F1) with the mailbox type stated outright as read, in the cloud: the one departure from the grid
+        $read = @{ MailboxType = 'UserMailbox'; MailboxLocation = 'Cloud' }
+        $run = Get-RwaRun -Skus (@('M365_F1') + $Rooms) -Shape 'gNoMbxCa' -CtxFields $read
+        $twin = Get-RwaRun -Skus @('M365_F1') -Shape 'gNoMbxCa' -CtxFields $read
+        $run.Ctx.MailboxType | Should -BeExactly 'UserMailbox' -Because "$label : non-vacuity, the type is established, so the Rooms licence is handed back like any other"
         $prior = Get-RwaCards -Recs $run.Recs -Tags @('TEAMS_UNBUNDLING')
         $prior.Count | Should -Be 1 -Because "$label : non-vacuity, 090's swap of the F1 is the earlier card the guest card nets -- $(Get-RwaTexts $run.Recs)"
         $prior[0].Savings | Should -BeOfType ([decimal])
@@ -1346,6 +1375,21 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $card.Savings | Should -Be $Expected -Because "$label : $($card.Text)"
         if ($Leg) { (Get-Rwa125ReplacementText $card.Text) | Should -Match 'Entra ID P1' -Because "$label : $($card.Text)" }
         else { (Get-Rwa125ReplacementText $card.Text) | Should -Not -Match 'Entra ID P1' -Because "$label : $($card.Text)" }
+    }
+
+    It 'the copy of the account that an untyped guest''s arms run on takes the person''s set (2026-11-22): a licence whose row names Entra ID P1 and whose own P1 is switched off is no supplier beside a Teams Rooms licence, on a seat with no mailbox object -- the guest card is its twin''s, with no P1 leg' {
+        $donation = 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'
+        $rooms = 'Microsoft_Teams_Rooms_Pro'
+        $off = @{ $donation = @('AAD_PREMIUM') }
+        $label = "$donation (its own P1 switched off) + Plan 1 + Rooms Pro, guest, no mailbox object, a Conditional Access policy in scope"
+        $run = Get-RwaRun -Skus @($donation, 'EXCHANGESTANDARD', $rooms) -Shape 'gNoMbxCa' -Off $off
+        $twin = Get-RwaRun -Skus @($donation, 'EXCHANGESTANDARD') -Shape 'gNoMbxCa' -Off $off
+        $run.Ctx.MailboxType | Should -BeExactly '' -Because "$label : non-vacuity, the type is blank"
+        $run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because "$label : non-vacuity, the account's own set holds the P1 of the Rooms licence, the input the census would take for a supplier"
+        $twin.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because "$label : non-vacuity, the twin's own set holds none"
+        (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')).Count | Should -Be 1 -Because "$label : the classification card stands -- $(Get-RwaTexts $run.Recs)"
+        Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW') -Where $label
+        (Get-Rwa125ReplacementText (Get-Rwa125Card -Run $run -Where $label).Text) | Should -Not -Match 'Entra ID P1' -Because "$label : no P1 leg is priced for a licence whose own P1 is off"
     }
 
     It 'a context that never built an EffectiveSkuSet keeps filtering no token: the person''s reading hands the census a $null set for it, and a row-only licence is still a supplier (an EMPTY set would say it is not)' {
