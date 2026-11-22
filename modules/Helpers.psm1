@@ -4800,6 +4800,54 @@ function Test-SkuIsTeamsRoomsLicense {
     return $script:TeamsRoomsLicenseSkus.Contains($clean)
 }
 
+# TWO ROLES INSIDE THE SET ABOVE, for ONE reader: scenario 070's review of a possible Teams Rooms transition (owner ruling, 2026-11-21: the legacy Teams Rooms Premium licence beside a
+# current Teams Rooms Pro licence is a possible transition, never a duplicate). They are not a second list of what a Teams Rooms licence is: every part number below is also in
+# $script:TeamsRoomsLicenseSkus, and tests/RoomsFollowups070.Tests.ps1 pins both against the catalogue's display names -- the legacy Premium is the one part number whose display name says
+# Teams Rooms Premium (MTR_PREM, withdrawn from sale on 2022-09-06 per the catalogue's retiredSkus block), the current Pro spellings are the four whose display name starts Microsoft Teams
+# Rooms Pro (the licence itself, its without-Audio-Conferencing spelling and the EDU and GCC editions). Teams Rooms Standard and Basic are neither. Case-insensitive.
+$script:TeamsRoomsLegacyPremiumSku = 'MTR_PREM'
+$script:TeamsRoomsProCurrentSkus = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
+        'Microsoft_Teams_Rooms_Pro', 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing',
+        'Microsoft_Teams_Rooms_Pro_FAC', 'Microsoft_Teams_Rooms_Pro_GCC'
+    ), [StringComparer]::OrdinalIgnoreCase)
+
+function Test-SkuIsTeamsRoomsLegacyPremium {
+    <#
+    .SYNOPSIS
+        True for the legacy Teams Rooms Premium licence (MTR_PREM). Returns [bool].
+    .DESCRIPTION
+        2026-11-21. Microsoft stopped selling Teams Rooms Premium on 2022-09-06 and lets a legacy Teams Rooms licence run until its subscription ends, so an account that holds it beside a
+        current Teams Rooms Pro licence is most likely mid-transition. Scenario 070 reads that pair through this function and Test-SkuIsTeamsRoomsProCurrent: the two licences are never put
+        forward as a duplicate of each other (no hit and no saving, whichever of them is the provider) and the account gets one Savings-0 review note instead. One part number: the catalogue
+        names no other licence Teams Rooms Premium, and tests/RoomsFollowups070.Tests.ps1 pins the answer to every part number the catalogue names. The part number is zero-width-stripped and
+        trimmed, and the comparison ignores case. A blank or null part number is not the legacy Premium ($false). Never throws, so it is safe inside an Evaluate block.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Sku)
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    return [string]::Equals($clean, $script:TeamsRoomsLegacyPremiumSku, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-SkuIsTeamsRoomsProCurrent {
+    <#
+    .SYNOPSIS
+        True for a current Teams Rooms Pro licence: a part number whose display name starts Microsoft Teams Rooms Pro. Returns [bool].
+    .DESCRIPTION
+        2026-11-21. The licence a legacy Teams Rooms Premium licence moves to (see Test-SkuIsTeamsRoomsLegacyPremium). Four part numbers, read off the catalogue's display names: Microsoft
+        Teams Rooms Pro, Microsoft Teams Rooms Pro without Audio Conferencing, and the EDU and GCC editions of Pro. Teams Rooms Standard and Basic are not current Pro licences, so a legacy
+        Premium beside either is no transition note. tests/RoomsFollowups070.Tests.ps1 pins the answer to every part number the catalogue names. The part number is zero-width-stripped and
+        trimmed, and the comparison ignores case. A blank or null part number is not one ($false). Never throws, so it is safe inside an Evaluate block.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Sku)
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    return $script:TeamsRoomsProCurrentSkus.Contains($clean)
+}
+
 function Get-TeamsRoomsBasicOpportunity {
     <#
     .SYNOPSIS
@@ -9297,6 +9345,69 @@ function Get-LoaLicenseEffectiveSet {
     return , (Get-LoaEffectiveSkuSet -SkuList @($part) -SuiteIncludes $rows -LicenseOffTokens $own)
 }
 
+function Get-LoaPersonalEffectiveSkuSet {
+    <#
+    .SYNOPSIS
+        The account's live entitlements as they stand for the PERSON using it: ctx.EffectiveSkuSet without what only a Teams Rooms licence supplies. A case-insensitive
+        HashSet, never $null.
+    .DESCRIPTION
+        2026-11-21 (owner ruling, rooms follow-up 2). A Teams Rooms licence (Test-SkuIsTeamsRoomsLicense) is a DEVICE licence: its catalogue row (Teams Rooms Pro and Premium:
+        Entra ID P1, Intune, Teams Phone and Audio Conferencing; Standard: Intune, Teams Phone and Audio Conferencing among them, and no Entra ID P1) names plans that belong to the room, and Teams Rooms Pro can cover the
+        room device. Its presence on an account that is not a room device is not evidence that a PERSON holds those plans. EffectiveSkuSet (Get-LoaEffectiveSkuSet) is the union
+        of every held licence's row, Teams Rooms licences included, and takes no account-type input, so it holds AAD_PREMIUM beside Teams Rooms Pro for a person too. A reader that
+        asks "does a licence that covers the person supply this token now" (the compliance-gap cards of scenario 110, the Cloud PC prerequisites of 150, 050's Conditional Access
+        note) reads THIS set instead, and a reader that asks "does any licence on the account supply it" keeps ctx.EffectiveSkuSet.
+
+        WHAT IT RETURNS. A new set on every call, so no caller can change ctx.EffectiveSkuSet through it.
+          * An account that is a room device (ctx.IsRoomOrEquipment): a copy of ctx.EffectiveSkuSet -- the device reading, for which Teams Rooms coverage stays valid.
+          * An account holding no Teams Rooms licence: a copy of ctx.EffectiveSkuSet, so every account the ruling is not about reads exactly as before.
+          * Any other account holding a Teams Rooms licence (a person, a shared mailbox, a guest: every mailbox kind but a room): Get-LoaEffectiveSkuSet over ctx.SkuList WITHOUT
+            the Teams Rooms licences, with the inputs Build-UserContext passes it: the user's flat UserDisabledPlansMap entry and the user's UserLicenseOffTokensMap entry, read from
+            the tenant (Get-LoaUserLicenseOffEntry for the second). An account without either map entry gets what Build-UserContext gives it without them: the part numbers and their
+            rows, nothing switched off. For an account with no Teams Rooms licence the rebuild would equal ctx.EffectiveSkuSet exactly (Build-UserContext builds the set from the
+            same list through the same function); the copy is returned instead so a hand-built context whose set was written apart from its SkuList is not rebuilt out from under it.
+        It never throws (it runs inside Evaluate blocks, where a throw is swallowed as a skipped scenario): a null context gives an empty set and a null tenant means no maps and the
+        module's own catalogue.
+    .OUTPUTS
+        System.Collections.Generic.HashSet[string], case-insensitive.
+    #>
+    param(
+        [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant
+    )
+    $result = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($null -eq $Ctx) { return , $result }
+    $readCtx = {
+        param([string]$Name)
+        if ($Ctx -is [System.Collections.IDictionary]) { if ($Ctx.Contains($Name)) { return $Ctx[$Name] } else { return $null } }
+        if ($Ctx.PSObject.Properties[$Name]) { return $Ctx.$Name }
+        return $null
+    }
+    foreach ($token in @(& $readCtx 'EffectiveSkuSet')) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$token)) { [void]$result.Add([string]$token) }
+    }
+    # A room device: Teams Rooms coverage is valid for it, so the account's own set is the answer.
+    if ((& $readCtx 'IsRoomOrEquipment') -eq $true) { return , $result }
+    $held = @(@(& $readCtx 'SkuList') | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+    $withoutRooms = @($held | Where-Object { -not (Test-SkuIsTeamsRoomsLicense -Sku $_) })
+    if ($withoutRooms.Count -eq $held.Count) { return , $result }
+
+    # The inputs Build-UserContext hands Get-LoaEffectiveSkuSet, from the tenant (TenantContext carries both maps and the catalogue).
+    $catalogue = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] }
+                 elseif ($null -ne $Tenant -and $Tenant.PSObject.Properties['SkuData']) { $Tenant.SkuData }
+                 else { $script:SkuData }
+    $rows = if ($catalogue -is [System.Collections.IDictionary] -and $catalogue.Contains('SuiteIncludes')) { $catalogue['SuiteIncludes'] } else { $null }
+    $upn = "$(& $readCtx 'UPN')".Trim()
+    $disabledMap = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserDisabledPlansMap')) { $Tenant['UserDisabledPlansMap'] }
+                   elseif ($null -ne $Tenant -and $Tenant.PSObject.Properties['UserDisabledPlansMap']) { $Tenant.UserDisabledPlansMap }
+                   else { $null }
+    $disabledPlans = if ($disabledMap -is [System.Collections.IDictionary] -and $upn -and $disabledMap.Contains($upn)) { $disabledMap[$upn] } else { $null }
+    $licenseOff = if ($null -ne $Tenant) { Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant } else { $null }
+    $personal = Get-LoaEffectiveSkuSet -SkuList ([string[]]$withoutRooms) -SuiteIncludes $rows -DisabledPlans $disabledPlans -LicenseOffTokens $licenseOff
+    # Unary comma: the HashSet must reach the caller as one object.
+    return , $personal
+}
+
 function Resolve-LoaPlanTokenName {
     # The name a card gives a catalogue row token when it names a SERVICE PLAN (2026-10-02, 070's
     # "whose ... plan is switched off"): the catalogue's name where it has one, else Microsoft's
@@ -11601,6 +11712,8 @@ Export-ModuleMember -Function @(
     'Get-LoaUnpricedPaidSkus',
     'Test-SkuIsPerServerLicense',
     'Test-SkuIsTeamsRoomsLicense',
+    'Test-SkuIsTeamsRoomsLegacyPremium',
+    'Test-SkuIsTeamsRoomsProCurrent',
     'Get-TeamsRoomsBasicOpportunity',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
@@ -11635,6 +11748,7 @@ Export-ModuleMember -Function @(
     'Get-SwitchedOffPlanClause',
     'Get-LoaCarriedRowTokens',
     'Get-LoaEffectiveSkuSet',
+    'Get-LoaPersonalEffectiveSkuSet',
     'Get-LoaUserLicenseOffEntry',
     'Get-LoaLicenseEffectiveSet',
     'Resolve-LoaPlanTokenName',

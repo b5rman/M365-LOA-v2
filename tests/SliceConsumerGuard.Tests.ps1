@@ -311,7 +311,11 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         $script:viewCount | Should -Be 5 -Because 'the four License Arbitrage views and the Frontline rescue alternative (a whole-row read, not a slice)'
         $script:sliceTags.Count | Should -Be 4 -Because 'the distinct tags the slice views read: E1_TO_BASIC, E3_TO_E1, E3_TO_BP, APPS_ARBITRAGE'
         $script:fullCostFiles.Count | Should -Be 7 -Because 'the scenarios that assign $ctx.AnnualCost into a rec Savings'
-        $script:fullCostTags.Count | Should -Be 19 -Because 'the tags those scenarios can emit'
+        # RE-PINNED 2026-11-22 (owner ruling of 2026-11-21, the guest-typed room): 125-GuestReview, one of the seven files, gained the Savings-0 Tier-2 tag
+        # GUEST_ROOM_REVIEW, so the tags those files can emit went from 19 to 20. That card books nothing, and no slice view reads it (the anchor below).
+        $script:fullCostTags.Count | Should -Be 20 -Because 'the tags those scenarios can emit (19 before 125 gained GUEST_ROOM_REVIEW)'
+        $script:fullCostTags | Should -Contain 'GUEST_ROOM_REVIEW' -Because 'the twentieth tag is 125''s guest-typed room card, not some other new tag'
+        $script:sliceTags | Should -Not -Contain 'GUEST_ROOM_REVIEW'
 
         # Named anchors, so a derivation that returned the right COUNT of wrong things fails.
         $script:sliceTags | Should -Contain 'E1_TO_BASIC'

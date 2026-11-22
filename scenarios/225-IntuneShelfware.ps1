@@ -68,7 +68,13 @@
                 # Batch 3 Item 11d: EffectiveSkuSet cannot answer "independently supplied" -- it
                 # conflates this suite's own contribution. Check the OTHER held SKUs' direct
                 # identity / SuiteIncludes for the two workloads the strip-warning cites.
-                $isOtherSkus = @($ctx.SkuList | Where-Object { $_ -ne $matchedEmsSuite[0] })
+                # A Teams Rooms licence is never one of those suppliers (owner ruling, 2026-11-21). It is a DEVICE licence: the catalogue rows of Teams Rooms Pro and Premium name
+                # Entra ID P1 and Intune among their plans, but those plans belong to the meeting-room device, and a Teams Rooms licence on the same account is no evidence that the
+                # PERSON keeps them. This scenario returns above for a shared mailbox and for a room or equipment mailbox, so every account that reaches this loop is a person's and the
+                # exclusion needs no condition on the account. Which part numbers are Teams Rooms licences is Helpers' Test-SkuIsTeamsRoomsLicense, the one set (scenario 070 and the two
+                # survivor readers ask it too). Before it, the note named Teams Rooms Pro among the licences that "would survive removal of the suite"; with no other supplier the
+                # card now reads as it does on the suite alone.
+                $isOtherSkus = @($ctx.SkuList | Where-Object { $_ -ne $matchedEmsSuite[0] -and -not (Test-SkuIsTeamsRoomsLicense -Sku $_) })
                 $isSuiteIncludes = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes')) { $tenant.SkuData.SuiteIncludes } else { @{} }
                 # cubic r1 F13: resolve other-held SKUs through PlanCapabilityAliases (same hop
                 # idiom as Get-TenantFamilyInfo) and treat AAD_PREMIUM_P2 as satisfying the

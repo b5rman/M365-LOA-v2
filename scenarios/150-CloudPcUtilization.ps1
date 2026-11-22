@@ -106,8 +106,13 @@
         # -- Cloud PC Enterprise prerequisite check --
         $userEntCpcSkus = @($userCpcSkus | Where-Object { Test-CpcEnterpriseSku $_ })
         if ($userEntCpcSkus.Count -gt 0) {
-            $hasIntuneReq  = $ctx.EffectiveSkuSet.Contains("INTUNE_A")
-            $hasEntraP1Req = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
+            # A Cloud PC is a PERSON's, so the Intune and Entra ID P1 prerequisites are read from the licences that cover the person: a Teams Rooms licence is a DEVICE licence, and its
+            # row (Teams Rooms Pro names both) is not evidence that the person holds them (owner ruling 2026-11-21, rooms follow-up 2). Helpers' Get-LoaPersonalEffectiveSkuSet is the
+            # account's own set for a room device and for an account with no Teams Rooms licence, so only an account holding one reads differently. The Windows leg below keeps the
+            # account's own set: no Teams Rooms row names a Windows entitlement.
+            $personalSet150 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant
+            $hasIntuneReq  = $personalSet150.Contains("INTUNE_A")
+            $hasEntraP1Req = ($personalSet150.Contains("AAD_PREMIUM") -or $personalSet150.Contains("AAD_PREMIUM_P2"))
             # BF-058: this fallback tested RAW SkuList spellings, so the modern MICROSOFT365_E3
             # / MICROSOFT365_E5 partnumbers never matched -- they alias to SPE_E3/SPE_E5 and
             # genuinely entitle Windows Enterprise, but carry no WIN token in their

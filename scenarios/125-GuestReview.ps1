@@ -13,6 +13,38 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
         if (Test-DisabledForRemoval $priorResults) { return $null }
+        # A GUEST-TYPED ROOM (owner ruling, 2026-11-21): a guest directory type beside a room mailbox is a CLASSIFICATION CONFLICT, and guest status alone must not cause a Teams
+        # Rooms licence to be reclaimed. A Teams Rooms licence is a DEVICE licence: it licenses a shared meeting-room system, and Teams Rooms Pro can cover the room device
+        # (a room or equipment mailbox, ctx.IsRoomOrEquipment). Where this guest's mailbox is one AND the account holds a Teams Rooms licence (Helpers' Test-SkuIsTeamsRoomsLicense,
+        # the one set of those part numbers, at any price -- the free Teams Rooms Basic included), this scenario makes NO guest claim at all: it returns ONE Savings-0 card
+        # under its own tag that names the conflict and asks the reader to confirm whether a Teams Rooms device signs in with the account. No arm below runs, so no guest figure is
+        # booked and no licence is stamped: the Teams Rooms licence is in no FlaggedSkus and its price is in no figure. The card is Tier 2 because OutputWriter re-inflates a
+        # Tier-1 card at Savings 0 to the whole AnnualCost. Its tag is GUEST_ROOM_REVIEW, never GUEST_REVIEW: that tag maps to the remediation action "Reclaim guest-account
+        # licenses", and RemediationEngine files a zero-saving row under its first mapped tag, so reusing it would list this account under a removal action. The card carries Priority
+        # 282 on the rec, the informational band after 281-OverlappingLicense (150-CloudPcUtilization's DATA_GAP card is the precedent): a Savings-0 card must not win the row's primary
+        # category over a card that books money. The licences on the account that are not Teams Rooms licences are assessed by the scenario that already owns a room account
+        # (160-RoomEquipment puts them forward on its own evidence), and the cards that stand down beside a booked GUEST_REVIEW are released on this seat with it. A guest-typed room
+        # that holds no Teams Rooms licence is not read here: it takes the arms below as before. IsRoomOrEquipment comes from the Exchange mailbox sweep, so on a run without Exchange
+        # it is false for every account and this gate does not fire.
+        if ($ctx.IsRoomOrEquipment) {
+            $guestRoomLicences125 = @($ctx.SkuList | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ })
+            if ($guestRoomLicences125.Count -gt 0) {
+                # Another paid licence is one the paid stack holds that is not a Teams Rooms licence: the last sentence says so only then. Assigned first, then filtered (the stack is a
+                # leading-comma array).
+                $guestRoomPaidStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+                $guestRoomOtherPaid125 = @($guestRoomPaidStack125 | Where-Object { -not (Test-SkuIsTeamsRoomsLicense -Sku $_) })
+                $guestRoomMailbox125 = if ($ctx.MailboxType -eq 'EquipmentMailbox') { 'an equipment mailbox' } else { 'a room mailbox' }
+                $guestRoomOtherSentence125 = if ($guestRoomOtherPaid125.Count -gt 0) { ' Other paid licenses on the account are assessed on their own evidence in the room assessment.' } else { '' }
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'GUEST_ROOM_REVIEW'; $rec.Category = 'Guest Room Classification Review'; $rec.Priority = 282
+                $rec.Text = "This account is a guest in the directory, but its mailbox is $guestRoomMailbox125 and it holds $(Format-LicenseNameList -Skus $guestRoomLicences125). " +
+                    "A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it. " +
+                    "Teams Rooms licenses on the account are kept out of the guest assessment and no saving is counted for them. " +
+                    "Consider confirming whether a Teams Rooms device signs in with this account, and correcting the account type if so.$guestRoomOtherSentence125"
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                return $rec
+            }
+        }
         # SHARED_MAILBOX (round-7 review): 020-SharedMailbox owns the mailbox seat and runs
         # first, at Priority 20. Where it BOOKS -- its Tier-1 safe-removal arm, or its Tier-2
         # arm that nets a standalone MDO P1 out of the same licence -- the question of what to

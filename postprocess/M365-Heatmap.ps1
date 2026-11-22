@@ -518,7 +518,9 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Admin Review';           Desc='Admin with productivity license';  CatKey='^admin review$';                   TagKey=@('ADMIN_REVIEW');           Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Shared mailbox holding a license'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Shared Mailbox Candidate'; Desc='Distribution-style mailbox'; CatKey='^shared.mailbox.candidate$'; TagKey=@('SHARED_MBX_CANDIDATE'); Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='guest';                            TagKey=@('GUEST_REVIEW');           Color='#3ddad7'; Tier=1 }
+    # CatKey is anchored to 125's own category, 'Guest Account Review'. An unanchored 'guest' (the key this tile had) also matches 'Guest Room Classification Review', the Savings-0 card of a
+    # guest-typed room, and would list that account here as a guest holding a paid license, under this tile's generic guidance. That category auto-tiles with its own subtitle and guide entry.
+    [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='^guest.account.review$';       TagKey=@('GUEST_REVIEW');           Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service or automation account';       CatKey='^automation.account$';             TagKey=@('AUTOMATION_ACCOUNT');     Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no recent sign-in';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
     # BF-142: 150-CloudPcUtilization's CPC_DORMANT / CPC_NEVER_SIGNED_IN arms now set their
@@ -550,8 +552,9 @@ $tileDefs = @(
     # sibling No Activity card.
     [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Duplicate Coverage';     Desc='Standalone covered by suite';      CatKey='^duplicate.coverage$';             TagKey=@('DUPLICATE');              Color='#ffd166'; Tier=2 }
-    # DUPLICATE_REVIEW keeps 070's default category 'Duplicate Coverage' -- tag-driven.
-    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate assignment'; CatKey='';                                 TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }
+    # DUPLICATE_REVIEW keeps 070's default category 'Duplicate Coverage' -- tag-driven. The category key is for 070's Teams Rooms transition note alone, the one card that carries the
+    # category 'Duplicate Review' (so a row holding only that note is listed here and not on the Duplicate Coverage tile).
+    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate assignment'; CatKey='^duplicate.review$';               TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Duplicate Assignment';    Desc='Same license via multiple paths';  CatKey='^overlapping.license$';           TagKey=@('OVERLAPPING','LICENSE_ERROR'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Standalone Licenses';    Desc='Standalone included in suite';     CatKey='standalone';                       TagKey=@('STANDALONE_APPS');        Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Inactive Teams Entitlement';       Desc='Suite bundles Teams, no usage';    CatKey='^teams.unbundling$';      TagKey=@('TEAMS_UNBUNDLING');       Color='#ffd166'; Tier=2 }
@@ -660,6 +663,8 @@ $_autoTileDesc = @{
     'Power BI PPU Unclassified'        = 'Premium Per User in use, workspace capacity mode unread'
     # 283-PowerAppsActivityReview (audit-log lane PR 4): the category and the tag label are the same text, so one entry serves both lookups.
     'Power Apps Review'                = 'No canvas launch, flow authoring or Copilot Studio use'
+    # 125-GuestReview's guest-typed room card: the category and the tag label are the same text, so one entry serves both lookups.
+    'Guest Room Classification Review' = 'Guest on a room mailbox holding a Teams Rooms license'
     'OneDrive Plan 2 Review'           = 'OD Plan 2, under 1 TB usage'
     'OneDrive Storage Warning'         = 'OneDrive approaching capacity'
     'Over-Licensed Archive'            = 'Archive on plan exceeding needs'
@@ -4436,6 +4441,8 @@ const CAT_COLORS = {
   'unattended license review': '#5b89b6',  // navy (review family)
   // 283 (Power Apps Premium review, Savings 0): no earlier key is a substring of this one, so catColor() answers here.
   'power apps review':    '#5b89b6',       // navy (review family)
+  // 125 (a guest-typed room, Savings 0): a classification review, so the review colour -- not the 'guest' key's below, which is the removal family's. No earlier key is a substring of it.
+  'guest room classification': '#5b89b6',  // navy (review family)
   'compliance':           '#d94070',       // deep pink
   'copilot reclaim':      '#5b89b6',       // navy
   'copilot at risk':      '#2ec4b6',       // deep teal
@@ -4839,6 +4846,7 @@ function showTileGuide() {
     'Frontline Candidate':'E3/E5 user with web and mobile activity only. A Frontline license may provide equivalent access.',
     'AI Overlap Review':'AI add-on detected alongside a suite that may already include the same capability.',
     'Room/Equipment':'Resource accounts typically need only a Teams Rooms license. Review whether additional licenses are assigned.',
+    'Guest Room Classification Review':'The account is a guest in the directory, but its mailbox is a room or equipment mailbox and it holds a Teams Rooms license. A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it: the Teams Rooms license is kept out of the guest assessment and no saving is counted for it. Check the account sign-in activity and the Teams admin center device list to see whether a Teams Rooms device uses this account. If one does, consider correcting the account type; if none does, consider whether the license assignment is still intended. Any other paid license on the account is assessed with the room accounts, on its own evidence.',
     'Copilot Studio':'Copilot Studio license detected. Verify whether the user is actively building chatbots or automations, or if the license was self-service activated and can be removed.',
     'Teams Unbundling':'Suite includes Teams but zero Teams activity detected in the reporting period. A Teams-less variant of the suite may reduce cost in EEA tenants.',
     'Frontline Right-Sizing':'Premium suite (E3/E5) assigned but user activity is limited to web and mobile apps. A Frontline (F1/F3) license may provide equivalent access at lower cost.',

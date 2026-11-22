@@ -360,18 +360,25 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
         $dups[0].Text | Should -Match 'Microsoft Entra ID P2 \(included in Microsoft 365 E5\)'
     }
 
-    It 'C5: a Rooms licence beside ANOTHER Rooms licence is still compared -- Teams Rooms Premium covers Teams Rooms Pro (control)' {
-        $proAnnual = Get-O70rAnnual 'Microsoft_Teams_Rooms_Pro'
-        $proAnnual | Should -Be ([decimal]416.40) -Because '34.70 x 12, derived from the live price map'
+    It 'C5: RE-PINNED 2026-11-21 -- the legacy Teams Rooms Premium beside Teams Rooms Pro is a possible transition, not a duplicate' {
+        # RE-PINNED (owner ruling of 2026-11-21, follow-up 3 of the Teams Rooms rulings). BEFORE: this test was the control for the half of the rule that lets one Rooms licence be compared with
+        # another, and pinned "Teams Rooms Pro (fully covered by Teams Rooms Premium)" at 416.40, High (34.70 x 12): the legacy Premium has Rooms Pro's row and no price, so it could only be the
+        # provider. AFTER: Microsoft lets a legacy Teams Rooms licence run until its subscription ends and an overlap is expected while rooms move to the current licence, so when both are assigned
+        # 070 neither recommends removing Pro because the Premium appears to cover it nor reverses it and books the Premium as waste: the pair is never a duplicate, in either direction, and the
+        # account gets ONE Savings-0 review note (DUPLICATE_NOTE, Review, Tier 2) to confirm when the legacy subscription expires and whether the move is complete. The other half of the old control
+        # -- a Rooms licence is still compared with another that is not the legacy Premium -- is pinned in tests/RoomsFollowups070.Tests.ps1 (A13: Pro with its Entra ID P1 plan switched off beside
+        # Teams Rooms Standard is fully covered by it, 416.40), and so is the whole transition rule (both mailbox kinds, both assignment orders, the held path, the text).
         (Get-SkuMonthlyPrice 'MTR_PREM') | Should -Be ([decimal]0) -Because 'Teams Rooms Premium has no price row, so it can only be the provider'
         $run = Invoke-O70rAlone (New-O70rSeat -Skus @('MTR_PREM', 'Microsoft_Teams_Rooms_Pro'))
-        $dups = Get-O70rDuplicates $run.Recs
-        $dups.Count | Should -Be 1 -Because 'the half of the rule that lets one Rooms licence be compared with another'
-        $dups[0].Tag | Should -BeExactly 'DUPLICATE'
-        ((Get-O70rFlagged $dups) -join ',') | Should -BeExactly 'Microsoft_Teams_Rooms_Pro'
-        $dups[0].Savings | Should -Be $proAnnual
-        $expected = "Redundant with suite: $(Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro') (fully covered by $(Resolve-SkuFriendlyName 'MTR_PREM')). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($proAnnual.ToString('N2'))."
-        $dups[0].Text | Should -BeExactly $expected
+        (Get-O70rDuplicates $run.Recs).Count | Should -Be 0 -Because "the pair is never a duplicate: $(Get-O70rTexts $run.Recs)"
+        ((Get-O70rFlagged $run.Recs) -join ',') | Should -BeExactly '' -Because 'no card stamps either Rooms licence'
+        $notes = @($run.Recs | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' })
+        $notes.Count | Should -Be 1 -Because 'the account gets one review note'
+        $notes[0].Savings | Should -BeOfType ([decimal])
+        $notes[0].Savings | Should -Be ([decimal]0)
+        $notes[0].Confidence | Should -BeExactly 'Review'
+        $notes[0].Tier | Should -Be 2
+        $notes[0].Text | Should -Match 'Review possible Teams Rooms license transition'
     }
 
     # ---- The defect and its variants ------------------------------------------------------------------------------------------------------

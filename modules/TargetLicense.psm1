@@ -513,12 +513,22 @@ function Test-CoHeldProvider {
     # the target strips E5-tier DLP beside a held licence that provides it. The other plans this
     # helper is asked about (INTUNE_A, AAD_PREMIUM, AAD_PREMIUM_P2, ATP_ENTERPRISE) are the target of
     # no coverage alias, so they read exactly as before.
+    #
+    # A Teams Rooms licence is NEVER the co-held provider (owner ruling 2026-11-21, rooms follow-up 2).
+    # It is a DEVICE licence: the rows of Teams Rooms Pro and Premium name Entra ID P1, Intune and Teams
+    # Phone, and a person who keeps such a licence beside the base being replaced does not thereby keep
+    # those plans. Every caller asks about a person: Build-TargetLicenseModel reaches these readers only
+    # for a row Get-UserPopulation left Assessed, and that function leaves disabled, shared-mailbox and
+    # room or equipment rows out. The licence is skipped before anything about it is read, through
+    # Helpers' one set of the twelve part numbers (Test-SkuIsTeamsRoomsLicense), so a user licence held
+    # beside it (EMS, a standalone Entra ID P1) still counts.
     param([string[]]$HeldOthers, [string]$Plan, $SkuData)
     $si = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
     $cov = if ($SkuData -and $SkuData.ContainsKey('SkuCoverageAliases') -and $null -ne $SkuData.SkuCoverageAliases) { $SkuData.SkuCoverageAliases } else { @{} }
     $coverageOf = { param([string]$Token) if ($cov.ContainsKey($Token)) { [string]$cov[$Token] } else { $null } }
     foreach ($h in $HeldOthers) {
         if ([string]::IsNullOrWhiteSpace($h)) { continue }
+        if (Test-SkuIsTeamsRoomsLicense -Sku $h) { continue }
         $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
         if ($canon -eq $Plan -or $h -eq $Plan) { return $true }
         if ((& $coverageOf $h) -eq $Plan -or (& $coverageOf $canon) -eq $Plan) { return $true }

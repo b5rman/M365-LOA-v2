@@ -510,7 +510,11 @@
 
         # Compliance conflict: warn when removing license would LOSE CA/MDO coverage
         $complianceNote = ""
-        $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
+        # The note below warns that removing the licence would lose Conditional Access coverage the PERSON has, so the Entra ID P1 it names is read from the licences that cover the
+        # person: a Teams Rooms licence is a DEVICE licence, and the P1 in its row is not one (owner ruling 2026-11-21, rooms follow-up 2; Helpers' Get-LoaPersonalEffectiveSkuSet,
+        # which is the account's own set for a room device and for an account with no Teams Rooms licence). The Defender leg keeps the account's own set: no Teams Rooms row names it.
+        $personalSet050 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant
+        $hasEntraP1 = ($personalSet050.Contains("AAD_PREMIUM") -or $personalSet050.Contains("AAD_PREMIUM_P2"))
         $hasDefenderForO365 = ($ctx.EffectiveSkuSet.Contains("ATP_ENTERPRISE") -or $ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE"))
         if (($ctx.CaPolicies -and $hasEntraP1) -or ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365)) {
             $loseParts = @()
@@ -524,7 +528,7 @@
             # licence provides (removal), once naming what the replacement must carry.
             $keepParts = @()
             if ($ctx.CaPolicies -and $hasEntraP1) {
-                $caLabel = if ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2")) { "P2" } else { "P1" }
+                $caLabel = if ($personalSet050.Contains("AAD_PREMIUM_P2")) { "P2" } else { "P1" }
                 $loseParts += "Conditional Access (current license provides Entra ID $caLabel)"
                 # The REQUIREMENT stays P1 regardless of what the current stack provides
                 # (cubic PR #189 P2): this leg gates on general CA policy scope, which Entra
