@@ -516,10 +516,23 @@
             # first, the canonical base's only when the held spelling has no row of its own
             # (the PR #153 rule).
             $guestSiRows125 = if ($null -ne $guestSkuData125 -and $guestSkuData125.ContainsKey('SuiteIncludes')) { $guestSkuData125['SuiteIncludes'] } else { $null }
-            # ctx.EffectiveSkuSet, read by the supplier census below: the DISABLED-PLAN-AWARE
+            # The set the supplier census below filters its tokens through: the DISABLED-PLAN-AWARE
             # bundle view (the 080 RC5 / 050 BF-120 / 190 idiom), so a service plan the tenant
-            # has switched off inside a suite is never re-admitted by it.
-            $guestEffSet125 = $ctx.EffectiveSkuSet
+            # has switched off inside a suite is never re-admitted by it, read as the licences that
+            # cover THE ACCOUNT hold it (Helpers' Get-LoaPersonalEffectiveSkuSet; review finding B2 on
+            # scenario 110's Teams Rooms commit). ctx.EffectiveSkuSet is the union over every held
+            # licence, a Teams Rooms licence included, and a Teams Rooms licence is a DEVICE licence
+            # (owner rulings 2026-11-21 and 2026-11-22): its plans cover a room device and no one else,
+            # and a guest-typed room that holds one has already returned its own card at the top of
+            # this scenario, so a Teams Rooms licence met below is on an account the audit does not know
+            # to be a room device. Read through the union, the Entra ID P1 of that licence would pass the
+            # token filter for a licence whose OWN P1 plan is switched off, and the account would read as
+            # supplied with P1 by the very licence it lacks P1 on. An account holding no Teams Rooms
+            # licence gets a copy of ctx.EffectiveSkuSet, so every other seat reads exactly as before,
+            # and a $null set (a fixture that never built one) stays $null, which filters no token (the
+            # census below says why).
+            $guestEffSet125 = $null
+            if ($null -ne $ctx.EffectiveSkuSet) { $guestEffSet125 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant }
             $replacedSkus125 = @($ctx.SkuList | Where-Object { $_ -notin $guestClaimedSkus })
             $guestPaidStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
             # Free/authored-zero SKUs survive this cost-removal assessment. They are the only
@@ -647,8 +660,8 @@
             # the account do not supply Defender coverage. Its sibling Microsoft 365 Defender
             # Suite for Frontline Workers -- same shape, same seat, but WITH a profile whose
             # MdoP1 is true -- was correct throughout. So bundle evidence counts too, through the
-            # DISABLED-PLAN-AWARE ctx.EffectiveSkuSet (the 080 RC5 / 050 BF-120 / 190 idiom): a
-            # service plan the tenant has switched off inside a suite is never re-admitted by it.
+            # DISABLED-PLAN-AWARE set built above ($guestEffSet125: ctx.EffectiveSkuSet read as the licences that cover the account hold it; the 080 RC5 /
+            # 050 BF-120 / 190 idiom): a service plan the tenant has switched off inside a suite is never re-admitted by it.
             #
             # THE DISABLED-PLAN GUARD COVERS THE TOKEN LEG ONLY, said exactly rather than left to
             # be read off the sentence above. Merge-UserCapabilities answers from the catalogue's
@@ -729,6 +742,15 @@
                     if ($_sTok -ieq 'AAD_PREMIUM' -or $_sTok -ieq 'AAD_PREMIUM_P2') { $_sP1 = $true }
                     if ($_sTok -ieq 'ATP_ENTERPRISE') { $_sMdo = $true }
                 }
+                # A TEAMS ROOMS LICENCE IS NO SUPPLIER OF THIS ACCOUNT'S ENTRA ID P1 (owner rulings 2026-11-21 and 2026-11-22; review finding B2 on scenario 110's Teams Rooms
+                # commit). It is a DEVICE licence: the catalogue rows of Teams Rooms Pro and Premium name Entra ID P1 for the room device, a guest-typed room that holds one has
+                # already returned its own card at the top of this scenario, and a Teams Rooms licence met here is therefore on an account the audit does not know to be a room
+                # device, where its P1 covers nobody. Handing it back creates no replacement obligation, and counting it as the supplier priced one anyway -- a guest with a mailbox
+                # on Plan 1 and Teams Rooms Pro in Conditional Access scope booked 339.48 here, the whole account less an Entra ID P1 and a Plan 1, beside the 76.92 that
+                # 110-ComplianceGaps books for the same P1. Both views read this list, so the whole-account route, the residual route and the sentences that say what is supplied
+                # stay one story. Only the P1 answer is cleared: the licence is still paid for and still in the stack, and no Teams Rooms row names Defender for Office 365 or an
+                # archive plan (tests/RoomsWholeAccountReads.Tests.ps1 reads the catalogue), so the other two answers are what they were.
+                if ($_sP1 -and (Test-SkuIsTeamsRoomsLicense -Sku $_sClean)) { $_sP1 = $false }
                 if ($_sP1)  { [void]$guestP1SupplierSkus125.Add($_sSku) }
                 if ($_sMdo) { [void]$guestMdoSupplierSkus125.Add($_sSku) }
                 if ($_sArc) { [void]$guestArchiveSupplierSkus125.Add($_sSku) }
@@ -978,7 +1000,10 @@
             # into both arms so the two cards cannot drift apart.
             #
             # The CA sentence points at 110-ComplianceGaps because 110 really does price that P1
-            # on this row (its CA gap does not exclude guests). The MDO sentence deliberately does
+            # on this row (its CA gap does not exclude guests); where the only Entra ID P1 on the
+            # account comes with a Teams Rooms licence and the audit cannot tell a room device from
+            # this account, 110 names the P1 at Review and quotes its figure in prose instead of
+            # pricing it. The MDO sentence deliberately does
             # NOT: 110:152 ends `-and -not $ctx.IsGuest`, so for a guest the requirement is stated
             # here or nowhere.
             $guestLaneSplitParts125 = [System.Collections.Generic.List[string]]::new()

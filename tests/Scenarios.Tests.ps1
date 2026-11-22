@@ -80580,17 +80580,27 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g1[0].Savings | Should -Be ([decimal]84.00) -Because '104.76 less the 20.76 Defender for Office 365 P1'
         }
 
-        It 'R7-1: the Conditional Access half has a live spelling too -- Teams Rooms Pro, priced, profileless, and carrying Entra ID P1 in its row' {
+        It 'R7-1: the Conditional Access half has a live spelling too -- Teams Rooms Pro, priced, profileless, and carrying Entra ID P1 in its row: a DEVICE licence, so no supplier of the guest (re-pinned, review finding B2)' {
             # The CA twin, measured rather than synthesised: of the 670 spellings the catalogue
             # names or prices, exactly three carry AAD_PREMIUM in a bundle row while having no
             # capability profile (the two Teams Rooms ones and, since 2026-10-03, Microsoft 365
-            # Business Premium Donation), and only this one is priced. Without the token term the seat
-            # reads "nothing here supplies Entra ID P1", takes the whole-account arm and books
-            # 416.40; with it the need is supplied, the shortcut stays off, and master's own
-            # leg condition prices the replacement.
+            # Business Premium Donation), and only this one is priced.
             #
-            # MUTANT: drop the `-or $guestStackHasEntraP1Token125` term and this books 416.40
-            # at Tier 1.
+            # RE-PINNED 2026-11-22 (review finding B2 on the scenario 110 commit that priced the
+            # Conditional Access gap of an account whose only P1 comes with a Teams Rooms licence;
+            # owner rulings of 2026-11-21 and 2026-11-22). This It used to pin the opposite reading:
+            # the token term made the Rooms licence the P1 supplier, the shortcut stayed off and the
+            # replacement was priced (339.48 at Tier 2). A Teams Rooms licence is a DEVICE licence
+            # whose P1 covers a room device and nobody else, and a guest-typed room that holds one
+            # has left this scenario before the census (GUEST_ROOM_REVIEW), so a Rooms licence met
+            # here is on a guest that is no room device: nothing on the seat supplies Entra ID P1,
+            # handing the licence back owes no replacement, and the guest's own gap is
+            # 110-ComplianceGaps' to price in the compliance column (netting the P1 here as well
+            # deducted the same euros twice). The seat takes the covered-outright arm. The token term
+            # keeps its live spelling in the control below, on a licence that is no Rooms licence.
+            #
+            # MUTANT: drop the Teams Rooms clearing of the census's P1 answer and this books 339.48
+            # at Tier 2, the figure from before the finding.
             (Get-PlanCapabilities 'Microsoft_Teams_Rooms_Pro') | Should -BeNullOrEmpty
             @($script:minimalSkuData.SuiteIncludes['Microsoft_Teams_Rooms_Pro']) | Should -Contain 'AAD_PREMIUM'
             (Get-SkuMonthlyPrice -Sku 'Microsoft_Teams_Rooms_Pro') | Should -BeGreaterThan 0
@@ -80598,11 +80608,44 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $ctx.AnnualCost | Should -Be ([decimal]416.40)
             ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
                 -Because 'non-vacuity: the profile really cannot answer for this spelling'
+            $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue `
+                -Because 'non-vacuity: the account''s own set does hold the P1 of the Rooms row -- the input the census used to take for a supplier'
+            $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -BeOfType ([decimal])
+            $g[0].Savings | Should -Be $ctx.AnnualCost
+            $g[0].Savings | Should -Be ([decimal]416.40)
+            $g[0].Text | Should -Match 'are not supplied by the licenses held on it'
+            $g[0].Text | Should -Not -Match 'review whether replacing with'
+        }
+
+        It 'R7-1 CONTROL (review finding B2): the P1 token leg of the census still has a live spelling that is no Teams Rooms licence -- Security and Compliance for Frontline Workers, priced, profileless, carrying Entra ID P2 in its row alone' {
+            # The Teams Rooms spelling the It above used for this half has left the census, so the
+            # token leg needs a live spelling of its own. This add-on is priced, has no capability
+            # profile and names AAD_PREMIUM_P2 in its bundle row (the census reads P2 as P1): without
+            # the token term the seat reads "nothing here supplies Entra ID P1", takes the
+            # whole-account arm and books 180.00 at Tier 1; with it the need is supplied, the
+            # shortcut stays off, and the replacement is priced.
+            #
+            # MUTANT: drop the token leg of the census (the AAD_PREMIUM / AAD_PREMIUM_P2 token read)
+            # and this books 180.00 at Tier 1.
+            (Get-PlanCapabilities 'M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeNullOrEmpty `
+                -Because 'non-vacuity: the profile cannot answer for this spelling'
+            @($script:minimalSkuData.SuiteIncludes['M365_SECURITY_COMPLIANCE_FOR_FLW']) | Should -Contain 'AAD_PREMIUM_P2' `
+                -Because 'and its bundle row names the P2 that covers Conditional Access'
+            (Test-SkuIsTeamsRoomsLicense -Sku 'M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeFalse
+            (Get-SkuMonthlyPrice -Sku 'M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeGreaterThan 0
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_SECURITY_COMPLIANCE_FOR_FLW')) -NoMailbox -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]180.00)
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
+                -Because 'non-vacuity: the capability read really is the one that cannot decide this'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -BeOfType ([decimal])
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1, 2))
-            $g[0].Savings | Should -Be ([decimal]339.48)
+            $g[0].Savings | Should -Be ([decimal]103.08)
             $g[0].Text | Should -Not -Match 'are not supplied by the licenses held on it'
         }
 

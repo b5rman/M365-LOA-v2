@@ -162,17 +162,20 @@
         # a hand-built context whose set was written apart from its SkuList out of state 3). Exclusive with the state-2 test above, which needs the account's set WITHOUT P1. It carries no
         # sign-in-blocked term of its own: a licensed account whose sign-in is blocked has left at the top of Evaluate, and state 3 needs a held licence.
         $_hasCaRoomsOnly = ($ctx.CaPolicies -and $hasEntraP1 -and -not $personHasEntraP1 -and $roomsP1Skus110.Count -gt 0 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
-        # CAN THE AUDIT TELL A ROOM DEVICE FROM THIS ACCOUNT? (owner ruling 2026-11-22.) State 3 is the account whose only Entra ID P1 comes with a Teams Rooms licence, and a Teams Rooms licence is a
-        # DEVICE licence: its P1 covers a room device's sign-ins and nobody else's. Where the audit KNOWS this account is not a room device, a Rooms licence alone is no reason to withhold anything: the
-        # account has the same Conditional Access gap as the same account without the licence and gets that gap's card (state 2's: tag, tier, confidence, ComplianceCost and Priority), plus one
-        # sentence naming the Rooms licence. The audit knows when it READ this account's mailbox type: ctx.MailboxType is filled only by the Exchange Online mailbox sweep, so a value there means Exchange
-        # was connected and the sweep returned this account, and IsRoomOrEquipment is derived from that same field, so for a room it is already true and the scenario has left at the top. It also knows
-        # when the recipient sweep ran and found no mailbox object at all (ctx.MailboxLocation 'None', which Helpers' Get-LoaMailboxLocation gives an account with no record only when the sweep loaded): a
-        # Teams Rooms device signs in with a room mailbox, so an account with none is no device account. Everywhere else IsRoomOrEquipment is false for want of evidence, not for lack of a room, and the
-        # audit cannot say whom the policy protects: a run without Exchange (-SkipEXO, a failed connection, an empty sweep), an account the sweep did not return, and a mailbox the recipient sweep places
-        # on-premises (a hybrid room mailbox reaches Exchange Online as a MailUser, which Get-LoaMailboxLocation records as not separable from a person's). There the card stays the Review card of state 3
-        # -- P1 withheld, ComplianceCost 0, Priority 282 -- as it was.
-        $deviceKnown110 = [bool]((("$($ctx.MailboxType)").Trim()) -or ($ctx.MailboxLocation -eq 'None'))
+        # CAN THE AUDIT TELL A ROOM DEVICE FROM THIS ACCOUNT? (owner ruling 2026-11-22, and the review finding on the first draft of this predicate.) State 3 is the account whose only Entra ID P1
+        # comes with a Teams Rooms licence, and a Teams Rooms licence is a DEVICE licence: its P1 covers a room device's sign-ins and nobody else's. The ruling prices the gap of an account the audit
+        # KNOWS to be a person's or a shared mailbox exactly as the same account without the licence, and keeps the Review card where the audit cannot establish whom the policy protects. The audit
+        # establishes it one way: ctx.MailboxType is filled only by the Exchange Online mailbox sweep, so a value there means Exchange was connected and the sweep returned this account with a mailbox
+        # type, and IsRoomOrEquipment is derived from that same field, so for a room it is already true and the scenario has left at the top. Where the type was read and the account is no room, a
+        # Rooms licence alone is no reason to withhold anything: the account has the same Conditional Access gap as the same account without the licence and gets that gap's card (state 2's: tag,
+        # tier, confidence, ComplianceCost and Priority), plus one sentence naming the Rooms licence.
+        # NO MAILBOX OBJECT ESTABLISHES NOTHING, and that is the one reading this predicate does not make. The catalogue row of Teams Rooms Pro names no Exchange plan, so holding that licence gives an
+        # account no mailbox, and a missing mailbox object does not separate a device account from a person's; Helpers' Get-LoaMailboxLocation also says 'None' for a Microsoft 365 Group's mailbox, for a
+        # recipient that is not a mailbox, and for an account with no record at all once the recipient sweep loaded. So a 'None' names no beneficiary. Everywhere the mailbox type was not read,
+        # IsRoomOrEquipment is false for want of evidence, not for lack of a room: a run without Exchange (-SkipEXO, a failed connection, an empty sweep), an account the sweep did not return, an account
+        # with no mailbox object, and a mailbox the recipient sweep places on-premises (a hybrid room mailbox reaches Exchange Online as a MailUser, which Get-LoaMailboxLocation records as not separable
+        # from a person's). There the card stays the Review card of state 3 -- P1 withheld, ComplianceCost 0, Priority 282 -- as it was before the 2026-11-22 ruling.
+        $deviceKnown110 = [bool](("$($ctx.MailboxType)").Trim())
         $_hasCaReview = ($_hasCaRoomsOnly -and -not $deviceKnown110)
         # The known case takes state 2's branches below. It needs no sign-in-blocked term of its own, for the reason state 3 has none: it needs a held licence, and a licensed account whose sign-in is blocked has left at the top.
         if ($_hasCaRoomsOnly -and $deviceKnown110) { $_hasCaGap = $true }
