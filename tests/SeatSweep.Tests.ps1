@@ -4859,7 +4859,7 @@ Describe 'SeatSweep.Grid.psd1 -- the Intune app-protection evidence traits and s
             @($script:miGrid.Shapes[$name]) | Should -Be @($expected[$name]) -Because "$name is exactly these traits, in this order"
         }
         @($script:miGrid.Shapes.Keys | Where-Object { @($script:miGrid.Shapes[$_]) -contains 'exoUnverified' } | Sort-Object) |
-            Should -Be @('nonGuestEmailOnlyExoUnv', 'nonGuestEmailOnlyExoUnvMamCovered', 'nonGuestEmailOnlyExoUnvMamUnknownScope') -Because 'no other seat is unverified'
+            Should -Be @('gNoMbxExoNotCollected', 'nonGuestEmailOnlyExoUnv', 'nonGuestEmailOnlyExoUnvMamCovered', 'nonGuestEmailOnlyExoUnvMamUnknownScope') -Because 'no other seat is unverified; gNoMbxExoNotCollected (2026-11-22) is the guest of scenario 125''s classification review on a run without Exchange and holds no licence 256 reads'
     }
     It 'states each trait''s evidence as its name says: the flags, the count, the failure reason, the lists, and who is in which set' {
         # Each row is one state of the collector's result for the Base account. The five fields a reader decides on are required; AllUsers lists the all-users policies as the UPNs each
