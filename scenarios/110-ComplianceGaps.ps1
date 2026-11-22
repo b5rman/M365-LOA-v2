@@ -57,8 +57,10 @@
         # Conditional Access test below therefore has three states for an account in CA scope:
         #   1. a licence that covers the person supplies P1 or P2 -> no gap, as always;
         #   2. no licence on the account supplies it -> the gap card, unchanged;
-        #   3. only a Teams Rooms licence supplies it -> the audit cannot establish who that Entra ID P1 is for, so the card is emitted under the tag state 2 would give it, at Review, with
-        #      the Entra ID P1 amount WITHHELD (ComplianceCost carries no P1 figure -- on the combined card the MDO part stays -- and the figure appears only in conditional prose).
+        #   3. only a Teams Rooms licence supplies it -> a Teams Rooms licence is a DEVICE licence, so whom that Entra ID P1 covers depends on whether the account is a room device. Where the audit
+        #      KNOWS it is not ($deviceKnown110 below) the account has state 2's gap and gets state 2's card, with one sentence naming the Rooms licence; where it cannot tell, the card is emitted
+        #      under the tag state 2 would give it, at Review, with the Entra ID P1 amount WITHHELD (ComplianceCost carries no P1 figure -- on the combined card the MDO part stays -- and the
+        #      figure appears only in conditional prose).
         # A room device never gets here (the exit at the top). No Teams Rooms row names Entra ID P2, Governance, the Suite or Defender for Office 365 (pinned against the catalogue in
         # tests/RoomsFollowupsGapsAndPlan.Tests.ps1), so the PIM, risk-based and MDO predicates below keep reading the account's own set.
         $personalSet110 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant
@@ -157,9 +159,23 @@
         # top of Evaluate; this closes the disabled+unlicensed hole (planting.results).
         if (-not $ctx.IsAccountEnabled) { $_hasCaGap = $false }
         # State 3: every other term of the CA gap holds, the account's set has P1 and the person's has not, and a held Teams Rooms licence really carries it live (the last term keeps
-        # a hand-built context whose set was written apart from its SkuList out of state 3). Exclusive with $_hasCaGap, which needs the account's set WITHOUT P1. It carries no
+        # a hand-built context whose set was written apart from its SkuList out of state 3). Exclusive with the state-2 test above, which needs the account's set WITHOUT P1. It carries no
         # sign-in-blocked term of its own: a licensed account whose sign-in is blocked has left at the top of Evaluate, and state 3 needs a held licence.
-        $_hasCaReview = ($ctx.CaPolicies -and $hasEntraP1 -and -not $personHasEntraP1 -and $roomsP1Skus110.Count -gt 0 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
+        $_hasCaRoomsOnly = ($ctx.CaPolicies -and $hasEntraP1 -and -not $personHasEntraP1 -and $roomsP1Skus110.Count -gt 0 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
+        # CAN THE AUDIT TELL A ROOM DEVICE FROM THIS ACCOUNT? (owner ruling 2026-11-22.) State 3 is the account whose only Entra ID P1 comes with a Teams Rooms licence, and a Teams Rooms licence is a
+        # DEVICE licence: its P1 covers a room device's sign-ins and nobody else's. Where the audit KNOWS this account is not a room device, a Rooms licence alone is no reason to withhold anything: the
+        # account has the same Conditional Access gap as the same account without the licence and gets that gap's card (state 2's: tag, tier, confidence, ComplianceCost and Priority), plus one
+        # sentence naming the Rooms licence. The audit knows when it READ this account's mailbox type: ctx.MailboxType is filled only by the Exchange Online mailbox sweep, so a value there means Exchange
+        # was connected and the sweep returned this account, and IsRoomOrEquipment is derived from that same field, so for a room it is already true and the scenario has left at the top. It also knows
+        # when the recipient sweep ran and found no mailbox object at all (ctx.MailboxLocation 'None', which Helpers' Get-LoaMailboxLocation gives an account with no record only when the sweep loaded): a
+        # Teams Rooms device signs in with a room mailbox, so an account with none is no device account. Everywhere else IsRoomOrEquipment is false for want of evidence, not for lack of a room, and the
+        # audit cannot say whom the policy protects: a run without Exchange (-SkipEXO, a failed connection, an empty sweep), an account the sweep did not return, and a mailbox the recipient sweep places
+        # on-premises (a hybrid room mailbox reaches Exchange Online as a MailUser, which Get-LoaMailboxLocation records as not separable from a person's). There the card stays the Review card of state 3
+        # -- P1 withheld, ComplianceCost 0, Priority 282 -- as it was.
+        $deviceKnown110 = [bool]((("$($ctx.MailboxType)").Trim()) -or ($ctx.MailboxLocation -eq 'None'))
+        $_hasCaReview = ($_hasCaRoomsOnly -and -not $deviceKnown110)
+        # The known case takes state 2's branches below. It needs no sign-in-blocked term of its own, for the reason state 3 has none: it needs a held licence, and a licensed account whose sign-in is blocked has left at the top.
+        if ($_hasCaRoomsOnly -and $deviceKnown110) { $_hasCaGap = $true }
 
         # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO
         # guidance. SHARED_MAILBOX_RETAIN (DR-016/D3) keeps the pre-split suppression
@@ -196,6 +212,12 @@
         # short fixed vocabulary (Safe Links, Safe Attachments, Anti-Phish), not the
         # data-driven run-on the owner flagged.
         $caNameSentences = Format-PolicyNameBulletSentences -Names $caNames -PolicyKind 'CA'
+        # A gap card for an account whose only Entra ID P1 comes with a Teams Rooms licence says where that P1 comes from and whom it covers, in one sentence between the policy names and the requirement.
+        # Empty for every other gap card, which therefore reads as it always did.
+        $roomsClause110 = ''
+        if ($_hasCaGap -and $_hasCaRoomsOnly) {
+            $roomsClause110 = "The only Entra ID P1 on the account comes with Teams Rooms licensing ($(Format-LicenseNameList -Skus $roomsP1Skus110)), which covers the room device and not this account. "
+        }
 
         if ($_hasCaGap -and $_hasMdoGap) {
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
@@ -209,7 +231,7 @@
             # inflate the count used to justify buying the add-on (mirrors the exclusion
             # already applied at :134 and in 010/028/030/040/135/271).
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no Entra ID P1 or MDO P1 entitlement. ${caNameSentences}Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no Entra ID P1 or MDO P1 entitlement. ${caNameSentences}${roomsClause110}Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaGap) {
@@ -217,7 +239,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}${roomsClause110}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaReview -and $_hasMdoGap) {

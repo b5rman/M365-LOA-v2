@@ -12,8 +12,10 @@ using module ..\modules\Classes.psm1
 #       supplies; the account's own set for a room device and for an account that holds no Teams Rooms licence (the equality pin, through the real Build-UserContext over a spread of stacks and
 #       plan-off traits).
 #   C2  Scenario 110's three states for an account in Conditional Access scope: (1) a licence that covers the person supplies P1 -> no card; (2) no licence supplies it -> the ordinary gap card,
-#       byte for byte; (3) only a Teams Rooms licence supplies it -> the SAME tag at Review with the Entra ID P1 amount withheld (on the combined card only the MDO part is priced), its figure only
-#       in conditional prose, and no booked badge on the rendered card.
+#       byte for byte; (3) only a Teams Rooms licence supplies it -> where the audit read the account's mailbox type (or found that it has no mailbox) the account has the twin's gap, and the card is
+#       the twin's gap card plus ONE sentence naming the Rooms licence (owner ruling 2026-11-22); where it cannot tell a room device from the account (no Exchange on the run, a mailbox the sweep did
+#       not return, an on-premises one) the SAME tag at Review with the Entra ID P1 amount withheld (on the combined card only the MDO part is priced), its figure only in conditional prose, and no
+#       booked badge on the rendered card.
 #   C3  TargetLicense's Test-CoHeldProvider never reads a Teams Rooms licence as the co-held provider: the plan's Entra ID P1 add-back and its INTUNE_ENTITLEMENT disclosure on E3 beside a Rooms
 #       licence equal the twin's. Get-TeamsDependentAddonNote was traced and needed no change (tested as read).
 #   C4  Scenario 150's Cloud PC prerequisites and 050's Conditional Access note read the same set: the Rooms seat reads like its twin without the Rooms licence, no figure moves.
@@ -106,7 +108,8 @@ BeforeAll {
             [int]$SignInDaysAgo = 20,
             [int]$MailboxMb = 10,
             [switch]$WebApps,
-            [switch]$CloudPcLoaded
+            [switch]$CloudPcLoaded,
+            [switch]$NoExchange
         )
         $isRoomKind = ($Mailbox -in @('RoomMailbox', 'EquipmentMailbox'))
         $upn = if ($isRoomKind) { 'room@contoso.com' } else { 'user@contoso.com' }
@@ -131,7 +134,8 @@ BeforeAll {
             $inventory.UserDisabledPlansMap[$upn] = $maps.Flat
             if ($PerLicence) { $inventory.UserLicenseOffTokensMap = @{ $upn = $maps.OffMap } }
         }
-        $inventory.LkpMailboxType[$upn] = $Mailbox
+        # -NoExchange is a run with -SkipEXO: no sweep ran, so the account has no mailbox type or recipient record and the tenant says Exchange was not read.
+        if ($NoExchange) { $inventory.RecipientSweepLoaded = $false } else { $inventory.LkpMailboxType[$upn] = $Mailbox }
         $signInStamp = $script:rfcNow.AddDays(-$SignInDaysAgo).ToString('yyyy-MM-ddTHH:mm:ssZ')
         $inventory.LkpSignIn[$upn] = @{ lastSignInDateTime = $signInStamp; lastNonInteractiveSignInDateTime = $signInStamp }
         $lookups = @{ ActiveUser = @{}; M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Mailbox = @{}; EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{} }
@@ -142,7 +146,7 @@ BeforeAll {
         $tenant = @{
             SkuData = $script:rfcSku; AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10; TenantFamily = 'Enterprise'
-            UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
+            UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = (-not $NoExchange); ExoDataPopulated = (-not $NoExchange); CaDataLoaded = $true
             B2bGuestsCovered = $B2bCovered
         }
         if ($CloudPcLoaded) { $tenant.CloudPcUsageLoaded = $true }
@@ -259,6 +263,42 @@ BeforeAll {
         foreach ($sentence in (Get-RfcSentences -Text $text)) {
             @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Where : a bullet of the dashboards is at most 40 words -- $sentence"
             $sentence | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Where : no sentence opens on a pronoun -- $sentence"
+        }
+        return $card
+    }
+
+    # A state-3 card on an account the audit KNOWS is not a room device (owner ruling 2026-11-22): the gap card of the same account without the Rooms licence -- tag, tier, confidence, both figures, priority,
+    # category, stamp -- and a text that is the twin's with ONE sentence added, between the policy names and the requirement, which names the Rooms licence and says it covers the room device and not this account.
+    function script:Assert-RfcRoomsGapCard {
+        param($Run, $TwinRun, [string]$Tag, [string]$RoomsNames, [decimal]$Cost, [string]$Where)
+        $cards = Get-RfcCaCards -Recs $Run.Recs
+        $cards.Count | Should -Be 1 -Because "$Where : exactly one Conditional Access card -- $(Get-RfcTexts $Run.Recs)"
+        $twinCards = Get-RfcCaCards -Recs $TwinRun.Recs
+        $twinCards.Count | Should -Be 1 -Because "$Where : non-vacuity, the twin has its gap card -- $(Get-RfcTexts $TwinRun.Recs)"
+        $card = $cards[0]; $twinCard = $twinCards[0]
+        $card.Tag | Should -BeExactly $Tag -Because "$Where : the tag"
+        $card.Tag | Should -BeExactly $twinCard.Tag -Because "$Where : the twin's tag"
+        $card.Confidence | Should -BeExactly 'High' -Because "$Where : the gap is a finding, not a review"
+        $card.Confidence | Should -BeExactly $twinCard.Confidence
+        $card.Tier | Should -Be 3
+        $card.Tier | Should -Be $twinCard.Tier
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be ([decimal]0) -Because "$Where : the card books no saving"
+        $card.ComplianceCost | Should -BeOfType ([decimal])
+        $card.ComplianceCost | Should -Be $Cost -Because "$Where : the gap is priced from the price map"
+        $card.ComplianceCost | Should -Be ([decimal]$twinCard.ComplianceCost) -Because "$Where : the twin's compliance cost"
+        $card.Priority | Should -Be ([int]$twinCard.Priority) -Because "$Where : the twin's priority, so the card competes for the row's category as the twin's does"
+        $card.Priority | Should -Be 110 -Because "$Where : the scenario's own priority, not the informational band"
+        $card.Category | Should -BeExactly $twinCard.Category
+        (Get-RfcFlagged $card) | Should -BeExactly (Get-RfcFlagged $twinCard)
+        $sentence = "The only Entra ID P1 on the account comes with Teams Rooms licensing ($RoomsNames), which covers the room device and not this account. "
+        ([regex]::Matches([string]$card.Text, [regex]::Escape($sentence))).Count | Should -Be 1 -Because "$Where : the sentence that names the Rooms licence stands once -- $($card.Text)"
+        ([string]$card.Text).Replace($sentence, '') | Should -BeExactly ([string]$twinCard.Text) -Because "$Where : the text is the twin's with that one sentence added"
+        ([string]$card.Text) | Should -Not -Match 'is not counted as a person|Consider confirming whether a person uses this account' -Because "$Where : the Review wording of the undetermined case is absent"
+        ([string]$card.Text) | Should -Not -Match '^[A-Z_]{3,}:' -Because "$Where : no ALL-CAPS tag prefix"
+        foreach ($part in (Get-RfcSentences -Text ([string]$card.Text))) {
+            @($part -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Where : a bullet of the dashboards is at most 40 words -- $part"
+            $part | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Where : no sentence opens on a pronoun -- $part"
         }
         return $card
     }
@@ -459,31 +499,54 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
     }
 
     # ---- STATE 3: only a Teams Rooms licence supplies the Entra ID P1 ------------------------------------------------------------------------------------------------
-    It 'state 3: a person holding <Rooms> beside Exchange Online Plan 1 gets the review card under the tag the gap would carry, at Review, with no P1 amount and the figure only in prose; the row books no compliance cost' -ForEach @(
+    # 2026-11-22 (owner ruling): where the audit KNOWS the account is not a room device -- it read the mailbox type -- the account has the twin's gap and gets the twin's card, priced; the Review card is
+    # for the account the audit cannot tell from a room device (tested below with a run that has no Exchange).
+    It 'state 3, the mailbox type read: a person holding <Rooms> beside Exchange Online Plan 1 gets the gap card of the same person without it -- High, the P1 annual figure, Priority 110 -- plus one sentence naming the Rooms licence; the row books the compliance cost' -ForEach @(
         @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Name = 'Microsoft Teams Rooms Pro' }
         @{ Rooms = 'MTR_PREM'; Name = 'Teams Rooms Premium' }
     ) {
         (Resolve-SkuFriendlyName $Rooms) | Should -BeExactly $Name -Because 'non-vacuity: the name the card prints is the catalogue''s'
         @($script:rfcSku.SuiteIncludes[$Rooms]) | Should -Contain 'AAD_PREMIUM' -Because "non-vacuity: the $Rooms row names Entra ID P1"
+        $twin = Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') }
         $r = Get-RfcRun -Key "state3-$Rooms" -Build { New-RfcSeat -Skus @($Rooms, 'EXCHANGESTANDARD') }
         $r.Seat.Ctx.IsRoomOrEquipment | Should -BeFalse
+        $r.Seat.Ctx.MailboxType | Should -BeExactly 'UserMailbox' -Because 'non-vacuity: the Exchange sweep returned the mailbox type, so the account is known not to be a room device'
         $r.Seat.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because 'a policy is in scope'
-        $null = Assert-RfcReviewCard -Run $r.Run -Tag 'CA_COMPLIANCE' -RoomsNames $Name -Cost ([decimal]0) -Where "$Rooms + Plan 1"
-        $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0].Text | Should -Match '^User is targeted by 1 Conditional Access policy\. CA policy 1 of 1: "Test CA Policy"\. '
-        Assert-RfcRow -Run $r.Run -Savings 0 -Compliance 0 -Where "$Rooms + Plan 1"
+        $null = Assert-RfcRoomsGapCard -Run $r.Run -TwinRun $twin.Run -Tag 'CA_COMPLIANCE' -RoomsNames $Name -Cost $script:rfcP1Annual -Where "$Rooms + Plan 1"
+        $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0].Text | Should -Match '^User is targeted by 1 Conditional Access policy but has no Entra ID P1 entitlement\. CA policy 1 of 1: "Test CA Policy"\. '
+        Assert-RfcRow -Run $r.Run -Savings 0 -Compliance $script:rfcP1Annual -Where "$Rooms + Plan 1"
+        $r.Run.Row.'Assessment Category' | Should -BeExactly $twin.Run.Row.'Assessment Category' -Because 'the gap card (Priority 110) takes the primary slot from 205''s card exactly as it does on the twin'
+        $r.Run.Row.'Assessment Category' | Should -BeExactly 'Compliance Gap'
+        @("$($r.Run.Row.'All Tags')" -split '\s*;\s*') | Should -Contain 'CA_COMPLIANCE'
+        $r.Run.Row.'Assessment Confidence' | Should -BeExactly 'High'
+    }
+
+    It 'state 3, the audit cannot tell a room device from the account (a run without Exchange): a person holding <Rooms> beside Plan 1 keeps the Review card -- under the gap''s tag, at Review, no P1 amount, Priority 282, the figure only in prose; the row books no compliance cost' -ForEach @(
+        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Name = 'Microsoft Teams Rooms Pro' }
+        @{ Rooms = 'MTR_PREM'; Name = 'Teams Rooms Premium' }
+    ) {
+        $r = Get-RfcRun -Key "state3-noexo-$Rooms" -Build { New-RfcSeat -Skus @($Rooms, 'EXCHANGESTANDARD') -NoExchange }
+        $r.Seat.Ctx.IsRoomOrEquipment | Should -BeFalse -Because 'non-vacuity: false for want of evidence -- no Exchange sweep ran'
+        $r.Seat.Ctx.MailboxType | Should -BeExactly '' -Because 'the mailbox type was never read'
+        $r.Seat.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because 'a policy is in scope'
+        $null = Assert-RfcReviewCard -Run $r.Run -Tag 'CA_COMPLIANCE' -RoomsNames $Name -Cost ([decimal]0) -Where "$Rooms + Plan 1, no Exchange"
+        $card = $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0]
+        $card.Text | Should -Match '^User is targeted by 1 Conditional Access policy\. CA policy 1 of 1: "Test CA Policy"\. '
+        $card.Category | Should -BeExactly 'Compliance Gap' -Because 'the card keeps the category of the licensed gap; the unlicensed category is for an account with no licence'
+        $card.Priority | Should -Be 282 -Because 'a card with no saving and no compliance cost sits in the informational band, so it cannot win the primary slot over a card that books money'
+        Assert-RfcRow -Run $r.Run -Savings 0 -Compliance 0 -Where "$Rooms + Plan 1, no Exchange"
         $r.Run.Row.'Assessment Category' | Should -BeExactly 'Exchange Kiosk Candidate' -Because 'the row keeps the category master gave it (205''s card on the Plan 1): the review card, with no saving and no cost, does not take the primary slot'
-        $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0].Category | Should -BeExactly 'Compliance Gap' -Because 'the card keeps the category of the licensed gap; the unlicensed category is for an account with no licence'
-        $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0].Priority | Should -Be 282 -Because 'a card with no saving and no compliance cost sits in the informational band, so it cannot win the primary slot over a card that books money'
         @("$($r.Run.Row.'All Tags')" -split '\s*;\s*') | Should -Contain 'CA_COMPLIANCE'
         $r.Run.Row.'Assessment Confidence' | Should -BeExactly 'Review'
     }
 
     It 'state 3 names every Teams Rooms licence that carries the P1 live, and only those: Pro beside the legacy Premium names both; Pro with its own P1 plan off beside Premium names Premium alone' {
+        $twin = Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') }
         $both = Get-RfcRun -Key 'state3-two' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM', 'EXCHANGESTANDARD') }
-        $null = Assert-RfcReviewCard -Run $both.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro and Teams Rooms Premium' -Cost ([decimal]0) -Where 'Pro + Premium'
+        $null = Assert-RfcRoomsGapCard -Run $both.Run -TwinRun $twin.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro and Teams Rooms Premium' -Cost $script:rfcP1Annual -Where 'Pro + Premium'
         $proOff = Get-RfcRun -Key 'state3-proOff' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM', 'EXCHANGESTANDARD') -Off @{ Microsoft_Teams_Rooms_Pro = @('AAD_PREMIUM') } }
         $proOff.Seat.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because 'non-vacuity: Premium still carries P1 live'
-        $null = Assert-RfcReviewCard -Run $proOff.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Teams Rooms Premium' -Cost ([decimal]0) -Where 'Pro with P1 off + Premium'
+        $null = Assert-RfcRoomsGapCard -Run $proOff.Run -TwinRun $twin.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Teams Rooms Premium' -Cost $script:rfcP1Annual -Where 'Pro with P1 off + Premium'
         # a Rooms licence with its P1 switched off and nothing else carrying it: the account's own set has no P1 at all -> state 2, the ordinary gap
         $onlyOff = Get-RfcRun -Key 'state2-proOffAlone' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Off @{ Microsoft_Teams_Rooms_Pro = @('AAD_PREMIUM') } }
         $cards = Get-RfcCaCards -Recs $onlyOff.Run.Recs
@@ -491,6 +554,7 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         $cards[0].Confidence | Should -BeExactly 'High' -Because 'P1 is live nowhere, so the account is in the ordinary gap'
         $cards[0].ComplianceCost | Should -Be $script:rfcP1Annual
         $cards[0].Text | Should -Match 'has no Entra ID P1 entitlement'
+        $cards[0].Text | Should -Not -Match 'comes with Teams Rooms licensing' -Because 'state 2: no Rooms licence supplies P1, so the sentence naming one is not written'
     }
 
     # ---- STATE 2: nothing on the account supplies it (the controls) ---------------------------------------------------------------------------------------------------
@@ -526,20 +590,20 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         $r.Run.Row.$($script:rfcComplianceColumn) | Should -Be ([decimal]0) -Because "$L : no compliance cost on the row"
     }
 
-    It 'the entitlement is SWITCHED OFF: <L> beside Rooms Pro is state 3 again, while the same seat without the Rooms licence is the ordinary gap' -ForEach @(
+    It 'the entitlement is SWITCHED OFF: <L> beside Rooms Pro is state 3 again -- its card is the gap card of the same seat without the Rooms licence plus the Rooms sentence' -ForEach @(
         @{ L = 'Microsoft 365 E3 with its Entra ID P1 plan off'; Skus = @('SPE_E3', 'Microsoft_Teams_Rooms_Pro'); TwinSkus = @('SPE_E3'); Off = @{ SPE_E3 = @('AAD_PREMIUM') } }
         @{ L = 'Enterprise Mobility + Security with its Entra ID P1 plan off'; Skus = @('EMS', 'EXCHANGESTANDARD', 'Microsoft_Teams_Rooms_Pro'); TwinSkus = @('EMS', 'EXCHANGESTANDARD'); Off = @{ EMS = @('AAD_PREMIUM') } }
     ) {
         $key = $Skus -join '+'
         $r = Get-RfcRun -Key "off-$key" -Build { New-RfcSeat -Skus $Skus -Off $Off }
         $r.Seat.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because 'non-vacuity: the Rooms row keeps P1 live on the account'
-        $null = Assert-RfcReviewCard -Run $r.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost ([decimal]0) -Where $L
         $twin = Get-RfcRun -Key "off-twin-$key" -Build { New-RfcSeat -Skus $TwinSkus -Off $Off }
         $twin.Seat.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'non-vacuity: without the Rooms licence nothing supplies P1'
         $twinCards = Get-RfcCaCards -Recs $twin.Run.Recs
         $twinCards.Count | Should -Be 1 -Because (Get-RfcTexts $twin.Run.Recs)
         $twinCards[0].Confidence | Should -BeExactly 'High'
         $twinCards[0].ComplianceCost | Should -Be $script:rfcP1Annual
+        $null = Assert-RfcRoomsGapCard -Run $r.Run -TwinRun $twin.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost $script:rfcP1Annual -Where $L
     }
 
     # ---- THE ROOM DEVICE ----------------------------------------------------------------------------------------------------------------------------------------------
@@ -557,7 +621,7 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         Assert-RfcRow -Run $room.Run -Savings $planOneAnnual -Compliance 0 -Where 'room device'
     }
 
-    It 'THE PAIR: the same SKUs on a person and on a room device give different answers -- the person a review, the room no card and its own room card' {
+    It 'THE PAIR: the same SKUs on a person and on a room device give different answers -- the person the gap card, the room no card and its own room card' {
         $skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD')
         $person = Get-RfcRun -Key 'state3-Microsoft_Teams_Rooms_Pro' -Build { New-RfcSeat -Skus $skus }
         $room = Get-RfcRun -Key 'room-pro' -Build { New-RfcSeat -Skus $skus -Mailbox RoomMailbox }
@@ -567,7 +631,8 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         $room.Seat.Ctx.IsRoomOrEquipment | Should -BeTrue
         $personCards = Get-RfcCaCards -Recs $person.Run.Recs
         $personCards.Count | Should -Be 1
-        $personCards[0].Confidence | Should -BeExactly 'Review'
+        $personCards[0].Confidence | Should -BeExactly 'High' -Because 'the mailbox type was read and says person: the Rooms licence is the device''s, so the account has the gap'
+        $personCards[0].ComplianceCost | Should -Be $script:rfcP1Annual
         (Get-RfcCaCards -Recs $room.Run.Recs).Count | Should -Be 0 -Because 'the room device is covered by its Rooms licence'
         $personRoomCards = Get-RfcCards -Recs $person.Run.Recs -Tags @('ROOM_EQUIPMENT')
         $roomRoomCards = Get-RfcCards -Recs $room.Run.Recs -Tags @('ROOM_EQUIPMENT')
@@ -577,35 +642,37 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
     }
 
     # ---- A SHARED MAILBOX AND A GUEST: neither is a room device, so both read like a person ----------------------------------------------------------------------------
-    It 'a shared mailbox holding Rooms Pro with a policy in scope is a person''s: the review card appears beside the shared-mailbox card; the same mailbox without the Rooms licence is the ordinary gap' {
+    It 'a shared mailbox holding Rooms Pro with a policy in scope is no room device: the gap card of the same mailbox without the Rooms licence appears beside the shared-mailbox card, plus the Rooms sentence' {
+        $twin = Get-RfcRun -Key 'shared-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Mailbox SharedMailbox }
         $shared = Get-RfcRun -Key 'shared-pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mailbox SharedMailbox }
         $shared.Seat.Ctx.IsSharedMailbox | Should -BeTrue
         $shared.Seat.Ctx.IsRoomOrEquipment | Should -BeFalse
-        $null = Assert-RfcReviewCard -Run $shared.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost ([decimal]0) -Where 'shared mailbox + Rooms Pro'
+        $null = Assert-RfcRoomsGapCard -Run $shared.Run -TwinRun $twin.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost $script:rfcP1Annual -Where 'shared mailbox + Rooms Pro'
         $sharedCards = Get-RfcCards -Recs $shared.Run.Recs -Tags @('SHARED_MAILBOX')
         $sharedCards.Count | Should -Be 1 -Because 'scenario 020''s card stands as before'
         $sharedCards[0].Savings | Should -BeOfType ([decimal])
         $sharedCards[0].Savings | Should -BeGreaterThan ([decimal]0)
-        $twin = Get-RfcRun -Key 'shared-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Mailbox SharedMailbox }
-        $twinCards = Get-RfcCaCards -Recs $twin.Run.Recs
-        $twinCards.Count | Should -Be 1 -Because (Get-RfcTexts $twin.Run.Recs)
-        $twinCards[0].Confidence | Should -BeExactly 'High'
-        $twinCards[0].ComplianceCost | Should -Be $script:rfcP1Annual
+        $shared.Run.Row.$($script:rfcComplianceColumn) | Should -BeOfType ([decimal])
+        $shared.Run.Row.$($script:rfcComplianceColumn) | Should -Be $script:rfcP1Annual -Because 'the row books the gap as the twin''s row does'
+        $shared.Run.Row.'Assessment Category' | Should -BeExactly $twin.Run.Row.'Assessment Category' -Because 'the shared-mailbox card keeps the primary slot, as on the twin'
     }
 
-    It 'a guest holding Rooms Pro with a policy in scope is a person''s: the review card appears beside the guest review; with the tenant''s guests covered by the ratio rule neither state fires (control)' {
+    It 'a guest holding Rooms Pro with a policy in scope is no room device: the gap card of the same guest without the Rooms licence appears beside the guest review, plus the Rooms sentence; with the tenant''s guests covered by the ratio rule neither state fires (control)' {
+        $twin = Get-RfcRun -Key 'guest-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Guest }
         $guest = Get-RfcRun -Key 'guest-pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Guest }
         $guest.Seat.Ctx.IsGuest | Should -BeTrue
-        $null = Assert-RfcReviewCard -Run $guest.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost ([decimal]0) -Where 'guest + Rooms Pro'
+        $null = Assert-RfcRoomsGapCard -Run $guest.Run -TwinRun $twin.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost $script:rfcP1Annual -Where 'guest + Rooms Pro'
         (Get-RfcCards -Recs $guest.Run.Recs -Tags @('GUEST_REVIEW')).Count | Should -Be 1 -Because 'scenario 125''s card stands as before'
-        # The review card (Priority 282, no saving, no cost) does not take the row from the guest card that books money: category and tier are the guest card's, as on master.
+        # The gap card (Priority 110) takes the primary slot from the guest card (Priority 125), exactly as the same guest's ordinary gap does: the row's category is the gap's and its tier 3; the guest card's money stays in the row's savings.
         $guestCard = (Get-RfcCards -Recs $guest.Run.Recs -Tags @('GUEST_REVIEW'))[0]
         $guestCard.Savings | Should -BeOfType ([decimal])
-        $guestCard.Savings | Should -BeGreaterThan ([decimal]0) -Because 'non-vacuity: a card that books money is beside the review card'
-        $guest.Run.Row.'Assessment Category' | Should -BeExactly 'Guest Account Review' -Because 'the Savings-0 review card must not win the primary slot over the guest card'
-        "$($guest.Run.Row.'Assessment Tier')" | Should -BeExactly "$($guestCard.Tier)" -Because 'the row keeps the tier of the card that books'
-        $twin = Get-RfcRun -Key 'guest-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Guest }
-        (Get-RfcCaCards -Recs $twin.Run.Recs)[0].ComplianceCost | Should -Be $script:rfcP1Annual -Because 'the same guest without the Rooms licence is the ordinary gap'
+        $guestCard.Savings | Should -BeGreaterThan ([decimal]0) -Because 'non-vacuity: a card that books money is beside the gap card'
+        $guest.Run.Row.'Assessment Category' | Should -BeExactly 'Compliance Gap' -Because 'the gap card, at Priority 110, outranks the guest card (125), as the twin''s does'
+        $guest.Run.Row.'Assessment Category' | Should -BeExactly $twin.Run.Row.'Assessment Category'
+        "$($guest.Run.Row.'Assessment Tier')" | Should -BeExactly '3' -Because 'the row follows the tier of the card that wins the slot'
+        $guest.Run.Row.$($script:rfcMoneyColumn) | Should -BeOfType ([decimal])
+        $guest.Run.Row.$($script:rfcMoneyColumn) | Should -BeGreaterThan ([decimal]0) -Because 'the guest card''s money is still in the row (the executive summary files it under the tier of the winning card)'
+        $guest.Run.Row.$($script:rfcComplianceColumn) | Should -Be $script:rfcP1Annual
         $covered = Get-RfcRun -Key 'guest-pro-covered' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Guest -B2bCovered $true }
         (Get-RfcCaCards -Recs $covered.Run.Recs).Count | Should -Be 0 -Because 'the ratio rule (B2bGuestsCovered) still removes the Conditional Access question for a guest'
         $coveredTwin = Get-RfcRun -Key 'guest-plan1-covered' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Guest -B2bCovered $true }
@@ -620,19 +687,35 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         (Get-RfcCaCards -Recs $twin.Run.Recs).Count | Should -Be 0
     }
 
-    It 'a Conditional Access policy AND a Defender for Office 365 policy: the COMBINED card in state 3 keeps the Defender price and withholds the Entra ID P1 one (the state-2 combined figure less the P1 annual figure)' {
+    It 'a Conditional Access policy AND a Defender for Office 365 policy, the mailbox type read: the COMBINED card is the twin''s -- each leg priced once, the Entra ID P1 and the Defender for Office 365 Plan 1 annual figures -- plus the Rooms sentence' {
         $combined = Get-RfcRun -Key 'combined-pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mdo 'Safe Links' }
+        $twin = Get-RfcRun -Key 'combined-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Mdo 'Safe Links' }
+        $legs = [math]::Round($script:rfcP1Annual + $script:rfcMdoAnnual, 2)
+        $twinCards = Get-RfcCaCards -Recs $twin.Run.Recs
+        $twinCards.Count | Should -Be 1 -Because (Get-RfcTexts $twin.Run.Recs)
+        $twinCards[0].Tag | Should -BeExactly 'CA_MDO_COMBINED' -Because 'non-vacuity: the twin''s gap is the combined one'
+        $twinCards[0].ComplianceCost | Should -Be $legs -Because 'the combined figure is the P1 and the MDO annual figures, each once'
+        $card = Assert-RfcRoomsGapCard -Run $combined.Run -TwinRun $twin.Run -Tag 'CA_MDO_COMBINED' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost $legs -Where 'Rooms Pro + Plan 1 + Defender scope'
+        $card.ComplianceCost | Should -Not -Be ([math]::Round(2 * $script:rfcP1Annual + $script:rfcMdoAnnual, 2)) -Because 'the Entra ID P1 leg is counted once, not once for the account and once for the Rooms licence'
+        $card.Text | Should -Match '^User is targeted by 1 Conditional Access policy and 1 Defender for Office 365 policy \(policy types: Safe Links\) but has no Entra ID P1 or MDO P1 entitlement\. CA policy 1 of 1: "Test CA Policy"\. ' -Because 'the headline and the policy names are the combined gap card''s'
+        $card.Text | Should -Match ('Entra ID P1 \(' + [regex]::Escape((Format-RfcEuro $script:rfcP1Monthly)) + '/mo\) and MDO P1 \(' + [regex]::Escape((Format-RfcEuro $script:rfcMdoMonthly)) + '/mo\) are required -- combined compliance cost: ' + [regex]::Escape((Format-RfcEuro $legs)) + '/yr\. ')
+        $card.Text | Should -Match 'Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action\.$'
+        Assert-RfcRow -Run $combined.Run -Savings 0 -Compliance $legs -Where 'combined gap card'
+    }
+
+    It 'a Conditional Access policy AND a Defender for Office 365 policy, the audit cannot tell a room device from the account (a run without Exchange): the COMBINED Review card keeps the Defender price and withholds the Entra ID P1 one (the state-2 combined figure less the P1 annual figure)' {
+        $combined = Get-RfcRun -Key 'combined-pro-noexo' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mdo 'Safe Links' -NoExchange }
         $twin = Get-RfcRun -Key 'combined-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Mdo 'Safe Links' }
         $twinCards = Get-RfcCaCards -Recs $twin.Run.Recs
         $twinCards.Count | Should -Be 1 -Because (Get-RfcTexts $twin.Run.Recs)
         $twinCards[0].Tag | Should -BeExactly 'CA_MDO_COMBINED' -Because 'non-vacuity: the twin''s gap is the combined one'
         $twinCards[0].ComplianceCost | Should -Be ([math]::Round($script:rfcP1Annual + $script:rfcMdoAnnual, 2)) -Because 'the state-2 combined figure is the P1 and the MDO annual figures'
-        $card = Assert-RfcReviewCard -Run $combined.Run -Tag 'CA_MDO_COMBINED' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost $script:rfcMdoAnnual -Where 'Rooms Pro + Plan 1 + Defender scope'
+        $card = Assert-RfcReviewCard -Run $combined.Run -Tag 'CA_MDO_COMBINED' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost $script:rfcMdoAnnual -Where 'Rooms Pro + Plan 1 + Defender scope, no Exchange'
         ([math]::Round([decimal]$twinCards[0].ComplianceCost - $script:rfcP1Annual, 2)) | Should -Be ([decimal]$card.ComplianceCost) -Because 'the arithmetic is exact: the state-3 figure is the state-2 figure less the withheld P1 part'
         $card.Text | Should -Match '^User is targeted by 1 Conditional Access policy and 1 Defender for Office 365 policy \(policy types: Safe Links\) but has no MDO P1 entitlement\. CA policy 1 of 1: "Test CA Policy"\. ' -Because 'the Defender half and the policy names are stated as the combined card states them'
         $card.Text | Should -Match ('MDO P1 \(' + [regex]::Escape((Format-RfcEuro $script:rfcMdoMonthly)) + '/mo\) is required -- compliance cost: ' + [regex]::Escape((Format-RfcEuro $script:rfcMdoAnnual)) + '/yr\. ')
         $card.Text | Should -Match 'Review whether assigning MDO P1 or excluding this user from policy scope is the appropriate action\.$'
-        Assert-RfcRow -Run $combined.Run -Savings 0 -Compliance $script:rfcMdoAnnual -Where 'combined card in state 3'
+        Assert-RfcRow -Run $combined.Run -Savings 0 -Compliance $script:rfcMdoAnnual -Where 'combined Review card, no Exchange'
     }
 
     It 'a hand-built context whose account set holds a P1 that no held Teams Rooms licence carries gets no state-3 card: there is nothing to name, so no claim is made' {
@@ -644,9 +727,11 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
     }
 
     It 'the same Teams Rooms licence held twice is named once' {
+        $twin = Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') }
         $r = Get-RfcRun -Key 'state3-twice' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') }
         @($r.Seat.Ctx.SkuList | Where-Object { $_ -eq 'Microsoft_Teams_Rooms_Pro' }).Count | Should -Be 2 -Because 'non-vacuity: the licence is held twice'
-        $null = Assert-RfcReviewCard -Run $r.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost ([decimal]0) -Where 'Rooms Pro held twice'
+        $card = Assert-RfcRoomsGapCard -Run $r.Run -TwinRun $twin.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost $script:rfcP1Annual -Where 'Rooms Pro held twice'
+        ([regex]::Matches([string]$card.Text, 'Microsoft Teams Rooms Pro')).Count | Should -Be 1 -Because 'the licence is named once however many times it is held'
     }
     It 'a Defender for Office 365 policy alone is untouched (control): the MDO card of a Rooms seat equals the twin''s byte for byte' {
         $r = Get-RfcRun -Key 'mdo-only-pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -CaPolicies '' -Mdo 'Safe Links' }
@@ -690,9 +775,11 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         @($roomsRows | Where-Object { @($script:rfcSku.SuiteIncludes[$_]) -contains 'AAD_PREMIUM' } | Sort-Object) | Should -Be @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM')
     }
 
-    It 'a seat that another card flags for removal books no compliance cost on either card of state 3 and says so (BF-030, control for the later branches of 110)' -ForEach @(
-        @{ Case = 'review card'; Mdo = ''; Tag = 'CA_COMPLIANCE' }
-        @{ Case = 'combined card'; Mdo = 'Safe Links'; Tag = 'CA_MDO_COMBINED' }
+    It 'a seat that another card flags for removal books no compliance cost on any card of state 3 and says so (BF-030, control for the later branches of 110): <Case>' -ForEach @(
+        @{ Case = 'the gap card (mailbox type read)'; Mdo = ''; Tag = 'CA_COMPLIANCE'; NoExchange = $false; Confidence = 'High' }
+        @{ Case = 'the combined gap card (mailbox type read)'; Mdo = 'Safe Links'; Tag = 'CA_MDO_COMBINED'; NoExchange = $false; Confidence = 'High' }
+        @{ Case = 'the review card (no Exchange)'; Mdo = ''; Tag = 'CA_COMPLIANCE'; NoExchange = $true; Confidence = 'Review' }
+        @{ Case = 'the combined review card (no Exchange)'; Mdo = 'Safe Links'; Tag = 'CA_MDO_COMBINED'; NoExchange = $true; Confidence = 'Review' }
     ) {
         $stub = @{
             Tag = 'DORMANT'; Category = 'Stub'; Tier = 1; Confidence = 'High'; Priority = 1; DependsOn = @()
@@ -703,16 +790,16 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
                 return $rec
             }
         }
-        $seat = New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mdo $Mdo
+        $seat = New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mdo $Mdo -NoExchange:$NoExchange
         $run = Invoke-RfcAlone110 -Seat $seat -Stubs @($stub)
         $cards = Get-RfcCaCards -Recs $run.Recs
         $cards.Count | Should -Be 1 -Because "$Case : $(Get-RfcTexts $run.Recs)"
         $cards[0].Tag | Should -BeExactly $Tag
-        $cards[0].Confidence | Should -BeExactly 'Review'
+        $cards[0].Confidence | Should -BeExactly $Confidence
         $cards[0].ComplianceCost | Should -BeOfType ([decimal])
         $cards[0].ComplianceCost | Should -Be ([decimal]0) -Because "$Case : a seat on its way out is not priced"
         $cards[0].Text | Should -Match 'This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here' -Because "$Case : the disclosure is appended"
-        $cards[0].Text | Should -Match 'The only Entra ID P1 on the account comes with Teams Rooms licensing' -Because "$Case : and the state-3 sentences are kept"
+        $cards[0].Text | Should -Match 'The only Entra ID P1 on the account comes with Teams Rooms licensing' -Because "$Case : and the Rooms sentence is kept"
     }
 }
 
@@ -732,10 +819,13 @@ Describe 'C2 -- the state-3 cards through the real dashboard chain (node, the em
             }
             # The cards under test: each is the CA card of a real seat, rendered with its own tag and the row's category.
             $seats = [ordered]@{
-                'rfc-ca'       = (Get-RfcRun -Key 'state3-Microsoft_Teams_Rooms_Pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') })
-                'rfc-combined' = (Get-RfcRun -Key 'combined-pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mdo 'Safe Links' })
-                'rfc-two'      = (Get-RfcRun -Key 'state3-two' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM', 'EXCHANGESTANDARD') })
-                'rfc-control'  = (Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') })
+                'rfc-ca'           = (Get-RfcRun -Key 'state3-Microsoft_Teams_Rooms_Pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') })
+                'rfc-combined'     = (Get-RfcRun -Key 'combined-pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mdo 'Safe Links' })
+                'rfc-two'          = (Get-RfcRun -Key 'state3-two' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM', 'EXCHANGESTANDARD') })
+                'rfc-ca-und'       = (Get-RfcRun -Key 'state3-noexo-Microsoft_Teams_Rooms_Pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -NoExchange })
+                'rfc-combined-und' = (Get-RfcRun -Key 'combined-pro-noexo' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Mdo 'Safe Links' -NoExchange })
+                'rfc-two-und'      = (Get-RfcRun -Key 'state3-two-noexo' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM', 'EXCHANGESTANDARD') -NoExchange })
+                'rfc-control'      = (Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') })
             }
             $rows = [System.Collections.Generic.List[object]]::new()
             $jobs = [System.Collections.Generic.List[object]]::new()
@@ -795,14 +885,39 @@ Describe 'C2 -- the state-3 cards through the real dashboard chain (node, the em
     }
 
     It 'the harness runs: every case rendered, and a booked money sentence at the end DOES render as a badge (so "no badge" below can fail)' -Skip:(-not $script:rfcHasNode) {
-        foreach ($name in @('rfc-ca', 'rfc-combined', 'rfc-two', 'rfc-control', 'rfc-synthetic-badge')) { $script:rfcCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
+        foreach ($name in @('rfc-ca', 'rfc-combined', 'rfc-two', 'rfc-ca-und', 'rfc-combined-und', 'rfc-two-und', 'rfc-control', 'rfc-synthetic-badge')) { $script:rfcCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
         @(Get-RfcChips $script:rfcCards['rfc-synthetic-badge']).Count | Should -Be 1 -Because 'extractAmount lifts a trailing "Estimated compliance cost: <amount>" into a chip'
     }
 
-    It '<Case> renders whole bullets of at most 40 words, none opening on a pronoun, no euro badge, the withheld figure inside one bullet of prose, and the advice closing the card' -Skip:(-not $script:rfcHasNode) -ForEach @(
-        @{ Case = 'rfc-ca'; Advice = @('Consider confirming whether a person uses this account, if so, a user license with Entra ID P1') }
-        @{ Case = 'rfc-combined'; Advice = @('Consider confirming whether a person uses this account, if so, a user license with Entra ID P1', 'Review whether assigning MDO P1 or excluding this user from policy scope is the appropriate action.') }
-        @{ Case = 'rfc-two'; Advice = @('Consider confirming whether a person uses this account, if so, a user license with Entra ID P1') }
+    It '<Case> (the gap card of an account known not to be a room device) renders whole bullets of at most 40 words, none opening on a pronoun, no euro badge, the Rooms sentence in one bullet between the policy name and the requirement, and the advice closing the card' -Skip:(-not $script:rfcHasNode) -ForEach @(
+        @{ Case = 'rfc-ca'; RoomsNames = 'Microsoft Teams Rooms Pro'; Requirement = 'Conditional Access requires Entra ID P1 (*'; Advice = 'Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action.' }
+        @{ Case = 'rfc-combined'; RoomsNames = 'Microsoft Teams Rooms Pro'; Requirement = 'Entra ID P1 (*) and MDO P1 (*) are required*'; Advice = 'Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.' }
+        @{ Case = 'rfc-two'; RoomsNames = 'Microsoft Teams Rooms Pro and Teams Rooms Premium'; Requirement = 'Conditional Access requires Entra ID P1 (*'; Advice = 'Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action.' }
+    ) {
+        $bullets = Get-RfcBullets $script:rfcCards[$Case]
+        $bullets.Count | Should -BeGreaterThan 3 -Because "$Case : the card renders as a bullet list"
+        foreach ($bullet in $bullets) {
+            $bullet | Should -MatchExactly '^[A-Z0-9]' -Because "$Case : a bullet opens on a capital: $bullet"
+            $bullet | Should -Match '[.!?]$' -Because "$Case : a bullet is a whole sentence: $bullet"
+            $bullet | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Case : a pronoun subject must not become its own bullet: $bullet"
+            @($bullet -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : rendered bullet over 40 words: $bullet"
+        }
+        @(Get-RfcChips $script:rfcCards[$Case]).Count | Should -Be 0 -Because "$Case : the figures stand mid-sentence, so none is lifted out as a booked badge"
+        $roomsAt = @(0..($bullets.Count - 1) | Where-Object { $bullets[$_] -like "The only Entra ID P1 on the account comes with Teams Rooms licensing ($RoomsNames), which covers the room device and not this account." })
+        $roomsAt.Count | Should -Be 1 -Because "$Case : the sentence naming the Rooms licence is one bullet"
+        $nameAt = @(0..($bullets.Count - 1) | Where-Object { $bullets[$_] -like 'CA policy 1 of 1:*' })
+        $nameAt.Count | Should -Be 1 -Because "$Case : the policy name keeps its own bullet"
+        $requirementAt = @(0..($bullets.Count - 1) | Where-Object { $bullets[$_] -like $Requirement })
+        $requirementAt.Count | Should -Be 1 -Because "$Case : the requirement is one bullet"
+        $nameAt[0] | Should -BeLessThan $roomsAt[0] -Because "$Case : the Rooms sentence follows the policy name"
+        $roomsAt[0] | Should -BeLessThan $requirementAt[0] -Because "$Case : and precedes the requirement"
+        $bullets[-1] | Should -BeExactly $Advice -Because "$Case : the advice closes the card"
+    }
+
+    It '<Case> (the Review card of an account the audit cannot tell from a room device) renders whole bullets of at most 40 words, none opening on a pronoun, no euro badge, the withheld figure inside one bullet of prose, and the advice closing the card' -Skip:(-not $script:rfcHasNode) -ForEach @(
+        @{ Case = 'rfc-ca-und'; Advice = @('Consider confirming whether a person uses this account, if so, a user license with Entra ID P1') }
+        @{ Case = 'rfc-combined-und'; Advice = @('Consider confirming whether a person uses this account, if so, a user license with Entra ID P1', 'Review whether assigning MDO P1 or excluding this user from policy scope is the appropriate action.') }
+        @{ Case = 'rfc-two-und'; Advice = @('Consider confirming whether a person uses this account, if so, a user license with Entra ID P1') }
     ) {
         $bullets = Get-RfcBullets $script:rfcCards[$Case]
         $bullets.Count | Should -BeGreaterThan 2 -Because "$Case : the card renders as a bullet list"
@@ -1010,7 +1125,7 @@ Describe 'C3 -- the remediation plan: a Rooms licence beside Microsoft 365 E3 ke
         $model.ComplianceAddOnMonthlyEUR | Should -Be ([decimal]0) -Because 'EMS keeps the person''s Entra ID P1 through the E3 -> E1 move'
     }
 
-    It 'the review row (Rooms Pro + Plan 1, a policy in scope) joins the compliance lane''s Conditional Access package with NO amount; the twin''s gap brings the P1 annual figure; the package text is the shipped action''s, claiming no purchase' {
+    It 'the gap row of an account whose mailbox type was read (Rooms Pro + Plan 1, a policy in scope) joins the compliance lane''s Conditional Access package with the P1 annual figure, as the twin''s row does; the package text is the shipped action''s, claiming no purchase (owner ruling 2026-11-22)' {
         $held = Get-RfcRun -Key 'state3-Microsoft_Teams_Rooms_Pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') }
         $twin = Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') }
         $heldRow = $held.Run.Row | Select-Object *; $heldRow.'User Principal Name' = 'rooms@contoso.com'
@@ -1021,17 +1136,37 @@ Describe 'C3 -- the remediation plan: a Rooms licence beside Microsoft 365 E3 ke
         $twinPackage.Count | Should -Be 1 -Because 'non-vacuity: the twin''s gap joins the Conditional Access package'
         $twinPackage[0].ComplianceCostEUR | Should -Be $script:rfcP1Annual
         $heldPackage = @($heldPlan.ComplianceLane | Where-Object { @($_.Tags) -contains 'CA_COMPLIANCE' })
-        $heldPackage.Count | Should -Be 1 -Because 'the review row is placed in the same package, so the account is on the consultant''s list'
+        $heldPackage.Count | Should -Be 1 -Because 'the gap row is placed in the same package, so the account is on the consultant''s list'
         @($heldPackage[0].Users | ForEach-Object { $_.UPN }) | Should -Be @('rooms@contoso.com')
+        $heldPackage[0].Action | Should -BeExactly $twinPackage[0].Action
+        $heldPackage[0].ComplianceCostEUR | Should -BeOfType ([decimal])
+        $heldPackage[0].ComplianceCostEUR | Should -Be $script:rfcP1Annual -Because 'the P1 amount is the twin''s: the gap is the account''s own'
+        $heldPlan.Totals.ComplianceCostEUR | Should -BeOfType ([decimal])
+        $heldPlan.Totals.ComplianceCostEUR | Should -Be $script:rfcP1Annual -Because 'and it is in the plan''s totals'
+        $heldPlan.Totals.ComplianceCostEUR | Should -Be $twinPlan.Totals.ComplianceCostEUR
+        $heldPlan.Totals.SavingsEUR | Should -Be $twinPlan.Totals.SavingsEUR -Because 'the compliance cost is its own field: no saving moves'
+        # the package carries the shipped action's text and no sentence about buying anything
+        $heldPackage[0].Steps | Should -BeExactly $script:rfcActions.Actions['CA_COMPLIANCE'].Steps
+        ($heldPackage[0].Steps + ' ' + (@($heldPackage[0].Prerequisites) -join ' ')) | Should -Not -Match '(?i)\b(buy|bought|purchase|purchased|order)\b' -Because 'no text of the package claims a purchase'
+        @($heldPlan.Unplanned).Count | Should -Be 0 -Because 'nothing falls into the unplanned appendix'
+    }
+
+    It 'the Review row of an account the audit cannot tell from a room device (Rooms Pro + Plan 1, no Exchange) joins the same package with NO amount (control)' {
+        $held = Get-RfcRun -Key 'state3-noexo-Microsoft_Teams_Rooms_Pro' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -NoExchange }
+        $twin = Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') }
+        $heldRow = $held.Run.Row | Select-Object *; $heldRow.'User Principal Name' = 'rooms@contoso.com'
+        $twinRow = $twin.Run.Row | Select-Object *; $twinRow.'User Principal Name' = 'twin@contoso.com'
+        $heldPlan = Build-RemediationPlan -UserRows @($heldRow) -ActionData $script:rfcActions -SkuData $script:rfcSku
+        $twinPlan = Build-RemediationPlan -UserRows @($twinRow) -ActionData $script:rfcActions -SkuData $script:rfcSku
+        $twinPackage = @($twinPlan.ComplianceLane | Where-Object { @($_.Tags) -contains 'CA_COMPLIANCE' })
+        $twinPackage.Count | Should -Be 1 -Because 'non-vacuity: the twin''s gap joins the Conditional Access package'
+        $heldPackage = @($heldPlan.ComplianceLane | Where-Object { @($_.Tags) -contains 'CA_COMPLIANCE' })
+        $heldPackage.Count | Should -Be 1 -Because 'the review row is placed in the same package, so the account is on the consultant''s list'
         $heldPackage[0].Action | Should -BeExactly $twinPackage[0].Action
         $heldPackage[0].ComplianceCostEUR | Should -BeOfType ([decimal])
         $heldPackage[0].ComplianceCostEUR | Should -Be ([decimal]0) -Because 'the withheld P1 amount is in no compliance-lane investment'
         $heldPlan.Totals.ComplianceCostEUR | Should -BeOfType ([decimal])
         $heldPlan.Totals.ComplianceCostEUR | Should -Be ([decimal]0) -Because 'nor in the plan''s totals'
-        $twinPlan.Totals.ComplianceCostEUR | Should -Be $script:rfcP1Annual
-        # the package carries the shipped action's text and no sentence about buying anything
-        $heldPackage[0].Steps | Should -BeExactly $script:rfcActions.Actions['CA_COMPLIANCE'].Steps
-        ($heldPackage[0].Steps + ' ' + (@($heldPackage[0].Prerequisites) -join ' ')) | Should -Not -Match '(?i)\b(buy|bought|purchase|purchased|order)\b' -Because 'no text of the package claims a purchase'
         @($heldPlan.Unplanned).Count | Should -Be 0 -Because 'nothing falls into the unplanned appendix'
     }
 
