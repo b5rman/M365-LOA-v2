@@ -72,6 +72,8 @@ function Get-LoaTagDisplay {
         'OVERLAPPING'          = 'Duplicate Assignment'
         'EXO_RIGHTSIZE'        = 'EXO Plan 2 Review'
         'GUEST_REVIEW'         = 'Guest User'
+        # 125-GuestReview's Savings-0 classification card: a guest directory type beside a room mailbox that holds a Teams Rooms licence. Named like its category.
+        'GUEST_ROOM_REVIEW'    = 'Guest Room Classification Review'
         'LEGACY_SERVICE'       = 'Legacy Service Account'
         'FORWARDING_MAILBOX'   = 'Forwarding Mailbox Review'
         'SECURITY_GAP'         = 'Security Gap'
@@ -233,6 +235,8 @@ function Get-LoaTagDisplay {
         'PBI_PPU_SHELFWARE'='purple'; 'PBI_PPU_TO_PRO'='purple'; 'PBI_PPU_UNRESOLVED'='gold'
         # 283: a Savings-0 review card, the review colour 175's PBI_REVIEW takes.
         'POWER_APPS_REVIEW'='gold'
+        # 125's guest-typed room classification card: Savings 0, a review, the same colour.
+        'GUEST_ROOM_REVIEW'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
         'DUPLICATE_PERSON'='gold'
@@ -399,6 +403,8 @@ function Get-LoaTagDisplay {
         'E5_CONSOLIDATION'='info'
         'FRANKENSTEIN_FRONTLINE'='info'
         'FRONTLINE_BLOCKED'='info'
+        # 125: always Savings 0 and no removal claim (a classification review), so no RemediationActions.json entry.
+        'GUEST_ROOM_REVIEW'='info'
         'INACTIVE_MAILBOX_FREE'='info'
         'INTUNE_SHELFWARE'='info'
         'LICENSE_ERROR'='info'
@@ -522,6 +528,7 @@ function Get-LoaTagDisplay {
         'FRONTLINE_DOWNGRADE'          = @('Frontline Downgrade')
         'FRONTLINE_RESCUE'             = @('Frontline Right-Sizing')
         'GUEST_REVIEW'                 = @('Guest Account Review')
+        'GUEST_ROOM_REVIEW'            = @('Guest Room Classification Review')
         'INACTIVE_ADDON'               = @('Shelfware')
         'INACTIVE_HOLD'                = @('Disabled Account')
         'INACTIVE_MAILBOX_FREE'        = @('Inactive Mailbox')

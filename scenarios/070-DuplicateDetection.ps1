@@ -71,26 +71,32 @@
         # test below needs the rest of the reason spelled out (2026-10-01).
         $exoPlan2Skus070    = @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV')
         $exoPlan2QuotaGB070 = 100
-        # Teams Rooms licences (2026-11-21). A Teams Rooms licence is a DEVICE licence: it licenses a shared meeting room system, not a person. Its
-        # catalogue row is a handful of plans (Teams Rooms Pro: Teams Phone, Audio Conferencing, Intune and Entra ID P1) that Microsoft 365 E5
-        # carries too, so Pass 2 below -- every plan the licence provides is in the other one -- read the Rooms licence as fully covered by Microsoft
-        # 365 E5 and put it forward at High, while 160-RoomEquipment put the E5 suite forward on the same room (a user suite is not authorized on a
-        # room device): together the two cards booked the room's whole licence cost. Microsoft's Teams Rooms licensing page (learn.microsoft.com/
-        # microsoftteams/rooms/rooms-licensing, read 2026-11-21) says a shared meeting device requires a Teams Rooms licence, that enterprise
-        # per-user Microsoft 365 suite licences are not authorized for use on shared meeting devices, and that an executive who signs in to a Teams
-        # Rooms device with their own user account needs a Teams Rooms Pro licence on that account as well. THE RULE: a Teams Rooms licence is put
-        # forward as a duplicate only beside another Teams Rooms licence, never because of a licence that is not one -- whatever that licence costs
-        # (a positive price, an explicit 0.00 row or no price row) and whatever the mailbox is (a room, or the executive's own user mailbox). It
-        # stays a PROVIDER: a standalone licence its own row carries (Entra ID P1 beside Teams Rooms Pro) is still put forward. Which part numbers are
-        # Teams Rooms licences is Helpers' Test-SkuIsTeamsRoomsLicense: the one set of every catalogue part number whose display name says Teams Rooms
-        # (twelve, from M365SkuData.json skuFriendlyNames), which the survivor readers (Test-ComplianceTokenSurvives, Get-CpcPrereqSurvivors) ask too -- they
-        # read a Teams Rooms licence as supplying nothing to a person (owner ruling, 2026-11-21) -- so this scenario keeps no list of its own. Today only
-        # Teams Rooms Pro and Teams Rooms Standard can be put forward at all -- Pass 2 needs a catalogue row and a price, and they are the only two of the
-        # twelve with both (Teams Rooms Premium has a row and no price) -- and the other ten are in the set so that a later price or row cannot reopen the
-        # class. No catalogue row or coverage alias names a Teams Rooms part number today, so Pass 1 is covered by the guard's position alone: it sits
-        # above both passes. Microsoft Teams Shared Devices (MCOCAP, MCOCAP_FACULTY, MCOCAP_GOV) is NOT a Teams Rooms licence: it is a different product,
-        # and 160's room-permitted list treating it as permitted is a different question. The guard is in the candidate loop below. Pinned by
-        # tests/Scenario070Order.Tests.ps1 and tests/RoomsLicencePersonalProvider.Tests.ps1.
+        # Teams Rooms licences (2026-11-21, owner ruling). A Teams Rooms licence is a DEVICE licence: it licenses a shared meeting room system, not a person. Its
+        # catalogue row is a handful of plans (Teams Rooms Pro: Teams Phone, Audio Conferencing, Intune and Entra ID P1) that Microsoft 365 E5 carries too, so Pass 2
+        # below -- every plan the licence provides is in the other one -- read the Rooms licence as fully covered by Microsoft 365 E5 and put it forward at High, while
+        # 160-RoomEquipment put the E5 suite forward on the same room (a user suite is not authorized on a room device): together the two cards booked the room's whole
+        # licence cost. Microsoft's Teams Rooms licensing page (learn.microsoft.com/microsoftteams/rooms/rooms-licensing, read 2026-11-21) says a shared meeting device
+        # requires a Teams Rooms licence, that enterprise per-user Microsoft 365 suite licences are not authorized for use on shared meeting devices, and that an executive
+        # who signs in to a Teams Rooms device with their own user account needs a Teams Rooms Pro licence on that account as well.
+        # THE RULES, one guard each in the candidate loop below, every guard above BOTH passes so that Pass 1 (a coverage alias), the held path and the all-plans-disabled
+        # arm are covered by position. (1) A Teams Rooms licence is put forward as a duplicate only beside another Teams Rooms licence, never because of a licence that is
+        # not one -- whatever that licence costs (a positive price, an explicit 0.00 row or no price row) and whatever the mailbox is (a room, or the executive's own user
+        # mailbox). (2) A Teams Rooms licence provides a licence that is not a Teams Rooms licence only on a room device (ctx.IsRoomOrEquipment): a standalone licence its own
+        # row carries (Entra ID P1 beside Teams Rooms Pro) is still put forward there. On every other account -- an ordinary user mailbox, a shared mailbox -- a Rooms licence
+        # that carries a plan is no evidence that the PERSON keeps it, so a standalone Entra ID P1, Intune, Teams Phone or Audio Conferencing is not put forward on that basis
+        # (a user suite on the account still triggers the normal detection, and the card names that suite, never the Rooms licence). (3) The legacy Teams Rooms Premium licence
+        # and any other Teams Rooms licence are never put forward as a duplicate of each other, in either direction: Microsoft lets a legacy licence run until its subscription
+        # ends, and an overlap is expected while rooms move to the current one. An account that holds the legacy Premium and a current Teams Rooms Pro gets ONE Savings-0 review
+        # note at the end of this scriptblock instead. Which part numbers are Teams Rooms licences: Helpers' Test-SkuIsTeamsRoomsLicense, the one set of every catalogue part
+        # number whose display name says Teams Rooms (twelve, from M365SkuData.json skuFriendlyNames), which the survivor readers (Test-ComplianceTokenSurvives,
+        # Get-CpcPrereqSurvivors) ask too -- they read a Teams Rooms licence as supplying nothing to a person (owner ruling, 2026-11-21). The legacy Premium and the current Pro
+        # spellings are two roles inside that set, read through Test-SkuIsTeamsRoomsLegacyPremium and Test-SkuIsTeamsRoomsProCurrent, so this scenario keeps no list of its own.
+        # Today only Teams Rooms Pro and Teams Rooms Standard can be put forward at all -- Pass 2 needs a catalogue row and a price, and they are the only two of the twelve with
+        # both (Teams Rooms Premium has a row and no price) -- and only beside another Teams Rooms licence that is not the legacy Premium; the other ten are in the set so that a
+        # later price or row cannot reopen the class. No catalogue row or coverage alias names a Teams Rooms part number today, so Pass 1 is covered by the guards' position
+        # alone. Microsoft Teams Shared Devices (MCOCAP, MCOCAP_FACULTY, MCOCAP_GOV) is NOT a Teams Rooms licence: it is a different product, and 160's room-permitted list
+        # treating it as permitted is a different question. Pinned by tests/Scenario070Order.Tests.ps1, tests/RoomsLicencePersonalProvider.Tests.ps1 and
+        # tests/RoomsFollowups070.Tests.ps1.
         $disabledPlans      = if ($tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         # Per licence (2026-10-02): SkuInventory's UserLicenseOffTokensMap says WHICH held licence has
         # what switched off -- its own plans' names and tokens, plus the tokens its row carries only
@@ -213,6 +219,9 @@
         foreach ($sku in $suiteCandidates) {
             # A SKU already marked redundant cannot justify another removal.
             if ($alreadyFlagged.Contains($sku)) { continue }
+            # What this provider is, asked ONCE per provider for the Teams Rooms guards in the candidate loop below.
+            $providerIsRooms070 = Test-SkuIsTeamsRoomsLicense -Sku $sku
+            $providerIsLegacyPremium070 = Test-SkuIsTeamsRoomsLegacyPremium -Sku $sku
             $parentOff070 = $offOf070[$sku]
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
                 -not $parentOff070 -or -not $parentOff070.Contains($_)
@@ -243,8 +252,14 @@
                 # as suite-covered.
                 # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
                 if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $otherSku -HoldSafe) { continue }
-                # A Teams Rooms licence is put forward only beside another one (the Teams Rooms comment in this scriptblock's set-up above); above BOTH passes, so Pass 1 is covered too.
-                if ((Test-SkuIsTeamsRoomsLicense -Sku $otherSku) -and -not (Test-SkuIsTeamsRoomsLicense -Sku $sku)) { continue }
+                # The Teams Rooms guards (the comment in this scriptblock's set-up above), all above BOTH passes so Pass 1 is covered too: the candidate is asked here, the provider above.
+                $candidateIsRooms070 = Test-SkuIsTeamsRoomsLicense -Sku $otherSku
+                # (1) A Teams Rooms licence is put forward only beside another one.
+                if ($candidateIsRooms070 -and -not $providerIsRooms070) { continue }
+                # (2) A Teams Rooms licence provides a licence that is not one only on a room device: on any other account it is no evidence that the person keeps the plan.
+                if ($providerIsRooms070 -and -not $candidateIsRooms070 -and -not $ctx.IsRoomOrEquipment) { continue }
+                # (3) The legacy Premium and any other Teams Rooms licence are never duplicates of each other, whichever of the two is the provider.
+                if ($providerIsRooms070 -and $candidateIsRooms070 -and ($providerIsLegacyPremium070 -or (Test-SkuIsTeamsRoomsLegacyPremium -Sku $otherSku))) { continue }
 
                 # Pass 1: Direct standalone match (with chained alias resolution)
                 $canonical = if ($skuCoverageAliases.ContainsKey($otherSku)) { $skuCoverageAliases[$otherSku] } else { $otherSku }
@@ -419,7 +434,25 @@
         }
         }
 
-        if ($duplicateHits.Count -eq 0) { return $null }
+        # A possible Teams Rooms transition (owner ruling, 2026-11-21): the account holds the legacy Teams Rooms Premium licence AND a current Teams Rooms Pro licence. Microsoft lets a legacy
+        # licence run until its subscription ends and an overlap is expected while rooms move to the current one, so the candidate loop above never puts either forward as a duplicate of the
+        # other, and this ONE card says why nothing is counted: whatever the mailbox is, no saving and no FlaggedSkus (it claims no licence, so no later card stands down for it). Tag
+        # DUPLICATE_NOTE, 070's Savings-0 note tag. Priority 282, the informational band above 281-OverlappingLicense (the DATA_GAP precedent in 150-CloudPcUtilization): a Savings-0 note must not
+        # win the row's primary category over a card that books money. Decided BEFORE the no-hits return below, because the pair never produces a hit of its own and the note must not be
+        # swallowed with it; every early return at the top of this scriptblock still comes first. Each licence is named by its HELD spelling's catalogue name; with more than one current Pro
+        # spelling held, the first in part number order is named.
+        $transitionNote070 = $null
+        $legacyRooms070 = @($ctx.SkuList | Where-Object { Test-SkuIsTeamsRoomsLegacyPremium -Sku $_ }) | Select-Object -First 1
+        $currentRooms070 = @($ctx.SkuList | Where-Object { Test-SkuIsTeamsRoomsProCurrent -Sku $_ } | Sort-Object) | Select-Object -First 1
+        if ($null -ne $legacyRooms070 -and $null -ne $currentRooms070) {
+            $transitionNote070 = [Recommendation]::new()
+            $transitionNote070.Tag = 'DUPLICATE_NOTE'
+            $transitionNote070.Priority = 282
+            $transitionNote070.Text = "Review possible Teams Rooms license transition -- this account holds both $(Resolve-SkuFriendlyName $legacyRooms070), a legacy license, and $(Resolve-SkuFriendlyName $currentRooms070). Microsoft lets a legacy Teams Rooms license run until its subscription ends, and an overlap is expected while rooms move to the current license, so neither license is put forward as redundant here and no saving is counted. Consider confirming when the legacy subscription expires and whether the move to $(Resolve-SkuFriendlyName $currentRooms070) is complete before releasing either license."
+            $transitionNote070.Savings = 0; $transitionNote070.Confidence = 'Review'; $transitionNote070.Tier = 2
+        }
+
+        if ($duplicateHits.Count -eq 0) { return $transitionNote070 }
 
         [decimal]$dupCost = 0
         foreach ($dupSku in $alreadyFlagged) { $dupCost += Get-SkuMonthlyPrice $dupSku }
@@ -552,6 +585,9 @@
                 $results.Add($caveat)
             }
         }
+
+        # After the DUPLICATE card and the MDO caveat: the row's tags then list the Duplicate Coverage card first, the order Get-LoaPrimaryTag falls back on.
+        if ($null -ne $transitionNote070) { $results.Add($transitionNote070) }
 
         return $results.ToArray()
     }

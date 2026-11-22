@@ -51,6 +51,30 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
+        # WHO HOLDS THE ENTRA ID P1 (owner ruling 2026-11-21, rooms follow-up 2). $hasEntraP1 reads the set of the whole account, which holds the plans of every held licence, a Teams
+        # Rooms licence included: Teams Rooms Pro's row names Entra ID P1, so a person holding it beside a mailbox plan read as having P1 and got no card. A Teams Rooms licence is a
+        # DEVICE licence, and on an account that is not a room device it is not evidence that a PERSON holds P1; Helpers' Get-LoaPersonalEffectiveSkuSet is the reading without it. The
+        # Conditional Access test below therefore has three states for an account in CA scope:
+        #   1. a licence that covers the person supplies P1 or P2 -> no gap, as always;
+        #   2. no licence on the account supplies it -> the gap card, unchanged;
+        #   3. only a Teams Rooms licence supplies it -> the audit cannot establish who that Entra ID P1 is for, so the card is emitted under the tag state 2 would give it, at Review, with
+        #      the Entra ID P1 amount WITHHELD (ComplianceCost carries no P1 figure -- on the combined card the MDO part stays -- and the figure appears only in conditional prose).
+        # A room device never gets here (the exit at the top). No Teams Rooms row names Entra ID P2, Governance, the Suite or Defender for Office 365 (pinned against the catalogue in
+        # tests/RoomsFollowupsGapsAndPlan.Tests.ps1), so the PIM, risk-based and MDO predicates below keep reading the account's own set.
+        $personalSet110 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant
+        $personHasEntraP1 = ($personalSet110.Contains("AAD_PREMIUM") -or $personalSet110.Contains("AAD_PREMIUM_P2"))
+        # The held Teams Rooms licences that carry the P1 live on this account (each licence's own plans: Get-LoaLicenseEffectiveSet when the inventory says which plans are off on it,
+        # else its whole row, which is what remains when nothing is switched off), for the card's sentence. Read only in state 3, where the account's set has P1 and the person's has not.
+        $roomsP1Skus110 = @()
+        if ($hasEntraP1 -and -not $personHasEntraP1) {
+            $skuData110 = if ($tenant) { $tenant.SkuData } else { $null }
+            $rows110 = if ($skuData110 -is [System.Collections.IDictionary] -and $skuData110.Contains('SuiteIncludes')) { $skuData110['SuiteIncludes'] } else { $null }
+            $roomsP1Skus110 = @($ctx.SkuList | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ } | Select-Object -Unique | Where-Object {
+                    $slice110 = if ($tenant) { Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $_ -SkuData $skuData110 } else { $null }
+                    if ($null -eq $slice110) { $slice110 = Get-LoaEffectiveSkuSet -SkuList @($_) -SuiteIncludes $rows110 }
+                    $slice110.Contains("AAD_PREMIUM") -or $slice110.Contains("AAD_PREMIUM_P2")
+                })
+        }
         # PIM licensing (learn.microsoft.com/entra/id-governance/licensing-fundamentals#privileged-identity-management):
         # requires Entra ID P2 OR Entra ID Governance OR Entra Suite (Governance and Suite both include PIM).
         $hasPimEntitlement = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
@@ -132,6 +156,10 @@
         # on a disabled mailbox and stays. Disabled+licensed is already skipped at the
         # top of Evaluate; this closes the disabled+unlicensed hole (planting.results).
         if (-not $ctx.IsAccountEnabled) { $_hasCaGap = $false }
+        # State 3: every other term of the CA gap holds, the account's set has P1 and the person's has not, and a held Teams Rooms licence really carries it live (the last term keeps
+        # a hand-built context whose set was written apart from its SkuList out of state 3). Exclusive with $_hasCaGap, which needs the account's set WITHOUT P1. It carries no
+        # sign-in-blocked term of its own: a licensed account whose sign-in is blocked has left at the top of Evaluate, and state 3 needs a held licence.
+        $_hasCaReview = ($ctx.CaPolicies -and $hasEntraP1 -and -not $personHasEntraP1 -and $roomsP1Skus110.Count -gt 0 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
 
         # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO
         # guidance. SHARED_MAILBOX_RETAIN (DR-016/D3) keeps the pre-split suppression
@@ -191,6 +219,29 @@
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
             $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
+            $results.Add($rec)
+        } elseif ($_hasCaReview -and $_hasMdoGap) {
+            # STATE 3, combined (see the note at $personalSet110): the MDO half is what it always was and keeps its price; the Entra ID P1 half is withheld. The card is at Review
+            # as a whole and its cost is the MDO annual figure alone, so the state-2 combined figure less the P1 annual figure is exactly what it carries.
+            $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
+            $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
+            $roomsNames110 = Format-LicenseNameList -Skus $roomsP1Skus110
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = & $categoryFor 'CA_MDO_COMBINED'
+            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) is required -- compliance cost: $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr) may be needed and is not counted here. Review whether assigning MDO P1 or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'Review'; $rec.Tier = 3
+            $results.Add($rec)
+        } elseif ($_hasCaReview) {
+            # STATE 3 (see the note at $personalSet110): the Entra ID P1 amount is withheld, the card is a review and the figure sits in conditional prose.
+            $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
+            $roomsNames110 = Format-LicenseNameList -Skus $roomsP1Skus110
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
+            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }). ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr) may be needed and is not counted here."
+            $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasMdoGap) {
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)

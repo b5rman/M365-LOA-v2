@@ -34,8 +34,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 389,272 seats
-# (394 shapes x 247 stacks x 2 families x 2 PstnData states) -- 2026-11-21 (scenario 070 and a Teams Rooms licence: two stacks, Teams Rooms Pro beside Microsoft 365 E5 and
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 400,304 seats
+# (394 shapes x 254 stacks x 2 families x 2 PstnData states) -- 2026-11-22 (the five Teams Rooms follow-ups: seven stacks, Teams Rooms Pro beside a standalone Entra ID P1,
+# Intune and Teams Phone, the Microsoft 365 E3 control, the legacy Teams Rooms Premium beside the current Pro with and without a standalone Entra ID P1, and Enterprise Mobility +
+# Security beside Teams Rooms Pro; no trait and no shape; 389,272 seats before it) -- 2026-11-21 (scenario 070 and a Teams Rooms licence: two stacks, Teams Rooms Pro beside Microsoft 365 E5 and
 # Teams Rooms Standard with Visio beside Microsoft 365 E5 with Calling Minutes, so a sweep can see a Rooms licence put forward as a duplicate of a user suite; no trait and no
 # shape; 386,120 seats before it) -- 2026-11-07 (Lane C: the Entra governance evidence scenario 200 reads, TenantContext key EntraGovernance)
 # added the worker op _EntraGovernance, six traits (govAbsent, govPresent, govUnknownScope, govUnknownDiscovery, govSettled, govNamed) and ten shapes, six on the active member,
@@ -2313,7 +2315,22 @@
         # 2026-11-21 (the same class, the original seat): Teams Rooms Standard (MEETING_ROOM) with Visio and Microsoft 365 E5 with Calling Minutes, a suite with no price row. 070 read
         # the Standard licence as fully covered by that unpriced suite, so the rule does not depend on the suite carrying a price; the Visio licence is the add-on 026 books on a
         # room, the neighbour that must keep its figure.
-        @('MEETING_ROOM', 'VISIOCLIENT', 'SPE_E5_CALLINGMINUTES')
+        @('MEETING_ROOM', 'VISIOCLIENT', 'SPE_E5_CALLINGMINUTES'),
+        # 2026-11-22 (the five Teams Rooms follow-ups, owner rulings of 2026-11-21). A Teams Rooms licence is a device licence, so on an account that is not a room it supplies
+        # nothing to the person. Seven stacks, no shape and no trait. (1) Teams Rooms Pro and Exchange Online (Plan 1) beside a standalone Entra ID P1, Intune and Teams Phone:
+        # 070 read each standalone as included in the Rooms licence on a person; on the room shapes it still does. (2) The positive control: Microsoft 365 E3 beside Teams Rooms
+        # Pro and the standalone Entra ID P1, where the user suite is the provider 070 names. (3) The legacy Teams Rooms Premium beside the current Teams Rooms Pro, alone and
+        # beside a standalone Entra ID P1: a possible transition, never a duplicate (the second stack is the control that the EUR 0 note does not suppress the add-on's saving
+        # on a room). (4) Enterprise Mobility + Security beside Teams Rooms Pro: 225 named the Rooms licence as the supplier of the Entra ID P1 that survives the suite. The
+        # guest-typed room (shape gRoom) and the Conditional Access shapes meet these and the earlier Teams Rooms stacks, so 125's classification card and 110's review card
+        # need no stack of their own.
+        @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'AAD_PREMIUM'),
+        @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'INTUNE_A'),
+        @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'),
+        @('Microsoft_Teams_Rooms_Pro', 'SPE_E3', 'AAD_PREMIUM'),
+        @('MTR_PREM', 'Microsoft_Teams_Rooms_Pro'),
+        @('MTR_PREM', 'Microsoft_Teams_Rooms_Pro', 'AAD_PREMIUM'),
+        @('EMS', 'Microsoft_Teams_Rooms_Pro')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

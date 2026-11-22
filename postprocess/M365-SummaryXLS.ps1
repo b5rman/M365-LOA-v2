@@ -264,6 +264,7 @@ $catCellColors = @{
     'Duplicate Coverage'       = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'Duplicate Review'         = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'Power Apps Review'        = [System.Drawing.Color]::FromArgb(214, 224, 247)
+    'Guest Room Classification Review' = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'Copilot Watchlist'        = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'AI Overlap Review'        = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'AI Add-On Overlap'        = [System.Drawing.Color]::FromArgb(214, 224, 247)
