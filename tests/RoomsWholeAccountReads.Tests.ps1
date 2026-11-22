@@ -45,6 +45,10 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
     $script:rwaInventoryModule = Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking -PassThru
     $script:rwaRoot = (Resolve-Path "$PSScriptRoot\..").Path
+    # The lane sentence of 125's guest card about the Entra ID P1 in Conditional Access scope, and the one it becomes (2026-11-22, review finding T1) where the P1 comes ONLY with a Teams Rooms licence and
+    # scenario 110 therefore names it at Review and prices nothing. A guest card of such a seat is its twin's card but for that one sentence.
+    $script:rwaLaneOld = 'The Entra ID P1 that Conditional Access scope requires is costed by the licensing-compliance assessment of this account.'
+    $script:rwaLaneNew = 'The Entra ID P1 that Conditional Access scope requires is named, not priced, by the licensing-compliance assessment of this account until it is confirmed whether this account serves a Teams Rooms device.'
     # The instant every seat is built at: its sign-in dates are before it, so no seat turns dormant as the wall clock moves on.
     $script:rwaNow = [datetime]::new(2026, 11, 21, 0, 0, 0, [System.DateTimeKind]::Utc)
     # Helpers' catalogue and price state is built AFTER the imports (as the post-processors do), so every price reads what the shipped list says whatever ran before.
@@ -225,7 +229,7 @@ BeforeAll {
     }
     # A seat reads like its twin: the same cards of the given tags, each with the same figure, confidence, tier, stamp and text, byte for byte.
     function script:Assert-RwaEqualsTwin {
-        param($Run, $Twin, [string[]]$Tags, [string]$Where)
+        param($Run, $Twin, [string[]]$Tags, [string]$Where, [switch]$LaneToOld)
         $cards = Get-RwaCards -Recs $Run.Recs -Tags $Tags
         $twinCards = Get-RwaCards -Recs $Twin.Recs -Tags $Tags
         (@($cards | ForEach-Object { $_.Tag }) -join ',') | Should -BeExactly (@($twinCards | ForEach-Object { $_.Tag }) -join ',') -Because "$Where : the same cards as the twin without the Rooms licence -- $(Get-RwaTexts $Run.Recs)"
@@ -236,7 +240,9 @@ BeforeAll {
             $card.Confidence | Should -BeExactly $twinCard.Confidence -Because "$Where : $($card.Tag) confidence"
             $card.Tier | Should -Be $twinCard.Tier -Because "$Where : $($card.Tag) tier"
             (Get-RwaFlagged $card) | Should -BeExactly (Get-RwaFlagged $twinCard) -Because "$Where : $($card.Tag) stamps what the twin stamps"
-            $card.Text | Should -BeExactly $twinCard.Text -Because "$Where : $($card.Tag) says what the twin says"
+            # -LaneToOld: the run's card names the P1 as named, not priced (the P1 comes only with its Rooms licence); read as the twin's own sentence the two cards are equal word for word
+            $cardText = if ($LaneToOld) { ([string]$card.Text).Replace($script:rwaLaneNew, $script:rwaLaneOld) } else { [string]$card.Text }
+            $cardText | Should -BeExactly $twinCard.Text -Because "$Where : $($card.Tag) says what the twin says"
         }
     }
     # The one card of a tag, asserted: present once, a typed figure, its confidence.
@@ -321,8 +327,8 @@ BeforeAll {
     # sentence that says the compliance assessment prices it. What is left names the P1 only where the replacement stack, the inversion sentence or the whole-account route does.
     function script:Get-Rwa125ReplacementText {
         param([string]$Text)
-        $lane = 'The Entra ID P1 that Conditional Access scope requires is costed by the licensing-compliance assessment of this account.'
-        return $Text.Replace('(requires Entra ID P1)', '').Replace($lane, '')
+        # the lane sentence of the card names the P1 on purpose, in the form it has where 110 prices it and in the form it has where 110 names it at Review (2026-11-22); neither is a replacement leg
+        return $Text.Replace('(requires Entra ID P1)', '').Replace($script:rwaLaneOld, '').Replace($script:rwaLaneNew, '')
     }
 }
 
@@ -382,10 +388,11 @@ Describe 'The census -- where the three scenarios still read the account''s whol
         $code125 = @(Get-Content -LiteralPath (Join-Path $script:rwaRoot 'scenarios\125-GuestReview.ps1') | Where-Object { $_ -notmatch '^\s*#' })
         # non-vacuity: the census reads real code (the file holds more than 500 lines that are not comments)
         $code125.Count | Should -BeGreaterThan 500
-        # Two lines read the set: the census's own, and (2026-11-22) the copy of the context that the classification review of a guest with an unplaced Teams Rooms licence hands the arms, whose set is
-        # the person's reading of the account for the licences it keeps. Both ask Helpers' reader and leave a context with no set at $null.
+        # Five lines read the set: the census's own, (2026-11-22) the copy of the context that the classification review of a guest with an unplaced Teams Rooms licence hands the arms, whose set is the
+        # person's reading of the account for the licences it keeps, and the three of the flag that says the P1 comes ONLY with a Teams Rooms licence (the account's whole set holds it, the copy's person set
+        # does not), which compare the two on purpose. The census and the copy ask Helpers' reader and leave a context with no set at $null.
         $setReads = @($code125 | Where-Object { $_ -match '\.EffectiveSkuSet\b' })
-        $setReads.Count | Should -Be 2 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
+        $setReads.Count | Should -Be 5 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
         $censusRead = @($setReads | Where-Object { $_ -match '\$guestEffSet125 = ' })
         $censusRead.Count | Should -Be 1 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
         $censusRead[0] | Should -Match '\$null -ne \$ctx\.EffectiveSkuSet' -Because 'a context that never built a set stays $null, which filters no token'
@@ -394,6 +401,11 @@ Describe 'The census -- where the three scenarios still read the account''s whol
         $copyRead.Count | Should -Be 1 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
         $copyRead[0] | Should -Match '\$null -ne \$ctx\.EffectiveSkuSet' -Because 'a null set stays null on the copy too'
         $copyRead[0] | Should -Match 'Get-LoaPersonalEffectiveSkuSet -Ctx \$ctx -Tenant \$tenant'
+        $flagReads = @($setReads | Where-Object { $_ -notmatch '\$guestEffSet125 = ' -and $_ -notmatch '\$guestWithoutRooms125\.EffectiveSkuSet = ' })
+        $flagReads.Count | Should -Be 3 -Because (($setReads | ForEach-Object { $_.Trim() }) -join ' | ')
+        ($flagReads -join ' ') | Should -Match '\$null -ne \$guestWithoutRooms125\.EffectiveSkuSet' -Because 'both sets are asked, and a null on either side is no P1'
+        ($flagReads -join ' ') | Should -Match '\$ctx\.EffectiveSkuSet\.Contains\(.AAD_PREMIUM.\)' -Because 'the account''s whole set is asked for the P1'
+        ($flagReads -join ' ') | Should -Match '\$guestWithoutRooms125\.EffectiveSkuSet\.Contains\(.AAD_PREMIUM.\)' -Because 'and the person''s set the copy carries is asked for it too'
         @($code125 | Where-Object { $_ -match 'Test-SkuIsTeamsRoomsLicense' -and $_ -match '\$_sP1' }).Count | Should -Be 1 -Because 'the census clears the P1 answer of a Rooms licence once, ahead of the list it feeds'
     }
 }
@@ -1309,7 +1321,8 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $twinCard = Get-Rwa125Card -Run $twin -Where 'Plan 1, guest, no Exchange'
         $twinCard.Savings | Should -Be ([decimal]$twin.Ctx.AnnualCost)
         $card.Savings | Should -Be ([decimal]42.00) -Because "the account's own cost less the Rooms licence, as the twin's is its own cost: $($card.Text)"
-        Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW') -Where 'Plan 1 + Rooms Pro, guest, no Exchange'
+        (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_REVIEW'))[0].Text | Should -Match ([regex]::Escape($script:rwaLaneNew)) -Because 'non-vacuity: the P1 comes only with the Rooms licence here, so 110 names it and prices nothing'
+        Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW') -Where 'Plan 1 + Rooms Pro, guest, no Exchange' -LaneToOld
         $review = Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')
         $review.Count | Should -Be 1 -Because (Get-RwaTexts $run.Recs)
         $review[0].Metadata['MailboxEvidence'] | Should -BeExactly 'ExchangeNotCollected'
@@ -1388,7 +1401,8 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because "$label : non-vacuity, the account's own set holds the P1 of the Rooms licence, the input the census would take for a supplier"
         $twin.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because "$label : non-vacuity, the twin's own set holds none"
         (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')).Count | Should -Be 1 -Because "$label : the classification card stands -- $(Get-RwaTexts $run.Recs)"
-        Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW') -Where $label
+        (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_REVIEW'))[0].Text | Should -Match ([regex]::Escape($script:rwaLaneNew)) -Because "$label : non-vacuity, the P1 comes only with the Rooms licence (the donation licence's own P1 is off)"
+        Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW') -Where $label -LaneToOld
         (Get-Rwa125ReplacementText (Get-Rwa125Card -Run $run -Where $label).Text) | Should -Not -Match 'Entra ID P1' -Because "$label : no P1 leg is priced for a licence whose own P1 is off"
     }
 

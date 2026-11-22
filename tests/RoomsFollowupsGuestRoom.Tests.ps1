@@ -61,6 +61,11 @@ BeforeAll {
     $script:rfgTag = 'GUEST_ROOM_REVIEW'
     $script:rfgCategory = 'Guest Room Classification Review'
     $script:rfgProName = 'Microsoft Teams Rooms Pro'
+    # The lane sentence of the guest card about the Entra ID P1 in Conditional Access scope (2026-11-22, review finding T1): where the P1 comes ONLY with a Teams Rooms licence scenario 110 withholds the
+    # amount, so the sentence says the P1 is named, not priced; everywhere else it is the sentence it always was.
+    $script:rfgLaneNew = 'The Entra ID P1 that Conditional Access scope requires is named, not priced, by the licensing-compliance assessment of this account until it is confirmed whether this account serves a Teams Rooms device.'
+    $script:rfgLaneOld = 'The Entra ID P1 that Conditional Access scope requires is costed by the licensing-compliance assessment of this account.'
+    $script:rfgLeftOutDefault = 'Teams Rooms licenses on the account are kept out of the guest assessment and no saving is counted for them. '
 
     # One seat as the audit builds it: the REAL Build-UserContext over synthetic lookups. -Mailbox NoExchange leaves the mailbox-type lookup empty (a run without Exchange).
     function script:New-RfgSeat {
@@ -72,7 +77,9 @@ BeforeAll {
             [string]$Upn = '',
             [ValidateSet('', 'ExchangeNotCollected', 'NoMailboxObject', 'AbsentFromCompletedSweep', 'OnPremisesMailUser')][string]$Evidence = '',
             [switch]$CaScope,
-            [switch]$NeverSignedIn
+            [switch]$NeverSignedIn,
+            [int]$SignInDaysAgo = 20,
+            [switch]$Pstn
         )
         # -Evidence (2026-11-22) builds a guest whose mailbox type the audit did not establish, on one of the four paths; the type is blank on all of them.
         if ($Evidence) { $Mailbox = 'NoExchange' }
@@ -108,7 +115,8 @@ BeforeAll {
             'AbsentFromCompletedSweep' { $exoRan = $true }
         }
         if ($Evidence -and $exoRan) { $inventory.LkpMailboxType['colleague@contoso.com'] = 'UserMailbox' }
-        if (-not $NeverSignedIn) { $inventory.LkpSignIn[$Upn] = @{ lastSignInDateTime = '2026-11-01T00:00:00Z'; lastNonInteractiveSignInDateTime = '2026-11-01T00:00:00Z' } }
+        # The last sign-in is $SignInDaysAgo days before the seat's instant (20 days by default: 2026-11-01); a larger figure is a dormant account (the tenant's window is 90 days).
+        if (-not $NeverSignedIn) { $signInStamp = $script:rfgNow.AddDays(-$SignInDaysAgo).ToString('yyyy-MM-ddTHH:mm:ssZ'); $inventory.LkpSignIn[$Upn] = @{ lastSignInDateTime = $signInStamp; lastNonInteractiveSignInDateTime = $signInStamp } }
         $lookups = @{ ActiveUser = @{}; M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Mailbox = @{}; EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{} }
         $lookups.ActiveUser[$Upn] = [pscustomobject]@{ 'User Principal Name' = $Upn; 'Is Deleted' = 'False' }
         if ($graphMailbox) {
@@ -120,6 +128,12 @@ BeforeAll {
             ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $exoRan; ExoDataPopulated = $exoRan
             TenantFamily = $Family
+        }
+        # -Pstn is the sweep grid's PstnData-on tenant: the call report was read and the seat made no call, so a sign-in card may book a licence that carries telephony (without it 030 and 040 hedge to Savings 0).
+        if ($Pstn) {
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
+            $tenant.PstnCallProfile = @{ $Upn = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+            $tenant.PstnDataComplete = $true; $tenant.PstnDirectRoutingLoaded = $true; $tenant.PstnDirectRoutingComplete = $true; $tenant.PstnWindowDays = 90
         }
         $ctx = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -EntraData $entra -ExoData $exo -SkuData $script:rfgSku -Thresholds $thresholds -Now $script:rfgNow
         if ($null -eq $ctx) { throw "Build-UserContext returned no context for $Upn" }
@@ -165,9 +179,10 @@ BeforeAll {
         return [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes([string]$Text))).Replace('-', '')
     }
     # One line per card, for comparing two runs card by card: tag, tier, priority, savings, confidence, stamp and the hash of the whole text.
+    # -LaneToOld reads the new lane sentence as the old one (2026-11-22): a guest card whose P1 comes only with a Teams Rooms licence is its twin's card but for that one sentence.
     function script:Get-RfgCardLines {
-        param($Recs, [string[]]$ExceptTags = @())
-        return @($Recs | Where-Object { $_.Tag -notin $ExceptTags } | ForEach-Object { "$($_.Tag)|T$($_.Tier)|P$($_.Priority)|$($_.Savings.ToString([cultureinfo]::InvariantCulture))|$($_.Confidence)|$(Get-RfgFlagged $_)|$(Get-RfgTextHash $_.Text)" })
+        param($Recs, [string[]]$ExceptTags = @(), [switch]$LaneToOld)
+        return @($Recs | Where-Object { $_.Tag -notin $ExceptTags } | ForEach-Object { $cardText = if ($LaneToOld) { ([string]$_.Text).Replace($script:rfgLaneNew, $script:rfgLaneOld) } else { [string]$_.Text }; "$($_.Tag)|T$($_.Tier)|P$($_.Priority)|$($_.Savings.ToString([cultureinfo]::InvariantCulture))|$($_.Confidence)|$(Get-RfgFlagged $_)|$(Get-RfgTextHash $cardText)" })
     }
     function script:Get-RfgTexts {
         param($Recs)
@@ -207,17 +222,17 @@ BeforeAll {
     # The owner's wording of the card for a guest whose mailbox type was not established (2026-11-22): the lead, the evidence sentence of the path, the two sentences about the device licence, the owner's one
     # instruction verbatim, and -- only where a guest card for the other licences follows -- the last sentence. The four evidence sentences are the ones the audit can truthfully say of each path.
     function script:Get-RfgUnreadExpectedText {
-        param([string]$Evidence, [string]$Names, [bool]$OtherPaid = $false)
+        param([string]$Evidence, [string]$Names, [bool]$OtherPaid = $false, [string]$LeftOut = $script:rfgLeftOutDefault)
         $reason = switch ($Evidence) {
             'ExchangeNotCollected' { 'Exchange Online mailbox data was not collected on this run, so the mailbox type of this account was not read.' }
             'NoMailboxObject' { 'Exchange Online returned no mailbox for this account, so its mailbox type was not established.' }
             'AbsentFromCompletedSweep' { 'The Exchange Online mailbox sweep returned mailboxes but none for this account, so its mailbox type was not read.' }
-            'OnPremisesMailUser' { 'Exchange Online lists this account only as a mail user, so any mailbox it has is on-premises and its type is not visible from the cloud.' }
+            'OnPremisesMailUser' { 'Exchange Online lists this account as a mail user that is not hosted in Exchange Online, so its mailbox type is not visible from the cloud.' }
             default { throw "no such path: $Evidence" }
         }
         $text = "This account is a guest in the directory and holds $Names. $reason " +
             'A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it. ' +
-            'Teams Rooms licenses on the account are kept out of the guest assessment and no saving is counted for them. ' +
+            $LeftOut +
             'Confirm whether this account serves a Teams Rooms device before reclaiming its Rooms license.'
         if ($OtherPaid) { $text += ' The other paid licenses on the account are assessed as they would be on any guest account.' }
         return $text
@@ -784,6 +799,15 @@ Describe 'GUEST_ROOM_REVIEW -- the heatmap: its own tile with its own guide, and
                     $jobs.Add([ordered]@{ name = "$evidence|$($shape.Key)"; text = [string]$cards[0].Text; tags = @($script:rfgTag); category = $script:rfgCategory })
                 }
             }
+            # the review card where an earlier sign-in card books the Rooms licence (2026-11-22), from the whole scenario set, and the guest card of a Conditional Access seat (the lane sentence)
+            foreach ($shape in @(@{ Key = 'claimedAlone'; Skus = @('Microsoft_Teams_Rooms_Pro') }, @{ Key = 'claimedBeside'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') })) {
+                $cards = @((Invoke-RfgSet -Seat (New-RfgSeat -Skus $shape.Skus -Evidence NoMailboxObject -NeverSignedIn -Pstn)).Recs | Where-Object { $_.Tag -eq $script:rfgTag })
+                if ($cards.Count -ne 1) { throw "no classification card for NoMailboxObject / $($shape.Key)" }
+                $jobs.Add([ordered]@{ name = "NoMailboxObject|$($shape.Key)"; text = [string]$cards[0].Text; tags = @($script:rfgTag); category = $script:rfgCategory })
+            }
+            $laneCards = @((Invoke-RfgSet -Seat (New-RfgSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Evidence NoMailboxObject -CaScope)).Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+            if ($laneCards.Count -ne 1) { throw 'no guest card on the lane seat' }
+            $jobs.Add([ordered]@{ name = 'lane|guest'; text = [string]$laneCards[0].Text; tags = @('GUEST_REVIEW'); category = 'Guest Account Review' })
             $inputPath = Join-Path $TestDrive 'untyped-cards.json'
             $outputPath = Join-Path $TestDrive 'untyped-rendered.json'
             [System.IO.File]::WriteAllText($inputPath, ($jobs | ConvertTo-Json -Depth 5 -AsArray), [System.Text.UTF8Encoding]::new($false))
@@ -823,6 +847,8 @@ Describe 'GUEST_ROOM_REVIEW -- the heatmap: its own tile with its own guide, and
         @{ Evidence = 'AbsentFromCompletedSweep'; Shape = 'beside'; BulletCount = 6 }
         @{ Evidence = 'OnPremisesMailUser'; Shape = 'alone'; BulletCount = 5 }
         @{ Evidence = 'OnPremisesMailUser'; Shape = 'beside'; BulletCount = 6 }
+        @{ Evidence = 'NoMailboxObject'; Shape = 'claimedAlone'; BulletCount = 5 }
+        @{ Evidence = 'NoMailboxObject'; Shape = 'claimedBeside'; BulletCount = 6 }
     ) {
         $html = $script:rfgRendered["$Evidence|$Shape"]
         $html | Should -Not -BeNullOrEmpty -Because 'the card rendered'
@@ -838,6 +864,17 @@ Describe 'GUEST_ROOM_REVIEW -- the heatmap: its own tile with its own guide, and
         @([regex]::Matches($html, 'font-weight:600;padding:2px 8px;border-radius:3px">(?<text>[^<]*)</div>')).Count | Should -Be 0 -Because 'no figure, so no euro chip'
         # the bullets are the card's sentences, in order: the page's splitter and the card's own text agree
         ($bullets -join ' ') | Should -BeExactly $script:rfgRenderedTexts["$Evidence|$Shape"]
+    }
+
+    It 'the lane sentence of the guest card renders as a bullet of its own through the page''s own splitter: whole, within 40 words, not pronoun-led and with no amount opener' -Skip:(-not $script:rfgHasNode) {
+        $html = $script:rfgRendered['lane|guest']
+        $html | Should -Not -BeNullOrEmpty -Because 'the card rendered'
+        $bullets = @([regex]::Matches($html, '<li style="margin-bottom:4px;line-height:1.5">(?<text>.*?)</li>') | ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups['text'].Value) })
+        $bullets | Should -Contain $script:rfgLaneNew -Because ($bullets -join ' | ')
+        @($script:rfgLaneNew -split '\s+').Count | Should -BeLessOrEqual 40
+        $script:rfgLaneNew | Should -Not -Match '^(This|It|Its|That|They|These|Those)\b'
+        $script:rfgLaneNew | Should -Not -Match '^(\p{Sc}|[0-9])'
+        $script:rfgLaneNew | Should -Match '^[\x20-\x7E]+$' -Because 'ASCII only'
     }
 
     It 'the category auto-tiles under its own name and subtitle: the guest-typed room that wins its category (a), the one that carries the tag under another category (b) and the guest whose mailbox type was not established (e)' {
@@ -866,7 +903,11 @@ Describe 'GUEST_ROOM_REVIEW -- the heatmap: its own tile with its own guide, and
         $tile[0].users | Should -Be 2
         [decimal]$tile[0].savings | Should -Be 1465
         $script:rfgHtml.Contains("'Guest Room Classification Review':'The account is a guest in the directory and holds a Teams Rooms license, and either its mailbox is a room or equipment mailbox or the audit did not establish its mailbox type " +
-            "(Exchange Online data was not collected, no mailbox was found for the account, the mailbox results left it out, or it is listed only as an on-premises mail user). ") | Should -BeTrue -Because 'the guide names both cases and the four reasons'
+            "(Exchange Online data was not collected, no mailbox was found for the account, the mailbox results left it out, or it is listed only as a mail user that is not hosted in Exchange Online). " +
+            'A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it: the Teams Rooms license is kept out of the guest assessment, which counts no saving for it. ') | Should -BeTrue -Because 'the guide names both cases and the four reasons, and says the GUEST assessment counts no saving (an earlier sign-in card may book the licence)'
+        $script:rfgGuideEntry = [regex]::Match($script:rfgHtml, "'Guest Room Classification Review':'(?<entry>[^']*)'").Groups['entry'].Value
+        $script:rfgGuideEntry | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the entry was found'
+        $script:rfgGuideEntry | Should -Not -Match 'no saving is counted for it' -Because 'the unconditional claim is false where a sign-in card books the licence'
         $script:rfgHtml.Contains("On a room or equipment mailbox any other paid license is assessed with the room accounts, on its own evidence; where the mailbox type was not established it is assessed as it would be on any guest account.',") | Should -BeTrue -Because 'and says how the other licences are assessed in each case'
         $script:rfgHtml.Contains("'guest room classification': '#5b89b6'") | Should -BeTrue -Because 'the category''s badge colour is the review colour, not the guest family''s removal colour'
     }
@@ -1043,7 +1084,8 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         @($texts.Values | Sort-Object -Unique).Count | Should -Be 4 -Because 'four different texts'
         @($evidences.Values | Sort-Object -Unique).Count | Should -Be 4 -Because 'four different Metadata values'
         foreach ($evidence in @($texts.Keys)) { $evidences[$evidence] | Should -BeExactly $evidence }
-        $texts['OnPremisesMailUser'] | Should -Match 'only as a mail user' -Because 'the on-premises path says what the cloud sees'
+        $texts['OnPremisesMailUser'] | Should -Match 'is not hosted in Exchange Online' -Because 'the on-premises path says what the cloud sees, and claims no mailbox (a mail user may be an external mail-enabled user)'
+        $texts['OnPremisesMailUser'] | Should -Not -Match 'on-premises' -Because 'a mail user is not proof of an on-premises mailbox'
         $texts['ExchangeNotCollected'] | Should -Match 'was not collected on this run'
         $texts['NoMailboxObject'] | Should -Match 'returned no mailbox for this account'
         $texts['AbsentFromCompletedSweep'] | Should -Match 'returned mailboxes but none for this account'
@@ -1092,7 +1134,7 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         $card.Text | Should -Match 'The other paid licenses on the account are assessed as they would be on any guest account\.$' -Because 'Plan 1 is a paid licence beside the Rooms licences'
     }
 
-    It 'in Conditional Access scope the guest card is still the twin''s (<Evidence>): Plan 1 + Rooms Pro with a policy in scope reads like Plan 1 alone, and no Teams Rooms licence is stamped' -ForEach @(
+    It 'in Conditional Access scope the guest card is the twin''s but for the one lane sentence about the P1 (<Evidence>): Plan 1 + Rooms Pro with a policy in scope reads like Plan 1 alone, and no Teams Rooms licence is stamped' -ForEach @(
         @{ Evidence = 'ExchangeNotCollected' }
         @{ Evidence = 'NoMailboxObject' }
         @{ Evidence = 'AbsentFromCompletedSweep' }
@@ -1109,7 +1151,9 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         $twinGuest.Count | Should -Be 1 -Because (Get-RfgTexts $twin.Recs)
         $guest[0].Savings | Should -BeOfType ([decimal])
         $guest[0].Savings | Should -Be ([decimal]$twinGuest[0].Savings) -Because "the twin's figure: $($guest[0].Text)"
-        (Get-RfgCardLines -Recs @($guest[0])) -join "`n" | Should -BeExactly ((Get-RfgCardLines -Recs @($twinGuest[0])) -join "`n")
+        $guest[0].Text | Should -Match ([regex]::Escape($script:rfgLaneNew)) -Because 'the P1 comes only with the Rooms licence here, so 110 names it and prices nothing'
+        $twinGuest[0].Text | Should -Match ([regex]::Escape($script:rfgLaneOld)) -Because 'non-vacuity: the twin''s P1 is priced by 110'
+        (Get-RfgCardLines -Recs @($guest[0]) -LaneToOld) -join "`n" | Should -BeExactly ((Get-RfgCardLines -Recs @($twinGuest[0])) -join "`n")
         foreach ($rec in @($run.Recs)) {
             @(@((Get-RfgFlagged $rec) -split ',') | Where-Object { $_ -and (Test-SkuIsTeamsRoomsLicense -Sku $_) }).Count | Should -Be 0 -Because "$($rec.Tag) stamps $(Get-RfgFlagged $rec)"
         }
@@ -1143,7 +1187,7 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
             $guest = (Get-RfgCards -Recs (Invoke-RfgAlone -Seat $seat).Recs -Tags @('GUEST_REVIEW'))[0]
             $twinGuest = (Get-RfgCards -Recs (Invoke-RfgAlone -Seat $twinSeat).Recs -Tags @('GUEST_REVIEW'))[0]
             $twinGuest.Text | Should -Match 'requires Entra ID P1' -Because 'non-vacuity: the twin''s card says the policy needs a P1 the account does not hold'
-            (Get-RfgCardLines -Recs @($guest)) -join "`n" | Should -BeExactly ((Get-RfgCardLines -Recs @($twinGuest)) -join "`n")
+            (Get-RfgCardLines -Recs @($guest) -LaneToOld) -join "`n" | Should -BeExactly ((Get-RfgCardLines -Recs @($twinGuest)) -join "`n")
         } finally {
             $script:rfgSku.PlanCapabilities.Remove('Microsoft_Teams_Rooms_Pro')
         }
@@ -1220,6 +1264,7 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         $review = Get-RfgCards -Recs $run.Recs -Tags @($script:rfgTag)
         $review.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
         $review[0].Metadata['MailboxEvidence'] | Should -BeExactly 'NoMailboxObject'
+        $review[0].Text | Should -BeExactly (Get-RfgUnreadExpectedText -Evidence NoMailboxObject -Names (Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Basic') -OtherPaid $true) -Because '030 puts the Plan 1 forward, not the free Rooms licence: no card books the Rooms licence, so the sentence about it stays as it was'
     }
 
     It 'the executive partition counts the Plan 1 guest and never the Rooms-only one: the guest row at Tier 1 counts one account and books 42.00' {
@@ -1230,6 +1275,176 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         $guestT1.Count | Should -Be 1
         $guestT1[0].Users | Should -Be 1 -Because 'the Plan 1 guest carries GUEST_REVIEW; the Rooms-only one carries the classification card, a different finding'
         (Get-RfgExecAmount (Get-RfgExecRows -Sum $sum -Tier 'Overview' -CategoryLike 'Estimated Optimization Potential')[0]) | Should -Be 42.00d -Because 'the headline books the Plan 1 and nothing of the Rooms licences'
+    }
+
+    # ---- Two text-only findings of the review of this ruling's first draft (2026-11-22). Neither moves a figure, a tier, a confidence, a tag, a stamp or a priority; each test below pins the figures too. ----
+    # T1: the guest card's sentence about the Entra ID P1 said scenario 110 costs it, but where the P1 comes ONLY with a Teams Rooms licence 110 names it at Review and prices nothing.
+    # T2: the review card said no saving is counted for the Rooms licence, but an earlier sign-in card (030, 040) books it in full where it books at all.
+
+    It 'T1 the guest card says the Entra ID P1 is named, not priced, where it comes only with a Teams Rooms licence, as scenario 110 does (<Evidence>, <Name>)' -ForEach @(
+        @{ Evidence = 'ExchangeNotCollected'; Name = 'Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); TwinSkus = @('EXCHANGESTANDARD'); GuestAmount = 42.00d }
+        @{ Evidence = 'NoMailboxObject'; Name = 'Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); TwinSkus = @('EXCHANGESTANDARD'); GuestAmount = 42.00d }
+        @{ Evidence = 'AbsentFromCompletedSweep'; Name = 'Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); TwinSkus = @('EXCHANGESTANDARD'); GuestAmount = 42.00d }
+        @{ Evidence = 'OnPremisesMailUser'; Name = 'Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); TwinSkus = @('EXCHANGESTANDARD'); GuestAmount = 42.00d }
+        @{ Evidence = 'ExchangeNotCollected'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
+        @{ Evidence = 'NoMailboxObject'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
+        @{ Evidence = 'AbsentFromCompletedSweep'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
+        @{ Evidence = 'OnPremisesMailUser'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
+    ) {
+        $seat = New-RfgSeat -Skus $Skus -Evidence $Evidence -CaScope
+        $twinSeat = New-RfgSeat -Skus $TwinSkus -Evidence $Evidence -CaScope
+        $run = Invoke-RfgSet -Seat $seat
+        $twin = Invoke-RfgSet -Seat $twinSeat
+        $guest = Get-RfgCards -Recs $run.Recs -Tags @('GUEST_REVIEW')
+        $guest.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        # the figures are the ones the card wrote before
+        Assert-RfgSaving -Rec $guest[0] -Amount $GuestAmount -Where "$Name / $Evidence"
+        $guest[0].Tier | Should -BeOfType ([int])
+        $guest[0].Tier | Should -Be 1
+        $guest[0].Confidence | Should -BeExactly 'Review'
+        $twinGuest = Get-RfgCards -Recs $twin.Recs -Tags @('GUEST_REVIEW')
+        $twinGuest.Count | Should -Be 1 -Because (Get-RfgTexts $twin.Recs)
+        (Get-RfgFlagged $guest[0]) | Should -BeExactly (Get-RfgFlagged $twinGuest[0]) -Because 'no Teams Rooms licence is stamped: the twin''s stamp'
+        # the sentence, once, and the old one gone
+        ([regex]::Matches($guest[0].Text, [regex]::Escape($script:rfgLaneNew))).Count | Should -Be 1 -Because $guest[0].Text
+        $guest[0].Text | Should -Not -Match 'is costed by the licensing-compliance assessment' -Because 'that sentence is false here: 110 prices nothing'
+        # scenario 110's card on the same row: Review, no amount, the P1 named and not counted
+        $ca = Get-RfgCards -Recs $run.Recs -Tags @('CA_COMPLIANCE')
+        $ca.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        $ca[0].Confidence | Should -BeExactly 'Review'
+        $ca[0].ComplianceCost | Should -BeOfType ([decimal])
+        $ca[0].ComplianceCost | Should -Be 0d -Because "$Name / $Evidence : 110 withholds the P1 amount"
+        $ca[0].Text | Should -Match 'is not counted here'
+        # the twin without the Rooms licence has its P1 priced by 110 (non-vacuity) and the guest card equals it but for the one sentence
+        $twinCa = Get-RfgCards -Recs $twin.Recs -Tags @('CA_COMPLIANCE')
+        $twinCa[0].ComplianceCost | Should -Be 76.92d -Because 'non-vacuity: the account without the Rooms licence has its P1 priced'
+        $twinGuest[0].Text | Should -Match ([regex]::Escape($script:rfgLaneOld))
+        (Get-RfgCardLines -Recs @($guest[0]) -LaneToOld) -join "`n" | Should -BeExactly ((Get-RfgCardLines -Recs @($twinGuest[0])) -join "`n")
+    }
+
+    It '(control) where the Teams Rooms licence carries no Entra ID P1 (Standard, Basic) 110 prices the gap and the lane sentence stays as it was (<Name>)' -ForEach @(
+        @{ Name = 'Plan 1 + Rooms Standard'; Skus = @('MEETING_ROOM', 'EXCHANGESTANDARD') }
+        @{ Name = 'Plan 1 + free Rooms Basic'; Skus = @('Microsoft_Teams_Rooms_Basic', 'EXCHANGESTANDARD') }
+    ) {
+        $run = Invoke-RfgSet -Seat (New-RfgSeat -Skus $Skus -Evidence NoMailboxObject -CaScope)
+        $guest = Get-RfgCards -Recs $run.Recs -Tags @('GUEST_REVIEW')
+        $guest.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        $guest[0].Text | Should -Match ([regex]::Escape($script:rfgLaneOld))
+        $guest[0].Text | Should -Not -Match ([regex]::Escape($script:rfgLaneNew))
+        $ca = Get-RfgCards -Recs $run.Recs -Tags @('CA_COMPLIANCE')
+        $ca.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        $ca[0].ComplianceCost | Should -BeOfType ([decimal])
+        $ca[0].ComplianceCost | Should -Be 76.92d -Because '110 prices the P1 here, so the sentence that says so is true'
+        $ca[0].Priority | Should -Be 110
+        $ca[0].Confidence | Should -BeExactly 'High'
+    }
+
+    It '(control) a guest whose mailbox type was read, and one without a Rooms licence, keep the lane sentence as it was (<Name>)' -ForEach @(
+        @{ Name = 'a user mailbox, Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); Mailbox = 'UserMailbox'; Evidence = '' }
+        @{ Name = 'no mailbox object, Plan 1 alone'; Skus = @('EXCHANGESTANDARD'); Mailbox = ''; Evidence = 'NoMailboxObject' }
+    ) {
+        $seat = if ($Evidence) { New-RfgSeat -Skus $Skus -Evidence $Evidence -CaScope } else { New-RfgSeat -Skus $Skus -Mailbox $Mailbox -CaScope }
+        $run = Invoke-RfgSet -Seat $seat
+        $guest = Get-RfgCards -Recs $run.Recs -Tags @('GUEST_REVIEW')
+        $guest.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        $guest[0].Text | Should -Match ([regex]::Escape($script:rfgLaneOld))
+        $guest[0].Text | Should -Not -Match ([regex]::Escape($script:rfgLaneNew))
+    }
+
+    It 'T2 where an earlier sign-in card books the Teams Rooms licence the review card says which assessment puts it forward, and no figure moves (<Name>, <Evidence>)' -ForEach @(
+        @{ Name = 'Rooms Pro alone, never signed in'; Evidence = 'NoMailboxObject'; Skus = @('Microsoft_Teams_Rooms_Pro'); Never = $true; Days = 0; PriorTag = 'NEVER_SIGNED_IN'; PriorName = 'Never Signed In'; PriorAmount = 416.40d; OtherPaid = $false }
+        @{ Name = 'Rooms Pro alone, never signed in'; Evidence = 'OnPremisesMailUser'; Skus = @('Microsoft_Teams_Rooms_Pro'); Never = $true; Days = 0; PriorTag = 'NEVER_SIGNED_IN'; PriorName = 'Never Signed In'; PriorAmount = 416.40d; OtherPaid = $false }
+        @{ Name = 'Plan 1 + Rooms Pro, never signed in'; Evidence = 'NoMailboxObject'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); Never = $true; Days = 0; PriorTag = 'NEVER_SIGNED_IN'; PriorName = 'Never Signed In'; PriorAmount = 458.40d; OtherPaid = $true }
+        @{ Name = 'Plan 1 + Rooms Pro, never signed in'; Evidence = 'OnPremisesMailUser'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); Never = $true; Days = 0; PriorTag = 'NEVER_SIGNED_IN'; PriorName = 'Never Signed In'; PriorAmount = 458.40d; OtherPaid = $true }
+        @{ Name = 'E5 + Rooms Pro, dormant 200 days'; Evidence = 'NoMailboxObject'; Skus = @('Microsoft_Teams_Rooms_Pro', 'SPE_E5'); Never = $false; Days = 200; PriorTag = 'DORMANT'; PriorName = 'Dormant'; PriorAmount = 1148.88d; OtherPaid = $true }
+        @{ Name = 'E5 + Rooms Pro, dormant 200 days'; Evidence = 'OnPremisesMailUser'; Skus = @('Microsoft_Teams_Rooms_Pro', 'SPE_E5'); Never = $false; Days = 200; PriorTag = 'DORMANT'; PriorName = 'Dormant'; PriorAmount = 1148.88d; OtherPaid = $true }
+    ) {
+        $seat = if ($Never) { New-RfgSeat -Skus $Skus -Evidence $Evidence -NeverSignedIn -Pstn } else { New-RfgSeat -Skus $Skus -Evidence $Evidence -SignInDaysAgo $Days -Pstn }
+        $run = Invoke-RfgSet -Seat $seat
+        # non-vacuity: the sign-in card books the whole stack, the Rooms licence in its stamp (the figures are what they were)
+        $prior = Get-RfgCards -Recs $run.Recs -Tags @($PriorTag)
+        $prior.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        $prior[0].Tier | Should -BeOfType ([int])
+        $prior[0].Tier | Should -Be 1
+        Assert-RfgSaving -Rec $prior[0] -Amount $PriorAmount -Where "$Name / $Evidence"
+        (Get-RfgFlagged $prior[0]) | Should -Match 'Microsoft_Teams_Rooms_Pro' -Because 'the earlier card stamps the Rooms licence'
+        Assert-RfgRowMoney -Row $run.Row -Amount $PriorAmount -Where "$Name / $Evidence"
+        # the review card: still one card at Savings 0, Tier 2, Priority 282, no stamp; its sentence names the assessment that puts the licence forward
+        $review = Get-RfgCards -Recs $run.Recs -Tags @($script:rfgTag)
+        $review.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        Assert-RfgSaving -Rec $review[0] -Amount 0 -Where "$Name / $Evidence : the review card"
+        $review[0].Tier | Should -Be 2
+        $review[0].Priority | Should -Be 282
+        $review[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $leftOut = "Teams Rooms licenses on the account are kept out of the guest assessment, and the $PriorName assessment of this account puts $($script:rfgProName) forward on its own evidence. "
+        $review[0].Text | Should -BeExactly (Get-RfgUnreadExpectedText -Evidence $Evidence -Names $script:rfgProName -OtherPaid $OtherPaid -LeftOut $leftOut)
+        $review[0].Text | Should -Not -Match 'no saving is counted' -Because 'an earlier card counts one'
+        $review[0].Text | Should -Match '^[\x20-\x7E]+$' -Because 'ASCII only'
+    }
+
+    It '(control) where no earlier card books the Teams Rooms licence the review card says what it said (<Name>)' -ForEach @(
+        @{ Name = 'never signed in, no call report: 030 hedges to Savings 0'; Evidence = 'NoMailboxObject'; Skus = @('Microsoft_Teams_Rooms_Pro'); Pstn = $false; OtherPaid = $false }
+        @{ Name = 'never signed in, Exchange data not collected: 030 hedges to Savings 0'; Evidence = 'ExchangeNotCollected'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); Pstn = $true; OtherPaid = $true }
+        @{ Name = 'never signed in, mailbox results left the account out: 030 hedges to Savings 0'; Evidence = 'AbsentFromCompletedSweep'; Skus = @('Microsoft_Teams_Rooms_Pro'); Pstn = $true; OtherPaid = $false }
+    ) {
+        $seat = New-RfgSeat -Skus $Skus -Evidence $Evidence -NeverSignedIn -Pstn:$Pstn
+        $run = Invoke-RfgSet -Seat $seat
+        $signIn = Get-RfgCards -Recs $run.Recs -Tags @('NEVER_SIGNED_IN')
+        $signIn.Count | Should -Be 1 -Because (Get-RfgTexts $run.Recs)
+        $signIn[0].Savings | Should -BeOfType ([decimal])
+        $signIn[0].Savings | Should -Be 0d -Because "non-vacuity: no card books the Rooms licence here -- $(Get-RfgTexts $run.Recs)"
+        $review = Get-RfgCards -Recs $run.Recs -Tags @($script:rfgTag)
+        $review.Count | Should -Be 1
+        $review[0].Text | Should -BeExactly (Get-RfgUnreadExpectedText -Evidence $Evidence -Names $script:rfgProName -OtherPaid $OtherPaid)
+    }
+
+    It 'T2 the review card names the assessment by its category, falls back to the sign-in based assessment, speaks of several assessments, names only the licences claimed, and counts no stamp at Savings 0 (earlier cards built by hand, 125 asked directly)' {
+        $seat = New-RfgSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'MEETING_ROOM', 'EXCHANGESTANDARD') -Evidence NoMailboxObject
+        $pro = 'Microsoft_Teams_Rooms_Pro'; $standard = 'MEETING_ROOM'
+        $proName = Resolve-SkuFriendlyName $pro; $standardName = Resolve-SkuFriendlyName $standard
+        $prior = {
+            param([string]$Tag, [string]$Category, [decimal]$Savings, [string[]]$Stamp)
+            $rec = [Recommendation]::new()
+            $rec.Tag = $Tag; $rec.Category = $Category; $rec.Tier = 1; $rec.Priority = 30; $rec.Savings = $Savings
+            if ($Stamp.Count -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]]$Stamp }
+            return $rec
+        }
+        $evaluate125 = $script:rfg125[0].Evaluate
+        $reviewOf = {
+            param($Priors)
+            $recs = @(& $evaluate125 $seat.Ctx $Priors $seat.Tenant)
+            $cards = @($recs | Where-Object { $_.Tag -eq $script:rfgTag })
+            $cards.Count | Should -Be 1 -Because (Get-RfgTexts $recs)
+            return [string]$cards[0].Text
+        }
+        $leftOut = {
+            param([string]$Text)
+            $m = [regex]::Match($Text, 'Teams Rooms licenses on the account are kept out of the guest assessment[^.]*\.')
+            $m.Success | Should -BeTrue -Because $Text
+            return ($m.Value + ' ')
+        }
+        # one assessment, with its category, and the licence it stamps among others (the Plan 1): only the Rooms licence is named
+        $one = & $reviewOf @{ 'NEVER_SIGNED_IN' = @(& $prior 'NEVER_SIGNED_IN' 'Never Signed In' 458.40 @($pro, 'EXCHANGESTANDARD')) }
+        (& $leftOut $one) | Should -BeExactly "Teams Rooms licenses on the account are kept out of the guest assessment, and the Never Signed In assessment of this account puts $proName forward on its own evidence. "
+        # the stamp carries a zero-width character: still the held licence
+        $dirty = & $reviewOf @{ 'NEVER_SIGNED_IN' = @(& $prior 'NEVER_SIGNED_IN' 'Never Signed In' 416.40 @(($pro + [char]0x200B))) }
+        (& $leftOut $dirty) | Should -BeExactly "Teams Rooms licenses on the account are kept out of the guest assessment, and the Never Signed In assessment of this account puts $proName forward on its own evidence. "
+        # no category on the earlier card: the sign-in based assessment
+        $blank = & $reviewOf @{ 'DORMANT' = @(& $prior 'DORMANT' '' 416.40 @($pro)) }
+        (& $leftOut $blank) | Should -BeExactly "Teams Rooms licenses on the account are kept out of the guest assessment, and the sign-in based assessment of this account puts $proName forward on its own evidence. "
+        # two assessments, each putting one Rooms licence forward: the plural sentence names both licences, in the account's own order
+        $two = & $reviewOf @{ 'DUPLICATE' = @(& $prior 'DUPLICATE' 'Duplicate Coverage' 120 @($standard)); 'NEVER_SIGNED_IN' = @(& $prior 'NEVER_SIGNED_IN' 'Never Signed In' 416.40 @($pro)) }
+        (& $leftOut $two) | Should -BeExactly "Teams Rooms licenses on the account are kept out of the guest assessment, and separate assessments of this account put $proName and $standardName forward on their own evidence. "
+        # one assessment that puts forward only one of the two Rooms licences: only that licence is named
+        $partial = & $reviewOf @{ 'DUPLICATE' = @(& $prior 'DUPLICATE' 'Duplicate Coverage' 120 @($standard)) }
+        (& $leftOut $partial) | Should -BeExactly "Teams Rooms licenses on the account are kept out of the guest assessment, and the Duplicate Coverage assessment of this account puts $standardName forward on its own evidence. "
+        # a stamp on a card that books nothing is no claim, and a stamp on a licence that is no Rooms licence of the account is none either
+        $zero = & $reviewOf @{ 'FRONTLINE_BLOCKED' = @(& $prior 'FRONTLINE_BLOCKED' 'Frontline' 0 @($pro)) }
+        (& $leftOut $zero) | Should -BeExactly $script:rfgLeftOutDefault -Because 'a card that books nothing claims nothing'
+        $other = & $reviewOf @{ 'DUPLICATE' = @(& $prior 'DUPLICATE' 'Duplicate Coverage' 120 @('EXCHANGESTANDARD')) }
+        (& $leftOut $other) | Should -BeExactly $script:rfgLeftOutDefault -Because 'the Plan 1 is no Teams Rooms licence'
+        $none = & $reviewOf @{}
+        (& $leftOut $none) | Should -BeExactly $script:rfgLeftOutDefault -Because 'no earlier card at all'
     }
 }
 
