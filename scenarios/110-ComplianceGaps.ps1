@@ -241,6 +241,10 @@
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
             $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }). ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr) may be needed and is not counted here."
+            # Priority 282 on the rec, the informational band after 281-OverlappingLicense (150-CloudPcUtilization's DATA_GAP card is the precedent): this card books no saving and no
+            # compliance cost, so it must not win the row's primary category (and with it the row's tier) over a card that books money. The combined card above keeps the scenario's
+            # priority: it carries the Defender for Office 365 cost, as the MDO-only card it replaces did.
+            $rec.Priority = 282
             $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasMdoGap) {

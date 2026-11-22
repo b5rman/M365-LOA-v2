@@ -447,6 +447,10 @@
         if ($null -ne $legacyRooms070 -and $null -ne $currentRooms070) {
             $transitionNote070 = [Recommendation]::new()
             $transitionNote070.Tag = 'DUPLICATE_NOTE'
+            # Its own category, 'Duplicate Review', never this scenario's default 'Duplicate Coverage': where the note is the row's only card the row takes the note's category, and the
+            # dashboard's Duplicate Coverage tile reads "Standalone covered by suite" -- the opposite of what the note says. The Duplicate Review tile ("requires manual verification")
+            # is the one that already lists this tag.
+            $transitionNote070.Category = 'Duplicate Review'
             $transitionNote070.Priority = 282
             $transitionNote070.Text = "Review possible Teams Rooms license transition -- this account holds both $(Resolve-SkuFriendlyName $legacyRooms070), a legacy license, and $(Resolve-SkuFriendlyName $currentRooms070). Microsoft lets a legacy Teams Rooms license run until its subscription ends, and an overlap is expected while rooms move to the current license, so neither license is put forward as redundant here and no saving is counted. Consider confirming when the legacy subscription expires and whether the move to $(Resolve-SkuFriendlyName $currentRooms070) is complete before releasing either license."
             $transitionNote070.Savings = 0; $transitionNote070.Confidence = 'Review'; $transitionNote070.Tier = 2

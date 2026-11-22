@@ -501,7 +501,7 @@ function Get-LoaTagDisplay {
         'DORMANT'                      = @('Dormant')
         'DORMANT_ADMIN'                = @('Dormant Admin Review')
         'DUPLICATE'                    = @('Duplicate Coverage')
-        'DUPLICATE_NOTE'               = @('Duplicate Coverage')
+        'DUPLICATE_NOTE'               = @('Duplicate Coverage', 'Duplicate Review')
         'DUPLICATE_PERSON'             = @('Duplicate Person Review')
         'DUPLICATE_REVIEW'             = @('Duplicate Coverage')
         'E1_TO_BASIC'                  = @('License Arbitrage')

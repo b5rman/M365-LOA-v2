@@ -552,8 +552,9 @@ $tileDefs = @(
     # sibling No Activity card.
     [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Duplicate Coverage';     Desc='Standalone covered by suite';      CatKey='^duplicate.coverage$';             TagKey=@('DUPLICATE');              Color='#ffd166'; Tier=2 }
-    # DUPLICATE_REVIEW keeps 070's default category 'Duplicate Coverage' -- tag-driven.
-    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate assignment'; CatKey='';                                 TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }
+    # DUPLICATE_REVIEW keeps 070's default category 'Duplicate Coverage' -- tag-driven. The category key is for 070's Teams Rooms transition note alone, the one card that carries the
+    # category 'Duplicate Review' (so a row holding only that note is listed here and not on the Duplicate Coverage tile).
+    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate assignment'; CatKey='^duplicate.review$';               TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Duplicate Assignment';    Desc='Same license via multiple paths';  CatKey='^overlapping.license$';           TagKey=@('OVERLAPPING','LICENSE_ERROR'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Standalone Licenses';    Desc='Standalone included in suite';     CatKey='standalone';                       TagKey=@('STANDALONE_APPS');        Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Inactive Teams Entitlement';       Desc='Suite bundles Teams, no usage';    CatKey='^teams.unbundling$';      TagKey=@('TEAMS_UNBUNDLING');       Color='#ffd166'; Tier=2 }

@@ -706,10 +706,10 @@ Describe 'Scenario 070 -- the legacy Teams Rooms Premium beside a current Teams 
             $note.Tier | Should -Be 2
             $note.Priority | Should -BeOfType ([int])
             $note.Priority | Should -Be 282 -Because 'the informational band above 281-OverlappingLicense, so a Savings-0 note never wins the primary slot over a card that books money'
-            $note.Category | Should -BeExactly 'Duplicate Coverage'
+            $note.Category | Should -BeExactly 'Duplicate Review' -Because 'never 070''s default Duplicate Coverage: that dashboard tile reads "Standalone covered by suite", the opposite of the note'
             $note.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because "$where : the note claims no licence, so no later card stands down for it"
             if ($mode -eq 'set') {
-                $run.Row.'Assessment Category' | Should -BeExactly 'Duplicate Coverage' -Because "$where : alone, the note is the row's primary category"
+                $run.Row.'Assessment Category' | Should -BeExactly 'Duplicate Review' -Because "$where : alone, the note is the row's primary category, and it is not Duplicate Coverage"
                 (@(Get-Rf70RowTags $run.Row) -join ',') | Should -BeExactly 'DUPLICATE_NOTE'
                 Assert-Rf70Row -Row $run.Row -Amount ([decimal]0) -Where $where
                 "$($run.Row.'Savings Breakdown')" | Should -BeExactly '' -Because "$where : nothing is booked"
@@ -934,5 +934,53 @@ Describe 'Scenario 070 -- the legacy Teams Rooms Premium beside a current Teams 
         }
         Assert-Rf70Row -Row $run.Row -Amount ([decimal]$twin.Row.$($script:rf70MoneyColumn)) -Where 'the legacy Premium adds not a cent to the room'
         $run.Row.'Savings Breakdown' | Should -BeExactly $twin.Row.'Savings Breakdown'
+    }
+}
+
+Describe 'Scenario 070 -- the transition note on the dashboard: the Duplicate Review tile, never the Duplicate Coverage tile -- review finding 2026-11-22' {
+    BeforeAll {
+        # Two rows through the real chain: a person holding only the legacy Premium and Rooms Pro (the note is the row's only card) and a person with a genuine duplicate
+        # (Microsoft 365 E3 beside a standalone Entra ID P1), the control that the Duplicate Coverage tile still lists what it is for.
+        $script:rf70TileNote = Invoke-Rf70Set (New-Rf70Seat -Skus @('MTR_PREM', 'Microsoft_Teams_Rooms_Pro') -Mailbox 'UserMailbox')
+        $script:rf70TileDup = Invoke-Rf70Set (New-Rf70Seat -Skus @('SPE_E3', 'AAD_PREMIUM') -Mailbox 'UserMailbox')
+        $heatDir = Join-Path $TestDrive 'rf70-tiles'
+        New-Item -ItemType Directory -Path $heatDir -Force | Out-Null
+        $oldCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+            @($script:rf70TileNote.Row, $script:rf70TileDup.Row) | Export-Csv -Path (Join-Path $heatDir 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $oldCulture }
+        & (Join-Path $script:rf70Root 'postprocess\M365-Heatmap.ps1') -OutputFolder $heatDir *> $null
+        $htmlFile = Get-ChildItem $heatDir -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
+        if (-not $htmlFile) { throw 'the heatmap produced no HTML file' }
+        $tilesMatch = [regex]::Match((Get-Content $htmlFile.FullName -Raw), 'const TILES\s*=\s*(\[.*?\]);')
+        if (-not $tilesMatch.Success) { throw 'no TILES array in the heatmap' }
+        $script:rf70Tiles = @($tilesMatch.Groups[1].Value | ConvertFrom-Json)
+    }
+
+    It 'the two rows are what the tiles are asked about: the note alone under Duplicate Review, the genuine duplicate under Duplicate Coverage' {
+        $script:rf70TileNote.Row.'Assessment Category' | Should -BeExactly 'Duplicate Review'
+        (@(Get-Rf70RowTags $script:rf70TileNote.Row) -join ',') | Should -BeExactly 'DUPLICATE_NOTE'
+        $script:rf70TileDup.Row.'Assessment Category' | Should -BeExactly 'Duplicate Coverage'
+        @(Get-Rf70RowTags $script:rf70TileDup.Row) | Should -Contain 'DUPLICATE'
+    }
+
+    It 'the Duplicate Coverage tile ("Standalone covered by suite") lists the genuine duplicate alone; the note''s account is on the Duplicate Review tile, once' {
+        $coverage = @($script:rf70Tiles | Where-Object { $_.label -eq 'Duplicate Coverage' })
+        $coverage.Count | Should -Be 1 -Because (($script:rf70Tiles | ForEach-Object { $_.label }) -join ' | ')
+        $coverage[0].users | Should -Be 1 -Because 'the account whose only card says neither licence is redundant is not a standalone covered by a suite'
+        ('Duplicate Review' -match $coverage[0].key) | Should -BeFalse
+        $review = @($script:rf70Tiles | Where-Object { $_.label -eq 'Duplicate Review' })
+        $review.Count | Should -Be 1 -Because "one tile of that name, not a second auto-tile for the category: $(($script:rf70Tiles | ForEach-Object { $_.label }) -join ' | ')"
+        $review[0].users | Should -Be 1
+        [decimal]$review[0].savings | Should -Be 0
+        $review[0].key | Should -BeExactly '^duplicate.review$'
+    }
+
+    It 'the tag tables know the second category: DUPLICATE_NOTE resolves as the primary tag of a Duplicate Review row and of a Duplicate Coverage row' {
+        $display = Get-LoaTagDisplay
+        @($display.CategoryMap['DUPLICATE_NOTE']) | Should -Contain 'Duplicate Review'
+        @($display.CategoryMap['DUPLICATE_NOTE']) | Should -Contain 'Duplicate Coverage' -Because 'the Defender caveat note keeps the scenario''s default category'
+        (Get-LoaPrimaryTag -AllTags 'DUPLICATE_NOTE' -Category 'Duplicate Review') | Should -BeExactly 'DUPLICATE_NOTE'
     }
 }

@@ -471,7 +471,9 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         $null = Assert-RfcReviewCard -Run $r.Run -Tag 'CA_COMPLIANCE' -RoomsNames $Name -Cost ([decimal]0) -Where "$Rooms + Plan 1"
         $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0].Text | Should -Match '^User is targeted by 1 Conditional Access policy\. CA policy 1 of 1: "Test CA Policy"\. '
         Assert-RfcRow -Run $r.Run -Savings 0 -Compliance 0 -Where "$Rooms + Plan 1"
-        $r.Run.Row.'Assessment Category' | Should -BeExactly 'Compliance Gap' -Because 'the review card is the primary finding of the seat (priority 110), like the twin''s gap'
+        $r.Run.Row.'Assessment Category' | Should -BeExactly 'Exchange Kiosk Candidate' -Because 'the row keeps the category master gave it (205''s card on the Plan 1): the review card, with no saving and no cost, does not take the primary slot'
+        $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0].Category | Should -BeExactly 'Compliance Gap' -Because 'the card keeps the category of the licensed gap; the unlicensed category is for an account with no licence'
+        $r.Run.Recs.Where({ $_.Tag -eq 'CA_COMPLIANCE' })[0].Priority | Should -Be 282 -Because 'a card with no saving and no compliance cost sits in the informational band, so it cannot win the primary slot over a card that books money'
         @("$($r.Run.Row.'All Tags')" -split '\s*;\s*') | Should -Contain 'CA_COMPLIANCE'
         $r.Run.Row.'Assessment Confidence' | Should -BeExactly 'Review'
     }
@@ -596,6 +598,12 @@ Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entr
         $guest.Seat.Ctx.IsGuest | Should -BeTrue
         $null = Assert-RfcReviewCard -Run $guest.Run -Tag 'CA_COMPLIANCE' -RoomsNames 'Microsoft Teams Rooms Pro' -Cost ([decimal]0) -Where 'guest + Rooms Pro'
         (Get-RfcCards -Recs $guest.Run.Recs -Tags @('GUEST_REVIEW')).Count | Should -Be 1 -Because 'scenario 125''s card stands as before'
+        # The review card (Priority 282, no saving, no cost) does not take the row from the guest card that books money: category and tier are the guest card's, as on master.
+        $guestCard = (Get-RfcCards -Recs $guest.Run.Recs -Tags @('GUEST_REVIEW'))[0]
+        $guestCard.Savings | Should -BeOfType ([decimal])
+        $guestCard.Savings | Should -BeGreaterThan ([decimal]0) -Because 'non-vacuity: a card that books money is beside the review card'
+        $guest.Run.Row.'Assessment Category' | Should -BeExactly 'Guest Account Review' -Because 'the Savings-0 review card must not win the primary slot over the guest card'
+        "$($guest.Run.Row.'Assessment Tier')" | Should -BeExactly "$($guestCard.Tier)" -Because 'the row keeps the tier of the card that books'
         $twin = Get-RfcRun -Key 'guest-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') -Guest }
         (Get-RfcCaCards -Recs $twin.Run.Recs)[0].ComplianceCost | Should -Be $script:rfcP1Annual -Because 'the same guest without the Rooms licence is the ordinary gap'
         $covered = Get-RfcRun -Key 'guest-pro-covered' -Build { New-RfcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD') -Guest -B2bCovered $true }

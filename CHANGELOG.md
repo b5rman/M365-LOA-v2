@@ -24,7 +24,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Known: a guest on a shared mailbox holding Teams Rooms Pro, Exchange Online Plan 1 and Teams Phone no longer has its Teams Phone licence claimed by scenario 070, so the Teams Phone right-sizing card (EUR 74.40 a year) now appears beside the guest card, as it does on the same account without the Teams Rooms licence.
 
-- **Verified.** The seat sweep, now over 400,304 synthetic accounts (seven Teams Rooms licence combinations added), run against the commit before these changes, gave PASS. 8,828 accounts differ, all on licence combinations that hold a Teams Rooms licence; 5,010 totals are lower (EUR 1,131,260.16 in all), 8 are higher (the guest shared mailbox named above), none is above the account's licence cost, and the compliance cost total is unchanged. Tests: 17,391 passed, 0 failed, 2 skipped of 17,393 across 93 files.
+- **Verified.** The seat sweep, now over 400,304 synthetic accounts (seven Teams Rooms licence combinations added), run against the commit before these changes, gave PASS. 8,828 accounts differ, all on licence combinations that hold a Teams Rooms licence; 5,010 totals are lower (EUR 1,131,260.16 in all), 8 are higher (the guest shared mailbox named above), none is above the account's licence cost, and the compliance cost total is unchanged. Tests: 17,394 passed, 0 failed, 2 skipped of 17,396 across 93 files.
 
 ### Unreleased -- A Teams Rooms licence is not counted as a person's Intune or Entra ID P1 once a suite is removed
 
