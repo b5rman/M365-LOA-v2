@@ -8,6 +8,8 @@
 # of the whole suite on this machine (5.21 s), so the split no longer estimates it from its size; no other value changed.
 # 2026-11-03: LicenseGrace.Tests.ps1 (Lane D, the per-licence grace window) added by hand at 19.4 s, the median of five standalone runs of the
 # file on this machine, not a shard run (13.9 s before its whole-catalogue Describe was added); no other value changed.
+# 2026-11-22: GuestPhoneNetting.Tests.ps1 (the guest + Teams Phone netting, the follow-up to PR #419) added by hand at 11.7 s, the fastest of six standalone runs of the file on a
+# machine shared with other sessions (11.7 s to 32.4 s, one process at a time); no other value changed.
 #
 # A file that is not listed is estimated from its size: EstimateSecondsPerKilobyte per KB (1024 bytes),
 # never below MinimumSeconds; both are kept from the file this one replaces.
@@ -57,6 +59,7 @@
         'GuestArchiveReplacement.Tests.ps1' = 2.6
         'GuestDormancyStandDown.Tests.ps1' = 3.9
         'GuestLegacyStandDown.Tests.ps1' = 3.3
+        'GuestPhoneNetting.Tests.ps1' = 11.7
         'GuideCoverage.Tests.ps1' = 4.1
         'HeatmapHtml.Tests.ps1' = 54.9
         'Helpers.Tests.ps1' = 12.7
