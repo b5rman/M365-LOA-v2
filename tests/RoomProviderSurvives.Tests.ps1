@@ -1219,6 +1219,8 @@ Describe 'Build-RemediationPlan for the seats of this change -- what the plan sa
             param($Run)
             return (Build-RemediationPlan -UserRows @($Run.Run.Row) -ActionData $script:rpsActions -SkuData $script:rpsSku)
         }
+        $script:rpsOrdinaryStep = 'Remove the standalone SKU already included in the assigned suite'
+        $script:rpsJointStep = 'Review the account''s listed license changes together; Before removing a license, confirm that any entitlement being relied on is provided by a license the account will retain'
         function script:Get-RpsPackages {
             param($Plan)
             return @($Plan.Phases | ForEach-Object { $_.Packages })
@@ -1234,9 +1236,12 @@ Describe 'Build-RemediationPlan for the seats of this change -- what the plan sa
         $packages[0].SavingsEUR | Should -BeOfType ([decimal])
         $packages[0].SavingsEUR | Should -Be (Get-RpsAnnual @('SPE_E5', 'AAD_PREMIUM_P2'))
         $plan.Totals.SavingsEUR | Should -Be $run.Run.Row.$($script:rpsMoneyColumn)
-        # KNOWN LIMIT, reported and not changed here: the package that carries the whole 842.16 says "Remove the standalone SKU already included in the assigned suite" (remediation/RemediationActions.json,
-        # DUPLICATE) while 160's removal of that suite is inside the figure. The plan files a row under its first earning tag, as it does for every seat with two earning cards.
-        $packages[0].Steps | Should -BeExactly 'Remove the standalone SKU already included in the assigned suite'
+        # Owner ruling 2026-11-22: one package per account and the reconciled amount stay (the package label can hold savings from more than one action on the account), but the step must be
+        # safe to follow. The proposal never directs the removal of Entra ID P2 on the strength of an E5 license the same row also puts forward for removal: the step is the review instruction.
+        $packages[0].UserCount | Should -Be 1
+        $packages[0].Steps | Should -BeExactly $script:rpsJointStep
+        $packages[0].Steps | Should -Not -Match 'already included in the assigned suite' -Because 'the suite is among the licenses this row puts forward for removal'
+        @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Steps -match 'already included in the assigned suite' }).Count | Should -Be 0 -Because 'no package of this plan tells the reader to rely on the suite'
     }
 
     It 'the seat where the two removals are alternatives: one package, the row''s figure (the better route, E5''s cost), filed under the duplicate action (the single-claimant rule)' {
@@ -1248,9 +1253,34 @@ Describe 'Build-RemediationPlan for the seats of this change -- what the plan sa
         $packages[0].SavingsEUR | Should -BeOfType ([decimal])
         $packages[0].SavingsEUR | Should -Be 732.48
         $plan.Totals.SavingsEUR | Should -Be $run.Run.Row.$($script:rpsMoneyColumn)
-        # KNOWN LIMIT, the one of the owner's seat above: the package that carries E5's cost says "Remove the standalone SKU already included in the assigned suite" (DUPLICATE) while 160's
-        # removal of that suite is inside the figure. The plan files a row under its first earning tag, as it does for every seat with two earning cards.
-        $packages[0].Steps | Should -BeExactly 'Remove the standalone SKU already included in the assigned suite'
+        # The same ruling as the owner's seat above: the package and its amount stay, the step is the review instruction.
+        $packages[0].Steps | Should -BeExactly $script:rpsJointStep
+    }
+    It '(control) the room on which 160 books nothing, so E5 genuinely remains: one package under the duplicate action, the standalone''s own figure, and the ordinary duplicate-removal step' {
+        $run = Get-RpsRun 'owner-2b-plan' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn -Created '' }
+        @($run.Run.Recs | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' -and $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'non-vacuity: the room card books nothing on this seat'
+        $plan = Get-RpsPlan $run
+        $dup = @(Get-RpsPackages $plan | Where-Object { $_.Tags -contains 'DUPLICATE' })
+        $dup.Count | Should -Be 1
+        $dup[0].SavingsEUR | Should -BeOfType ([decimal])
+        $dup[0].SavingsEUR | Should -Be (Get-RpsAnnual @('AAD_PREMIUM_P2'))
+        $dup[0].Steps | Should -BeExactly $script:rpsOrdinaryStep
+    }
+    It '(control) a member account holding E5 and Entra ID P2: the ordinary duplicate-removal step' {
+        $run = Get-RpsRun 'member-plan' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -Mailbox 'UserMailbox' }
+        $dup = @(Get-RpsPackages (Get-RpsPlan $run) | Where-Object { $_.Tags -contains 'DUPLICATE' })
+        $dup.Count | Should -Be 1
+        $dup[0].Steps | Should -BeExactly $script:rpsOrdinaryStep
+    }
+    It 'a package holding both kinds of account: one package, the sum of both rows, the ordinary step with the exception counted and then the review instruction' {
+        $affected = Get-RpsRun 'owner-2a' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn }
+        $ordinary = Get-RpsRun 'owner-2b-plan' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn -Created '' }
+        $plan = Build-RemediationPlan -UserRows @($ordinary.Run.Row, $affected.Run.Row) -ActionData $script:rpsActions -SkuData $script:rpsSku
+        $dup = @(Get-RpsPackages $plan | Where-Object { $_.Tags -contains 'DUPLICATE' })
+        $dup.Count | Should -Be 1 -Because 'one package per account, and both accounts are filed under the same action'
+        $dup[0].UserCount | Should -Be 2
+        $dup[0].SavingsEUR | Should -Be ([decimal]$ordinary.Run.Row.$($script:rpsMoneyColumn) + [decimal]$affected.Run.Row.$($script:rpsMoneyColumn))
+        $dup[0].Steps | Should -BeExactly "$($script:rpsOrdinaryStep), except on the 1 room or equipment account(s) whose assessment also lists another license for removal; For those accounts: $($script:rpsJointStep)"
     }
     It 'the seat where a Rooms licence covers: the plan is the row, both licences go' {
         $run = Get-RpsRun 'pro-e3-p1' { New-RpsSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_E3', 'AAD_PREMIUM') -NoSignIn -Created '' }

@@ -256,6 +256,16 @@ function Build-RemediationPlan {
     # Committed (the sellable number) and Additional, and can invent a divergence note. Keyed by
     # ordinal rather than UPN because a blank/duplicate UPN must not merge two rows' attributions.
     $savTagByRow = @{}
+    # THE STEP MUST BE SAFE TO FOLLOW (owner ruling 2026-11-22, the follow-up to PR #419). A row is filed under ONE package, its first earning tag, with its whole
+    # figure. On a room or equipment account 070's duplicate card can book a standalone as covered by a suite while 160's room card books the removal of a license on
+    # the same account -- the covering suite among the candidates. The duplicate package's step ('remove the standalone already included in the assigned suite') then
+    # directs a removal on the strength of a license the same row may also hand back. The engine reads the CSV, which names neither the license to keep nor the
+    # entitlement relied on, so for such a member the package says the review instruction instead of the ordinary step. The package, its members and its amount are
+    # unchanged. A row qualifies when it is filed under a duplicate claim tag AND its Savings Breakdown books a positive amount under a room removal tag; a room
+    # whose card books nothing (the suite stays) keeps the ordinary step.
+    $jointReviewClaimTags   = @('DUPLICATE', 'DUPLICATE_REVIEW')
+    $jointReviewRemovalTags = @('ROOM_EQUIPMENT')
+    $jointReviewStep        = 'Review the account''s listed license changes together; Before removing a license, confirm that any entitlement being relied on is provided by a license the account will retain'
 
     # Precompute lane membership once -- avoids per-row reflection lookups over $actions.
     # $hygieneActions = savings-lane actions whose scenario ALWAYS yields Savings=0
@@ -356,11 +366,14 @@ function Build-RemediationPlan {
         # first mapped non-hygiene tag that ACTUALLY books money; legacy rows keep the
         # PR #59-era pick unchanged.
         $earningTags = $null
+        $rowBooksRoomRemoval = $false
         if ($row.PSObject.Properties['Savings Breakdown'] -and "$($row.'Savings Breakdown')".Trim()) {
             $earningTags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             foreach ($pair in ("$($row.'Savings Breakdown')" -split ';')) {
                 $tagName = ($pair -split '=')[0].Trim()
                 if ($tagName) { [void]$earningTags.Add($tagName) }
+                # A room card that books a removal on this row (2026-11-22, owner ruling): see $jointReviewRemovalTags.
+                if ($tagName -and $jointReviewRemovalTags -contains $tagName -and (ConvertTo-RemDecimal (($pair -split '=', 2)[1])) -gt 0) { $rowBooksRoomRemoval = $true }
             }
         }
         if ($savings -gt 0) {
@@ -407,6 +420,9 @@ function Build-RemediationPlan {
             [void]$pkgAcc[$key].Tags.Add($savTag)
             $pkgAcc[$key].Users.Add($userObj)
             $pkgAcc[$key].UserTags.Add("$savTag")
+            if ($rowBooksRoomRemoval -and $jointReviewClaimTags -contains "$savTag") {
+                $userObj.JointReview = $true
+            }
             $pkgAcc[$key].SavingsEUR += $savings
             if (-not $pkgAcc[$key].TagSavings.ContainsKey("$savTag")) { $pkgAcc[$key].TagSavings["$savTag"] = [decimal]0 }
             $pkgAcc[$key].TagSavings["$savTag"] += $savings
@@ -646,6 +662,14 @@ function Build-RemediationPlan {
         $ovh = if (-not $isCompliance -and [int]$def.Phase -eq 2) { $overhead } else { 0 }
         $hours = Get-PackageEffortHours -ActionDef $def -UserCount $accUsers.Count -ConfirmationOverheadMin $ovh
         $sav = if ($isCompliance) { [decimal]0 } else { $acc.SavingsEUR }
+        # The step for a package holding joint-review members (see $jointReviewStep): every member -> the review instruction alone; some -> the ordinary step with
+        # the exception named and counted, then the review instruction. Counted over the members the package lists.
+        $jointCount = @($accUsers | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('JointReview') -and $_['JointReview'] }).Count
+        $pkgSteps = "$($def.Steps)"
+        if (-not $isCompliance -and $jointCount -gt 0) {
+            $pkgSteps = if ($jointCount -ge $accUsers.Count) { $jointReviewStep }
+                        else { "$($def.Steps), except on the $jointCount room or equipment account(s) whose assessment also lists another license for removal; For those accounts: $jointReviewStep" }
+        }
         $prereqs = @($def.Prerequisites)
         if (-not $exoVerified) {
             # Swap the whole verified-claim parenthetical, not just a phrase inside it --
@@ -665,7 +689,7 @@ function Build-RemediationPlan {
             Phase  = [int]$def.Phase
             RiskClass = "$($def.RiskClass)"
             Prerequisites = $prereqs
-            Steps  = "$($def.Steps)"
+            Steps  = $pkgSteps
             VerificationQuestion = if ($def.PSObject.Properties['VerificationQuestion']) { "$($def.VerificationQuestion)" } else { '' }
             Users  = @($accUsers)
             UserCount = $accUsers.Count
