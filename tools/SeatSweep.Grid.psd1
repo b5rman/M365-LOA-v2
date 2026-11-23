@@ -34,8 +34,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 413,832 seats
-# (401 shapes x 258 stacks x 2 families x 2 PstnData states) -- 2026-11-22 (the guest Teams Phone netting and the room provider rule: one trait, a creation date
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 417,040 seats
+# (401 shapes x 260 stacks x 2 families x 2 PstnData states) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
+# two stacks, Office 365 E3 + Teams Phone + Power BI Pro and Microsoft 365 E3 (no Teams) + Teams Phone + the Defender Suite; no trait and no shape; 413,832 seats before
+# it) -- 2026-11-22 (the guest Teams Phone netting and the room provider rule: one trait, a creation date
 # Entra's sign-in records cover whole; seven shapes, a guest with no mailbox on a run without Exchange, a room with sign-in blocked, created 2024, blocked past 50 GB and blocked with an unmeasured size, and the guest shared mailbox past 50 GB and on hold with a policy in scope; four stacks, Teams Rooms Pro beside
 # Microsoft 365 E5 and Teams Phone, Exchange Online Plan 1 beside Teams Phone, Business Premium beside Teams Rooms Pro and Office 365 E3 beside the legacy Teams Rooms Premium;
 # 400,304 seats before it) -- 2026-11-22 (the five Teams Rooms follow-ups: seven stacks, Teams Rooms Pro beside a standalone Entra ID P1,
@@ -602,6 +604,7 @@
             'Microsoft_365_F3_EEA_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_F1'); 'Office_365_F3_EEA_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_F1')
             'STANDARDPACK' = @('POWER_VIRTUAL_AGENTS_O365_P1'); 'O365_BUSINESS_ESSENTIALS' = @('POWER_VIRTUAL_AGENTS_O365_P1')
             'SPE_E3' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'ENTERPRISEPACK' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'Office_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
+        'Microsoft_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
             'SPE_E5' = @('POWER_VIRTUAL_AGENTS_O365_P3'); 'SPB' = @('POWER_VIRTUAL_AGENTS_O365_P3')
             'Microsoft_365_Business_Premium_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P3'); 'Office_365_w/o_Teams_Bundle_Business_Premium' = @('POWER_VIRTUAL_AGENTS_O365_P3') } }
         # Conditional Access that applies to the whole tenant, not a policy scoped to this user: the
@@ -2356,7 +2359,12 @@
         @('EXCHANGESTANDARD', 'MCOEV'),
         @('SPB', 'Microsoft_Teams_Rooms_Pro'),
         @('ENTERPRISEPACK', 'MTR_PREM'),
-        @('EMS', 'Microsoft_Teams_Rooms_Pro')
+        @('EMS', 'Microsoft_Teams_Rooms_Pro'),
+        # 2026-11-23 (the three double claims tracked after PR #420). An Office 365 E3 and a Microsoft 365 E3 (no Teams) beside E5 add-ons that make 085's consolidation book, on
+        # a shared mailbox: past 50 GB 025 books the switch to Exchange Online Plan 2 and 085 booked beside it; on a small mailbox 020 books its removal or its netted swap; on
+        # hold neither books and 085 stays. No grid seat held such a stack before, so no sweep could see the pair.
+        @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO'),
+        @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'IDENTITY_THREAT_PROTECTION')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
@@ -2395,6 +2403,9 @@
     # 2026-11-02 (Learn's service-plan reference, read that day): the two EEA no-Teams F3 spellings, which 265 resolves onto the F3 editions and moves to F1 on
     # the held-Kiosk stacks, carry EXCHANGE_S_DESKLESS (4a82b400-a79f-41a4-b4e2-e94f5787b113) and POWER_VIRTUAL_AGENTS_O365_F1
     # (ba2fdb48-290b-4632-b46a-e4ecc58ac11a), the plan ids of their with-Teams twins; disF3Kiosk and disPvaO365 switch them off there, so thirteen sources list it.
+    # 2026-11-23 (Microsoft's published service-plan table, its CSV as downloaded 2026-07-22): Microsoft 365 E3 (no Teams) carries POWER_VIRTUAL_AGENTS_O365_P2
+    # (041fe683-03e4-45b6-b1af-c0cdc516daee), the plan id of Microsoft 365 E3. The double-claim stacks of that day bring it in as a source of 080's F1 card, so
+    # disPvaO365 switches it off there too and fourteen sources list it.
     ServicePlans = @{
         'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EMS'                                          = @('AAD_PREMIUM')
@@ -2416,6 +2427,7 @@
         'PURVIEW_SUITE_FLW'                            = @('EXCHANGE_S_ARCHIVE_ADDON')
         'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2')
         'Office_365_E3_(no_Teams)'                     = @('POWER_VIRTUAL_AGENTS_O365_P2')
+        'Microsoft_365_E3_(no_Teams)'                  = @('POWER_VIRTUAL_AGENTS_O365_P2')
         'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2')
         'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')

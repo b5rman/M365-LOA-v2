@@ -28,6 +28,17 @@
         if ((Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+        # A BOOKED WHOLE-ACCOUNT SHARED-MAILBOX ROUTE (2026-11-23, one of the three double claims tracked after PR #420). 020-SharedMailbox (its removal, and its replacement with a standalone Defender for Office 365 P1 where such a policy covers the mailbox) and
+        # 025-NonHumanPremium (the switch to Exchange Online Plan 2) both run before this card and price the WHOLE account: the suite this card would consolidate is inside their figure. The two
+        # routes are alternatives on one seat -- a shared mailbox switched to Plan 2 or unlicensed is not also consolidated to E5 -- and OutputWriter sums every Tier 2 card, so 025's 497.76 beside this
+        # card's 58.68 booked 556.44 on a 580.56 account (Office 365 E3 + Teams Phone + Power BI Pro, past 50 GB), and 020's netted 559.80 was capped only by the account cost. The whole-account route
+        # is always the larger figure (it prices the same base and add-ons against one Exchange plan or none, where this card prices them against an E5), so this card stands down. TAG-LEVEL and SAVINGS-AWARE, not SKU-precise: the claim is the whole account, and 020's
+        # netted arm stamps no FlaggedSkus at all. A route at 0 (020's hold and retain keys are separate tags, 025's zero arms) claims nothing and leaves this card live; 180-E5VoiceShelfware
+        # carries the same two-tag shape.
+        foreach ($routeTag085 in 'SHARED_MAILBOX', 'NON_HUMAN_PREMIUM') {
+            if (-not $priorResults.ContainsKey($routeTag085)) { continue }
+            if (@($priorResults[$routeTag085] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+        }
         # E3Suites (tenant.SkuData) includes EDU SKUs (M365EDU_A3_FACULTY/M365EDU_A3_STUDENT).
         # The E5 comparison target is family/variant-mapped ($e5TargetMap below), but no EDU
         # target is mapped -- for an EDU tenant the real consolidation path is A3 -> A5, not
