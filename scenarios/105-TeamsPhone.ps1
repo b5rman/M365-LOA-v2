@@ -94,17 +94,50 @@
                 $nhType = "Shared Mailbox"
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
-                $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
+                $phoneLead105 = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo)."
+                $rec.Text = "$phoneLead105 Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
                 $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
-                # THE STAMP. This card books (the price guard above makes its saving positive), so it names the licence its
+                # THE ALTERNATIVE BESIDE 085 (owner ruling 2026-11-23, one of the three double claims tracked after PR #420). 085-SuiteInversion (Priority 85) consolidates the base suite
+                # and its add-ons into one E5 license, and when it BOOKS with this Teams Phone licence among the add-ons it absorbs, its stamp names MCOEV. That consolidation and this swap
+                # are alternative uses of the same licence -- an E5 already carries Teams Phone, so the consolidation counts this licence's whole price (104.40 today) while the swap keeps a
+                # Teams Shared Devices licence and frees 74.40; swapping and then consolidating the rest frees the consolidation's figure less 104.40 plus 74.40, never more than the
+                # better of the two alone -- and OutputWriter sums
+                # every Tier 2 card, so a held shared mailbox holding Microsoft 365 E3 (no Teams) + Teams Phone + the Purview Suite booked 27.36 + 74.40 = 101.76. The ruling: the row books
+                # the better achievable saving ONCE, each route's full net saving taken from the same starting stack. This card books what the swap adds over 085's booked figure (the arm below), never
+                # below 0: worth more (74.40 against 27.36) it books the 47.04 difference and the row is the swap's own 74.40; worth less (74.40 against 152.16 on a richer stack) it books
+                # 0, stays visible for comparison and stamps nothing, and the row is the consolidation's. ONLY when 085 booked AND its stamp names MCOEV: a 085 card at 0 or one that did
+                # not absorb this licence leaves the swap at its whole figure. The remediation proposal files an account whose swap is worth more under this card's package (the condition
+                # of the ruling: the proposal names the action that delivers the total) -- RemediationEngine keys that on $alternativeMarker105's words in this card's text, so the
+                # sentence carrying them must stay on both arms below, word for word.
+                $siBooked105 = [decimal]0
+                if ($priorResults.ContainsKey('SUITE_INVERSION')) {
+                    foreach ($siRec105 in $priorResults['SUITE_INVERSION']) {
+                        if ($siRec105.Savings -gt $siBooked105 -and $siRec105.Metadata -and $siRec105.Metadata.ContainsKey('FlaggedSkus') -and
+                            ([string[]]$siRec105.Metadata['FlaggedSkus']) -contains 'MCOEV') { $siBooked105 = [decimal]$siRec105.Savings }
+                    }
+                }
+                if ($siBooked105 -gt 0) {
+                    $alternativeMarker105 = 'are alternative uses of the same Teams Phone license'
+                    $siSentence105 = " The Suite Inversion assessment on this account puts forward $([char]0x20AC)$($siBooked105.ToString('N2'))/yr by consolidating the suite and its add-ons into one E5 license, this Teams Phone license included."
+                    $increment105 = [math]::Round($phoneAnnual - $siBooked105, 2)
+                    if ($increment105 -gt 0) {
+                        $incrementMonthly105 = [math]::Round($increment105 / 12, 2)
+                        $rec.Text = "$phoneLead105$siSentence105 The swap and the consolidation $alternativeMarker105, and the swap alone saves $([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr, so only the $([char]0x20AC)$($increment105.ToString('N2'))/yr difference is booked here. Savings: $([char]0x20AC)$($incrementMonthly105.ToString('N2'))/mo ($([char]0x20AC)$($increment105.ToString('N2'))/yr)."
+                        $rec.Savings = $increment105
+                    } else {
+                        $rec.Text = "$phoneLead105 Swapping it would otherwise save about $([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr, shown for comparison only and not booked here.$siSentence105 The swap and the consolidation $alternativeMarker105, and the consolidation saves more."
+                        $rec.Savings = [decimal]0
+                    }
+                }
+                # THE STAMP. Where this card books (the price guard above makes the swap positive; beside a better 085 route it books 0), it names the licence its
                 # figure rests on, like every other booking card of this scenario. The claim is PARTIAL: the card proposes a
                 # swap to Teams Shared Devices, so what it books is the difference between the two prices and never the
                 # licence's whole price, and a later card nets this booked figure. 125-GuestReview is the later card that
                 # matters: on a guest shared mailbox its whole-account route counts the Teams Phone licence at its full price,
                 # and both of its netting terms read stamped priors only, so without this line one licence was counted twice
                 # -- this saving beside 125's route over the whole stack. The room/equipment card below books nothing and
-                # stamps nothing: a card at 0 claims no licence.
-                $rec.Metadata = @{ FlaggedSkus = [string[]]@('MCOEV') }
+                # stamps nothing: a card at 0 claims no licence -- nor does this card when 085's consolidation is the better route above.
+                if ($rec.Savings -gt 0) { $rec.Metadata = @{ FlaggedSkus = [string[]]@('MCOEV') } }
                 $results.Add($rec)
             }
         }
