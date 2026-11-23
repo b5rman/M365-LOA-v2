@@ -281,6 +281,16 @@ function Build-RemediationPlan {
     $pairedStepTolerance = [decimal]0.005
     $pairedStepFallback      = 'This estimate includes more than the Teams Phone change. Review the account-level recommendations before acting on the full amount.'
     $pairedStepFallbackMixed = 'Some account estimates in this package include more than the Teams Phone change. Review the account-level recommendations before acting on the full package amount.'
+    # THE ALTERNATIVE PAIR (owner ruling 2026-11-23, one of the three double claims tracked after PR #420). 085's E5 consolidation and 105's Teams Phone swap can both qualify on one
+    # shared mailbox and both use its standalone Teams Phone licence. 105 then books only what the swap adds over 085's booked figure (the increment model), so the row is the better of the
+    # two once. Where the swap is the better route the breakdown reads SUITE_INVERSION=27.36;TEAMS_PHONE_RIGHTSIZE=47.04 and the single-claimant pick, which takes the first earning tag in
+    # priority order, filed the account under the consolidation with the whole 74.40 -- a step that cannot deliver the amount it carries ("a proposal that books 74.40 but instructs the
+    # customer to consolidate to E5 would still be wrong", the owner). Such an account is filed under the swap, and the two booked amounts count as the swap's own (together they are
+    # exactly the swap's figure). It is keyed on 105's own sentence, never re-derived from the CSV, which carries no stamp: the logic that decided the two are alternatives is the logic that
+    # wrote these words ($exoUnverifiedMarkers' idiom; tests/DoubleClaimPairs.Tests.ps1 pins the literal against scenarios/105-TeamsPhone.ps1's $alternativeMarker105). Where the
+    # consolidation is the better route 105 books 0, the breakdown names 085 alone and the ordinary pick already selects it. A third contributor beside the folded pair gets the paired
+    # step's fallback sentence; the Entra ID P2 downgrade beside it gets the two-action step on the folded amount.
+    $alternativePair = @{ OwnTag = 'TEAMS_PHONE_RIGHTSIZE'; AlternativeTag = 'SUITE_INVERSION'; Marker = 'are alternative uses of the same Teams Phone license' }
 
     # Precompute lane membership once -- avoids per-row reflection lookups over $actions.
     # $hygieneActions = savings-lane actions whose scenario ALWAYS yields Savings=0
@@ -406,6 +416,17 @@ function Build-RemediationPlan {
             $savTag = $savMapped | Select-Object -First 1
         }
         $compTag = $tags | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
+        # The alternative pair (see $alternativePair): filed under the swap, the consolidation's booked amount folded into the swap's own.
+        $alternativeFolded = $false
+        if ("$savTag" -eq $alternativePair.AlternativeTag -and $savActions.Contains($alternativePair.OwnTag) -and
+            $bookedByTag.ContainsKey($alternativePair.OwnTag) -and "$($userObj.Rec)".Contains($alternativePair.Marker)) {
+            $savTag = $alternativePair.OwnTag
+            if ($bookedByTag.ContainsKey($alternativePair.AlternativeTag)) {
+                $bookedByTag[$alternativePair.OwnTag] += $bookedByTag[$alternativePair.AlternativeTag]
+                [void]$bookedByTag.Remove($alternativePair.AlternativeTag)
+            }
+            $alternativeFolded = $true
+        }
 
         # Hand the decision -- not the recipe -- to the target-license pass. "$savTag" is '' when no
         # mapped savings action claimed this row (Unplanned / compliance-only), which is exactly the
@@ -455,6 +476,9 @@ function Build-RemediationPlan {
                     } elseif (($savings - $pairOwnBooked) -gt $pairedStepTolerance) {
                         $userObj.PairedStep = @{ Kind = 'Fallback' }
                     }
+                } elseif ($alternativeFolded -and $pairOwnBooked -gt 0 -and ($savings - $pairOwnBooked) -gt $pairedStepTolerance) {
+                    # A folded alternative pair beside another contributor (a guest route, an add-on reclaim): the swap does not deliver the account's whole amount.
+                    $userObj.PairedStep = @{ Kind = 'Fallback' }
                 }
             }
             $pkgAcc[$key].SavingsEUR += $savings

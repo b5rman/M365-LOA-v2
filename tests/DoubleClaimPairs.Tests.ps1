@@ -5,6 +5,8 @@ using module ..\modules\Classes.psm1
 # WHAT THIS FILE HOLDS, through the REAL chain (Build-UserContext, the whole scenario set in order, Build-UserRow) on synthetic contoso seats:
 #   P1  085-SuiteInversion beside a booked whole-account shared-mailbox route (025-NonHumanPremium's switch to Exchange Online Plan 2, 020-SharedMailbox's removal and its netted swap): 085 stands down
 #   P2  180-E5VoiceShelfware and its twin 250-AudioConfShelfware beside 070-DuplicateDetection's removal claim on the E5 they would swap for its no-PSTN twin: both stand down, SKU-precise
+#   P3  085-SuiteInversion's E5 consolidation and 105-TeamsPhone's Teams Phone swap on one standalone Teams Phone licence (owner ruling 2026-11-23): the increment model, the row books the better route once,
+#       and the remediation proposal names the action that delivers the total -- the swap where it is worth more, the consolidation where it is
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master e044aea, before this change: it is there so that the change cannot satisfy the regressions by deleting what must stay. Every other test
 # fails on master. The file sets the invariant culture for its whole run (the product formats a figure with the current culture).
@@ -155,6 +157,16 @@ BeforeAll {
         $priorResults = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($k in $Prior.Keys) { $list = [System.Collections.Generic.List[Recommendation]]::new(); foreach ($r in @($Prior[$k])) { $list.Add($r) }; $priorResults[$k] = $list }
         return @(& $def.Evaluate $Seat.Ctx $priorResults $Seat.Tenant | Where-Object { $null -ne $_ })
+    }
+    # Rows as the post-processors read them (a CSV round trip, every cell text), then the plan the engine builds from them with its own action data and the run's catalogue.
+    function script:Get-DcpPlan {
+        param($Rows)
+        $csvRows = @($Rows | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
+        return Build-RemediationPlan -UserRows $csvRows -ActionData $script:dcpActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:dcpSku
+    }
+    function script:Get-DcpPackages {
+        param($Plan)
+        return @(foreach ($phase in @($Plan.Phases)) { foreach ($package in @($phase.Packages)) { $package } })
     }
     function script:New-DcpPrior {
         param([string]$Tag, [decimal]$Savings, [string[]]$Flagged = @())
@@ -327,5 +339,192 @@ Describe 'P2 -- 180 and its twin 250 stand down beside 070''s removal claim on t
         $audio = @(Invoke-DcpScenario -File '250-AudioConfShelfware.ps1' -Seat $seat -Prior $other)
         $audio.Count | Should -Be 1 -Because '250 books the swap when neither 180 nor 070 claims the E5'
         $audio[0].Savings | Should -Be ([decimal]77.28)
+    }
+}
+
+Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Phone licence: the row books the better route once, the proposal names it (owner ruling 2026-11-23)' {
+    BeforeAll {
+        $script:dcpE = [string][char]0x20AC
+        $script:dcpPhoneLead = "Shared Mailbox has Teams Phone ($($script:dcpE)8.70/mo) but non-human accounts only need Teams Shared Devices ($($script:dcpE)2.50/mo)."
+        $script:dcpP3 = @{
+            # The first seat of the ruling: the swap (74.40) is worth more than the consolidation (27.36).
+            SwapWins   = @{ Skus = @('MCOEV', 'INFORMATION_PROTECTION_COMPLIANCE', 'Microsoft_365_E3_(no_Teams)'); Hold = $true }
+            # The richer seat: the consolidation (152.16) is worth more than the swap.
+            SuiteWins  = @{ Skus = @('MCOEV', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE', 'Microsoft_365_E3_(no_Teams)'); Hold = $true }
+            # The brief's guest seat: Teams Phone + Entra ID P2 + Microsoft 365 E3 (no Teams), Conditional Access in scope; 125's guest route books after both and nets them.
+            Guest      = @{ Skus = @('MCOEV', 'AAD_PREMIUM_P2', 'Microsoft_365_E3_(no_Teams)'); UserType = 'Guest'; Hold = $true; Ca = $true }
+            # The owner's control: 085 does not claim the Teams Phone licence (its card books 0 and stamps nothing), so 105 books its normal saving.
+            Control    = @{ Skus = @('Microsoft_365_E3_(no_Teams)', 'MCOEV'); Hold = $true }
+        }
+        $script:dcpSwapDef = $script:dcpActions.Actions['TEAMS_PHONE_RIGHTSIZE']
+        $script:dcpSuiteDef = $script:dcpActions.Actions['SUITE_INVERSION']
+        $script:dcpFallback = 'This estimate includes more than the Teams Phone change. Review the account-level recommendations before acting on the full amount.'
+    }
+
+    It 'the swap is worth more (Microsoft 365 E3 no Teams + Teams Phone + Purview Suite, on hold): 085 books 27.36, 105 books the 47.04 difference and says so, the row is 74.40 (was 101.76)' {
+        $run = Get-DcpRun -Key 'p3/swapWins' -Spec $script:dcpP3.SwapWins
+        $si = @(Get-DcpCards $run 'SUITE_INVERSION')[0]
+        Assert-DcpSaving -Rec $si -Amount 27.36 -Where 'swap wins'
+        @(Get-DcpFlagged $si) | Should -Contain 'MCOEV' -Because '085 absorbs the Teams Phone licence, so its stamp names it'
+        $swap = @(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]
+        Assert-DcpSaving -Rec $swap -Amount 47.04 -Where 'swap wins'
+        @(Get-DcpFlagged $swap) | Should -Be @('MCOEV')
+        $swap.Text | Should -BeExactly ("$($script:dcpPhoneLead) The Suite Inversion assessment on this account puts forward $($script:dcpE)27.36/yr by consolidating the suite and its add-ons into one E5 license, this Teams Phone license included." +
+            " The swap and the consolidation are alternative uses of the same Teams Phone license, and the swap alone saves $($script:dcpE)74.40/yr, so only the $($script:dcpE)47.04/yr difference is booked here." +
+            " Savings: $($script:dcpE)3.92/mo ($($script:dcpE)47.04/yr).")
+        Assert-DcpRowMoney -Row $run.Row -Amount 74.40 -Where 'swap wins'
+    }
+
+    It 'the swap is worth more: the proposal files the account under the swap with the whole 74.40 and the swap''s own step, never under the consolidation' {
+        $run = Get-DcpRun -Key 'p3/swapWins' -Spec $script:dcpP3.SwapWins
+        $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
+        $packages.Count | Should -Be 1 -Because "one package per account; got: $(($packages | ForEach-Object { $_.Action }) -join ' | ')"
+        $packages[0].Action | Should -BeExactly $script:dcpSwapDef.Action
+        $packages[0].SavingsEUR | Should -Be ([decimal]74.40)
+        $packages[0].Steps | Should -BeExactly $script:dcpSwapDef.Steps -Because 'the swap alone delivers the total, so the package says the swap''s own step and nothing more'
+        "$($packages[0].Steps)" | Should -Not -BeLike "*$($script:dcpSuiteDef.Steps)*"
+        @($packages[0].Users).Count | Should -Be 1
+        @($packages[0].Users)[0].Contains('PairedStep') | Should -BeFalse -Because 'two alternatives on one licence are not a second action'
+    }
+
+    It 'the consolidation is worth more (Defender Suite + Purview Suite beside it): 085 books 152.16, 105 stays visible at 0 for comparison and stamps nothing, the row is 152.16 (was 226.56)' {
+        $run = Get-DcpRun -Key 'p3/suiteWins' -Spec $script:dcpP3.SuiteWins
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 152.16 -Where 'suite wins'
+        $swap = @(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]
+        Assert-DcpSaving -Rec $swap -Amount 0 -Where 'suite wins'
+        @(Get-DcpFlagged $swap).Count | Should -Be 0 -Because 'a card at 0 claims no licence'
+        $swap.Text | Should -BeExactly ("$($script:dcpPhoneLead) Swapping it would otherwise save about $($script:dcpE)74.40/yr, shown for comparison only and not booked here." +
+            " The Suite Inversion assessment on this account puts forward $($script:dcpE)152.16/yr by consolidating the suite and its add-ons into one E5 license, this Teams Phone license included." +
+            " The swap and the consolidation are alternative uses of the same Teams Phone license, and the consolidation saves more.")
+        $swap.Text | Should -Not -Match 'Savings:' -Because 'no booking-voice money sentence on a card that books nothing'
+        Assert-DcpRowMoney -Row $run.Row -Amount 152.16 -Where 'suite wins'
+        $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly $script:dcpSuiteDef.Action -Because 'the consolidation is the selected action'
+        $packages[0].SavingsEUR | Should -Be ([decimal]152.16)
+        $packages[0].Steps | Should -BeExactly $script:dcpSuiteDef.Steps
+    }
+
+    It 'the brief''s guest seat (Teams Phone + Entra ID P2 + E3 no Teams, Conditional Access): 105 books the 62.16 difference over 085''s 12.24, the row stays 125''s whole route 501.12, the proposal names the swap with the fallback sentence' {
+        $run = Get-DcpRun -Key 'p3/guest' -Spec $script:dcpP3.Guest
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 12.24 -Where 'guest'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]) -Amount 62.16 -Where 'guest'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'GUEST_REVIEW')[0]) -Amount 426.72 -Where 'guest (125 nets 12.24 + 62.16 = 74.40 where it netted 86.64)'
+        Assert-DcpRowMoney -Row $run.Row -Amount 501.12 -Where 'guest'
+        $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly $script:dcpSwapDef.Action
+        $packages[0].Steps | Should -BeExactly "$($script:dcpSwapDef.Steps); $($script:dcpFallback)" -Because 'the swap does not deliver the guest route''s part of the amount'
+    }
+
+    It '(control) 085 claims no Teams Phone licence (E3 no Teams + Teams Phone: its card books 0): 105 books its whole 74.40 with the text it always had, and the proposal is the plain swap' {
+        $run = Get-DcpRun -Key 'p3/control' -Spec $script:dcpP3.Control
+        $e5c = @(Get-DcpCards $run 'E5_CONSOLIDATION')[0]
+        Assert-DcpSaving -Rec $e5c -Amount 0 -Where 'control'
+        @(Get-DcpFlagged $e5c).Count | Should -Be 0
+        $swap = @(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]
+        Assert-DcpSaving -Rec $swap -Amount 74.40 -Where 'control'
+        $swap.Text | Should -BeExactly "$($script:dcpPhoneLead) Savings: $($script:dcpE)6.20/mo ($($script:dcpE)74.40/yr)."
+        @(Get-DcpFlagged $swap) | Should -Be @('MCOEV')
+        Assert-DcpRowMoney -Row $run.Row -Amount 74.40 -Where 'control'
+        $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly $script:dcpSwapDef.Action
+        $packages[0].Steps | Should -BeExactly $script:dcpSwapDef.Steps
+    }
+
+    It 'only a BOOKED 085 card whose stamp names the Teams Phone licence makes the swap an increment (105''s own Evaluate on the control seat)' {
+        $controlSpec = $script:dcpP3.Control
+        $seat = New-DcpSeat @controlSpec
+        $plain = "$($script:dcpPhoneLead) Savings: $($script:dcpE)6.20/mo ($($script:dcpE)74.40/yr)."
+        $cases = @(
+            @{ Name = 'booked, stamp without the Teams Phone licence'; Prior = (New-DcpPrior -Tag 'SUITE_INVERSION' -Savings 50 -Flagged @('INFORMATION_PROTECTION_COMPLIANCE', 'Microsoft_365_E3_(no_Teams)')); Expect = 74.40; Plain = $true }
+            @{ Name = 'at 0, stamp naming it'; Prior = (New-DcpPrior -Tag 'SUITE_INVERSION' -Savings 0 -Flagged @('MCOEV', 'Microsoft_365_E3_(no_Teams)')); Expect = 74.40; Plain = $true }
+            @{ Name = 'booked, no stamp'; Prior = (New-DcpPrior -Tag 'SUITE_INVERSION' -Savings 50); Expect = 74.40; Plain = $true }
+            @{ Name = 'booked 50, stamp naming it'; Prior = (New-DcpPrior -Tag 'SUITE_INVERSION' -Savings 50 -Flagged @('MCOEV', 'Microsoft_365_E3_(no_Teams)')); Expect = 24.40; Plain = $false }
+            @{ Name = 'booked exactly the swap, stamp naming it'; Prior = (New-DcpPrior -Tag 'SUITE_INVERSION' -Savings 74.40 -Flagged @('MCOEV')); Expect = 0; Plain = $false }
+        )
+        foreach ($case in $cases) {
+            $recs = @(Invoke-DcpScenario -File '105-TeamsPhone.ps1' -Seat $seat -Prior @{ SUITE_INVERSION = @($case.Prior) } | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' })
+            $recs.Count | Should -Be 1 -Because $case.Name
+            $recs[0].Savings | Should -Be ([decimal]$case.Expect) -Because $case.Name
+            if ($case.Plain) { $recs[0].Text | Should -BeExactly $plain -Because $case.Name }
+            else { $recs[0].Text | Should -BeLike '*are alternative uses of the same Teams Phone license*' -Because $case.Name }
+            @(Get-DcpFlagged $recs[0]).Count | Should -Be $(if ($case.Expect -gt 0) { 1 } else { 0 }) -Because "$($case.Name): the stamp follows the figure"
+        }
+    }
+
+    It 'the engine reads 105''s own words: without the marker sentence the pair is filed under the consolidation, beside an Entra ID P2 downgrade the folded swap gets the two-action step on 74.40 + 32.76' {
+        $run = Get-DcpRun -Key 'p3/swapWins' -Spec $script:dcpP3.SwapWins
+        $marker = 'are alternative uses of the same Teams Phone license'
+        "$($run.Row.Assessment)" | Should -BeLike "*$marker*" -Because 'non-vacuity: the real row carries the marker'
+        # The same row with the marker sentence's words changed: no fold, so the first earning tag (the consolidation) files it.
+        $noMarker = $run.Row | Select-Object *
+        $noMarker.Assessment = "$($run.Row.Assessment)".Replace($marker, 'are two options for the same Teams Phone license')
+        $pk = @(Get-DcpPackages (Get-DcpPlan @($noMarker)))
+        $pk[0].Action | Should -BeExactly $script:dcpSuiteDef.Action
+        # The same row with an independent Entra ID P2 downgrade beside the pair (a hand-written third card, as the paired step's tests write it).
+        $withP2 = $run.Row | Select-Object *
+        $withP2.'All Tags' = "$($run.Row.'All Tags');ENTRA_P2_DOWNGRADE"
+        $withP2.Assessment = "$($run.Row.Assessment) | Entra ID P2 downgrade."
+        $withP2.'Savings Breakdown' = "$($run.Row.'Savings Breakdown');ENTRA_P2_DOWNGRADE=32.76"
+        $withP2.'Estimated Annual Savings (EUR)' = [decimal]107.16
+        $pk2 = @(Get-DcpPackages (Get-DcpPlan @($withP2)))
+        $pk2.Count | Should -Be 1
+        $pk2[0].Action | Should -BeExactly $script:dcpSwapDef.Action
+        $p2Def = $script:dcpActions.Actions['ENTRA_P2_DOWNGRADE']
+        $pk2[0].Steps | Should -BeExactly "$($script:dcpSwapDef.Steps); this package also carries $($p2Def.Action) on every account in it (EUR 32.76 per account): $($p2Def.Steps); each account in this package books EUR 107.16 in all, $($script:dcpSwapDef.Action) (EUR 74.40) plus $($p2Def.Action) (EUR 32.76), counted once"
+        # An earlier earning card (026's add-on reclaim, Priority 26) files the account before either card of the pair: the rule moves only an account the consolidation files.
+        $earlier = $run.Row | Select-Object *
+        $earlier.'All Tags' = "NON_HUMAN_ADDON;$($run.Row.'All Tags')"
+        $earlier.Assessment = "Add-on reclaim. | $($run.Row.Assessment)"
+        $earlier.'Savings Breakdown' = "NON_HUMAN_ADDON=145.20;$($run.Row.'Savings Breakdown')"
+        $earlier.'Estimated Annual Savings (EUR)' = [decimal]219.60
+        $pk3 = @(Get-DcpPackages (Get-DcpPlan @($earlier)))
+        $pk3.Count | Should -Be 1
+        $pk3[0].Action | Should -BeExactly $script:dcpActions.Actions['NON_HUMAN_ADDON'].Action
+    }
+
+    It 'the marker the engine keys on is 105''s literal, word for word (read off both files'' syntax trees)' {
+        $readLiteral = {
+            param([string]$Path, [string]$Name)
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+            $errors.Count | Should -Be 0 -Because "$Path parses"
+            return $ast
+        }
+        $scenarioAst = & $readLiteral (Join-Path $script:dcpRoot 'scenarios\105-TeamsPhone.ps1') ''
+        $assign = @($scenarioAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$alternativeMarker105' }, $true))
+        $assign.Count | Should -Be 1
+        $scenarioMarker = $assign[0].Right.Expression.Value
+        $engineAst = & $readLiteral (Join-Path $script:dcpRoot 'modules\RemediationEngine.psm1') ''
+        $pairAssign = @($engineAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$alternativePair' }, $true))
+        $pairAssign.Count | Should -Be 1
+        $markerPair = @($pairAssign[0].Right.Expression.KeyValuePairs | Where-Object { $_.Item1.Value -eq 'Marker' })
+        $markerPair.Count | Should -Be 1
+        $engineMarker = $markerPair[0].Item2.PipelineElements[0].Expression.Value
+        $scenarioMarker | Should -Not -BeNullOrEmpty
+        $engineMarker | Should -BeExactly $scenarioMarker
+    }
+}
+
+Describe 'The seat sweep grid holds a seat for every pair of this file -- 2026-11-23' {
+    It 'the seven stacks are in tools/SeatSweep.Grid.psd1 by name, and the shared-mailbox shapes they need (past 50 GB, on hold, the netted swap) are there too' {
+        $grid = Import-PowerShellDataFile -Path (Join-Path $script:dcpRoot 'tools\SeatSweep.Grid.psd1') -SkipLimitCheck
+        $have = @($grid.Stacks | ForEach-Object { @($_) -join '+' })
+        $want = @(
+            'ENTERPRISEPACK+MCOEV+POWER_BI_PRO'
+            'Microsoft_365_E3_(no_Teams)+MCOEV+IDENTITY_THREAT_PROTECTION'
+            'SPE_E5+SPE_E5_CALLINGMINUTES+MCOEV'
+            'SPE_E5+SPE_E5_CALLINGMINUTES+VISIOCLIENT'
+            'Microsoft_365_E3_(no_Teams)+MCOEV+IDENTITY_THREAT_PROTECTION+INFORMATION_PROTECTION_COMPLIANCE'
+            'Microsoft_365_E3_(no_Teams)+MCOEV'
+            'Microsoft_365_E3_(no_Teams)+MCOEV+AAD_PREMIUM_P2'
+        )
+        $want.Count | Should -Be 7
+        foreach ($stack in $want) { $have | Should -Contain $stack -Because "the sweep needs the stack $stack" }
+        foreach ($shape in 'nonGuestSharedMbxBig', 'gSharedMbxBigCa', 'nonGuestSharedMbxHold', 'gSharedMbxHoldCa', 'gSharedMbxMdo', 'nonGuestActive') {
+            $grid.Shapes.ContainsKey($shape) | Should -BeTrue -Because "the shape $shape seats these stacks"
+        }
     }
 }

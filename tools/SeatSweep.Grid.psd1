@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 420,248 seats
-# (401 shapes x 262 stacks x 2 families x 2 PstnData states) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 425,060 seats
+# (401 shapes x 265 stacks x 2 families x 2 PstnData states) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
+# + Teams Phone beside the Defender and Purview Suites, alone, and beside Entra ID P2; no trait and no shape; 420,248 seats before it) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
 # Calling Minutes beside Teams Phone and beside Visio; no trait and no shape; 417,040 seats before it) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
 # two stacks, Office 365 E3 + Teams Phone + Power BI Pro and Microsoft 365 E3 (no Teams) + Teams Phone + the Defender Suite; no trait and no shape; 413,832 seats before
 # it) -- 2026-11-22 (the guest Teams Phone netting and the room provider rule: one trait, a creation date
@@ -2370,7 +2371,14 @@
         # brief measured, the row already at the account cost) and beside Visio, an add-on 070 does not claim, so the swap's figure moved the row: 732.48 + 104.40 + 77.28 was
         # capped at the account's 888.48 where the two real actions free 836.88. The grid's only E5 + E5 with Calling Minutes stack before it was capped on every seat.
         @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'MCOEV'),
-        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'VISIOCLIENT')
+        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'VISIOCLIENT'),
+        # 2026-11-23 (the same lane, 085's consolidation and 105's Teams Phone swap on one Teams Phone licence, owner ruling: the row books the better route once). On a held shared
+        # mailbox (020 and 025 book nothing there) the Microsoft 365 E3 (no Teams) + Teams Phone + Defender Suite stack above is the seat where the swap is worth more (74.40 against
+        # 27.36); beside the Purview Suite as well the consolidation is worth more (152.16); Teams Phone alone beside the suite is the control (085 books 0 and claims nothing, 105 books
+        # 74.40); Entra ID P2 beside it is the guest seat the brief measured, where 125's route nets both cards.
+        @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'),
+        @('Microsoft_365_E3_(no_Teams)', 'MCOEV'),
+        @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'AAD_PREMIUM_P2')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
