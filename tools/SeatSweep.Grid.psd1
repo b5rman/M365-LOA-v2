@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 417,040 seats
-# (401 shapes x 260 stacks x 2 families x 2 PstnData states) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 420,248 seats
+# (401 shapes x 262 stacks x 2 families x 2 PstnData states) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
+# Calling Minutes beside Teams Phone and beside Visio; no trait and no shape; 417,040 seats before it) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
 # two stacks, Office 365 E3 + Teams Phone + Power BI Pro and Microsoft 365 E3 (no Teams) + Teams Phone + the Defender Suite; no trait and no shape; 413,832 seats before
 # it) -- 2026-11-22 (the guest Teams Phone netting and the room provider rule: one trait, a creation date
 # Entra's sign-in records cover whole; seven shapes, a guest with no mailbox on a run without Exchange, a room with sign-in blocked, created 2024, blocked past 50 GB and blocked with an unmeasured size, and the guest shared mailbox past 50 GB and on hold with a policy in scope; four stacks, Teams Rooms Pro beside
@@ -2364,7 +2365,12 @@
         # a shared mailbox: past 50 GB 025 books the switch to Exchange Online Plan 2 and 085 booked beside it; on a small mailbox 020 books its removal or its netted swap; on
         # hold neither books and 085 stays. No grid seat held such a stack before, so no sweep could see the pair.
         @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO'),
-        @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'IDENTITY_THREAT_PROTECTION')
+        @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'IDENTITY_THREAT_PROTECTION'),
+        # 2026-11-23 (the same lane, 180 and 250 beside 070's removal of the E5 they would swap): Microsoft 365 E5 beside the E5 with Calling Minutes and Teams Phone (the seat the
+        # brief measured, the row already at the account cost) and beside Visio, an add-on 070 does not claim, so the swap's figure moved the row: 732.48 + 104.40 + 77.28 was
+        # capped at the account's 888.48 where the two real actions free 836.88. The grid's only E5 + E5 with Calling Minutes stack before it was capped on every seat.
+        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'MCOEV'),
+        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'VISIOCLIENT')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

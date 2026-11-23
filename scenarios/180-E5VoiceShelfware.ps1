@@ -223,6 +223,15 @@
         } else { @() }
         if ($teamsUnbundlingClaimedSkus180 -contains $e5Sku) { return $null }
 
+        # 070'S DUPLICATE CLAIM ON THE PICKED E5 (2026-11-23, one of the three double claims tracked after PR #420). 070-DuplicateDetection (Priority 70) puts a licence forward for REMOVAL
+        # when another held licence already covers it -- Microsoft 365 E5 beside the E5 with Calling Minutes, which carries everything E5 does -- and stamps it. Removing that E5 and swapping
+        # it for its no-PSTN twin are alternatives on ONE licence, and the removal always frees more, so the swap is void advice beside it AND a second figure on the same licence: OutputWriter
+        # sums every Tier 2 card, so this card's 77.28 rode on 070's 732.48 (E5 + E5 with Calling Minutes + Visio: 732.48 + 104.40 Visio shelfware + 77.28, capped at the account's 888.48 where
+        # the two real actions free 836.88). SKU-PRECISE against the pick, the idiom of the three guards above and of 105's guard on the same 070 stamp: a claim on ANOTHER held E5 spelling
+        # leaves this card's own finding live. A stamp is a claim whatever it books -- 070 advises removing the licence either way, and a swap of a licence on its way out is contradictory
+        # advice (the class-(c) reading 105's guard takes too). -HoldSafe as on every claim read in this file (no 070 card carries the hold stamp today).
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $e5Sku -HoldSafe) { return $null }
+
         $e5Price = Get-SkuMonthlyPrice $e5Sku
         $noVoiceSku = if ($noVoiceMap.ContainsKey($e5Sku)) { $noVoiceMap[$e5Sku] } else { $null }
         # Price guard (repo convention 106/232/026): no target, or an unpriced target,

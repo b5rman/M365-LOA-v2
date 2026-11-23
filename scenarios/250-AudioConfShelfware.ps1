@@ -254,6 +254,12 @@
         } else { @() }
         if ($e5VoiceClaimedSkus250 -contains $userE5) { return $null }
 
+        # 070'S DUPLICATE CLAIM ON THE PICKED E5 (2026-11-23, one of the three double claims tracked after PR #420): the twin of 180's guard of the same name. 070 puts this E5 forward for
+        # REMOVAL when another held licence covers it, and this card would swap the same licence for its no-PSTN twin. 180 now stands down beside that claim, so the E5_VOICE guard above stops
+        # firing for this seat and this card would book the same swap 180 used to book beside the removal -- the 180/250 pair is individually load-bearing, so both carry the predicate.
+        # SKU-PRECISE against $userE5 and -HoldSafe, as every claim read in this file.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userE5 -HoldSafe) { return $null }
+
         # Suppress if already flagged for Tier 1 removal
         #
         # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed

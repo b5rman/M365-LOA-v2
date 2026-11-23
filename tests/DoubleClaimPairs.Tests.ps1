@@ -4,6 +4,7 @@ using module ..\modules\Classes.psm1
 #
 # WHAT THIS FILE HOLDS, through the REAL chain (Build-UserContext, the whole scenario set in order, Build-UserRow) on synthetic contoso seats:
 #   P1  085-SuiteInversion beside a booked whole-account shared-mailbox route (025-NonHumanPremium's switch to Exchange Online Plan 2, 020-SharedMailbox's removal and its netted swap): 085 stands down
+#   P2  180-E5VoiceShelfware and its twin 250-AudioConfShelfware beside 070-DuplicateDetection's removal claim on the E5 they would swap for its no-PSTN twin: both stand down, SKU-precise
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master e044aea, before this change: it is there so that the change cannot satisfy the regressions by deleting what must stay. Every other test
 # fails on master. The file sets the invariant culture for its whole run (the product formats a figure with the current culture).
@@ -249,5 +250,82 @@ Describe 'P1 -- 085 stands down beside a booked whole-account shared-mailbox rou
         }
         # Neither route present: the card books (the same seat, no prior).
         @(Invoke-DcpScenario -File '085-SuiteInversion.ps1' -Seat $seat)[0].Savings | Should -Be ([decimal]47.76)
+    }
+}
+
+Describe 'P2 -- 180 and its twin 250 stand down beside 070''s removal claim on the E5 they would swap -- 2026-11-23' {
+    BeforeAll {
+        $script:dcpP2 = @{
+            # A person at work on E5 + E5 with Calling Minutes + Visio: 070 removes the E5 (the Calling Minutes suite carries it), 095 books the idle Visio, and the swap rode on both.
+            Visio      = @{ Skus = @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'VISIOCLIENT'); Mailbox = 'UserMailbox'; Active = $true }
+            # The brief's seat: a guest shared mailbox on hold, 60 GB, Teams Phone + E5 with Calling Minutes + E5 (row already capped; the breakdown over-summed).
+            GuestHold  = @{ Skus = @('MCOEV', 'SPE_E5_CALLINGMINUTES', 'SPE_E5'); UserType = 'Guest'; Hold = $true; MailboxMb = 61440 }
+            MemberPhone = @{ Skus = @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'MCOEV'); Mailbox = 'UserMailbox'; Active = $true }
+            # No call log: 180's proxy arm books 0, a swap of a licence 070 removes is void advice either way.
+            NoPstn     = @{ Skus = @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2'); Mailbox = 'UserMailbox'; Active = $true; Pstn = $false }
+            # Control: no second E5, so 070 claims nothing and the swap books.
+            Control    = @{ Skus = @('SPE_E5', 'VISIOCLIENT'); Mailbox = 'UserMailbox'; Active = $true }
+        }
+    }
+
+    It 'E5 + E5 with Calling Minutes + Visio: 070 732.48 and the idle Visio 104.40 book, neither swap card does, and the row is 836.88 (was 888.48, the account cost, by the cap)' {
+        $run = Get-DcpRun -Key 'p2/visio' -Spec $script:dcpP2.Visio
+        $run.Seat.Ctx.AnnualCost | Should -Be ([decimal]888.48)
+        $dup = @(Get-DcpCards $run 'DUPLICATE')[0]
+        Assert-DcpSaving -Rec $dup -Amount 732.48 -Where 'visio'
+        @(Get-DcpFlagged $dup) | Should -Be @('SPE_E5')
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'INACTIVE_ADDON')[0]) -Amount 104.40 -Where 'visio'
+        @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0 -Because '070 removes the E5 this card would swap'
+        @(Get-DcpCards $run 'AUDIO_CONF_SHELFWARE').Count | Should -Be 0 -Because '250 offers the same swap and only stood down for 180''s booked card; it carries the same guard'
+        Assert-DcpRowMoney -Row $run.Row -Amount 836.88 -Where 'visio'
+    }
+
+    It 'the guest shared mailbox on hold (Teams Phone + E5 with Calling Minutes + E5): the row stays 836.88 and the Savings Breakdown lists 070 alone' {
+        $run = Get-DcpRun -Key 'p2/guestHold' -Spec $script:dcpP2.GuestHold
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 836.88 -Where 'guest hold'
+        @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0
+        @(Get-DcpCards $run 'AUDIO_CONF_SHELFWARE').Count | Should -Be 0
+        Assert-DcpRowMoney -Row $run.Row -Amount 836.88 -Where 'guest hold'
+        @((Get-DcpBreakdown -Row $run.Row).Keys) | Should -Be @('DUPLICATE') -Because "the breakdown reads '$($run.Row.'Savings Breakdown')'"
+    }
+
+    It 'a member on E5 + E5 with Calling Minutes + Teams Phone: the Savings Breakdown lists 070 alone at the row''s 836.88' {
+        $run = Get-DcpRun -Key 'p2/memberPhone' -Spec $script:dcpP2.MemberPhone
+        @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0
+        Assert-DcpRowMoney -Row $run.Row -Amount 836.88 -Where 'member phone'
+        @((Get-DcpBreakdown -Row $run.Row).Keys) | Should -Be @('DUPLICATE')
+    }
+
+    It 'without a call log 180''s proxy card (Savings 0) is withdrawn too: swapping a licence 070 removes is void advice at any figure' {
+        $run = Get-DcpRun -Key 'p2/noPstn' -Spec $script:dcpP2.NoPstn
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 842.16 -Where 'no PSTN'
+        @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0
+        @(Get-DcpCards $run 'AUDIO_CONF_SHELFWARE').Count | Should -Be 0
+        Assert-DcpRowMoney -Row $run.Row -Amount 842.16 -Where 'no PSTN'
+    }
+
+    It '(control) E5 + Visio with no second E5: 070 claims nothing and 180 books its swap, 77.28, beside the idle Visio' {
+        $run = Get-DcpRun -Key 'p2/control' -Spec $script:dcpP2.Control
+        @(Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
+        $voice = @(Get-DcpCards $run 'E5_VOICE')[0]
+        Assert-DcpSaving -Rec $voice -Amount 77.28 -Where 'control'
+        @(Get-DcpFlagged $voice) | Should -Be @('SPE_E5')
+        Assert-DcpRowMoney -Row $run.Row -Amount 181.68 -Where 'control'
+    }
+
+    It 'SKU-precise, through each card''s own Evaluate on the control seat: a claim on the picked E5 stands 180 and 250 down, a claim on another licence leaves them booking' {
+        $controlSpec = $script:dcpP2.Control
+        $seat = New-DcpSeat @controlSpec
+        foreach ($tag in 'DUPLICATE', 'DUPLICATE_REVIEW') {
+            @(Invoke-DcpScenario -File '180-E5VoiceShelfware.ps1' -Seat $seat -Prior @{ $tag = @(New-DcpPrior -Tag $tag -Savings 732.48 -Flagged @('SPE_E5')) }).Count | Should -Be 0 -Because "$tag on SPE_E5 (180)"
+            @(Invoke-DcpScenario -File '250-AudioConfShelfware.ps1' -Seat $seat -Prior @{ $tag = @(New-DcpPrior -Tag $tag -Savings 732.48 -Flagged @('SPE_E5')) }).Count | Should -Be 0 -Because "$tag on SPE_E5 (250)"
+        }
+        $other = @{ DUPLICATE = @(New-DcpPrior -Tag 'DUPLICATE' -Savings 521.88 -Flagged @('ENTERPRISEPREMIUM')) }
+        $voice = @(Invoke-DcpScenario -File '180-E5VoiceShelfware.ps1' -Seat $seat -Prior $other)
+        $voice.Count | Should -Be 1
+        $voice[0].Savings | Should -Be ([decimal]77.28)
+        $audio = @(Invoke-DcpScenario -File '250-AudioConfShelfware.ps1' -Seat $seat -Prior $other)
+        $audio.Count | Should -Be 1 -Because '250 books the swap when neither 180 nor 070 claims the E5'
+        $audio[0].Savings | Should -Be ([decimal]77.28)
     }
 }
