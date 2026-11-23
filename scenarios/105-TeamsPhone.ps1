@@ -99,7 +99,9 @@
                 $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 # THE ALTERNATIVE BESIDE 085 (owner ruling 2026-11-23, one of the three double claims tracked after PR #420). 085-SuiteInversion (Priority 85) consolidates the base suite
                 # and its add-ons into one E5 license, and when it BOOKS with this Teams Phone licence among the add-ons it absorbs, its stamp names MCOEV. That consolidation and this swap
-                # are alternative uses of the same licence -- an E5 already carries Teams Phone, and once the licence is swapped the consolidation no longer pays -- and OutputWriter sums
+                # are alternative uses of the same licence -- an E5 already carries Teams Phone, so the consolidation counts this licence's whole price (104.40 today) while the swap keeps a
+                # Teams Shared Devices licence and frees 74.40; swapping and then consolidating the rest frees the consolidation's figure less 104.40 plus 74.40, never more than the
+                # better of the two alone -- and OutputWriter sums
                 # every Tier 2 card, so a held shared mailbox holding Microsoft 365 E3 (no Teams) + Teams Phone + the Purview Suite booked 27.36 + 74.40 = 101.76. The ruling: the row books
                 # the better achievable saving ONCE, each route's full net saving taken from the same starting stack. This card books what the swap adds over 085's booked figure (the arm below), never
                 # below 0: worth more (74.40 against 27.36) it books the 47.04 difference and the row is the swap's own 74.40; worth less (74.40 against 152.16 on a richer stack) it books
