@@ -322,7 +322,7 @@
         # on every token after the first) is avoided by not reading it at all. The CA read is
         # 260:201's idiom, and the same non-parsing rule applies to its "; "-joined list.
         $inCaScope025 = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
-        # SOURCE SUPPLIES IT: the disabled-aware ctx.EffectiveSkuSet FIRST (cubic PR #181 P2 /
+        # SOURCE SUPPLIES IT: the disabled-aware ctx.EffectiveSkuSet FIRST -- for the Entra ID P1 read its copy without Teams Rooms licences, see the exception below -- (cubic PR #181 P2 /
         # 050's BF-120 rule -- an admin-disabled service plan grants this user nothing, so the
         # switch takes nothing away and netting a replacement would UNDERSTATE the saving),
         # with the canonical-family row consulted ONLY for a matched suite whose HELD
@@ -355,12 +355,25 @@
         # legs ask the identical question about different tokens, and a copy-paste pair is the
         # drift this repo has been consolidating out since BF-008.
         #
-        # The EffectiveSkuSet read is ACCOUNT-WIDE, and here that is the right subject rather
-        # than a shortcut: this card's figure is (whole-account MonthlyCost - Plan 2) x 12 and
-        # its stamp names every priced licence (see the FlaggedSkus block below), so what the
-        # switch replaces IS the whole priced stack -- a standalone MDO P1, or the Entra ID P1
+        # The held read is ACCOUNT-WIDE across the licences that count, and here that is the right
+        # subject rather than a shortcut: this card's figure is (whole-account MonthlyCost - Plan 2)
+        # x 12 and its stamp names every priced licence (see the FlaggedSkus block below), so what
+        # the switch replaces IS the whole priced stack -- a standalone MDO P1, or the Entra ID P1
         # inside a co-held EMS, is lost to it just as a bundled plan would be. 260 reads its
         # single source suite instead because its claim is that one suite.
+        #
+        # ONE EXCEPTION, the Entra ID P1 read (2026-11-22, the follow-up to PR #419; owner ruling
+        # 2026-11-21): a Teams Rooms licence is a DEVICE licence, and a shared mailbox is no room
+        # device, so the P1 in a Rooms row (Pro and Premium name it) is not evidence that the mailbox
+        # holds P1 -- the reading conjunct (B) applies below, where Test-ComplianceTokenSurvives skips
+        # a Rooms licence. That read takes Helpers' Get-LoaPersonalEffectiveSkuSet, the account's own
+        # set for an account holding no Rooms licence. Without it a mailbox whose suite has its OWN
+        # Entra ID P1 plan switched off, beside a Rooms licence, read the Rooms licence as the source
+        # and a replacement was netted for a P1 the switch does not take away (the unpriced Premium
+        # stays on the account, and the P1 of the priced Pro is not the mailbox's), where the same
+        # mailbox without the Rooms licence nets none. The Defender read keeps the account's own set:
+        # no Teams Rooms row names ATP_ENTERPRISE (tests/RoomsWholeAccountReads.Tests.ps1 reads every
+        # Teams Rooms row in the catalogue).
         $suiteMap025 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
         # HOISTED above the scriptblock because it now has TWO consumers: the fallback leg
         # below and the survivor calls further down. One assignment, read twice -- computing
@@ -368,9 +381,9 @@
         $disabledPlans025 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                 $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $srcBundlesToken025 = {
-            param([string]$Token)
+            param([string]$Token, $HeldSet)
             return [bool](
-                ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains($Token)) -or
+                ($HeldSet -and $HeldSet.Contains($Token)) -or
                 (($disabledPlans025 -notcontains $Token) -and
                  @($matchedPremium | Where-Object {
                     $heldRow025 = [bool]($suiteMap025 -and $suiteMap025.ContainsKey($_))
@@ -380,8 +393,10 @@
                  }).Count -gt 0)
             )
         }
-        $srcBundlesMdo025 = & $srcBundlesToken025 'ATP_ENTERPRISE'
-        $srcBundlesCa025  = & $srcBundlesToken025 'AAD_PREMIUM'
+        # Each token names the set it reads: the Defender read is the account's own set, the Entra ID P1 read the set of the licences that cover the mailbox (the exception noted above the scriptblock).
+        $personalSet025 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant
+        $srcBundlesMdo025 = & $srcBundlesToken025 'ATP_ENTERPRISE' $ctx.EffectiveSkuSet
+        $srcBundlesCa025  = & $srcBundlesToken025 'AAD_PREMIUM' $personalSet025
         # NOTHING ELSE SUPPLIES IT AFTERWARDS. The pool is the licences that STAY: every priced
         # licence sits inside this card's own figure and stamp, so it cannot also be the
         # survivor that releases a netting -- counting one would raise the saving for a licence

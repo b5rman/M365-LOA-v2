@@ -34,8 +34,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 400,304 seats
-# (394 shapes x 254 stacks x 2 families x 2 PstnData states) -- 2026-11-22 (the five Teams Rooms follow-ups: seven stacks, Teams Rooms Pro beside a standalone Entra ID P1,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 413,832 seats
+# (401 shapes x 258 stacks x 2 families x 2 PstnData states) -- 2026-11-22 (the guest Teams Phone netting and the room provider rule: one trait, a creation date
+# Entra's sign-in records cover whole; seven shapes, a guest with no mailbox on a run without Exchange, a room with sign-in blocked, created 2024, blocked past 50 GB and blocked with an unmeasured size, and the guest shared mailbox past 50 GB and on hold with a policy in scope; four stacks, Teams Rooms Pro beside
+# Microsoft 365 E5 and Teams Phone, Exchange Online Plan 1 beside Teams Phone, Business Premium beside Teams Rooms Pro and Office 365 E3 beside the legacy Teams Rooms Premium;
+# 400,304 seats before it) -- 2026-11-22 (the five Teams Rooms follow-ups: seven stacks, Teams Rooms Pro beside a standalone Entra ID P1,
 # Intune and Teams Phone, the Microsoft 365 E3 control, the legacy Teams Rooms Premium beside the current Pro with and without a standalone Entra ID P1, and Enterprise Mobility +
 # Security beside Teams Rooms Pro; no trait and no shape; 389,272 seats before it) -- 2026-11-21 (scenario 070 and a Teams Rooms licence: two stacks, Teams Rooms Pro beside Microsoft 365 E5 and
 # Teams Rooms Standard with Visio beside Microsoft 365 E5 with Calling Minutes, so a sweep can see a Rooms licence put forward as a duplicate of a user suite; no trait and no
@@ -423,6 +426,8 @@
         mac       = @{ ActivatedPlatforms = 'Mac, iOS'; _MacActivation = $true }
         dormant   = @{ IsDormant = $true; LastSignIn = '2025-01-01'; DaysSinceSignIn = 200 }
         never     = @{ LastSignIn = ''; DaysSinceSignIn = ''; DaysSinceAccountCreated = 400 }
+        # 2026-11-22: a creation date Entra's sign-in records cover whole (on or after 1 May 2020), which is what closes 160-RoomEquipment's 'no sign-in record ever' state on an enabled room.
+        created2024 = @{ AccountCreatedDate = '2024-01-15'; DaysSinceAccountCreated = 400 }
         disabled  = @{ IsAccountEnabled = $false }
         bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000 }
         bigOd     = @{ ODStorageMB = 60000 }
@@ -1394,6 +1399,20 @@
         roomBig                        = @('room', 'bigMbx')
         roomSizeUnmeasured             = @('room', 'sizeUnmeasured')
         roomAutoExp                    = @('room', 'autoExp')
+        # 2026-11-22 (the follow-up to PR #419): the room states in which 160's closed-negative arm BOOKS with no archive or hold in the way -- sign-in blocked, and no record
+        # ever on an account created after Entra's sign-in records begin -- plus the blocked room past 50 GB and with an unmeasured size, where a size-justified Exchange Online
+        # Plan 2 is a licence the room may keep. Without them no seat showed 160 booking a suite's removal beside 070's claim that the suite covers a standalone.
+        roomDisabled                   = @('room', 'disabled')
+        roomCreated2024                = @('room', 'created2024')
+        roomBigDisabled                = @('room', 'bigMbx', 'disabled')
+        roomSizeUnmeasuredDisabled     = @('room', 'sizeUnmeasured', 'disabled')
+        # 2026-11-22: the retained guest shared mailbox WITH a Conditional Access policy in scope (past 50 GB, and on hold) -- 125's replacement legs and 110's gap card on the
+        # same seat. The four gSharedMbx* shapes above carry no policy, so no seat showed whether a Teams Rooms licence was read as the guest's Entra ID P1.
+        gSharedMbxBigCa                = @('guest', 'sharedMbx', 'bigMbx', 'ca')
+        gSharedMbxHoldCa               = @('guest', 'sharedMbx', 'hold', 'ca')
+        # 2026-11-22: a guest whose mailbox type the audit did not read because Exchange was not collected on the run (the other blank-type guest shapes, gNoMbx*, are all
+        # 'no mailbox object' on a run that did collect Exchange) -- 125's classification review of a Teams Rooms licence on such a guest.
+        gNoMbxExoNotCollected          = @('guest', 'noMbx', 'exoUnverified')
         # 2026-10-03: a room with an auto-expanding archive and no hold, sign-in blocked -- the
         # closed-negative arm that BOOKS -- beside its switched-off twin. With no such shape no
         # seat showed 160 booking the archiving add-on and the Exchange Online plan it sits on
@@ -2330,6 +2349,13 @@
         @('Microsoft_Teams_Rooms_Pro', 'SPE_E3', 'AAD_PREMIUM'),
         @('MTR_PREM', 'Microsoft_Teams_Rooms_Pro'),
         @('MTR_PREM', 'Microsoft_Teams_Rooms_Pro', 'AAD_PREMIUM'),
+        # 2026-11-22 (the follow-up to PR #419): Teams Rooms Pro beside Microsoft 365 E5 and a standalone Teams Phone (a different retained provider on a room), Exchange Online
+        # Plan 1 beside Teams Phone (the shared-mailbox swap beside a guest route worth less than the swap), and Business Premium / Office 365 E3 beside a Teams Rooms licence
+        # (the Entra ID P1 source reads of 260, 025 and 080 with the suite's own plan switched off).
+        @('Microsoft_Teams_Rooms_Pro', 'SPE_E5', 'MCOEV'),
+        @('EXCHANGESTANDARD', 'MCOEV'),
+        @('SPB', 'Microsoft_Teams_Rooms_Pro'),
+        @('ENTERPRISEPACK', 'MTR_PREM'),
         @('EMS', 'Microsoft_Teams_Rooms_Pro')
     )
 

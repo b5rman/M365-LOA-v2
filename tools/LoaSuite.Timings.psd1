@@ -8,6 +8,13 @@
 # of the whole suite on this machine (5.21 s), so the split no longer estimates it from its size; no other value changed.
 # 2026-11-03: LicenseGrace.Tests.ps1 (Lane D, the per-licence grace window) added by hand at 19.4 s, the median of five standalone runs of the
 # file on this machine, not a shard run (13.9 s before its whole-catalogue Describe was added); no other value changed.
+# 2026-11-22: GuestPhoneNetting.Tests.ps1 (the guest + Teams Phone netting, the follow-up to PR #419) added by hand at 11.7 s, the fastest of six standalone runs of the file on a
+# machine shared with other sessions (11.7 s to 32.4 s, one process at a time); no other value changed.
+# 2026-11-22: GuestPhoneNetting.Tests.ps1 re-measured at 17.2 s for 139 tests (the paired step and the generated Word proposal added), the fastest of five standalone runs on the same shared machine; no other value changed.
+# 2026-11-22: RoomsWholeAccountReads.Tests.ps1 (the whole-account reads of scenarios 260, 025 and 080, the follow-up to PR #419) added by hand at 14.3 s, the median of
+# five standalone runs of the file on this machine, not a shard run; no other value changed.
+# 2026-11-22: RoomProviderSurvives.Tests.ps1 (the follow-up to PR #419, a provider used as cover must survive) added by hand at 15.4 s, the median of three
+# standalone runs of the file on this machine, not a shard run; no other value changed.
 #
 # A file that is not listed is estimated from its size: EstimateSecondsPerKilobyte per KB (1024 bytes),
 # never below MinimumSeconds; both are kept from the file this one replaces.
@@ -57,6 +64,7 @@
         'GuestArchiveReplacement.Tests.ps1' = 2.6
         'GuestDormancyStandDown.Tests.ps1' = 3.9
         'GuestLegacyStandDown.Tests.ps1' = 3.3
+        'GuestPhoneNetting.Tests.ps1' = 17.2
         'GuideCoverage.Tests.ps1' = 4.1
         'HeatmapHtml.Tests.ps1' = 54.9
         'Helpers.Tests.ps1' = 12.7
@@ -83,6 +91,8 @@
         'RepoLayout.Tests.ps1' = 19.7
         'RetainedArchiveAddOn.Tests.ps1' = 3.7
         'RetainedArchiveEntitlement.Tests.ps1' = 2.9
+        'RoomsWholeAccountReads.Tests.ps1' = 14.3
+        'RoomProviderSurvives.Tests.ps1' = 15.4
         'Scenario070Order.Tests.ps1' = 4.1
         'Scenario275Archive.Tests.ps1' = 3.3
         'ScenarioEngine.Tests.ps1' = 3.3

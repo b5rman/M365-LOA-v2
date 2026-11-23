@@ -519,7 +519,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Shared mailbox holding a license'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Shared Mailbox Candidate'; Desc='Distribution-style mailbox'; CatKey='^shared.mailbox.candidate$'; TagKey=@('SHARED_MBX_CANDIDATE'); Color='#3ddad7'; Tier=1 }
     # CatKey is anchored to 125's own category, 'Guest Account Review'. An unanchored 'guest' (the key this tile had) also matches 'Guest Room Classification Review', the Savings-0 card of a
-    # guest-typed room, and would list that account here as a guest holding a paid license, under this tile's generic guidance. That category auto-tiles with its own subtitle and guide entry.
+    # guest-typed room or of a guest whose mailbox type the audit did not establish, and would list that account here as a guest holding a paid license, under this tile's generic guidance. That category auto-tiles with its own subtitle and guide entry.
     [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='^guest.account.review$';       TagKey=@('GUEST_REVIEW');           Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service or automation account';       CatKey='^automation.account$';             TagKey=@('AUTOMATION_ACCOUNT');     Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no recent sign-in';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
@@ -663,8 +663,8 @@ $_autoTileDesc = @{
     'Power BI PPU Unclassified'        = 'Premium Per User in use, workspace capacity mode unread'
     # 283-PowerAppsActivityReview (audit-log lane PR 4): the category and the tag label are the same text, so one entry serves both lookups.
     'Power Apps Review'                = 'No canvas launch, flow authoring or Copilot Studio use'
-    # 125-GuestReview's guest-typed room card: the category and the tag label are the same text, so one entry serves both lookups.
-    'Guest Room Classification Review' = 'Guest on a room mailbox holding a Teams Rooms license'
+    # 125-GuestReview's classification card (a guest-typed room, or a guest whose mailbox type the audit did not establish): the category and the tag label are the same text, so one entry serves both lookups.
+    'Guest Room Classification Review' = 'Guest with a Teams Rooms license, type to confirm'
     'OneDrive Plan 2 Review'           = 'OD Plan 2, under 1 TB usage'
     'OneDrive Storage Warning'         = 'OneDrive approaching capacity'
     'Over-Licensed Archive'            = 'Archive on plan exceeding needs'
@@ -4846,7 +4846,7 @@ function showTileGuide() {
     'Frontline Candidate':'E3/E5 user with web and mobile activity only. A Frontline license may provide equivalent access.',
     'AI Overlap Review':'AI add-on detected alongside a suite that may already include the same capability.',
     'Room/Equipment':'Resource accounts typically need only a Teams Rooms license. Review whether additional licenses are assigned.',
-    'Guest Room Classification Review':'The account is a guest in the directory, but its mailbox is a room or equipment mailbox and it holds a Teams Rooms license. A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it: the Teams Rooms license is kept out of the guest assessment and no saving is counted for it. Check the account sign-in activity and the Teams admin center device list to see whether a Teams Rooms device uses this account. If one does, consider correcting the account type; if none does, consider whether the license assignment is still intended. Any other paid license on the account is assessed with the room accounts, on its own evidence.',
+    'Guest Room Classification Review':'The account is a guest in the directory and holds a Teams Rooms license, and either its mailbox is a room or equipment mailbox or the audit did not establish its mailbox type (Exchange Online data was not collected, no mailbox was found for the account, the mailbox results left it out, or it is listed only as a mail user that is not hosted in Exchange Online). A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it: the Teams Rooms license is kept out of the guest assessment, which counts no saving for it. Check the account sign-in activity and the Teams admin center device list to see whether a Teams Rooms device uses this account. If one does, consider correcting the account type; if none does, consider whether the license assignment is still intended. On a room or equipment mailbox any other paid license is assessed with the room accounts, on its own evidence; where the mailbox type was not established it is assessed as it would be on any guest account.',
     'Copilot Studio':'Copilot Studio license detected. Verify whether the user is actively building chatbots or automations, or if the license was self-service activated and can be removed.',
     'Teams Unbundling':'Suite includes Teams but zero Teams activity detected in the reporting period. A Teams-less variant of the suite may reduce cost in EEA tenants.',
     'Frontline Right-Sizing':'Premium suite (E3/E5) assigned but user activity is limited to web and mobile apps. A Frontline (F1/F3) license may provide equivalent access at lower cost.',

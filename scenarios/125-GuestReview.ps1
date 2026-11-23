@@ -66,6 +66,110 @@
         if ($null -ne $priorResults -and $priorResults.ContainsKey('SHARED_MAILBOX') -and
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
+        # A GUEST WHOSE MAILBOX TYPE THE AUDIT DID NOT ESTABLISH (owner rulings of 2026-11-22, the sibling of the guest-typed room above). The room gate above reads the mailbox type, and an
+        # account the audit never typed has none (ctx.MailboxType is blank), so a guest that holds a Teams Rooms licence passed it unseen and had the licence reclaimed with the rest of its stack
+        # on guest status alone. A Teams Rooms licence is a device licence and the type is the fact that says whether a Teams Rooms device is behind the account, so where the type is blank and
+        # a Teams Rooms licence is held (Helpers' Test-SkuIsTeamsRoomsLicense, the one set of those part numbers) this scenario asks for a classification review instead of a reclaim: it adds ONE
+        # Savings-0 card under GUEST_ROOM_REVIEW, the tag of the room card above, and assesses the account's OTHER licences as it would assess the same account without the Teams Rooms licences.
+        # What decides is whether the audit established the type. A completed Exchange sweep does not establish the type of an account it left out, and an Exchange Online mail user establishes
+        # only the recipient type visible in the cloud while the type of the on-premises mailbox stays unknown, so every way the type can go unread gets the same card, and its
+        # Metadata.MailboxEvidence says which one it was. The first test asks Helpers' Test-ExoDataVerified about the tenant; the rest read ctx.MailboxLocation, which Build-UserContext derives
+        # from the mailbox sweep, the recipient sweep and the Graph mailbox reports:
+        #   ExchangeNotCollected      the run holds no Exchange mailbox data: -SkipEXO, a failed connection, or a sweep that returned no mailbox at all
+        #   OnPremisesMailUser        the recipient sweep lists the account as a mail user: not hosted in Exchange Online (a mailbox owner on-premises, or an external mail user), so its mailbox type is not visible from the cloud
+        #   NoMailboxObject           the recipient sweep lists the account as something that holds no user mailbox (a guest mail user, a group mailbox) or does not list it, and no Graph mailbox report shows one
+        #   AbsentFromCompletedSweep  the mailbox sweep returned mailboxes but none for the account, and another source indicates a mailbox or the recipient sweep could not be read
+        # The mailbox sweep's completion flag stays in the inventory and reaches neither the context nor the tenant (the recipient sweep's reaches the context only as ctx.MailboxLocation's 'Unknown'), so a
+        # mailbox sweep that stopped part way and still returned mailboxes reads as complete here.
+        # The guest arms below run on a copy of the context that holds the other licences: what they book, stamp and write is what they book, stamp and write for the account without the Teams
+        # Rooms licences, so no Teams Rooms licence is in a removal list, a FlaggedSkus stamp, a replacement leg or a figure, and the card is that account's card. A Tier-1 arm keeps its Tier and
+        # books the copy's AnnualCost as an explicit figure, which is below the account's wherever a Teams Rooms licence carries a price: OutputWriter honors an explicit positive Tier-1 figure as it stands and lets it replace the Tier-2
+        # deltas on the stack, exactly as it does for the account without the Teams Rooms licences (the same card at Tier 2 would ADD to a co-fired Tier-2 card that claims the same licence), and
+        # the stamp names the licences the figure covers. Where nothing is left to assess (the copy's AnnualCost is 0) the review card is the whole answer: the free-licence card below books
+        # Tier 1 at Savings 0, which OutputWriter re-inflates to the whole AnnualCost (the Teams Rooms licences' price included), and its wording ("free SKU only -- no financial waste", "No Microsoft 365
+        # license cost is involved") is false of an account that also holds a priced Teams Rooms licence, so that card cannot be reached on the copy. Every other seat gets the identity finisher and reads exactly as before.
+        # Two sentences follow the account's other evidence (text only: no figure, tier, confidence, stamp or priority depends on either). The guest card's lane sentence about the Entra ID P1 says the P1 is named, not
+        # priced, where it comes only with a Teams Rooms licence (scenario 110 then withholds the amount), and the review card says which earlier assessment puts a Teams Rooms licence forward where one does.
+        $guestFinish125 = { param($Card) $Card }
+        $guestRoomsOnlyP1125 = $false
+        $guestUnreadRooms125 = @()
+        if ([string]::IsNullOrWhiteSpace([string]$ctx.MailboxType)) {
+            $guestUnreadRooms125 = @($ctx.SkuList | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ })
+        }
+        if ($guestUnreadRooms125.Count -gt 0) {
+            $guestMailboxEvidence125 = if (-not (Test-ExoDataVerified -Tenant $tenant)) { 'ExchangeNotCollected' }
+                                       elseif ($ctx.MailboxLocation -eq 'OnPremises') { 'OnPremisesMailUser' }
+                                       elseif ($ctx.MailboxLocation -eq 'None') { 'NoMailboxObject' }
+                                       else { 'AbsentFromCompletedSweep' }
+            $guestMailboxEvidenceSentence125 = switch ($guestMailboxEvidence125) {
+                'ExchangeNotCollected' { 'Exchange Online mailbox data was not collected on this run, so the mailbox type of this account was not read.' }
+                'OnPremisesMailUser' { 'Exchange Online lists this account as a mail user that is not hosted in Exchange Online, so its mailbox type is not visible from the cloud.' }
+                'NoMailboxObject' { 'Exchange Online returned no mailbox for this account, so its mailbox type was not established.' }
+                default { 'The Exchange Online mailbox sweep returned mailboxes but none for this account, so its mailbox type was not read.' }
+            }
+            # The copy of the context. Every field is carried over, then the ones that follow from the licence list are rebuilt the way Build-UserContext builds them for a list without the Teams
+            # Rooms licences: the list, its raw and friendly forms, the assessable cost (a Teams Rooms licence leaves it only where Test-SkuIsAssessable says its price is in AnnualCost), the
+            # capability profile and the effective plan set (Get-LoaPersonalEffectiveSkuSet: this account's own maps, nothing a Teams Rooms licence supplies; a null set stays null).
+            $guestKeptSkus125 = @($ctx.SkuList | Where-Object { -not (Test-SkuIsTeamsRoomsLicense -Sku $_) })
+            [decimal]$guestRoomsMonthly125 = 0
+            foreach ($guestRoomSku125 in $guestUnreadRooms125) { if (-not (Test-SkuIsAssessable -Sku $guestRoomSku125)) { continue }; $guestRoomsMonthly125 += (Get-SkuMonthlyPrice $guestRoomSku125) }
+            $guestWithoutRooms125 = [UserContext]::new()
+            foreach ($guestField125 in $guestWithoutRooms125.PSObject.Properties) { $guestField125.Value = $ctx.PSObject.Properties[$guestField125.Name].Value }
+            $guestWithoutRooms125.SkuList = [string[]]$guestKeptSkus125
+            $guestWithoutRooms125.AssignedSkus = $guestKeptSkus125 -join '; '
+            $guestWithoutRooms125.LicenseFriendly = (@($guestKeptSkus125 | ForEach-Object { Resolve-SkuFriendlyName $_ }) | Sort-Object) -join '; '
+            $guestWithoutRooms125.MonthlyCost = [math]::Max([decimal]0, [math]::Round($ctx.MonthlyCost - $guestRoomsMonthly125, 2))
+            $guestWithoutRooms125.AnnualCost = [math]::Max([decimal]0, [math]::Round($ctx.AnnualCost - [math]::Round($guestRoomsMonthly125 * 12, 2), 2))
+            $guestWithoutRooms125.Capabilities = Merge-UserCapabilities -SkuList ([string[]]$guestKeptSkus125)
+            if ($null -ne $ctx.EffectiveSkuSet) { $guestWithoutRooms125.EffectiveSkuSet = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant }
+            # Does the Entra ID P1 of this account come ONLY with a Teams Rooms licence (the account's set holds it, the person's set the copy carries does not)? Then scenario 110 cannot tell whom that P1
+            # covers, names it at Review and prices nothing, and the lane sentence of the guest card below must say so. A Teams Rooms licence that carries no P1 (Standard, Basic) leaves the gap to 110's own
+            # card, which prices it, and the sentence stays as it was.
+            if ($null -ne $ctx.EffectiveSkuSet -and $null -ne $guestWithoutRooms125.EffectiveSkuSet) {
+                $guestRoomsOnlyP1125 = (($ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') -or $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM_P2')) -and
+                    -not ($guestWithoutRooms125.EffectiveSkuSet.Contains('AAD_PREMIUM') -or $guestWithoutRooms125.EffectiveSkuSet.Contains('AAD_PREMIUM_P2')))
+            }
+            # Which earlier cards put a Teams Rooms licence of this account forward (Savings above 0 and the licence in the card's FlaggedSkus)? 030 and 040 stamp the whole paid stack, so a guest that never
+            # signed in, or is dormant, has the Rooms licence booked by them on sign-in evidence, and the review card says so instead of saying that no assessment counts a saving for it. Each prior is asked
+            # alone through Get-PriorClaimedSkus (savings-aware, the one reader of a stamp); the categories are kept in a sorted set and the names in the account's own order, because the priors'
+            # enumeration order is random per process and the seat sweep hashes this text.
+            $guestRoomsClaimedBy125 = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
+            $guestRoomsClaimed125 = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $guestHeldRoomsClean125 = @($guestUnreadRooms125 | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() })
+            if ($priorResults) {
+                foreach ($guestPriorTag125 in @($priorResults.Keys)) {
+                    foreach ($guestPriorRec125 in $priorResults[$guestPriorTag125]) {
+                        if ($null -eq $guestPriorRec125) { continue }
+                        $guestPriorClaims125 = Get-PriorClaimedSkus -PriorResults @{ $guestPriorTag125 = @($guestPriorRec125) }
+                        $guestPriorRooms125 = @($guestPriorClaims125 | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ -and ($_ -in $guestHeldRoomsClean125) })
+                        if ($guestPriorRooms125.Count -eq 0) { continue }
+                        foreach ($guestPriorRoom125 in $guestPriorRooms125) { [void]$guestRoomsClaimed125.Add($guestPriorRoom125) }
+                        $guestPriorCategory125 = ([string]$guestPriorRec125.Category).Trim()
+                        [void]$guestRoomsClaimedBy125.Add($(if ($guestPriorCategory125) { "$guestPriorCategory125 assessment" } else { 'sign-in based assessment' }))
+                    }
+                }
+            }
+            $guestRoomsClaimedNames125 = Format-LicenseNameList -Skus @($guestUnreadRooms125 | Where-Object { $guestRoomsClaimed125.Contains((($_ -replace '[\u200B\uFEFF]', '').Trim())) })
+            $guestRoomsLeftOut125 = if ($guestRoomsClaimedBy125.Count -eq 0) { 'Teams Rooms licenses on the account are kept out of the guest assessment and no saving is counted for them. ' }
+                                    elseif ($guestRoomsClaimedBy125.Count -eq 1) { "Teams Rooms licenses on the account are kept out of the guest assessment, and the $($guestRoomsClaimedBy125.Min) of this account puts $guestRoomsClaimedNames125 forward on its own evidence. " }
+                                    else { "Teams Rooms licenses on the account are kept out of the guest assessment, and separate assessments of this account put $guestRoomsClaimedNames125 forward on their own evidence. " }
+            # The review card: Savings 0 and Tier 2 (a Tier-1 card at Savings 0 would be re-inflated to the whole AnnualCost), Priority 282 (the informational band, so it never wins the row's
+            # category over a card that books money), no licence stamped. The sentence that asks the reader to confirm is the owner's wording, one instruction for all four reasons; the sentence
+            # about the other licences is written only where a guest card for them follows.
+            $guestRoomsOtherSentence125 = if ($guestWithoutRooms125.AnnualCost -gt 0) { ' The other paid licenses on the account are assessed as they would be on any guest account.' } else { '' }
+            $guestRoomsReview125 = [Recommendation]::new()
+            $guestRoomsReview125.Tag = 'GUEST_ROOM_REVIEW'; $guestRoomsReview125.Category = 'Guest Room Classification Review'; $guestRoomsReview125.Priority = 282
+            $guestRoomsReview125.Text = "This account is a guest in the directory and holds $(Format-LicenseNameList -Skus $guestUnreadRooms125). $guestMailboxEvidenceSentence125 " +
+                'A Teams Rooms license belongs to a meeting-room device, so guest status alone is not treated as a reason to release it. ' +
+                $guestRoomsLeftOut125 +
+                "Confirm whether this account serves a Teams Rooms device before reclaiming its Rooms license.$guestRoomsOtherSentence125"
+            $guestRoomsReview125.Savings = 0; $guestRoomsReview125.Confidence = 'Review'; $guestRoomsReview125.Tier = 2
+            $guestRoomsReview125.Metadata['MailboxEvidence'] = $guestMailboxEvidence125
+            if ($guestWithoutRooms125.AnnualCost -le 0) { return $guestRoomsReview125 }
+            $ctx = $guestWithoutRooms125
+            $guestFinish125 = { param($Card) return @($Card, $guestRoomsReview125) }
+        }
+
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
 
         # The Dynamics 365 sentence (owner decision 2026-10-12, the class rule of 2026-10-12 applied to every card that books).
@@ -516,10 +620,23 @@
             # first, the canonical base's only when the held spelling has no row of its own
             # (the PR #153 rule).
             $guestSiRows125 = if ($null -ne $guestSkuData125 -and $guestSkuData125.ContainsKey('SuiteIncludes')) { $guestSkuData125['SuiteIncludes'] } else { $null }
-            # ctx.EffectiveSkuSet, read by the supplier census below: the DISABLED-PLAN-AWARE
+            # The set the supplier census below filters its tokens through: the DISABLED-PLAN-AWARE
             # bundle view (the 080 RC5 / 050 BF-120 / 190 idiom), so a service plan the tenant
-            # has switched off inside a suite is never re-admitted by it.
-            $guestEffSet125 = $ctx.EffectiveSkuSet
+            # has switched off inside a suite is never re-admitted by it, read as the licences that
+            # cover THE ACCOUNT hold it (Helpers' Get-LoaPersonalEffectiveSkuSet; review finding B2 on
+            # scenario 110's Teams Rooms commit). ctx.EffectiveSkuSet is the union over every held
+            # licence, a Teams Rooms licence included, and a Teams Rooms licence is a DEVICE licence
+            # (owner rulings 2026-11-21 and 2026-11-22): its plans cover a room device and no one else,
+            # and a guest-typed room that holds one has already returned its own card at the top of
+            # this scenario, so a Teams Rooms licence met below is on an account the audit does not know
+            # to be a room device. Read through the union, the Entra ID P1 of that licence would pass the
+            # token filter for a licence whose OWN P1 plan is switched off, and the account would read as
+            # supplied with P1 by the very licence it lacks P1 on. An account holding no Teams Rooms
+            # licence gets a copy of ctx.EffectiveSkuSet, so every other seat reads exactly as before,
+            # and a $null set (a fixture that never built one) stays $null, which filters no token (the
+            # census below says why).
+            $guestEffSet125 = $null
+            if ($null -ne $ctx.EffectiveSkuSet) { $guestEffSet125 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant }
             $replacedSkus125 = @($ctx.SkuList | Where-Object { $_ -notin $guestClaimedSkus })
             $guestPaidStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
             # Free/authored-zero SKUs survive this cost-removal assessment. They are the only
@@ -647,8 +764,8 @@
             # the account do not supply Defender coverage. Its sibling Microsoft 365 Defender
             # Suite for Frontline Workers -- same shape, same seat, but WITH a profile whose
             # MdoP1 is true -- was correct throughout. So bundle evidence counts too, through the
-            # DISABLED-PLAN-AWARE ctx.EffectiveSkuSet (the 080 RC5 / 050 BF-120 / 190 idiom): a
-            # service plan the tenant has switched off inside a suite is never re-admitted by it.
+            # DISABLED-PLAN-AWARE set built above ($guestEffSet125: ctx.EffectiveSkuSet read as the licences that cover the account hold it; the 080 RC5 /
+            # 050 BF-120 / 190 idiom): a service plan the tenant has switched off inside a suite is never re-admitted by it.
             #
             # THE DISABLED-PLAN GUARD COVERS THE TOKEN LEG ONLY, said exactly rather than left to
             # be read off the sentence above. Merge-UserCapabilities answers from the catalogue's
@@ -729,6 +846,15 @@
                     if ($_sTok -ieq 'AAD_PREMIUM' -or $_sTok -ieq 'AAD_PREMIUM_P2') { $_sP1 = $true }
                     if ($_sTok -ieq 'ATP_ENTERPRISE') { $_sMdo = $true }
                 }
+                # A TEAMS ROOMS LICENCE IS NO SUPPLIER OF THIS ACCOUNT'S ENTRA ID P1 (owner rulings 2026-11-21 and 2026-11-22; review finding B2 on scenario 110's Teams Rooms
+                # commit). It is a DEVICE licence: the catalogue rows of Teams Rooms Pro and Premium name Entra ID P1 for the room device, a guest-typed room that holds one has
+                # already returned its own card at the top of this scenario, and a Teams Rooms licence met here is therefore on an account the audit does not know to be a room
+                # device, where its P1 covers nobody. Handing it back creates no replacement obligation, and counting it as the supplier priced one anyway -- a guest with a mailbox
+                # on Plan 1 and Teams Rooms Pro in Conditional Access scope booked 339.48 here, the whole account less an Entra ID P1 and a Plan 1, beside the 76.92 that
+                # 110-ComplianceGaps books for the same P1. Both views read this list, so the whole-account route, the residual route and the sentences that say what is supplied
+                # stay one story. Only the P1 answer is cleared: the licence is still paid for and still in the stack, and no Teams Rooms row names Defender for Office 365 or an
+                # archive plan (tests/RoomsWholeAccountReads.Tests.ps1 reads the catalogue), so the other two answers are what they were.
+                if ($_sP1 -and (Test-SkuIsTeamsRoomsLicense -Sku $_sClean)) { $_sP1 = $false }
                 if ($_sP1)  { [void]$guestP1SupplierSkus125.Add($_sSku) }
                 if ($_sMdo) { [void]$guestMdoSupplierSkus125.Add($_sSku) }
                 if ($_sArc) { [void]$guestArchiveSupplierSkus125.Add($_sSku) }
@@ -978,12 +1104,16 @@
             # into both arms so the two cards cannot drift apart.
             #
             # The CA sentence points at 110-ComplianceGaps because 110 really does price that P1
-            # on this row (its CA gap does not exclude guests). The MDO sentence deliberately does
+            # on this row (its CA gap does not exclude guests); where the only Entra ID P1 on the
+            # account comes with a Teams Rooms licence and the audit cannot tell a room device from
+            # this account, 110 names the P1 at Review and quotes its figure in prose instead of
+            # pricing it; that case is $guestRoomsOnlyP1125 (set where the classification review fires, above), and the sentence then says the P1 is named, not priced.
+            # The MDO sentence deliberately does
             # NOT: 110:152 ends `-and -not $ctx.IsGuest`, so for a guest the requirement is stated
             # here or nowhere.
             $guestLaneSplitParts125 = [System.Collections.Generic.List[string]]::new()
             if ($hasCA -and -not $b2bGuestsCovered -and -not $guestWholeSuppliesP1125) {
-                [void]$guestLaneSplitParts125.Add("The Entra ID P1 that Conditional Access scope requires is costed by the licensing-compliance assessment of this account.")
+                [void]$guestLaneSplitParts125.Add($(if ($guestRoomsOnlyP1125) { "The Entra ID P1 that Conditional Access scope requires is named, not priced, by the licensing-compliance assessment of this account until it is confirmed whether this account serves a Teams Rooms device." } else { "The Entra ID P1 that Conditional Access scope requires is costed by the licensing-compliance assessment of this account." }))
             }
             if ($hasMDO -and -not $guestWholeSuppliesMdo125) {
                 [void]$guestLaneSplitParts125.Add("Defender for Office 365 scope requires MDO P1, which the compliance assessment does not price for guest accounts -- account for it separately.")
@@ -1534,7 +1664,7 @@
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
-                return $rec
+                return (& $guestFinish125 $rec)
             }
             # No dependencies -- full removal candidate. Ord 44 (RC1 fold-in): when the guest
             # shows measured activity, a High-confidence removal claim is not proportionate to
@@ -1632,6 +1762,6 @@
             # early exit at :38 stays unstamped -- it books 0 and claims nothing.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
         }
-        return $rec
+        return (& $guestFinish125 $rec)
     }
 }

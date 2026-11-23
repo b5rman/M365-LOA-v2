@@ -46251,8 +46251,15 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
         $src | Should -Match ([regex]::Escape('-Tags $roomClaimTags -Sku $_'))
         # Comment lines are stripped: the block note above the exclusion EXPLAINS why a
         # savings-aware form was rejected, and a raw substring scan would read that as code.
-        $codeOnly = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
-            Where-Object { -not $_.TrimStart().StartsWith('#') }) -join "`n"
+        # Re-pinned 2026-11-22 (the follow-up to PR #419; tests/RoomProviderSurvives.Tests.ps1): the provider resolver further down reads 070's card to learn which provider a
+        # claim rests on, and it asks whether that card BOOKS money -- a different question from the one this It guards (which licences 160 leaves out of its own list),
+        # on exactly ONE code line, the one holding `$dupRec160.Savings -gt 0`. The scan leaves that one line out and pins that it is the only such line, so the exclusion
+        # above stays presence-based and no second savings test can arrive unnoticed.
+        $codeLines = @(Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
+            Where-Object { -not $_.TrimStart().StartsWith('#') })
+        $resolverReads = @($codeLines | Where-Object { $_.Contains('$dupRec160.Savings -gt 0') })
+        $resolverReads.Count | Should -Be 1 -Because 'the resolver''s claim reader is the one place 160 tests a prior card''s Savings'
+        $codeOnly = ($codeLines | Where-Object { -not $_.Contains('$dupRec160.Savings -gt 0') }) -join "`n"
         $codeOnly.Length | Should -BeGreaterThan 1500 -Because 'non-vacuity: the comment strip must not have eaten the file'
         $codeOnly | Should -Not -Match 'Savings -gt 0'
     }
@@ -77425,11 +77432,14 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # RE-PINNED 2026-11-21 (owner ruling, the guest-typed room, tests/RoomsFollowupsGuestRoom.Tests.ps1): 125-GuestReview gained a THIRD rec site, the Savings-0 Tier-2
         # GUEST_ROOM_REVIEW card that returns before every arm, and its own Tier write -- 125 went from 2 to 3 sites and from 7 to 8 Tier writes, and the total below from 39 to 40.
         # The new site writes its own Tier (2), so this guard's concern -- a site that inherits the header Tier 1 -- is unchanged.
+        # RE-PINNED 2026-11-22 (owner rulings, a guest whose mailbox type the audit did not establish, tests/RoomsFollowupsGuestRoom.Tests.ps1): 125-GuestReview gained a FOURTH rec site, the
+        # Savings-0 Tier-2 GUEST_ROOM_REVIEW card of that account, and its own Tier write -- 125 went from 3 to 4 sites and from 8 to 9 Tier writes, and the total below from 40 to 41. The arms
+        # of 125 keep the Tier they always wrote: they run on a copy of the context, and two of their returns pass the card through a finisher that adds the review card where one is due.
         $expectedNew  = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 7; '040-Dormant' = 8
-                           '050-NoActivity' = 7; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 3
+                           '050-NoActivity' = 7; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 4
                            '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
         $expectedTier = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 9; '040-Dormant' = 12
-                           '050-NoActivity' = 9; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 8
+                           '050-NoActivity' = 9; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 9
                            '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
         $totalNew = 0
         foreach ($f in $script:t1hdFiles) {
@@ -77442,7 +77452,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # every per-file assertion above by comparing 0 against 0 only if the expectation
         # were 0 -- it is not, but the total is the cheap belt-and-braces on the loop
         # actually having run over all eight.
-        $totalNew | Should -Be 40 -Because 'the eight files hold 40 rec-creation sites between them (39 before 125 gained the guest-typed room card, 2026-11-21)'
+        $totalNew | Should -Be 41 -Because 'the eight files hold 41 rec-creation sites between them (39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
     }
 
     It '(c) every rec-creation site is followed by a Tier write on the same variable' {
@@ -77458,7 +77468,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
                 }
             }
         }
-        $checked | Should -Be 40 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (40 sites since 125 gained the guest-typed room card, 2026-11-21; 39 before)'
+        $checked | Should -Be 41 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
         $offenders -join '; ' | Should -BeNullOrEmpty `
             -Because 'a rec left at Tier 0 in a header-Tier-1 scenario silently becomes a full-cost removal claim'
     }
@@ -80573,17 +80583,27 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g1[0].Savings | Should -Be ([decimal]84.00) -Because '104.76 less the 20.76 Defender for Office 365 P1'
         }
 
-        It 'R7-1: the Conditional Access half has a live spelling too -- Teams Rooms Pro, priced, profileless, and carrying Entra ID P1 in its row' {
+        It 'R7-1: the Conditional Access half has a live spelling too -- Teams Rooms Pro, priced, profileless, and carrying Entra ID P1 in its row: a DEVICE licence, so no supplier of the guest (re-pinned, review finding B2)' {
             # The CA twin, measured rather than synthesised: of the 670 spellings the catalogue
             # names or prices, exactly three carry AAD_PREMIUM in a bundle row while having no
             # capability profile (the two Teams Rooms ones and, since 2026-10-03, Microsoft 365
-            # Business Premium Donation), and only this one is priced. Without the token term the seat
-            # reads "nothing here supplies Entra ID P1", takes the whole-account arm and books
-            # 416.40; with it the need is supplied, the shortcut stays off, and master's own
-            # leg condition prices the replacement.
+            # Business Premium Donation), and only this one is priced.
             #
-            # MUTANT: drop the `-or $guestStackHasEntraP1Token125` term and this books 416.40
-            # at Tier 1.
+            # RE-PINNED 2026-11-22 (review finding B2 on the scenario 110 commit that priced the
+            # Conditional Access gap of an account whose only P1 comes with a Teams Rooms licence;
+            # owner rulings of 2026-11-21 and 2026-11-22). This It used to pin the opposite reading:
+            # the token term made the Rooms licence the P1 supplier, the shortcut stayed off and the
+            # replacement was priced (339.48 at Tier 2). A Teams Rooms licence is a DEVICE licence
+            # whose P1 covers a room device and nobody else, and a guest-typed room that holds one
+            # has left this scenario before the census (GUEST_ROOM_REVIEW), so a Rooms licence met
+            # here is on a guest that is no room device: nothing on the seat supplies Entra ID P1,
+            # handing the licence back owes no replacement, and the guest's own gap is
+            # 110-ComplianceGaps' to price in the compliance column (netting the P1 here as well
+            # deducted the same euros twice). The seat takes the covered-outright arm. The token term
+            # keeps its live spelling in the control below, on a licence that is no Rooms licence.
+            #
+            # MUTANT: drop the Teams Rooms clearing of the census's P1 answer and this books 339.48
+            # at Tier 2, the figure from before the finding.
             (Get-PlanCapabilities 'Microsoft_Teams_Rooms_Pro') | Should -BeNullOrEmpty
             @($script:minimalSkuData.SuiteIncludes['Microsoft_Teams_Rooms_Pro']) | Should -Contain 'AAD_PREMIUM'
             (Get-SkuMonthlyPrice -Sku 'Microsoft_Teams_Rooms_Pro') | Should -BeGreaterThan 0
@@ -80591,11 +80611,44 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $ctx.AnnualCost | Should -Be ([decimal]416.40)
             ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
                 -Because 'non-vacuity: the profile really cannot answer for this spelling'
+            $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue `
+                -Because 'non-vacuity: the account''s own set does hold the P1 of the Rooms row -- the input the census used to take for a supplier'
+            $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -BeOfType ([decimal])
+            $g[0].Savings | Should -Be $ctx.AnnualCost
+            $g[0].Savings | Should -Be ([decimal]416.40)
+            $g[0].Text | Should -Match 'are not supplied by the licenses held on it'
+            $g[0].Text | Should -Not -Match 'review whether replacing with'
+        }
+
+        It 'R7-1 CONTROL (review finding B2): the P1 token leg of the census still has a live spelling that is no Teams Rooms licence -- Security and Compliance for Frontline Workers, priced, profileless, carrying Entra ID P2 in its row alone' {
+            # The Teams Rooms spelling the It above used for this half has left the census, so the
+            # token leg needs a live spelling of its own. This add-on is priced, has no capability
+            # profile and names AAD_PREMIUM_P2 in its bundle row (the census reads P2 as P1): without
+            # the token term the seat reads "nothing here supplies Entra ID P1", takes the
+            # whole-account arm and books 180.00 at Tier 1; with it the need is supplied, the
+            # shortcut stays off, and the replacement is priced.
+            #
+            # MUTANT: drop the token leg of the census (the AAD_PREMIUM / AAD_PREMIUM_P2 token read)
+            # and this books 180.00 at Tier 1.
+            (Get-PlanCapabilities 'M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeNullOrEmpty `
+                -Because 'non-vacuity: the profile cannot answer for this spelling'
+            @($script:minimalSkuData.SuiteIncludes['M365_SECURITY_COMPLIANCE_FOR_FLW']) | Should -Contain 'AAD_PREMIUM_P2' `
+                -Because 'and its bundle row names the P2 that covers Conditional Access'
+            (Test-SkuIsTeamsRoomsLicense -Sku 'M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeFalse
+            (Get-SkuMonthlyPrice -Sku 'M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeGreaterThan 0
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_SECURITY_COMPLIANCE_FOR_FLW')) -NoMailbox -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]180.00)
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
+                -Because 'non-vacuity: the capability read really is the one that cannot decide this'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -BeOfType ([decimal])
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1, 2))
-            $g[0].Savings | Should -Be ([decimal]339.48)
+            $g[0].Savings | Should -Be ([decimal]103.08)
             $g[0].Text | Should -Not -Match 'are not supplied by the licenses held on it'
         }
 

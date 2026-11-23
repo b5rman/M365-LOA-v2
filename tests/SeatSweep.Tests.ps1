@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 394 -Because '348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes)'
-        $script:grid.Stacks.Count | Should -Be 254 -Because '245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22'
+        $script:grid.Shapes.Count | Should -Be 401 -Because '348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Stacks.Count | Should -Be 258 -Because '245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 400304
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 413832
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -4859,7 +4859,7 @@ Describe 'SeatSweep.Grid.psd1 -- the Intune app-protection evidence traits and s
             @($script:miGrid.Shapes[$name]) | Should -Be @($expected[$name]) -Because "$name is exactly these traits, in this order"
         }
         @($script:miGrid.Shapes.Keys | Where-Object { @($script:miGrid.Shapes[$_]) -contains 'exoUnverified' } | Sort-Object) |
-            Should -Be @('nonGuestEmailOnlyExoUnv', 'nonGuestEmailOnlyExoUnvMamCovered', 'nonGuestEmailOnlyExoUnvMamUnknownScope') -Because 'no other seat is unverified'
+            Should -Be @('gNoMbxExoNotCollected', 'nonGuestEmailOnlyExoUnv', 'nonGuestEmailOnlyExoUnvMamCovered', 'nonGuestEmailOnlyExoUnvMamUnknownScope') -Because 'no other seat is unverified; gNoMbxExoNotCollected (2026-11-22) is the guest of scenario 125''s classification review on a run without Exchange and holds no licence 256 reads'
     }
     It 'states each trait''s evidence as its name says: the flags, the count, the failure reason, the lists, and who is in which set' {
         # Each row is one state of the collector's result for the Base account. The five fields a reader decides on are required; AllUsers lists the all-users policies as the UPNs each

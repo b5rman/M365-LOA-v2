@@ -38,18 +38,22 @@
         # NO GUEST_REVIEW TERM HERE, DELIBERATELY, and the reason is worth recording because
         # this scenario DOES co-fire with 125-GuestReview on a licensed guest holding a
         # calling plan (the same-seat matrix, 2026-09-03, measured it on both tenant
-        # families). Two independent reasons a defer would be wrong:
+        # families) and, through its shared-mailbox arm, on a guest shared mailbox that
+        # holds a standalone Teams Phone licence. Two independent reasons a defer would
+        # be wrong:
         #
         #  1. It could never fire. Invoke-Scenarios runs scenarios in Priority order, and
         #     this file is Priority 105 against 125's 125 -- $priorResults cannot contain
         #     GUEST_REVIEW when this Evaluate runs. A guard that cannot fail is banned here.
-        #  2. It is not a double-claim anyway. CALLING_PLAN_SHELFWARE stamps
-        #     Metadata.FlaggedSkus with the held calling-plan partnumber (below), and 125
-        #     nets every prior-claimed SKU the guest actually holds out of its own residual
-        #     via Get-PriorClaimedSkus. Measured on the matrix: an 830.04 stack with a
-        #     249.60 calling plan books 249.60 here and 62.40 there, and 125's own
-        #     disclosure sentence names the excluded licence. That is PR #165's designed
-        #     composition, the same one 080-FrontlinePipeline relies on.
+        #  2. It is not a double-claim anyway, because each card of this file that books
+        #     euros on a held licence names that licence in Metadata.FlaggedSkus -- the
+        #     shared-mailbox TEAMS_PHONE_RIGHTSIZE the held MCOEV, CALLING_PLAN_SHELFWARE
+        #     the held calling-plan partnumber (both below) -- and 125 nets every stamped
+        #     prior out of its own figure: the claimed licences the guest actually holds
+        #     out of its residual (via Get-PriorClaimedSkus), and each stamped prior's
+        #     booked amount out of its whole-account route. 125's own disclosure sentence
+        #     names the excluded licence and the amount already put forward. That is
+        #     PR #165's designed composition, the same one 080-FrontlinePipeline relies on.
 
         # Teams Phone on non-human accounts
         $hasStandaloneMcoev = @($ctx.SkuList | Where-Object { $_ -eq "MCOEV" }).Count -gt 0
@@ -92,6 +96,15 @@
                 $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
                 $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
                 $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                # THE STAMP. This card books (the price guard above makes its saving positive), so it names the licence its
+                # figure rests on, like every other booking card of this scenario. The claim is PARTIAL: the card proposes a
+                # swap to Teams Shared Devices, so what it books is the difference between the two prices and never the
+                # licence's whole price, and a later card nets this booked figure. 125-GuestReview is the later card that
+                # matters: on a guest shared mailbox its whole-account route counts the Teams Phone licence at its full price,
+                # and both of its netting terms read stamped priors only, so without this line one licence was counted twice
+                # -- this saving beside 125's route over the whole stack. The room/equipment card below books nothing and
+                # stamps nothing: a card at 0 claims no licence.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@('MCOEV') }
                 $results.Add($rec)
             }
         }

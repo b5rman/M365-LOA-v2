@@ -256,6 +256,31 @@ function Build-RemediationPlan {
     # Committed (the sellable number) and Additional, and can invent a divergence note. Keyed by
     # ordinal rather than UPN because a blank/duplicate UPN must not merge two rows' attributions.
     $savTagByRow = @{}
+    # THE STEP MUST BE SAFE TO FOLLOW (owner ruling 2026-11-22, the follow-up to PR #419). A row is filed under ONE package, its first earning tag, with its whole
+    # figure. On a room or equipment account 070's duplicate card can book a standalone as covered by a suite while 160's room card books the removal of a license on
+    # the same account -- the covering suite among the candidates. The duplicate package's step ('remove the standalone already included in the assigned suite') then
+    # directs a removal on the strength of a license the same row may also hand back. The engine reads the CSV, which names neither the license to keep nor the
+    # entitlement relied on, so for such a member the package says the review instruction instead of the ordinary step. The package, its members and its amount are
+    # unchanged. A row qualifies when it is filed under a duplicate claim tag AND its Savings Breakdown books a positive amount under a room removal tag; a room
+    # whose card books nothing (the suite stays) keeps the ordinary step.
+    $jointReviewClaimTags   = @('DUPLICATE', 'DUPLICATE_REVIEW')
+    $jointReviewRemovalTags = @('ROOM_EQUIPMENT')
+    $jointReviewStep        = 'Review the account''s listed license changes together; Before removing a license, confirm that any entitlement being relied on is provided by a license the account will retain'
+    # THE PAIRED STEP (owner ruling 2026-11-22). The Teams Phone swap (105) and the Entra ID P2 downgrade (200) are two independent changes that can both book on ONE account, and the
+    # single-claimant rule files the account in ONE package whose step says the swap alone while the account's amount holds both. The engine reads the CSV, which carries no stamp and no
+    # card, so it needs a record of what each card BOOKED and a proof that both amounts SURVIVED row selection: the Savings Breakdown is the record (OutputWriter writes one TAG=amount
+    # pair per card that books, raw, before the cap and the Tier 1 replace, and says itself that it is an attribution hint and not a reconciling partition), the row's own amount is the proof. The two-action
+    # wording is written ONLY when the swap and the downgrade are the ONLY positive contributors and their sum equals the row amount within $pairedStepTolerance (0.005 EUR, the seat
+    # sweep's pinned money tolerance in tools/SeatSweep.Compare.psm1). That the two changes touch no licence of each other's is not in the CSV either: it holds by construction (105 stamps
+    # only the held Teams Phone licence, 200 only the held Entra ID P2, neither card reads the other's licence) and tests/GuestPhoneNetting.Tests.ps1 fails if either stamp ever names
+    # anything else or either card ever reads the other's licence. A pair that does not qualify (a third contributor, a capped or otherwise non-reconciling amount) whose amount is more
+    # than the swap's own gets the scoped fallback sentence instead, and only in the Teams Phone package. The declaration is data on purpose: the rule names this pair and nothing else,
+    # so it cannot widen without a change to this line and a test. The Word proposal carries no account identifier, so a MIXED package cannot say which accounts: it says that some
+    # estimates hold more than the Teams Phone change and keeps the second action out of the package-wide steps.
+    $pairedStep          = @{ OwnTag = 'TEAMS_PHONE_RIGHTSIZE'; OtherTag = 'ENTRA_P2_DOWNGRADE' }
+    $pairedStepTolerance = [decimal]0.005
+    $pairedStepFallback      = 'This estimate includes more than the Teams Phone change. Review the account-level recommendations before acting on the full amount.'
+    $pairedStepFallbackMixed = 'Some account estimates in this package include more than the Teams Phone change. Review the account-level recommendations before acting on the full package amount.'
 
     # Precompute lane membership once -- avoids per-row reflection lookups over $actions.
     # $hygieneActions = savings-lane actions whose scenario ALWAYS yields Savings=0
@@ -356,11 +381,18 @@ function Build-RemediationPlan {
         # first mapped non-hygiene tag that ACTUALLY books money; legacy rows keep the
         # PR #59-era pick unchanged.
         $earningTags = $null
+        $rowBooksRoomRemoval = $false
+        # What each card BOOKED on this row: the positive amounts of the breakdown's pairs, summed per tag (a tag can repeat). The paired step below reads it.
+        $bookedByTag = [System.Collections.Generic.Dictionary[string, decimal]]::new([StringComparer]::OrdinalIgnoreCase)
         if ($row.PSObject.Properties['Savings Breakdown'] -and "$($row.'Savings Breakdown')".Trim()) {
             $earningTags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             foreach ($pair in ("$($row.'Savings Breakdown')" -split ';')) {
                 $tagName = ($pair -split '=')[0].Trim()
                 if ($tagName) { [void]$earningTags.Add($tagName) }
+                $pairAmount = if ($tagName) { ConvertTo-RemDecimal (($pair -split '=', 2)[1]) } else { [decimal]0 }
+                if ($tagName -and $pairAmount -gt 0) { $bookedByTag[$tagName] = $(if ($bookedByTag.ContainsKey($tagName)) { $bookedByTag[$tagName] } else { [decimal]0 }) + $pairAmount }
+                # A room card that books a removal on this row (2026-11-22, owner ruling): see $jointReviewRemovalTags.
+                if ($tagName -and $jointReviewRemovalTags -contains $tagName -and (ConvertTo-RemDecimal (($pair -split '=', 2)[1])) -gt 0) { $rowBooksRoomRemoval = $true }
             }
         }
         if ($savings -gt 0) {
@@ -407,6 +439,24 @@ function Build-RemediationPlan {
             [void]$pkgAcc[$key].Tags.Add($savTag)
             $pkgAcc[$key].Users.Add($userObj)
             $pkgAcc[$key].UserTags.Add("$savTag")
+            if ($rowBooksRoomRemoval -and $jointReviewClaimTags -contains "$savTag") {
+                $userObj.JointReview = $true
+            }
+            # The paired step (see $pairedStep): only an account filed in the Teams Phone package carries a mark, and only where the breakdown records both cards booking (a row with no breakdown has no
+            # booked amount, so it never passes). 'TwoAction' = the two are the
+            # only contributors and add up to the row; 'Fallback' = both book but the account does not qualify and its amount is more than the swap's own. JointReview cannot coincide with either:
+            # it needs a duplicate claim for the filing and a booked room removal as a third contributor.
+            if ("$savTag" -eq $pairedStep.OwnTag -and $savActions.Contains($pairedStep.OtherTag)) {
+                $pairOwnBooked = if ($bookedByTag.ContainsKey($pairedStep.OwnTag)) { $bookedByTag[$pairedStep.OwnTag] } else { [decimal]0 }
+                $pairOtherBooked = if ($bookedByTag.ContainsKey($pairedStep.OtherTag)) { $bookedByTag[$pairedStep.OtherTag] } else { [decimal]0 }
+                if ($pairOwnBooked -gt 0 -and $pairOtherBooked -gt 0) {
+                    if ($bookedByTag.Count -eq 2 -and [math]::Abs($savings - ($pairOwnBooked + $pairOtherBooked)) -le $pairedStepTolerance) {
+                        $userObj.PairedStep = @{ Kind = 'TwoAction'; OwnEUR = $pairOwnBooked; OtherEUR = $pairOtherBooked }
+                    } elseif (($savings - $pairOwnBooked) -gt $pairedStepTolerance) {
+                        $userObj.PairedStep = @{ Kind = 'Fallback' }
+                    }
+                }
+            }
             $pkgAcc[$key].SavingsEUR += $savings
             if (-not $pkgAcc[$key].TagSavings.ContainsKey("$savTag")) { $pkgAcc[$key].TagSavings["$savTag"] = [decimal]0 }
             $pkgAcc[$key].TagSavings["$savTag"] += $savings
@@ -646,6 +696,39 @@ function Build-RemediationPlan {
         $ovh = if (-not $isCompliance -and [int]$def.Phase -eq 2) { $overhead } else { 0 }
         $hours = Get-PackageEffortHours -ActionDef $def -UserCount $accUsers.Count -ConfirmationOverheadMin $ovh
         $sav = if ($isCompliance) { [decimal]0 } else { $acc.SavingsEUR }
+        # The step for a package holding joint-review members (see $jointReviewStep): every member -> the review instruction alone; some -> the ordinary step with
+        # the exception named and counted, then the review instruction. Counted over the members the package lists.
+        $jointCount = @($accUsers | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('JointReview') -and $_['JointReview'] }).Count
+        $pkgSteps = "$($def.Steps)"
+        if (-not $isCompliance -and $jointCount -gt 0) {
+            $pkgSteps = if ($jointCount -ge $accUsers.Count) { $jointReviewStep }
+                        else { "$($def.Steps), except on the $jointCount room or equipment account(s) whose assessment also lists another license for removal; For those accounts: $jointReviewStep" }
+        }
+        # The paired step (see $pairedStep). Every member a two-action account (the same two amounts) -> the step names both actions and says they apply to every account in the package; every member
+        # marked but none two-action -> the fallback sentence; anything else with a marked member -> the MIXED sentence. A mixed package never gets the second action as a package-wide step.
+        if (-not $isCompliance) {
+            $pairMembers = @($accUsers | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('PairedStep') })
+            if ($pairMembers.Count -gt 0) {
+                $pairTwo = @($pairMembers | Where-Object { $_['PairedStep'].Kind -eq 'TwoAction' })
+                $pairAlike = ($pairTwo.Count -eq $accUsers.Count)
+                foreach ($pairMember in $pairTwo) {
+                    if ($pairMember['PairedStep'].OwnEUR -ne $pairTwo[0]['PairedStep'].OwnEUR -or $pairMember['PairedStep'].OtherEUR -ne $pairTwo[0]['PairedStep'].OtherEUR) { $pairAlike = $false }
+                }
+                if ($pairAlike) {
+                    $pairOwnDef = $actions[$pairedStep.OwnTag]
+                    $pairOtherDef = $actions[$pairedStep.OtherTag]
+                    $pairInvariant = [System.Globalization.CultureInfo]::InvariantCulture
+                    $pairOwnText = $pairTwo[0]['PairedStep'].OwnEUR.ToString('0.00', $pairInvariant)
+                    $pairOtherText = $pairTwo[0]['PairedStep'].OtherEUR.ToString('0.00', $pairInvariant)
+                    $pairBothText = ($pairTwo[0]['PairedStep'].OwnEUR + $pairTwo[0]['PairedStep'].OtherEUR).ToString('0.00', $pairInvariant)
+                    $pkgSteps = "$pkgSteps; this package also carries $($pairOtherDef.Action) on every account in it (EUR $pairOtherText per account): $($pairOtherDef.Steps); each account in this package books EUR $pairBothText in all, $($pairOwnDef.Action) (EUR $pairOwnText) plus $($pairOtherDef.Action) (EUR $pairOtherText), counted once"
+                } elseif ($pairMembers.Count -eq $accUsers.Count -and $pairTwo.Count -eq 0) {
+                    $pkgSteps = "$pkgSteps; $pairedStepFallback"
+                } else {
+                    $pkgSteps = "$pkgSteps; $pairedStepFallbackMixed"
+                }
+            }
+        }
         $prereqs = @($def.Prerequisites)
         if (-not $exoVerified) {
             # Swap the whole verified-claim parenthetical, not just a phrase inside it --
@@ -665,7 +748,7 @@ function Build-RemediationPlan {
             Phase  = [int]$def.Phase
             RiskClass = "$($def.RiskClass)"
             Prerequisites = $prereqs
-            Steps  = "$($def.Steps)"
+            Steps  = $pkgSteps
             VerificationQuestion = if ($def.PSObject.Properties['VerificationQuestion']) { "$($def.VerificationQuestion)" } else { '' }
             Users  = @($accUsers)
             UserCount = $accUsers.Count

@@ -231,7 +231,7 @@
         # the same three so they cannot disagree with each other:
         #   $addX = $inXScope -and $srcBundlesX260 -and -not $survivesX260
         #   (dependency)        (A) source grants it   (B) nothing else supplies it afterwards
-        # Conjunct (A) reads the disabled-aware EffectiveSkuSet with a canonical-row fallback
+        # Conjunct (A) reads the disabled-aware EffectiveSkuSet (the Conditional Access leg its copy without Teams Rooms licences, $personalSet260 below) with a canonical-row fallback
         # ONLY when the held spelling is rowless -- the PR #181 union shape: on a rowless
         # spelling EffectiveSkuSet holds just the partnumber, so a bare intersection would read
         # "grants nothing" and skip a netting that is genuinely owed (overstate); the fallback
@@ -262,7 +262,7 @@
         # MDO P1 replacement answers "what does this user LOSE by moving to Business Standard",
         # so it is owed only by a source suite that actually GRANTS ATP_ENTERPRISE to THIS user.
         #
-        # cubic PR #181 P2: the held leg therefore reads the DISABLED-AWARE ctx.EffectiveSkuSet,
+        # cubic PR #181 P2: the held leg therefore reads the DISABLED-AWARE ctx.EffectiveSkuSet (the Conditional Access leg its copy without Teams Rooms licences),
         # never the raw suiteIncludes row -- an admin-disabled ATP_ENTERPRISE service plan
         # grants this user nothing, they lose nothing by the downgrade, and netting its
         # replacement would UNDERSTATE the saving by the MDO P1 price (050's BF-120 rule: a
@@ -287,6 +287,13 @@
         $suiteMap260 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
         $heldRow260  = [bool]($suiteMap260 -and $suiteMap260.ContainsKey($userBizPrem))
         $family260   = if ($suiteMap260) { Resolve-SkuCanonicalBase -Sku $userBizPrem -SkuData $tenant.SkuData } else { $userBizPrem }
+        # THE CONDITIONAL ACCESS LEG'S HELD READ IS THE PERSON'S (2026-11-22, the follow-up to PR #419; owner ruling 2026-11-21). A Teams Rooms licence is a DEVICE licence, and Teams Rooms Pro and
+        # Premium name Entra ID P1 in their rows, so with Business Premium's own Entra ID P1 plan switched off the account's own set still holds AAD_PREMIUM, from the Rooms licence. Read from that set,
+        # this term called the Rooms licence the source, conjunct (B) found no survivor (Test-ComplianceTokenSurvives skips a Rooms licence for a person) and a replacement was netted for a P1 this
+        # downgrade does not take away: on the shipped price list that replacement exceeds the saving, so the card was withdrawn where the person without the Rooms licence keeps it. Helpers'
+        # Get-LoaPersonalEffectiveSkuSet is the account's own set for a room device and for an account holding no Rooms licence, so only an account holding one reads differently. The Defender
+        # leg below keeps the account's own set: no Teams Rooms row names ATP_ENTERPRISE (tests/RoomsWholeAccountReads.Tests.ps1 reads every Teams Rooms row in the catalogue).
+        $personalSet260 = Get-LoaPersonalEffectiveSkuSet -Ctx $ctx -Tenant $tenant
         $srcBundlesMdo260 = [bool](
             ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE')) -or
             ((-not $heldRow260) -and $suiteMap260 -and $family260 -and $family260 -ne $userBizPrem -and
@@ -294,7 +301,7 @@
              (@($suiteMap260[$family260]) -contains 'ATP_ENTERPRISE'))
         )
         $srcBundlesCa260 = [bool](
-            ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM')) -or
+            $personalSet260.Contains('AAD_PREMIUM') -or
             ((-not $heldRow260) -and $suiteMap260 -and $family260 -and $family260 -ne $userBizPrem -and
              $suiteMap260.ContainsKey($family260) -and
              (@($suiteMap260[$family260]) -contains 'AAD_PREMIUM'))

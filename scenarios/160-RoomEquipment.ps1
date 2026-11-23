@@ -647,20 +647,174 @@
         # (EUR 1,092.00 on a Sales Enterprise seat), and the row, capped at the assessable AnnualCost, turned it into the cost of a
         # suite the same card says to KEEP. The clause says the licence is held and is not in the figure.
         $roomUnassessedClause160 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
+
+        # ------------------------------------------------------------------------
+        # A provider a prior duplicate card relies on (2026-11-22, the follow-up to PR #419; owner ruling 2026-11-22: no selected action may rely solely on a provider
+        # another selected action removes). 070-DuplicateDetection (Priority 70) puts a standalone licence forward as included in a suite and stamps only the standalone,
+        # so the suite -- the PROVIDER -- stays in $userNonRoomSkus here, and on the two arms that BOOK (the mixed arm and the closed-negative arm below) this card books
+        # its removal: one card says the standalone is redundant because the suite includes it, the next removes the suite. 070 runs first, cannot know what this card
+        # books and does not undo a booked card, so it records what each claim rests on (Metadata.CoveredBy, claimed part number -> provider) and the two booking arms
+        # decide here, per claimed licence, in this order:
+        #   (a) a DIFFERENT licence stays on the account -- not a candidate here, not claimed by a prior card that books money -- and supplies the claimed licence's token
+        #       through the room oracle ($roomSupplyOf: the device reading, the disabled-plan filter), e.g. a Teams Rooms Pro licence beside Microsoft 365 E3 and a standalone
+        #       Entra ID P1. The claimed licence is read by its part number and its coverage aliases (a plan token has no catalogue row of its own); one that no retained
+        #       licence supplies has no provider, so the test fails closed. Nothing is withheld; the card names the licence that keeps covering it (Metadata.CoveredByRetained).
+        #   (b) else, the claimed licence is one this card would put forward on its own premise had 070 not claimed it: it passes the predicate that admits a licence to
+        #       $userNonRoomSkus (not room-permitted, not a size-, hold- or archive-justified Plan 2). Its removal rests on this card's finding that a resource account needs
+        #       none of these licenses, not on the provider staying: no figure moves and the card says so (Metadata.IndependentOfProvider).
+        #   (c) else, the claimed licence is one the room is entitled to keep -- a room-permitted licence, or an Exchange Online Plan 2 the mailbox needs -- and only the provider
+        #       was said to cover it. Removing the provider AND the standalone would leave the account without it, so the two removals are ALTERNATIVES and this card books the
+        #       better one, once: keep the standalone, hand the provider back. The provider stays in this card's sum and stamp, and the card books that sum LESS what the
+        #       duplicate-coverage card already puts forward for the standalone (its own annual list price, within what that card books -- the increment model 125-GuestReview
+        #       uses for a prior claim), so the row is the better route and never the sum of two. The sentences say so; Metadata.AlternativeToClaim and NettedPriorClaim record
+        #       it. The other route (keep the provider, remove the standalone: 070's figure alone) is the better one only where the provider costs no more than the licences
+        #       it covers; no catalogue provider does (pinned in tests/RoomProviderSurvives.Tests.ps1), so no code is written for it. 070's booked claim is never undone here.
+        # Every other arm books nothing, so no selected action removes the provider and 070's claim stands as it is: they never ask. The claims are read in the order of
+        # 070's stamp (FlaggedSkus), never in a hashtable's key order, so the sentences read the same on every run.
+        $roomSuppliersOf160 = {
+            param([string]$Claimed, [string[]]$Pool)
+            $supplierTokens160 = [System.Collections.Generic.List[string]]::new()
+            [void]$supplierTokens160.Add($Claimed)
+            $coverageAliases160 = if ($roomSkuDataArg -and $roomSkuDataArg.SkuCoverageAliases) { $roomSkuDataArg.SkuCoverageAliases } else { $null }
+            if ($null -ne $coverageAliases160 -and $coverageAliases160.ContainsKey($Claimed)) {
+                $aliasHop160 = [string]$coverageAliases160[$Claimed]
+                [void]$supplierTokens160.Add($aliasHop160)
+                if ($aliasHop160 -ne $Claimed -and $coverageAliases160.ContainsKey($aliasHop160)) { [void]$supplierTokens160.Add([string]$coverageAliases160[$aliasHop160]) }
+            }
+            $suppliers160 = [System.Collections.Generic.List[string]]::new()
+            foreach ($poolSku160 in @($Pool)) {
+                foreach ($supplierToken160 in $supplierTokens160) {
+                    if ((& $roomSupplyOf $poolSku160 @($supplierToken160) $Pool).Supplies) {
+                        if (-not $suppliers160.Contains($poolSku160)) { [void]$suppliers160.Add($poolSku160) }
+                        break
+                    }
+                }
+            }
+            return , [string[]]$suppliers160.ToArray()
+        }
+        $roomResolveProviders160 = {
+            param([string[]]$Candidates)
+            $resolved160 = @{ Independent = [string[]]@(); Covered = @{}; Alternative = [string[]]@(); Netted = [decimal]0; Note = '' }
+            # What this card would book is what its sum and its stamp count: a priced licence the audit assesses.
+            $bookedHere160 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($candidate160 in @($Candidates)) {
+                if ((Test-SkuIsAssessable -Sku $candidate160) -and (Get-SkuMonthlyPrice $candidate160) -gt 0) { [void]$bookedHere160.Add([string]$candidate160) }
+            }
+            if ($bookedHere160.Count -eq 0) { return $resolved160 }
+            # The claims: a prior duplicate card that books money, for each licence its stamp names whose provider this card is about to book. What the card books is the
+            # budget the netting below stays within (one figure per card, in the order the cards are read).
+            $claims160 = [System.Collections.Generic.List[hashtable]]::new()
+            $cardLeft160 = [System.Collections.Generic.List[decimal]]::new()
+            foreach ($dupTag160 in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
+                if (-not $priorResults.ContainsKey($dupTag160)) { continue }
+                foreach ($dupRec160 in @($priorResults[$dupTag160])) {
+                    if ($null -eq $dupRec160 -or -not ($dupRec160.Savings -gt 0)) { continue }
+                    $dupMeta160 = $dupRec160.Metadata
+                    if ($dupMeta160 -isnot [System.Collections.IDictionary] -or -not $dupMeta160.Contains('CoveredBy') -or -not $dupMeta160.Contains('FlaggedSkus')) { continue }
+                    $dupCoveredBy160 = $dupMeta160['CoveredBy']
+                    if ($dupCoveredBy160 -isnot [System.Collections.IDictionary]) { continue }
+                    $cardIndex160 = $cardLeft160.Count
+                    [void]$cardLeft160.Add([decimal]$dupRec160.Savings)
+                    foreach ($claimed160 in @($dupMeta160['FlaggedSkus'])) {
+                        if ([string]::IsNullOrWhiteSpace([string]$claimed160) -or -not $dupCoveredBy160.Contains([string]$claimed160)) { continue }
+                        $provider160 = [string]$dupCoveredBy160[[string]$claimed160]
+                        if ($bookedHere160.Contains($provider160)) { [void]$claims160.Add(@{ Claimed = [string]$claimed160; Provider = $provider160; Kind = ''; Suppliers = [string[]]@(); Card = $cardIndex160; Net = [decimal]0 }) }
+                    }
+                }
+            }
+            if ($claims160.Count -eq 0) { return $resolved160 }
+            # The licences that stay: held, not a candidate here (named or not), not claimed by a prior card that books money. Assigned before it is filtered: the helper returns a leading-comma array.
+            $claimedByPrior160 = Get-PriorClaimedSkus -PriorResults $priorResults
+            $pool160 = [string[]]@($ctx.SkuList | Where-Object {
+                -not [string]::IsNullOrWhiteSpace([string]$_) -and (@($Candidates) -notcontains $_) -and (@($claimedByPrior160) -notcontains $_)
+            })
+            # Kind (c) nets the standalone's own annual list price, within what the card that carries the claim books; a licence two cards name is netted once, by the first.
+            [decimal]$netted160 = 0
+            $alternative160 = [System.Collections.Generic.List[string]]::new()
+            $nettedClaimed160 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($claim160 in $claims160) {
+                $claim160.Suppliers = & $roomSuppliersOf160 $claim160.Claimed $pool160
+                $claim160.Kind = if (@($claim160.Suppliers).Count -gt 0) { 'a' } elseif (-not (& $isRoomOrSizeJustifiedSku $claim160.Claimed)) { 'b' } else { 'c' }
+                if ($claim160.Kind -ne 'c' -or -not $nettedClaimed160.Add($claim160.Claimed)) { continue }
+                $ownAnnual160 = [math]::Round([decimal](Get-SkuMonthlyPrice $claim160.Claimed) * 12, 2)
+                $claim160.Net = [math]::Min($ownAnnual160, $cardLeft160[$claim160.Card])
+                $cardLeft160[$claim160.Card] = $cardLeft160[$claim160.Card] - $claim160.Net
+                $netted160 += $claim160.Net
+                if ($claim160.Net -gt 0) { [void]$alternative160.Add($claim160.Claimed) }
+            }
+            # What the card says: per provider, in the order of the claims.
+            $providers160 = [System.Collections.Generic.List[string]]::new()
+            foreach ($claim160 in $claims160) { if ($providers160 -notcontains $claim160.Provider) { [void]$providers160.Add($claim160.Provider) } }
+            $independent160 = [System.Collections.Generic.List[string]]::new()
+            $covered160 = @{}
+            $note160 = ''
+            foreach ($provider160 in $providers160) {
+                $own160 = @($claims160 | Where-Object { $_.Provider -eq $provider160 })
+                $providerName160 = Resolve-SkuFriendlyName $provider160
+                $keepOwn160 = @($own160 | Where-Object { $_.Net -gt 0 })
+                if ($keepOwn160.Count -gt 0) {
+                    $keepSkus160 = [string[]]@($keepOwn160 | ForEach-Object { $_.Claimed })
+                    $itThemKeep160 = if ($keepSkus160.Count -eq 1) { 'it' } else { 'them' }
+                    $note160 += " The duplicate-coverage assessment counts on $providerName160 to cover the standalone $(Format-LicenseNameList -Skus $keepSkus160), and a room is entitled to keep $itThemKeep160, so the two removals are alternatives."
+                }
+                $viaOther160 = @($own160 | Where-Object { $_.Kind -eq 'a' })
+                if ($viaOther160.Count -gt 0) {
+                    $viaOtherSkus160 = [string[]]@($viaOther160 | ForEach-Object { $_.Claimed })
+                    $viaOtherSuppliers160 = [string[]]@($viaOther160 | ForEach-Object { $_.Suppliers } | Select-Object -Unique)
+                    foreach ($coveredClaim160 in $viaOther160) { $covered160[$coveredClaim160.Claimed] = [string[]]@($coveredClaim160.Suppliers) }
+                    $stays160 = if ($viaOtherSkus160.Count -eq 1) { 'stays' } else { 'stay' }
+                    $remains160 = if ($viaOtherSuppliers160.Count -eq 1) { 'remains' } else { 'remain' }
+                    $supplies160 = if ($viaOtherSuppliers160.Count -eq 1) { 'supplies' } else { 'supply' }
+                    $itThem160 = if ($viaOtherSkus160.Count -eq 1) { 'it' } else { 'them' }
+                    $note160 += " The standalone $(Format-LicenseNameList -Skus $viaOtherSkus160) $stays160 covered if $providerName160 is removed, because $(Format-LicenseNameList -Skus $viaOtherSuppliers160) $remains160 on this account and $supplies160 $itThem160."
+                }
+                $ownFinding160 = @($own160 | Where-Object { $_.Kind -eq 'b' })
+                if ($ownFinding160.Count -gt 0) {
+                    $ownFindingSkus160 = [string[]]@($ownFinding160 | ForEach-Object { $_.Claimed })
+                    foreach ($ownClaim160 in $ownFinding160) { if ($independent160 -notcontains $ownClaim160.Claimed) { [void]$independent160.Add($ownClaim160.Claimed) } }
+                    $isAre160 = if ($ownFindingSkus160.Count -eq 1) { 'is' } else { 'are' }
+                    $itThemRemoving160 = if ($ownFindingSkus160.Count -eq 1) { 'it' } else { 'them' }
+                    $note160 += " The standalone $(Format-LicenseNameList -Skus $ownFindingSkus160) $isAre160 also put forward by the duplicate-coverage assessment as included in $providerName160. Removing $itThemRemoving160 here rests on this assessment's finding that a resource account needs none of these licenses, not on that license staying."
+                }
+            }
+            $resolved160.Independent = [string[]]$independent160.ToArray()
+            $resolved160.Covered = $covered160
+            $resolved160.Alternative = [string[]]$alternative160.ToArray()
+            $resolved160.Netted = $netted160
+            $resolved160.Note = $note160
+            return $resolved160
+        }
+        # The second half of the alternatives sentences, beside the arm's own figures (the first half is in the resolver's Note): what the better route frees in total, how much of it the
+        # duplicate-coverage card already puts forward, and what this card books of the rest -- 125-GuestReview's increment wording. Empty where no alternative was recorded.
+        $roomIncrementNote160 = {
+            param($Dep, [decimal]$Total, [decimal]$Booked, [string[]]$RouteSkus)
+            if (@($Dep.Alternative).Count -eq 0) { return '' }
+            $euro160 = [string][char]0x20AC
+            return " Removing $(Format-LicenseNameList -Skus $RouteSkus) and keeping $(Format-LicenseNameList -Skus $Dep.Alternative) would free $euro160$($Total.ToString('N2'))/yr in total. Of that, $euro160$(([decimal]$Dep.Netted).ToString('N2'))/yr is already put forward by the duplicate-coverage assessment, so this assessment books the remaining $euro160$($Booked.ToString('N2'))/yr."
+        }
+        # What a card that BOOKS records of that decision, beside its own figure: the claimed licences whose removal rests on this card's own finding, the licences that keep covering
+        # a claimed licence and the claimed licences whose removal is the alternative to this card's, with what is netted for them. Only the keys with something to say. A card that books
+        # nothing records nothing, as every other arm of this scenario that books nothing.
+        $roomStampProviders160 = {
+            param($Rec, $Dep)
+            if (@($Dep.Independent).Count -gt 0) { $Rec.Metadata['IndependentOfProvider'] = [string[]]@($Dep.Independent) }
+            if ($Dep.Covered.Count -gt 0) { $Rec.Metadata['CoveredByRetained'] = $Dep.Covered }
+            if (@($Dep.Alternative).Count -gt 0) {
+                $Rec.Metadata['AlternativeToClaim'] = [string[]]@($Dep.Alternative)
+                $Rec.Metadata['NettedPriorClaim'] = [decimal]$Dep.Netted
+            }
+        }
+
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
             $nonRoomFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+            # A standalone the duplicate-coverage card relies on a provider for is the alternative to the provider's removal (the block above): the card books its usual sum less that
+            # amount, and a sum that does not exceed it books nothing (the gate below is "above zero", so the figure is never below zero).
+            $roomDep160 = & $roomResolveProviders160 $userNonRoomSkus
             [decimal]$nonRoomCost = 0; foreach ($nrs in $userNonRoomSkus) { if (-not (Test-SkuIsAssessable -Sku $nrs)) { continue }; $nonRoomCost += Get-SkuMonthlyPrice $nrs }
             $nonRoomAnnual = [math]::Round($nonRoomCost * 12, 2)
+            $nonRoomBookable = $nonRoomAnnual - [decimal]$roomDep160.Netted
             $rec = [Recommendation]::new()
-            if ($nonRoomAnnual -gt 0) {
-                # SIG-10: the retention callout sits BEFORE the money sentence
-                # (money-sentence-LAST contract) and demotes to Review; ruling 2's
-                # exclusion disclosure precedes it, so a reduced sum is explained before
-                # the CAUTION asks its retention question and the euro badge still chips
-                # on the (now truthful) trailing figure. Lane D (EX-12): the USL policy
-                # note goes first among the notes, still before the money sentence.
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote$roomUnassessedClause160 Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
-                $rec.Savings = $nonRoomAnnual; $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' }); $rec.Tier = 2
+            if ($nonRoomBookable -gt 0) {
                 # BF-098: name every licence whose euros this figure consumes, so a later
                 # scenario proposing its own action on one of them can defer SKU-precisely.
                 # INSIDE the savings-bearing branch only -- 085:266-272's explicit convention:
@@ -669,7 +823,18 @@
                 # (cubic, PR #168): on a mixed priced + unpriced stack the figure carries only
                 # the priced members, so only those are claimed -- an unpriced SKU stamped here
                 # would read as claimed to a later SKU-precise defer and lose its own review.
-                $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
+                $roomFigureSkus160 = [string[]]@($userNonRoomSkus | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
+                $roomIncrement160 = & $roomIncrementNote160 $roomDep160 $nonRoomAnnual $nonRoomBookable $roomFigureSkus160
+                # SIG-10: the retention callout sits BEFORE the money sentence
+                # (money-sentence-LAST contract) and demotes to Review; ruling 2's
+                # exclusion disclosure precedes it, so a reduced sum is explained before
+                # the CAUTION asks its retention question and the euro badge still chips
+                # on the (now truthful) trailing figure. Lane D (EX-12): the USL policy
+                # note goes first among the notes, still before the money sentence.
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$($roomDep160.Note)$roomIncrement160$roomRetentionNote$roomUnassessedClause160 Potential annual savings: $([char]0x20AC)$($nonRoomBookable.ToString('N2'))"
+                $rec.Savings = $nonRoomBookable; $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' }); $rec.Tier = 2
+                $rec.Metadata.FlaggedSkus = $roomFigureSkus160
+                & $roomStampProviders160 $rec $roomDep160
             } else {
                 # "No pricing data" is said only of licences the audit COULD price and the price list does not. A Dynamics licence the room
                 # holds has a price and is not assessed: the clause says that, and the sentence stays byte-identical where none is held.
@@ -681,7 +846,12 @@
                     $roomUnpricedHeld160 = @(Get-LoaUnpricedPaidSkus -SkuList $userNonRoomSkus -SkuData $tenant.SkuData)
                     $roomNoPriceNote160 = if ($roomUnpricedHeld160.Count -gt 0) { " (no pricing data available for $((@($roomUnpricedHeld160 | ForEach-Object { Resolve-SkuFriendlyName $_ })) -join '; ') -- verify cost before acting)" } else { "" }
                 }
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal$roomNoPriceNote160.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote$roomUnassessedClause160"
+                # A zero that comes from what the duplicate-coverage card already puts forward is not a missing price: the parenthetical names only licences the audit could not price.
+                if ($nonRoomAnnual -gt 0) {
+                    $roomUnpricedLeft160 = @(Get-LoaUnpricedPaidSkus -SkuList $userNonRoomSkus -SkuData $roomSkuDataArg)
+                    $roomNoPriceNote160 = if ($roomUnpricedLeft160.Count -gt 0) { " (no pricing data available for $((@($roomUnpricedLeft160 | ForEach-Object { Resolve-SkuFriendlyName $_ })) -join '; ') -- verify cost before acting)" } else { "" }
+                }
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal$roomNoPriceNote160.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$($roomDep160.Note)$roomRetentionNote$roomUnassessedClause160"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             }
             return $rec
@@ -777,11 +947,16 @@
                 # $userNonRoomSkus untouched: a claimed add-on's euros are never re-booked
                 # here, and a Plan 2 that is size- or archive-justified never entered this
                 # list in the first place.
+                # A standalone the duplicate-coverage card relies on a provider for is the alternative to the provider's removal (the block above the mixed arm): the card books its usual sum less that amount.
+                $roomDepCn160 = & $roomResolveProviders160 $userNonRoomSkus
                 [decimal]$roomReclaimMonthly = 0
                 foreach ($nrs in $userNonRoomSkus) { if (-not (Test-SkuIsAssessable -Sku $nrs)) { continue }; $roomReclaimMonthly += Get-SkuMonthlyPrice $nrs }
                 $roomReclaimAnnual = [math]::Round($roomReclaimMonthly * 12, 2)
-                if ($roomReclaimAnnual -gt 0) {
-                    $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
+                $roomReclaimBookable = $roomReclaimAnnual - [decimal]$roomDepCn160.Netted
+                if ($roomReclaimBookable -gt 0) {
+                    $roomFigureSkusCn160 = [string[]]@($userNonRoomSkus | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
+                    $roomIncrementCn160 = & $roomIncrementNote160 $roomDepCn160 $roomReclaimAnnual $roomReclaimBookable $roomFigureSkusCn160
+                    $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$($roomDepCn160.Note)$roomIncrementCn160$roomRetentionNote"
                     # SIG-10's mixed-branch rule carried over: an auto-expanding-archive
                     # NOTE (the only $roomRetentionNote left after the hold gate above)
                     # demotes the booking to Review.
@@ -800,19 +975,20 @@
                     # Held and not in the figure, said BEFORE the money sentence so that one stays last.
                     $rec.Text += $roomUnassessedClause160
                     # LAST -- money-sentence-last so pattern 6 chips it (the :207 label form).
-                    $rec.Text += " Potential annual savings: $([char]0x20AC)$($roomReclaimAnnual.ToString('N2'))"
-                    $rec.Savings = $roomReclaimAnnual
+                    $rec.Text += " Potential annual savings: $([char]0x20AC)$($roomReclaimBookable.ToString('N2'))"
+                    $rec.Savings = $roomReclaimBookable
                     # 160's own convention, verbatim reasoning: stamp INSIDE the
                     # savings-bearing arm only, and only the priced members the figure
                     # actually carries -- an unpriced SKU stamped here would read as claimed
                     # to a later SKU-precise defer and lose its own review.
-                    $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
+                    $rec.Metadata.FlaggedSkus = $roomFigureSkusCn160
+                    & $roomStampProviders160 $rec $roomDepCn160
                     return $rec
                 }
                 # Every non-room SKU unpriced: nothing to book -- keep the pre-Lane-D
                 # Savings=0/Review shape (no stamp; a claim with no money behind it would
                 # delete another scenario's real finding).
-                $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
+                $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$($roomDepCn160.Note)$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'
                 return $rec
             }
