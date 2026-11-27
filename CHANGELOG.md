@@ -6,6 +6,20 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- Every report is built from the selected audit run
+
+- Before, a report in an output folder holding several runs or two customers could take an input file from another run and show the other run's tenant name, licensing groups, Copilot trend, licence inventory or figures.
+
+- The dashboard (HTML heatmap), the Word assessment, the remediation dashboard and the remediation proposal now pick up a companion file only when it sits beside the chosen report or summary and carries the same time stamp in its name. A file passed by name may sit elsewhere. A report or summary whose file name was changed (a renamed copy too) carries no recognised time stamp, so no other file is paired with it by itself; the dashboard still reads an executive summary passed with -SummaryCsv.
+
+- Where the run did not write an optional file, the script goes without it: its section is left out, or the figures come from the report or summary alone. A missing required file stops the script and names it: a report, summary or workbook passed by name, and for the workbook rebuild that run's executive summary.
+
+- The audit now hands every report this run's own files. The customer Excel script has a new -SourceXlsx parameter and, once it is given, never falls back to another workbook (run by hand without it, it still takes the newest workbook); when this run's workbook was not written, the audit warns instead of copying an older one. The dashboard stops when an explicitly passed executive summary carries a different time stamp from the report's.
+
+- Run by hand without a chosen report or summary, a script still starts from the newest one in the folder and reads only that run's files. The workbook rebuild (postprocess/M365-MakeXLS.ps1) starts from the newest report CSV with a time stamp in its name, requires that run's executive summary, and takes inventory, licensing groups and service plans only from that run.
+
+- No assessment is computed differently, and no price or permission changes. Gate: 17,914 passed / 0 failed / 2 skipped of 17,916 tests across 98 files.
+
 ### v0.9.237 -- A Teams Rooms licence is not read as a person's entitlement; one licence funds one action; a guest with a Rooms licence and an unknown mailbox type is reviewed, not reclaimed; Standard runs wait up to 90 minutes for the audit log
 
 - Amounts are EUR per account per year, retail excluding VAT, on synthetic accounts. No new permission; the catalogue and the price list are unchanged.
