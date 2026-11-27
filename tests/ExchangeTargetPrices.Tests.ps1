@@ -26,6 +26,7 @@ BeforeAll {
     }
     function New-EtpCtx([ValidateSet('120','205')][string]$Kind, [switch]$WithApps) {
         $c=[UserContext]::new(); $c.UPN='price@test.invalid'; $c.IsLicensed=$true; $c.IsAccountEnabled=$true
+        $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $c.CaPolicies=''; $c.RiskPolicies=''; $c.MdoPolicyCoverage=''; $c.MailboxType='UserMailbox'; $c.MailboxLocation='Cloud'
         $c.MailboxSizeMB=500; $c.HasArchiveMailbox=$false; $c.AutoExpandingArchive=$false; $c.IsLitigationHold=$false
         $c.IsSharedMailbox=$false; $c.IsRoomOrEquipment=$false; $c.IsDormant=$false; $c.IsAdmin=$false

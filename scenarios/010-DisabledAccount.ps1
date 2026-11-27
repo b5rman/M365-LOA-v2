@@ -192,9 +192,10 @@
                 } else {
                     'Nothing in it could be read as preserving the mailbox.'
                 }
+                $odFact010 = if ($hasOdBackupData) { " OneDrive holds $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB, which a mailbox hold does not cover." } else { '' }
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-                $rec.Text       = "Account sign-in is blocked. The hold information Exchange Online returned for this mailbox does not establish what is preserved. $holdWhy010 Review with the records owner which holds and retention policies apply before any change to the account or its license. No saving is counted until that is established."
+                $rec.Text       = "Account sign-in is blocked. The hold information Exchange Online returned for this mailbox does not establish what is preserved. $holdWhy010 Review with the records owner which holds and retention policies apply before any change to the account or its license. No saving is counted until that is established.$archiveRetentionFact010$odFact010"
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
                 $rec.Priority   = 9999
@@ -659,6 +660,9 @@
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
+            # The scenario's own priority, stated: the unresolved-hold card above emits the same tag at 9999, and the
+            # never-primary tag group (TagDisplay) is derived from the priorities written in these files.
+            $rec.Priority   = 10
             $rec.Savings    = $userAnnualCost
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }

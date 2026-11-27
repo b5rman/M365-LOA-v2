@@ -67,6 +67,7 @@ BeforeAll {
         param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{})
         $set = Get-FcDisabledSet -Skus $Skus -Off $Off
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $base = @{
             UPN = $script:fcUpn; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
             LastSignIn = '2025-03-01'; DaysSinceSignIn = 10; CaPolicies = ''; RiskPolicies = ''; MdoPolicyCoverage = ''

@@ -41,6 +41,7 @@ BeforeAll {
             [switch]$ComplianceScope
         )
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.UPN = 'frontline.archive@example.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
         $ctx.SkuList = [string[]]$Skus

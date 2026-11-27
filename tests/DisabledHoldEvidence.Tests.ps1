@@ -243,6 +243,15 @@ Describe 'A disabled account -- only retaining evidence supports the inactive-ma
         $card.Text | Should -Match 'records owner'
     }
 
+    It 'keeps the data the account still holds visible on the review card, with no instruction to act on it' {
+        $result = Invoke-HePipeline -Mailbox (New-HeMailbox -Holds @('unknown')) -Overrides @{ ODStorageMB = 5000; ArchiveSizeMB = 1536; HasArchiveMailbox = $true }
+        $card = @(Get-HeRec $result 'DISABLED_ACCOUNT_REVIEW')[0]
+        $card.Text | Should -Match 'OneDrive holds 4\.9 GB, which a mailbox hold does not cover\.'
+        $card.Text | Should -Match 'Archive: 1\.5 GB\.'
+        $card.Text | Should -Not -Match '(?i)delet|remov|reclaim|unlicens|back up'
+        @(Get-HeRec (Get-HeAdvisory) 'DISABLED_ACCOUNT_REVIEW')[0].Text | Should -Not -Match 'OneDrive|Archive:' -Because 'an account with no such data gets no such sentence'
+    }
+
     It 'books the inactive-mailbox route on <Name> and names the kind' -ForEach @(
         @{ Name = 'a literal litigation hold'; Litigation = $true;  Holds = @();                                                          Says = 'due to litigation hold';           Never = 'eDiscovery hold|retention policy hold' }
         @{ Name = 'an eDiscovery hold';        Litigation = $false; Holds = @('UniH01234567-89ab-cdef-0123-456789abcdef');               Says = 'due to an eDiscovery hold';        Never = '(?i)due to litigation hold|Litigation Hold protects' }
