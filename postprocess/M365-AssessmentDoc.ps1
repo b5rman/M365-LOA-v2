@@ -11,7 +11,8 @@
 .PARAMETER CustomerName
     Customer name for the cover page.
 .PARAMETER SummaryFile
-    Specific summary file path. Defaults to the latest in OutputFolder.
+    Specific summary file path. Defaults to the latest in OutputFolder. The dashboard and the SKU inventory are read only from
+    the SAME run, beside this file (the same run stamp in the name); a run without one is reported without it.
 .EXAMPLE
     .\postprocess\M365-AssessmentDoc.ps1 -OutputFolder .\output -CustomerName "Contoso"
 #>
@@ -48,10 +49,15 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 # After node writes the document, Word refreshes and re-saves it (Table of Contents filled,
 # Word's own application/author properties) -- optional, watchdog-guarded, never fatal.
 Import-Module "$repoRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
+# Helpers carries the run-identity readers (Resolve-LoaRunCompanion). A caller that already loaded it keeps its own
+# instance (and its initialized run logger).
+if (-not (Get-Command Resolve-LoaRunCompanion -ErrorAction SilentlyContinue)) {
+    Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
+}
 
 # ── Resolve summary file ─────────────────────────────────────────────────────
 if (-not $SummaryFile) {
-    $candidates = @(Get-ChildItem -Path $OutputFolder -Filter 'M365_OptimizationSummary_*.txt' |
+    $candidates = @(Get-ChildItem -LiteralPath $OutputFolder -Filter 'M365_OptimizationSummary_*.txt' |
         Sort-Object LastWriteTime -Descending)
     if ($candidates.Count -eq 0) {
         Write-Error "No M365_OptimizationSummary_*.txt found in $OutputFolder"
@@ -59,29 +65,19 @@ if (-not $SummaryFile) {
     }
     $SummaryFile = $candidates[0].FullName
 }
+if (-not (Test-Path -LiteralPath $SummaryFile -PathType Leaf)) {
+    Write-Error "Summary file not found: $SummaryFile"
+    return
+}
 
-# Derive the run timestamp (yyyyMMdd_HHmmss) from the chosen summary filename. The output
-# folder accumulates artifacts across runs, so picking the newest heatmap/SKU-CSV
-# independently could pair files from different runs and produce an internally
-# inconsistent report. Prefer same-run files; fall back to newest-by-time when none match.
-$runStamp = $null
-if ([System.IO.Path]::GetFileName($SummaryFile) -match '_(\d{8}_\d{6})\.txt$') {
-    $runStamp = $Matches[1]
-}
-function Resolve-RunFile([string]$Folder, [string]$Filter, [string]$Stamp) {
-    $all = @(Get-ChildItem -Path $Folder -Filter $Filter -ErrorAction SilentlyContinue |
-             Sort-Object LastWriteTime -Descending)
-    if (-not $all) { return $null }
-    if ($Stamp) {
-        $same = $all | Where-Object { $_.Name -like "*$Stamp*" } | Select-Object -First 1
-        if ($same) { return $same }
-    }
-    return $all[0]
-}
+# The other inputs belong to the SAME run as the chosen summary: an exact file name beside it, never the newest heatmap or
+# SKU inventory of a folder that may hold other runs (or another customer's). A missing one leaves its section out.
+$runStamp = Get-LoaRunStamp -Path $SummaryFile
 
 Write-Host "Parsing: $SummaryFile" -ForegroundColor Cyan
 if ($runStamp) { Write-Host "Run timestamp: $runStamp" -ForegroundColor DarkGray }
-$lines = Get-Content -Path $SummaryFile -Encoding UTF8
+else { Write-Host "The summary name carries no run stamp: no dashboard or SKU inventory is paired with it" -ForegroundColor DarkGray }
+$lines = Get-Content -LiteralPath $SummaryFile -Encoding UTF8
 
 # ── Helper: extract value after colon ────────────────────────────────────────
 function Get-LineValue([string]$line) {
@@ -627,11 +623,12 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 # The HTML dashboard computes savings per-user with primary-category attribution.
 # The Word report must show identical numbers. Text summary is kept only for
 # qualitative/profile data (account flags, activity flags, detailed breakdowns).
-$heatmapHtml = Resolve-RunFile $OutputFolder 'M365_OptimizationHeatmap_*.html' $runStamp
+$heatmapHtml = Resolve-LoaRunCompanion -AnchorPath $SummaryFile -Prefix 'M365_OptimizationHeatmap' -Extension 'html'
+if (-not $heatmapHtml) { Write-Host "  No dashboard of this run beside the summary -- using the summary text alone" -ForegroundColor DarkGray }
 if ($heatmapHtml) {
     try {
-        $htmlContent = Get-Content -Path $heatmapHtml.FullName -Raw -Encoding UTF8
-        Write-Host "  Heatmap source: $($heatmapHtml.Name)" -ForegroundColor DarkGray
+        $htmlContent = Get-Content -LiteralPath $heatmapHtml -Raw -Encoding UTF8
+        Write-Host "  Heatmap source: $(Split-Path -Leaf $heatmapHtml)" -ForegroundColor DarkGray
         $deDE = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
 
         # ── KPI hero numbers ─────────────────────────────────────────────────
@@ -881,9 +878,8 @@ if ($heatmapTileError) {
     throw "Word report: $heatmapTileError. The report is not written; regenerate the heatmap with the same version as this script."
 }
 if ($result.otherSavings) { $result.other.subtotal = $result.otherSavings }
-# A modern .txt makes the input modern whatever tiles are beside it: a historical heatmap paired with it (the newest-file
-# fallback of Resolve-RunFile, or a heatmap regenerated by an older script) must add up or fail, never fall back to the
-# earlier caveat (Fable review of PR 2).
+# A modern .txt makes the input modern whatever tiles are beside it: a historical heatmap paired with it (a same-run
+# dashboard regenerated by an older script) must add up or fail, never fall back to the earlier caveat (Fable review of PR 2).
 $wordModern = $txtModern -or ($wordItemsSource -eq 'heatmap-modern')
 if ($wordModern) {
     $wordProblems = Test-LoaWordReconciliation -Result $result
@@ -897,9 +893,9 @@ if ($wordModern) {
 }
 
 # ── Load SKU Inventory from CSV ──────────────────────────────────────────────
-$skuCsvPath = Resolve-RunFile $OutputFolder 'M365_SkuInventory_*.csv' $runStamp
+$skuCsvPath = Resolve-LoaRunCompanion -AnchorPath $SummaryFile -Prefix 'M365_SkuInventory' -Extension 'csv'
 if ($skuCsvPath) {
-    $skuRows = @(Import-Csv $skuCsvPath.FullName | Where-Object {
+    $skuRows = @(Import-Csv -LiteralPath $skuCsvPath | Where-Object {
         $consumed = 0; [int]::TryParse(($_.ConsumedUnits -replace ',','.'), [ref]$consumed) | Out-Null
         $consumed -gt 0
     } | ForEach-Object {
@@ -926,7 +922,7 @@ $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $jsonPath = Join-Path $OutputFolder "report_data_$timestamp.json"
 $docxPath = Join-Path $OutputFolder "M365_AssessmentReport_$timestamp.docx"
 
-$result | ConvertTo-Json -Depth 10 | Set-Content -Path $jsonPath -Encoding UTF8
+$result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
 
 $generatorDir = Join-Path $repoRoot 'report'
 $generatorPath = Join-Path $generatorDir 'generate-report.js'

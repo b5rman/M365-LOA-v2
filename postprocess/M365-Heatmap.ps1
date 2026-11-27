@@ -22,10 +22,13 @@
     Folder containing the M365_LicenseOptimization_*.csv files. Defaults to .\output
 
 .PARAMETER ReportCsv
-    Full path to a specific M365_LicenseOptimization_*.csv file.
+    Full path to a specific M365_LicenseOptimization_*.csv file. Defaults to the newest one in OutputFolder. Every other input
+    (executive summary, licensing groups, Copilot trend, SKU inventory) is read only from the SAME run, beside this file: the
+    file named with the same run stamp. A section whose file that run did not write is left out. A report whose name carries no
+    run stamp reads only the files passed explicitly.
 
 .PARAMETER SummaryCsv
-    Full path to a specific M365_ExecutiveSummary_*.csv file.
+    Full path to a specific M365_ExecutiveSummary_*.csv file. It must exist, and may not belong to another run than ReportCsv.
 
 .PARAMETER HtmlOutput
     Path for the generated HTML file.
@@ -63,8 +66,18 @@ function ConvertTo-HtmlSafe {
 }
 
 # ── Resolve input files ──────────────────────────────────────────────────────
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
+# Helpers carries the run-identity readers (Resolve-LoaRunCompanion). No -Force: in the orchestrator this reuses the caller's
+# instance, so its initialized run logger stays active.
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/Helpers.psm1'
+} else {
+    Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
+}
+
 if (-not $ReportCsv) {
-    $candidates = @(Get-ChildItem -Path $OutputFolder -Filter "M365_LicenseOptimization_*.csv" -ErrorAction SilentlyContinue |
+    $candidates = @(Get-ChildItem -LiteralPath $OutputFolder -Filter "M365_LicenseOptimization_*.csv" -ErrorAction SilentlyContinue |
                     Where-Object { $_.Name -notmatch "SkuInventory|ServicePlan" } |
                     Sort-Object LastWriteTime -Descending)
     if (-not $candidates) {
@@ -74,16 +87,26 @@ if (-not $ReportCsv) {
     $ReportCsv = $candidates[0].FullName
 }
 
-if (-not (Test-Path $ReportCsv)) {
+if (-not (Test-Path -LiteralPath $ReportCsv -PathType Leaf)) {
     Write-Error "Report CSV not found: $ReportCsv"
     exit 1
 }
+$ReportCsv = (Resolve-Path -LiteralPath $ReportCsv).ProviderPath
 
-if (-not $SummaryCsv) {
-    $folder = Split-Path $ReportCsv
-    $sum = @(Get-ChildItem -Path $folder -Filter "M365_ExecutiveSummary_*.csv" -ErrorAction SilentlyContinue |
-             Sort-Object LastWriteTime -Descending)
-    if ($sum) { $SummaryCsv = $sum[0].FullName }
+# Every other input belongs to the SAME run as the report: an exact file name beside it, never the newest file of a folder
+# that may hold other runs (or another customer's). A missing optional file leaves its section out.
+if ($SummaryCsv) {
+    if (-not (Test-Path -LiteralPath $SummaryCsv -PathType Leaf)) { throw "Summary CSV not found: $SummaryCsv" }
+    $reportStamp = Get-LoaRunStamp -Path $ReportCsv
+    $summaryStamp = Get-LoaRunStamp -Path $SummaryCsv
+    if ($reportStamp -and $summaryStamp -and $reportStamp -ne $summaryStamp) {
+        throw "The summary CSV belongs to run $summaryStamp and the report CSV to run $reportStamp. Pass the summary of the same run, or leave -SummaryCsv out."
+    }
+} else {
+    $SummaryCsv = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_ExecutiveSummary' -Extension 'csv'
+}
+if (-not (Get-LoaRunStamp -Path $ReportCsv) -and $env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+    Write-Host "  The report name carries no run stamp: only the files passed explicitly are read with it." -ForegroundColor DarkGray
 }
 
 if (-not $HtmlOutput) {
@@ -100,7 +123,7 @@ if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
 }
 
 # ── Load CSVs ────────────────────────────────────────────────────────────────
-$rows = @(Import-Csv -Path $ReportCsv -Encoding UTF8)
+$rows = @(Import-Csv -LiteralPath $ReportCsv -Encoding UTF8)
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
     Write-Verbose -Message "  Loaded $($rows.Count) user rows"
 } else {
@@ -108,16 +131,15 @@ if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
 }
 
 $summaryRows = @()
-if ($SummaryCsv -and (Test-Path $SummaryCsv)) {
-    $summaryRows = @(Import-Csv -Path $SummaryCsv -Encoding UTF8)
+if ($SummaryCsv) {
+    $summaryRows = @(Import-Csv -LiteralPath $SummaryCsv -Encoding UTF8)
 }
 
-# ── Auto-discover License Groups CSV ─────────────────────────────────────────
+# ── License Groups CSV of this run ───────────────────────────────────────────
 $groupRows = @()
-$groupsCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_LicenseGroups_*.csv" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending)
+$groupsCsv = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_LicenseGroups' -Extension 'csv'
 if ($groupsCsv) {
-    $groupRows = @(Import-Csv -Path $groupsCsv[0].FullName -Encoding UTF8)
+    $groupRows = @(Import-Csv -LiteralPath $groupsCsv -Encoding UTF8)
     if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
         Write-Verbose -Message "  Loaded $($groupRows.Count) licensing group(s)"
     } else {
@@ -125,12 +147,11 @@ if ($groupsCsv) {
     }
 }
 
-# ── Auto-discover Copilot Adoption Trend CSV ─────────────────────────────────
+# ── Copilot Adoption Trend CSV of this run ───────────────────────────────────
 $copilotTrendRows = @()
-$copilotTrendCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_CopilotTrend_*.csv" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending)
+$copilotTrendCsv = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_CopilotTrend' -Extension 'csv'
 if ($copilotTrendCsv) {
-    $copilotTrendRows = @(Import-Csv -Path $copilotTrendCsv[0].FullName -Encoding UTF8)
+    $copilotTrendRows = @(Import-Csv -LiteralPath $copilotTrendCsv -Encoding UTF8)
     if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
         Write-Verbose -Message "  Loaded $($copilotTrendRows.Count) day(s) of Copilot adoption trend"
     } else {
@@ -138,29 +159,14 @@ if ($copilotTrendCsv) {
     }
 }
 
-# ── Auto-discover SKU Inventory CSV (group table context + License Inventory tab) ──
-# Prefer the SAME RUN as the selected $ReportCsv (matched by its timestamp token) --
-# a multi-run output folder holds every past run's CSVs, so picking blindly by
-# LastWriteTime can pair a historical/explicit -ReportCsv with a NEWER run's SKU
-# inventory (cubic PR #73 review: this became consequential once the License
-# Inventory tab started rendering the whole estate + headline cost figures, not
-# just a low-visibility group-table lookup). Same idiom as AssessmentDoc's
-# Resolve-RunFile -- fall back to newest-by-time only when the exact match is absent.
+# ── SKU Inventory CSV of this run (group table context + License Inventory tab) ──
+# The same run as the selected $ReportCsv, never another run's: the License Inventory tab renders the whole estate and its
+# headline cost figures, so a borrowed inventory would print another run's money (cubic PR #73 review).
 $skuInvLookup = @{}
 $skuInvRows = @()
-$_reportRunToken = [System.IO.Path]::GetFileNameWithoutExtension($ReportCsv) -replace '^M365_LicenseOptimization_', ''
-$_reportFolder = Split-Path $ReportCsv
-$_skuInvExactPath = Join-Path $_reportFolder "M365_SkuInventory_$_reportRunToken.csv"
-$skuInvCsv = if (Test-Path $_skuInvExactPath) {
-    @(Get-Item $_skuInvExactPath)
-} else {
-    $_fallback = @(Get-ChildItem -Path $_reportFolder -Filter "M365_SkuInventory_*.csv" -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending)
-    if ($_fallback) { Write-Host "  WARN: no SKU inventory CSV matches report run '$_reportRunToken' -- falling back to the newest one in the folder" -ForegroundColor Yellow }
-    $_fallback
-}
+$skuInvCsv = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_SkuInventory' -Extension 'csv'
 if ($skuInvCsv) {
-    $skuInvRows = @(Import-Csv -Path $skuInvCsv[0].FullName -Encoding UTF8)
+    $skuInvRows = @(Import-Csv -LiteralPath $skuInvCsv -Encoding UTF8)
     foreach ($si in $skuInvRows) {
         $skuInvLookup[$si.'SkuPartNumber'] = [PSCustomObject]@{
             Total    = [int]($si.'Total' -replace '\D','')
@@ -296,8 +302,6 @@ if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
 } else {
     Write-Host "  Processing users..." -ForegroundColor Gray
 }
-# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
-$repoRoot = Split-Path -Parent $PSScriptRoot
 # ── Tag → display name mapping (for secondary tag bubbles) ───────────────────
 # Maps rec.Tag values from the 'All Tags' CSV column to friendly display names.
 if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
@@ -1875,7 +1879,7 @@ $jsSubAlerts = To-JsonString $subAlerts
 $jsDepts     = To-JsonString $allDepts
 $jsCopilotRoi = To-JsonString $copilotRoiData
 
-$reportDate = (Get-Item $ReportCsv).LastWriteTime.ToString("MMMM yyyy")
+$reportDate = (Get-Item -LiteralPath $ReportCsv).LastWriteTime.ToString("MMMM yyyy")
 $genDate    = (Get-Date).ToString("dd MMM yyyy HH:mm")
 
 # ── Pre-build JS variables for HTML template ─────────────────────────────────

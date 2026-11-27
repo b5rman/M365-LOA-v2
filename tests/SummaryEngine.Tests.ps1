@@ -3723,7 +3723,7 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
                 param([Parameter(Mandatory)][AllowEmptyString()][string[]]$TxtLines)
                 $docSrc = Get-Content -LiteralPath "$PSScriptRoot\..\postprocess\M365-AssessmentDoc.ps1" -Raw
                 $startMarker = 'function Get-LineValue([string]$line) {'
-                $endMarker   = '$heatmapHtml = Resolve-RunFile $OutputFolder'
+                $endMarker   = '$heatmapHtml = Resolve-LoaRunCompanion -AnchorPath $SummaryFile'
                 $si = $docSrc.IndexOf($startMarker)
                 $ei = $docSrc.IndexOf($endMarker)
                 if ($si -lt 0 -or $ei -le $si) {

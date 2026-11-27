@@ -45,10 +45,20 @@ if ($LogoPath) {
     }
 }
 
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
+# -DisableNameChecking: Helpers exports Download-GraphReport(NoPeriod), and "Download" is
+# not an approved PowerShell verb -- without the switch this prints an "unapproved verbs"
+# warning mid-run. See M365-RemediationPlan.ps1's fuller note; the flag is on every
+# repo-module import so the rule needs no per-module list.
+# Helpers comes first: it carries the run-identity readers used below. Reuse the caller's
+# Helpers instance so its initialized run logger remains active.
+Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
+
 # ── Resolve ReportCsv ─────────────────────────────────────────────────────────
 # KEEP IN SYNC with M365-RemediationPlan.ps1 CSV discovery block
 if (-not $ReportCsv) {
-    $candidates = @(Get-ChildItem -Path $OutputFolder -Filter 'M365_LicenseOptimization_*.csv' -ErrorAction SilentlyContinue |
+    $candidates = @(Get-ChildItem -LiteralPath $OutputFolder -Filter 'M365_LicenseOptimization_*.csv' -ErrorAction SilentlyContinue |
                     Where-Object { $_.Name -notmatch 'SkuInventory|ServicePlan' } |
                     Sort-Object LastWriteTime -Descending)
     if (-not $candidates) {
@@ -71,42 +81,26 @@ if (-not $runStamp) { $runStamp = (Get-Date).ToString('yyyyMMdd_HHmmss') }
 
 # ── Pair same-run SKU Inventory CSV ──────────────────────────────────────────
 # KEEP IN SYNC with M365-RemediationPlan.ps1 SkuInventory pairing block
-$reportFolder = Split-Path -Parent (Resolve-Path -LiteralPath $ReportCsv)
-$skuCsvPath = $null
-$skuCandidates = @(Get-ChildItem -Path $reportFolder -Filter "M365_SkuInventory_$runStamp.csv" -ErrorAction SilentlyContinue)
-if ($skuCandidates) {
-    $skuCsvPath = $skuCandidates[0].FullName
-} else {
-    $skuCandidates = @(Get-ChildItem -Path $reportFolder -Filter 'M365_SkuInventory_*.csv' -ErrorAction SilentlyContinue |
-                       Sort-Object LastWriteTime -Descending)
-    if ($skuCandidates) {
-        $skuCsvPath = $skuCandidates[0].FullName
-        Write-Host "  WARN: No same-run SkuInventory for stamp $runStamp -- using $($skuCandidates[0].Name)" -ForegroundColor Yellow
-    }
+$skuCsvPath = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_SkuInventory' -Extension 'csv'
+if (-not $skuCsvPath) {
+    Write-Host "  No SKU inventory of this run beside the report -- unassigned-licence figures are left out" -ForegroundColor DarkGray
 }
 
 # ── Load CSVs ─────────────────────────────────────────────────────────────────
-$userRows = @(Import-Csv -Path $ReportCsv -Encoding UTF8)
+$userRows = @(Import-Csv -LiteralPath $ReportCsv -Encoding UTF8)
 $skuRows  = @()
-if ($skuCsvPath -and (Test-Path -LiteralPath $skuCsvPath)) {
-    $skuRows = @(Import-Csv -Path $skuCsvPath -Encoding UTF8)
+if ($skuCsvPath) {
+    $skuRows = @(Import-Csv -LiteralPath $skuCsvPath -Encoding UTF8)
 }
 
 # ── Tenant name derivation ────────────────────────────────────────────────────
 # Priority: -CustomerName param -> same-run ExecutiveSummary CSV -> fallback
 # KEEP IN SYNC with tenant-name derivation in M365-RemediationPlan.ps1
 if (-not $CustomerName) {
-    $sumCsv = $null
-    $sumCandidates = @(Get-ChildItem -Path $reportFolder -Filter "M365_ExecutiveSummary_$runStamp.csv" -ErrorAction SilentlyContinue)
-    if ($sumCandidates) {
-        $sumCsv = $sumCandidates[0].FullName
-    } else {
-        $sumCandidates = @(Get-ChildItem -Path $reportFolder -Filter 'M365_ExecutiveSummary_*.csv' -ErrorAction SilentlyContinue |
-                           Sort-Object LastWriteTime -Descending)
-        if ($sumCandidates) { $sumCsv = $sumCandidates[0].FullName }
-    }
-    if ($sumCsv -and (Test-Path -LiteralPath $sumCsv)) {
-        $sumRows = @(Import-Csv -Path $sumCsv -Encoding UTF8)
+    # Never another run's summary: it would name another tenant on the cover.
+    $sumCsv = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_ExecutiveSummary' -Extension 'csv'
+    if ($sumCsv) {
+        $sumRows = @(Import-Csv -LiteralPath $sumCsv -Encoding UTF8)
         $tenantRow = $sumRows | Where-Object { $_.'Tier' -eq 'Overview' -and $_.'Category' -eq 'Tenant' } | Select-Object -First 1
         if ($tenantRow) { $CustomerName = [string]$tenantRow.'Users' }
     }
@@ -114,14 +108,6 @@ if (-not $CustomerName) {
 }
 
 # ── Load RemediationEngine and build plan ─────────────────────────────────────
-# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
-$repoRoot = Split-Path -Parent $PSScriptRoot
-# -DisableNameChecking: Helpers exports Download-GraphReport(NoPeriod), and "Download" is
-# not an approved PowerShell verb -- without the switch this prints an "unapproved verbs"
-# warning mid-run. See M365-RemediationPlan.ps1's fuller note; the flag is on every
-# repo-module import so the rule needs no per-module list.
-# Reuse the caller's Helpers instance so its initialized run logger remains active.
-Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
 Import-Module "$repoRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
 # After node writes the document, Word refreshes and re-saves it (Table of Contents filled,
 # Word's own application/author properties) -- optional, watchdog-guarded, never fatal.
@@ -208,7 +194,7 @@ $payload = @{
 
 # ── Write payload JSON ────────────────────────────────────────────────────────
 $payloadPath = Join-Path $OutputFolder "M365_RemediationProposal_$runStamp.json"
-$payload | ConvertTo-Json -Depth 12 | Set-Content -Path $payloadPath -Encoding UTF8
+$payload | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $payloadPath -Encoding UTF8
 
 if ($PayloadOnly) {
     Write-Host "  Payload written: $payloadPath" -ForegroundColor Green

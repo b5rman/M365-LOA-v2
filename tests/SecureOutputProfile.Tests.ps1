@@ -10,7 +10,8 @@ param($OutputFolder,$ReportCsv,$SummaryCsv,$HtmlOutput,$ReportPeriod)
 [IO.File]::WriteAllText($HtmlOutput,'heatmap')
 '@ | Set-Content (Join-Path $source 'postprocess/M365-Heatmap.ps1')
         @'
-param($OutputFolder)
+param($OutputFolder,$SourceXlsx)
+if($SourceXlsx -ne (Join-Path $OutputFolder 'M365_LicenseOptimization_fixture.xlsx')){throw "unexpected source workbook '$SourceXlsx'"}
 [IO.File]::WriteAllText((Join-Path $OutputFolder 'M365_LicenseAssessment_fixture.xlsx'),'workbook')
 '@ | Set-Content (Join-Path $source 'postprocess/M365-SummaryXLS.ps1')
         @'

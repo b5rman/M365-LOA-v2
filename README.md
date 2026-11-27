@@ -346,6 +346,14 @@ postprocess/M365-MakeXLS.ps1 (reads the CSVs → rebuilds the XLSX without a new
 └── M365_LicenseOptimization_<ts>.xlsx
 ```
 
+An output folder can hold many runs. The five post-processors above build each report from one run:
+every other input comes from the same run as the chosen report or summary (the same time stamp in
+the file name, in the same folder), and a section whose file that run did not write is left out. Run
+by hand, pick the run with `-ReportCsv` (dashboard and remediation), `-SummaryFile` (Word
+assessment) or `-SourceXlsx` (customer Excel); without it the newest file of that kind starts the
+report. A file whose name was changed carries no time stamp the scripts recognise, so only files you
+pass explicitly are read with it.
+
 ### Standard and Secure output profiles
 
 `Standard` (the default) is the pipeline above. `Secure` creates a run folder with a unique name

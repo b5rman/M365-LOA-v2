@@ -853,9 +853,9 @@ Describe 'Repo layout (R3) -- the post-processors reach the repository through i
     }
 
     It '<Script>: imports its repo modules (<Modules>) from $repoRoot\modules, and no other repo module' -ForEach @(
-        @{ Script = 'M365-Heatmap.ps1'; Modules = 'TagDisplay' }
+        @{ Script = 'M365-Heatmap.ps1'; Modules = 'Helpers;TagDisplay' }
         @{ Script = 'M365-SummaryXLS.ps1'; Modules = '' }
-        @{ Script = 'M365-AssessmentDoc.ps1'; Modules = 'DocxFinalize' }
+        @{ Script = 'M365-AssessmentDoc.ps1'; Modules = 'DocxFinalize;Helpers' }
         @{ Script = 'M365-RemediationPlan.ps1'; Modules = 'Helpers;RemediationEngine;TagDisplay' }
         @{ Script = 'M365-RemediationDoc.ps1'; Modules = 'DocxFinalize;Helpers;RemediationEngine' }
         @{ Script = 'M365-MakeXLS.ps1'; Modules = 'ExcelWriter' }
