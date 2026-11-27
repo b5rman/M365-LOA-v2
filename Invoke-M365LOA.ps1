@@ -55,18 +55,24 @@ using module .\modules\Classes.psm1
 .PARAMETER NoHeatmap
     Skip automatic heatmap HTML generation after CSV export.
 .PARAMETER RestorePrivacySetting
-    Restore the tenant report privacy setting (displayConcealedNames = true) at run
-    completion. OFF by default: LOA engagements run the audit multiple times, and the
-    setting takes time to propagate into Graph usage reports -- restoring after every
-    run makes the NEXT run's reports come back with hashed UPNs. Pass this switch on
-    the engagement's FINAL run to close out (GDPR: the unhidden state should not
+    Close out the tenant report privacy setting: make sure names are concealed in usage reports
+    (displayConcealedNames = true) and read the setting back. It runs once, before the Graph session is
+    disconnected, when the audit completes and when it aborts after connecting, whether or not this run
+    made the names visible. A run that itself asked to make them visible always sends the change; any
+    other run reads the setting and changes it only when it is off. Either way it reads it back. A
+    close-out that cannot be verified fails the run and names the manual check. The read confirms the
+    setting itself; when existing and regenerated usage reports follow is on Microsoft's own timeline.
+    OFF by default: LOA engagements run the audit multiple times, and the setting takes time to propagate
+    into Graph usage reports -- restoring after every run makes the NEXT run's reports come back with
+    hashed UPNs. Pass this switch on the engagement's FINAL run (GDPR: the unhidden state should not
     outlive the engagement).
 .PARAMETER KeepHashedUPNs
     Skip unhiding user data in Graph usage reports (leave displayConcealedNames as-is).
     OFF by default: v0.8 unhides reports automatically like v0.7.1 did. Pass this switch
     to opt OUT of that behavior on a run where hashed/pseudonymized UPNs are acceptable
     or required (e.g. a quick scoping pass before the customer has approved the full
-    engagement).
+    engagement). It governs collection only: passed together with -RestorePrivacySetting,
+    nothing is unhidden and the setting is still closed out at the end of the run.
 #>
 
 #Requires -Version 7.0
@@ -155,10 +161,9 @@ param(
 $script:_priorProgressPreference = if (Test-Path Variable:\global:ProgressPreference) { $global:ProgressPreference } else { $null }
 $global:ProgressPreference = 'SilentlyContinue'
 
-# Invoked from BOTH exit paths (cubic review): the very end of the script on success, and the
-# Stage 3-6 catch before its rethrow on failure -- so a terminating error cannot leave a
+# Invoked from one place, the outermost finally at the end of the script, so a terminating error cannot leave a
 # dot-sourcing session with progress switched off. It must run AFTER the last Graph call:
-# Restore-LOAPrivacySetting issues a PATCH during completion, and restoring the caller's
+# Restore-LOAPrivacySetting sends requests during the privacy close-out, and restoring the caller's
 # 'Continue' before it would let the SDK pin its banner one final time.
 # Best-effort by design -- a cosmetic console setting must never mask the run's outcome.
 # Restoring $null means the variable was never set, so remove it rather than writing a
@@ -178,9 +183,8 @@ $script:_restoreProgressPreference = {
 # anywhere in module import, Connect-LOA, or any stage (cubic, confidence 10). An earlier
 # revision invoked the restore from the end of the file plus the Stage 3-6 catch, which left
 # ~70 statements before that wrap unprotected, including all 12 module imports and the auth
-# call. The finally also guarantees the restore is the LAST thing to run, after the
-# completion-time Restore-LOAPrivacySetting PATCH, so the SDK cannot pin its banner one more
-# time on a -RestorePrivacySetting run.
+# call. The finally also guarantees the restore is the LAST thing to run, after the requests of a
+# -RestorePrivacySetting close-out, so the SDK cannot pin its banner one more time.
 # Body is deliberately NOT re-indented: it would bury a 2-line change in an 800-line diff and
 # break the column-0 anchors OrchestratorGuards.Tests.ps1 matches on.
 $script:_priorLoaOutputProfile = [Environment]::GetEnvironmentVariable('LOA_OUTPUT_PROFILE','Process')
@@ -406,27 +410,18 @@ $ConnectionState = Connect-LOA -Params @{
     CertificatePassword   = $null
     ScriptRoot            = $PSScriptRoot
 }
+# ==============================================================================
+# STAGE 3-6 WRAP: THE PRIVACY CLOSE-OUT (opt-in)
+# ==============================================================================
+# Everything after the connection runs inside this try (closed right before the COMPLETION section), whose
+# finally is the one place -RestorePrivacySetting is acted on: normal completion, the two abort guards inside
+# it (empty tenant, every user failed) and any other exception all reach it. Without the switch the setting is
+# never written at close-out: engagements run the LOA multiple times (owner decision). Deliberately NOT
+# reindented (the enclosed Stage 3-6 code keeps its column-0 anchors).
+$privacyRestoreFailed = $false
+try {
 $tenantDisplayName = $ConnectionState.TenantDisplayName
 Write-Log "Connected to tenant: $tenantDisplayName (EXO=$($ConnectionState.ExoConnected))"
-
-# ==============================================================================
-# STAGE 3-6 CRASH-SAFE PRIVACY RESTORE WRAP (D8/D9, opt-in only)
-# ==============================================================================
-# Wraps data collection through post-processing (Stages 3-6, closed below right before
-# the COMPLETION section starts) so that ANY uncaught exception in this region -- not
-# just the two known abort points inside it (empty-tenant guard, catastrophic-failure
-# guard, which already restore-then-throw on their own) -- gets a chance to restore the
-# privacy setting before the script exits. Gated exactly like every other restore call site on
-# $RestorePrivacySetting: the standing no-auto-restore decision is untouchable
-# (engagements run the LOA multiple times and an unconditional restore would hash the
-# next run's UPNs) -- this wrap only makes the EXISTING opt-in more crash-safe, it does
-# not change default (no-switch) behavior at all. The two guards below flip
-# $ConnectionState.PrivacyChanged to $false immediately after their own restore attempt
-# (a hashtable mutation visible here since $ConnectionState is passed by reference) so
-# this catch can never fire a second, redundant restore behind a guard that already
-# handled it. Deliberately NOT reindented (the enclosed Stage 3-6 code is unchanged) to
-# keep this diff a pure wrap, not a restructure.
-try {
 
 # ==============================================================================
 # STAGE 3: DATA COLLECTION
@@ -543,18 +538,7 @@ if ($Lookups.M365App) { foreach ($entry in $Lookups.M365App.GetEnumerator()) { [
 # otherwise proceed to write empty CSV/XLSX/heatmap deliverables with a green "Complete"
 # banner and no non-zero exit signal for automation/CI to catch. Abort loudly instead.
 if ($allUPNs.Count -eq 0) {
-    # Restore privacy before aborting -- Connect-LOA may have already lowered
-    # displayConcealedNames for this run (Stage 2, well before this guard), and the
-    # normal restore point (COMPLETION, below) never runs once this throw unwinds
-    # the script. Gated on -RestorePrivacySetting like COMPLETION: engagements run
-    # the LOA multiple times and the setting takes time to propagate into the usage
-    # reports, so an automatic restore would hash the next run's UPNs.
-    if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
-        Restore-LOAPrivacySetting | Out-Null
-        # Flip so the Stage 3-6 crash-safe wrap's catch (which this throw unwinds into)
-        # never fires a second, redundant restore on top of this one.
-        $ConnectionState.PrivacyChanged = $false
-    }
+    # A requested privacy close-out runs in the Stage 3-6 finally this throw unwinds into.
     throw "ABORT: no users found in tenant inventory -- aborting. This likely indicates a Graph permission gap, wrong tenant connection, or an upstream data-collection failure."
 }
 
@@ -1350,28 +1334,7 @@ if ($scenarioErrorTotal -gt 0) {
 # param or a missing UserContext property), the per-user catch would silently swallow
 # all of them and we would write an empty report. Abort loudly instead.
 if ($userFailCount -gt 0 -and $userRows.Count -eq 0) {
-    # Restore privacy before aborting -- mirrors the empty-tenant guard above (Stage 4):
-    # Connect-LOA may have already lowered displayConcealedNames for this run, and the
-    # normal restore point (COMPLETION, further below) never runs once this throw unwinds
-    # the script. Gated on -RestorePrivacySetting like COMPLETION and the empty-tenant
-    # guard (engagements run the LOA multiple times and the setting takes time to
-    # propagate into the usage reports, so an automatic restore would hash the next
-    # run's UPNs). Narrowed documented residual (D4 task -- the Stage 3-6 crash-safe wrap
-    # opened after Stage 2 above now also catches any OTHER uncaught exception between
-    # Connect-LOA and the end of Stage 6, closing the gap this comment used to describe).
-    # This guard still restores inline rather than relying solely on that outer catch, so
-    # the restore happens as close to the failure as possible; it flips PrivacyChanged to
-    # $false below so the outer catch's own restore check is a no-op once this one has
-    # already run. What remains genuinely unrestorable even now: a non-terminating error
-    # that never unwinds the script, and the process being killed externally (Ctrl+C,
-    # task kill) -- both bypass try/catch entirely, an inherent limitation of any
-    # try/catch-based safety net that a wider wrap could not close.
-    if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
-        Restore-LOAPrivacySetting | Out-Null
-        # Flip so the Stage 3-6 crash-safe wrap's catch (which this throw unwinds into)
-        # never fires a second, redundant restore on top of this one.
-        $ConnectionState.PrivacyChanged = $false
-    }
+    # A requested privacy close-out runs in the Stage 3-6 finally this throw unwinds into.
     throw "ABORT: all $userFailCount user(s) failed per-user analysis -- no output rows produced. Check the WARN log entries above for the root cause."
 }
 
@@ -1649,46 +1612,40 @@ if (Test-Path $remediationDocScript) {
 
 }
 
-} catch {
-    # Closes the Stage 3-6 crash-safe privacy restore wrap opened after Stage 2 above.
-    # Any uncaught exception in Stages 3-6 that ISN'T one of the two inline abort guards
-    # (empty-tenant, catastrophic-failure -- both already restored and flipped
-    # PrivacyChanged to $false before their own throw, so this branch is a no-op for
-    # them) lands here. Same opt-in gate as every other restore call site; restore
-    # failures are swallowed with a WARN so they can never mask the real failure below.
-    if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
+} finally {
+    # PRIVACY CLOSE-OUT (opt-in), the one place the setting is restored. It runs when Stages 3-6 finished and
+    # when anything in them threw, before the session is disconnected, and whether or not THIS run made the
+    # names visible (an earlier run of the engagement may have). Without the switch nothing is written.
+    # A run that itself asked to make them visible says so, and then no first read excuses the change.
+    # Nothing here may throw, so an aborted run keeps its own error; a killed process still skips it.
+    if ($RestorePrivacySetting) {
         try {
-            Restore-LOAPrivacySetting | Out-Null
+            # The last item is the function's Boolean (a stray pipeline item before it is ignored); an empty
+            # or non-true result counts as unverified, so an unknown result can never read as success.
+            $privacyRestoreFailed = -not (@(Restore-LOAPrivacySetting -UnhideSentByThisRun:($ConnectionState.PrivacyUnhideSent -eq $true))[-1] -eq $true)
         } catch {
-            Write-Log "Crash-safe privacy restore failed" -Level WARN -ErrorRecord $_
+            $privacyRestoreFailed = $true
+            Write-Log "Privacy close-out failed" -Level ERROR -ErrorRecord $_
         }
-        $ConnectionState.PrivacyChanged = $false
+        if ($privacyRestoreFailed) {
+            Write-Host "  Privacy close-out unverified -- check displayConcealedNames manually: M365 admin center > Settings > Org settings > Reports." -ForegroundColor Red
+        }
     }
-    throw
 }
 
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
-# Restore the tenant report privacy setting ONLY when -RestorePrivacySetting was
-# passed (the engagement's final run). Default is to LEAVE it lowered: engagements
-# run the LOA multiple times, and displayConcealedNames changes take time to
-# propagate into Graph usage reports -- an automatic restore after every run made
-# the next run's reports come back with hashed UPNs (review 2026-07 S15).
-# True only when -RestorePrivacySetting was passed and the restore did not succeed; the close-out
-# gate below reads it.
-$privacyRestoreFailed = $false
-if ($ConnectionState.PrivacyChanged) {
-    if ($RestorePrivacySetting) {
-        # The last item is the function's Boolean (a stray pipeline item before it is ignored); an empty
-        # or non-true result counts as not restored, so an unknown result can never read as success.
-        $privacyRestoreFailed = -not (@(Restore-LOAPrivacySetting)[-1] -eq $true)
-    } else {
-        Write-Host "`n[i] Report privacy setting (displayConcealedNames) remains LOWERED for follow-up runs." -ForegroundColor Yellow
-        Write-Host "    On the engagement's final run, pass -RestorePrivacySetting to restore it (GDPR close-out)," -ForegroundColor Yellow
-        Write-Host "    or restore manually: M365 admin center > Settings > Org settings > Reports." -ForegroundColor Yellow
-        Write-Log "Report privacy setting left lowered (no -RestorePrivacySetting) -- restore on the engagement's final run"
-    }
+# With -RestorePrivacySetting the close-out already ran, in the finally above. Without the switch the
+# setting is deliberately LEFT as it is: engagements run the LOA multiple times, and
+# displayConcealedNames changes take time to propagate into Graph usage reports -- an automatic restore
+# after every run made the next run's reports come back with hashed UPNs (review 2026-07 S15). When
+# THIS run made the names visible, say so.
+if ($ConnectionState.PrivacyChanged -and -not $RestorePrivacySetting) {
+    Write-Host "`n[i] Report privacy setting (displayConcealedNames) remains LOWERED for follow-up runs." -ForegroundColor Yellow
+    Write-Host "    On the engagement's final run, pass -RestorePrivacySetting to restore it (GDPR close-out)," -ForegroundColor Yellow
+    Write-Host "    or restore manually: M365 admin center > Settings > Org settings > Reports." -ForegroundColor Yellow
+    Write-Log "Report privacy setting left lowered (no -RestorePrivacySetting) -- restore on the engagement's final run"
 }
 
 # Best-effort session cleanup (#23, v0.7->v0.8 CLI regression: the v0.7.1 monolith
@@ -1721,14 +1678,13 @@ if ($OutputProfile -eq 'Secure' -and $deliverableErrors.Count -gt 0) {
 }
 
 # Close-out gate for what must not end on the green banner: a Standard-profile Word deliverable
-# whose generator failed ($standardWordErrors) and a privacy restore that was attempted and
-# failed ($privacyRestoreFailed). It sits here, after the privacy close-out and the session
+# whose generator failed ($standardWordErrors) and a requested privacy close-out that could not be
+# verified ($privacyRestoreFailed). It sits here, after the privacy close-out and the session
 # disconnect, so those two always run first, and after the Secure incomplete block, so a Secure
-# run's own incomplete message wins. Restore-LOAPrivacySetting has already printed its manual-restore
-# warning by now, so the entry below only names the consequence.
+# run's own incomplete message wins (the close-out has already reported itself above).
 $closeOutErrors = [System.Collections.Generic.List[string]]::new($standardWordErrors)
 if ($privacyRestoreFailed) {
-    $closeOutErrors.Add('The report privacy setting could not be restored: displayConcealedNames is still lowered. Restore it manually (M365 admin center > Settings > Org settings > Reports).')
+    $closeOutErrors.Add('Privacy close-out unverified: the report privacy setting (displayConcealedNames) could not be confirmed as true. Check it manually (M365 admin center > Settings > Org settings > Reports).')
 }
 if ($closeOutErrors.Count -gt 0) {
     Write-Host "`n  Assessment run INCOMPLETE" -ForegroundColor Red

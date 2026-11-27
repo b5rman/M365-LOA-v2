@@ -6,7 +6,19 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- Every report is built from the selected audit run
+### Unreleased -- The privacy close-out is verified; every report is built from the selected audit run
+
+- With -RestorePrivacySetting, the audit now closes out the report privacy setting (displayConcealedNames) before it disconnects. It does this when the run completes and also when it stops with an error after connecting, such as when no users are found or every user fails analysis, whether or not this run changed the setting. Before, a final run that found names already visible restored nothing.
+
+- With the switch, a run that asked to make names visible always sends the change that hides them again, because a read taken soon after may still show the old value. Any other run reads the setting first and changes it only when names are visible. After a change, the run reads the setting back a limited number of times, waiting between reads.
+
+- The close-out counts as verified only when a read shows names hidden. Otherwise the run ends with the error "Privacy close-out unverified" and names the manual check: Microsoft 365 admin center > Settings > Org settings > Reports. A run that was already stopping, or a Secure-profile run whose deliverables were incomplete, keeps its own error and also reports the failed close-out. A verified close-out prints one confirmation line in both output profiles.
+
+- -KeepHashedUPNs only affects data collection. With both switches nothing is made visible and the close-out still runs; where names are already hidden it is one read and no change. Assessments, prices and permissions do not change.
+
+- Without -RestorePrivacySetting the audit leaves the setting as it is at the end of the run, as before. How long Microsoft takes to serve a changed setting has not been measured, so a close-out can end unverified although the change takes effect later. A run whose process is killed does no close-out. The change has not yet been tried against a live tenant.
+
+- Test gate: 17,958 passed / 0 failed / 2 skipped of 17,960 tests across 99 files.
 
 - Before, a report in an output folder holding several runs or two customers could take an input file from another run and show the other run's tenant name, licensing groups, Copilot trend, licence inventory or figures.
 

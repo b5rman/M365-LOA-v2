@@ -1,5 +1,9 @@
 # Connection.psm1 - Auth & Connection
 
+# The waits, in seconds, before each read that checks a privacy close-out. Graph can keep serving the old value after it
+# accepted the change, for a time that has not been measured: this bounds the checking and promises nothing about the service.
+$script:PrivacyReadbackWaitSeconds = @(0, 5, 10, 15, 30)
+
 function Connect-LOA {
     <#
     .SYNOPSIS
@@ -198,6 +202,8 @@ function Connect-LOA {
 
     # ── Unhide user data in reports ──
     $privacyChanged = $false
+    # Set before the request is sent: a change whose answer is lost may still have been applied. The close-out reads it.
+    $privacyUnhideSent = $false
     if (-not $KeepHashedUPNs) {
         Write-Host "`n[*] Checking report privacy setting ..." -ForegroundColor Yellow
         try {
@@ -207,6 +213,7 @@ function Connect-LOA {
                     Write-Host "  Unhiding user data in reports ..." -ForegroundColor Yellow
                     $body = @{ displayConcealedNames = $false } | ConvertTo-Json
                     # A successful SDK PATCH can emit a null pipeline item; only our connection state returns.
+                    $privacyUnhideSent = $true
                     [void](Invoke-GraphWithRetry -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
                         -Body $body -ContentType "application/json"
                     )
@@ -233,6 +240,7 @@ function Connect-LOA {
         ExoAvailable          = $exoAvailable
         ImportExcelAvailable  = $importExcelAvailable
         PrivacyChanged        = $privacyChanged
+        PrivacyUnhideSent     = $privacyUnhideSent
         TenantDisplayName     = $tenantDisplayName
         ClientId              = $ClientId
         TenantId              = $TenantId
@@ -240,35 +248,78 @@ function Connect-LOA {
     }
 }
 
+function Read-LoaNameConcealment {
+    <#
+    .SYNOPSIS
+        One read of the tenant report privacy setting: $true or $false only when Graph answered a real
+        Boolean displayConcealedNames, else $null (unknown). A failed request throws.
+    #>
+    $settings = Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings"
+    if ($settings -is [System.Collections.IDictionary] -and $settings['displayConcealedNames'] -is [bool]) {
+        return $settings['displayConcealedNames']
+    }
+    return $null
+}
+
 function Restore-LOAPrivacySetting {
     <#
     .SYNOPSIS
-        Restores the tenant report privacy setting (displayConcealedNames = true)
-        that Connect-LOA lowered for the run. GDPR-relevant: the unhidden state
-        must not outlive the audit. Best-effort -- on failure a prominent warning
-        tells the operator to restore manually.
+        Closes out the tenant report privacy setting: names concealed in usage reports
+        (displayConcealedNames = true), confirmed by reading the setting back. GDPR-relevant.
+    .DESCRIPTION
+        Reads the setting and PATCHes $true only when it reads $false. With -UnhideSentByThisRun it
+        PATCHes $true without a first read: Graph may still serve the old $true shortly after this run
+        asked to make the names visible, so such a read cannot excuse the change. After a PATCH it reads
+        the setting back, waiting between reads (PrivacyReadbackWaitSeconds). It returns one Boolean:
+        $true only after a read answered a real $true. A failed request, an answer without a Boolean, or
+        reads that never show $true return $false after one warning that names the manual check. It
+        closes out whether or not this run changed the setting: an earlier run of the engagement may have.
+    .PARAMETER UnhideSentByThisRun
+        This run sent the change that makes names visible, whatever answer came back (Connect-LOA's
+        PrivacyUnhideSent).
     #>
     [CmdletBinding()]
-    param()
+    param([switch]$UnhideSentByThisRun)
+    $step = 'reading the setting'
     try {
-        Write-Host "`n[*] Restoring report privacy setting (displayConcealedNames = true) ..." -ForegroundColor Yellow
-        $body = @{ displayConcealedNames = $true } | ConvertTo-Json
-        # A successful SDK PATCH can emit a null pipeline item; only the Boolean returns.
-        [void](Invoke-GraphWithRetry -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
-            -Body $body -ContentType "application/json"
-        )
-        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
-            Write-Verbose -Message "  Report privacy setting restored."
-        } else {
-            Write-Host "  Report privacy setting restored." -ForegroundColor Green
+        Write-Host "`n[*] Closing out the report privacy setting (displayConcealedNames = true) ..." -ForegroundColor Yellow
+        $concealed = $null
+        $reason = 'Graph answered without a true or false value for displayConcealedNames'
+        if (-not $UnhideSentByThisRun) { $concealed = Read-LoaNameConcealment }
+        if ($UnhideSentByThisRun -or ($concealed -is [bool] -and -not $concealed)) {
+            $step = 'changing the setting'
+            $body = @{ displayConcealedNames = $true } | ConvertTo-Json
+            # A successful SDK PATCH can emit a null pipeline item; only the Boolean returns.
+            [void](Invoke-GraphWithRetry -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
+                -Body $body -ContentType "application/json"
+            )
+            # An accepted change is not a measured one: only a later read that shows $true counts.
+            foreach ($wait in $script:PrivacyReadbackWaitSeconds) {
+                if ($wait -gt 0) { Start-Sleep -Seconds $wait }
+                try {
+                    $concealed = Read-LoaNameConcealment
+                    $reason = 'the change was accepted, but the last read did not show the names as concealed'
+                } catch {
+                    $concealed = $null
+                    $reason = "the change was accepted, but the setting could not be read back: $($_.Exception.Message)"
+                    Write-Log "Reading back the report privacy setting failed" -Level WARN -ErrorRecord $_
+                }
+                if ($concealed -eq $true) { break }
+            }
         }
-        Write-Log "Report privacy setting restored (displayConcealedNames = true)"
-        return $true
+        if ($concealed -eq $true) {
+            # Shown in both output profiles: the operator closing out an engagement has to see the confirmation.
+            Write-Host "  Report privacy setting verified: names are concealed in usage reports." -ForegroundColor Green
+            Write-Log "Report privacy setting verified (displayConcealedNames = true)"
+            return $true
+        }
     } catch {
-        Write-Log "Failed to restore report privacy setting" -Level ERROR -ErrorRecord $_
-        Write-Warning "Could not restore the tenant report privacy setting (displayConcealedNames). User names remain VISIBLE in usage reports -- restore manually: M365 admin center > Settings > Org settings > Reports, or PATCH /v1.0/admin/reportSettings with {displayConcealedNames:true}."
-        return $false
+        $reason = "$step failed: $($_.Exception.Message)"
+        Write-Log "Failed to close out the report privacy setting" -Level ERROR -ErrorRecord $_
     }
+    Write-Log "Privacy close-out unverified: $reason" -Level ERROR
+    Write-Warning "Privacy close-out unverified: $reason. User names may still be visible in usage reports. Check M365 admin center > Settings > Org settings > Reports and make sure names are concealed (displayConcealedNames = true)."
+    return $false
 }
 
 Export-ModuleMember -Function Connect-LOA, Restore-LOAPrivacySetting

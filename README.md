@@ -210,7 +210,7 @@ asks for it, and send that password by a different channel than the package.
 # Per-user debug logging, no heatmap
 .\Invoke-M365LOA.ps1 -VerboseLog -NoHeatmap
 
-# The engagement's final run: restore the tenant privacy setting at the end
+# The engagement's final run: close out the tenant privacy setting at the end (restore it and check it)
 .\Invoke-M365LOA.ps1 -RestorePrivacySetting
 ```
 
@@ -234,8 +234,8 @@ asks for it, and send that password by a different channel than the package.
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip the Security & Compliance stage (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | DEBUG-level logging per user and per scenario |
 | `-NoHeatmap` | Off | Skip the heatmap HTML |
-| `-RestorePrivacySetting` | Off | Restore the usage-report privacy setting (`displayConcealedNames = true`) at the end of the run. Use it only on the engagement's final run (see [Notes](#notes)) |
-| `-KeepHashedUPNs` | Off | Leave the usage-report privacy setting as it is, for a run where hidden user names are acceptable or required |
+| `-RestorePrivacySetting` | Off | Close out the usage-report privacy setting (`displayConcealedNames = true`) when the run completes, or aborts after connecting: it is turned back on if needed and read back. A close-out that cannot be verified fails the run. Use it only on the engagement's final run (see [Notes](#notes)) |
+| `-KeepHashedUPNs` | Off | Do not turn user-name hiding off while collecting, for a run where hidden user names are acceptable or required. With `-RestorePrivacySetting` too, nothing is unhidden and the close-out still runs |
 | `-PriorReportPath` | (none) | A previous run's main CSV, for the delta file |
 
 Two notes on the audit-log switches:
@@ -374,7 +374,7 @@ under the output folder, holding a `working` folder and a `deliverables` folder:
 `Secure` also prints a concise console (most progress lines go to the verbose stream or are not
 printed) and needs the ImportExcel module: without it the run stops before it connects. If a
 deliverable cannot be generated, the others are still tried and the run ends with an error after
-the usual cleanup (the privacy restore if requested, the disconnect), with the completed files
+the usual cleanup (the privacy close-out if requested, the disconnect), with the completed files
 left in `deliverables`. Under `Standard`, a Word document (file 13 or 15) that cannot be generated
 ends the run with `Assessment run INCOMPLETE`, a list of what failed and an error, after the CSVs,
 the workbook and the dashboard are written; a failed dashboard, customer workbook or remediation
@@ -514,13 +514,23 @@ LICENSE                                  # Licence terms
   engagement's *final* run to turn hiding back on, or restore it in the Microsoft 365 admin center.
   Leave `-RestorePrivacySetting` off on earlier runs: the change takes time to reach the usage
   reports, so restoring after every run would give hidden names on the next one.
+- **What the close-out does.** With `-RestorePrivacySetting` the run closes out before it
+  disconnects, whether or not this run turned hiding off, including when the audit aborts after
+  connecting. A run that itself asked to turn hiding off always sends the change to turn it on,
+  because a read taken soon after may still show the old value; any other run reads the setting and
+  changes it only if hiding is off. After a change it reads the setting back a limited number of
+  times, waiting between reads. Only a read that shows hiding on counts. Otherwise the run ends with an
+  error and says `Privacy close-out unverified`: check the setting by hand. The check covers the
+  setting itself; when the usage reports follow it is Microsoft's own timeline. A run whose process
+  is killed does no close-out.
 - **Closing out an engagement -- privacy and data-handling checklist.** The `output` folder of a
   run (CSVs, workbooks, the heatmap and remediation HTML, the two Word documents) is customer data,
   and so is the run log beside it -- both name real users, mailboxes and licence assignments.
   Before the engagement is handed off as complete:
   - Run the final assessment with `-RestorePrivacySetting` so `displayConcealedNames` is restored
-    (GDPR: the unhidden state should not outlive the engagement); if the run reports a restore
-    failure, check Microsoft 365 admin center > Settings > Org settings > Reports
+    (GDPR: the unhidden state should not outlive the engagement); if the run reports
+    `Privacy close-out unverified`, check Microsoft 365 admin center > Settings > Org settings >
+    Reports
   - Move or archive the `output` folder (CSVs, XLSX, HTML, Word documents, the run log) to wherever
     the engagement's customer data is kept, and remove it from any local or shared location it is
     not meant to stay in
