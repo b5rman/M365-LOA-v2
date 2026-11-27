@@ -20,7 +20,12 @@
     Zero changes to source LOA, heatmap, or Word report scripts.
 
 .PARAMETER OutputFolder
-    Path containing the LOA output files. The latest XLSX by LastWriteTime is used.
+    Path containing the LOA output files; the customer copy is written here. Without -SourceXlsx the latest XLSX in this
+    folder, by LastWriteTime, is the source.
+
+.PARAMETER SourceXlsx
+    The workbook of the run to copy. When given it must exist: the script stops with its name and never falls back to another
+    run's workbook. The audit passes the workbook of its own run.
 
 .EXAMPLE
     pwsh -File postprocess/M365-SummaryXLS.ps1 -OutputFolder ./output
@@ -28,7 +33,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string]$OutputFolder
+    [string]$OutputFolder,
+    [string]$SourceXlsx
 )
 
 Set-StrictMode -Version Latest
@@ -87,17 +93,25 @@ function ConvertTo-XlsxSafeRows {
     return , @($safe)
 }
 
-# ── Locate latest source XLSX ────────────────────────────────────────────────
-$sourceFiles = @(Get-ChildItem -Path $OutputFolder -Filter 'M365_LicenseOptimization_*.xlsx' |
-    Sort-Object LastWriteTime -Descending)
+# ── Locate the source XLSX ───────────────────────────────────────────────────
+if ($PSBoundParameters.ContainsKey('SourceXlsx')) {
+    # An explicit workbook names the run the caller chose; a missing or empty one stops here, never falls back to the newest.
+    if ([string]::IsNullOrWhiteSpace($SourceXlsx) -or -not (Test-Path -LiteralPath $SourceXlsx -PathType Leaf)) {
+        throw "Source workbook not found: '$SourceXlsx'"
+    }
+    $SourceXlsx = (Resolve-Path -LiteralPath $SourceXlsx).ProviderPath
+} else {
+    $sourceFiles = @(Get-ChildItem -LiteralPath $OutputFolder -Filter 'M365_LicenseOptimization_*.xlsx' |
+        Sort-Object LastWriteTime -Descending)
 
-if ($sourceFiles.Count -eq 0) {
-    Write-Error "No M365_LicenseOptimization_*.xlsx found in $OutputFolder"
-    return
+    if ($sourceFiles.Count -eq 0) {
+        Write-Error "No M365_LicenseOptimization_*.xlsx found in $OutputFolder"
+        return
+    }
+    $SourceXlsx = $sourceFiles[0].FullName
 }
-$sourceXlsx = $sourceFiles[0].FullName
 if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
-    Write-Host "[INFO] Source: $($sourceFiles[0].Name)" -ForegroundColor Cyan
+    Write-Host "[INFO] Source: $(Split-Path -Leaf $SourceXlsx)" -ForegroundColor Cyan
 }
 
 # ── Create customer-facing copy ──────────────────────────────────────────────
@@ -451,7 +465,7 @@ $changesApplied = 0
 # block, which removes the working copy.
 try {
 
-Copy-Item -Path $sourceXlsx -Destination $workXlsx -Force
+Copy-Item -LiteralPath $SourceXlsx -Destination $workXlsx -Force
 if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
     Write-Host "[INFO] Working copy: partial-M365_LicenseAssessment_$ts.xlsx (it becomes M365_LicenseAssessment_$ts.xlsx once every pass has finished)" -ForegroundColor Cyan
 }

@@ -1402,13 +1402,13 @@ Describe 'M365-AssessmentDoc.ps1 -- reconciled Word inputs and the Other table (
         $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6> $null
         $script:pr2Euro = [string][char]0x20AC
 
-        # The shipped parse, heatmap read and reconciliation (from the Resolve-RunFile helper up to the SKU-inventory
+        # The shipped parse, heatmap read and reconciliation (from the "Parsing:" line up to the SKU-inventory
         # load), run under StrictMode exactly as the script runs it. Returns @{ Result; Error }.
         function script:Invoke-Pr2DocPayload {
             param([string]$Folder, [string]$Summary)
-            $start = $script:docSrc.IndexOf('function Resolve-RunFile(')
+            $start = $script:docSrc.IndexOf('Write-Host "Parsing: $SummaryFile"')
             $end = $script:docSrc.IndexOf('Load SKU Inventory from CSV')
-            if ($start -lt 0 -or $end -le $start) { throw 'Could not locate the Resolve-RunFile / SKU-inventory anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness' }
+            if ($start -lt 0 -or $end -le $start) { throw 'Could not locate the Parsing / SKU-inventory anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness' }
             $block = $script:docSrc.Substring($start, $end - $start)
             $stamp = [regex]::Match([System.IO.Path]::GetFileName($Summary), '_(\d{8}_\d{6})\.txt$').Groups[1].Value
             $sb = [scriptblock]::Create("param(`$OutputFolder, `$SummaryFile, `$runStamp, `$CustomerName)`nSet-StrictMode -Version Latest`n`$ErrorActionPreference = 'Stop'`n" + $block + "`n`$result")
@@ -1862,7 +1862,9 @@ Describe 'M365-AssessmentDoc.ps1 -- a failed node run throws, and a failed npm i
         # REAL Install-LoaDocxPackage and its pin, cut out of the shipped module by AST so the install runs exactly as shipped, and an `npm`
         # function of its own, which is what the helper's `& npm` resolves to (a function in a test's scope is invisible to a module function);
         # it records each call as one JSON line in <fixture>\npm-calls.jsonl. The summary is the smallest one the parser takes (a
-        # historical input: no heatmap, nothing to reconcile).
+        # historical input: no heatmap, nothing to reconcile). Helpers, which the script reads the run's companions through, is loaded
+        # here from the repository: the script then loads none, so no second module named Helpers appears in the session.
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
         $script:docFinalizePath = "$PSScriptRoot\..\modules\DocxFinalize.psm1"
 
         function script:New-DocxFinalizeFixtureText {

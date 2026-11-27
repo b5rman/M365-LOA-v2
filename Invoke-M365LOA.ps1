@@ -1580,7 +1580,11 @@ if (-not $NoHeatmap) {
     if (Test-Path $heatmapScript) {
         Write-Host "  Generating heatmap dashboard ..." -ForegroundColor DarkGreen
         try {
-            & $heatmapScript -OutputFolder $OutputFolder -ReportPeriod $ReportPeriod
+            # Every post-processor below is handed THIS run's files: a shared output folder holds other runs too.
+            $_heatmapArgs = @{ OutputFolder = $OutputFolder; ReportCsv = $mainCsvPath; ReportPeriod = $ReportPeriod }
+            $_summaryCsvPath = Join-Path $OutputFolder "M365_ExecutiveSummary_$ts.csv"
+            if (Test-Path -LiteralPath $_summaryCsvPath -PathType Leaf) { $_heatmapArgs.SummaryCsv = $_summaryCsvPath }
+            & $heatmapScript @_heatmapArgs
             Write-Log "Heatmap generated successfully"
         } catch {
             Write-Log "Heatmap generation failed" -Level WARN -ErrorRecord $_
@@ -1594,7 +1598,7 @@ $summaryXlsScript = Join-Path $PSScriptRoot "postprocess\M365-SummaryXLS.ps1"
 if (Test-Path $summaryXlsScript) {
     Write-Host "  Generating customer-facing XLSX ..." -ForegroundColor DarkGreen
     try {
-        & $summaryXlsScript -OutputFolder $OutputFolder
+        & $summaryXlsScript -OutputFolder $OutputFolder -SourceXlsx (Join-Path $OutputFolder "M365_LicenseOptimization_$ts.xlsx")
         Write-Log "Customer-facing XLSX generated successfully"
     } catch {
         Write-Log "Customer-facing XLSX generation failed" -Level WARN -ErrorRecord $_
@@ -1607,7 +1611,7 @@ $assessmentDocScript = Join-Path $PSScriptRoot "postprocess\M365-AssessmentDoc.p
 if (Test-Path $assessmentDocScript) {
     Write-Host "  Generating assessment Word document ..." -ForegroundColor DarkGreen
     try {
-        & $assessmentDocScript -OutputFolder $OutputFolder -CustomerName $tenantDisplayName
+        & $assessmentDocScript -OutputFolder $OutputFolder -CustomerName $tenantDisplayName -SummaryFile (Join-Path $OutputFolder "M365_OptimizationSummary_$ts.txt")
         Write-Log "Assessment document generated successfully"
     } catch {
         Write-Log "Assessment document generation failed" -Level WARN -ErrorRecord $_
@@ -1621,7 +1625,7 @@ $remediationScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationPlan.p
 if (Test-Path $remediationScript) {
     Write-Host "  Generating remediation plan dashboard ..." -ForegroundColor DarkGreen
     try {
-        & $remediationScript -OutputFolder $OutputFolder -TenantName $tenantDisplayName
+        & $remediationScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -TenantName $tenantDisplayName
         Write-Log "Remediation plan dashboard generated successfully"
     } catch {
         Write-Log "Remediation plan generation failed" -Level WARN -ErrorRecord $_
@@ -1634,7 +1638,7 @@ $remediationDocScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationDoc
 if (Test-Path $remediationDocScript) {
     Write-Host "  Generating remediation proposal document ..." -ForegroundColor DarkGreen
     try {
-        & $remediationDocScript -OutputFolder $OutputFolder -CustomerName $tenantDisplayName
+        & $remediationDocScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -CustomerName $tenantDisplayName
         Write-Log "Remediation proposal document generated successfully"
     } catch {
         Write-Log "Remediation proposal generation failed" -Level WARN -ErrorRecord $_

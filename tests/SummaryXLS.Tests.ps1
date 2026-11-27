@@ -1401,7 +1401,7 @@ Describe 'M365-SummaryXLS.ps1 -- a pass that fails leaves no customer workbook u
         @{ Pass = 'the rename that follows the last pass'; Key = 'rename'; Break = 'move'; On = 1
             Site = '^Move-Item -LiteralPath \$workXlsx -Destination \$customerXlsx -Force$'; Reached = @('copy', 'rebuilt', 'removed'); NotReached = @('done') }
         @{ Pass = 'the copy of the source workbook, cut short'; Key = 'copy'; Break = 'copy'; On = 1
-            Site = '^Copy-Item -Path \$sourceXlsx -Destination \$workXlsx -Force$'; Reached = @(); NotReached = @('copy', 'rebuilt', 'removed', 'done') }
+            Site = '^Copy-Item -LiteralPath \$SourceXlsx -Destination \$workXlsx -Force$'; Reached = @(); NotReached = @('copy', 'rebuilt', 'removed', 'done') }
     ) {
         $folder = Join-Path $TestDrive ('sxls-fail-' + $Key)
         $source = New-FailRunFixture -Folder $folder

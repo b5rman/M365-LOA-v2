@@ -213,9 +213,26 @@ function ConvertTo-DemoAnonymizedPlan {
     return $clone
 }
 
+# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
+$repoRoot = Split-Path -Parent $PSScriptRoot
+# -DisableNameChecking on every repo-module import (see the orchestrator, which already
+# does this for all 12): Helpers exports Download-GraphReport / DownloadGraphReportNoPeriod,
+# and "Download" is not one of PowerShell's approved verbs, so importing it without the
+# switch prints a five-line "unapproved verbs" warning mid-run. The other two modules have
+# no unapproved verbs today -- the flag is on them for uniformity, so the rule is "every
+# repo-module import carries it" rather than a list someone has to keep current.
+# Helpers comes first: it carries the run-identity readers used below, and the engine's
+# dependency guard must later bind to THIS instance. Reuse the caller's Helpers instance so
+# its initialized run logger remains active.
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/Helpers.psm1'
+} else {
+    Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
+}
+
 # ── Resolve ReportCsv ────────────────────────────────────────────────────────────
 if (-not $ReportCsv) {
-    $candidates = @(Get-ChildItem -Path $OutputFolder -Filter 'M365_LicenseOptimization_*.csv' -ErrorAction SilentlyContinue |
+    $candidates = @(Get-ChildItem -LiteralPath $OutputFolder -Filter 'M365_LicenseOptimization_*.csv' -ErrorAction SilentlyContinue |
                     Where-Object { $_.Name -notmatch 'SkuInventory|ServicePlan' } |
                     Sort-Object LastWriteTime -Descending)
     if (-not $candidates) {
@@ -236,44 +253,27 @@ if ([System.IO.Path]::GetFileName($ReportCsv) -match '_(\d{8}_\d{6})\.csv$') {
 if (-not $runStamp) { $runStamp = (Get-Date).ToString('yyyyMMdd_HHmmss') }
 
 # ── Pair same-run SKU Inventory CSV ─────────────────────────────────────────────
-# Resolve-Path guards bare-filename relative paths passed via -ReportCsv
-$reportFolder = Split-Path -Parent (Resolve-Path -LiteralPath $ReportCsv)
-$skuCsvPath = $null
-$skuCandidates = @(Get-ChildItem -Path $reportFolder -Filter "M365_SkuInventory_$runStamp.csv" -ErrorAction SilentlyContinue)
-if ($skuCandidates) {
-    $skuCsvPath = $skuCandidates[0].FullName
-} else {
-    $skuCandidates = @(Get-ChildItem -Path $reportFolder -Filter 'M365_SkuInventory_*.csv' -ErrorAction SilentlyContinue |
-                       Sort-Object LastWriteTime -Descending)
-    if ($skuCandidates) {
-        $skuCsvPath = $skuCandidates[0].FullName
-        Write-Host "  WARN: No same-run SkuInventory for stamp $runStamp -- using $($skuCandidates[0].Name)" -ForegroundColor Yellow
-    }
+# The same run as the report, beside it, or none: another run's inventory would print its unassigned seats and their money.
+$skuCsvPath = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_SkuInventory' -Extension 'csv'
+if (-not $skuCsvPath -and $env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+    Write-Host "  No SKU inventory of this run beside the report -- unassigned-licence figures are left out" -ForegroundColor DarkGray
 }
 
 # ── Load CSVs ────────────────────────────────────────────────────────────────────
-$userRows = @(Import-Csv -Path $ReportCsv -Encoding UTF8)
+$userRows = @(Import-Csv -LiteralPath $ReportCsv -Encoding UTF8)
 $skuRows  = @()
-if ($skuCsvPath -and (Test-Path -LiteralPath $skuCsvPath)) {
-    $skuRows = @(Import-Csv -Path $skuCsvPath -Encoding UTF8)
+if ($skuCsvPath) {
+    $skuRows = @(Import-Csv -LiteralPath $skuCsvPath -Encoding UTF8)
 }
 
 # ── Tenant name derivation ──────────────────────────────────────────────────────
 # Priority: -TenantName param -> same-run ExecutiveSummary CSV (Tier=Overview, Category=Tenant)
-# -> fall back to 'M365 Tenant'.
+# -> fall back to 'M365 Tenant'. Never another run's summary: it would name another tenant.
 # KEEP IN SYNC with tenant-name derivation in M365-Heatmap.ps1.
 if (-not $TenantName) {
-    $sumCsv = $null
-    $sumCandidates = @(Get-ChildItem -Path $reportFolder -Filter "M365_ExecutiveSummary_$runStamp.csv" -ErrorAction SilentlyContinue)
-    if ($sumCandidates) {
-        $sumCsv = $sumCandidates[0].FullName
-    } else {
-        $sumCandidates = @(Get-ChildItem -Path $reportFolder -Filter 'M365_ExecutiveSummary_*.csv' -ErrorAction SilentlyContinue |
-                           Sort-Object LastWriteTime -Descending)
-        if ($sumCandidates) { $sumCsv = $sumCandidates[0].FullName }
-    }
-    if ($sumCsv -and (Test-Path -LiteralPath $sumCsv)) {
-        $sumRows = @(Import-Csv -Path $sumCsv -Encoding UTF8)
+    $sumCsv = Resolve-LoaRunCompanion -AnchorPath $ReportCsv -Prefix 'M365_ExecutiveSummary' -Extension 'csv'
+    if ($sumCsv) {
+        $sumRows = @(Import-Csv -LiteralPath $sumCsv -Encoding UTF8)
         $tenantRow = $sumRows | Where-Object { $_.'Tier' -eq 'Overview' -and $_.'Category' -eq 'Tenant' } | Select-Object -First 1
         if ($tenantRow) { $TenantName = [string]$tenantRow.'Users' }
     }
@@ -281,20 +281,6 @@ if (-not $TenantName) {
 }
 
 # ── Load RemediationEngine and build plan ───────────────────────────────────────
-# This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
-$repoRoot = Split-Path -Parent $PSScriptRoot
-# -DisableNameChecking on every repo-module import (see the orchestrator, which already
-# does this for all 12): Helpers exports Download-GraphReport / DownloadGraphReportNoPeriod,
-# and "Download" is not one of PowerShell's approved verbs, so importing it without the
-# switch prints a five-line "unapproved verbs" warning mid-run. The other two modules have
-# no unapproved verbs today -- the flag is on them for uniformity, so the rule is "every
-# repo-module import carries it" rather than a list someone has to keep current.
-# Reuse the caller's Helpers instance so its initialized run logger remains active.
-if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
-    Import-LoaMemoryModule 'modules/Helpers.psm1'
-} else {
-    Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
-}
 if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
     Import-LoaMemoryModule 'modules/RemediationEngine.psm1'
 } else {

@@ -64,10 +64,11 @@ function Invoke-LoaSecureReports {
     }
     try {
         Write-Verbose 'Generating customer-facing XLSX ...'
-        if (-not (Test-Path -LiteralPath (Join-Path $working "M365_LicenseOptimization_$Timestamp.xlsx") -PathType Leaf)) {
+        $sourceWorkbook = Join-Path $working "M365_LicenseOptimization_$Timestamp.xlsx"
+        if (-not (Test-Path -LiteralPath $sourceWorkbook -PathType Leaf)) {
             throw 'The detailed workbook was not generated; the customer workbook cannot be built.'
         }
-        Invoke-LoaSecureRenderer -Name 'M365-SummaryXLS' -ScriptRoot $ScriptRoot -Parameters @{OutputFolder=$working;ErrorAction='Stop'} | Out-Null
+        Invoke-LoaSecureRenderer -Name 'M365-SummaryXLS' -ScriptRoot $ScriptRoot -Parameters @{OutputFolder=$working;SourceXlsx=$sourceWorkbook;ErrorAction='Stop'} | Out-Null
         $workbooks = @(Get-ChildItem -LiteralPath $working -Filter 'M365_LicenseAssessment_*.xlsx' -File)
         if ($workbooks.Count -ne 1 -or $workbooks[0].Length -eq 0) {
             throw 'The customer workbook generator did not produce exactly one completed workbook.'

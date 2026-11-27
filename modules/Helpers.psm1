@@ -11639,7 +11639,58 @@ function Get-MailboxFlowRecencyNote {
 
 #endregion
 
+#region Run identity (the report post-processors)
+
+function Get-LoaRunStamp {
+    <#
+    .SYNOPSIS
+        The run stamp (yyyyMMdd_HHmmss) of an artifact the audit named, or $null.
+    .DESCRIPTION
+        Every file one audit run writes is named M365_<Kind>_<yyyyMMdd_HHmmss>.<ext>. Only that shape carries a run identity:
+        a custom name, a renamed copy or a "_DEMO" variant has none, so nothing is paired with it implicitly.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $name = [System.IO.Path]::GetFileName($Path)
+    if ($name -match '^M365_[A-Za-z]+_([0-9]{8}_[0-9]{6})\.[A-Za-z0-9]+$') { return $Matches[1] }
+    return $null
+}
+
+function Resolve-LoaRunCompanion {
+    <#
+    .SYNOPSIS
+        The file of the same audit run as a chosen primary artifact: its exact path, or $null.
+    .DESCRIPTION
+        Returns <Prefix>_<stamp>.<Extension> in the primary's own folder, where <stamp> is the primary's run stamp (Get-LoaRunStamp).
+        NEVER a file of another run: there is no search by file time and no wildcard, so a folder holding many runs cannot lend one
+        run's names or figures to another. $null when the primary carries no run stamp or the file does not exist; the caller omits
+        that section, or stops with the name it expected where the input is required.
+    .PARAMETER AnchorPath
+        The primary artifact the operator chose (a report CSV or a summary text), absolute or relative to the current location.
+    .PARAMETER Prefix
+        The companion's name up to the stamp, e.g. 'M365_ExecutiveSummary'.
+    .PARAMETER Extension
+        The companion's extension without the dot, e.g. 'csv'.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$AnchorPath,
+        [Parameter(Mandatory)][string]$Prefix,
+        [Parameter(Mandatory)][string]$Extension
+    )
+    $stamp = Get-LoaRunStamp -Path $AnchorPath
+    if (-not $stamp) { return $null }
+    $anchorFull = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($AnchorPath)
+    $candidate = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($anchorFull), "${Prefix}_$stamp.$Extension")
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    return $null
+}
+
+#endregion
+
 Export-ModuleMember -Function @(
+    'Get-LoaRunStamp',
+    'Resolve-LoaRunCompanion',
     'ConvertTo-CsvLine',
     'ConvertTo-CsvSafeValue',
     'ConvertTo-CsvSafeRows',
