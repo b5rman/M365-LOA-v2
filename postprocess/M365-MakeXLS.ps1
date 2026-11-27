@@ -3,8 +3,9 @@
     Standalone wrapper: generates M365_LicenseOptimization_*.xlsx from existing LOA CSV outputs.
 
 .DESCRIPTION
-    Discovers the latest CSV files in OutputFolder, loads them, and calls
-    Export-LicenseOptimizationXlsx (modules/ExcelWriter.psm1) to produce the XLSX.
+    Takes the newest M365_LicenseOptimization_<stamp>.csv in OutputFolder, reads the other CSVs of that SAME run only (the same
+    stamp in the name), and calls Export-LicenseOptimizationXlsx (modules/ExcelWriter.psm1) to produce the XLSX. The executive
+    summary of that run is required; a sheet whose CSV that run did not write is left out.
 
     Use this script to regenerate the XLSX post-hoc without re-running the full audit.
     During a live audit run, Invoke-M365LOA.ps1 calls ExcelWriter.psm1 directly.
@@ -25,40 +26,40 @@ $ErrorActionPreference = 'Stop'
 
 # This script lives in postprocess/; the repository resources it uses (modules, data, assets) are under the repository root.
 $repoRoot = Split-Path -Parent $PSScriptRoot
+# Helpers carries the run-identity readers (Resolve-LoaRunCompanion).
+Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
 Import-Module "$repoRoot\modules\ExcelWriter.psm1" -Force -DisableNameChecking
 
-# ── Locate latest CSVs ─────────────────────────────────────────────────────────
-function Get-LatestCsv ([string]$folder, [string]$pattern) {
-    $files = @(Get-ChildItem -Path $folder -Filter $pattern -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending)
-    if ($files.Count -eq 0) { return $null }
-    return $files[0].FullName
-}
-
-$mainCsv   = Get-LatestCsv $OutputFolder 'M365_LicenseOptimization_*.csv'
-$execCsv   = Get-LatestCsv $OutputFolder 'M365_ExecutiveSummary_*.csv'
-$skuCsv    = Get-LatestCsv $OutputFolder 'M365_SkuInventory_*.csv'
-$groupsCsv = Get-LatestCsv $OutputFolder 'M365_LicenseGroups_*.csv'
-$plansCsv  = Get-LatestCsv $OutputFolder 'M365_ServicePlanDetail_*.csv'
-
-if (-not $mainCsv) {
+# -- Locate the run: the newest report CSV, then that run's own files -------------
+# Only a canonical name carries a run identity, so a renamed or "_DEMO" copy is not taken as the report.
+$reports = @(Get-ChildItem -LiteralPath $OutputFolder -Filter 'M365_LicenseOptimization_*.csv' -ErrorAction SilentlyContinue |
+    Where-Object { Get-LoaRunStamp -Path $_.FullName } |
+    Sort-Object LastWriteTime -Descending)
+if ($reports.Count -eq 0) {
     Write-Error "No M365_LicenseOptimization_*.csv found in $OutputFolder"
     return
 }
+$mainCsv = $reports[0].FullName
+$ts = Get-LoaRunStamp -Path $mainCsv
+
+# Every other CSV is the same run's, never the newest of its kind: a run without group licensing has no groups CSV, and
+# another run's would put its groups into this workbook.
+$execCsv   = Resolve-LoaRunCompanion -AnchorPath $mainCsv -Prefix 'M365_ExecutiveSummary' -Extension 'csv'
+$skuCsv    = Resolve-LoaRunCompanion -AnchorPath $mainCsv -Prefix 'M365_SkuInventory' -Extension 'csv'
+$groupsCsv = Resolve-LoaRunCompanion -AnchorPath $mainCsv -Prefix 'M365_LicenseGroups' -Extension 'csv'
+$plansCsv  = Resolve-LoaRunCompanion -AnchorPath $mainCsv -Prefix 'M365_ServicePlanDetail' -Extension 'csv'
+
 if (-not $execCsv) {
-    Write-Error "No M365_ExecutiveSummary_*.csv found in $OutputFolder"
+    Write-Error "Executive summary of this run not found: M365_ExecutiveSummary_$ts.csv beside $([System.IO.Path]::GetFileName($mainCsv))"
     return
 }
-
-# Derive timestamp from main CSV filename
-$ts = [System.IO.Path]::GetFileNameWithoutExtension($mainCsv) -replace 'M365_LicenseOptimization_',''
 
 Write-Host "[INFO] Main CSV:    $([System.IO.Path]::GetFileName($mainCsv))" -ForegroundColor Cyan
 Write-Host "[INFO] Exec CSV:    $([System.IO.Path]::GetFileName($execCsv))" -ForegroundColor Cyan
 
 # Load in-memory data
-$userRows    = @(Import-Csv $mainCsv)
-$summaryRows = @(Import-Csv $execCsv)
+$userRows    = @(Import-Csv -LiteralPath $mainCsv)
+$summaryRows = @(Import-Csv -LiteralPath $execCsv)
 
 # Delegate to module
 $xlPath = Export-LicenseOptimizationXlsx `
@@ -71,5 +72,5 @@ $xlPath = Export-LicenseOptimizationXlsx `
     -Timestamp    $ts
 
 if ($xlPath) {
-    Write-Host "       Run postprocess/M365-SummaryXLS.ps1 -OutputFolder '$OutputFolder' to generate customer-facing copy." -ForegroundColor DarkGray
+    Write-Host "       Run postprocess/M365-SummaryXLS.ps1 -OutputFolder '$OutputFolder' -SourceXlsx '$xlPath' to generate customer-facing copy." -ForegroundColor DarkGray
 }

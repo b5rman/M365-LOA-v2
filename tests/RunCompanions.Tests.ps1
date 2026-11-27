@@ -146,17 +146,17 @@ BeforeAll {
         return $Root
     }
 
-    # Every marker of run B and of the decoys, names and figures. Digit groups are joined first, so a figure is found in
-    # any number format. Returns what was found; an empty result is the pass.
+    # Every marker of run B and of the decoys, names and figures. A figure is looked for as written and with its digit groups
+    # joined, so it is found in any number format. Returns what was found; an empty result is the pass.
     function script:Get-ForeignMarker {
         param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
         $found = [System.Collections.Generic.List[string]]::new()
         foreach ($word in @('Bravo', 'Bianca', 'runb.invalid', 'Decoy')) {
             if ($Text.IndexOf($word, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $found.Add($word) }
         }
-        $joined = [regex]::Replace($Text, "(?<=\d)[.,  ’'](?=\d)", '')
+        $joined = [regex]::Replace($Text, "(?<=\d)[.,$([char]0x00A0)$([char]0x202F)$([char]0x2019)'](?=\d)", '')
         foreach ($figure in @('7654321', '5555555', '3333333', '2222222', '4444444', '736296')) {
-            if ($joined -match "(?<!\d)$figure(?!\d)") { $found.Add($figure) }
+            if ($Text -match "(?<!\d)$figure(?!\d)" -or $joined -match "(?<!\d)$figure(?!\d)") { $found.Add($figure) }
         }
         return , @($found)
     }
@@ -393,6 +393,25 @@ Describe 'Run companions -- Word report selection rules' {
         "$($result.Error)" | Should -BeLike "*Summary file not found: *$(Split-Path $missing -Leaf)*"
     }
 
+    It 'loads Helpers itself and binds the run in a fresh session that has none' {
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'doc-fresh') -Newest 'B' -AParts @('Txt')
+        $script = New-DocFixtureRepo 'doc-repo-fresh'
+        Copy-Item -LiteralPath (Join-Path $script:repo 'modules\Helpers.psm1') -Destination (Join-Path (Split-Path -Parent (Split-Path -Parent $script)) 'modules')
+        $probe = Join-Path $TestDrive 'doc-fresh-probe.ps1'
+        Set-Content -LiteralPath $probe -Value @(
+            'param($Script, $Folder, $Summary)'
+            'function node { $global:LASTEXITCODE = 1 }'
+            '"helpers-before=$(@(Get-Module Helpers).Count)"'
+            'try { & $Script -OutputFolder $Folder -CustomerName ''Contoso'' -SummaryFile $Summary *> $null } catch { "stopped=$($_.Exception.Message)" }'
+        )
+        $log = (& pwsh -NoProfile -NonInteractive -File $probe $script $run.Root $run.TxtA 2>&1) -join "`n"
+        $log | Should -Match 'helpers-before=0' -Because $log
+        $log | Should -Match 'stopped=generate-report.js failed' -Because "the node stub fails after the payload is written: $log"
+        $payload = @(Get-ChildItem -LiteralPath $run.Root -Filter 'report_data_*.json' -File)
+        $payload.Count | Should -Be 1 -Because $log
+        (Get-ForeignMarker -Text (Get-Content -LiteralPath $payload[0].FullName -Raw -Encoding UTF8)) | Should -BeNullOrEmpty
+    }
+
     It 'still picks the newest summary and that run''s own companions when nothing is explicit' {
         $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'doc-discover') -Newest 'B' -AParts @('Txt', 'Heatmap')
         $result = Invoke-RunDoc -Script (New-DocFixtureRepo 'doc-repo-discover') -Parameters @{ OutputFolder = $run.Root; CustomerName = 'Contoso' }
@@ -543,6 +562,65 @@ Describe 'Run companions -- the customer workbook of a selected run' -Skip:(-not
         New-RunWorkbook -Path (Join-Path $out "M365_LicenseOptimization_$($script:stampB).xlsx") -Name 'Bianca Bravo'
         { & $script:xlsPath -OutputFolder $out -SourceXlsx '' *> $null } | Should -Throw
         @(Get-ChildItem -LiteralPath $out -Filter '*LicenseAssessment*').Count | Should -Be 0
+    }
+}
+
+Describe 'Run companions -- the workbook rebuilt by hand (MakeXLS)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        Import-Module ImportExcel -DisableNameChecking -Force
+        $script:makeXlsPath = Join-Path $script:repo 'postprocess\M365-MakeXLS.ps1'
+        # Every cell of every sheet as text, and the sheet names.
+        function script:Read-RunWorkbook {
+            param([string]$Path)
+            $package = Open-ExcelPackage -Path $Path
+            try {
+                $sheets = @($package.Workbook.Worksheets | ForEach-Object { $_.Name })
+                $cells = foreach ($sheet in $package.Workbook.Worksheets) {
+                    if (-not $sheet.Dimension) { continue }
+                    for ($r = 1; $r -le $sheet.Dimension.End.Row; $r++) {
+                        for ($c = 1; $c -le $sheet.Dimension.End.Column; $c++) { "$($sheet.Cells[$r, $c].Value)" }
+                    }
+                }
+                return @{ Sheets = $sheets; Text = (@($cells) -join ' | ') }
+            }
+            finally { Close-ExcelPackage $package -NoSave }
+        }
+    }
+
+    It 'reads the newest report''s own run: no groups, summary or inventory of another run or a decoy' {
+        # Run A is newest and has no group licensing; only the older run B wrote a groups CSV and an inventory.
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-own') -Newest 'A' -AParts @('Summary')
+        & $script:makeXlsPath -OutputFolder $run.Root *> $null
+        $book = Read-RunWorkbook -Path (Join-Path $run.Root "M365_LicenseOptimization_$($script:stampA).xlsx")
+        (Get-ForeignMarker -Text $book.Text) | Should -BeNullOrEmpty -Because 'the workbook belongs to run A'
+        $book.Text | Should -BeLike '*Alice Alpha*'
+        $book.Sheets | Should -Not -Contain 'Group Licensing' -Because 'run A wrote no groups CSV'
+        $book.Sheets | Should -Not -Contain 'SKU Inventory' -Because 'run A wrote no inventory CSV'
+    }
+
+    It 'includes the inventory the selected run did write' {
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-sku') -Newest 'A' -AParts @('Summary', 'Sku')
+        & $script:makeXlsPath -OutputFolder $run.Root *> $null
+        $book = Read-RunWorkbook -Path (Join-Path $run.Root "M365_LicenseOptimization_$($script:stampA).xlsx")
+        (Get-ForeignMarker -Text $book.Text) | Should -BeNullOrEmpty
+        $book.Sheets | Should -Contain 'SKU Inventory'
+        $book.Text | Should -BeLike '*Alpha Suite*'
+    }
+
+    It 'stops and names the expected executive summary instead of borrowing another run''s' {
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-no-summary') -Newest 'A' -AParts @()
+        { & $script:makeXlsPath -OutputFolder $run.Root *> $null } | Should -Throw "*M365_ExecutiveSummary_$($script:stampA).csv*"
+        @(Get-ChildItem -LiteralPath $run.Root -Filter '*.xlsx' -File).Count | Should -Be 0
+    }
+
+    It 'does not take a newer renamed copy as the report' {
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-demo') -Newest 'A' -AParts @('Summary')
+        $copy = Join-Path $run.Root "M365_LicenseOptimization_$($script:stampB)_DEMO.csv"
+        Copy-Item -LiteralPath $run.ReportB -Destination $copy
+        (Get-Item -LiteralPath $copy).LastWriteTimeUtc = [datetime]::new(2026, 6, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+        & $script:makeXlsPath -OutputFolder $run.Root *> $null
+        $book = Read-RunWorkbook -Path (Join-Path $run.Root "M365_LicenseOptimization_$($script:stampA).xlsx")
+        (Get-ForeignMarker -Text $book.Text) | Should -BeNullOrEmpty
     }
 }
 
