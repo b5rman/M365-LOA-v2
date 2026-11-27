@@ -1068,7 +1068,9 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $script:auditColumns = @(
             'Power Apps Launches', 'Power Apps Distinct', 'Power Apps Last Launch', 'Flow Authoring Events', 'Agent Interactions',
             'Agent Authoring Events', 'Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts',
-            'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions', 'Microsoft First-Party Agent Interactions'
+            'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions', 'Microsoft First-Party Agent Interactions',
+            # Not audit-log evidence: the routing marker of audit finding 01 (column 123), hidden on the same rule.
+            'Remediation Ineligible Tags'
         )
         $script:neighbourColumns = @('Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)', 'Archive Size (MB)', 'Unassessed Licence Cost (EUR)', 'Unassessed Licence Claimed (EUR)')
 
@@ -1137,13 +1139,13 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
     }
 
     It 'CONTROL: the internal workbook still carries all fourteen, together and in the CSV order, on every sheet that lists users' {
-        $script:auditColumns.Count | Should -Be 14 -Because 'non-vacuity: the thirteen of audit-log PR 1 and the first-party agent column'
+        $script:auditColumns.Count | Should -Be 15 -Because 'non-vacuity: the thirteen of audit-log PR 1, the first-party agent column and the routing marker'
         foreach ($sheet in @('User Report', 'Dormant', 'Compliance Gap', 'Guest Account Review')) {
             $headers = Get-SheetHeaders -Path $script:internalFile -Sheet $sheet
             $headers | Should -Not -BeNullOrEmpty -Because "non-vacuity: the internal workbook has a '$sheet' sheet"
             $first = [array]::IndexOf($headers, $script:auditColumns[0])
             $first | Should -BeGreaterThan 0 -Because "'$sheet' of the internal workbook must keep $($script:auditColumns[0])"
-            @($headers[$first..($first + 13)]) | Should -Be $script:auditColumns -Because "'$sheet' of the internal workbook keeps the fourteen together, in the CSV order"
+            @($headers[$first..($first + 14)]) | Should -Be $script:auditColumns -Because "'$sheet' of the internal workbook keeps the fourteen together, in the CSV order"
         }
     }
 
@@ -1151,7 +1153,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'User Report'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'User Report'
         @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer.Count | Should -Be ($internal.Count - 14)
+        $customer.Count | Should -Be ($internal.Count - 15)
         $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
     }
 
