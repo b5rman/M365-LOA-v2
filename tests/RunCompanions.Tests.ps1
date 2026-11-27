@@ -114,6 +114,16 @@ BeforeAll {
         if ($AParts -contains 'Heatmap') { $p.HeatmapA = Join-Run 'OptimizationHeatmap' $a 'html'; Write-RunHeatmapStub -Path $p.HeatmapA -Spend '1,234,567'; $p.AFiles.Add($p.HeatmapA) }
         if ($AParts -contains 'Sku') { $p.SkuA = Join-Run 'SkuInventory' $a 'csv'; Write-RunSkuCsv -Path $p.SkuA -Friendly 'Alpha Suite' -Available 3 -Monthly '10.00'; $p.AFiles.Add($p.SkuA) }
         if ($AParts -contains 'Plans') { $p.PlansA = Join-Run 'ServicePlanDetail' $a 'csv'; Write-RunPlanCsv -Path $p.PlansA -Name 'Alice Alpha' -Upn 'alice@runa.invalid'; $p.AFiles.Add($p.PlansA) }
+        if ($AParts -contains 'Groups') {
+            $p.GroupsA = Join-Run 'LicenseGroups' $a 'csv'
+            Write-RunCsv -Path $p.GroupsA -Rows @([PSCustomObject]@{ 'Group Name' = 'Alpha Only Group'; 'Membership Type' = 'Assigned'; 'Member Count' = '2'; 'Also Direct' = '0'; 'Assigned Licenses' = 'SPE_E3'; 'License Count' = '1' })
+            $p.AFiles.Add($p.GroupsA)
+        }
+        if ($AParts -contains 'Trend') {
+            $p.TrendA = Join-Run 'CopilotTrend' $a 'csv'
+            Write-RunCsv -Path $p.TrendA -Rows @([PSCustomObject]@{ 'Report Date' = '2099-01-01'; 'Any App Enabled Users' = '1111111'; 'Any App Active Users' = '1111111' })
+            $p.AFiles.Add($p.TrendA)
+        }
 
         $p.ReportB = Join-Run 'LicenseOptimization' $b 'csv'
         Write-RunCsv -Path $p.ReportB -Rows @(New-RunUserRow -Name 'Bianca Bravo' -Upn 'bianca@runb.invalid' -Savings '5555555')
@@ -272,6 +282,15 @@ Describe 'Run companions -- the dashboard of a selected run (newest files: run <
         $html | Should -BeLike '*Alpha Tenant*'
         $html | Should -BeLike '*Alice Alpha*'
         $html | Should -Match '1.234.567|1,234,567' -Because 'run A''s own total spend is the headline'
+    }
+
+    It 'reads the selected run''s own licensing groups, Copilot trend and SKU inventory' {
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive "hm-own-$Newest") -Newest $Newest -AParts @('Summary', 'Groups', 'Trend', 'Sku')
+        $html = Invoke-RunHeatmap -Parameters @{ ReportCsv = $run.ReportA; HtmlOutput = (Join-Path $run.Root 'a.html') }
+        (Get-ForeignMarker -Text $html) | Should -BeNullOrEmpty
+        $html | Should -BeLike '*Alpha Only Group*' -Because 'run A''s licensing groups belong in its dashboard'
+        $html | Should -BeLike '*1111111*' -Because 'run A''s Copilot trend belongs in its dashboard'
+        $html | Should -BeLike '*Alpha Suite*' -Because 'run A''s SKU inventory belongs in its dashboard'
     }
 
     It 'omits every section the selected run lacks, with no executive summary either' {
@@ -608,14 +627,16 @@ Describe 'Run companions -- the workbook rebuilt by hand (MakeXLS)' -Skip:(-not 
         $book.Sheets | Should -Not -Contain 'Service Plans' -Because 'run A wrote no service-plan CSV'
     }
 
-    It 'includes the inventory and service plans the selected run did write' {
-        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-sku') -Newest 'A' -AParts @('Summary', 'Sku', 'Plans')
+    It 'includes the inventory, groups and service plans the selected run did write' {
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-sku') -Newest 'A' -AParts @('Summary', 'Sku', 'Plans', 'Groups')
         & $script:makeXlsPath -OutputFolder $run.Root *> $null
         $book = Read-RunWorkbook -Path (Join-Path $run.Root "M365_LicenseOptimization_$($script:stampA).xlsx")
         (Get-ForeignMarker -Text $book.Text) | Should -BeNullOrEmpty
         $book.Sheets | Should -Contain 'SKU Inventory'
+        $book.Sheets | Should -Contain 'Group Licensing'
         $book.Sheets | Should -Contain 'Service Plans'
         $book.Text | Should -BeLike '*Alpha Suite*'
+        $book.Text | Should -BeLike '*Alpha Only Group*'
     }
 
     It 'stops and names the expected executive summary instead of borrowing another run''s' {
