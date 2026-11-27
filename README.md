@@ -348,7 +348,9 @@ postprocess/M365-MakeXLS.ps1 (reads the CSVs → rebuilds the XLSX without a new
 
 An output folder can hold many runs. Each post-processor, MakeXLS included, builds from one run:
 every other input comes from the same run as the chosen report or summary (the same time stamp in
-the file name, in the same folder), and a section whose file that run did not write is left out. Run
+the file name, in the same folder), and a section whose optional file that run did not write is left
+out. A missing required file stops the script and names it: a report or summary you pass, the
+workbook given with `-SourceXlsx`, and for MakeXLS the executive summary of the newest report. Run
 by hand, pick the run with `-ReportCsv` (dashboard and remediation), `-SummaryFile` (Word
 assessment) or `-SourceXlsx` (customer Excel); without it the newest file of that kind starts the
 report, and MakeXLS always starts from the newest report CSV. A file whose name was changed carries
