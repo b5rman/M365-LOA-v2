@@ -71,8 +71,11 @@ BeforeAll {
 
     # Connect-LOA's result once it reached the privacy check: ONE hashtable (no null item rode ahead of it) holding a real Boolean.
     function script:Assert-ConnectionResult {
-        param($Result, [bool]$PrivacyChanged)
+        param($Result, [bool]$PrivacyChanged, [bool]$UnhideSent)
         @($Result).Count | Should -Be 1 -Because 'a null pipeline item must not ride ahead of the connection hashtable'
+        $Result[0].ContainsKey('PrivacyUnhideSent') | Should -BeTrue
+        $Result[0]['PrivacyUnhideSent'] | Should -BeOfType [bool]
+        $Result[0]['PrivacyUnhideSent'] | Should -Be $UnhideSent
         $Result[0] | Should -BeOfType [hashtable]
         $Result[0].ContainsKey('PrivacyChanged') | Should -BeTrue
         $Result[0]['PrivacyChanged'] | Should -BeOfType [bool]
@@ -260,7 +263,7 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
 
             $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false)
 
-            Assert-ConnectionResult $connection -PrivacyChanged $true
+            Assert-ConnectionResult $connection -PrivacyChanged $true -UnhideSent $true
             Assert-ReportSettingsRequests -Get 1 -Patch 1 -PatchConcealed $false
             Should -Invoke -ModuleName Connection -CommandName Start-Sleep -ParameterFilter { $Seconds -eq 5 } -Times 1 -Exactly
         }
@@ -275,7 +278,7 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
 
             $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false)
 
-            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ConnectionResult $connection -PrivacyChanged $false -UnhideSent $false
             Assert-ReportSettingsRequests -Get 1 -Patch 0
         }
 
@@ -286,7 +289,7 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
 
             $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false -WarningVariable warned -WarningAction SilentlyContinue)
 
-            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ConnectionResult $connection -PrivacyChanged $false -UnhideSent $false
             Assert-ReportSettingsRequests -Get 1 -Patch 0
             @($warned).Count | Should -Be 1
             [string]$warned[0] | Should -Match 'Could not update privacy setting: simulated GET failure' -Because 'the failure that reached the catch is the helper''s'
@@ -303,7 +306,7 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
 
             $connection = @(Connect-LOA -Params $script:privacyParams -Confirm:$false -WarningVariable warned -WarningAction SilentlyContinue)
 
-            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ConnectionResult $connection -PrivacyChanged $false -UnhideSent $true
             Assert-ReportSettingsRequests -Get 1 -Patch 1 -PatchConcealed $false
             @($warned).Count | Should -Be 1
             [string]$warned[0] | Should -Match 'Could not update privacy setting: simulated PATCH failure' -Because 'the failure that reached the catch is the helper''s'
@@ -319,7 +322,7 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
 
             $connection = @(Connect-LOA -Params $script:privacyParams -WhatIf)
 
-            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ConnectionResult $connection -PrivacyChanged $false -UnhideSent $false
             Assert-ReportSettingsRequests -Get 1 -Patch 0
         }
 
@@ -332,7 +335,7 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
 
             $connection = @(Connect-LOA -Params $keepParams -Confirm:$false)
 
-            Assert-ConnectionResult $connection -PrivacyChanged $false
+            Assert-ConnectionResult $connection -PrivacyChanged $false -UnhideSent $false
             Assert-ReportSettingsRequests -Get 0 -Patch 0
         }
     }
@@ -366,8 +369,9 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
             }
 
             function script:Invoke-CloseOut {
+                param([switch]$UnhideSentByThisRun)
                 $warned = $null
-                $result = @(Restore-LOAPrivacySetting -WarningVariable warned -WarningAction SilentlyContinue)
+                $result = @(Restore-LOAPrivacySetting -UnhideSentByThisRun:$UnhideSentByThisRun -WarningVariable warned -WarningAction SilentlyContinue)
                 [pscustomobject]@{ Result = $result; Warnings = @($warned | ForEach-Object { [string]$_ }) }
             }
 
@@ -392,6 +396,37 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
             Assert-ReportSettingsRequests -Get 1 -Patch 0
             Assert-RestoreResult $closeOut.Result -Expected $true
             $closeOut.Warnings.Count | Should -Be 0
+        }
+
+        It 'sends the change without a first read when this run asked to unhide the names, since such a read may be old' {
+            Set-CloseOutTenant -Reads @($script:concealed)
+
+            $closeOut = Invoke-CloseOut -UnhideSentByThisRun
+
+            Assert-ReportSettingsRequests -Get 1 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $true
+            Assert-Waits -Seconds @()
+        }
+
+        It 'reads back after that change like any other, and returns false when it never shows' {
+            Set-CloseOutTenant -Reads @($script:visible, $script:visible, $script:visible, $script:visible, $script:visible)
+
+            $closeOut = Invoke-CloseOut -UnhideSentByThisRun
+
+            Assert-ReportSettingsRequests -Get 5 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $false
+            Assert-Waits -Seconds 5, 10, 15, 30
+            $closeOut.Warnings.Count | Should -Be 1
+        }
+
+        It 'returns false, naming the change, when the change this run owes is refused' {
+            Set-CloseOutTenant -Reads @() -Patch 'Throw'
+
+            $closeOut = Invoke-CloseOut -UnhideSentByThisRun
+
+            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $false
+            $closeOut.Warnings[0] | Should -Match '^Privacy close-out unverified: changing the setting failed: simulated PATCH failure'
         }
 
         It 'changes a visible setting and returns true after the read back shows true (PATCH answers <Patch>)' -ForEach @(

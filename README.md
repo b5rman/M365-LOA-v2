@@ -234,7 +234,7 @@ asks for it, and send that password by a different channel than the package.
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip the Security & Compliance stage (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | DEBUG-level logging per user and per scenario |
 | `-NoHeatmap` | Off | Skip the heatmap HTML |
-| `-RestorePrivacySetting` | Off | Close out the usage-report privacy setting (`displayConcealedNames = true`) when the run completes, or aborts after connecting: it is read, changed only if off, and read back. A close-out that cannot be verified fails the run. Use it only on the engagement's final run (see [Notes](#notes)) |
+| `-RestorePrivacySetting` | Off | Close out the usage-report privacy setting (`displayConcealedNames = true`) when the run completes, or aborts after connecting: it is turned back on if needed and read back. A close-out that cannot be verified fails the run. Use it only on the engagement's final run (see [Notes](#notes)) |
 | `-KeepHashedUPNs` | Off | Do not turn user-name hiding off while collecting, for a run where hidden user names are acceptable or required. With `-RestorePrivacySetting` too, nothing is unhidden and the close-out still runs |
 | `-PriorReportPath` | (none) | A previous run's main CSV, for the delta file |
 
@@ -514,10 +514,12 @@ LICENSE                                  # Licence terms
   engagement's *final* run to turn hiding back on, or restore it in the Microsoft 365 admin center.
   Leave `-RestorePrivacySetting` off on earlier runs: the change takes time to reach the usage
   reports, so restoring after every run would give hidden names on the next one.
-- **What the close-out does.** With `-RestorePrivacySetting` the run reads the setting before it
+- **What the close-out does.** With `-RestorePrivacySetting` the run closes out before it
   disconnects, whether or not this run turned hiding off, including when the audit aborts after
-  connecting. If hiding is off it turns it on and reads the setting back a limited number of times,
-  waiting between reads. Only a read that shows hiding on counts. Otherwise the run ends with an
+  connecting. A run that itself asked to turn hiding off always sends the change to turn it on,
+  because a read taken soon after may still show the old value; any other run reads the setting and
+  changes it only if hiding is off. After a change it reads the setting back a limited number of
+  times, waiting between reads. Only a read that shows hiding on counts. Otherwise the run ends with an
   error and says `Privacy close-out unverified`: check the setting by hand. The check covers the
   setting itself; when the usage reports follow it is Microsoft's own timeline. A run whose process
   is killed does no close-out.

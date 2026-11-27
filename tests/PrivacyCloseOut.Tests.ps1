@@ -123,7 +123,14 @@ function Invoke-MgGraphRequest {
     if ($Method -eq 'PATCH') {
         $wanted = [bool]($Body | ConvertFrom-Json).displayConcealedNames
         Add-Content -LiteralPath $env:LOA_STUB_LOG -Value "PATCH $wanted"
-        if (-not $wanted) { $tenant.concealed = $false; & $save; return }
+        if (-not $wanted) {
+            $tenant.concealed = $false
+            $tenant.servesOldTrue = $tenant.mode -in 'oldRead', 'answerLost'
+            & $save
+            if ($tenant.mode -eq 'answerLost') { throw 'stub: the answer to the change was lost' }
+            return
+        }
+        $tenant.servesOldTrue = $false
         if ($tenant.mode -eq 'patchFails') { throw 'stub: 403 on the report settings' }
         $tenant.closing = $true
         if ($tenant.mode -ne 'stale') { $tenant.concealed = $true }
@@ -137,6 +144,7 @@ function Invoke-MgGraphRequest {
     }
     $value = [bool]$tenant.concealed
     if ($tenant.closing -and $tenant.oldReads -gt 0) { $tenant.oldReads--; & $save; $value = $false }
+    if ($tenant.servesOldTrue) { $value = $true }
     Add-Content -LiteralPath $env:LOA_STUB_LOG -Value "GET $value"
     return @{ displayConcealedNames = $value }
 }
@@ -180,7 +188,7 @@ exit 0
         $script:runNumber = 0
         function script:Set-Tenant {
             param([Parameter(Mandatory)][string]$Path, [bool]$Concealed, [string]$Mode = 'ok')
-            @{ concealed = $Concealed; mode = $Mode; closing = $false; oldReads = 0 } | ConvertTo-Json | Set-Content -LiteralPath $Path
+            @{ concealed = $Concealed; mode = $Mode; closing = $false; oldReads = 0; servesOldTrue = $false } | ConvertTo-Json | Set-Content -LiteralPath $Path
         }
 
         # One run of the orchestrator. -TenantFile carries the tenant from one run to the next; without it each run gets its own.
@@ -262,7 +270,7 @@ exit 0
 
             $run.ExitCode | Should -Be 0 -Because $run.Output
             $run.Text | Should -Match $script:banner
-            $run.Calls -join ';' | Should -BeExactly 'GET True;PATCH False;GET False;PATCH True;GET True'
+            $run.Calls -join ';' | Should -BeExactly 'GET True;PATCH False;PATCH True;GET True' -Because 'a run that asked to unhide sends the change back without a first read'
             $run.Concealed | Should -BeTrue
             $run.Text | Should -Match 'Report privacy setting verified'
             $run.Text | Should -Not -Match 'remains LOWERED'
@@ -309,6 +317,21 @@ exit 0
             $second.Calls -join ';' | Should -BeExactly 'GET False;GET False;PATCH True;GET True' -Because 'one close-out: read, restore, read back'
             $second.Log | Should -Contain 'DISCONNECT'
             Assert-CallsWhileConnected $second
+        }
+    }
+
+    Context 'a run that made the names visible while Graph still serves the old value' {
+        It 'sends the change back and does not take the old read as proof (<Case>)' -ForEach @(
+            @{ Case = 'the audit aborts at once'; Mode = 'oldRead'; Fail = 'emptyDirectory'; Exit = 1 }
+            @{ Case = 'the audit completes'; Mode = 'oldRead'; Fail = ''; Exit = 0 }
+            @{ Case = 'the answer to the unhide change was lost'; Mode = 'answerLost'; Fail = ''; Exit = 0 }
+        ) {
+            $run = Invoke-CloseOutRun -Concealed $true -Switches 'RestorePrivacySetting' -Mode $Mode -Fail $Fail
+
+            $run.ExitCode | Should -Be $Exit -Because $run.Output
+            $run.Calls -join ';' | Should -BeExactly 'GET True;PATCH False;PATCH True;GET True'
+            $run.Concealed | Should -BeTrue
+            Assert-CallsWhileConnected $run
         }
     }
 

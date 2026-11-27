@@ -58,7 +58,8 @@ using module .\modules\Classes.psm1
     Close out the tenant report privacy setting: make sure names are concealed in usage reports
     (displayConcealedNames = true) and read the setting back. It runs once, before the Graph session is
     disconnected, when the audit completes and when it aborts after connecting, whether or not this run
-    made the names visible: it reads the setting, changes it only when it is off, and reads it back. A
+    made the names visible. A run that itself asked to make them visible always sends the change; any
+    other run reads the setting and changes it only when it is off. Either way it reads it back. A
     close-out that cannot be verified fails the run and names the manual check. The read confirms the
     setting itself; when existing and regenerated usage reports follow is on Microsoft's own timeline.
     OFF by default: LOA engagements run the audit multiple times, and the setting takes time to propagate
@@ -1615,12 +1616,13 @@ if (Test-Path $remediationDocScript) {
     # PRIVACY CLOSE-OUT (opt-in), the one place the setting is restored. It runs when Stages 3-6 finished and
     # when anything in them threw, before the session is disconnected, and whether or not THIS run made the
     # names visible (an earlier run of the engagement may have). Without the switch nothing is written.
+    # A run that itself asked to make them visible says so, and then no first read excuses the change.
     # Nothing here may throw, so an aborted run keeps its own error; a killed process still skips it.
     if ($RestorePrivacySetting) {
         try {
             # The last item is the function's Boolean (a stray pipeline item before it is ignored); an empty
             # or non-true result counts as unverified, so an unknown result can never read as success.
-            $privacyRestoreFailed = -not (@(Restore-LOAPrivacySetting)[-1] -eq $true)
+            $privacyRestoreFailed = -not (@(Restore-LOAPrivacySetting -UnhideSentByThisRun:($ConnectionState.PrivacyUnhideSent -eq $true))[-1] -eq $true)
         } catch {
             $privacyRestoreFailed = $true
             Write-Log "Privacy close-out failed" -Level ERROR -ErrorRecord $_
