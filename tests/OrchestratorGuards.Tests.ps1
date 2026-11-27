@@ -175,18 +175,7 @@ Describe 'Invoke-M365LOA.ps1 privacy-setting restore is opt-in (review 2026-07 S
         $script:orchestratorSource | Should -Match '\[switch\]\$RestorePrivacySetting'
     }
 
-    It 'Every Restore-LOAPrivacySetting call site is gated on $RestorePrivacySetting' {
-        # Two call shapes: the three abort-path sites pipe the Boolean to Out-Null; the COMPLETION site reads it into
-        # $privacyRestoreFailed ('@(Restore-LOAPrivacySetting)[-1]') so a failed restore cannot end on the green banner.
-        $calls = [regex]::Matches($script:orchestratorSource, 'Restore-LOAPrivacySetting(?: \| Out-Null|\)\[-1\])')
-        # empty-tenant abort path + catastrophic-failure abort path + COMPLETION + the D4
-        # Stage 3-6 crash-safe wrap's outer catch (added on top of the pre-existing 3).
-        $calls.Count | Should -Be 4
-        foreach ($m in $calls) {
-            $preceding = $script:orchestratorSource.Substring([math]::Max(0, $m.Index - 500), 500)
-            $preceding | Should -Match '\$RestorePrivacySetting' -Because 'an ungated restore would hash the next run''s UPNs'
-        }
-    }
+
 
     It 'Without the switch, the operator is told the setting remains lowered and how to close out' {
         $script:orchestratorSource | Should -Match 'remains LOWERED'
@@ -209,108 +198,60 @@ Describe 'Invoke-M365LOA.ps1 catastrophic-failure guard (source-shape assertions
         $summaryIdx | Should -BeGreaterThan $guardIdx
     }
 
-    It 'Restores privacy before the catastrophic-failure throw, gated on -RestorePrivacySetting AND PrivacyChanged (DR-017)' {
-        # Mirrors the empty-tenant guard above verbatim: this abort path unwinds the
-        # script past the normal COMPLETION restore point, so it needs its own gated
-        # restore call -- otherwise a run that fails every user leaves
-        # displayConcealedNames lowered with no way back short of a manual PATCH.
-        $guardIdx   = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
-        $restoreIdx = $script:orchestratorSource.IndexOf('Restore-LOAPrivacySetting | Out-Null', $guardIdx)
-        $throwIdx   = $script:orchestratorSource.IndexOf('throw "ABORT: all $userFailCount user(s) failed per-user analysis', $guardIdx)
-        $guardIdx   | Should -BeGreaterThan -1
-        $restoreIdx | Should -BeGreaterThan $guardIdx
-        $throwIdx   | Should -BeGreaterThan $restoreIdx -Because 'the restore must run before the throw unwinds the script'
-
-        $restoreGateWindow = $script:orchestratorSource.Substring($guardIdx, $restoreIdx - $guardIdx)
-        $restoreGateWindow | Should -Match '\$RestorePrivacySetting\s+-and\s+\$ConnectionState\.PrivacyChanged'
-    }
-
-    It 'Flips PrivacyChanged to $false after its own restore so the outer crash-safe wrap cannot double-restore (D4 task)' {
-        $guardIdx   = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
-        $restoreIdx = $script:orchestratorSource.IndexOf('Restore-LOAPrivacySetting | Out-Null', $guardIdx)
-        $throwIdx   = $script:orchestratorSource.IndexOf('throw "ABORT: all $userFailCount user(s) failed per-user analysis', $guardIdx)
-        $flipIdx    = $script:orchestratorSource.IndexOf('$ConnectionState.PrivacyChanged = $false', $restoreIdx)
-        $flipIdx | Should -BeGreaterThan $restoreIdx -Because 'must flip AFTER the restore call, not before'
-        $flipIdx | Should -BeLessThan $throwIdx -Because 'must flip before the throw unwinds into the outer wrap''s catch'
-    }
-
-    It 'Documents the NARROWED residual (D4 task): the Stage 3-6 crash-safe wrap now covers any other uncaught exception in that region' {
-        # Superseded (D4 task) the old "only the two known abort points restore privacy;
-        # a full rewrap was judged too high-churn" framing -- a Stage 3-6 crash-safe wrap
-        # now exists (opened after Stage 2, closed just before COMPLETION) and catches any
-        # OTHER uncaught exception between Connect-LOA and the end of Stage 6. This guard's
-        # own comment must describe that narrower reality, not the old, now-stale gap.
-        $guardIdx = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
-        $throwIdx = $script:orchestratorSource.IndexOf('throw "ABORT: all $userFailCount user(s) failed per-user analysis', $guardIdx)
-        $guardIdx | Should -BeGreaterThan -1
-        $throwIdx | Should -BeGreaterThan $guardIdx
-        $guardBlockComment = $script:orchestratorSource.Substring($guardIdx, $throwIdx - $guardIdx)
-        $guardBlockComment | Should -Match 'Narrowed documented residual'
-        $guardBlockComment | Should -Match 'Stage 3-6 crash-safe wrap'
-        # The old blanket claim ("any OTHER uncaught exception elsewhere in the script
-        # still skips the restore") must be gone -- that is no longer true.
-        $guardBlockComment | Should -Not -Match 'any OTHER uncaught exception\s+elsewhere in the script'
-    }
 }
 
-Describe 'Invoke-M365LOA.ps1 Stage 3-6 crash-safe privacy restore wrap (D8/D9, source-shape assertions)' {
-    # Per D4 task decisions D8 (opt-in catch-rethrow) + D9 (best-effort disconnect at
-    # COMPLETION only): the two pre-existing inline abort guards (empty-tenant,
-    # catastrophic-failure) already restore-then-throw on their own; this wrap makes the
-    # EXISTING -RestorePrivacySetting opt-in crash-safe for every OTHER uncaught exception
-    # in Stages 3-6 too, without changing default (no-switch) behavior at all.
-
-    It 'Opens a try block after Connect-LOA (Stage 2) and before Stage 3 begins' {
-        $connectIdx = $script:orchestratorSource.IndexOf('Write-Log "Connected to tenant:')
-        $tryIdx     = $script:orchestratorSource.IndexOf('try {', $connectIdx)
-        $stage3Idx  = $script:orchestratorSource.IndexOf('# STAGE 3: DATA COLLECTION')
-        $connectIdx | Should -BeGreaterThan -1
-        $tryIdx     | Should -BeGreaterThan $connectIdx
-        $stage3Idx  | Should -BeGreaterThan $tryIdx -Because 'the try block must open before Stage 3 starts, not inside it'
+Describe 'Invoke-M365LOA.ps1 privacy close-out wrap (AST assertions)' {
+    # One try holds everything after the connection, and its finally is the one place -RestorePrivacySetting is acted on. What a run then does,
+    # switch by switch and abort by abort, is pinned by behaviour in tests/PrivacyCloseOut.Tests.ps1; these Its pin the shape that behaviour rests on.
+    BeforeAll {
+        $commands = { param($Root, [string]$Name) @($Root.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -eq $Name }) }
+        $script:wrapCommands = $commands
+        $script:wraps = @($script:orchestratorAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $null -ne $n.Finally }, $true) |
+            Where-Object { @(& $commands $_.Finally 'Restore-LOAPrivacySetting').Count -gt 0 -and @(& $commands $_.Body 'Get-GraphReports').Count -gt 0 })
     }
 
-    It 'Closes the try block and rethrows (bare throw, not a re-wrapped exception) before the COMPLETION banner' {
-        $stage6Idx      = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
-        $completionIdx  = $script:orchestratorSource.IndexOf('# COMPLETION')
-        $stage6Idx     | Should -BeGreaterThan -1
-        $completionIdx | Should -BeGreaterThan $stage6Idx
-
-        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
-        $wrapTail | Should -Match '(?m)^\}\s*catch\s*\{' -Because 'the catch must close the try opened after Stage 2'
-        $wrapTail | Should -Match '(?m)^\s*throw\s*$' -Because 'must be a bare rethrow (no argument), preserving the original exception'
+    It 'is one try whose body holds Stages 3 to 6 and whose finally holds the close-out' {
+        $script:wraps.Count | Should -Be 1
+        $wrap = $script:wraps[0]
+        foreach ($name in 'Get-UnifiedAuditLogIngestionState', 'Get-GraphReports', 'Get-TenantSkuInventory', 'Build-UserContext', 'Export-LicenseOptimizationCsv', 'Invoke-LoaSecureReports', 'Export-LicenseOptimizationXlsx') {
+            @(& $script:wrapCommands $script:orchestratorAst $name).Count | Should -BeGreaterThan 0 -Because "non-vacuity: $name is called"
+            @(& $script:wrapCommands $wrap.Body $name).Count | Should -Be @(& $script:wrapCommands $script:orchestratorAst $name).Count -Because "every $name call runs under the close-out"
+        }
     }
 
-    It 'Gates its restore call on $RestorePrivacySetting AND $ConnectionState.PrivacyChanged, same as every other restore site' {
-        $stage6Idx     = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
-        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
-        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
-        $wrapTail | Should -Match '\$RestorePrivacySetting\s+-and\s+\$ConnectionState\.PrivacyChanged'
+    It 'has no catch, so an aborted audit ends with its own error' {
+        $script:wraps[0].CatchClauses.Count | Should -Be 0
     }
 
-    It 'Swallows a restore failure with a WARN log inside its own inner try/catch (restore errors never mask the original exception)' {
-        $stage6Idx     = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
-        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
-        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
-        $wrapTail | Should -Match 'try\s*\{\s*Restore-LOAPrivacySetting \| Out-Null\s*\}\s*catch\s*\{\s*Write-Log[^}]*-Level\s+WARN'
+    It 'opens straight after the connection: only the declaration of the close-out result lies between' {
+        $wrap = $script:wraps[0]
+        $statements = @($wrap.Parent.Statements)
+        $at = [array]::IndexOf($statements, $wrap)
+        $statements[$at - 1].Extent.Text | Should -BeExactly '$privacyRestoreFailed = $false'
+        $statements[$at - 2].Extent.Text | Should -Match '^\$ConnectionState = Connect-LOA '
     }
 
-    It 'Does not change behavior when -RestorePrivacySetting is not passed (the if-gate textually wraps the restore call, not the other way around)' {
-        # Regression guard against the standing no-auto-restore decision being weakened:
-        # every Restore-LOAPrivacySetting call site (asserted count = 4 in the "privacy-
-        # setting restore is opt-in" Describe block above, each individually gate-checked
-        # there via a preceding-500-chars window) must remain gated -- the wrap only adds
-        # crash-safety to the opt-in, it must never restore unconditionally. Here we assert
-        # ordering specifically within the wrap's own catch: the gate opens BEFORE the
-        # restore call and there is exactly one restore call in this region (so the gate
-        # cannot be a decoy elsewhere in the block with an ungated call slipped in after it).
-        $stage6Idx     = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
-        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
-        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
-        $gateIdx    = $wrapTail.IndexOf('if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged)')
-        $restoreIdx = $wrapTail.IndexOf('Restore-LOAPrivacySetting | Out-Null')
-        $gateIdx    | Should -BeGreaterThan -1
-        $restoreIdx | Should -BeGreaterThan $gateIdx
-        ([regex]::Matches($wrapTail, 'Restore-LOAPrivacySetting \| Out-Null')).Count | Should -Be 1
+    It 'closes before the session is disconnected' {
+        $disconnect = @(& $script:wrapCommands $script:orchestratorAst 'Disconnect-MgGraph')
+        $disconnect.Count | Should -Be 1
+        $disconnect[0].Extent.StartOffset | Should -BeGreaterThan $script:wraps[0].Extent.EndOffset
+    }
+
+    It 'acts on the switch alone, whether or not this run changed the setting, and cannot throw out of the finally' {
+        $statements = @($script:wraps[0].Finally.Statements)
+        $statements.Count | Should -Be 1
+        $statements[0] | Should -BeOfType ([System.Management.Automation.Language.IfStatementAst])
+        $statements[0].Clauses.Count | Should -Be 1
+        $statements[0].ElseClause | Should -BeNullOrEmpty
+        $statements[0].Clauses[0].Item1.Extent.Text | Should -BeExactly '$RestorePrivacySetting'
+        $call = @(& $script:wrapCommands $script:wraps[0].Finally 'Restore-LOAPrivacySetting')
+        $call.Count | Should -Be 1
+        $guard = $call[0].Parent
+        while ($null -ne $guard -and -not ($guard -is [System.Management.Automation.Language.TryStatementAst])) { $guard = $guard.Parent }
+        [object]::ReferenceEquals($guard, $script:wraps[0]) | Should -BeFalse -Because 'the call sits in its own try'
+        $guard.CatchClauses.Count | Should -Be 1
+        $guard.CatchClauses[0].Body.Extent.Text | Should -Match '\$privacyRestoreFailed = \$true' -Because 'an unexpected failure is an unverified close-out'
+        @($guard.CatchClauses[0].Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.ThrowStatementAst] }, $true)).Count | Should -Be 0
     }
 }
 
@@ -555,17 +496,18 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
         $compliance | Should -BeGreaterThan -1 -Because 'non-vacuity: the compliance stage call must be found'
         $preflight | Should -BeLessThan $compliance -Because 'the Security & Compliance PowerShell copy of Get-AdminAuditLogConfig always reports ingestion off'
     }
-    It 'Sits inside the Stage 3-6 crash-safe wrap, so an unexpected throw still gets the opt-in privacy restore' {
-        $connectIdx = $script:orchestratorSource.IndexOf('Write-Log "Connected to tenant:')
-        $wrapIdx = $script:orchestratorSource.IndexOf('try {', $connectIdx)
+    It 'Sits inside the Stage 3-6 wrap, so an unexpected throw still gets the opt-in privacy close-out' {
+        $declaredIdx = $script:orchestratorSource.IndexOf('$privacyRestoreFailed = $false')
+        $wrapIdx = $script:orchestratorSource.IndexOf('try {', $declaredIdx)
         $stage6Idx = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
-        $connectIdx | Should -BeGreaterThan -1; $wrapIdx | Should -BeGreaterThan $connectIdx; $stage6Idx | Should -BeGreaterThan $wrapIdx
+        $declaredIdx | Should -BeGreaterThan -1; $wrapIdx | Should -BeGreaterThan $declaredIdx; $stage6Idx | Should -BeGreaterThan $wrapIdx
         foreach ($anchor in 'Get-UnifiedAuditLogIngestionState -ExoConnected', 'Start-AuditLogQueries -ReportPeriod', 'Complete-AuditLogQueries -Handle') {
             $at = $script:orchestratorSource.IndexOf($anchor)
             $at | Should -BeGreaterThan $wrapIdx -Because "$anchor must come after the wrap opens"
             $at | Should -BeLessThan $stage6Idx -Because "$anchor must come before the wrap closes"
         }
     }
+
     It 'Stamps the fields after the context is built and before the scenarios run, outside the two Power BI blocks other Describes extract' {
         $loop = $script:orchestratorSource.IndexOf('foreach ($upn in $allUPNs)')
         $build = $script:orchestratorSource.IndexOf('$ctx = Build-UserContext')
@@ -2884,7 +2826,7 @@ $privacyRestoreFailed = $RestoreFailed
             try { & $runner $sink $Words $RestoreFailed 'C:\audit\output' } catch { $threw = $true; $message = $_.Exception.Message }
             [pscustomobject]@{ Threw = $threw; Message = $message; Host = @($sink.Host); Log = @($sink.Log) }
         }
-        $script:coPrivacyEntry = 'The report privacy setting could not be restored: displayConcealedNames is still lowered. Restore it manually (M365 admin center > Settings > Org settings > Reports).'
+        $script:coPrivacyEntry = 'Privacy close-out unverified: the report privacy setting (displayConcealedNames) could not be confirmed as true. Check it manually (M365 admin center > Settings > Org settings > Reports).'
 
         # The five dispatches, each found by the script variable it invokes: the nearest try that holds the call, its one catch, and what that catch does.
         $script:coDispatch = @{}
@@ -3052,33 +2994,29 @@ $privacyRestoreFailed = $RestoreFailed
         [bool](& $script:coGateRead $ifNode.Clauses[0].Item1 'RestorePrivacySetting') | Should -Be $Gates
     }
 
-    It 'keeps all four Restore-LOAPrivacySetting commands under an if that gates on $RestorePrivacySetting (the opt-in decision is untouched)' {
-        $script:coRestores.Count | Should -Be 4 -Because 'empty-tenant abort, catastrophic-failure abort, the Stage 3-6 crash-safe catch and the completion site; a fifth command is a new restore path that needs the owner'
-        foreach ($call in $script:coRestores) {
-            $chain = (& $script:coGatesOf $call).Chain
-            $conditions = ($chain | ForEach-Object { $_.ConditionText }) -join ' / '
-            $chain.Count | Should -BeGreaterThan 0 -Because ('the restore at line ' + $call.Extent.StartLineNumber + ' sits under no if at all')
-            @($chain | Where-Object { $_.Gates }).Count | Should -BeGreaterThan 0 -Because ('the restore at line ' + $call.Extent.StartLineNumber + ' is not under an if that reads $RestorePrivacySetting as a gate; its conditions: ' + $conditions)
-        }
-    }
-
-    It 'feeds $privacyRestoreFailed from the completion restore, inside if ($RestorePrivacySetting) nested in if ($ConnectionState.PrivacyChanged), and does not pipe the result to Out-Null' {
-        $script:coCompletionFeeds.Count | Should -Be 1 -Because 'exactly one assignment to $privacyRestoreFailed holds a Restore-LOAPrivacySetting command: the completion site'
-        $feed = $script:coCompletionFeeds[0]
-        $call = @($feed.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -eq 'Restore-LOAPrivacySetting' })[0]
-        $chain = (& $script:coGatesOf $call).Chain
-        $chain.Count | Should -Be 2 -Because 'under the opt-in if and the PrivacyChanged if, and under nothing else'
+    It 'keeps the one Restore-LOAPrivacySetting command under an if that gates on $RestorePrivacySetting (the opt-in decision is untouched)' {
+        $script:coRestores.Count | Should -Be 1 -Because 'the close-out in the Stage 3-6 finally; a second command is a new restore path that needs the owner'
+        $chain = (& $script:coGatesOf $script:coRestores[0]).Chain
+        $chain.Count | Should -Be 1 -Because 'under the opt-in if, and under nothing else'
         $chain[0].ConditionText | Should -BeExactly '$RestorePrivacySetting'
         $chain[0].Gates | Should -BeTrue
-        $chain[1].ConditionText | Should -BeExactly '$ConnectionState.PrivacyChanged'
+    }
+
+    It 'feeds $privacyRestoreFailed from that command, declared $false before the wrap, and does not pipe the result to Out-Null' {
+        $script:coCompletionFeeds.Count | Should -Be 1 -Because 'exactly one assignment to $privacyRestoreFailed holds a Restore-LOAPrivacySetting command'
+        $feed = $script:coCompletionFeeds[0]
+        $call = @($feed.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -eq 'Restore-LOAPrivacySetting' })[0]
         $call.Parent | Should -BeOfType ([System.Management.Automation.Language.PipelineAst])
         $call.Parent.PipelineElements.Count | Should -Be 1 -Because 'the result goes nowhere but the read: no Out-Null or any other pipe'
         @($feed.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -in @('Out-Null', 'Out-Default', 'Out-Host', 'Out-String') }).Count | Should -Be 0
 
-        $script:coRestoreInitial.Count | Should -Be 1 -Because '$privacyRestoreFailed is declared $false once, so an unrequested restore reads as not failed'
+        $script:coRestoreInitial.Count | Should -Be 1 -Because '$privacyRestoreFailed is declared $false once, so an unrequested close-out reads as not failed'
         $initial = $script:coRestoreInitial[0]
-        $initial.Extent.EndOffset | Should -BeLessOrEqual $chain[1].IfNode.Extent.StartOffset -Because 'declared before the PrivacyChanged if'
-        [object]::ReferenceEquals($initial.Parent, $chain[1].IfNode.Parent) | Should -BeTrue -Because 'in the same statement list, so no branch skips the declaration'
+        $wrap = $feed.Parent
+        while ($null -ne $wrap -and -not ($wrap -is [System.Management.Automation.Language.TryStatementAst] -and $null -ne $wrap.Finally)) { $wrap = $wrap.Parent }
+        $wrap | Should -Not -BeNullOrEmpty
+        $initial.Extent.EndOffset | Should -BeLessOrEqual $wrap.Extent.StartOffset -Because 'declared before the try whose finally closes out'
+        [object]::ReferenceEquals($initial.Parent, $wrap.Parent) | Should -BeTrue -Because 'in the same statement list, so no branch skips the declaration'
     }
 
     It 'reads the completion restore as restored only for $true: <Case>' -ForEach @(

@@ -1,5 +1,6 @@
 # Connection.Tests.ps1 -- the Graph report-settings PATCH has no response body, and every report-settings request
-# (the unhide GET and PATCH in Connect-LOA, the restore PATCH) goes through Invoke-GraphWithRetry, never the raw SDK cmdlet.
+# (the unhide GET and PATCH in Connect-LOA, the close-out reads and restore PATCH) goes through Invoke-GraphWithRetry, never the
+# raw SDK cmdlet. Restore-LOAPrivacySetting answers $true only after a read showed displayConcealedNames = true.
 
 BeforeAll {
     $script:connectionModulePath = Join-Path $PSScriptRoot '..\modules\Connection.psm1'
@@ -337,51 +338,171 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
     }
 
     Context 'Restore-LOAPrivacySetting' {
-        It 'sends one PATCH with displayConcealedNames true through the helper, never through the raw SDK cmdlet' {
+        BeforeEach {
             InModuleScope Connection {
-                Mock Invoke-GraphWithRetry {}
+                # The tenant as a script of answers: each GET takes the next one ('throw' fails that read), a PATCH answers or fails as set.
+                $script:closeOutReads = [System.Collections.Generic.Queue[object]]::new()
+                $script:closeOutPatch = 'Null'
+                Mock Invoke-GraphWithRetry {
+                    if ($Method -eq 'PATCH') {
+                        if ($script:closeOutPatch -eq 'Throw') { throw 'simulated PATCH failure' }
+                        if ($script:closeOutPatch -eq 'Object') { return @{ displayConcealedNames = $true } }
+                        return , $null
+                    }
+                    if ($Method -ne 'GET') { throw "unexpected Graph method: $Method" }
+                    if ($script:closeOutReads.Count -eq 0) { throw 'unexpected extra read' }
+                    $answer = $script:closeOutReads.Dequeue()
+                    if ($answer -is [string] -and $answer -eq 'throw') { throw 'simulated GET failure' }
+                    return $answer
+                }
             }
 
-            $result = @(Restore-LOAPrivacySetting)
+            function script:Set-CloseOutTenant {
+                param([object[]]$Reads, [ValidateSet('Null', 'Object', 'Throw')][string]$Patch = 'Null')
+                InModuleScope Connection -Parameters @{ Reads = $Reads; Patch = $Patch } {
+                    foreach ($read in $Reads) { $script:closeOutReads.Enqueue($read) }
+                    $script:closeOutPatch = $Patch
+                }
+            }
 
-            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true
-            Assert-RestoreResult $result -Expected $true
+            function script:Invoke-CloseOut {
+                $warned = $null
+                $result = @(Restore-LOAPrivacySetting -WarningVariable warned -WarningAction SilentlyContinue)
+                [pscustomobject]@{ Result = $result; Warnings = @($warned | ForEach-Object { [string]$_ }) }
+            }
+
+            function script:Assert-Waits {
+                param([int[]]$Seconds)
+                foreach ($wait in $Seconds) {
+                    $expectedWait = $wait
+                    Should -Invoke -ModuleName Connection -CommandName Start-Sleep -ParameterFilter { $Seconds -eq $expectedWait } -Times 1 -Exactly
+                }
+                Should -Invoke -ModuleName Connection -CommandName Start-Sleep -Times $Seconds.Count -Exactly
+            }
+
+            $script:visible = @{ displayConcealedNames = $false }
+            $script:concealed = @{ displayConcealedNames = $true }
         }
 
-        It 'returns exactly one Boolean true when the helper emits a null item' {
-            InModuleScope Connection {
-                Mock Invoke-GraphWithRetry { return ,$null }
-            }
+        It 'only reads a setting that is already concealed, and returns true' {
+            Set-CloseOutTenant -Reads @($script:concealed)
 
-            $result = @(Restore-LOAPrivacySetting)
+            $closeOut = Invoke-CloseOut
 
-            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true  # the control: the helper did run, so the null item was emitted
-            Assert-RestoreResult $result -Expected $true
+            Assert-ReportSettingsRequests -Get 1 -Patch 0
+            Assert-RestoreResult $closeOut.Result -Expected $true
+            $closeOut.Warnings.Count | Should -Be 0
         }
 
-        It 'returns exactly one Boolean true when the helper emits a hashtable' {
-            InModuleScope Connection {
-                Mock Invoke-GraphWithRetry { return @{ displayConcealedNames = $true } }
-            }
+        It 'changes a visible setting and returns true after the read back shows true (PATCH answers <Patch>)' -ForEach @(
+            @{ Patch = 'Null' }
+            @{ Patch = 'Object' }
+        ) {
+            Set-CloseOutTenant -Reads @($script:visible, $script:concealed) -Patch $Patch
 
-            $result = @(Restore-LOAPrivacySetting)
+            $closeOut = Invoke-CloseOut
 
-            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true  # the control: the helper did run, so the hashtable was emitted
-            Assert-RestoreResult $result -Expected $true
+            Assert-ReportSettingsRequests -Get 2 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $true
+            Assert-Waits -Seconds @()
         }
 
-        It 'returns exactly one Boolean false and warns, without throwing, when the helper throws' {
-            InModuleScope Connection {
-                Mock Invoke-GraphWithRetry { throw 'simulated PATCH failure' }
-            }
+        It 'waits longer between reads until the new value is served' {
+            Set-CloseOutTenant -Reads @($script:visible, $script:visible, $script:visible, $script:concealed)
 
-            $result = @(Restore-LOAPrivacySetting -WarningVariable warned -WarningAction SilentlyContinue)
+            $closeOut = Invoke-CloseOut
 
-            Assert-ReportSettingsRequests -Get 0 -Patch 1 -PatchConcealed $true
-            Assert-RestoreResult $result -Expected $false
-            @($warned).Count | Should -Be 1
-            [string]$warned[0] | Should -Match 'Could not restore the tenant report privacy setting'
-            Should -Invoke -ModuleName Connection -CommandName Write-Log -ParameterFilter { $Level -eq 'ERROR' -and $Message -eq 'Failed to restore report privacy setting' -and $ErrorRecord.Exception.Message -eq 'simulated PATCH failure' } -Times 1 -Exactly
+            Assert-ReportSettingsRequests -Get 4 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $true
+            Assert-Waits -Seconds 5, 10
+        }
+
+        It 'returns false when an accepted change never shows in a read back' {
+            Set-CloseOutTenant -Reads @($script:visible, $script:visible, $script:visible, $script:visible, $script:visible, $script:visible)
+
+            $closeOut = Invoke-CloseOut
+
+            Assert-ReportSettingsRequests -Get 6 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $false
+            Assert-Waits -Seconds 5, 10, 15, 30
+            $closeOut.Warnings.Count | Should -Be 1
+            $closeOut.Warnings[0] | Should -Match '^Privacy close-out unverified: the change was accepted, but the last read did not show the names as concealed\.'
+            $closeOut.Warnings[0] | Should -Match 'may still be visible' -Because 'the state of the tenant is not inferred'
+            $closeOut.Warnings[0] | Should -Match 'Settings > Org settings > Reports'
+            Should -Invoke -ModuleName Connection -CommandName Write-Log -ParameterFilter { $Level -eq 'ERROR' -and $Message -like 'Privacy close-out unverified:*' } -Times 1 -Exactly
+        }
+
+        It 'keeps reading after a read back that fails' {
+            Set-CloseOutTenant -Reads @($script:visible, 'throw', $script:concealed)
+
+            $closeOut = Invoke-CloseOut
+
+            Assert-ReportSettingsRequests -Get 3 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $true
+            $closeOut.Warnings.Count | Should -Be 0
+        }
+
+        It 'returns false when no read back succeeds, and says why' {
+            Set-CloseOutTenant -Reads @($script:visible, 'throw', 'throw', 'throw', 'throw', 'throw')
+
+            $closeOut = Invoke-CloseOut
+
+            Assert-ReportSettingsRequests -Get 6 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $false
+            $closeOut.Warnings.Count | Should -Be 1
+            $closeOut.Warnings[0] | Should -Match 'could not be read back: simulated GET failure'
+        }
+
+        It 'accepts only a real Boolean as a read back: <Case>' -ForEach @(
+            @{ Case = 'the text True'; Answer = @{ displayConcealedNames = 'True' } }
+            @{ Case = 'no property'; Answer = @{} }
+        ) {
+            Set-CloseOutTenant -Reads @($script:visible, $Answer, $Answer, $Answer, $Answer, $Answer)
+
+            $closeOut = Invoke-CloseOut
+
+            Assert-ReportSettingsRequests -Get 6 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $false
+        }
+
+        It 'changes nothing and returns false when the first read does not say true or false: <Case>' -ForEach @(
+            @{ Case = 'no property'; Answer = @{} }
+            @{ Case = 'the text False'; Answer = @{ displayConcealedNames = 'False' } }
+            @{ Case = 'a number'; Answer = @{ displayConcealedNames = 0 } }
+            @{ Case = 'a null value'; Answer = @{ displayConcealedNames = $null } }
+            @{ Case = 'no body'; Answer = $null }
+        ) {
+            Set-CloseOutTenant -Reads @(, $Answer)
+
+            $closeOut = Invoke-CloseOut
+
+            Assert-ReportSettingsRequests -Get 1 -Patch 0
+            Assert-RestoreResult $closeOut.Result -Expected $false
+            $closeOut.Warnings.Count | Should -Be 1
+            $closeOut.Warnings[0] | Should -Match 'without a true or false value'
+        }
+
+        It 'changes nothing and returns false, without throwing, when the first read fails' {
+            Set-CloseOutTenant -Reads @('throw')
+
+            $closeOut = Invoke-CloseOut
+
+            Assert-ReportSettingsRequests -Get 1 -Patch 0
+            Assert-RestoreResult $closeOut.Result -Expected $false
+            $closeOut.Warnings.Count | Should -Be 1
+            $closeOut.Warnings[0] | Should -Match '^Privacy close-out unverified: reading the setting failed: simulated GET failure'
+            Should -Invoke -ModuleName Connection -CommandName Write-Log -ParameterFilter { $Level -eq 'ERROR' -and $ErrorRecord.Exception.Message -eq 'simulated GET failure' } -Times 1 -Exactly
+        }
+
+        It 'returns false without reading back, and without throwing, when the change is refused' {
+            Set-CloseOutTenant -Reads @($script:visible) -Patch 'Throw'
+
+            $closeOut = Invoke-CloseOut
+
+            Assert-ReportSettingsRequests -Get 1 -Patch 1 -PatchConcealed $true
+            Assert-RestoreResult $closeOut.Result -Expected $false
+            $closeOut.Warnings.Count | Should -Be 1
+            $closeOut.Warnings[0] | Should -Match '^Privacy close-out unverified: changing the setting failed: simulated PATCH failure'
         }
     }
 }
@@ -389,7 +510,7 @@ Describe 'Report-settings requests go through Invoke-GraphWithRetry' {
 Describe 'Connection.psm1 sends every report-settings request through Invoke-GraphWithRetry' {
     # The scan reads the arguments written in each command. A URI built in a variable first is outside its reach; on the paths the tests above
     # drive, the raw-cmdlet tripwire (never called with a reportSettings URI) sees that spelling at run time.
-    It 'has no Invoke-MgGraphRequest command naming reportSettings and exactly three Invoke-GraphWithRetry commands that do' {
+    It 'has no Invoke-MgGraphRequest command naming reportSettings and exactly four Invoke-GraphWithRetry commands that do' {
         Test-Path -LiteralPath $script:connectionModulePath | Should -BeTrue -Because 'the control: the module file was found'
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:connectionModulePath, [ref]$null, [ref]$parseErrors)
@@ -398,7 +519,7 @@ Describe 'Connection.psm1 sends every report-settings request through Invoke-Gra
         $commandNames | Should -Contain 'Connect-MgGraph' -Because 'the control: the scan read the commands of the file'
         $commandNames.Count | Should -BeGreaterThan 10
         @(Get-ReportSettingsCommands -Ast $ast -CommandName 'Invoke-MgGraphRequest').Count | Should -Be 0 -Because 'a raw SDK request skips the retry on throttling and server errors that Invoke-GraphWithRetry gives every Graph call'
-        @(Get-ReportSettingsCommands -Ast $ast -CommandName 'Invoke-GraphWithRetry').Count | Should -Be 3 -Because 'the unhide GET and PATCH in Connect-LOA and the restore PATCH in Restore-LOAPrivacySetting'
+        @(Get-ReportSettingsCommands -Ast $ast -CommandName 'Invoke-GraphWithRetry').Count | Should -Be 4 -Because 'the unhide GET and PATCH in Connect-LOA, the close-out read and its restore PATCH'
     }
 
     It 'control: the scan flags a raw reportSettings request however it is spelled and counts a helper call as a helper call' {
