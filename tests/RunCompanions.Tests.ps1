@@ -84,6 +84,11 @@ BeforeAll {
         )
     }
 
+    function script:Write-RunPlanCsv {
+        param([string]$Path, [string]$Name, [string]$Upn)
+        Write-RunCsv -Path $Path -Rows @([PSCustomObject]@{ 'UserPrincipalName' = $Upn; 'DisplayName' = $Name; 'Department' = 'IT'; 'SkuPartNumber' = 'SPE_E3'; 'ProvisioningStatus' = 'Success'; 'ServicePlanName' = 'EXCHANGE_S_ENTERPRISE' })
+    }
+
     # The two-run folder. -AParts names which OPTIONAL artifacts run A has (the primary CSV is always written); run B has
     # every one. -Newest decides which run's files carry the later time; the _DEMO decoys (A's stamp) are newest always.
     function script:New-TwoRunFolder {
@@ -108,6 +113,7 @@ BeforeAll {
         if ($AParts -contains 'Txt') { $p.TxtA = Join-Run 'OptimizationSummary' $a 'txt'; Write-RunTxt -Path $p.TxtA -Tenant 'Alpha Tenant' -Spend '1.111,00'; $p.AFiles.Add($p.TxtA) }
         if ($AParts -contains 'Heatmap') { $p.HeatmapA = Join-Run 'OptimizationHeatmap' $a 'html'; Write-RunHeatmapStub -Path $p.HeatmapA -Spend '1,234,567'; $p.AFiles.Add($p.HeatmapA) }
         if ($AParts -contains 'Sku') { $p.SkuA = Join-Run 'SkuInventory' $a 'csv'; Write-RunSkuCsv -Path $p.SkuA -Friendly 'Alpha Suite' -Available 3 -Monthly '10.00'; $p.AFiles.Add($p.SkuA) }
+        if ($AParts -contains 'Plans') { $p.PlansA = Join-Run 'ServicePlanDetail' $a 'csv'; Write-RunPlanCsv -Path $p.PlansA -Name 'Alice Alpha' -Upn 'alice@runa.invalid'; $p.AFiles.Add($p.PlansA) }
 
         $p.ReportB = Join-Run 'LicenseOptimization' $b 'csv'
         Write-RunCsv -Path $p.ReportB -Rows @(New-RunUserRow -Name 'Bianca Bravo' -Upn 'bianca@runb.invalid' -Savings '5555555')
@@ -119,7 +125,8 @@ BeforeAll {
         Write-RunCsv -Path $p.GroupsB -Rows @([PSCustomObject]@{ 'Group Name' = 'Bravo Only Group'; 'Membership Type' = 'Assigned'; 'Member Count' = '5'; 'Also Direct' = '0'; 'Assigned Licenses' = 'SPE_E3'; 'License Count' = '1' })
         $p.TrendB = Join-Run 'CopilotTrend' $b 'csv'
         Write-RunCsv -Path $p.TrendB -Rows @([PSCustomObject]@{ 'Report Date' = '2099-02-01'; 'Any App Enabled Users' = '4444444'; 'Any App Active Users' = '4444444' })
-        foreach ($f in @($p.ReportB, $p.SummaryB, $p.TxtB, $p.HeatmapB, $p.SkuB, $p.GroupsB, $p.TrendB)) { $p.BFiles.Add($f) }
+        $p.PlansB = Join-Run 'ServicePlanDetail' $b 'csv'; Write-RunPlanCsv -Path $p.PlansB -Name 'Bianca Bravo' -Upn 'bianca@runb.invalid'
+        foreach ($f in @($p.ReportB, $p.SummaryB, $p.TxtB, $p.HeatmapB, $p.SkuB, $p.GroupsB, $p.TrendB, $p.PlansB)) { $p.BFiles.Add($f) }
 
         $decoySummary = Join-Path $Root "M365_ExecutiveSummary_${a}_DEMO.csv"
         Write-RunSummaryCsv -Path $decoySummary -Tenant 'Decoy Tenant' -Spend '3333333'
@@ -572,6 +579,8 @@ Describe 'Run companions -- the workbook rebuilt by hand (MakeXLS)' -Skip:(-not 
         # Every cell of every sheet as text, and the sheet names.
         function script:Read-RunWorkbook {
             param([string]$Path)
+            # Open-ExcelPackage on a missing file only warns and then aborts the whole run: fail the one test instead.
+            if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "no workbook was written at $Path" }
             $package = Open-ExcelPackage -Path $Path
             try {
                 $sheets = @($package.Workbook.Worksheets | ForEach-Object { $_.Name })
@@ -587,8 +596,8 @@ Describe 'Run companions -- the workbook rebuilt by hand (MakeXLS)' -Skip:(-not 
         }
     }
 
-    It 'reads the newest report''s own run: no groups, summary or inventory of another run or a decoy' {
-        # Run A is newest and has no group licensing; only the older run B wrote a groups CSV and an inventory.
+    It 'reads the newest report''s own run: no groups, summary, inventory or service plans of another run or a decoy' {
+        # Run A is newest and has no group licensing; only the older run B wrote groups, inventory and service-plan CSVs.
         $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-own') -Newest 'A' -AParts @('Summary')
         & $script:makeXlsPath -OutputFolder $run.Root *> $null
         $book = Read-RunWorkbook -Path (Join-Path $run.Root "M365_LicenseOptimization_$($script:stampA).xlsx")
@@ -596,14 +605,16 @@ Describe 'Run companions -- the workbook rebuilt by hand (MakeXLS)' -Skip:(-not 
         $book.Text | Should -BeLike '*Alice Alpha*'
         $book.Sheets | Should -Not -Contain 'Group Licensing' -Because 'run A wrote no groups CSV'
         $book.Sheets | Should -Not -Contain 'SKU Inventory' -Because 'run A wrote no inventory CSV'
+        $book.Sheets | Should -Not -Contain 'Service Plans' -Because 'run A wrote no service-plan CSV'
     }
 
-    It 'includes the inventory the selected run did write' {
-        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-sku') -Newest 'A' -AParts @('Summary', 'Sku')
+    It 'includes the inventory and service plans the selected run did write' {
+        $run = New-TwoRunFolder -Root (Join-Path $TestDrive 'make-sku') -Newest 'A' -AParts @('Summary', 'Sku', 'Plans')
         & $script:makeXlsPath -OutputFolder $run.Root *> $null
         $book = Read-RunWorkbook -Path (Join-Path $run.Root "M365_LicenseOptimization_$($script:stampA).xlsx")
         (Get-ForeignMarker -Text $book.Text) | Should -BeNullOrEmpty
         $book.Sheets | Should -Contain 'SKU Inventory'
+        $book.Sheets | Should -Contain 'Service Plans'
         $book.Text | Should -BeLike '*Alpha Suite*'
     }
 
