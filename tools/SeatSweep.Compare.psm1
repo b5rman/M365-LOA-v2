@@ -635,6 +635,143 @@ function Get-SweepCofireDiff {
     }
 }
 
+# ---------------------------------------------------------------------------------------------
+# The licence ledger (report only: it never changes the verdict)
+# ---------------------------------------------------------------------------------------------
+# Which licence does each booked euro come from, and does it add up? The row's figure follows OutputWriter's own rule:
+# a row with a booked Tier 1 card books the largest Tier 1 figure alone, so no two cards can claim one licence there and
+# the row is out of scope; otherwise every booked Tier 2 card (Savings > 0) adds up. A Tier 2 card names the licences it
+# acts on in FlaggedSkus. Cards that name a common licence form one group (transitively), and per group:
+#   * over-claim -- the group books more than the licences it names cost on this seat (the seat's skuAnnual, the same
+#     catalogue the cards read): money is counted that the licences cannot free;
+#   * shared     -- two or more cards in the group, within the price: correct by design where a card books only what it
+#     adds over the other (105's increment beside 085, 135 netting an earlier card), a defect where two alternatives
+#     each book a part of one licence; listed for review, not judged;
+#   * unheld     -- a card names a licence the seat does not hold.
+# A booked Tier 2 card without FlaggedSkus cannot be attributed: its money is counted as unattributed, so the report
+# says how much of the booked money the ledger sees. A run from before the worker recorded skuAnnual has no prices: the
+# amount checks are skipped there and the shared groups are still listed.
+function Get-SweepLedger {
+    param($Run, [decimal]$Tolerance = 0.005)
+    $over = [System.Collections.Generic.List[object]]::new()
+    $shared = [System.Collections.Generic.List[object]]::new()
+    $unheld = [System.Collections.Generic.List[object]]::new()
+    [decimal]$booked = 0; [decimal]$attributed = 0; [decimal]$unattributed = 0
+    $checked = 0; $exempt = 0; $priced = 0
+    foreach ($seat in @(Get-SweepProp $Run 'seats' @())) {
+        $id = [string](Get-SweepProp $seat 'seat' '')
+        # Assigned first, as Get-SweepCofire does: the function returns its array wrapped (, $array), so piping the call
+        # directly would hand Where-Object the whole array as one object.
+        $all = Get-SweepRecEntries $seat
+        $entries = @($all | Where-Object {
+            $t = [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0))
+            ($t -eq 1 -or $t -eq 2) -and (Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 })
+        if ($entries.Count -eq 0) { continue }
+        if (@($entries | Where-Object { [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0)) -eq 1 }).Count -gt 0) { $exempt++; continue }
+        $checked++
+        $prices = ConvertTo-SweepMap (Get-SweepProp $seat 'skuAnnual' $null)
+        $hasPrices = $prices.Count -gt 0
+        if ($hasPrices) { $priced++ }
+        # Per card: its licences; union-find over the cards that name a common licence.
+        $cards = [System.Collections.Generic.List[object]]::new()
+        foreach ($e in $entries) {
+            $savings = Get-SweepNumber (Get-SweepProp $e.rec 'savings' 0)
+            $booked += $savings
+            $skus = @(([string](Get-SweepProp $e.rec 'flaggedSkus' '')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            if ($skus.Count -eq 0) { $unattributed += $savings; continue }
+            $attributed += $savings
+            $cards.Add([PSCustomObject]@{ tag = $e.tag; savings = $savings; skus = $skus })
+        }
+        if ($cards.Count -eq 0) { continue }
+        $parent = @{}
+        for ($i = 0; $i -lt $cards.Count; $i++) { $parent[$i] = $i }
+        $find = { param($x) while ($parent[$x] -ne $x) { $parent[$x] = $parent[$parent[$x]]; $x = $parent[$x] }; $x }
+        $owner = @{}
+        for ($i = 0; $i -lt $cards.Count; $i++) {
+            foreach ($s in $cards[$i].skus) {
+                if ($owner.ContainsKey($s)) { $a = & $find $i; $b = & $find $owner[$s]; if ($a -ne $b) { $parent[$a] = $b } } else { $owner[$s] = $i }
+            }
+        }
+        # String keys: an [ordered] dictionary indexed with an [int] reads by POSITION, not by key.
+        $groups = [ordered]@{}
+        for ($i = 0; $i -lt $cards.Count; $i++) {
+            $r = 'g' + (& $find $i)
+            if (-not $groups.Contains($r)) { $groups[$r] = [System.Collections.Generic.List[object]]::new() }
+            $groups[$r].Add($cards[$i])
+        }
+        foreach ($g in $groups.Values) {
+            $skuSet = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($c in $g) { foreach ($s in $c.skus) { [void]$skuSet.Add($s) } }
+            $skuList = @($skuSet)
+            $tags = Get-SweepSortedStrings ([string[]]@($g | ForEach-Object { $_.tag }))
+            [decimal]$sum = 0; foreach ($c in $g) { $sum += $c.savings }
+            $amounts = (@($g | Sort-Object tag | ForEach-Object { "$($_.tag)=$(Format-SweepMoney $_.savings)" })) -join ' + '
+            $key = "$id|$($skuList -join ',')|$($tags -join ',')"
+            $pattern = "$($tags -join ' + ') on $($skuList -join ',')"
+            if ($hasPrices) {
+                $missing = @($skuList | Where-Object { -not $prices.ContainsKey($_) })
+                if ($missing.Count -gt 0) {
+                    # The line first: inside .Add( ) the commas of -f would read as method arguments.
+                    $line = '{0}: {1} names {2}, which the seat does not hold' -f $id, ($tags -join ' + '), ($missing -join ',')
+                    $unheld.Add([PSCustomObject][ordered]@{ seat = $id; key = $key; pattern = $pattern; line = $line })
+                    # A licence the seat does not hold is its own defect, not an over-claim at price 0.
+                    continue
+                }
+                [decimal]$price = 0; foreach ($s in $skuList) { if ($prices.ContainsKey($s)) { $price += Get-SweepNumber $prices[$s] } }
+                if ($sum -gt $price + $Tolerance) {
+                    $line = '{0}: {1} on {2} books {3} against {4}' -f $id, $amounts, ($skuList -join ','), (Format-SweepMoney $sum), (Format-SweepMoney $price)
+                    $over.Add([PSCustomObject][ordered]@{ seat = $id; key = $key; pattern = $pattern; booked = $sum; price = $price; line = $line })
+                    continue
+                }
+            }
+            if ($g.Count -ge 2) {
+                $priceText = if ($hasPrices) { Format-SweepMoney $price } else { 'unpriced' }
+                $line = '{0}: {1} share {2}, {3} within {4}' -f $id, $amounts, ($skuList -join ','), (Format-SweepMoney $sum), $priceText
+                $shared.Add([PSCustomObject][ordered]@{ seat = $id; key = $key; pattern = $pattern; booked = $sum; line = $line })
+            }
+        }
+    }
+    $pct = if ($booked -gt 0) { [math]::Round($attributed / $booked * 100, 1) } else { [decimal]0 }
+    return [PSCustomObject][ordered]@{
+        pricesKnown = ($priced -gt 0 -and $priced -eq $checked)
+        checkedRows = $checked; exemptTier1Rows = $exempt
+        booked = $booked; attributed = $attributed; unattributed = $unattributed; attributedPercent = $pct
+        overClaims = $over.ToArray(); shared = $shared.ToArray(); unheld = $unheld.ToArray()
+    }
+}
+
+function Get-SweepLedgerPatterns {
+    # The items grouped by pattern ('A + B on SKU'), most seats first: the inventory's summary table.
+    param([object[]]$Items)
+    $counts = @{}
+    foreach ($i in @($Items)) { if (-not $counts.ContainsKey($i.pattern)) { $counts[$i.pattern] = 0 }; $counts[$i.pattern]++ }
+    return @($counts.Keys | Sort-Object -Property @{ Expression = { $counts[$_] }; Descending = $true }, @{ Expression = { $_ } } |
+        ForEach-Object { [PSCustomObject]@{ pattern = $_; count = $counts[$_] } })
+}
+
+function Get-SweepLedgerDiff {
+    param($Baseline, $Candidate, [decimal]$Tolerance = 0.005)
+    $b = Get-SweepLedger -Run $Baseline -Tolerance $Tolerance
+    $c = Get-SweepLedger -Run $Candidate -Tolerance $Tolerance
+    $newOf = {
+        param([object[]]$BaseItems, [object[]]$CandItems)
+        $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($i in @($BaseItems)) { [void]$seen.Add($i.key) }
+        @($CandItems | Where-Object { -not $seen.Contains($_.key) })
+    }
+    $newOver = @(& $newOf $b.overClaims $c.overClaims)
+    $newShared = @(& $newOf $b.shared $c.shared)
+    $newUnheld = @(& $newOf $b.unheld $c.unheld)
+    return [PSCustomObject][ordered]@{
+        baseline = $b; candidate = $c
+        newOverClaims = $newOver; newShared = $newShared; newUnheld = $newUnheld
+        newOverClaimPatterns = (Get-SweepLedgerPatterns $newOver)
+        newSharedPatterns = (Get-SweepLedgerPatterns $newShared)
+        candidateOverClaimPatterns = (Get-SweepLedgerPatterns $c.overClaims)
+        candidateSharedPatterns = (Get-SweepLedgerPatterns $c.shared)
+    }
+}
+
 function Get-SweepVerdict {
     # FAIL / ADVISORY / REVIEW lines from the census, the per-tag attribution and the pairs.
     param($Census, [object[]]$ByTag, $Touched, [int]$OnlyBaseline, [int]$OnlyCandidate, [int]$Common, $Cofire, [int]$BaselineErrors, [int]$CandidateErrors, [object[]]$BreakdownNew, [object[]]$Tier1BelowNew, [object[]]$Tier1ZeroNew)
@@ -715,7 +852,8 @@ function Compare-SeatSweepRuns {
         Money equality tolerance in EUR (default 0.005).
     .OUTPUTS
         A PSCustomObject: meta, touched, seatsOnlyInBaseline/Candidate, seatsCompared/Equal/
-        Differing, rows, recs, invariants (verdict/failures/advisories/reviewItems), cofire.
+        Differing, rows, recs, invariants (verdict/failures/advisories/reviewItems), cofire, ledger (the
+        licence ledger of both runs and what is new on the candidate; report only, not part of the verdict).
     #>
     [CmdletBinding()]
     param(
@@ -745,6 +883,8 @@ function Compare-SeatSweepRuns {
     $tier1BelowNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Below -Cand $census.candidate.tier1Below
     $tier1ZeroNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Zero -Cand $census.candidate.tier1Zero
     $cofire = Get-SweepCofireDiff -Baseline $Baseline -Candidate $Candidate -RemovalTags $RemovalTags
+    # Report only: the ledger is not an input of Get-SweepVerdict.
+    $ledger = Get-SweepLedgerDiff -Baseline $Baseline -Candidate $Candidate -Tolerance $Tolerance
     $bErr = [int](Get-SweepNumber (Get-SweepProp $Baseline 'scenarioErrors' 0))
     $cErr = [int](Get-SweepNumber (Get-SweepProp $Candidate 'scenarioErrors' 0))
     $v = Get-SweepVerdict -Census $census -ByTag $byTag -Touched $touched -OnlyBaseline $onlyB.Count -OnlyCandidate $onlyC.Count -Common $common.Count `
@@ -802,6 +942,7 @@ function Compare-SeatSweepRuns {
             scenarioErrors = [PSCustomObject][ordered]@{ baseline = $bErr; candidate = $cErr }
         }
         cofire = $cofire
+        ledger = $ledger
     }
 }
 
@@ -840,6 +981,61 @@ function Add-SweepSeatList {
     foreach ($i in @($Items)) { if ($shown -ge $MaxRows) { break }; $Out.Add('- ' + (& $Line $i)); $shown++ }
     if (@($Items).Count -gt $shown) { $Out.Add("- ... and $(@($Items).Count - $shown) more (see the JSON).") }
     $Out.Add('')
+}
+
+function Add-SweepLedgerSection {
+    # The licence ledger in the markdown summary: both runs side by side, then what is new on the candidate, then the
+    # candidate's own over-claims and shared claims by pattern (the inventory). A diff from before the ledger has none.
+    param([System.Collections.Generic.List[string]]$Out, $Ledger, [int]$MaxRows)
+    if ($null -eq $Ledger) { return }
+    $b = $Ledger.baseline; $c = $Ledger.candidate
+    $eur = { param($v) Format-SweepMoney ([decimal]$v) }
+    $Out.Add('## Licence ledger (report only: it does not change the verdict)')
+    $Out.Add('')
+    $Out.Add('Per account and licence: the booked Tier 2 cards that name a licence (FlaggedSkus), grouped where they name a common one, against what those licences cost on the seat. A row with a booked Tier 1 card books that figure alone and is out of scope.')
+    foreach ($side in @(@{ Name = 'baseline'; L = $b }, @{ Name = 'candidate'; L = $c })) {
+        if (-not $side.L.pricesKnown -and $side.L.checkedRows -gt 0) { $Out.Add("- NOTE: the $($side.Name) run carries no licence prices (a run from before the ledger): its amount checks are skipped, its shared claims are still listed.") }
+    }
+    $Out.Add('')
+    $Out.Add('| Measure | Baseline | Candidate | New on candidate |')
+    $Out.Add('|---|---|---|---|')
+    $Out.Add("| Rows checked (no booked Tier 1 card) | $($b.checkedRows) | $($c.checkedRows) | - |")
+    $Out.Add("| Rows out of scope (a Tier 1 card books alone) | $($b.exemptTier1Rows) | $($c.exemptTier1Rows) | - |")
+    $Out.Add("| Booked money attributed to a licence | $((& $eur $b.attributed)) ($($b.attributedPercent) %) | $((& $eur $c.attributed)) ($($c.attributedPercent) %) | - |")
+    $Out.Add("| Booked money without FlaggedSkus (not attributable) | $((& $eur $b.unattributed)) | $((& $eur $c.unattributed)) | - |")
+    $Out.Add("| Over-claims (a group books more than its licences cost) | $(@($b.overClaims).Count) | $(@($c.overClaims).Count) | $(@($Ledger.newOverClaims).Count) |")
+    $Out.Add("| Shared claims within the price (review) | $(@($b.shared).Count) | $(@($c.shared).Count) | $(@($Ledger.newShared).Count) |")
+    $Out.Add("| Cards naming a licence the seat does not hold | $(@($b.unheld).Count) | $(@($c.unheld).Count) | $(@($Ledger.newUnheld).Count) |")
+    $Out.Add('')
+    foreach ($block in @(
+            @{ Title = 'Over-claims new on the candidate'; Patterns = $Ledger.newOverClaimPatterns; Items = $Ledger.newOverClaims }
+            @{ Title = 'Shared claims new on the candidate (review)'; Patterns = $Ledger.newSharedPatterns; Items = $Ledger.newShared }
+            @{ Title = 'Cards naming an unheld licence, new on the candidate'; Patterns = @(); Items = $Ledger.newUnheld }
+            @{ Title = 'Inventory: over-claims on the candidate by pattern'; Patterns = $Ledger.candidateOverClaimPatterns; Items = @() }
+            @{ Title = 'Inventory: shared claims on the candidate by pattern'; Patterns = $Ledger.candidateSharedPatterns; Items = @() })) {
+        # A plain loop: Measure-Object -Sum over an empty list returns nothing, and .Sum on that throws under strict mode.
+        $count = @($block.Items).Count
+        if ($count -eq 0) { foreach ($p in @($block.Patterns)) { $count += [int]$p.count } }
+        $Out.Add("### $($block.Title) ($count)")
+        $Out.Add('')
+        if ($count -eq 0) { $Out.Add('None.'); $Out.Add(''); continue }
+        if (@($block.Patterns).Count -gt 0) {
+            $Out.Add('| Pattern | Seats |')
+            $Out.Add('|---|---|')
+            $shownPatterns = 0
+            foreach ($p in @($block.Patterns)) { if ($shownPatterns -ge $MaxRows) { break }; $Out.Add("| $($p.pattern) | $($p.count) |"); $shownPatterns++ }
+            if (@($block.Patterns).Count -gt $shownPatterns) { $Out.Add("| ... and $(@($block.Patterns).Count - $shownPatterns) more pattern(s) (see the JSON) | |") }
+            $Out.Add('')
+        }
+        if (@($block.Items).Count -gt 0) {
+            $Out.Add('```')
+            $shown = 0
+            foreach ($i in @($block.Items)) { if ($shown -ge $MaxRows) { break }; $Out.Add($i.line); $shown++ }
+            if (@($block.Items).Count -gt $shown) { $Out.Add("... and $(@($block.Items).Count - $shown) more (see the JSON).") }
+            $Out.Add('```')
+            $Out.Add('')
+        }
+    }
 }
 
 function Format-SeatSweepMarkdown {
@@ -958,6 +1154,7 @@ function Format-SeatSweepMarkdown {
     }
     if (@($Diff.cofire.removedPairs).Count -gt 0) { $o.Add(''); $o.Add("$(@($Diff.cofire.removedPairs).Count) pair(s) present on the baseline are gone on the candidate (see the JSON).") }
     $o.Add('')
+    Add-SweepLedgerSection -Out $o -Ledger (Get-SweepProp $Diff 'ledger' $null) -MaxRows $MaxRows
     Add-SweepSeatList -Out $o -Title 'Candidate rows above AnnualCost' -Items $inv.rowsAboveAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): row $((Format-SweepMoney ([decimal]$i.rowSav))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))$(if ((Get-SweepNumber (Get-SweepProp -Object $i -Name 'claimed' -Default 0)) -gt 0) { " + claimed $((Format-SweepMoney ([decimal]$i.claimed)))" })" }
     Add-SweepSeatList -Out $o -Title 'Tier-1 GUEST_REVIEW figures on the candidate that are not the AnnualCost' -Items $inv.tier1GuestNotAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $((Format-SweepMoney ([decimal]$i.savings))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
     Add-SweepSeatList -Out $o -Title 'Savings Breakdown newly over-summing the AnnualCost' -Items $inv.breakdownAboveAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): slices sum to $((Format-SweepMoney ([decimal]$i.breakdownSum))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))$(if ((Get-SweepNumber (Get-SweepProp -Object $i -Name 'claimed' -Default 0)) -gt 0) { " + claimed $((Format-SweepMoney ([decimal]$i.claimed)))" })" }
