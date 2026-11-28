@@ -160,7 +160,7 @@ Describe 'ConvertTo-StableDecimal KEEP-IN-SYNC: modules/Helpers.psm1 and postpro
     }
 }
 
-Describe 'ConvertTo-StableDecimal runs on PowerShell 7.0, the minimum README.md and #Requires state' {
+Describe 'ConvertTo-StableDecimal runs on PowerShell 7.0, the minimum the README and #Requires -Version 7.0 state' {
 
     # PowerShell 7.0 runs on .NET Core 3.1 and 7.1 on .NET 5. BitConverter's DoubleToUInt64Bits and SingleToUInt32Bits exist
     # only from .NET 6 (PowerShell 7.2), so a converter that called them failed with 'method not found' on 7.0 and 7.1, and the
