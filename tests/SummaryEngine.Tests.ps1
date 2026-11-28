@@ -2295,7 +2295,7 @@ Describe 'Advisory tone in .txt narrative (rename-PR2)' {
     }
 
     It 'Carries the advisory TENANT POOL note replacement (split across its two AppendLine calls, matching the original layout)' {
-        $script:summaryEngineSource | Should -Match ([regex]::Escape('Note: Unassigned licenses are paid but unused. Consider whether to reduce'))
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('Note: The seats counted above are paid but unused. Consider whether to reduce'))
         $script:summaryEngineSource | Should -Match ([regex]::Escape('the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.'))
     }
 

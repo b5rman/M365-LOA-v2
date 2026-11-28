@@ -406,6 +406,8 @@ Describe 'The executive summary books the paid pool only' {
             $amount = (1428.12d).ToString('N2')
             $text | Should -Match ([regex]::Escape("Microsoft 365 E3: 3/25 unassigned paid, 8 unassigned in all (12%) -- $([char]0x20AC)$amount/yr"))
             $text | Should -Match ([regex]::Escape('Microsoft 365 E3: 5 seat(s) -- the licence also has 5 trial seat(s)'))
+            $text | Should -Match ([regex]::Escape('Note: The seats counted above are paid but unused.'))
+            $text | Should -Not -Match 'Unassigned licenses are paid'
         }
     }
 }
@@ -521,8 +523,30 @@ Describe 'The dashboard reads a paid-part pool row' {
         $out | Should -Match '>3 paid of 8</td>'
         $out | Should -Match '>4</td>'
     }
-    It 'the per-licence window uses the same seat text' {
-        $script:ppHtml | Should -Match ([regex]::Escape('${poolSeats(p)} unassigned seat(s)'))
+    It 'the per-licence window prints <Seats> for <Sku> and speaks only of the seats counted' -Skip:(-not $script:ppHasNode) -ForEach @(
+        @{ Sku = 'Microsoft 365 E3'; Seats = '3 paid of 8' }
+        @{ Sku = 'Plain'; Seats = '4' }
+    ) {
+        $functions = foreach ($name in 'poolSeats', 'showSkuCatModal') {
+            $match = [regex]::Match($script:ppHtml, "function $name\([^)]*\) \{[\s\S]*?\r?\n\}")
+            if (-not $match.Success) { throw "$name was not found in the rendered page" }
+            $match.Value
+        }
+        $poolJson = [regex]::Match($script:ppHtml, 'const POOL_SKUS\s*=\s*(\[.*\]);').Groups[1].Value
+        # A licence with no assigned cost has one segment, the unassigned one.
+        $js = "var box = { innerHTML: '' };`n" +
+            "var shell = { dataset: {}, style: {}, classList: { add: function () {} } };`n" +
+            "var document = { getElementById: function (id) { return id === 'modal-content' ? box : shell; } };`n" +
+            "var activeTileIdx;`nfunction clearBackState() {}`nfunction escHtml(s) { return String(s); }`nfunction fmtEur(n) { return 'EUR ' + n; }`n" +
+            "var SKUS = [{ lic: '$Sku', waste: 100, cats: [] }];`n" +
+            "var POOL_SKUS = $poolJson;`nPOOL_SKUS.push({ sku: 'Plain', unassigned: 4, waste: 1 });`n" + ($functions -join "`n") + "`nshowSkuCatModal(0, 0);`nconsole.log(box.innerHTML);"
+        $script = Join-Path $TestDrive "sku-modal-$($Seats.Length).js"
+        [System.IO.File]::WriteAllText($script, $js, [System.Text.UTF8Encoding]::new($false))
+        $out = (& node $script | Out-String)
+        $LASTEXITCODE | Should -Be 0
+        $out | Should -Match ">$Seats unassigned seat\(s\) "
+        $out | Should -Match ([regex]::Escape('The paid seats counted here are in the tenant pool and not assigned to any user.'))
+        $out | Should -Not -Match 'These are paid license seats'
     }
     It 'the Word report reads the same seats from the page' {
         $result = Read-PpPoolSkus $script:ppHtml
@@ -531,7 +555,7 @@ Describe 'The dashboard reads a paid-part pool row' {
         $result.poolWaste.total | Should -BeExactly "$([char]0x20AC)1.428,12"
     }
     It 'does not send the reader to a trial date for the paid renewal' {
-        $script:ppHtml | Should -Match ([regex]::Escape('check the renewal date of the paid subscription'))
+        $script:ppHtml | Should -Match ([regex]::Escape('check the renewal date of the paid subscription on the Your products page of the Microsoft 365 admin center'))
         $script:ppHtml | Should -Not -Match ([regex]::Escape('so note the renewal date in the Subscription Alerts panel'))
     }
 }

@@ -4506,7 +4506,7 @@ function showSkuCatModal(skuIdx, segIdx) {
       document.getElementById('modal-content').innerHTML = `
         <h3 style="margin-bottom:4px">${escHtml(skuName)} \u2014 Unassigned Seats</h3>
         <p style="color:var(--text-dim);margin-bottom:16px">${poolSeats(p)} unassigned seat(s) \u2022 Annual waste: ${fmtEur(p.waste)}/yr</p>
-        <p style="font-size:13px;color:var(--text-secondary)">These are paid license seats in the tenant pool that are not assigned to any user. Consider reducing the subscription quantity at renewal or assigning them to users who need them.</p>`;
+        <p style="font-size:13px;color:var(--text-secondary)">The paid seats counted here are in the tenant pool and not assigned to any user. Consider reducing the subscription quantity at renewal or assigning them to users who need them.</p>`;
     } else {
       document.getElementById('modal-content').innerHTML = `
         <h3 style="margin-bottom:4px">${escHtml(skuName)} \u2014 Unassigned Seats</h3>
@@ -4812,7 +4812,7 @@ function showTileGuide() {
     3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'
   };
   const actionMap = {
-    'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so check the renewal date of the paid subscription: the Subscription Alerts panel shows the earliest date of all active subscriptions, which can be a trial\u0027s. Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.',
+    'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so check the renewal date of the paid subscription on the Your products page of the Microsoft 365 admin center: the Subscription Alerts panel shows the earliest date of all active subscriptions, which can be a trial\u0027s. Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.',
     'Suite Inversion':'The user\'s E3 base plus standalone add-ons costs more than a single E5. Verify the add-ons are genuinely in use, then consider consolidating to E5 -- one SKU also simplifies assignment and removes duplicate-coverage risk. Confirm EA/CSP pricing before deciding; list-price deltas may not match your agreement.',
     'Dormant Accounts':'Review whether the license is still needed. Full annual cost may be reclaimable.',
     'Disabled Accounts':'If no litigation hold is in place, the license can typically be removed to reduce costs. Warning: User mailboxes on litigation hold do NOT auto-convert to free Inactive Mailboxes when unlicensed. Shared mailboxes on litigation hold require an active Exchange Plan 2 (or Plan 1 + Archive add-on) license.',

@@ -2526,7 +2526,7 @@ function Export-OptimizationSummaryText {
         }
         [void]$sb.AppendLine("    ----------------------------------------")
         [void]$sb.AppendLine("    Pool waste total              : $E$($unassignedPoolTotal.ToString('N2'))/yr  ($poolPercentage%)")
-        [void]$sb.AppendLine("    Note: Unassigned licenses are paid but unused. Consider whether to reduce")
+        [void]$sb.AppendLine("    Note: The seats counted above are paid but unused. Consider whether to reduce")
         [void]$sb.AppendLine("    the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.")
     }
     # ── TENANT RIGHT-SIZING (Teams Rooms Pro -> Basic) ──
