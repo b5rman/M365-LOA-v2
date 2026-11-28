@@ -686,7 +686,7 @@ Describe 'Savings Breakdown column excluded from the customer workbook (FIX 1, w
     It 'The per-user CSV row (Build-UserRow''s own output) still carries the raw, non-reconciling breakdown' {
         $script:userRow.PSObject.Properties.Name | Should -Contain 'Savings Breakdown'
         $script:userRow.'Savings Breakdown' | Should -Be 'DORMANT=104.40;INACTIVE_ADDON=27.72'
-        $script:userRow.'Estimated Annual Savings (EUR)' | Should -Be 104.40 -Because 'Tier-1 supersede -- the displayed figure does not sum the breakdown (132.12)'
+        $script:userRow.'Estimated Annual Savings (EUR)' | Should -Be 104.4d -Because 'Tier-1 supersede -- the displayed figure does not sum the breakdown (132.12)'
     }
 
     It 'Is absent from the User Report sheet, without disturbing any other column' {

@@ -1849,8 +1849,8 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         ) -Prices $script:pcSkuData.MonthlyPrices
         $priced.Gaps.Count | Should -Be 0
         $priced.TenantLevelUnpriced.Count | Should -Be 0
-        [decimal]$script:pcSkuData.MonthlyPrices['CDS_FILE_CAPACITY'] | Should -Be 1.73
-        [decimal]$script:pcSkuData.MonthlyPrices['CDS_DB_CAPACITY'] | Should -Be 34.70
+        [decimal]$script:pcSkuData.MonthlyPrices['CDS_FILE_CAPACITY'] | Should -Be 1.73d
+        [decimal]$script:pcSkuData.MonthlyPrices['CDS_DB_CAPACITY'] | Should -Be 34.7d
     }
 
     It 'The Dynamics part-number pattern lives once, in Helpers'' Test-SkuIsUnassessedApp: Get-LoaPricingCoverage holds no copy and calls the predicate' {
