@@ -6,7 +6,19 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- A mailbox marker alone no longer books the inactive-mailbox route; the privacy close-out is verified; every report is built from the selected audit run
+### Unreleased -- The Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; the privacy close-out is verified; every report is built from the selected audit run
+
+- Before this change, the Word assessment report read its headline figures back out of the HTML dashboard using a pattern that only recognised digits, dots and commas. On a machine that groups thousands with a no-break space or an apostrophe, a headline figure was cut to its first group, so a six-figure spend printed as three digits. Unassigned-pool, Teams Rooms, spend-not-assessed and department amounts read from the summary text could also be dropped.
+
+- The report now reads each of these figures (headline, pool, Teams Rooms, spend-not-assessed and department) as one complete amount, or nothing. The patterns are checked, for amounts that are not negative, against the number formats of every culture installed on the machine that ran the tests, including Indian digit grouping and the Arabic and Adlam separators.
+
+- The executive summary CSV, and the Excel executive summary tab with it, has one new Overview row, "Estimated Annual Compliance Cost", for a run with account rows, and the summary text carries the same figure. It is not part of the spend and not a saving; no existing figure, subtotal or booked saving changes. The report takes its headline figures from the same run's files only, as exact numbers whenever those files state them exactly.
+
+- Readers see several differences. Where the run states a figure exactly, the headline boxes and the compliance box show it in whole euros in the report's own number format, whatever machine wrote the run; otherwise a box shows the figure as the run wrote it. A compliance cost of zero now shows a box saying no add-on licence cost is booked. A run whose files carry no compliance total anywhere shows "Not available". A report built from the summary text alone now drops a zero-value Tier 1 or Tier 2 row whatever culture wrote it (before, only a "0,00" zero was dropped).
+
+- Not changed: a thousands separator customised to an ordinary space is still not read on the tier-table rows of the summary text, so an older summary can print such a row cut, as before, and a current one stops the report because its tables do not add up. The change has not been tried against a live tenant, and the document has not been opened in Word.
+
+- Test gate: 18,129 passed / 0 failed / 2 skipped of 18,131 tests across 101 files.
 
 - Before this change, any Exchange Online In-Place Hold entry on a licensed disabled account that is not a shared or room mailbox (an eDiscovery hold, a retention policy, an exclusion, a policy that only deletes, or an unrecognised value) put the account on the inactive-mailbox route. On a qualifying licence the card proposed deleting the account; on others it proposed an upgrade or releasing the hold. Either way it booked the account's priced cost as a saving. That route now needs evidence that something retains content: litigation hold, an eDiscovery hold, or a mailbox retention policy that retains content. The card names which kind, and the disabled-account and unlicensed-mailbox cards describe a hold other than litigation hold as possibly covering only part of the mailbox. The wording for a literal litigation hold is unchanged.
 
