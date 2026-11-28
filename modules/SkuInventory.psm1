@@ -288,6 +288,35 @@ function ConvertTo-LoaNullableBoolean {
     return $null
 }
 
+# What one Get-EXOMailbox result shows about holds (audit finding 01): a nonempty InPlaceHolds list is not proof that
+# anything is preserved. Formats per Microsoft Learn, "Identify Exchange mailbox hold types in eDiscovery":
+# 'UniH<guid>' is an eDiscovery hold; 'mbx<id>:2' and ':3' are retention policies that retain; ':1' only deletes or
+# publishes labels; '-mbx<id>' EXCLUDES the mailbox from an organization-wide policy. Everything else, including a
+# Skype ('skp') or group ('grp') location that covers only part of what the mailbox holds, is not read as preserving.
+# State: 'Affirmative' (any retaining evidence wins), 'Ambiguous', 'Exclusion' or 'None' -- no mailbox-level marker was
+# seen, which says nothing about organization-wide policies. An unread property is never observed-empty.
+function Get-LoaMailboxHoldEvidence {
+    param($Mailbox)
+
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    $litigation = $Mailbox.PSObject.Properties['LitigationHoldEnabled']
+    $inPlace = $Mailbox.PSObject.Properties['InPlaceHolds']
+    $unresolved = ($null -eq $litigation -or $null -eq $inPlace)
+    $excluded = $false
+    if ($litigation -and $litigation.Value -eq $true) { [void]$seen.Add('LitigationHold') }
+    foreach ($entry in @(if ($inPlace) { $inPlace.Value })) {
+        $marker = "$entry".Trim()
+        if (-not $marker) { continue }
+        if ($marker -match '^UniH[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$') { [void]$seen.Add('eDiscovery') }
+        elseif ($marker -match '^mbx[0-9a-f]{32}:[23]$') { [void]$seen.Add('Retention') }
+        elseif ($marker -match '^-(mbx|skp|grp)[0-9a-f]{32}(:[123])?$') { $excluded = $true }
+        else { $unresolved = $true }
+    }
+    $kinds = [string[]]@(@('LitigationHold', 'eDiscovery', 'Retention') | Where-Object { $seen.Contains($_) })
+    $state = if ($kinds.Count -gt 0) { 'Affirmative' } elseif ($unresolved) { 'Ambiguous' } elseif ($excluded) { 'Exclusion' } else { 'None' }
+    return [PSCustomObject]@{ State = $state; Kinds = $kinds }
+}
+
 # Convert the Exchange TotalItemSize representation to an exact decimal MB value.
 # Parenthesized bytes are authoritative. If parentheses are present but malformed,
 # the leading display value is deliberately not used as a lower-confidence fallback.
@@ -1621,6 +1650,7 @@ function Get-TenantSkuInventory {
 
     # -- [7/12] EXO mailbox types --
     $lkpMailboxType = @{}; $lkpLitigationHold = @{}; $lkpMailboxPrimarySmtp = @{}; $lkpSmtpToUpn = @{}
+    $lkpMailboxHoldEvidence = @{}
     $lkpArchiveStatus = @{}; $lkpAutoExpandingArchive = @{}; $lkpAutoExpandingArchiveKnown = @{}
     $lkpForwardingTarget = @{}; $lkpDeliverAndForward = @{}
     $mailboxSweepLoaded = $false
@@ -1636,10 +1666,11 @@ function Get-TenantSkuInventory {
                 $mbx = $allMailboxes[$i]; if (-not $mbx.UserPrincipalName) { continue }
                 $mbxUpnLower = $mbx.UserPrincipalName.ToString().Trim().ToLower()
                 $lkpMailboxType[$mbxUpnLower] = $mbx.RecipientTypeDetails.ToString()
-                # InPlaceHolds (eDiscovery case holds) carry the SAME EXO Plan 2 licensing
-                # requirement as LitigationHoldEnabled -- either hold type marks the mailbox
-                # as hold-bound so downstream scenario guards (-not $ctx.IsLitigationHold)
-                # don't recommend a downgrade/removal that would break the hold.
+                # LkpLitigationHold is the CONSERVATIVE guard: any marker at all (a hold, a retention policy, an
+                # exclusion or something unread) keeps the mailbox hold-bound, so downstream scenario guards
+                # (-not $ctx.IsLitigationHold) don't recommend a downgrade/removal that would break a hold.
+                # Whether anything is actually preserved is the evidence map's question
+                # (Get-LoaMailboxHoldEvidence), read by every consumer that asserts preservation.
                 # KNOWN LIMITATION (EX-05, BUGS/expert-answers-2026-08-29.md): org-wide
                 # Purview retention policies applied at the ORGANIZATION level do not stamp
                 # per-mailbox InPlaceHolds, so this sweep does not detect them as holds.
@@ -1670,8 +1701,9 @@ function Get-TenantSkuInventory {
                 # hold value (unknown vs measured-clear, ~15 scenario consumers) or a
                 # retention-aware caveat on the downgrade cards using the tenant-level fact this
                 # audit already holds. Both are their own change; see the follow-up tracker.
-                $hasInPlaceHold = $mbx.InPlaceHolds -and @($mbx.InPlaceHolds).Count -gt 0
-                if ($mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold) { $lkpLitigationHold[$mbxUpnLower] = $true }
+                $holdEvidence = Get-LoaMailboxHoldEvidence -Mailbox $mbx
+                $lkpMailboxHoldEvidence[$mbxUpnLower] = $holdEvidence
+                if ($holdEvidence.State -ne 'None') { $lkpLitigationHold[$mbxUpnLower] = $true }
                 if ($mbx.ArchiveStatus) { $lkpArchiveStatus[$mbxUpnLower] = $mbx.ArchiveStatus.ToString() }
                 $lkpAutoExpandingArchive[$mbxUpnLower] = ($mbx.AutoExpandingArchiveEnabled -eq $true)
                 $knownAutoExpanding = ConvertTo-LoaNullableBoolean $mbx.AutoExpandingArchiveEnabled
@@ -1892,6 +1924,7 @@ function Get-TenantSkuInventory {
         LkpRecipientArchiveStatus = $lkpRecipientArchiveStatus
         LkpCrossPremisesArchive = $lkpCrossPremisesArchive
         LkpLitigationHold     = $lkpLitigationHold
+        LkpMailboxHoldEvidence = $lkpMailboxHoldEvidence
         LkpMailboxPrimarySmtp = $lkpMailboxPrimarySmtp
         LkpSmtpToUpn          = $lkpSmtpToUpn
         LkpArchiveStatus      = $lkpArchiveStatus

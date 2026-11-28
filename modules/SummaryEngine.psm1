@@ -2061,14 +2061,20 @@ function Export-OptimizationSummaryText {
     # free set is passed through, so it stays the free list this count reads.
     $disabledCatalogue = $null
     if ($SkuInventoryData -and $SkuInventoryData.ContainsKey('SkuData') -and $SkuInventoryData['SkuData'] -is [System.Collections.IDictionary]) { $disabledCatalogue = $SkuInventoryData['SkuData'] }
+    # An account whose disabled-account card is the unresolved-hold advisory (audit finding 01; the row's
+    # 'Remediation Ineligible Tags' names it) is up for review: it is not counted as a removable paid or free account,
+    # and not as an account to delete under a hold. A row without the column is not one.
+    $isHoldReview = { param($row) @("$($row.'Remediation Ineligible Tags')" -split ';' | ForEach-Object { $_.Trim() }) -contains 'DISABLED_ACCOUNT_REVIEW' }
+    $disabledHoldReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isHoldReview $_) }).Count
     $disabledFreeSku     = 0
     if ($null -ne $disabledFreeSkuSet) {
-        $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' } | Where-Object {
+        $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and -not (& $isHoldReview $_) } | Where-Object {
             $heldSkus = @("$($_.'Assigned Licenses')" -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
             $heldSkus.Count -gt 0 -and @($heldSkus | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $disabledCatalogue -FreeSkuSet $disabledFreeSkuSet) }).Count -eq 0
         }).Count
     }
-    $disabledPaid        = $disabledCount - $disabledFreeSku
+    $disabledPaid        = $disabledCount - $disabledFreeSku - $disabledHoldReview
+    $disabledHoldTail    = if ($disabledHoldReview -gt 0) { ", $disabledHoldReview in hold review" } else { '' }
     $phoneNoPlan         = & $tagCount @('TEAMS_PHONE')
     $callingPlanWaste    = & $tagCount @('CALLING_PLAN_SHELFWARE')
     $aiAddonOverlap      = & $tagCount @('AI_ADDON_OVERLAP')
@@ -2250,11 +2256,29 @@ function Export-OptimizationSummaryText {
     $tier2Total = [math]::Round($txtTierSubtotals.Tier2, 2)
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
-    # ── Inactive mailbox count ──
-    $inactiveMailboxCount = @($UserRows | Where-Object {
-        $_.'Assigned Licenses' -eq '[UNLICENSED]' -and
-        ($_.'Litigation Hold' -eq $true -or $_.'Litigation Hold' -eq 'True')
-    }).Count
+    # ── Hold counters ──
+    # A row's 'Litigation Hold' cell is True for any hold or retention marker. The lines below assert a hold, so they
+    # count only a mailbox whose collected evidence shows it retains content (Get-LoaMailboxHoldEvidence, carried in the
+    # inventory); every other marked row is counted as unresolved, and without the evidence map nothing is asserted. A
+    # disabled account in hold review has its own ACCOUNT line and is in none of these.
+    $holdEvidenceMap = $null
+    if ($SkuInventoryData -and $SkuInventoryData.ContainsKey('LkpMailboxHoldEvidence')) { $holdEvidenceMap = $SkuInventoryData['LkpMailboxHoldEvidence'] }
+    $retainingRows = [System.Collections.Generic.List[object]]::new()
+    $holdUnresolvedCount = 0
+    $otherHoldCount = 0
+    $otherHoldUnlicensedCount = 0
+    foreach ($row in $UserRows) {
+        if (-not ($row.'Litigation Hold' -eq $true -or $row.'Litigation Hold' -eq 'True') -or (& $isHoldReview $row)) { continue }
+        $rowUpn = "$($row.'User Principal Name')"
+        $rowEvidence = if ($holdEvidenceMap -and $rowUpn) { $holdEvidenceMap[$rowUpn] }
+        if (-not $rowEvidence -or "$($rowEvidence.State)" -ne 'Affirmative') { $holdUnresolvedCount++; continue }
+        $retainingRows.Add($row)
+        if (@($rowEvidence.Kinds) -notcontains 'LitigationHold') {
+            $otherHoldCount++
+            if ($row.'Assigned Licenses' -eq '[UNLICENSED]') { $otherHoldUnlicensedCount++ }
+        }
+    }
+    $inactiveMailboxCount = @($retainingRows | Where-Object { $_.'Assigned Licenses' -eq '[UNLICENSED]' }).Count
 
     # ── Account counters ──
     $adminCount = @($UserRows | Where-Object { $_.'Admin Roles' -and $_.'Admin Roles' -ne '' }).Count
@@ -2264,7 +2288,7 @@ function Export-OptimizationSummaryText {
     # both correct on different bases, but a customer cross-reading the deliverables can't
     # tell that without the basis on the line.
     $sharedMbxLicensed = @($UserRows | Where-Object { $_.'Mailbox Type' -eq 'SharedMailbox' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' -and $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]' }).Count
-    $litHoldCount = @($UserRows | Where-Object { $_.'Litigation Hold' -eq $true -or $_.'Litigation Hold' -eq 'True' }).Count
+    $litHoldCount = $retainingRows.Count
     $roomCount = @($UserRows | Where-Object { $_.'Mailbox Type' -in @('RoomMailbox','EquipmentMailbox') }).Count
     $guestCount = @($UserRows | Where-Object { $_.'User Type' -eq 'Guest' }).Count
     $guestsLicensed = @($UserRows | Where-Object { $_.'User Type' -eq 'Guest' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
@@ -2534,7 +2558,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Identified waste (annual):")
     [void]$sb.AppendLine("    Dormant accounts (no sign-in >${InactiveSignInDays}d)     : $E$($dormantSav.ToString('N2'))  ($dormantTier1Count flagged, $dormantCount primary)")
-    [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only)")
+    [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only$disabledHoldTail)")
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
     if ($shelfwareSav -ne 0) {
         [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareTagCount flagged)")
@@ -2604,8 +2628,17 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Admin accounts               : $adminCount   <- consider limiting to Entra ID P1/P2")
     [void]$sb.AppendLine("  Guest users with licenses    : $guestsLicensed <- verify if guests need paid licenses")
     [void]$sb.AppendLine("  Shared mailboxes             : $sharedMbxCount ($sharedMbxLicensed licensed) <- licensed ones may not need a license (under 50 GB)")
-    [void]$sb.AppendLine("  Litigation Hold (active)     : $litHoldCount <- review whether the account can be deleted to trigger free Inactive Mailbox conversion")
-    [void]$sb.AppendLine("  Inactive mailboxes (free)    : $inactiveMailboxCount <- unlicensed + litigation hold = free archival for eDiscovery")
+    # Both tails keep their wording while only literal litigation holds are counted.
+    $otherHoldTail = if ($otherHoldCount -gt 0) { " ($otherHoldCount on an eDiscovery or retention hold, which may preserve only part of the mailbox)" } else { '' }
+    $inactiveTail = if ($otherHoldUnlicensedCount -gt 0) { 'unlicensed + a hold = free archival of the content the hold covers' } else { 'unlicensed + litigation hold = free archival for eDiscovery' }
+    [void]$sb.AppendLine("  Litigation Hold (active)     : $litHoldCount <- review whether the account can be deleted to trigger free Inactive Mailbox conversion$otherHoldTail")
+    [void]$sb.AppendLine("  Inactive mailboxes (free)    : $inactiveMailboxCount <- $inactiveTail")
+    if ($holdUnresolvedCount -gt 0) {
+        [void]$sb.AppendLine("  Hold marker unresolved       : $holdUnresolvedCount <- the hold information does not establish what is preserved; confirm with the records owner")
+    }
+    if ($disabledHoldReview -gt 0) {
+        [void]$sb.AppendLine("  Disabled accounts (hold review) : $disabledHoldReview <- a hold or retention marker is unresolved; no saving counted")
+    }
     [void]$sb.AppendLine("  Room/Equipment mailboxes     : $roomCount <- only need a Room license")
     [void]$sb.AppendLine("")
 

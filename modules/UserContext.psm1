@@ -421,6 +421,13 @@ function Build-UserContext {
     $ctx.IsSharedMailbox   = ($ctx.MailboxType -eq "SharedMailbox")
     $ctx.IsRoomOrEquipment = ($ctx.MailboxType -eq "RoomMailbox" -or $ctx.MailboxType -eq "EquipmentMailbox")
     $ctx.IsLitigationHold  = $SkuInventoryData.LkpLitigationHold.ContainsKey($upn)
+    # What that marker was. Left at the class default ('' = no evidence) when the sweep did not see this mailbox
+    # or the inventory predates the map: a consumer that asserts preservation needs 'Affirmative'.
+    if ($SkuInventoryData.LkpMailboxHoldEvidence -and $SkuInventoryData.LkpMailboxHoldEvidence.ContainsKey($upn)) {
+        $holdEvidence = $SkuInventoryData.LkpMailboxHoldEvidence[$upn]
+        $ctx.HoldEvidenceState = $holdEvidence.State
+        $ctx.HoldEvidenceKinds = [string[]]@($holdEvidence.Kinds)
+    }
     $ctx.ArchiveStatus     = if ($SkuInventoryData.LkpArchiveStatus.ContainsKey($upn)) { $SkuInventoryData.LkpArchiveStatus[$upn] } else { "" }
     $ctx.AutoExpandingArchive = if ($SkuInventoryData.LkpAutoExpandingArchive.ContainsKey($upn)) { $SkuInventoryData.LkpAutoExpandingArchive[$upn] } else { $false }
     $ctx.ForwardingTarget  = if ($SkuInventoryData.LkpForwardingTarget.ContainsKey($upn)) { $SkuInventoryData.LkpForwardingTarget[$upn] } else { "" }

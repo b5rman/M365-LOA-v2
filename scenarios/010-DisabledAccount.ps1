@@ -82,10 +82,17 @@
         # the hold (155-UnlicensedData.ps1:83) protects the mailbox but NOT OneDrive, so
         # that branch gets this OneDrive-only variant instead of $dataBackupNote (which
         # would wrongly imply the mailbox is also at risk).
+        # WHAT THE HOLD IS (audit finding 01): '' unless the evidence shows something is preserved. $holdOn010 is the
+        # words the inactive-mailbox card puts after "on" / "due to": a hold other than litigation hold can cover only
+        # part of the mailbox (a query-scoped case hold, item-specific retention), and the card says so.
+        $holdKind010 = Get-LoaHoldKindPhrase -Ctx $ctx
+        $literalHold010 = ($holdKind010 -eq 'litigation hold')
+        $holdOn010 = if ($literalHold010) { $holdKind010 } else { "$holdKind010 that may preserve only part of the mailbox" }
         $odHoldBackupNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB) -- back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
+            $odHoldScope010 = if ($literalHold010) { 'Litigation Hold protects the mailbox but not OneDrive' } else { 'A mailbox hold does not cover OneDrive' }
+            $odHoldBackupNote = " IMPORTANT: $odHoldScope010 -- this account's OneDrive has data ($odGB GB) -- back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
         # Is the licence cost real? ONE reading for every card below that books the account's cost
@@ -165,10 +172,35 @@
                 # Shared mailboxes on hold REQUIRE a license (cannot be unlicensed or deleted)
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-                $rec.Text       = "Shared mailbox is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
-                $rec.Confidence = 'High'
+                $rec.Text       = if ($holdKind010) {
+                    "Shared mailbox is on $holdKind010 and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
+                } else {
+                    "Shared mailbox has hold information from Exchange Online that does not establish what is preserved. Review with the records owner which holds apply, and keep the license until that is established."
+                }
+                $rec.Confidence = if ($holdKind010) { 'High' } else { 'Review' }
                 $rec.Tier       = 3
                 $rec.Savings    = 0
+                $results.Add($rec)
+            } elseif (-not $holdKind010) {
+                # A marker was read, but nothing shows the mailbox would be preserved if the account went: an
+                # exclusion from a policy, a delete-only or unrecognised entry, or no evidence at all. No deletion
+                # advice and no figure. The card shares its tag with the unverified-Exchange card below, which keeps
+                # its own priced basis, so it is marked: no remediation package may act on it (OutputWriter's
+                # 'Remediation Ineligible Tags'). Nothing is claimed -- not the licence stack, not a Dynamics licence.
+                $holdWhy010 = if ("$($ctx.HoldEvidenceState)" -eq 'Exclusion') {
+                    'It records only an exclusion from an organization-wide retention policy, which is not a hold, and other organization-wide policies may still apply.'
+                } else {
+                    'Nothing in it could be read as preserving the mailbox.'
+                }
+                $odFact010 = if ($hasOdBackupData) { " OneDrive holds $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB, which a mailbox hold does not cover." } else { '' }
+                $rec = [Recommendation]::new()
+                $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
+                $rec.Text       = "Account sign-in is blocked. The hold information Exchange Online returned for this mailbox does not establish what is preserved. $holdWhy010 Review with the records owner which holds and retention policies apply before any change to the account or its license. No saving is counted until that is established.$archiveRetentionFact010$odFact010"
+                $rec.Confidence = 'Review'
+                $rec.Tier       = 2
+                $rec.Priority   = 9999
+                $rec.Savings    = 0
+                $rec.Metadata['RemediationIneligible'] = $true
                 $results.Add($rec)
             } else {
                 # Inactive-Mailbox conversion eligibility: qualifying base SKUs include
@@ -439,6 +471,7 @@
                 # account's own MonthlyCost, byte for byte what the card always said. (A Dynamics-only account has no hold entitlement, so it takes the
                 # non-qualifying text below, which quotes no monthly amount.)
                 $holdMonthly010 = if ($holdClaim010 -ne '') { [math]::Round($holdFigure010 / 12, 2) } else { $userMonthlyCost }
+                $holdRetains010 = if ($literalHold010) { 'all content' } else { 'the content the hold covers' }
                 if ($hasInactiveMailboxEntitlement) {
                     # PR S6 (assessment-text plan, Task 7, filed item (e) from PR S3's review):
                     # the Inactive-Mailbox sentence rendered at 43 words. Split into the
@@ -478,7 +511,7 @@
                         # holder; naming a product would be a guess about which one bundled them.
                         "This account's licensing includes Exchange Online Plan 1 with Exchange Online Archiving, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     }
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($holdMonthly010.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($holdMonthly010.ToString('N2'))/mo) due to $holdOn010. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains $holdRetains010 for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                 } else {
                     # EX-03: ONE non-qualifying branch for every base without a hold-capable
                     # entitlement (F-series, Business Basic/Standard, O365 E1, standalone
@@ -493,10 +526,11 @@
                     # The F-series lead is preserved verbatim inside the branch -- its
                     # "F1/F3 do not include Litigation Hold" sentence is the routing
                     # discriminator several BF-147/S2 tests key on.
+                    $fSeriesHeld010 = if ($literalHold010) { 'Account is disabled and on litigation hold but holds an F-series license.' } else { "Account is disabled, holds an F-series license and is on $holdOn010." }
                     $nqLead = if ($hasFSeries) {
-                        "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU."
+                        "$fSeriesHeld010 F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU."
                     } else {
-                        "Account is disabled and on litigation hold. No held subscription that includes Litigation Hold or Exchange Online Archiving was identified, so Inactive Mailbox conversion is not available on the current license set. Business Basic/Standard, Office 365 E1, and standalone Exchange Online Plan 1 do not include these capabilities natively."
+                        "Account is disabled and on $holdOn010. No held subscription that includes Litigation Hold or Exchange Online Archiving was identified, so Inactive Mailbox conversion is not available on the current license set. Business Basic/Standard, Office 365 E1, and standalone Exchange Online Plan 1 do not include these capabilities natively."
                     }
                     # OPTION 2 IS ADVISORY, and on this card that is not a style point. Every
                     # other option label in this repo names a spend decision; this one names
@@ -536,10 +570,10 @@
                         $offMbxOne010 = $offMailbox010.Count -eq 1
                         $offMbxProvides010 = if ($offMbxOne010) { 'That plan provides' } else { 'Those plans provide' }
                         $offMbxPlans010 = if ($offMbxOne010) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                        $rec.Text = "Account is disabled and on $holdOn010. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                     } elseif ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
                         $offPlans010 = if ($offArchive010.Count -eq 1) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                        $rec.Text = "Account is disabled and on $holdOn010. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                     }
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
@@ -626,6 +660,9 @@
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
+            # The scenario's own priority, stated: the unresolved-hold card above emits the same tag at 9999, and the
+            # never-primary tag group (TagDisplay) is derived from the priorities written in these files.
+            $rec.Priority   = 10
             $rec.Savings    = $userAnnualCost
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }

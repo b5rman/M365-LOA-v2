@@ -6,7 +6,21 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The privacy close-out is verified; every report is built from the selected audit run
+### Unreleased -- A mailbox marker alone no longer books the inactive-mailbox route; the privacy close-out is verified; every report is built from the selected audit run
+
+- Before this change, any Exchange Online In-Place Hold entry on a licensed disabled account that is not a shared or room mailbox (an eDiscovery hold, a retention policy, an exclusion, a policy that only deletes, or an unrecognised value) put the account on the inactive-mailbox route. On a qualifying licence the card proposed deleting the account; on others it proposed an upgrade or releasing the hold. Either way it booked the account's priced cost as a saving. That route now needs evidence that something retains content: litigation hold, an eDiscovery hold, or a mailbox retention policy that retains content. The card names which kind, and the disabled-account and unlicensed-mailbox cards describe a hold other than litigation hold as possibly covering only part of the mailbox. The wording for a literal litigation hold is unchanged.
+
+- A licensed disabled account that is not a shared or room mailbox, and whose marker shows no such evidence, now gets a review card: Tier 2, confidence Review, EUR 0, no licence claimed, no deletion advice, and no place in a remediation package. This is the one booked figure that changes: the card's saving goes from the account's priced cost, with any Dynamics 365 licence it claimed, to EUR 0. The cautious guard is unchanged: a marker still holds back downgrades and removals that a hold would block.
+
+- The shared-mailbox hold cards, the unlicensed-mailbox card and the common hold caution on other cards now state that a hold exists only on that same evidence. An unresolved shared-mailbox card is Review instead of High.
+
+- The per-user CSV has one new last column, "Remediation Ineligible Tags", naming advisories that no remediation package may act on. A CSV without the column is handled as before. The customer Excel workbook leaves the column out.
+
+- In the summary text, "Litigation Hold (active)" and "Inactive mailboxes (free)" now count only mailboxes whose evidence retains content (litigation, eDiscovery or retention holds). Other marked accounts appear on a new line, "Hold marker unresolved", and disabled accounts in review on "Disabled accounts (hold review)".
+
+- Not changed yet: the "Litigation Hold" CSV column is still True for any marker, and the remediation plan and some other cards can still say "litigation hold" for a marker that is only a policy exclusion. That wording is a planned follow-up. Compliance-tag and delay holds are not collected, and the change has not been tried against a live tenant.
+
+- Test gate: 18,053 passed / 0 failed / 2 skipped of 18,055 tests across 100 files.
 
 - With -RestorePrivacySetting, the audit now closes out the report privacy setting (displayConcealedNames) before it disconnects. It does this when the run completes and also when it stops with an error after connecting, such as when no users are found or every user fails analysis, whether or not this run changed the setting. Before, a final run that found names already visible restored nothing.
 

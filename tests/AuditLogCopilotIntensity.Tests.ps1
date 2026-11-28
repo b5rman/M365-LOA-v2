@@ -130,6 +130,7 @@ BeforeAll {
     function script:New-CiContext {
         param($Tenant, [string]$Upn = $script:ciUpn)
         $context = [UserContext]::new()
+        $context.HoldEvidenceState = 'Affirmative'; $context.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $context.UPN = $Upn
         Set-AuditLogContextFields -Ctx $context -Upn $Upn -Tenant $Tenant
         return $context
@@ -139,6 +140,7 @@ BeforeAll {
     function script:New-CiBareContext {
         param([hashtable]$Counts = @{})
         $context = [UserContext]::new()
+        $context.HoldEvidenceState = 'Affirmative'; $context.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $context.UPN = $script:ciUpn
         foreach ($name in $Counts.Keys) { $context.$name = $Counts[$name] }
         return $context
@@ -259,6 +261,7 @@ BeforeAll {
     function script:Invoke-CiRender {
         param([Parameter(Mandatory)] [System.Collections.IDictionary]$Cases, [Parameter(Mandatory)] [string]$Folder)
         $context = [UserContext]::new()
+        $context.HoldEvidenceState = 'Affirmative'; $context.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $context.UPN = 'render@contoso.com'; $context.DisplayName = 'Render'; $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''
         $row = Build-UserRow -Context $context -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{}
         @($row) | Export-Csv -LiteralPath (Join-Path $Folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
@@ -1665,6 +1668,7 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             $tenant['ExoConnected'] = $true
             $tenant['ExoDataPopulated'] = $true
             $ctx = [UserContext]::new()
+            $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
             $ctx.UPN = $script:ciUpn
             Set-AuditLogContextFields -Ctx $ctx -Upn $script:ciUpn -Tenant $tenant
             $ctx.IsLicensed = $true
@@ -2437,6 +2441,7 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
         function script:New-T4Seat {
             param([string[]]$Skus, [hashtable]$Set = @{})
             $seat = [UserContext]::new()
+            $seat.HoldEvidenceState = 'Affirmative'; $seat.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
             $seat.UPN = $script:ciUpn
             $seat.IsLicensed = $true
             $seat.IsAccountEnabled = $true
@@ -2735,6 +2740,7 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
         function script:New-T4FSeat {
             param([string[]]$Skus, [hashtable]$Set = @{})
             $seat = [UserContext]::new()
+            $seat.HoldEvidenceState = 'Affirmative'; $seat.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
             $seat.UPN = $script:ciUpn
             $seat.IsLicensed = $true
             $seat.IsAccountEnabled = $true

@@ -84,9 +84,15 @@
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-            $rec.Text       = "Shared mailbox ($mbDisplay) is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
+            # A hold is asserted only on affirmative evidence (audit finding 01); the licence is kept either way.
+            $holdKind020    = Get-LoaHoldKindPhrase -Ctx $ctx
+            $rec.Text       = if ($holdKind020) {
+                "Shared mailbox ($mbDisplay) is on $holdKind020 and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
+            } else {
+                "Shared mailbox ($mbDisplay) has hold information from Exchange Online that does not establish what is preserved. Review with the records owner which holds apply, and keep the license until that is established."
+            }
             $rec.Savings    = 0
-            $rec.Confidence = 'High'
+            $rec.Confidence = if ($holdKind020) { 'High' } else { 'Review' }
             $rec.Tier       = 3
             $results.Add($rec)
             return $results.ToArray()

@@ -173,6 +173,9 @@ BeforeAll {
         # `-ne ''` policy gate's IN-SCOPE branch. A test that wants a policy in scope sets it
         # explicitly; a test that wants none must not rely on the class default.
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        # Audit finding 01: a test that sets IsLitigationHold = $true on this base means a measured litigation
+        # hold. A test of an unresolved marker or of another hold kind sets these two itself.
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')
         return $ctx
     }
 
@@ -559,6 +562,7 @@ Describe 'Scenario contract compliance' {
 Describe 'Scenario evaluation -- unlicensed user returns null' {
     It 'No scenario fires for unlicensed users' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'nolicense@contoso.com'
         $ctx.IsLicensed = $false
@@ -582,6 +586,7 @@ Describe 'Scenario evaluation -- unlicensed user returns null' {
 Describe 'Scenario evaluation -- disabled account' {
     It '010-DisabledAccount fires for disabled licensed user' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'disabled@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
@@ -600,6 +605,7 @@ Describe 'Scenario evaluation -- disabled account' {
 Describe 'Scenario evaluation -- 050-NoActivity' {
     It 'Fires for licensed enabled user with zero activity and valid sign-in' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'idle@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
@@ -624,6 +630,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
 
     It 'Does not fire when user has activity' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'active@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
@@ -642,6 +649,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
 Describe 'Scenario evaluation -- 090-TeamsUnbundling' {
     It 'Does not fire for shared mailboxes' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'shared@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsSharedMailbox = $true
@@ -5428,6 +5436,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData' {
 
     It 'Fires UNLICENSED_DATA for unlicensed user with orphan mailbox' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'orphan@contoso.com'
         $ctx.IsLicensed = $false; $ctx.IsAccountEnabled = $true
@@ -5440,6 +5449,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData' {
 
     It 'Fires INACTIVE_MAILBOX_FREE when unlicensed + litigation hold' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'holduser@contoso.com'
         $ctx.IsLicensed = $false; $ctx.IsAccountEnabled = $true
@@ -5459,6 +5469,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData' {
 
     It 'Does not fire when no orphan data' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'nodata@contoso.com'
         $ctx.IsLicensed = $false
@@ -5504,6 +5515,7 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
 
     It 'Fires informational for unlicensed room mailbox' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'room1@contoso.com'
         $ctx.IsRoomOrEquipment = $true; $ctx.IsLicensed = $false
@@ -5516,6 +5528,7 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
 
     It 'Batch 4b: unlicensed room mailbox text matches the reworded booking-only note' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'room2@contoso.com'
         $ctx.IsRoomOrEquipment = $true; $ctx.IsLicensed = $false
@@ -6311,6 +6324,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         stated as uncheckable); it just was not reachable for this population.
         #>
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'onpremmailbox@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
@@ -6343,6 +6357,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         on an errand that cannot be completed and would not matter if it were.
         #>
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'onprem@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
@@ -6374,6 +6389,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         # for Exchange Server" puts a licensed, cloud-resident archive behind an on-premises
         # primary mailbox, and hold state reaches it via directory sync.
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'onpremarchive@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
@@ -6396,10 +6412,12 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
 
     It 'Fires INACTIVE_HOLD for disabled user on litigation hold with expensive SKU' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'holduser@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $true; $ctx.IsSharedMailbox = $false
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')
         $ctx.SkuList = @('SPE_E3'); $ctx.AnnualCost = 400
         $ctx.LicenseFriendly = 'Microsoft 365 E3'
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -6412,6 +6430,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
 
     It 'Fires SHARED_MAILBOX_HOLD for disabled shared mailbox on litigation hold' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'sharedhold@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
@@ -6428,6 +6447,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
 
     It 'Includes CA and MDO policy counts in DISABLED_ACCOUNT compliance warning' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'disabled@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
@@ -47479,6 +47499,7 @@ Describe 'BF-126 -- fixture contract: the shared helper sets the three policy fi
     }
     It 'characterises the trap: a $null string field passes a `-ne ""` policy gate' {
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         ($null -eq $ctx.CaPolicies) | Should -BeTrue -Because 'the class default is $null'
         ($ctx.CaPolicies -ne '') | Should -BeTrue -Because 'this is the trap: $null -ne "" is $true, so an unset fixture reads as in-scope'
         ($ctx.CaPolicies) | Should -BeFalse -Because 'while a truthiness gate reads it as out of scope -- two gates, two answers'
@@ -77435,10 +77456,11 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # RE-PINNED 2026-11-22 (owner rulings, a guest whose mailbox type the audit did not establish, tests/RoomsFollowupsGuestRoom.Tests.ps1): 125-GuestReview gained a FOURTH rec site, the
         # Savings-0 Tier-2 GUEST_ROOM_REVIEW card of that account, and its own Tier write -- 125 went from 3 to 4 sites and from 8 to 9 Tier writes, and the total below from 40 to 41. The arms
         # of 125 keep the Tier they always wrote: they run on a copy of the context, and two of their returns pass the card through a finisher that adds the review card where one is due.
-        $expectedNew  = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 7; '040-Dormant' = 8
+        # Audit finding 01: 010 gained the unresolved-hold review card (11 sites, 11 Tier writes; the total from 41 to 42).
+        $expectedNew  = @{ '010-DisabledAccount' = 11; '030-NeverSignedIn' = 7; '040-Dormant' = 8
                            '050-NoActivity' = 7; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 4
                            '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
-        $expectedTier = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 9; '040-Dormant' = 12
+        $expectedTier = @{ '010-DisabledAccount' = 11; '030-NeverSignedIn' = 9; '040-Dormant' = 12
                            '050-NoActivity' = 9; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 9
                            '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
         $totalNew = 0
@@ -77452,7 +77474,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # every per-file assertion above by comparing 0 against 0 only if the expectation
         # were 0 -- it is not, but the total is the cheap belt-and-braces on the loop
         # actually having run over all eight.
-        $totalNew | Should -Be 41 -Because 'the eight files hold 41 rec-creation sites between them (39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
+        $totalNew | Should -Be 42 -Because 'the eight files hold 42 rec-creation sites between them (41 before 010 gained the unresolved-hold review card of audit finding 01; 39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
     }
 
     It '(c) every rec-creation site is followed by a Tier write on the same variable' {
@@ -77468,7 +77490,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
                 }
             }
         }
-        $checked | Should -Be 41 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
+        $checked | Should -Be 42 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (42 since 010 gained the unresolved-hold review card; 41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
         $offenders -join '; ' | Should -BeNullOrEmpty `
             -Because 'a rec left at Tier 0 in a header-Tier-1 scenario silently becomes a full-cost removal claim'
     }

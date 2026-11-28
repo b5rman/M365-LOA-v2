@@ -237,6 +237,17 @@ function Build-UserRow {
         '{0}={1}' -f $_.Tag, ([decimal]$_.Savings).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
     }) -join ';')
 
+    # Remediation Ineligible Tags (col 123, audit finding 01): the tags whose cards on THIS row are advisories no
+    # remediation package may act on (Metadata.RemediationIneligible). Decided per tag from the cards themselves: a tag is
+    # listed only when every card carrying it is marked and none books savings or compliance cost, so a priced variant
+    # or an unmarked card sharing the tag keeps its routing. Distinct tags in All Tags order; blank = no exclusion.
+    $ineligibleTags = (@($taggedRecs | ForEach-Object { $_.Tag } | Select-Object -Unique | Where-Object {
+        $tag = $_
+        @($taggedRecs | Where-Object {
+            $_.Tag -eq $tag -and ($null -eq $_.Metadata -or $_.Metadata['RemediationIneligible'] -ne $true -or $_.Savings -gt 0 -or $_.ComplianceCost -gt 0)
+        }).Count -eq 0
+    }) -join '; ')
+
     # -- Copilot active apps --
     $copilotActiveApps = ""
     $copilotLastActivity = ""
@@ -526,6 +537,10 @@ function Build-UserRow {
         # on an account without the licence reaches this column. Property-guarded like the thirteen above (a context from before the field reads '').
         # Needs no Missing-Data token: '' IS the unread state, and a 0 is a MEASURED zero. The customer workbook leaves the column out.
         'Microsoft First-Party Agent Interactions' = $(if ($ctx.PSObject.Properties['MicrosoftAgentInteractions']) { $ctx.MicrosoftAgentInteractions } else { '' })
+        # Column 123 (audit finding 01): the routing marker the remediation post-processors read after Import-Csv (see
+        # $ineligibleTags above). A TEXT list of tag names, never a Boolean. Emitted UNCONDITIONALLY for the same reason as
+        # every column since 99 (the header comes from row zero only). A CSV without the column keeps the earlier routing.
+        'Remediation Ineligible Tags'      = $ineligibleTags
     }
 }
 
