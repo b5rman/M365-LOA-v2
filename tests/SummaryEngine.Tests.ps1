@@ -7887,3 +7887,32 @@ try { `$sum = Build-ExecutiveSummary -UserRows @(`$row) -SkuInventoryData @{} 6>
         }
     }
 }
+
+Describe 'The executive summary converts its double amounts the .NET 10 way (Bugbot on PR #427)' {
+    # Measure-Object -Sum returns a [double]. The summary's row helper rounds every amount to cents, which hides the binary
+    # tail .NET 11 (PowerShell 7.7) keeps when it converts a double to a decimal -- except at a cent midpoint: a 2.675
+    # is the double 2.67499999999999982236431605997495353221893310546875, which .NET 10's [decimal] makes 2.675 (rounded
+    # to even: 2.68) and .NET 11's makes 2.674999... (2.67). The helper converts through ConvertTo-StableDecimal, so the
+    # cent is the same on every runtime. The Frontline rescue view's whole-row sum is a [decimal] like its siblings.
+    It 'rounds a cent-midpoint potential the way PowerShell 7.6 did, on this runtime too' {
+        $rows = @(New-MockUserRow -UPN 'mid@contoso.com' -AnnualCost 100 -Savings 2.675d -Category 'Dormant' -Tags 'DORMANT')
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = @($result | Where-Object { $_.Tier -eq 'Overview' -and $_.Category -eq 'Estimated Optimization Potential' })[0]
+        $row | Should -Not -BeNullOrEmpty
+        $row.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $row.'Annual Amount (EUR)'.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '2.68'
+    }
+
+    It 'gives the Frontline rescue view a [decimal] whole-row amount, rounded as before' {
+        $rows = @(New-MockUserRow -UPN 'rescue@contoso.com' -AnnualCost 300 -Savings 249.6d -Category 'Frontline Right-Sizing' -Tags 'FRONTLINE_RESCUE')
+        $views = InModuleScope SummaryEngine -Parameters @{ Rows = $rows } {
+            param($Rows)
+            @(Get-LoaTierDisplayTable -UserRows $Rows -InactiveSignInDays 90 | Where-Object { $_.Kind -eq 'view' })
+        }
+        $frontline = @($views | Where-Object { $_.TxtLabel -like 'F-License blocked*' })[0]
+        $frontline | Should -Not -BeNullOrEmpty
+        $frontline.Amount | Should -BeOfType ([decimal])
+        $frontline.Amount | Should -Be 249.6d
+        $frontline.Amount.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '249.60'
+    }
+}

@@ -437,8 +437,10 @@ function Get-LoaTierDisplayTable {
         $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($t in $Tags) { if ($carriersByTag.ContainsKey($t)) { foreach ($c in $carriersByTag[$t]) { [void]$set.Add($c.Upn) } } }
         if ($set.Count -eq 0) { return [decimal]0 }
-        [math]::Round((($UserRows | Where-Object { $set.Contains("$($_.'User Principal Name')") } |
-            Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0), 2)
+        # Rounded as a [double] first, exactly as before, then made a [decimal] the .NET 10 way (ConvertTo-StableDecimal,
+        # Helpers.psm1), like $tagSlice: the view row then carries a decimal on every runtime.
+        ConvertTo-StableDecimal ([math]::Round((($UserRows | Where-Object { $set.Contains("$($_.'User Principal Name')") } |
+            Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0), 2))
     }
 
     # The fixed rows. Home = the section the row lives in (Shelfware, Duplicate Coverage, Non-Human Account Review and
@@ -995,7 +997,9 @@ function Build-ExecutiveSummary {
         if ($null -ne $amount -and $amount -isnot [string]) {
             # + 0.00d pads the decimal to two places: Round keeps the scale it was given, so a
             # 229.2 rendered "229,2" in the customer exec CSV beside "705,96" (2026-10-01).
-            $amtOut = [math]::Round([decimal]$amount, 2) + 0.00d
+            # ConvertTo-StableDecimal, not [decimal]: many amounts arrive here as a Measure-Object [double], and .NET 11
+            # converts a double exactly, so a 2.675 (binary 2.67499...) rounded to 2.67 there and to 2.68 on .NET 10.
+            $amtOut = [math]::Round((ConvertTo-StableDecimal $amount), 2) + 0.00d
         }
         $execRows.Add([PSCustomObject]@{
             Tier = $tier; Category = $category; Users = $users
@@ -1008,7 +1012,9 @@ function Build-ExecutiveSummary {
     $licensedRows = @($UserRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' -and $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]' })
     $totalAnnualSpend = ($licensedRows | Measure-Object -Property 'Annual License Cost (EUR)' -Sum).Sum
     if (-not $totalAnnualSpend) { $totalAnnualSpend = 0 }
-    $totalAnnualSpend = [math]::Round($totalAnnualSpend, 2)
+    # Made a [decimal] the .NET 10 way (ConvertTo-StableDecimal): it meets decimal terms just below, where PowerShell would
+    # otherwise convert the [double] with the runtime's rule (exact on .NET 11).
+    $totalAnnualSpend = ConvertTo-StableDecimal ([math]::Round($totalAnnualSpend, 2))
     # Two terms the audit COUNTS and does not ASSESS join the spend (Get-LoaSpendCountedNotAssessed): the Dynamics
     # 365 app licences ('Unassessed Licence Cost (EUR)' on the user rows) and the tenant-level subscriptions, which
     # no user row carries. 'Annual License Cost (EUR)' is the ASSESSABLE cost, so without them the bill read short.
@@ -1016,8 +1022,8 @@ function Build-ExecutiveSummary {
     $spendNotAssessed = Get-LoaSpendCountedNotAssessed -UserRows $UserRows -SubscribedSkus $SubscribedSkus
     $totalAnnualSpend = [math]::Round($totalAnnualSpend + $spendNotAssessed.UnassessedSpend + $spendNotAssessed.TenantLevelSpend, 2)
 
-    $totalSavings = ($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
-    if (-not $totalSavings) { $totalSavings = 0 }
+    # Measure-Object -Sum is a [double]; both uses below add or subtract decimals, so convert it once, the .NET 10 way.
+    $totalSavings = ConvertTo-StableDecimal (($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
 
     # -- Category-based counters (group by Assessment Category) --
     $catGroups = $UserRows | Where-Object { $_.'Assessment Category' -and $_.'Assessment Category' -ne 'No Findings' -and $_.'Assessment Category' -ne 'Unlicensed' } |
@@ -2475,8 +2481,8 @@ function Export-OptimizationSummaryText {
     # WRONG figure rather than an absent one. $UserRows is Mandatory here, so instead sum
     # savings directly from it, exactly mirroring Build-ExecutiveSummary's own $totalSavings
     # -- this is now independent of the pool parameter entirely.
-    $txtTotalSavingsNoPool = ($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
-    if (-not $txtTotalSavingsNoPool) { $txtTotalSavingsNoPool = 0 }
+    # As Build-ExecutiveSummary's $totalSavings: the [double] sum meets the decimal tier totals, so convert it the .NET 10 way.
+    $txtTotalSavingsNoPool = ConvertTo-StableDecimal (($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
     $txtOtherSavings = [math]::Round($txtTotalSavingsNoPool - ($tier1Total + $tier2Total), 2)
     if ($txtOtherSavings -gt 0) {
         $otherPctTxt = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($txtOtherSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
