@@ -1878,7 +1878,7 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $ad
             'SkuPartNumber' = 'ENTERPRISEPACK'; 'Friendly Name' = 'Office 365 E3'
             'Available' = '3'; 'Monthly Unit Price (EUR)' = '20.00'
             'AppliesTo' = 'User'; 'CapabilityStatus' = 'Enabled'
-            'Subscription Status' = 'Enabled'; 'Next Lifecycle Date' = ''
+            'Subscription Status' = 'Enabled'; 'Next Lifecycle Date' = ''; 'Is Trial' = 'False'
         })
         $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $script:zaActions -Config $script:zaCfg
         $pool = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.Tags) -contains 'UNASSIGNED_POOL' })
@@ -2387,7 +2387,10 @@ $user = [PSCustomObject]@{
 $spec = @(@('SPE_E3', 100, 95), @('Microsoft_Teams_Rooms_Pro', 3, 3), @('MEETING_ROOM', 2, 2))
 $graph = @($spec | ForEach-Object { New-Graph $_[0] $_[1] $_[2] })
 $csv   = @($spec | ForEach-Object { New-CsvRow $_[0] $_[1] $_[2] })
-$summary = Build-ExecutiveSummary -UserRows @($user) -SkuInventoryData @{} -SubscribedSkus $graph
+# The same tenant on the exec side: every seat paid, as the CSV rows' 'Is Trial' False says.
+$lifecycle = @{}
+foreach ($s in $spec) { $lifecycle[$s[0]] = @{ Status = 'Enabled'; IsTrial = $false; TotalLicenses = $s[1]; TrialLicenses = 0; PaidLicenses = $s[1]; UnclassifiedSubscriptions = 0; ListComplete = $true } }
+$summary = Build-ExecutiveSummary -UserRows @($user) -SkuInventoryData @{ LkpSubscription = $lifecycle } -SubscribedSkus $graph
 $headline = [decimal](@($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)')
 $ad = Import-RemediationActions -Path './remediation/RemediationActions.json'
 $plan = Build-RemediationPlan -UserRows @($user) -SkuRows $csv -ActionData $ad -Config @{ HourlyRateEUR = [decimal]125 }

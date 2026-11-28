@@ -86,6 +86,12 @@ BeforeAll {
             $inv.LkpUserObj[$upn] = [PSCustomObject]@{ DisplayName = $upn; Department = 'IT'; UserType = 'Member'; AccountEnabled = $a.Enabled }
             $inv.UserLicenseMap[$upn] = $a.Licenses
         }
+        # Every seat of these licences is paid: the pool counts only the seats the subscriptions show to be paid.
+        $inv.LkpSubscription = @{}
+        foreach ($sku in $script:tsSubscribed) {
+            $seats = $sku.PrepaidUnits.Enabled
+            $inv.LkpSubscription[$sku.SkuPartNumber] = @{ Status = 'Enabled'; IsTrial = $false; TotalLicenses = $seats; TrialLicenses = 0; PaidLicenses = $seats; UnclassifiedSubscriptions = 0; ListComplete = $true }
+        }
         return $inv
     }
     function script:New-TsLookups {

@@ -909,6 +909,54 @@ function Get-LoaCopilotAuditView {
     return [PSCustomObject]@{ Written = $true; StateWords = $stateWords; Buckets = $buckets }
 }
 
+function Get-LoaUnassignedPool {
+    <#
+    .SYNOPSIS
+        The unassigned-licence pool, read once for the executive summary rows and the narrative summary: every priced,
+        enabled, per-user licence with an unassigned seat.
+    .DESCRIPTION
+        Physical is every unassigned seat; Unassigned is the part shown to be paid (Get-LoaPaidPool), and the money is
+        on that part alone. NotCounted seats carry the Reason they were left out. A tenant-level subscription never
+        enters the pool (licence data cannot show whether a capacity is used; it is counted once, in the spend --
+        Get-LoaSpendCountedNotAssessed), and neither does a licence counted per onboarded server, whose consumedUnits
+        never counts the servers (Test-SkuIsPerServerLicense).
+    #>
+    param(
+        [AllowNull()][array]$SubscribedSkus,
+        [AllowNull()][hashtable]$SkuInventoryData
+    )
+    $lifecycle = @{}
+    if ($SkuInventoryData -and $SkuInventoryData.ContainsKey('LkpSubscription') -and $SkuInventoryData.LkpSubscription -is [hashtable]) {
+        $lifecycle = $SkuInventoryData.LkpSubscription
+    }
+    foreach ($sku in $SubscribedSkus) {
+        if (-not $sku) { continue }
+        $total = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
+        $consumed = $sku.ConsumedUnits
+        if (($total - $consumed) -le 0) { continue }
+        if ($sku.CapabilityStatus -ne 'Enabled') { continue }
+        # The catalogue list and the subscription's own AppliesTo flag decide together (Test-SkuIsTenantLevel), so a
+        # part number that is in only one of them cannot be counted in the spend AND the pool.
+        if (Test-SkuIsTenantLevel -Sku $sku.SkuPartNumber -SubscribedSkus @($sku)) { continue }
+        if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) { continue }
+        $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
+        if ($price -le 0) { continue }
+        $seats = Get-LoaPaidPool -Total $total -Consumed $consumed -Subscription $lifecycle["$($sku.SkuPartNumber)"]
+        [PSCustomObject]@{
+            FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber
+            Total        = $total
+            Physical     = $seats.Available
+            Unassigned   = $seats.PaidAvailable
+            # The word 'paid' marks a row that counts only part of the licence's unassigned seats.
+            Label        = if ($seats.NotCounted -gt 0) { 'unassigned paid' } else { 'unassigned' }
+            NotCounted   = $seats.NotCounted
+            Reason       = if ($seats.Split -eq 'Verified') { "the licence also has $($seats.TrialSeats) trial seat(s)" }
+                           else { 'paid and trial seats could not be told apart' }
+            AnnualWaste  = [math]::Round($price * 12 * $seats.PaidAvailable, 2)
+        }
+    }
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -1109,34 +1157,9 @@ function Build-ExecutiveSummary {
     }
 
     # -- Unassigned license pool --
-    $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $unassignedPool = @(Get-LoaUnassignedPool -SubscribedSkus $SubscribedSkus -SkuInventoryData $SkuInventoryData)
     $unassignedPoolTotal = [decimal]0
-    if ($SubscribedSkus) {
-        foreach ($sku in $SubscribedSkus) {
-            if (-not $sku) { continue }
-            $total = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
-            $consumed = $sku.ConsumedUnits
-            $unassigned = $total - $consumed
-            if ($unassigned -le 0) { continue }
-            if ($sku.CapabilityStatus -ne 'Enabled') { continue }
-            # A tenant-level subscription never enters the pool (licence data cannot show whether a capacity is
-            # used); it is counted once, in the spend (Get-LoaSpendCountedNotAssessed). The catalogue list and
-            # the subscription's own AppliesTo flag decide together (Test-SkuIsTenantLevel), so a part number
-            # that is in only one of them cannot be counted in the spend AND the pool.
-            if (Test-SkuIsTenantLevel -Sku $sku.SkuPartNumber -SubscribedSkus @($sku)) { continue }
-            # Licensed per onboarded server: consumedUnits never counts those, so its "unassigned"
-            # seats are no evidence of waste (Test-SkuIsPerServerLicense).
-            if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) { continue }
-            $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
-            if ($price -le 0) { continue }
-            $annualWaste = [math]::Round($price * 12 * $unassigned, 2)
-            $unassignedPool.Add([PSCustomObject]@{
-                FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber
-                Total = $total; Unassigned = $unassigned; AnnualWaste = $annualWaste
-            })
-            $unassignedPoolTotal += $annualWaste
-        }
-    }
+    foreach ($p in $unassignedPool) { $unassignedPoolTotal += $p.AnnualWaste }
 
     # -- Teams Rooms Pro -> Basic: the second tenant-level amount in the headline (owner decision 2026-10-11) --
     # Until then the saving was printed on its own Tenant row and counted in NO reconciled figure, so the exec
@@ -1252,17 +1275,22 @@ function Build-ExecutiveSummary {
     }
 
     # -- Pool Waste --
-    foreach ($p in $unassignedPool) {
+    $paidPool = @($unassignedPool | Where-Object { $_.Unassigned -gt 0 })
+    foreach ($p in $paidPool) {
         $poolPct = if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($p.AnnualWaste / $totalAnnualSpendWithPool * 100, 1))%" } else { "" }
-        & $addRow "Pool" "$($p.FriendlyName) ($($p.Unassigned)/$($p.Total) unassigned)" $p.Unassigned $p.AnnualWaste $poolPct
+        & $addRow "Pool" "$($p.FriendlyName) ($($p.Unassigned)/$($p.Total) $($p.Label))" $p.Unassigned $p.AnnualWaste $poolPct
         # Note: per-device Intune sub-bullets (assigned-but-stale / never-synced) were
         # previously rendered here but caused a double-count -- those licenses are ASSIGNED
         # (not unassigned) and the per-user reclaim savings are already counted in the
         # Tier 2 "Device account / Stale Intune device reclaim" line. The Unassigned
         # Licenses tile must only show truly-unassigned seats.
     }
-    if ($unassignedPool.Count -gt 0) {
+    if ($paidPool.Count -gt 0) {
         & $addRow "Pool" "POOL WASTE TOTAL" "" ([math]::Round($unassignedPoolTotal, 2)) ""
+    }
+    # Unassigned seats the pool does not count, with no amount: their own Tier, which no money reader sums.
+    foreach ($p in @($unassignedPool | Where-Object { $_.NotCounted -gt 0 })) {
+        & $addRow "Capacity" "$($p.FriendlyName): $($p.NotCounted) unassigned seat(s) not counted as paid ($($p.Reason))" $p.NotCounted "" ""
     }
 
     # -- Spend counted, not assessed (owner decision 2026-10-12) --
@@ -2186,9 +2214,13 @@ function Export-OptimizationSummaryText {
     $dataGapUsers        = & $tagCount @('DATA_GAP')
 
     # ── Unassigned license pool (must precede tier subtotals that reference $totalAnnualSpendWithPool) ──
-    $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $unassignedPool = @(Get-LoaUnassignedPool -SubscribedSkus $SubscribedSkus -SkuInventoryData $SkuInventoryData)
     [decimal]$unassignedPoolTotal = 0
     [int]$totalUnassignedSeats = 0
+    foreach ($p in $unassignedPool) {
+        $unassignedPoolTotal += $p.AnnualWaste
+        $totalUnassignedSeats += $p.Physical
+    }
     # Per-server licences (Test-SkuIsPerServerLicense) are named on their own line below the
     # pool instead of being counted in it.
     $serverLicenseSkus = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -2196,30 +2228,16 @@ function Export-OptimizationSummaryText {
         foreach ($sku in $SubscribedSkus) {
             if (-not $sku) { continue }
             $total = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
-            $consumed = $sku.ConsumedUnits
             # Above the per-server branch, so the server line lists the same population the
             # pool would have counted it in: an Enabled, per-user subscription.
             if ($sku.CapabilityStatus -ne 'Enabled') { continue }
-            # Same rule as Build-ExecutiveSummary's pool: a tenant-level subscription is counted in the spend, once.
+            # Same rule as the pool: a tenant-level subscription is counted in the spend, once.
             if (Test-SkuIsTenantLevel -Sku $sku.SkuPartNumber -SubscribedSkus @($sku)) { continue }
             if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) {
                 if ($total -gt 0) {
                     $serverLicenseSkus.Add([PSCustomObject]@{ FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber; Total = $total })
                 }
-                continue
             }
-            $unassigned = $total - $consumed
-            if ($unassigned -le 0) { continue }
-            $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
-            if ($price -le 0) { continue }
-            $annualWaste = [math]::Round($price * 12 * $unassigned, 2)
-            $unassignedPool.Add([PSCustomObject]@{
-                FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber
-                Total = $total; Unassigned = $unassigned; AnnualWaste = $annualWaste
-                UnassignedPct = [math]::Round(($unassigned / $total) * 100, 0)
-            })
-            $unassignedPoolTotal += $annualWaste
-            $totalUnassignedSeats += $unassigned
         }
     }
     # Build-ExecutiveSummary's overview spend already includes this same pool. Reuse the
@@ -2458,7 +2476,7 @@ function Export-OptimizationSummaryText {
     if ($unassignedPool.Count -gt 0) {
         [void]$sb.AppendLine("  UNASSIGNED LICENSES ($totalUnassignedSeats seats across $($unassignedPool.Count) SKU(s)):")
         foreach ($uLic in $unassignedPool) {
-            [void]$sb.AppendLine("    $($uLic.FriendlyName): $($uLic.Unassigned)/$($uLic.Total) unassigned")
+            [void]$sb.AppendLine("    $($uLic.FriendlyName): $($uLic.Physical)/$($uLic.Total) unassigned")
         }
         [void]$sb.AppendLine("")
     }
@@ -2495,7 +2513,8 @@ function Export-OptimizationSummaryText {
     if ($poolWarnings.Count -gt 0) {
         [void]$sb.AppendLine("  TENANT POOL -- Unassigned License Waste:")
         foreach ($pw in $poolWarnings) {
-            [void]$sb.AppendLine("    $($pw.FriendlyName): $($pw.Unassigned)/$($pw.Total) unassigned ($($pw.UnassignedPct)%) -- $E$($pw.AnnualWaste.ToString('N2'))/yr")
+            $pwPct = [math]::Round(($pw.Unassigned / $pw.Total) * 100, 0)
+            [void]$sb.AppendLine("    $($pw.FriendlyName): $($pw.Unassigned)/$($pw.Total) $($pw.Label) ($pwPct%) -- $E$($pw.AnnualWaste.ToString('N2'))/yr")
         }
         [void]$sb.AppendLine("    ----------------------------------------")
         [void]$sb.AppendLine("    Pool waste total              : $E$($unassignedPoolTotal.ToString('N2'))/yr  ($poolPercentage%)")
@@ -2520,6 +2539,18 @@ function Export-OptimizationSummaryText {
             [void]$sb.AppendLine("    Note: $($roomsTxt.ProConsumed - $roomsTxt.PricedProConsumed) room(s) on a retired Rooms licence with no list price are counted in the rooms but not in the amount.")
         }
     }
+    # -- CAPACITY NOT COUNTED AS PAID --
+    # Narrative twin of the exec CSV's 'Capacity' rows: the unassigned seats the pool leaves out, with no amount. Neither
+    # the header nor a line carries a word M365-AssessmentDoc.ps1 switches sections on, so its parser reads past them.
+    $notCounted = @($unassignedPool | Where-Object { $_.NotCounted -gt 0 })
+    if ($notCounted.Count -gt 0) {
+        if ($poolWarnings.Count -gt 0 -or $roomsTxt.AnnualSavings -gt 0) { [void]$sb.AppendLine("") }
+        [void]$sb.AppendLine("  CAPACITY NOT COUNTED AS PAID:")
+        foreach ($nc in $notCounted) {
+            [void]$sb.AppendLine("    $($nc.FriendlyName): $($nc.NotCounted) seat(s) -- $($nc.Reason)")
+        }
+        [void]$sb.AppendLine("    Note: These seats are not in the pool total or in Estimated Optimization Potential.")
+    }
     # -- SPEND COUNTED, NOT ASSESSED --
     # Narrative twin of the exec CSV's 'Spend' rows (same helper, same gate): the Word report never sees an exec row, so
     # the Total Annual M365 Spend above would carry amounts no visible .txt line names. The header avoids every word
@@ -2529,7 +2560,7 @@ function Export-OptimizationSummaryText {
     # "Addnl Contacts Tier 1") is written with a hyphen so it cannot flip the parser's section.
     $spendTxt = Get-LoaSpendCountedNotAssessed -UserRows $UserRows -SubscribedSkus $SubscribedSkus
     if ($spendTxt.UnassessedSpend -gt 0 -or $spendTxt.TenantLevelSpend -gt 0) {
-        if ($poolWarnings.Count -gt 0 -or $roomsTxt.AnnualSavings -gt 0) { [void]$sb.AppendLine("") }
+        if ($poolWarnings.Count -gt 0 -or $roomsTxt.AnnualSavings -gt 0 -or $notCounted.Count -gt 0) { [void]$sb.AppendLine("") }
         [void]$sb.AppendLine("  SPEND COUNTED, NOT ASSESSED:")
         if (@($spendTxt.TenantLevel).Count -gt 0) {
             [void]$sb.AppendLine("    Tenant-level subscriptions (bought for the tenant, never a per-user cost):")

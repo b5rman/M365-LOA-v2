@@ -4831,6 +4831,94 @@ function Get-MailboxQuotaGB {
     return $quotaGB
 }
 
+function Get-LoaPaidPool {
+    <#
+    .SYNOPSIS
+        The unassigned seats of one licence that are SHOWN to be paid -- the one reader behind the unassigned-licence pool.
+    .DESCRIPTION
+        An unassigned trial seat costs nothing, so a pool priced on every unassigned seat books money nobody pays. With P
+        paid seats and C assigned ones, at least min(max(0, available), max(0, P - C)) paid seats are unassigned, whatever
+        mix of paid and trial seats the assigned ones are. Two sources, one answer:
+          -Subscription  the lifecycle entry of the Graph inventory (SkuInventory's LkpSubscription), or $null. The split is
+                         Verified when the whole subscription list was read, every active subscription says paid or trial,
+                         and the two add up to the licence's seats.
+          -InventoryRow  a row of M365_SkuInventory_*.csv. With a 'Seat Split' column the same facts are read back. An
+                         older file has no such column: a row with a live subscription and 'Is Trial' False has no trial
+                         seat to leave out (AllPaidExport); anything else is Unverified.
+        A split that is not shown is Unverified and counts NO seat. The physical count is returned beside it, so a caller
+        can name what it left out.
+    .OUTPUTS
+        PSCustomObject: Available (seats minus assigned seats, may be negative), PaidAvailable, NotCounted, Split
+        ('Verified' | 'AllPaidExport' | 'Unverified'), PaidSeats and TrialSeats ($null unless Verified), PaidRenewal (the
+        paid renewal date as the source writes it, or $null).
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Inventory')]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'Inventory')][int]$Total,
+        [Parameter(Mandatory, ParameterSetName = 'Inventory')][int]$Consumed,
+        [Parameter(ParameterSetName = 'Inventory')][AllowNull()]$Subscription,
+        [Parameter(Mandatory, ParameterSetName = 'Export')]$InventoryRow
+    )
+    $split = 'Unverified'
+    $paid = $null
+    $trial = $null
+    $renewal = $null
+    $assigned = $Consumed
+    $liveStates = @('Enabled', 'Active', 'Warning')
+    if ($PSCmdlet.ParameterSetName -eq 'Inventory') {
+        $available = $Total - $Consumed
+        if ($Subscription -is [System.Collections.IDictionary] -and $Subscription['ListComplete'] -eq $true -and
+            $null -ne $Subscription['PaidLicenses'] -and $Subscription['UnclassifiedSubscriptions'] -eq 0 -and
+            ([int]$Subscription['PaidLicenses'] + [int]$Subscription['TrialLicenses']) -eq $Total) {
+            $split = 'Verified'
+            $paid = [int]$Subscription['PaidLicenses']
+            $trial = [int]$Subscription['TrialLicenses']
+            $renewal = $Subscription['PaidNextLifecycle']
+        }
+    } else {
+        $cells = $InventoryRow.PSObject.Properties
+        $available = 0
+        if ($null -ne $cells['Available']) { [void][int]::TryParse(("$($cells['Available'].Value)" -replace '[^-\d]', ''), [ref]$available) }
+        if ($null -ne $cells['Seat Split']) {
+            # Digits only: a blank, a negative or any other text leaves the count unread.
+            $counts = @{}
+            foreach ($name in 'Total', 'ConsumedUnits', 'Paid Seats', 'Trial Seats') {
+                $number = 0
+                if ($null -ne $cells[$name] -and [int]::TryParse("$($cells[$name].Value)", [System.Globalization.NumberStyles]::None,
+                        [System.Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { $counts[$name] = $number }
+            }
+            if ("$($cells['Seat Split'].Value)" -eq 'Verified' -and $counts.Count -eq 4 -and
+                ($counts['Paid Seats'] + $counts['Trial Seats']) -eq $counts['Total'] -and
+                ($counts['Total'] - $counts['ConsumedUnits']) -eq $available) {
+                $split = 'Verified'
+                $paid = $counts['Paid Seats']
+                $trial = $counts['Trial Seats']
+                $assigned = $counts['ConsumedUnits']
+                if ($null -ne $cells['Paid Next Lifecycle Date']) { $renewal = "$($cells['Paid Next Lifecycle Date'].Value)" }
+            }
+        } elseif ($null -ne $cells['Is Trial'] -and "$($cells['Is Trial'].Value)" -eq 'False' -and
+            $null -ne $cells['Subscription Status'] -and "$($cells['Subscription Status'].Value)" -in $liveStates) {
+            $split = 'AllPaidExport'
+            if ($null -ne $cells['Next Lifecycle Date']) { $renewal = "$($cells['Next Lifecycle Date'].Value)" }
+        }
+    }
+    $physical = [math]::Max(0, $available)
+    $counted = switch ($split) {
+        'Verified' { [math]::Max(0, [math]::Min($available, $paid - $assigned)) }
+        'AllPaidExport' { $physical }
+        default { 0 }
+    }
+    return [PSCustomObject]@{
+        Available     = $available
+        PaidAvailable = [int]$counted
+        NotCounted    = [int]($physical - $counted)
+        Split         = $split
+        PaidSeats     = $paid
+        TrialSeats    = $trial
+        PaidRenewal   = if ($renewal) { $renewal } else { $null }
+    }
+}
+
 function Test-SkuIsPerServerLicense {
     <#
     .SYNOPSIS
@@ -11890,6 +11978,7 @@ Export-ModuleMember -Function @(
     'Test-UnassessedClaimBooked',
     'Get-LoaUnknownSkus',
     'Get-LoaUnpricedPaidSkus',
+    'Get-LoaPaidPool',
     'Test-SkuIsPerServerLicense',
     'Test-SkuIsTeamsRoomsLicense',
     'Test-SkuIsTeamsRoomsLegacyPremium',

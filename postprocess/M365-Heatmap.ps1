@@ -1373,7 +1373,7 @@ $skuJs = @($skuData | ForEach-Object {
 
 $poolSkuRows = @($summaryRows | Where-Object { $_.'Tier' -eq 'Pool' -and $_.'Category' -notmatch 'TOTAL' } | ForEach-Object {
     [PSCustomObject]@{
-        sku        = ($_.'Category' -replace '\s*\(\d+/\d+\s+unassigned\)\s*$','').Trim()
+        sku        = ($_.'Category' -replace '\s*\(\d+/\d+\s+unassigned(\s+paid)?\)\s*$','').Trim()
         unassigned = [int](($_.'Users' -replace '\D','') -replace '^$','0')
         waste      = [math]::Round((Parse-Decimal $_.'Annual Amount (EUR)'), 2)
     }
@@ -2324,7 +2324,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="value">$kpiWithRec</div>
       <div class="sub">$([math]::Round($kpiWithRec / [math]::Max($kpiTotalUsers,1) * 100, 0))% of users</div>
     </div>
-    <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
+    <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats shown to be paid, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
       <div class="label">Total Annual Spend</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>

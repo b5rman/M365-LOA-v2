@@ -128,7 +128,7 @@ BeforeAll {
             [string]$Renew = '', [string]$IsTrial = 'False', [string]$CapabilityStatus = 'Enabled',
             # 'User' unless the subscription belongs to the tenant as a whole ('Company'): the column the License Inventory reads.
             [string]$AppliesTo = 'User',
-            # The catalogue date (yyyy-MM-dd) of a licence Microsoft no longer sells, or empty: the LAST column Export-SkuInventoryCsv writes.
+            # The catalogue date (yyyy-MM-dd) of a licence Microsoft no longer sells, or empty: the Retired column Export-SkuInventoryCsv writes.
             [string]$Retired = ''
         )
         [PSCustomObject][ordered]@{
@@ -1877,7 +1877,7 @@ $answers = @($pairs | ForEach-Object {
 
 # ============================================================
 # Retired licences on the License Inventory (owner decision 2026-10-12), PowerShell side. Export-SkuInventoryCsv writes the catalogue date of a
-# licence Microsoft no longer sells into the LAST column, Retired (yyyy-MM-dd, blank when the catalogue does not name it). The heatmap reads
+# licence Microsoft no longer sells into the column Retired (yyyy-MM-dd, blank when the catalogue does not name it). The heatmap reads
 # that cell, property-guarded (a CSV from an older run has no such column), and embeds the month as MM/yyyy in each SKU_INVENTORY row.
 # ============================================================
 Describe 'M365-Heatmap.ps1 -- a retired licence on the License Inventory: the CSV Retired cell becomes the embedded month (2026-10-13)' {
@@ -5251,7 +5251,8 @@ function New-Sku($part, $enabled, $consumed) {
     [PSCustomObject]@{ SkuPartNumber = $part; ConsumedUnits = $consumed; CapabilityStatus = 'Enabled'; AppliesTo = 'User'
         PrepaidUnits = [PSCustomObject]@{ Enabled = $enabled; Warning = 0; Suspended = 0 } }
 }
-$sum = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{} -SubscribedSkus @((New-Sku 'SPE_E3' 100 80), (New-Sku 'Microsoft_Teams_Rooms_Pro' 3 3))
+$e3Paid = @{ Status = 'Enabled'; IsTrial = $false; TotalLicenses = 100; TrialLicenses = 0; PaidLicenses = 100; UnclassifiedSubscriptions = 0; ListComplete = $true }
+$sum = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{ LkpSubscription = @{ SPE_E3 = $e3Paid } } -SubscribedSkus @((New-Sku 'SPE_E3' 100 80), (New-Sku 'Microsoft_Teams_Rooms_Pro' 3 3))
 (ConvertTo-CsvSafeRows -Rows $sum) | Export-Csv -Path '__OUT__' -NoTypeInformation -Encoding utf8BOM
 '@
             $body = $body.Replace('__REPO__', $repo).Replace('__OUT__', $csvOut)
