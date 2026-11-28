@@ -303,7 +303,7 @@
             if ($kioskNeedsP1) {
                 $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
-                $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
+                $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
             }
             if ($kioskNeedsMdo) {
                 # BuiltInProtection is Microsoft's free automatic preset applied to every
@@ -311,7 +311,7 @@
                 # add-on (mirrors the same exclusion in 010/028/030/040/110/135/271).
                 $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
-                $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
+                $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
             # Split (S6 verify round, finding 4): with both CA and MDO parts this rendered a
             # 46-word single bullet; two sentences keep the pinned wording intact.
@@ -375,7 +375,7 @@
             " The retained $(Resolve-SkuFriendlyName $retainedArchiveSku205) includes Exchange Online Archiving, so no separate archiving add-on is needed."
         } elseif ($archiveProtectionRequired205 -and $retainedEoa205) {
             if ($eoaPriceKnown205) {
-                " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($eoaPrice205.ToString('N2'))/mo."
+                " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($eoaPrice205.ToString('N2', [cultureinfo]::InvariantCulture))/mo."
             } else {
                 ' The retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable.'
             }
@@ -434,7 +434,7 @@
                 $heldKioskHas205 = "This account already has Exchange Kiosk through $heldKioskSource205"
             }
             if ($purchaseEoa205) {
-                $heldEoaWith205 = if ($eoaPriceKnown205) { " with Exchange Online Archiving at $([char]0x20AC)$($eoaPrice205.ToString('N2'))/mo" } else { ' with Exchange Online Archiving' }
+                $heldEoaWith205 = if ($eoaPriceKnown205) { " with Exchange Online Archiving at $([char]0x20AC)$($eoaPrice205.ToString('N2', [cultureinfo]::InvariantCulture))/mo" } else { ' with Exchange Online Archiving' }
             }
             $heldKioskMove205 = "${heldKioskHas205}: moving the mailbox onto it$heldEoaWith205 and removing Exchange Plan 1"
             # One sentence about the Kiosk plan, by what the inventory can say (Get-SwitchedOffKioskLicenses): that
@@ -477,17 +477,17 @@
             # Held Kiosk: reachable only with an archiving add-on to buy, priced at or above the Plan 1. No change is
             # proposed, so no sentence about the Kiosk plan.
             $rec.Text = if ($heldKioskSku205) {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) and $clientContext205 $archiveDetail205 $heldKioskHas205, but keeping the archive on it needs Exchange Online Archiving at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo.$retainedEoaCostDisclosure205 That combination produces no positive saving at current pricing, so no change is proposed.$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $clientContext205 $archiveDetail205 $heldKioskHas205, but keeping the archive on it needs Exchange Online Archiving at $([char]0x20AC)$($targetPrice205.ToString('N2', [cultureinfo]::InvariantCulture))/mo.$retainedEoaCostDisclosure205 That combination produces no positive saving at current pricing, so no change is proposed.$kioskCompNote"
             } else {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) and $clientContext205 $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo $targetPriceScope205.$retainedEoaCostDisclosure205 That combination produces no positive saving at current pricing, so no change is proposed.$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $clientContext205 $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2', [cultureinfo]::InvariantCulture))/mo $targetPriceScope205.$retainedEoaCostDisclosure205 That combination produces no positive saving at current pricing, so no change is proposed.$kioskCompNote"
             }
             $rec.Savings = 0; $rec.Confidence = 'Review'
         } elseif ($emailAppMeasured -and -not $hold205.Demote) {
             $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
             $rec.Text = if ($heldKioskSku205) {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo)$clientLead205 $archiveDetail205 $heldKioskMove205 may be a better fit.$heldKioskOffNote205$retainedEoaCostDisclosure205 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$clientLead205 $archiveDetail205 $heldKioskMove205 may be a better fit.$heldKioskOffNote205$retainedEoaCostDisclosure205 Savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$kioskCompNote"
             } else {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo)$clientLead205 $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 and may be a better fit.$retainedEoaCostDisclosure205 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$clientLead205 $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2', [cultureinfo]::InvariantCulture))/mo$retainedPriceScope205 and may be a better fit.$retainedEoaCostDisclosure205 Savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$kioskCompNote"
             }
             $rec.Savings = $annSavings
             $rec.Confidence = 'Medium'
@@ -500,18 +500,18 @@
             # what could not be confirmed.
             $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
             $rec.Text = if ($heldKioskSku205) {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo)$clientLead205 $archiveDetail205 If hold state is clear, moving the mailbox onto the Exchange Kiosk included in $heldKioskSource205$heldEoaWith205 and removing Exchange Plan 1 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$heldKioskOffNote205$retainedEoaCostDisclosure205$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$clientLead205 $archiveDetail205 If hold state is clear, moving the mailbox onto the Exchange Kiosk included in $heldKioskSource205$heldEoaWith205 and removing Exchange Plan 1 would free approximately $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$heldKioskOffNote205$retainedEoaCostDisclosure205$kioskCompNote"
             } else {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo)$clientLead205 $archiveDetail205 If hold state is clear, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$clientLead205 $archiveDetail205 If hold state is clear, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2', [cultureinfo]::InvariantCulture))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
             }
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
             $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
             $rec.Text = if ($heldKioskSku205) {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use $verifyBefore205. $archiveDetail205 If confirmed OWA-only, moving the mailbox onto the Exchange Kiosk included in $heldKioskSource205$heldEoaWith205 and removing Exchange Plan 1 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$heldKioskOffNote205$retainedEoaCostDisclosure205$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use $verifyBefore205. $archiveDetail205 If confirmed OWA-only, moving the mailbox onto the Exchange Kiosk included in $heldKioskSource205$heldEoaWith205 and removing Exchange Plan 1 would free approximately $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$heldKioskOffNote205$retainedEoaCostDisclosure205$kioskCompNote"
             } else {
-                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. $archiveDetail205 If confirmed OWA-only, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
+                "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. $archiveDetail205 If confirmed OWA-only, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2', [cultureinfo]::InvariantCulture))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
             }
             $rec.Savings = 0
             $rec.Confidence = 'Review'

@@ -149,7 +149,7 @@
             $rec.Tag = 'NON_HUMAN_ADDON'
             $rec.Category = 'Non-Human Add-On'
             $rec.Priority = 26
-            $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2'))$retainDisclosure$addOnTerminator"
+            $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2', [cultureinfo]::InvariantCulture))$retainDisclosure$addOnTerminator"
             $rec.Savings = $annual
             $rec.Confidence = 'High'
             $rec.Tier = 2
@@ -166,7 +166,7 @@
             $pbiRec.Priority = 26
             # Generic "Power BI licenses" (not "Power BI Pro") -- $pbiNames may resolve to
             # Premium Per User alone, so a Pro-specific claim would be internally inconsistent.
-            $pbiRec.Text = "$nhType is holding $pbiNames. Power BI licenses on a non-human account can indicate a service account used for dataset ownership or scheduled refresh in a shared-capacity workspace -- verify no Power BI Service dependency before reclaiming. Annual add-on cost: $([char]0x20AC)$($pbiAnnual.ToString('N2'))$retainDisclosure$addOnTerminator"
+            $pbiRec.Text = "$nhType is holding $pbiNames. Power BI licenses on a non-human account can indicate a service account used for dataset ownership or scheduled refresh in a shared-capacity workspace -- verify no Power BI Service dependency before reclaiming. Annual add-on cost: $([char]0x20AC)$($pbiAnnual.ToString('N2', [cultureinfo]::InvariantCulture))$retainDisclosure$addOnTerminator"
             $pbiRec.Savings = $pbiAnnual
             $pbiRec.Confidence = 'Review'
             $pbiRec.Tier = 2

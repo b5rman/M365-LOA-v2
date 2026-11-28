@@ -5147,7 +5147,7 @@ foreach ($shape in @(@{ K = 'pro'; Id = 'ws-shared'; W = (New-A8Ws 'Finance Repo
         $parsed[0] | Should -Not -BeNullOrEmpty -Because "the shipped extractAmount found no amount in: $($script:a8Cards.pro.Text)"
         $parsed[0] | Should -BeLike 'Estimated compliance cost: *'
         # The figure in the chip IS the booked ComplianceCost, not some other number.
-        $parsed[0] | Should -BeLike "*$($script:a8Cards.pro.Cost.ToString('N2'))*"
+        $parsed[0] | Should -BeLike "*$($script:a8Cards.pro.Cost.ToString('N2', [cultureinfo]::InvariantCulture))*"
         $parsed[1] | Should -Not -BeLike '*Estimated compliance cost*' -Because 'the money sentence must leave the body once it is chipped'
         # The licence being bought is still named -- by the remedy sentence, which stays.
         $parsed[1] | Should -BeLike '*Consider assigning a Power BI Pro license*'
@@ -5157,7 +5157,7 @@ foreach ($shape in @(@{ K = 'pro'; Id = 'ws-shared'; W = (New-A8Ws 'Finance Repo
         $parsed = Get-A8Chip -Text $script:a8Cards.ppu.Text
         $parsed[0] | Should -Not -BeNullOrEmpty -Because "the shipped extractAmount found no amount in: $($script:a8Cards.ppu.Text)"
         $parsed[0] | Should -BeLike 'Estimated compliance cost: *'
-        $parsed[0] | Should -BeLike "*$($script:a8Cards.ppu.Cost.ToString('N2'))*"
+        $parsed[0] | Should -BeLike "*$($script:a8Cards.ppu.Cost.ToString('N2', [cultureinfo]::InvariantCulture))*"
         $script:a8Cards.ppu.Cost | Should -BeGreaterThan $script:a8Cards.pro.Cost -Because 'PPU costs more than Pro, or this test is not about two different figures'
         $parsed[1] | Should -BeLike '*Consider assigning a Premium Per User license*'
     }

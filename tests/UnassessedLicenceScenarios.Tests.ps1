@@ -366,14 +366,14 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092) | Should -Not -BeExactly '' -Because 'CONTROL: the same context with a cost speaks'
     }
     It 'words one licence in the singular and says "also" only when the account has a cost of its own' {
-        $figure = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $figure = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $alone = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092)
         $alone | Should -BeExactly " The account holds 1 Dynamics 365 license ($figure) that this audit counts in spend and does not assess, so no figure is quoted for it."
         $beside = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04)
         $beside | Should -BeExactly " The account also holds 1 Dynamics 365 license ($figure) that this audit counts in spend and does not assess, so it is not in this figure."
     }
     It 'words several in the plural, and counts only the licences that carry a price' {
-        $figure = "$($script:ulEur)$((1174.8d).ToString('N2'))/yr"
+        $figure = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $two = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 100)
         $two | Should -BeExactly " The account also holds 2 Dynamics 365 licenses ($figure) that this audit counts in spend and does not assess, so they are not in this figure."
         $withUnpriced = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, $script:ulDynUnpriced) -Annual 1092 -AnnualCost 100)
@@ -382,8 +382,8 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
     It 'says no figure is quoted for the licence when the account has no Microsoft 365 cost of its own, in the singular and the plural: "not in this figure" would point at a figure the card does not have' {
         # A Dynamics-only account (AnnualCost 0) books nothing and its card has no money sentence (030 and 125 say "No Microsoft 365 license cost is
         # involved."), so the "also holds" tail is replaced together with the word "also". The controls are the neighbouring Its, which keep the old tail.
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
-        $two = "$($script:ulEur)$((1174.8d).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $single = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0)
         $single | Should -BeExactly " The account holds 1 Dynamics 365 license ($one) that this audit counts in spend and does not assess, so no figure is quoted for it."
         $several = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 0)
@@ -395,8 +395,8 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
             Should -BeExactly " The account also holds 1 Dynamics 365 license ($one) that this audit counts in spend and does not assess, so it is not in this figure."
     }
     It 'the parenthetical form follows the same switch: no cost of its own ends "so no figure is quoted for it)" (or "for them)"), a cost of its own keeps "not in this figure)"' {
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
-        $two = "$($script:ulEur)$((1174.8d).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $single = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0) -Inline
         $single | Should -BeExactly " (the account holds 1 Dynamics 365 license at $one that this audit counts in spend and does not assess, so no figure is quoted for it)"
         $several = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 0) -Inline
@@ -405,7 +405,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
             Should -BeExactly " (the account also holds 1 Dynamics 365 license at $one that this audit counts in spend and does not assess, so it is not in this figure)"
     }
     It 'has a parenthetical form for the card that has no sentence to spare: a leading space, no full stop' {
-        $figure = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $figure = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $inline = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 100) -Inline
         $inline | Should -BeExactly " (the account also holds 1 Dynamics 365 license at $figure that this audit counts in spend and does not assess, so it is not in this figure)"
     }
@@ -415,8 +415,8 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         $clause | Should -Not -Match '(?i)savings'
     }
     It '-Claimed words a card that BOOKS the licence: the same sentence, the same "also holds" / "holds" switch and the same plural, with the tail "included in this figure because" and the route''s own evidence (-Reason)' {
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
-        $two = "$($script:ulEur)$((1174.8d).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $reason = $script:ulReasonRecord
         $tail = "included in this figure because $reason"
         Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04) -Claimed -Reason $reason |
@@ -429,7 +429,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
             Should -BeExactly " The account also holds 1 Dynamics 365 license ($one), $tail." -Because 'the switch is the sign of the cost: one cent brings back "also"'
     }
     It '-Claimed -Inline is the parenthetical of the card that has no sentence to spare: a leading space, the figure with "at", no full stop' {
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $tail = "included in this figure because $($script:ulReasonDisabled)"
         Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04) -Claimed -Inline -Reason $script:ulReasonDisabled |
             Should -BeExactly " (the account also holds 1 Dynamics 365 license at $one, $tail)"
@@ -470,7 +470,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         @([regex]::Split($sentence.Trim(), '(?<=[.!?])\s+(?=[A-Z0-9])')).Count | Should -Be 1
     }
     It 'names the route''s OWN evidence in the sentence and in the parenthetical: no sign-in on record (030), no recent interactive sign-in (040), disabled (010) -- and only 030''s says a sign-in is missing from the record (the second fix round)' {
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $ctx = New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04
         foreach ($reason in @($script:ulReasonRecord, $script:ulReasonDormant, $script:ulReasonDisabled)) {
             $sentence = Get-UnassessedLicenceClause -Ctx $ctx -Claimed -Reason $reason
@@ -486,7 +486,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         @(@($script:ulReasonRecord, $script:ulReasonDormant, $script:ulReasonDisabled) | Sort-Object -Unique).Count | Should -Be 3 -Because 'three routes, three different pieces of evidence: a route cannot borrow another''s unnoticed'
     }
     It 'a blank or missing -Reason falls back to the route-neutral "the account is not in use" and NEVER throws: this runs inside a scenario Evaluate, where an exception deletes the whole assessment' {
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $ctx = New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04
         $fallback = " The account also holds 1 Dynamics 365 license ($one), included in this figure because the account is not in use."
         $fallbackInline = " (the account also holds 1 Dynamics 365 license at $one, included in this figure because the account is not in use)"
@@ -510,8 +510,8 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         Get-UnassessedLicenceClause -Ctx $ctx -Reason $script:ulReasonDisabled | Should -BeLike '*that this audit counts in spend and does not assess*'
     }
     It 'beside a BOOKED claim (a prior with a Savings above 0 and the claim marker) the card that does not claim says the licence is already included in that removal: the same "also holds" / "holds" switch, the singular and the plural, in the sentence and in the parenthetical -- and never that it is not in the figure (the first fix round)' {
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
-        $two = "$($script:ulEur)$((1174.8d).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $whole = 'already included in the whole-account removal another assessment books for this account'
         $booked = $script:ulBookedPriors
         $forms = @(
@@ -532,7 +532,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         }
     }
     It 'without a booked claim the sentence is today''s, to the byte: no priors, an empty set, a claimer that books nothing (Savings 0), a rec that books money but carries no marker, a marker that is not above 0' {
-        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $ctx = New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04
         $today = " The account also holds 1 Dynamics 365 license ($one) that this audit counts in spend and does not assess, so it is not in this figure."
         Get-UnassessedLicenceClause -Ctx $ctx | Should -BeExactly $today -Because 'non-vacuity: this is the sentence the other cases are compared with'
@@ -782,7 +782,7 @@ Describe '160-RoomEquipment -- a room that holds a Dynamics 365 licence' {
     }
     It 'says the licence is held and not in the figure BEFORE the money sentence, which stays last' {
         $script:rmClause | Should -Not -BeNullOrEmpty
-        $money = " Potential annual savings: $($script:ulEur)$($script:rmDyn.Savings.ToString('N2'))"
+        $money = " Potential annual savings: $($script:ulEur)$($script:rmDyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))"
         $script:rmDyn.Text.EndsWith($money) | Should -BeTrue
         $script:rmDyn.Text.Contains("$($script:rmClause)$money") | Should -BeTrue
         $script:rmDyn.Text.Replace($script:rmClause, '').Replace("; $($script:ulDynName)", '') | Should -BeExactly $script:rmCtl.Text -Because 'the card is the control, plus the Dynamics licence in the list of what the room carries and the clause'
@@ -866,14 +866,14 @@ Describe '050-NoActivity -- the right-size of a suite beside a licence the audit
     It 'CONTROL: an ordinary add-on beside the suite IS carved out of the baseline and named in the card' {
         $pbi = Get-UlCard -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3', 'POWER_BI_PRO')
         $pbi.Text | Should -BeLike '*the account also holds Power BI Pro, which a suite swap does not replace*excluded from the savings figure*'
-        $pbi.Text | Should -BeLike "*$((Get-SkuMonthlyPrice 'POWER_BI_PRO').ToString('N2'))*"
+        $pbi.Text | Should -BeLike "*$((Get-SkuMonthlyPrice 'POWER_BI_PRO').ToString('N2', [cultureinfo]::InvariantCulture))*"
     }
     It 'a Windows 365 shared-pool part number is neither priced nor named in the Cloud PC carve-out beside a Cloud PC Enterprise licence' {
         $cpc = @{ HasCpcEnterprise = $true }
         $ctl = Get-UlCard -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E5', 'CPC_E_2C_4GB_128GB') -Override $cpc
         $pool = Get-UlCard -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E5', 'CPC_E_2C_4GB_128GB', 'Windows_365_S_2vCPU_4GB_128GB') -Override $cpc
         $ctl.Text | Should -BeLike '*which this right-size keeps in place*' -Because 'non-vacuity: the control carves its Cloud PC out'
-        $ctl.Text | Should -BeLike "*$((Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB').ToString('N2'))*"
+        $ctl.Text | Should -BeLike "*$((Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB').ToString('N2', [cultureinfo]::InvariantCulture))*"
         $pool.Savings | Should -Be $ctl.Savings
         $pool.Text | Should -BeExactly $ctl.Text
     }
@@ -959,7 +959,7 @@ Describe '025-NonHumanPremium -- a shared mailbox holding a premium suite beside
         $dyn.Text.Contains($clause) | Should -BeTrue
         $ctl = Get-Ul025 @('ENTERPRISEPACK')
         $dyn.Text.Replace($clause, '') | Should -BeExactly $ctl.Text
-        $dyn.Text.Contains("Potential savings: $($script:ulEur)$($dyn.Savings.ToString('N2'))/yr.") | Should -BeTrue
+        $dyn.Text.Contains("Potential savings: $($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr.") | Should -BeTrue
         $dyn.Text.IndexOf($clause) | Should -BeLessThan $dyn.Text.IndexOf('Potential savings:') -Because 'the money sentence stays last'
     }
     It 'CONTROL: an ordinary priced add-on IS named as removed with the suite and claimed' {
@@ -1139,7 +1139,7 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
     # Dynamics licence (Base + Extra), the tier the card has, and where the clause stands: Prev is the text directly before it, Next the text
     # directly after it ('<END>' = it ends the text). Lead = the 125 form (no leading space, a trailing one: every piece of 125's cards ends with
     # the space that separates it from the next). Money = the card's money sentence is the last sentence of the text. {E3} stands for the yearly
-    # Microsoft 365 E3 figure in the culture of the run. Claim = the SKU a prior card claims (125's increment and already-claimed cards exist only
+    # Microsoft 365 E3 figure as invariant N2. Claim = the SKU a prior card claims (125's increment and already-claimed cards exist only
     # beside one), ClaimTag / ClaimSavings / ClaimTier = that prior card (Tier 1 = a whole-stack removal). Zero = the card books nothing (Savings 0,
     # Review): asserted on BOTH twins, so the arm is known to be the Savings-0 card it is named for.
     $ulArm = {
@@ -1226,7 +1226,7 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
             $flagged = if ($Card.Metadata -and $Card.Metadata.ContainsKey('FlaggedSkus')) { (@($Card.Metadata['FlaggedSkus']) | Sort-Object) -join ',' } else { '' }
             return "keys=$keys;flagged=$flagged"
         }
-        $script:ulE3Annual = "$($script:ulEur)$(([math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)).ToString('N2'))"
+        $script:ulE3Annual = "$($script:ulEur)$(([math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)).ToString('N2', [cultureinfo]::InvariantCulture))"
         $script:ulNeedle = 'counts in spend and does not assess'
     }
 
@@ -1271,7 +1271,7 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
             $after.StartsWith($Next, [StringComparison]::Ordinal) | Should -BeTrue -Because "the clause is directly followed by '$Next'; the text after it starts '$($after.Substring(0, [Math]::Min(70, $after.Length)))'"
         }
         if ($Money) {
-            $money = " Potential annual savings: $($script:ulEur)$($dyn.Savings.ToString('N2'))."
+            $money = " Potential annual savings: $($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))."
             $dyn.Text.EndsWith($money, [StringComparison]::Ordinal) | Should -BeTrue -Because 'the money sentence is still the LAST sentence, which is what the dashboards lift into the euro badge'
             $dyn.Text.EndsWith("$inText$money", [StringComparison]::Ordinal) | Should -BeTrue -Because 'and the clause stands immediately before it'
         }
@@ -1408,11 +1408,11 @@ Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes t
         $rest = $dyn.Text.Replace($claimed, '')
         if ($Quotes) {
             # the card prints the figure it books: put the twin's figure back where the claimed total stands
-            $rest = $rest.Replace("$($script:ulEur)$($dyn.Savings.ToString('N2'))", "$($script:ulEur)$($ctl.Savings.ToString('N2'))")
+            $rest = $rest.Replace("$($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))", "$($script:ulEur)$($ctl.Savings.ToString('N2', [cultureinfo]::InvariantCulture))")
         }
         if ($Monthly) {
             # the first sentence of the hold card quotes the monthly amount of the figure the card books: put the twin's monthly amount back
-            $rest = $rest.Replace("($($script:ulEur)$(([math]::Round([decimal]$dyn.Savings / 12, 2)).ToString('N2'))/mo)", "($($script:ulEur)$(([math]::Round([decimal]$ctl.Savings / 12, 2)).ToString('N2'))/mo)")
+            $rest = $rest.Replace("($($script:ulEur)$(([math]::Round([decimal]$dyn.Savings / 12, 2)).ToString('N2', [cultureinfo]::InvariantCulture))/mo)", "($($script:ulEur)$(([math]::Round([decimal]$ctl.Savings / 12, 2)).ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
         }
         $rest | Should -BeExactly $ctl.Text -Because 'removing the sentence (and, on a card that quotes its figure, the claimed total) gives the card on the seat without the licence, to the byte'
         $at = $dyn.Text.IndexOf($claimed, [StringComparison]::Ordinal)
@@ -1424,7 +1424,7 @@ Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes t
         }
         if ($Inline) {
             # the money sentence is the LAST sentence of the card and quotes the claimed figure right before the parenthetical
-            $dyn.Text.EndsWith("$($script:ulEur)$($dyn.Savings.ToString('N2'))$claimed.") | Should -BeTrue -Because 'the money sentence stays last, and the parenthetical stands inside it'
+            $dyn.Text.EndsWith("$($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))$claimed.") | Should -BeTrue -Because 'the money sentence stays last, and the parenthetical stands inside it'
         }
     }
 
@@ -1577,13 +1577,13 @@ Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes t
         $ownMonthly = [decimal]0
         foreach ($s in $base) { $ownMonthly += [decimal](Get-SkuMonthlyPrice $s) }
         $dynMonthly = $ownMonthly + [decimal](Get-SkuMonthlyPrice $script:ulDyn)
-        $quote = { param([decimal]$Amount) "*retains a paid license ($($script:ulEur)$($Amount.ToString('N2'))/mo)*" }
+        $quote = { param([decimal]$Amount) "*retains a paid license ($($script:ulEur)$($Amount.ToString('N2', [cultureinfo]::InvariantCulture))/mo)*" }
         $ctl.Text | Should -BeLike (& $quote $ownMonthly) -Because 'non-vacuity: the twin quotes the account''s own monthly cost'
         $ctl.Savings | Should -Be ($ownMonthly * 12) -Because 'non-vacuity: and its annual figure is that cost x 12'
         $dyn.Savings | Should -Be ($dynMonthly * 12) -Because 'the claiming card books the Microsoft 365 cost plus the licence''s yearly price'
         $dyn.Text | Should -BeLike (& $quote $dynMonthly) -Because 'its monthly amount is the figure it books over 12, to the cent'
         $dyn.Text | Should -Not -BeLike (& $quote $ownMonthly) -Because 'the Microsoft 365 cost alone beside a total that holds more is the defect'
-        $dyn.Text | Should -BeLike "*Annual savings if conversion proceeds: $($script:ulEur)$($dyn.Savings.ToString('N2')) (*" -Because 'and the annual figure in the money sentence is the one the monthly follows'
+        $dyn.Text | Should -BeLike "*Annual savings if conversion proceeds: $($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture)) (*" -Because 'and the annual figure in the money sentence is the one the monthly follows'
         [math]::Round([decimal]$dyn.Savings / 12, 2) | Should -Be $dynMonthly -Because 'monthly x 12 and annual / 12 agree to the cent'
     }
 
@@ -1591,14 +1591,14 @@ Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes t
         $own = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledHold' -Skus @('SPE_E3') -Tag 'INACTIVE_HOLD'
         $unpriced = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledHold' -Skus @('SPE_E3', $script:ulDynUnpriced) -Tag 'INACTIVE_HOLD'
         $unpriced.Metadata.ContainsKey('ClaimsUnassessedCost') | Should -BeFalse -Because 'non-vacuity: a licence with no price row is not claimed'
-        $own.Text | Should -BeLike "*retains a paid license ($($script:ulEur)$(([decimal](Get-SkuMonthlyPrice 'SPE_E3')).ToString('N2'))/mo)*" -Because 'non-vacuity: the twin''s monthly amount'
-        $unpriced.Text | Should -BeLike "*retains a paid license ($($script:ulEur)$(([decimal](Get-SkuMonthlyPrice 'SPE_E3')).ToString('N2'))/mo)*" -Because 'nothing claimed, so the monthly amount is the account''s own, as it always was'
+        $own.Text | Should -BeLike "*retains a paid license ($($script:ulEur)$(([decimal](Get-SkuMonthlyPrice 'SPE_E3')).ToString('N2', [cultureinfo]::InvariantCulture))/mo)*" -Because 'non-vacuity: the twin''s monthly amount'
+        $unpriced.Text | Should -BeLike "*retains a paid license ($($script:ulEur)$(([decimal](Get-SkuMonthlyPrice 'SPE_E3')).ToString('N2', [cultureinfo]::InvariantCulture))/mo)*" -Because 'nothing claimed, so the monthly amount is the account''s own, as it always was'
         $dynOnly = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledHold' -Skus @($script:ulDyn) -Tag 'INACTIVE_HOLD'
         $dynOnly.Metadata['ClaimsUnassessedCost'] | Should -Be $script:ccDynYear -Because 'non-vacuity: the Dynamics-only hold card claims the licence'
         $dynOnly.Text | Should -BeLike '*No held subscription that includes Litigation Hold*' -Because 'non-vacuity: no hold-capable licence, so it takes the text that quotes no monthly amount'
         $dynOnly.Text | Should -Not -Match '(?<![0-9.,])0[.,]00/mo' -Because 'a monthly amount of nothing beside the claimed annual figure is the defect'
         $dynOnly.Text | Should -Not -Match '/mo\)'
-        $dynOnly.Text | Should -BeLike "*Annual savings once a reclaim path is established: $($script:ulEur)$($script:ccDynYear.ToString('N2')) (*"
+        $dynOnly.Text | Should -BeLike "*Annual savings once a reclaim path is established: $($script:ulEur)$($script:ccDynYear.ToString('N2', [cultureinfo]::InvariantCulture)) (*"
     }
 }
 
@@ -1649,10 +1649,10 @@ Describe '010-DisabledAccount -- a disabled account whose licence is one the aud
         $inline = Get-UlClause -Skus @('SPE_E3', $script:ulDyn) -Claimed -Inline -Reason $script:ulReasonDisabled
         $inline | Should -BeLike " (the account also holds*, included in this figure because $($script:ulReasonDisabled))"
         $dyn.Savings | Should -Be ($ctl.Savings + 1092.00) -Because 'the licence is claimed into the hold card''s figure'
-        $dyn.Text.EndsWith("$($script:ulEur)$($dyn.Savings.ToString('N2'))$inline.") | Should -BeTrue -Because 'the money sentence quotes the claimed figure, then the parenthetical, then its full stop'
-        $restored = $dyn.Text.Replace($inline, '').Replace("$($script:ulEur)$($dyn.Savings.ToString('N2'))", "$($script:ulEur)$($ctl.Savings.ToString('N2'))")
+        $dyn.Text.EndsWith("$($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))$inline.") | Should -BeTrue -Because 'the money sentence quotes the claimed figure, then the parenthetical, then its full stop'
+        $restored = $dyn.Text.Replace($inline, '').Replace("$($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))", "$($script:ulEur)$($ctl.Savings.ToString('N2', [cultureinfo]::InvariantCulture))")
         # the first sentence quotes the monthly amount of the figure the card books (the second fix round): put the twin's monthly amount back too
-        $restored.Replace("($($script:ulEur)$(([math]::Round([decimal]$dyn.Savings / 12, 2)).ToString('N2'))/mo)", "($($script:ulEur)$(([math]::Round([decimal]$ctl.Savings / 12, 2)).ToString('N2'))/mo)") | Should -BeExactly $ctl.Text
+        $restored.Replace("($($script:ulEur)$(([math]::Round([decimal]$dyn.Savings / 12, 2)).ToString('N2', [cultureinfo]::InvariantCulture))/mo)", "($($script:ulEur)$(([math]::Round([decimal]$ctl.Savings / 12, 2)).ToString('N2', [cultureinfo]::InvariantCulture))/mo)") | Should -BeExactly $ctl.Text
     }
 }
 
@@ -1668,7 +1668,7 @@ Describe '091-TeamsStandaloneShelfware and 275-StandaloneExoShelfware -- "anothe
         $clause = Get-UlClause -Skus ($skus + $script:ulDyn)
         $dyn.Text.Contains($clause) | Should -BeTrue -Because 'non-vacuity: the clause is on the card (removing an absent clause changes nothing)'
         $dyn.Text.Replace($clause, '') | Should -BeExactly $ctl.Text
-        $dyn.Text.EndsWith(" Annual savings: $($script:ulEur)$($dyn.Savings.ToString('N2')).") | Should -BeTrue
+        $dyn.Text.EndsWith(" Annual savings: $($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture)).") | Should -BeTrue
     }
     It '091 CONTROL: an ordinary paid licence beside it makes the card Tier 2 and is named' {
         $pbi = Get-UlCard -Def 'TEAMS_STANDALONE_SHELFWARE' -Shape 'nonGuestNoAct' -Skus @('Microsoft_Teams_Enterprise_New', 'POWER_BI_PRO')
@@ -1685,7 +1685,7 @@ Describe '091-TeamsStandaloneShelfware and 275-StandaloneExoShelfware -- "anothe
         $clause = Get-UlClause -Skus @('EXCHANGESTANDARD', $script:ulDyn)
         $dyn.Text.Contains($clause) | Should -BeTrue -Because 'non-vacuity: the clause is on the card (removing an absent clause changes nothing)'
         $dyn.Text.Replace($clause, '') | Should -BeExactly $ctl.Text
-        $dyn.Text.EndsWith(" Potential annual savings: $($script:ulEur)$($dyn.Savings.ToString('N2'))") | Should -BeTrue
+        $dyn.Text.EndsWith(" Potential annual savings: $($script:ulEur)$($dyn.Savings.ToString('N2', [cultureinfo]::InvariantCulture))") | Should -BeTrue
     }
     It '275 CONTROL: an ordinary paid licence beside it makes the card Tier 2 and is named' {
         $pbi = Get-UlCard -Def 'EXO_SHELFWARE' -Shape 'exMeasuredQuiet' -Skus @('EXCHANGESTANDARD', 'POWER_BI_PRO')
@@ -1739,7 +1739,7 @@ Describe 'Cards that name a held Dynamics licence without pricing it -- judged o
         $dyn.Savings | Should -Be $ctl.Savings
         $dyn.Text | Should -BeLike "* Not absorbed by * and remaining as separate cost: $($script:ulDynName).*"
         $ctl.Text | Should -Not -BeLike '*remaining as separate cost*'
-        $dyn.Text | Should -Not -BeLike "*$((Get-SkuMonthlyPrice $script:ulDyn).ToString('N2'))*" -Because 'the price is in no sentence of the card'
+        $dyn.Text | Should -Not -BeLike "*$((Get-SkuMonthlyPrice $script:ulDyn).ToString('N2', [cultureinfo]::InvariantCulture))*" -Because 'the price is in no sentence of the card'
     }
     It '185: the bundle card keeps its figure and names the co-held Dynamics licence as separate cost on top of the bundle' {
         $skus = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
@@ -1748,7 +1748,7 @@ Describe 'Cards that name a held Dynamics licence without pricing it -- judged o
         $dyn.Savings | Should -Be $ctl.Savings
         @($dyn.Metadata['FlaggedSkus']) | Should -Be @($ctl.Metadata['FlaggedSkus'])
         $dyn.Text | Should -BeLike "*co-held $($script:ulDynName) remains separate cost on top of the bundle*"
-        $dyn.Text | Should -Not -BeLike "*$((Get-SkuMonthlyPrice $script:ulDyn).ToString('N2'))*"
+        $dyn.Text | Should -Not -BeLike "*$((Get-SkuMonthlyPrice $script:ulDyn).ToString('N2', [cultureinfo]::InvariantCulture))*"
     }
 }
 
@@ -2103,8 +2103,8 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
     }
     It 'no card prints the licence''s monthly or annual price anywhere outside the clause that says it is held (not in the figure, or claimed into it)' {
         $result = if ($script:twDynResult) { $script:twDynResult } else { Get-UlTwinDiffs -ExtraSkus @($script:ulDyn) }
-        $monthly = [regex]::Escape(([decimal]91).ToString('N2'))
-        $annual = [regex]::Escape(([decimal]1092).ToString('N2'))
+        $monthly = [regex]::Escape(([decimal]91).ToString('N2', [cultureinfo]::InvariantCulture))
+        $annual = [regex]::Escape(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))
         $rx = "(?<![0-9.,])($monthly|$annual)(?![0-9])"
         $printed = [System.Collections.Generic.List[string]]::new()
         $withClause = 0
@@ -2134,7 +2134,7 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
     }
     It 'CONTROL: the price check sees an ordinary licence''s price, which cards print as part of a figure' {
         $result = Get-UlTwinDiffs -ExtraSkus @('POWER_BI_PRO')
-        $monthly = [regex]::Escape((Get-SkuMonthlyPrice 'POWER_BI_PRO').ToString('N2'))
+        $monthly = [regex]::Escape((Get-SkuMonthlyPrice 'POWER_BI_PRO').ToString('N2', [cultureinfo]::InvariantCulture))
         $rx = "(?<![0-9.,])$monthly(?![0-9])"
         @($result.Cards | Where-Object { ([string]$_.Rec.Text) -match $rx }).Count | Should -BeGreaterThan 0
     }

@@ -123,7 +123,7 @@
             $rec.Text       = "Never-synced device -- $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord,$enrollNote. Typically indicates failed provisioning or undelivered hardware. Consider reclaiming the per-device Intune license or investigating the $deviceWord."
             if ($coAnnual -gt 0) {
                 $fullStack = [math]::Round($deviceAnnual + $coAnnual, 2)
-                $rec.Text += " Plus $E$($coAnnual.ToString('N2'))/yr in $($coNames -join ', ') covering the same never-connected $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2'))/yr."
+                $rec.Text += " Plus $E$($coAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr in $($coNames -join ', ') covering the same never-connected $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             }
             $rec.Savings    = $deviceAnnual
             $rec.Confidence = 'High'
@@ -143,7 +143,7 @@
             $rec.Text       = "Stale device -- $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord,$syncNote. Consider reclaiming the per-device Intune license or investigating the $deviceWord."
             if ($coAnnual -gt 0) {
                 $fullStack = [math]::Round($deviceAnnual + $coAnnual, 2)
-                $rec.Text += " Plus $E$($coAnnual.ToString('N2'))/yr in $($coNames -join ', ') covering the same stale $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2'))/yr."
+                $rec.Text += " Plus $E$($coAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr in $($coNames -join ', ') covering the same stale $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             }
             $rec.Savings    = $deviceAnnual
             $rec.Confidence = 'Medium'
@@ -160,7 +160,7 @@
             $rec.Text       = "Unhealthy devices -- $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord, $($ctx.ManagedDeviceNeverSyncedCount) never connected and $($ctx.ManagedDeviceStaleCount) stale (no sync in 90+ days); none actively syncing. Consider reclaiming the per-device Intune license or investigating the $deviceWord."
             if ($coAnnual -gt 0) {
                 $fullStack = [math]::Round($deviceAnnual + $coAnnual, 2)
-                $rec.Text += " Plus $E$($coAnnual.ToString('N2'))/yr in $($coNames -join ', ') covering the same unhealthy $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2'))/yr."
+                $rec.Text += " Plus $E$($coAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr in $($coNames -join ', ') covering the same unhealthy $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             }
             $rec.Savings    = $deviceAnnual
             $rec.Confidence = 'Medium'

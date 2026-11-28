@@ -168,7 +168,7 @@
         if ($isRetain025) {
             $retainOverFifty025 = ($ctx.MailboxSizeMB -ge 51200)
             if ($exo2Price -gt 0) {
-                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) as a switch rather than a reclaim."
+                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) as a switch rather than a reclaim."
             } else {
                 # Structurally unreachable while EXCHANGEENTERPRISE is priced, but the
                 # unpriced arm below still renders this note, and a switch sentence naming a
@@ -242,7 +242,7 @@
         # unchanged, and a test pins it against the pre-D2 text verbatim.
         $nhLead025 = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites."
         $nhOptionUnpriced025 = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)." }
-        $nhOptionPriced025   = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead." }
+        $nhOptionPriced025   = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) instead." }
         # ADVERSARIAL PASS 2026-09-06 (the SOURCE side of the same price guard the arm below
         # applies to the TARGET, and the 190/275/250 source-AND-target-priced convention).
         # Get-SkuMonthlyPrice returns 0.00 for a partnumber with no row in M365SkuPricing.csv,
@@ -489,13 +489,13 @@
         $compNetNote025 = ""
         if ($netMeasured025.MonthlyAddon -gt 0) {
             $compPron025 = if ($netMeasured025.DepParts.Count -gt 1) { 'them' } else { 'it' }
-            $compNetNote025 += " Exchange Online Plan 2 does not include $($netMeasured025.DepParts -join ' and '), so replacing $compPron025 costs $([char]0x20AC)$($netMeasured025.MonthlyAddon.ToString('N2'))/mo, netted out of the figure below."
+            $compNetNote025 += " Exchange Online Plan 2 does not include $($netMeasured025.DepParts -join ' and '), so replacing $compPron025 costs $([char]0x20AC)$($netMeasured025.MonthlyAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo, netted out of the figure below."
         }
         if ($netPrecaution025.MonthlyAddon -gt 0) {
             $precChecks025 = [System.Collections.Generic.List[string]]::new()
             if ($caPrecaution025  -and -not $addCa025)  { [void]$precChecks025.Add('Conditional Access policies') }
             if ($mdoPrecaution025 -and -not $addMdo025) { [void]$precChecks025.Add('Defender for Office 365 coverage') }
-            $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2'))/mo) is netted out as a precaution rather than on confirmed scope."
+            $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is netted out as a precaution rather than on confirmed scope."
         }
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
@@ -526,7 +526,7 @@
                 # thing ($nhSrcUnpriced025 covers the all-unpriced case), and rendering both
                 # would state the exclusion twice on one card.
                 $rec.Text = "$nhLead025$nhOptionPriced025$otherSkuNote$nhMixedExcl025"
-                $moneyLine025 = " Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr."
+                $moneyLine025 = " Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                 $rec.Savings = $nhSavingsAnnual
             } else {
                 $rec.Text = "$nhLead025$nhOptionPriced025"

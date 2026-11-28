@@ -123,7 +123,7 @@
         if ($srcPrice -gt 0 -and $tgtPrice -gt 0 -and ($srcPrice - $tgtPrice) -gt 0) {
             $save   = [math]::Round($srcPrice - $tgtPrice, 2)
             $annual = [math]::Round($save * 12, 2)
-            $rec.Text = "User holds $srcName ($eur$($srcPrice.ToString('N2'))/mo) but has $callCtx. Consider whether downgrading to $tgtName ($eur$($tgtPrice.ToString('N2'))/mo) is appropriate -- review whether this user needs to place international calls, even occasionally. Note: Microsoft's PSTN call log does not include Telstra calling plans. Potential savings: $eur$($save.ToString('N2'))/mo ($eur$($annual.ToString('N2'))/yr)."
+            $rec.Text = "User holds $srcName ($eur$($srcPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but has $callCtx. Consider whether downgrading to $tgtName ($eur$($tgtPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is appropriate -- review whether this user needs to place international calls, even occasionally. Note: Microsoft's PSTN call log does not include Telstra calling plans. Potential savings: $eur$($save.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($eur$($annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             $rec.Savings = $annual; $rec.Confidence = 'Medium'
         } else {
             # Target plan not in the current price list (e.g. GCC variants): surface the

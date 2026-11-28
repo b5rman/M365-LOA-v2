@@ -156,7 +156,7 @@
             # boundary as its 255/256 twins. 265 deliberately bars on the WINDOWS leg only
             # (its F1 target retains Intune and Entra), which is why this sentence names one
             # prerequisite where the twins name up to three -- do not unify them.
-            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds $cpcProductName265, and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites. $f1Name does not, so acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds $cpcProductName265, and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites. $f1Name does not, so acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -365,28 +365,28 @@
         # a metric. Authoring alone asks it with -AuthoringOnly (the one metric the block rests on); beside a Power Platform positive it asks for all three.
         $spEvidence265 = "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate."
         $closingSentence = if ($holdBlocks265) {
-            $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."
+            $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."
             if ($hasCollabActivity) { "$spEvidence265 $holdMoney265" } else { $holdMoney265 }
         } elseif ($authoringBlocks265) {
             $authoringMoney265 = if ($ppPositive265) {
                 $auditRights265 = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant
-                "The audit log shows $auditRights265. F1 includes no Power Apps or Power Automate for Microsoft 365 and no Copilot Studio for Teams. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here while the account's Power Platform and agent authoring activity stands."
+                "The audit log shows $auditRights265. F1 includes no Power Apps or Power Automate for Microsoft 365 and no Copilot Studio for Teams. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here while the account's Power Platform and agent authoring activity stands."
             } else {
                 $auditAuthoring265 = Get-AuditLogF1RightsItem -Ctx $ctx -Tenant $tenant -AuthoringOnly
-                "The audit log shows $auditAuthoring265, and F1 includes no Copilot Studio for Teams. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here while the account's agent authoring stands."
+                "The audit log shows $auditAuthoring265, and F1 includes no Copilot Studio for Teams. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here while the account's agent authoring stands."
             }
             if ($hasCollabActivity) { "$spEvidence265 $authoringMoney265" } else { $authoringMoney265 }
         } elseif ($ppPositive265) {
-            $ppMoney265 = "The audit log shows $($ppUse265.Use), and F1 includes no Power Apps or Power Automate for Microsoft 365. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here while the account's Power Platform activity stands."
+            $ppMoney265 = "The audit log shows $($ppUse265.Use), and F1 includes no Power Apps or Power Automate for Microsoft 365. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here while the account's Power Platform activity stands."
             if ($hasCollabActivity) { "$spEvidence265 $ppMoney265" } else { $ppMoney265 }
         } elseif ($hasCollabActivity) {
-            "$spEvidence265 A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            "$spEvidence265 A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
         } else {
-            "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+            "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))"
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote$f1RiskNote $closingSentence"
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote$f1RiskNote $closingSentence"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }

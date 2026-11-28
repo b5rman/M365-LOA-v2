@@ -558,7 +558,7 @@
                         $rec.Category = 'Defender Coverage Review'
                         $rec.Tier     = 2
                         $rec.ComplianceCost = 0
-                        $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) covers the same capabilities $gainPhrase. Consolidating saves $E$($delta.ToString('N2'))/yr."
+                        $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr. $suiteName ($E$($suiteAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) covers the same capabilities $gainPhrase. Consolidating saves $E$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                         $rec.Savings    = $delta
                         $rec.Confidence = 'High'
                         $results.Add($rec)

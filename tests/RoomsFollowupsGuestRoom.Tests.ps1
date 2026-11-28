@@ -174,6 +174,8 @@ BeforeAll {
         if ($null -ne $Rec.Metadata -and $Rec.Metadata.ContainsKey('FlaggedSkus')) { return (@($Rec.Metadata['FlaggedSkus']) -join ',') }
         return ''
     }
+    # The pinned text hashes were re-recorded for finding 05b (amounts written with the invariant culture) from master 55f6870 run under the invariant culture, where it wrote the same text
+    # this tree writes on every host. Before that they held the same cards with the recording host's separators.
     function script:Get-RfgTextHash {
         param([string]$Text)
         return [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes([string]$Text))).Replace('-', '')
@@ -417,7 +419,7 @@ Describe 'GUEST_ROOM_REVIEW -- scenario 125 alone on a guest-typed room mailbox 
         $guestCards.Count | Should -Be 1
         Assert-RfgSaving -Rec $guestCards[0] -Amount 690.48d -Where 'guest room, SPE_E5 alone'
         $guestCards[0].Tier | Should -Be 2
-        (Get-RfgTextHash $guestCards[0].Text) | Should -BeExactly '14262F0B02BC4689FDD18D9E4C8B5448A819A377968BE0CC9BC330F63F9F11DD' -Because 'the text is the one master wrote, byte for byte'
+        (Get-RfgTextHash $guestCards[0].Text) | Should -BeExactly 'EC486B96264AB97F44B9E576DCCAAE4B4E1D386CB285DA199A80B1B3F0C1C6D6' -Because 'the text is the one master wrote, byte for byte'
         $roomCards = Get-RfgCards -Recs $run.Recs -Tags @('ROOM_EQUIPMENT')
         $roomCards.Count | Should -Be 1
         Assert-RfgSaving -Rec $roomCards[0] -Amount 0 -Where 'guest room, SPE_E5 alone: 160'
@@ -432,7 +434,7 @@ Describe 'GUEST_ROOM_REVIEW -- scenario 125 alone on a guest-typed room mailbox 
         @($run.Recs | Where-Object { $_.Tag -eq $script:rfgTag }).Count | Should -Be 0
         $guestCards = Get-RfgCards -Recs $run.Recs -Tags @('GUEST_REVIEW')
         $guestCards.Count | Should -Be 1
-        (Get-RfgTextHash $guestCards[0].Text) | Should -BeExactly 'A26AC2107BFFA71FE92677880E72A3720DC9903334594087A043882656673A13'
+        (Get-RfgTextHash $guestCards[0].Text) | Should -BeExactly '9593532F17EB4FCEA068F344118B4E5884F05A3173B95E406723FA42E3F78D20'
         Assert-RfgRowMoney -Row $run.Row -Amount 0 -Where 'guest room, MCOCAP alone'
     }
 
@@ -445,7 +447,7 @@ Describe 'GUEST_ROOM_REVIEW -- scenario 125 alone on a guest-typed room mailbox 
         Assert-RfgSaving -Rec $guestCards[0] -Amount 416.40d -Where 'guest user mailbox, Rooms Pro'
         $guestCards[0].Tier | Should -Be 1
         (Get-RfgFlagged $guestCards[0]) | Should -BeExactly 'Microsoft_Teams_Rooms_Pro'
-        (Get-RfgTextHash $guestCards[0].Text) | Should -BeExactly '3FEE7C252695FF134E6D14C02CA4B08D7A91B490E0437F09052116371D5FC8AE'
+        (Get-RfgTextHash $guestCards[0].Text) | Should -BeExactly 'ED2031AF55C915E98330323AA4E7643132184B66E04E0C45097EF3B1469D8020'
         Assert-RfgRowMoney -Row $run.Row -Amount 416.40d -Where 'guest user mailbox, Rooms Pro'
     }
 
@@ -607,8 +609,8 @@ Describe 'GUEST_ROOM_REVIEW -- the four fixtures through the chain: scenario car
         $guestCard.Confidence | Should -BeExactly 'Review'
         (Get-RfgFlagged $teams) | Should -BeExactly 'SPE_E5'
         (Get-RfgFlagged $guestCard) | Should -BeExactly ''
-        (Get-RfgTextHash $teams.Text) | Should -BeExactly '3B6E7C91F15487E43DBEFC3702FD86986E5D708F2B8DA016DAF28E89B6D65082'
-        (Get-RfgTextHash $guestCard.Text) | Should -BeExactly '067B22FB3713FF5430C634FDABB230C5115FA4D369B2FBC6A85B6B98C898B962'
+        (Get-RfgTextHash $teams.Text) | Should -BeExactly '0AD50BBCFBC9AA2B7E277039EC5FE83513324BD77C20C38B45855CF59F7ECBAD'
+        (Get-RfgTextHash $guestCard.Text) | Should -BeExactly 'C7F226ECF3780643DE82BC8E6638586524B486A877DC01ECEF45D6BECDFA7EFC'
         Assert-RfgRowMoney -Row $fx.Row -Amount 690.48d -Where 'c'
         $fx.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_UNBUNDLING=93.48;GUEST_REVIEW=597.00'
         $fx.Row.'Assessment Category' | Should -BeExactly 'Teams Unbundling'
@@ -621,7 +623,7 @@ Describe 'GUEST_ROOM_REVIEW -- the four fixtures through the chain: scenario car
         (@($fx.Recs | ForEach-Object { $_.Tag }) -join ',') | Should -BeExactly 'ROOM_EQUIPMENT' -Because (Get-RfgTexts $fx.Recs)
         Assert-RfgSaving -Rec $fx.Recs[0] -Amount 732.48d -Where 'd: 160'
         (Get-RfgFlagged $fx.Recs[0]) | Should -BeExactly 'SPE_E5'
-        (Get-RfgTextHash $fx.Recs[0].Text) | Should -BeExactly '266592633BF9A1614E171DCC165357A7D4FF3C282CA148E08F2EB100E5D94B06'
+        (Get-RfgTextHash $fx.Recs[0].Text) | Should -BeExactly '749276FA36CC8627FCD31AD5EDAC163C425D76F2F72241FC9349F58F2D1295AD'
         Assert-RfgRowMoney -Row $fx.Row -Amount 732.48d -Where 'd'
         $fx.Row.'Savings Breakdown' | Should -BeExactly 'ROOM_EQUIPMENT=732.48'
         $fx.Row.'Assessment Category' | Should -BeExactly 'Room/Equipment'
@@ -1162,8 +1164,8 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
     }
 
     It '(control) a guest WITHOUT a Teams Rooms licence is the card it was on every path: <Name>, byte for byte' -ForEach @(
-        @{ Name = 'Plan 1 alone'; Skus = @('EXCHANGESTANDARD'); Frozen = 'F498A81C514A2940E26085D7C6AD497636D8352C2085180048A0867F90ED26D9' }
-        @{ Name = 'Microsoft 365 E5 alone'; Skus = @('SPE_E5'); Frozen = 'A49ED8CE21DEFF40B22E3FD5CAD5A005B4136D9FF0850B7AD5A936F27A02BE81' }
+        @{ Name = 'Plan 1 alone'; Skus = @('EXCHANGESTANDARD'); Frozen = '24746B534DCC9F56521E786D32626BE7F493C7A3600BB1394F3D6C9F2DE3871E' }
+        @{ Name = 'Microsoft 365 E5 alone'; Skus = @('SPE_E5'); Frozen = '07230C76CB0194E2D270A8C1B1A3E8516154E64B170F99E048BBAA1DDB453101' }
     ) {
         $lines = [System.Collections.Generic.List[string]]::new()
         foreach ($evidence in @('ExchangeNotCollected', 'NoMailboxObject', 'AbsentFromCompletedSweep', 'OnPremisesMailUser')) {
@@ -1203,7 +1205,7 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
             $lines.Add("$evidence => " + ((Get-RfgCardLines -Recs $caCards) -join ' ## ') + ' => card compliance ' + $caCards[0].ComplianceCost.ToString([cultureinfo]::InvariantCulture) + ' => row compliance ' + $run.Row.'Estimated Compliance Cost (EUR)'.ToString([cultureinfo]::InvariantCulture))
         }
         # the SHA-256 of what the four runs wrote (the card's tag, tier, priority, saving, confidence, stamp and text hash, its compliance cost, and the row's compliance column), frozen on fc94d87
-        (Get-RfgTextHash ($lines -join "`n")) | Should -BeExactly 'BFC8E23B76C6DFA5C0FCBA7DD356176BC65468F5FB32D4A187021647A14AE2E4' -Because 'the four runs write what fc94d87 wrote'
+        (Get-RfgTextHash ($lines -join "`n")) | Should -BeExactly 'B40449D4EB8B94358542B22C13FB0906ABCE4B846EA5396CD81C980DF606E346' -Because 'the four runs write what fc94d87 wrote'
     }
 
     It '(control) a KNOWN mailbox type is ordinary reclamation: <Name>, the Rooms licence handed back, no classification card' -ForEach @(

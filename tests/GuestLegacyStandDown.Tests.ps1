@@ -22,8 +22,8 @@ BeforeAll {
     $script:glScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
     $script:gl130 = @($script:glScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]
 
-    # The euro figure as the cards print it, in the host's own culture (CI runs en-US, a desk en-BE).
-    function script:Get-GlEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2'))" }
+    # The euro figure as the cards print it, with the invariant culture on every host.
+    function script:Get-GlEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2', [cultureinfo]::InvariantCulture))" }
     # The three sentences this change adds, with the figure where they quote one.
     function script:Get-GlVoice([string]$Plan, [decimal]$Value) {
         return "Moving to Exchange $Plan would otherwise save about $(Get-GlEur $Value)/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward."
