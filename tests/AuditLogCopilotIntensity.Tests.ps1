@@ -1600,7 +1600,7 @@ Describe 'The two sentences through the dashboard''s renderer (plan evidence E2c
 # Describe filter runs one Describe alone, which is how the mutation runner calls it). Every card is the REAL Evaluate of scenarios\100-CopilotAdoption.ps1 on a seat the REAL stamper
 # (Set-AuditLogContextFields) stamped from a profile entry; the master twin is the SAME scenario as it stood at the immutable base commit of PR 3 (origin/master after PR #366), read with
 # `git show` and run on the same seat, so "byte for byte master" is a comparison with master's own code and not with a copy typed here. The prices in the expected texts are computed from the
-# catalogue and formatted the way the scenario formats them (the host's own number format), never typed.
+# catalogue and formatted the way the scenario formats them (invariant culture), never typed.
 Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and the watchlist routing, through the real Evaluate on stamped seats, against master''s own code' {
     BeforeAll {
         $script:ci100Sku = Initialize-SkuData -ScriptRoot $script:ciRoot -WarningAction SilentlyContinue

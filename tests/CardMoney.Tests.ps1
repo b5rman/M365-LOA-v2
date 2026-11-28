@@ -108,7 +108,7 @@ Describe 'Card money does not depend on the operator culture' {
         $recs = Invoke-CmUnderCulture -Culture 'fr-BE' -Action { Invoke-CmSeat -Seat $script:cmSeats[$Seat] }
         $card = @($recs | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be 1265.64
+        $card[0].Savings | Should -Be 1265.64d
         $card[0].Text | Should -Match ([regex]::Escape("Potential annual savings: $($script:cmEuro)1,265.64.") + '$')
     }
 
@@ -177,7 +177,7 @@ Describe 'The euro chip takes a complete amount from an earlier run''s card text
         $upn = 'user@contoso.com'
         $ctx = [UserContext]::new()
         $ctx.UPN = $upn; $ctx.DisplayName = 'Synthetic user'; $ctx.AssignedSkus = 'SPE_E3'; $ctx.SkuList = @('SPE_E3'); $ctx.IsLicensed = $true
-        $ctx.AnnualCost = 476.04; $ctx.MonthlyCost = 39.67; $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        $ctx.AnnualCost = 476.04d; $ctx.MonthlyCost = 39.67d;$ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{ LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{} }
         @($row) | Export-Csv -Path (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
         & (Join-Path $script:cmRoot 'postprocess\M365-Heatmap.ps1') -OutputFolder $folder *> $null
@@ -229,7 +229,7 @@ Describe 'The euro chip takes a complete amount from an earlier run''s card text
         $texts = [System.Collections.Generic.List[string]]::new()
         $sentences = [System.Collections.Generic.List[string]]::new()
         foreach ($culture in $script:cmPairs.Values) {
-            foreach ($amount in [decimal]42.5, [decimal]1265.64, [decimal]1234567.89) {
+            foreach ($amount in 42.5d, 1265.64d, 1234567.89d) {
                 foreach ($shape in $script:cmShapes) {
                     $sentence = $shape.Replace('{y}', $amount.ToString('N2', $culture)).Replace('{m}', ([math]::Round($amount / 12, 2)).ToString('N2', $culture))
                     $sentences.Add("$($culture.Name): $sentence")

@@ -481,7 +481,7 @@ BeforeAll {
         }
     }
 
-    # The money parts of a Copilot card, formatted the way the scenario formats them (the host's own number format, never typed).
+    # The money parts of a Copilot card, formatted the way the scenario formats them (invariant culture, never typed).
     function script:Get-IdfCopilotMoney {
         param([string]$Sku = 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
         $euro = [string][char]0x20AC

@@ -9,7 +9,7 @@ using module ..\modules\Classes.psm1
 #       and the remediation proposal names the action that delivers the total -- the swap where it is worth more, the consolidation where it is
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master e044aea, before this change: it is there so that the change cannot satisfy the regressions by deleting what must stay. Every other test
-# fails on master. The file sets the invariant culture for its whole run (the product formats a figure with the current culture).
+# fails on master. The file sets the invariant culture for its whole run, the one the product writes card figures with.
 #
 # HOW THE SEATS ARE BUILT. Every seat goes through the real Build-UserContext over synthetic lookups: UserType makes IsGuest, the mailbox type makes IsSharedMailbox, the litigation-hold lookup makes
 # IsLitigationHold, the mailbox report row makes the size; AnnualCost and EffectiveSkuSet come from product code. PstnData on means the tenant holds an authoritative call log with zero calls.

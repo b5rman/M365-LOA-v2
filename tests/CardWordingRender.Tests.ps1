@@ -3324,7 +3324,7 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
             $led.Count | Should -Be $PronounLed -Because "$Case : the pronoun-led bullets are the ones the card already had ($PronounLed): $($led -join ' | ')"
             foreach ($b in $led) { $b | Should -BeLike "$PronounStart*" -Because "$Case : and each is the known one" }
         }
-        # 200's templates: {E} the euro sign, {P2} and {P1} the monthly prices, {D} the monthly difference, {A} the booked annual figure -- all built the way the scenario builds them (N2, the host's culture).
+        # 200's templates: {E} the euro sign, {P2} and {P1} the monthly prices, {D} the monthly difference, {A} the booked annual figure -- all built the way the scenario builds them (N2, invariant culture).
         function script:Expand-LaPrice {
             param([string]$Template)
             $p2 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2'); $p1 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')
@@ -3663,7 +3663,7 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
         # the scoped shape (Conditional Access and Defender for Office 365 in scope): the figure before the leg is already net of their add-backs
         $script:lbPre255Scoped = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'AAD_PREMIUM') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
         $script:lbNet255Scoped = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'AAD_PREMIUM') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
-        # A token ({Name}) is a sentence of the table, {E} the euro sign, {PRICE} Intune Plan 1's monthly price, {GROSS260} / {GROSS255} the figures before the leg: all as the scenarios format them (N2, the host's culture).
+        # A token ({Name}) is a sentence of the table, {E} the euro sign, {PRICE} Intune Plan 1's monthly price, {GROSS260} / {GROSS255} the figures before the leg: all as the scenarios format them (N2, invariant culture).
         function script:Expand-LbToken {
             param([AllowEmptyString()][string]$Text)
             $t = $Text
@@ -4398,7 +4398,7 @@ Describe 'Lane D (2026-11-03) -- the cards a licence''s per-window grace holds b
     BeforeAll {
         # Names of their own: a helper parked in a sibling block is invisible when a filter runs this Describe alone.
         function script:Measure-GdWords { param([string]$Text) return @($Text -split '\s+' | Where-Object { $_ }).Count }
-        # The euro sign, the quoted amount ("{amt}": the yearly list price of the parts, rendered with the host's N2 like the scenarios do) and nothing else.
+        # The euro sign, the quoted amount ("{amt}": the yearly list price of the parts, rendered with invariant N2 like the scenarios do) and nothing else.
         function script:Expand-GdAmount {
             param([string]$Template, [string[]]$Parts)
             [decimal]$annual = 0

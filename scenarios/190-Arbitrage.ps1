@@ -789,14 +789,14 @@
                         # test catches loudly. Loud beats silently-mangled prose.
                         #
                         # ANCHORED ON STRUCTURE, NOT ON A CHARACTER CLASS. A draft used
-                        # [\d,.]+ for the amount; that is WRONG, because N2 grouping is not
-                        # limited to ',' and '.'  -- fr-FR renders 1 234,56 with U+202F
-                        # (narrow no-break space) and de-CH renders 1'234.56 with U+2019.
-                        # On those hosts the amount would not match, the text would be left
-                        # unedited, and a card booking EUR 0 would KEEP its booking voice --
-                        # the very defect this rewrite exists to prevent. The lazy .*? pair
-                        # is bounded by the literal '/mo (' and '/yr)' suffixes, so it is
-                        # culture-proof while still refusing a trailing prose sentence
+                        # [\d,.]+ for the amount while N2 followed the host culture, whose
+                        # grouping is not limited to ',' and '.' (fr-FR U+202F, de-CH U+2019):
+                        # an amount it missed left the text unedited, and a card booking EUR 0
+                        # KEPT its booking voice -- the very defect this rewrite exists to
+                        # prevent. The amount is written with the invariant culture now, and the
+                        # pattern does not depend on how the figure is written. The lazy .*? pair
+                        # is bounded by the literal '/mo (' and '/yr)' suffixes, so it does
+                        # that while still refusing a trailing prose sentence
                         # (which would put text between '/yr)' and the terminal period).
                         'Potential savings: (.*?/mo \(.*?/yr\))\.\s*$',
                         'That move would otherwise be worth $1 -- shown for comparison only and not booked here.')

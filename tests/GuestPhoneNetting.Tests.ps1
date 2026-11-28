@@ -53,7 +53,7 @@ BeforeAll {
     # The render gate again, for the run phase (a file-level variable is not reliably visible there), and the folders the Word Describe writes, removed in AfterAll.
     $script:gpnCanRender = [bool](Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $script:gpnRoot 'node_modules\docx'))
     $script:gpnWordDirs = [System.Collections.Generic.List[string]]::new()
-    # THE INVARIANT CULTURE for the whole file (restored in AfterAll): the card texts hold figures formatted with the current culture, and the frozen hashes below were measured under this one.
+    # THE INVARIANT CULTURE for the whole file (restored in AfterAll): the frozen hashes below were measured under this one, and the card texts hold figures written invariant.
     $script:gpnOldCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
     [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
     # The instant every seat is built at: its sign-in dates are 20 days before it, so no seat turns dormant as the wall clock moves on.
@@ -172,7 +172,7 @@ BeforeAll {
         param([string]$Text)
         return [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes([string]$Text))).Replace('-', '')
     }
-    # The euro amount as the product writes it: the sign, then N2 of the figure in the current culture (invariant for this file).
+    # The euro amount as the product writes it: the sign, then invariant N2 of the figure (this file's current culture is invariant too).
     function script:Format-GpnEuro {
         param([decimal]$Amount)
         return "$($script:gpnE)$($Amount.ToString('N2'))"

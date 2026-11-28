@@ -1139,7 +1139,7 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
     # Dynamics licence (Base + Extra), the tier the card has, and where the clause stands: Prev is the text directly before it, Next the text
     # directly after it ('<END>' = it ends the text). Lead = the 125 form (no leading space, a trailing one: every piece of 125's cards ends with
     # the space that separates it from the next). Money = the card's money sentence is the last sentence of the text. {E3} stands for the yearly
-    # Microsoft 365 E3 figure in the culture of the run. Claim = the SKU a prior card claims (125's increment and already-claimed cards exist only
+    # Microsoft 365 E3 figure as invariant N2. Claim = the SKU a prior card claims (125's increment and already-claimed cards exist only
     # beside one), ClaimTag / ClaimSavings / ClaimTier = that prior card (Tier 1 = a whole-stack removal). Zero = the card books nothing (Savings 0,
     # Review): asserted on BOTH twins, so the arm is known to be the Savings-0 card it is named for.
     $ulArm = {

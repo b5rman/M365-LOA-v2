@@ -17,8 +17,8 @@
 # per-licence map from Microsoft plan names through SkuInventory's own helpers, EffectiveSkuSet from
 # Get-LoaEffectiveSkuSet) on the grid's own base and traits (tools/SeatSweep.Grid.psd1), the way
 # tests/KioskClientWording.Tests.ps1 builds them. The purchase-path control texts are CAPTURED from a run
-# of the code before this change, not typed. Every euro is rendered with the card's own ToString('N2'), so
-# the pins follow the host culture. Every fixture is synthetic (contoso.com).
+# of the code before this change, not typed. Every euro is rendered as the card writes it (invariant N2), so
+# the pins read the same on every host. Every fixture is synthetic (contoso.com).
 using module ..\modules\Classes.psm1
 Set-StrictMode -Version Latest
 
@@ -243,7 +243,7 @@ BeforeAll {
 
     # The PURCHASE-PATH texts of 205 as the code before this change wrote them, captured on 2026-11-01 from the base
     # (master 9e35adf3) on the seats the control cases above describe, every euro amount as {eur:N.NN} (expanded with the
-    # card's own ToString('N2') under the host culture). One entry per case for Plan 1 alone; "<case>/f1" only where the
+    # card's own invariant N2). One entry per case for Plan 1 alone; "<case>/f1" only where the
     # Microsoft 365 F1 seat reads differently (F1 carries Entra ID P1, so no Conditional Access sentence is written for it).
     $script:khMasterText = @{
         'booked-owa' = 'Has Exchange Plan 1 ({eur:3.50}/mo) but uses OWA only, 1.5 GB storage (< 2 GB), 100 emails (20 sent, 80 received), web-only access -- no Outlook desktop client observed in the report period.  Exchange Kiosk without the Exchange Online Archiving add-on costs {eur:1.73}/mo and may be a better fit. Savings: {eur:1.77}/mo ({eur:21.24}/yr).'

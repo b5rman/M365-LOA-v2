@@ -6661,7 +6661,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Defender for O365 P1'
-            # 104.40 - (1.73 * 12 = 20.76) = 83.64 netted, in prose only (separator is culture-dependent)
+            # 104.40 - (1.73 * 12 = 20.76) = 83.64 netted, in prose only (written invariant; the match accepts either separator)
             $rec.Text | Should -Match '83[.,]64'
             $rec.Savings | Should -Be 0
         }
@@ -10887,7 +10887,7 @@ Describe '120-ExoRightSizing -- the email note words a measured zero as none, no
             return $recs[0]
         }
         $script:z120Annual = [math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
-        $script:z120Gb = [math]::Round(3000 / 1024, 1)   # the card's own rounding, rendered by the host's culture as the card renders it
+        $script:z120Gb = [math]::Round(3000 / 1024, 1)   # the card's own rounding, written invariant, as the card writes it
     }
 
     It 'a positive total keeps the old words, byte for byte' {
@@ -14878,7 +14878,7 @@ Describe '280-UsageObservations -- LOW_EXCHANGE and LOW_TEAMS word a measured ze
     }
 
     It 'the mailbox-size note still follows the lead in both states' {
-        $gb = [math]::Round(5300 / 1024, 1)   # the card's own rounding, rendered by the host's culture as the card renders it
+        $gb = [math]::Round(5300 / 1024, 1)   # the card's own rounding, written invariant, as the card writes it
         $zeroCtx = New-Z280Ctx
         $posCtx = New-Z280Ctx -Sent 3 -Received 4
         foreach ($c in @($zeroCtx, $posCtx)) { $c.MailboxSizeMB = 5300 }
@@ -17225,8 +17225,8 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         # happened to list the two SKUs. The fix sorts by price descending (stable secondary
         # tie-break on the SKU id itself) so both orders converge on the same, pricier pick.
         It 'Two-SKU user: both SkuList orders converge on the identical outcome, naming the pricier SKU (WIN10_VDA_E3, 15.12/mo)' {
-            # Formatted with the same culture-sensitive 'N2' the scenario itself uses (some
-            # locales render 15.12 as "15,12") so the text match is not locale-fragile.
+            # Formatted with the same invariant 'N2' the scenario itself uses (the card
+            # reads "15.12" on every host).
             $pricierPriceText = (Get-SkuMonthlyPrice 'WIN10_VDA_E3').ToString('N2', [cultureinfo]::InvariantCulture)
             $tenant = New-TestTenantContext
 
@@ -22110,9 +22110,9 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $r[0].Text | Should -Match '\. Option 2: '
             # euro figures preserved (VISIOONLINE_PLAN1 target = 4.30/mo; VISIOCLIENT full cost
             # = 13.00/mo -> 156.00/yr; downgrade delta = (13.00-4.30)*12 = 104.40/yr).
-            # .ToString('N2') is culture-dependent (this run's en-BE culture renders "4,30" not
-            # "4.30") -- compute the expected strings the same way the source does, don't
-            # hardcode a period decimal separator.
+            # .ToString('N2') is passed the invariant culture, as in the source ("4.30" on
+            # every host) -- compute the expected strings the same way the source does
+            # rather than typing them.
             [decimal]$dgPriceExp = Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1'
             $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($dgPriceExp.ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
             $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((104.40).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
@@ -22146,8 +22146,8 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
                 $r[0].Text | Should -Match 'drops full Project Online access and Roadmap editing'
                 # euro figures preserved: PROJECTPROFESSIONAL is 29.30/mo (351.60/yr); target
                 # injected at 10.00/mo -> downgrade delta = (29.30-10.00)*12 = 231.60/yr.
-                # .ToString('N2') is culture-dependent (see the Visio test above) -- compute
-                # the expected strings the same way, don't hardcode a period separator.
+                # Invariant .ToString('N2') (see the Visio test above) -- compute
+                # the expected strings the same way the source does.
                 $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((10.00).ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
                 $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((231.60).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
                 $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((351.60).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
@@ -22746,8 +22746,8 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
-            # Culture-agnostic euro assertion: .ToString('N2') renders 104.40 or 104,40
-            # depending on the runner's culture -- match either separator.
+            # The card writes 104.40 (invariant N2); the match also accepts a comma,
+            # so either separator passes.
             $r[0].Text | Should -Match '104[.,]40'
             $r[0].Text | Should -Not -Match '(8[.,]70){2}' -Because 'the string-times-int bug would repeat the monthly figure instead of multiplying it'
             $r[0].Text | Should -BeLike '*activations report was unavailable*'
@@ -30873,8 +30873,8 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             # which is vacuously true under a period-decimal culture (en-US renders the
             # whole-account total as "5,000.00", never matching the hardcoded string, so
             # the assertion wouldn't catch the regression it exists to catch on CI). Build
-            # the wrong-value string the same way the scenario would render it, under
-            # whatever culture the process is actually running.
+            # the wrong-value string the same way the scenario renders it, with the
+            # invariant culture.
             $rec.Text | Should -Not -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))")) -Because 'must not accidentally render the whole-account 5000 total'
             $rec.Savings | Should -Be 0
         }
@@ -31120,7 +31120,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             # Culture-independent: build the expected fragment from the same ToString('N2')
-            # call the scenario itself uses, under whatever culture the process is running.
+            # call the scenario itself uses (invariant culture).
             $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))")
             $rec.Text | Should -Match ($expectedCostFragment + '\.')
             $rec.Text | Should -Not -Match '\.\.'
@@ -50053,8 +50053,8 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
                    Where-Object { $_.Tag -eq 'E3_TO_E1' })
             $r[0].Text | Should -Match 'would free up to approximately'
-            # ToString('N2') follows the current culture, so the decimal separator is not
-            # portable -- match either form rather than pinning one machine's locale.
+            # The card writes invariant N2; this match accepts either decimal
+            # separator, as it did before the culture was fixed.
             $r[0].Text | Should -Match '371[.,]64'
             $r[0].Savings | Should -Be 0
         }
@@ -50954,7 +50954,7 @@ Describe 'BF-153 -- 150 never quotes EUR 0.00 for a Cloud PC with no price row' 
             $rec | Should -Not -BeNullOrEmpty -Because 'the finding itself must survive -- this is a wording and confidence fix, not a suppression'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review' -Because 'a reclaim whose amount cannot be quoted is not High-confidence evidence'
-            # N2 renders '0.00' or '0,00' depending on culture -- ban both, next to the euro sign.
+            # Ban a zero in either decimal form, '0.00' or '0,00', next to the euro sign.
             $rec.Text | Should -Not -Match "$([char]0x20AC)\s*0[.,]00" -Because 'a EUR 0.00 figure for a real product is the defect'
             $rec.Text | Should -Not -Match 'Annual cost:' -Because 'there is no annual cost to state'
             $rec.Text | Should -Match 'not in the current price list' -Because 'the price parenthetical must name the gap'
@@ -52093,8 +52093,8 @@ Describe 'Round-4 PR 2 -- an unread Microsoft 365 Apps usage report is never a m
             $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
                    Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
             $r[0].Text | Should -Match 'would free up to approximately'
-            # STANDARDPACK 8.70 - DESKLESSPACK 3.68 = 5.02/mo = 60.24/yr. ToString('N2') follows
-            # the current culture, so match either decimal separator.
+            # STANDARDPACK 8.70 - DESKLESSPACK 3.68 = 5.02/mo = 60.24/yr. The card writes invariant
+            # N2; the match accepts either decimal separator.
             $r[0].Text | Should -Match '60[.,]24'
             $r[0].Savings | Should -Be 0
         }
@@ -54904,7 +54904,7 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             # it must stay conditional and must NOT become 'Annual cost:'.
             $rec.Text | Should -Match 'Annual savings once a reclaim path is established'
             $rec.Text | Should -Not -Match 'Annual cost:'
-            $rec.Text | Should -Match '96[.,]00'   # culture-aware N2 (the 94[.,]20 idiom)
+            $rec.Text | Should -Match '96[.,]00'   # either decimal separator (the 94[.,]20 idiom)
         }
 
         It 'Money/Tier/Confidence pins unchanged (text-only task)' {
@@ -55888,7 +55888,7 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             $t | Should -Match 'conservative Standard-to-Basic delta'
             $t | Should -Match 'would free the full Standard cost'
             # The euro figure itself, derived the way the scenario derives it (never a
-            # hardcoded literal -- ToString('N2') follows the current culture).
+            # hardcoded literal -- the card writes invariant N2).
             $full = [math]::Round((Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD') * 12, 2)
             $t | Should -Match ([regex]::Escape($full.ToString('N2', [cultureinfo]::InvariantCulture)))
         }
@@ -57859,7 +57859,7 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             $m = & $script:pasAmount $rec.Text
             $m.Chip | Should -Not -BeNullOrEmpty -Because "$Tag books money, so its figure must render as a badge"
             $m.Chip | Should -Match 'Potential annual savings:'
-            # The badge carries the figure the card actually books (culture-aware N2).
+            # The badge carries the figure the card actually books (invariant N2).
             $m.Chip | Should -Match ([regex]::Escape($rec.Savings.ToString('N2', [cultureinfo]::InvariantCulture)))
             $m.Body | Should -Not -Match 'Potential annual savings:' -Because 'the chipped sentence leaves the bullet list'
         }
@@ -66627,10 +66627,10 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
     }
 
     It 'the withdrawn figure survives the rewrite intact -- decimals and all' {
-        # THE REGRESSION THIS DESCRIBE MISSED FIRST TIME ROUND, and it is CULTURE-DEPENDENT,
+        # THE REGRESSION THIS DESCRIBE MISSED FIRST TIME ROUND, and it was CULTURE-DEPENDENT,
         # which is why it hid. The zero-fork rewrite used 'Potential savings: ([^.]+)\.' and
         # [^.]+ stops at the first period. All four money sentences are built with
-        # ToString('N2'), which follows the CURRENT CULTURE:
+        # ToString('N2'), which then followed the CURRENT CULTURE:
         #
         #   comma-decimal host (nl-NL, de-DE ...) -> 'EUR 2,33/mo' -- no period, no bug
         #   period-decimal host (en-US, en-GB ...) -> 'EUR 2.33/mo' -- capture stops at the
@@ -66680,7 +66680,7 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
 
     It 'the rewrite pattern is culture-proof -- N2 grouping is not just comma and period' {
         # A draft of this fix matched the amount with [\d,.]+ and it was WRONG. ToString('N2')
-        # follows the host culture, and grouping separators outside ',' and '.' exist and are
+        # then followed the host culture, and grouping separators outside ',' and '.' exist and are
         # ordinary: fr-FR uses U+202F (narrow no-break space), de-CH uses U+2019 (apostrophe).
         # On those hosts a character-class pattern silently fails to match, the text is left
         # UNEDITED, and a card booking EUR 0 keeps saying 'Potential savings: ...' -- strictly
@@ -84374,8 +84374,8 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 'p255-archive'       = @{ Tag = 'E3_TO_E1'; Make = { New-LbSeat255 -Archive } }
             }
         }
-        # The NOT RUN cards master (df3ec40c, before this lane) writes for the seats above, captured by running the same fixtures on the unmodified tree. Money is a {n:12.34} token (the host formats it
-        # with N2, as the scenarios do), the euro sign <EUR>. Pinned literally: nothing here is computed from the code under test.
+        # The NOT RUN cards master (df3ec40c, before this lane) writes for the seats above, captured by running the same fixtures on the unmodified tree. Money is a {n:12.34} token (expanded with
+        # invariant N2, as the scenarios write it), the euro sign <EUR>. Pinned literally: nothing here is computed from the code under test.
         $script:lbMaster = [ordered]@{
             'p260-base' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
                 Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }
@@ -84465,7 +84465,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             param([Parameter(Mandatory)][decimal]$Annual)
             return $script:lbConditional.Replace('<X>', $Annual.ToString($script:lbInvariant))
         }
-        # A master template ({n:12.34} money tokens, <EUR>) in the host's own N2 text, the way the scenarios format a figure.
+        # A master template ({n:12.34} money tokens, <EUR>) in invariant N2 text, the way the scenarios format a figure.
         function script:Expand-LbText {
             param([Parameter(Mandatory)][AllowEmptyString()][string]$Template)
             $t = $Template.Replace('<EUR>', $script:lbEur)
@@ -85460,7 +85460,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
         function script:Get-R2ChainCard { param($Recs, [string]$Tag) return @(@($Recs) | Where-Object { $_.Tag -eq $Tag }) }
 
         # The NOT RUN cards master writes, captured on the unmodified tree (256 BEFORE this round's edit; a git archive of HEAD gave the same bytes) for the seats of this Describe. Money is a {n:12.34}
-        # token (the host formats it with N2, as the scenarios do), the euro sign <EUR>. Pinned literally: nothing here is computed from the code under test.
+        # token (expanded with invariant N2, as the scenarios write it), the euro sign <EUR>. Pinned literally: nothing here is computed from the code under test.
         $script:r2Master = [ordered]@{
             'p260-base' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
                 Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }

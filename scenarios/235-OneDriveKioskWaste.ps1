@@ -43,7 +43,7 @@
 
         $usagePct = [math]::Round($ctx.ODStorageMB / 2048 * 100, 0)  # 2 GB = 2048 MB
         # Display in GB once the raw MB figure passes 1024 -- otherwise a value like
-        # "3,842 MB" renders as "3.842 MB" under European locale and reads as ~4 MB.
+        # "3,842 MB" can be read as ~4 MB where a comma marks the decimals.
         $odDisplay = if ($ctx.ODStorageMB -ge 1024) {
             "$([math]::Round([decimal]$ctx.ODStorageMB / 1024, 1)) GB"
         } else {
