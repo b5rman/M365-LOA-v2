@@ -75,6 +75,12 @@ Describe 'ConvertTo-StableDecimal: the .NET 10 conversion on every runtime' {
         @{ Text = '1E-28';              Expected = '0.0000000000000000000000000001' }
         @{ Text = '1E-30';              Expected = '0' }
         @{ Text = '-0';                 Expected = '0' }
+        # Negative values: the exponent is read from the signed bit pattern, where the shift copies the sign bit in and
+        # the mask drops it again.
+        @{ Text = '-8.7';               Expected = '-8.7' }
+        @{ Text = '-123456789012345.67'; Expected = '-123456789012346' }
+        @{ Text = '-1E-28';             Expected = '-0.0000000000000000000000000001' }
+        @{ Text = '-1E-30';             Expected = '0' }
         # .NET 10 scales in double arithmetic before it rounds, so these differ from a correctly rounded
         # ToString('G15') in the last digit (captured on 7.6.10: G15 gives ...333, ...667, ...333).
         @{ Text = '788.0433333333334';  Expected = '788.043333333334' }
@@ -99,6 +105,8 @@ Describe 'ConvertTo-StableDecimal: the .NET 10 conversion on every runtime' {
         (ConvertTo-StableDecimal ([single]0.1)).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '0.1'
         (ConvertTo-StableDecimal ([single]8.7)).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '8.7'
         (ConvertTo-StableDecimal ([single]1234567.89)).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '1234568'
+        (ConvertTo-StableDecimal ([single]-8.7)).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '-8.7'
+        (ConvertTo-StableDecimal ([single]-1234567.89)).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '-1234568'
     }
 
     It 'passes a <Kind> through the plain [decimal] cast, unchanged' -ForEach @(
@@ -149,6 +157,29 @@ Describe 'ConvertTo-StableDecimal KEEP-IN-SYNC: modules/Helpers.psm1 and postpro
         }
         $copies[1].Logic | Should -BeExactly $copies[0].Logic -Because 'the two copies must convert identically'
         $copies[1].Table | Should -BeExactly $copies[0].Table
+    }
+}
+
+Describe 'ConvertTo-StableDecimal runs on PowerShell 7.0, the minimum README.md and #Requires state' {
+
+    # PowerShell 7.0 runs on .NET Core 3.1 and 7.1 on .NET 5. BitConverter's DoubleToUInt64Bits and SingleToUInt32Bits exist
+    # only from .NET 6 (PowerShell 7.2), so a converter that called them failed with 'method not found' on 7.0 and 7.1, and the
+    # executive summary failed with it. DoubleToInt64Bits (.NET Framework) and SingleToInt32Bits (.NET Core 2.0) give the
+    # same exponent bits. CI runs no PowerShell below 7.6, so this guard is what holds the minimum.
+    It 'both copies call only BitConverter methods that exist on .NET Core 3.1: <Rel>' -ForEach @(
+        @{ Rel = 'modules/Helpers.psm1' }
+        @{ Rel = 'postprocess/M365-SummaryXLS.ps1' }
+    ) {
+        $ast = Get-SdAst -Path (Join-Path $script:sdRoot $Rel)
+        $fn = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertTo-StableDecimal' }, $true))
+        $fn.Count | Should -Be 1
+        $calls = @($fn[0].Body.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and
+            $n.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and
+            $n.Expression.TypeName.FullName -in @('System.BitConverter', 'BitConverter') }, $true))
+        $calls.Count | Should -Be 2 -Because 'the converter reads the exponent of a double and of a single'
+        $names = @($calls | ForEach-Object { $_.Member.Value } | Sort-Object)
+        $names | Should -Be @('DoubleToInt64Bits', 'SingleToInt32Bits') -Because 'DoubleToUInt64Bits and SingleToUInt32Bits need .NET 6 (PowerShell 7.2)'
     }
 }
 
