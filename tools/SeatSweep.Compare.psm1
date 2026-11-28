@@ -639,8 +639,8 @@ function Get-SweepCofireDiff {
 # The licence ledger (report only: it never changes the verdict)
 # ---------------------------------------------------------------------------------------------
 # Which licence does each booked euro come from, and does it add up? The row's figure follows OutputWriter's own rule:
-# a row with a booked Tier 1 card books the largest Tier 1 figure alone, so no two cards can claim one licence there and
-# the row is out of scope; otherwise every booked Tier 2 card (Savings > 0) adds up. A Tier 2 card names the licences it
+# a row with a Tier 1 card (any figure, 0 included) books its Tier 1 figure alone, so no two cards can claim one licence
+# there and the row is out of scope; otherwise every booked Tier 2 card (Savings > 0) adds up. A Tier 2 card names the licences it
 # acts on in FlaggedSkus. Cards that name a common licence form one group (transitively), and per group:
 #   * over-claim -- the group books more than the licences it names cost on this seat (the seat's skuAnnual, the same
 #     catalogue the cards read): money is counted that the licences cannot free;
@@ -663,11 +663,13 @@ function Get-SweepLedger {
         # Assigned first, as Get-SweepCofire does: the function returns its array wrapped (, $array), so piping the call
         # directly would hand Where-Object the whole array as one object.
         $all = Get-SweepRecEntries $seat
+        # Any Tier 1 card, whatever its figure, puts the row out of scope: Build-UserRow overrides the Tier 2 sum whenever one
+        # fires (a Savings of 0 falls back to the AnnualCost, the NoActRightsizeSave hatch forces its exact figure, 0 included),
+        # so the Tier 2 cards on that row never reach its total. Checked on every card, before the booked filter below.
+        if (@($all | Where-Object { [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0)) -eq 1 }).Count -gt 0) { $exempt++; continue }
         $entries = @($all | Where-Object {
-            $t = [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0))
-            ($t -eq 1 -or $t -eq 2) -and (Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 })
+            [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0)) -eq 2 -and (Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 })
         if ($entries.Count -eq 0) { continue }
-        if (@($entries | Where-Object { [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0)) -eq 1 }).Count -gt 0) { $exempt++; continue }
         $checked++
         $prices = ConvertTo-SweepMap (Get-SweepProp $seat 'skuAnnual' $null)
         $hasPrices = $prices.Count -gt 0
@@ -992,14 +994,14 @@ function Add-SweepLedgerSection {
     $eur = { param($v) Format-SweepMoney ([decimal]$v) }
     $Out.Add('## Licence ledger (report only: it does not change the verdict)')
     $Out.Add('')
-    $Out.Add('Per account and licence: the booked Tier 2 cards that name a licence (FlaggedSkus), grouped where they name a common one, against what those licences cost on the seat. A row with a booked Tier 1 card books that figure alone and is out of scope.')
+    $Out.Add('Per account and licence: the booked Tier 2 cards that name a licence (FlaggedSkus), grouped where they name a common one, against what those licences cost on the seat. A row with a Tier 1 card (any figure, 0 included) books that figure alone and is out of scope.')
     foreach ($side in @(@{ Name = 'baseline'; L = $b }, @{ Name = 'candidate'; L = $c })) {
         if (-not $side.L.pricesKnown -and $side.L.checkedRows -gt 0) { $Out.Add("- NOTE: the $($side.Name) run carries no licence prices (a run from before the ledger): its amount checks are skipped, its shared claims are still listed.") }
     }
     $Out.Add('')
     $Out.Add('| Measure | Baseline | Candidate | New on candidate |')
     $Out.Add('|---|---|---|---|')
-    $Out.Add("| Rows checked (no booked Tier 1 card) | $($b.checkedRows) | $($c.checkedRows) | - |")
+    $Out.Add("| Rows checked (booked Tier 2, no Tier 1 card) | $($b.checkedRows) | $($c.checkedRows) | - |")
     $Out.Add("| Rows out of scope (a Tier 1 card books alone) | $($b.exemptTier1Rows) | $($c.exemptTier1Rows) | - |")
     $Out.Add("| Booked money attributed to a licence | $((& $eur $b.attributed)) ($($b.attributedPercent) %) | $((& $eur $c.attributed)) ($($c.attributedPercent) %) | - |")
     $Out.Add("| Booked money without FlaggedSkus (not attributable) | $((& $eur $b.unattributed)) | $((& $eur $c.unattributed)) | - |")

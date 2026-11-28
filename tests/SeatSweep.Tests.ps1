@@ -490,7 +490,8 @@ Describe 'Compare-SeatSweepRuns -- the licence ledger (report only)' {
     # Per account and licence: the booked Tier 2 cards that name a licence (FlaggedSkus), grouped where they name a common
     # one, against what those licences cost on the seat (the worker's skuAnnual). Planted: the #421 shape (085's consolidation
     # and 105's swap both booking against one Teams Phone licence) as an over-claim; 135's netting beside FRONTLINE as a shared
-    # claim within the price (correct by design, listed for review); a Tier 1 row (out of scope: it books one figure); a card
+    # claim within the price (correct by design, listed for review); two Tier 1 rows, one booked and one at 0 (out of scope: the
+    # row builder books its Tier 1 figure alone); a card
     # without FlaggedSkus (unattributed); a card naming a licence the seat does not hold; three cards chained through two licences.
     BeforeAll {
         $e3 = 476.04d
@@ -500,6 +501,8 @@ Describe 'Compare-SeatSweepRuns -- the licence ledger (report only)' {
         $front = New-SwRec -Tag 'FRONTLINE' -Savings 302.76d -FlaggedSkus 'SPE_E3'
         $fwd = New-SwRec -Tag 'FORWARDING_MAILBOX' -Savings 173.28d -FlaggedSkus 'SPE_E3'
         $dorm = New-SwRec -Tag 'DORMANT' -Tier 1 -Savings $e3
+        # A Tier 1 card at 0 (050's exact-zero right-size hatch): Build-UserRow still overrides the Tier 2 sum, so the row is out of scope.
+        $zeroT1 = New-SwRec -Tag 'NO_ACTIVITY' -Tier 1 -Savings 0 -Priority 50 -Hatch '0'
         $x = New-SwRec -Tag 'XTWICE' -Savings $e3 -FlaggedSkus 'SPE_E3'
         $y = New-SwRec -Tag 'YTWICE' -Savings $e3 -FlaggedSkus 'SPE_E3'
         $nostamp = New-SwRec -Tag 'NOSTAMP' -Savings 50d
@@ -513,6 +516,7 @@ Describe 'Compare-SeatSweepRuns -- the licence ledger (report only)' {
                 (New-SwSeat -Shape 'phone' -Stack 'SPE_E3+MCOEV' -SkuAnnual $phone -Recs $(if ($Candidate) { @($swap, $suite) } else { @($swap) }))
                 (New-SwSeat -Shape 'fwd' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($front, $fwd))
                 (New-SwSeat -Shape 'tier1' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($dorm, $x, $y))
+                (New-SwSeat -Shape 'tier1zero' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($zeroT1, $x, $y))
                 (New-SwSeat -Shape 'nostamp' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($nostamp))
                 (New-SwSeat -Shape 'unheld' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs $(if ($Candidate) { @($unheld) } else { @() }))
                 (New-SwSeat -Shape 'chain' -Stack 'SKU1+SKU2' -SkuAnnual ([ordered]@{ SKU1 = 150d; SKU2 = 140d }) -Recs @($chainA, $chainB, $chainC))
@@ -536,9 +540,11 @@ Describe 'Compare-SeatSweepRuns -- the licence ledger (report only)' {
         @($script:ld.ledger.newShared | Where-Object { $_.seat -like '*/fwd/*' }).Count | Should -Be 0
         @($script:ld.ledger.candidate.overClaims | Where-Object { $_.seat -like '*/fwd/*' }).Count | Should -Be 0
     }
-    It 'leaves a row with a booked Tier 1 card out of scope, even where two Tier 2 cards would claim its licence twice' {
-        $script:ld.ledger.candidate.exemptTier1Rows | Should -Be 1
+    It 'leaves a row with a Tier 1 card out of scope, a booked one or one at 0, even where two Tier 2 cards would claim its licence twice' {
+        $script:ld.ledger.candidate.exemptTier1Rows | Should -Be 2
         @($script:ld.ledger.candidate.overClaims + $script:ld.ledger.candidate.shared | Where-Object { $_.seat -like '*/tier1/*' }).Count | Should -Be 0
+        # The row builder overrides on any Tier 1 card, so the Tier 2 money beside one at 0 never reaches the row (Codex, #429).
+        @($script:ld.ledger.candidate.overClaims + $script:ld.ledger.candidate.shared | Where-Object { $_.seat -like '*/tier1zero/*' }).Count | Should -Be 0
     }
     It 'counts the money of a card without FlaggedSkus as unattributed, and the share of booked money it can see' {
         $c = $script:ld.ledger.candidate
