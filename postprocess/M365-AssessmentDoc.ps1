@@ -141,7 +141,8 @@ function ConvertTo-LoaWordAmount([string]$Text) {
 # the last three) with '.', ',', an apostrophe, a (narrow) no-break space or an Arabic or Adlam separator, or not grouped
 # at all, and at most two decimals. A reader matches the whole token or nothing: a pattern that stops at the first
 # separator it does not know turns a six-figure amount into its first three digits. WordMoney.Tests.ps1 checks it
-# against every culture on the machine.
+# against every culture on the machine, for amounts that are not negative: no figure read here is, and a culture that writes
+# the minus sign as U+2212 would have such an amount rejected whole.
 $loaGroup = '[.,''\u2019\u00A0\u202F\u066C\u2E41\u060C]'
 $loaAmount = '-?(?:\d{1,3}(?:' + $loaGroup + '\d{3})+|\d{1,2}(?:' + $loaGroup + '\d{2})*' + $loaGroup + '\d{3}|\d+)(?:[.,\u066B]\d{1,2})?'
 
