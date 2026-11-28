@@ -51,7 +51,9 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 Import-Module "$repoRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
 # Helpers carries the run-identity readers (Resolve-LoaRunCompanion). A caller that already loaded it keeps its own
 # instance (and its initialized run logger).
-if (-not (Get-Command Resolve-LoaRunCompanion -ErrorAction SilentlyContinue)) {
+# ConvertTo-StableDecimal reads the dashboard's JSON amounts (doubles) as .NET 10 did, whatever the runtime.
+if (-not (Get-Command Resolve-LoaRunCompanion -ErrorAction SilentlyContinue) -or
+    -not (Get-Command ConvertTo-StableDecimal -ErrorAction SilentlyContinue)) {
     Import-Module "$repoRoot\modules\Helpers.psm1" -DisableNameChecking
 }
 
@@ -739,17 +741,17 @@ if ($heatmapHtml) {
                     if (($t.savings -gt 0 -or $isCountOnly) -and $t.label -ne 'Unassigned Licenses' -and $t.label -ne 'Teams Rooms Pro to Basic') {
                         $item = @{
                             category  = $t.label
-                            amount    = if ($isCountOnly) { '--' } else { '€' + ([decimal]$t.savings).ToString('N2', $deDE) }
+                            amount    = if ($isCountOnly) { '--' } else { '€' + (ConvertTo-StableDecimal $t.savings).ToString('N2', $deDE) }
                             count     = [string]$t.users
                             countOnly = $isCountOnly
                             advisory  = $isAdvisory
                         }
                         if ($t.tier -eq 1) {
                             $heatmapTier1 += $item
-                            if (-not $isAdvisory) { $tier1Sum += [decimal]$t.savings }
+                            if (-not $isAdvisory) { $tier1Sum += ConvertTo-StableDecimal $t.savings }
                         } elseif ($t.tier -eq 2) {
                             $heatmapTier2 += $item
-                            if (-not $isAdvisory) { $tier2Sum += [decimal]$t.savings }
+                            if (-not $isAdvisory) { $tier2Sum += ConvertTo-StableDecimal $t.savings }
                         }
                     }
                 }
@@ -784,9 +786,9 @@ if ($heatmapHtml) {
                     $poolItems += @{
                         sku    = $p.sku
                         seats  = [string]$p.unassigned
-                        amount = '€' + ([decimal]$p.waste).ToString('N2', $deDE)
+                        amount = '€' + (ConvertTo-StableDecimal $p.waste).ToString('N2', $deDE)
                     }
-                    $poolTotal += [decimal]$p.waste
+                    $poolTotal += ConvertTo-StableDecimal $p.waste
                 }
                 $result.poolWaste.items = $poolItems
                 $result.poolWaste.total = '€' + $poolTotal.ToString('N2', $deDE)
@@ -833,7 +835,7 @@ if ($heatmapHtml) {
             $result.copilot.activeCount = [int]$cpRoi.active
             $result.copilot.watchlistCount = [int]$cpRoi.watchlist
             $result.copilot.reclaimCount = [int]$cpRoi.reclaim
-            if ($null -ne $cpRoi.annualInvestment) { $result.copilot.annualInvestment = [decimal]$cpRoi.annualInvestment }
+            if ($null -ne $cpRoi.annualInvestment) { $result.copilot.annualInvestment = ConvertTo-StableDecimal $cpRoi.annualInvestment }
             Write-Host "  Copilot ROI: $($cpRoi.total) holders, $($cpRoi.active) active" -ForegroundColor DarkGray
         }
 

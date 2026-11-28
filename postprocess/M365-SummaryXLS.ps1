@@ -40,6 +40,65 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# ── .NET-10 double-to-decimal conversion on every runtime ────────────────────
+# KEEP IN SYNC with ConvertTo-StableDecimal in modules/Helpers.psm1, which carries the full
+# comment-based help (this standalone post-processor cannot import Helpers.psm1).
+# tests/StableDecimal.Tests.ps1 fails when the logic of the two copies differs.
+$script:StableDecimalPowers10 = [double[]]@(0..80 | ForEach-Object { [double]::Parse("1e$_", [System.Globalization.CultureInfo]::InvariantCulture) })
+function ConvertTo-StableDecimal {
+    [OutputType([decimal])]
+    param([Parameter(Mandatory)][AllowNull()][object]$Value)
+    if ($Value -is [string]) {
+        # PowerShell casts a string to [decimal] by parsing it as a number literal first: an integer literal stays exact
+        # (int, long or decimal), a real literal ('8.70', '1e3') becomes a [double] and then takes the double route below.
+        # 0 + $Value runs that same literal parse. A string that is no number throws from the plain cast, as before.
+        $parsed = $null
+        try { $parsed = 0 + $Value } catch { return [decimal]$Value }
+        if ($parsed -isnot [double]) { return [decimal]$parsed }
+        $Value = $parsed
+    }
+    if (-not ($Value -is [double] -or $Value -is [single])) { return [decimal]$Value }
+    $isSingle = $Value -is [single]
+    $dbl = [double]$Value
+    if ([double]::IsNaN($dbl) -or [double]::IsInfinity($dbl)) { return [decimal]$Value }
+    if ($isSingle) {
+        $biased = [int](([System.BitConverter]::SingleToUInt32Bits([single]$Value) -shr 23) -band 0xFF)
+        $exp = $biased - 126; $digits = 7; $maxStrip = 6
+    } else {
+        $biased = [int](([System.BitConverter]::DoubleToUInt64Bits($dbl) -shr 52) -band 0x7FF)
+        $exp = $biased - 1022; $digits = 15; $maxStrip = 14
+    }
+    # 10^28 is just above 2^93: a binary exponent below -94 cannot reach 0.5 at the largest scale.
+    if ($exp -lt -94) { return [decimal]0 }
+    if ($exp -gt 96) { throw [System.OverflowException]::new('Value was either too large or too small for a Decimal.') }
+    $negative = $dbl -lt 0
+    if ($negative) { $dbl = -$dbl }
+    $low = [math]::Pow(10, $digits - 1); $high = [math]::Pow(10, $digits)
+    # log10(2) * 2^16 = 19728.3: the largest power of ten the value can carry, from its exponent.
+    $power = ($digits - 1) - (($exp * 19728) -shr 16)
+    if ($power -ge 0) {
+        if ($power -gt 28) { $power = 28 }
+        $dbl *= $script:StableDecimalPowers10[$power]
+    } else {
+        if ($power -ne -1 -or $dbl -ge $high) { $dbl /= $script:StableDecimalPowers10[-$power] } else { $power = 0 }
+    }
+    if ($dbl -lt $low -and $power -lt 28) { $dbl *= 10; $power++ }
+    $mant = [uint64][math]::Round($dbl, [System.MidpointRounding]::ToEven)
+    if ($mant -eq 0) { return [decimal]0 }
+    if ($power -lt 0) {
+        $result = [decimal]$mant * [decimal]::Parse("1e$(-$power)", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture)
+        $scale = 0
+    } else {
+        $lmax = [math]::Min($power, $maxStrip)
+        # $mant is below 10^15 (< 2^53), so the division PowerShell does in double is exact.
+        while ($lmax -gt 0 -and ($mant % 10) -eq 0) { $mant = [uint64]($mant / 10); $power--; $lmax-- }
+        $result = [decimal]$mant
+        $scale = $power
+    }
+    $bits = [decimal]::GetBits($result)
+    return [decimal]::new($bits[0], $bits[1], $bits[2], $negative, [byte]$scale)
+}
+
 # ── Locale-robust, non-throwing decimal parse ───────────────────────────────
 # KEEP IN SYNC with the identical copy in modules/ExcelWriter.psm1 (this standalone
 # post-processor cannot import that module, so the function is duplicated).
@@ -49,8 +108,10 @@ $ErrorActionPreference = 'Stop'
 function ConvertTo-LoaDecimal {
     param([object]$Value)
     if ($null -eq $Value) { return [decimal]0 }
-    if ($Value -is [decimal] -or $Value -is [double] -or $Value -is [single] -or
-        $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
+    # A double or single (an EPPlus numeric cell is one) goes through ConvertTo-StableDecimal: a plain [decimal] cast
+    # keeps the double's binary error on .NET 11 / PowerShell 7.7 (8.7 -> 8.699999999999999289457264240).
+    if ($Value -is [double] -or $Value -is [single]) { return ConvertTo-StableDecimal $Value }
+    if ($Value -is [decimal] -or $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
     $s = ([string]$Value -replace '[^\d,.\-]', '').Trim()
     if (-not $s) { return [decimal]0 }
     $lastComma = $s.LastIndexOf(','); $lastDot = $s.LastIndexOf('.')

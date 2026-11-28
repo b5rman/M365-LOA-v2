@@ -26,7 +26,8 @@ if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
 # tenant-level test (Test-SkuIsTenantLevel) the pool shares with it.
 if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue) -or
     -not (Get-Command Get-TeamsRoomsBasicOpportunity -ErrorAction SilentlyContinue) -or
-    -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue)) {
+    -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or
+    -not (Get-Command ConvertTo-StableDecimal -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
@@ -86,8 +87,9 @@ function Get-EngagementConfig {
     if (Test-Path -LiteralPath $path) {
         try {
             $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-            if ($j.PSObject.Properties['HourlyRateEUR'] -and [decimal]$j.HourlyRateEUR -gt 0) {
-                $cfg.HourlyRateEUR = [decimal]$j.HourlyRateEUR
+            # ConvertFrom-Json reads a rate such as 97.5 as a [double]; ConvertTo-StableDecimal (Helpers.psm1) keeps it 97.5 on every runtime.
+            if ($j.PSObject.Properties['HourlyRateEUR'] -and (ConvertTo-StableDecimal $j.HourlyRateEUR) -gt 0) {
+                $cfg.HourlyRateEUR = ConvertTo-StableDecimal $j.HourlyRateEUR
             }
         } catch {
             Write-Warning "LOA-Engagement.json unreadable -- using default rate. $($_.Exception.Message)"
@@ -161,11 +163,11 @@ function Build-RemediationPlan {
     )
 
     # A zero rate makes every band 'none' silently -- fall back to the default so proposals are usable.
-    if (-not $Config -or -not $Config.ContainsKey('HourlyRateEUR') -or [decimal]$Config.HourlyRateEUR -le 0) { $Config = @{ HourlyRateEUR = [decimal]125 } }
+    if (-not $Config -or -not $Config.ContainsKey('HourlyRateEUR') -or (ConvertTo-StableDecimal $Config.HourlyRateEUR) -le 0) { $Config = @{ HourlyRateEUR = [decimal]125 } }
 
     $actions  = $ActionData.Actions
     $overhead = [int]$ActionData.Settings.ConfirmationOverheadMin
-    $rate     = [decimal]$Config.HourlyRateEUR
+    $rate     = ConvertTo-StableDecimal $Config.HourlyRateEUR
 
     # EXO-verified state for the hold/archive prerequisites. UserContext.psm1 stamps
     # 'EXOConfig' into every user's 'Missing Data Sources' column when Exchange Online
@@ -278,7 +280,7 @@ function Build-RemediationPlan {
     # so it cannot widen without a change to this line and a test. The Word proposal carries no account identifier, so a MIXED package cannot say which accounts: it says that some
     # estimates hold more than the Teams Phone change and keeps the second action out of the package-wide steps.
     $pairedStep          = @{ OwnTag = 'TEAMS_PHONE_RIGHTSIZE'; OtherTag = 'ENTRA_P2_DOWNGRADE' }
-    $pairedStepTolerance = [decimal]0.005
+    $pairedStepTolerance = 0.005d
     $pairedStepFallback      = 'This estimate includes more than the Teams Phone change. Review the account-level recommendations before acting on the full amount.'
     $pairedStepFallbackMixed = 'Some account estimates in this package include more than the Teams Phone change. Review the account-level recommendations before acting on the full package amount.'
     # THE ALTERNATIVE PAIR (owner ruling 2026-11-23, one of the three double claims tracked after PR #420). 085's E5 consolidation and 105's Teams Phone swap can both qualify on one
@@ -802,8 +804,10 @@ function Build-RemediationPlan {
     $compliance = @($compAcc.Values | ForEach-Object { & $newPackage $_ $true } |
         Sort-Object -Property ComplianceCostEUR -Descending)
 
-    $totSav   = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property SavingsEUR -Sum).Sum + 0)
-    $totHours = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property EffortHours -Sum).Sum + 0)
+    # Measure-Object -Sum always returns a [double]. ConvertTo-StableDecimal (Helpers.psm1) turns it back into the decimal
+    # .NET 10 gave; a plain [decimal] cast on .NET 11 (PowerShell 7.7) keeps the double's binary error (489.60000000000002...).
+    $totSav   = ConvertTo-StableDecimal (($phases | ForEach-Object { $_.Packages } | Measure-Object -Property SavingsEUR -Sum).Sum + 0)
+    $totHours = ConvertTo-StableDecimal (($phases | ForEach-Object { $_.Packages } | Measure-Object -Property EffortHours -Sum).Sum + 0)
     # $distinctUsers (built above, once per row) is NOT a sum of package UserCount,
     # which would count the pool package's unassigned-SKU rows as "users" and would
     # miss users whose only action is in the compliance lane -- it's pool-free by
@@ -833,7 +837,7 @@ function Build-RemediationPlan {
         foreach ($u in @($cp.Users)) { if ("$($u.UPN)".Trim()) { [void]$survivingUpns.Add("$($u.UPN)".Trim()) } }
     }
     $totUsers = @($distinctUsers | Where-Object { $_ -like '<blank-upn-*' -or $survivingUpns.Contains("$_") }).Count
-    $totComp  = [decimal](($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
+    $totComp  = ConvertTo-StableDecimal (($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
 
     # -- Target-license model (base-license-only view, T2b) -----------------------------------
     # A SECOND pass over $UserRows, deliberately not folded into the packaging loop above: that loop
