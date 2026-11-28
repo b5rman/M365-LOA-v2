@@ -2119,7 +2119,8 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing per-user evidence vie
         # Every code the model can emit has an entry: a code that falls through to the generic
         # clause is a code whose real cause the reader never learns. Kept in lockstep with
         # Get-TargetLicenseBlockers' own $codes.Add sites in modules/TargetLicense.psm1.
-        foreach ($code in @('UNMEASURED_SOURCE', 'HOLD_OR_ARCHIVE', 'MAILBOX_QUOTA',
+        foreach ($code in @('UNMEASURED_SOURCE', 'LITIGATION_HOLD', 'EDISCOVERY_HOLD', 'RETENTION_HOLD',
+                            'HOLD_EXCLUSION_ONLY', 'HOLD_UNESTABLISHED', 'ARCHIVE_PRESENT', 'MAILBOX_QUOTA',
                             'TEAMS_ADDON_DEPENDENCY', 'VDI_OR_CLOUD_PC', 'TEAMS_DESKTOP_CLIENT',
                             'INTUNE_ENTITLEMENT', 'RISK_CA_P2')) {
             $script:codeFnDd | Should -Match "'$code':" -Because "$code is emitted by modules/TargetLicense.psm1 and would otherwise reach the reader as the generic clause"
@@ -2639,7 +2640,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
                            TargetStack = @('Microsoft_365_E3_(no_Teams)', 'VISIOCLIENT')
                            DeltaBaseAnnualEUR = 24; Realization = 'Additional'; Confidence = 'Medium' })
             (New-TlUser @{ Name = 'Ccc Held'; UPN = 'ccc@contoso.com'; Blocked = $true
-                           BlockCodes = @('HOLD_OR_ARCHIVE', 'MAILBOX_QUOTA'); FloorTier = 'E3'
+                           BlockCodes = @('LITIGATION_HOLD', 'MAILBOX_QUOTA'); FloorTier = 'E3'
                            Confidence = 'Review'
                            Evidence = 'Usage-based downgrade withheld -- litigation hold present.' })
             (New-TlUser @{ Name = 'Ddd Validated'; UPN = 'ddd@contoso.com'; CorrectlySized = $true })
@@ -2947,11 +2948,11 @@ console.log(__get('modal-content').innerHTML);
         $m2 | Should -BeLike '*Held by*'
         # EVERY firing code, each rendered through rsBlockCodeProse. This row carries two, so the
         # join is exercised as well as the mapping.
-        $m2 | Should -BeLike '*a litigation hold or an active archive mailbox is present*'
+        $m2 | Should -BeLike '*a litigation hold is set on the mailbox*'
         $m2 | Should -BeLike '*the mailbox is larger than the lower base can hold*'
         # ... and the model's own tokens do not reach the customer. This modal printed them
-        # verbatim before item 8: "HOLD_OR_ARCHIVE, MAILBOX_QUOTA" is not a finding anyone can act on.
-        $m2 | Should -Not -Match 'HOLD_OR_ARCHIVE|MAILBOX_QUOTA|UNMEASURED_SOURCE'
+        # verbatim before item 8: "LITIGATION_HOLD, MAILBOX_QUOTA" is not a finding anyone can act on.
+        $m2 | Should -Not -Match 'LITIGATION_HOLD|MAILBOX_QUOTA|UNMEASURED_SOURCE'
         $m2 | Should -BeLike '*lowest base still supported: E3*'
         $m2 | Should -BeLike '*litigation hold present*'
     }

@@ -947,7 +947,12 @@
                 } elseif (-not $guestExoMeasured) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run could not verify the mailbox's hold or archive state, so a replacement plan is priced for it. "
                 } elseif ($ctx.IsLitigationHold) {
-                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox is on litigation hold, so a replacement plan is priced for it. "
+                    $hold125 = Get-LoaHoldWording -Ctx $ctx
+                    if ($hold125.Confirmed) {
+                        "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox $($hold125.Predicate), so a replacement plan is priced for it. "
+                    } else {
+                        "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant. A replacement plan is still priced, because the mailbox $($hold125.Predicate). "
+                    }
                 } elseif ($guestMailArchived125) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox has an archive mailbox attached, so a replacement plan is priced for it. "
                 } elseif ($guestMailForwards125) {

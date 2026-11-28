@@ -93,9 +93,18 @@
         # populated, and the EXO-unverified hedge further down cannot catch the miss (it fires
         # only when ArchiveStatus was never collected in the first place).
         if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.IsLitigationHold) {
-            $blocker = if ($ctx.IsLitigationHold) { 'a litigation hold' } else { 'an active archive mailbox' }
+            $hold081 = Get-LoaHoldWording -Ctx $ctx
+            $blocker = if ($hold081) { $hold081.AHold } else { 'an active archive mailbox' }
+            # The marker wording is longer, so it takes sentences of its own (each stays within a rendered bullet),
+            # and it asks about an archive only where one is provisioned.
+            $block081 = if ($hold081 -and -not $hold081.Confirmed) {
+                $archiveAsk081 = if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') { ', and whether the archive is still required,' } else { '' }
+                ". This account has $blocker. Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; confirm which holds apply$archiveAsk081 before considering any change."
+            } else {
+                " -- but this account has $blocker, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
+            }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan -- but this account has $blocker, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan$block081"
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec

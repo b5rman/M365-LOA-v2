@@ -2113,7 +2113,8 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
                 if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
             }
             if ($stackMatePrereqs -notcontains $tag) {
-                $masterPrereq = @($p.Value.Prerequisites) -join '|'
+                # Hold wording (2026-11-28): "hold-bound X" became "X with a hold or retention marker"; every other byte stays pinned.
+                $masterPrereq = (@($p.Value.Prerequisites) -join '|') -replace 'hold-bound (mailboxes|accounts|users|admins)', '$1 with a hold or retention marker'
                 $livePrereq = @($liveEntry.Prerequisites) -join '|'
                 if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
             }

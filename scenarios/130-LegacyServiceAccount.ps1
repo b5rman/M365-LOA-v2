@@ -356,7 +356,7 @@
         if ($plan1Blocked) {
             $lsaTargetSku = 'EXCHANGEENTERPRISE'
             $blockers = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.IsLitigationHold) { [void]$blockers.Add("the mailbox is on litigation hold") }
+            if ($ctx.IsLitigationHold) { [void]$blockers.Add("the mailbox $((Get-LoaHoldWording -Ctx $ctx).Predicate)") }
             if ($hasUnboundedArchive) { [void]$blockers.Add("an auto-expanding archive is active (Plan 1's archive is bounded, not auto-expanding)") }
             if ($archiveNeedsExpanded130 -and -not $holdAnswered130) {
                 if ($archiveReading130.Mb -eq 51200) {
@@ -684,7 +684,7 @@
                                 -not [string]::IsNullOrWhiteSpace([string]$ctx.ForwardingTarget) -and
                                 $ctx.ForwardingIsExternal -and -not $ctx.DeliverAndForward) {
             # Qualified, not absent, on a held mailbox (the SIG-10 rule; 135 carries the full hold note).
-            $lsaFwdHold130 = if ($ctx.IsLitigationHold) { " Its litigation hold needs review first, since converting removes the mailbox." } else { "" }
+            $lsaFwdHold130 = if ($ctx.IsLitigationHold) { " Its $((Get-LoaHoldWording -Ctx $ctx).Noun) needs review first, since converting removes the mailbox." } else { "" }
             # "the Exchange plan this route would keep", not "this Exchange plan": on the arms that keep
             # the stack pending a check, the nearest plan named is conditional (polish, PR #334 review).
             " This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even the Exchange plan this route would keep.$lsaFwdHold130"

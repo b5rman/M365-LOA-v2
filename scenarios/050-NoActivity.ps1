@@ -957,7 +957,20 @@
                 # branch below needs the identical check.
                 if ($e1Blocked) {
                     $blockers = [System.Collections.Generic.List[string]]::new()
-                    if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold ($e1TargetName does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
+                    # $null without a marker; otherwise the words follow the evidence (Get-LoaHoldWording).
+                    $holdWords050 = Get-LoaHoldWording -Ctx $ctx
+                    if ($ctx.IsLitigationHold) {
+                        # A marker that establishes nothing states the target's limit conditionally, and without the target's name
+                        # again: the longer marker words would otherwise push the bullet past its 40 words on a long product name.
+                        $e1HoldLimit050 = if ($holdWords050.Literal) {
+                            "$e1TargetName does not support Litigation Hold without a separate Exchange Online Archiving add-on"
+                        } elseif ($holdWords050.Confirmed) {
+                            "$e1TargetName does not support holds without a separate Exchange Online Archiving add-on"
+                        } else {
+                            "on that plan a hold needs a separate Exchange Online Archiving add-on"
+                        }
+                        $blockers.Add("the mailbox $($holdWords050.Predicate) ($e1HoldLimit050)")
+                    }
                     if ($hasArchive) { $blockers.Add("an active archive mailbox is provisioned (the archive in $e1TargetName is bounded, not the auto-expanding archive the current suite may provide)") }
                     if ($mailboxOverE1Quota) { $blockers.Add("the primary mailbox ($([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB) exceeds the $([math]::Round($e1QuotaMB / 1024, 1)) GB quota in $e1TargetName") }
                     if ($cpcPrereqHeld050) {
@@ -965,19 +978,31 @@
                         $blockers.Add("the account holds $cpcPrereqNames050, a Windows 365 Frontline / Shared Use Cloud PC whose licensing prerequisites are Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1 -- $e1TargetName includes none of them, so the swap would break the Cloud PC assignment")
                     }
                     # BF-163: the alternative-target clause names the capability the blockers
-                    # actually turn on. "A hold/archive-capable target" is the right suggestion
-                    # for the three mailbox blockers and a confusing one on a card whose only
-                    # blocker is a Cloud PC prerequisite. The MIXED case names BOTH (cubic
-                    # PR #189 P2: suggesting only a hold/archive-capable target beside a named
-                    # Cloud PC blocker offers an alternative that does not resolve it); the
-                    # mailbox-only wording stays byte-identical.
-                    $e1MailboxBlocked050 = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)
-                    $e1AltTarget050 = if ($cpcPrereqHeld050 -and -not $e1MailboxBlocked050) {
-                        "a target that carries the Cloud PC prerequisites"
-                    } elseif ($cpcPrereqHeld050 -and $e1MailboxBlocked050) {
-                        "a target that is hold/archive-capable and carries the Cloud PC prerequisites"
+                    # actually turn on, and ONLY those. The MIXED case names the Cloud PC need too
+                    # (cubic PR #189 P2: suggesting only a mailbox-capable target beside a named
+                    # Cloud PC blocker offers an alternative that does not resolve it). A confirmed
+                    # litigation hold keeps its wording ("hold/archive-capable") byte-identical;
+                    # otherwise a hold is named only where one is confirmed, an archive only where
+                    # one is provisioned, and a quota-only block asks for room for the mailbox.
+                    $e1Needs050 = @(
+                        if ($holdWords050 -and $holdWords050.Literal) {
+                            'is hold/archive-capable'
+                        } else {
+                            if ($holdWords050 -and $holdWords050.Confirmed) {
+                                if ($hasArchive) { 'is hold/archive-capable' } else { 'is hold-capable' }
+                            } else {
+                                if ($hasArchive) { 'is archive-capable' }
+                                if ($holdWords050) { 'supports any hold that applies' }
+                            }
+                            if ($mailboxOverE1Quota) { 'has room for the primary mailbox' }
+                        }
+                        if ($cpcPrereqHeld050) { 'carries the Cloud PC prerequisites' }
+                    )
+                    $e1AltTarget050 = if ($e1Needs050.Count -eq 1 -and $e1Needs050[0] -match '^is (\S+-capable)$') {
+                        $e1Adjective050 = $Matches[1]
+                        "$(if ($e1Adjective050.StartsWith('archive')) { 'an' } else { 'a' }) $e1Adjective050 target"
                     } else {
-                        "a hold/archive-capable target"
+                        "a target that $($e1Needs050 -join ' and ')"
                     }
                     # The "(e.g. the current-tier suite)" example is dropped whenever the
                     # Cloud PC blocker fired (cubic PR #189 P2): the current suite demonstrably
@@ -1272,8 +1297,10 @@
             # so an Inactive Mailbox conversion is not available the way it would be for
             # 010-DisabledAccount's disabled-account population -- kept as a supplemental
             # clause per the judgment rule to preserve information content on consolidation.
+            # The Inactive Mailbox sentence presumes a hold, so only a confirmed one carries it.
             $holdWarning = if ($ctx.IsLitigationHold) {
-                "$($hold050.Suffix) Consider obtaining legal/records-owner approval before proceeding. Because the account remains enabled, an Inactive Mailbox conversion is not available until it is later disabled or deleted."
+                $inactiveFact050 = if (Get-LoaHoldKindPhrase -Ctx $ctx) { " Because the account remains enabled, an Inactive Mailbox conversion is not available until it is later disabled or deleted." } else { "" }
+                "$($hold050.Suffix) Consider obtaining legal/records-owner approval before proceeding.$inactiveFact050"
             } else {
                 $hold050.Suffix
             }
@@ -1356,7 +1383,12 @@
             # does not have to track the flat-removal branch's now-helper-driven
             # unverified-EXO-first priority for the same synthetic edge case.
             if ($ctx.IsLitigationHold) {
-                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
+                $coldHold050 = Get-LoaHoldWording -Ctx $ctx
+                $rec2.Text = if ($coldHold050.Confirmed) {
+                    "0 activity but significant data ($($coldDetails -join '; ')). This mailbox $($coldHold050.Predicate) -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
+                } else {
+                    "0 activity but significant data ($($coldDetails -join '; ')). This mailbox $($coldHold050.Predicate). Confirm with the records owner which holds apply before any license change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of that question."
+                }
                 $rec2.Confidence = 'Review'
             } else {
                 # cubic round-1 (P2, item 2): this branch previously rendered High-confidence

@@ -549,7 +549,9 @@
         # nor Exchange Online Archiving, and its mailbox limit is 50 GB -- any of these push
         # the target to Plan 2 (EXCHANGEENTERPRISE) instead.
         $plan2Why = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.IsLitigationHold) { [void]$plan2Why.Add("an active litigation hold") }
+        # A confirmed hold leads the list; a marker that establishes nothing is named LAST (below), where its longer words read cleanly.
+        $hold256 = Get-LoaHoldWording -Ctx $ctx
+        if ($hold256 -and $hold256.Confirmed) { [void]$plan2Why.Add($(if ($hold256.Literal) { "an active litigation hold" } else { $hold256.AHold })) }
         # DR-014 (deep-review Task 6): two-field archive idiom (RC3/275/205 precedent) --
         # ArchiveStatus alone must also route to Plan 2. HasArchiveMailbox by itself missed an
         # archive surfaced only via ArchiveStatus=='Active', silently recommending Plan 1 for a
@@ -601,9 +603,13 @@
             # already makes for the hold/archive routing, now extended to size.
             [void]$plan2Why.Add("a mailbox whose size could not be measured this run")
         }
+        $markerOnly256 = [bool]($hold256 -and -not $hold256.Confirmed)
+        if ($markerOnly256) { [void]$plan2Why.Add($hold256.AHold) }
         $needsPlan2 = ($plan2Why.Count -gt 0)
         $targetSku = if ($needsPlan2) { 'EXCHANGEENTERPRISE' } else { 'EXCHANGESTANDARD' }
-        $routingNote = if ($needsPlan2) { " Plan 2 is the suggested target because the user has $($plan2Why -join ' and ') -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB." } else { "" }
+        # The marker's words make the reason long, so its Plan 1 fact is a sentence of its own.
+        $routingJoin256 = if ($markerOnly256) { '.' } else { ' --' }
+        $routingNote = if ($needsPlan2) { " Plan 2 is the suggested target because the user has $($plan2Why -join ' and ')$routingJoin256 Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB." } else { "" }
 
         $currentPrice = Get-SkuMonthlyPrice $userSuite
         $targetPrice = Get-SkuMonthlyPrice $targetSku

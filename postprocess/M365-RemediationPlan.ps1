@@ -1673,7 +1673,12 @@ function rsTierProse(t) {
 function rsBlockCodeProse(c) {
   var m = {
     'UNMEASURED_SOURCE': 'the usage data the lower base depends on was not measured this run',
-    'HOLD_OR_ARCHIVE': 'a litigation hold or an active archive mailbox is present',
+    'LITIGATION_HOLD': 'a litigation hold is set on the mailbox',
+    'EDISCOVERY_HOLD': 'an eDiscovery hold is set on the mailbox',
+    'RETENTION_HOLD': 'a retention policy hold is set on the mailbox',
+    'HOLD_EXCLUSION_ONLY': 'the mailbox carries a policy exclusion marker, which does not show that anything is preserved',
+    'HOLD_UNESTABLISHED': 'the mailbox carries a hold or retention marker that does not establish what is preserved',
+    'ARCHIVE_PRESENT': 'an archive mailbox is present',
     'MAILBOX_QUOTA': 'the mailbox is larger than the lower base can hold',
     'TEAMS_ADDON_DEPENDENCY': 'a held Teams-dependent add-on requires the Teams entitlement the current base supplies',
     'VDI_OR_CLOUD_PC': 'a held Windows 365 Cloud PC license requires Intune, Entra ID P1 and Windows Enterprise, which the lowest rungs do not carry',
@@ -2063,7 +2068,7 @@ function showRightsizingUserModal(i) {
     // nothing after it. The floor of a held row is at worst the base the account already holds.
     var floor = u.Blocked ? (rsTierProse(u.FloorTier) || 'the base it holds today') : rsTierProse(u.FloorTier);
     // Through rsBlockCodeProse, never spliced raw: these are the model's internal tokens, and
-    // "HOLD_OR_ARCHIVE, MAILBOX_QUOTA" is not something to hand a customer. De-duplicated because
+    // "LITIGATION_HOLD, MAILBOX_QUOTA" is not something to hand a customer. De-duplicated because
     // two unrecognised codes both resolve to the mapper's generic clause, and printing it twice
     // would read as two separate findings. Literal-only returns, so spliced unescaped exactly like
     // the sibling mappers -- if one ever returns part of its input, escHtml it at the same time.

@@ -618,20 +618,25 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             $u = Get-BlkTier @{ 'Litigation Hold'='Yes'; 'Teams Platforms'='Windows'
                                 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'
                                 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
-            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+            $u.BlockCodes | Should -Contain 'HOLD_UNESTABLISHED'
             $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
             $u.BlockCodes | Should -Contain 'TEAMS_DESKTOP_CLIENT'
             @($u.BlockCodes).Count | Should -BeGreaterOrEqual 3
             $u.BlockReason | Should -Match 'hold'          # Task 13's original pin still holds
         }
-        It 'every block reason is ASCII and advisory (contract 1.1-1.3) -- all 8 note shapes' {
+        It 'every block reason is ASCII and advisory (contract 1.1-1.3) -- all 13 note shapes' {
             # Covers the FULL set of emitted codes, not the 4 the first draft reached: a note added or
             # reworded on the four disclosure/floor shapes below was previously unswept, and those are
             # exactly the ones whose wording is longest. Each case asserts its own code FIRES before
             # asserting the reason's tone -- without that, a fixture that quietly stopped triggering
             # would leave this sweeping an empty string and passing.
             foreach ($case in @(
-                @{ Code='HOLD_OR_ARCHIVE';        Over=@{ 'Litigation Hold'='Yes' } }
+                @{ Code='LITIGATION_HOLD';        Over=@{ 'Litigation Hold'='Yes'; 'Mailbox Hold Evidence'='Confirmed: litigation hold' } }
+                @{ Code='EDISCOVERY_HOLD';        Over=@{ 'Litigation Hold'='Yes'; 'Mailbox Hold Evidence'='Confirmed: eDiscovery hold' } }
+                @{ Code='RETENTION_HOLD';         Over=@{ 'Litigation Hold'='Yes'; 'Mailbox Hold Evidence'='Confirmed: retention policy hold' } }
+                @{ Code='HOLD_EXCLUSION_ONLY';    Over=@{ 'Litigation Hold'='Yes'; 'Mailbox Hold Evidence'='Policy exclusion only' } }
+                @{ Code='HOLD_UNESTABLISHED';     Over=@{ 'Litigation Hold'='Yes' } }
+                @{ Code='ARCHIVE_PRESENT';        Over=@{ 'Has Archive Mailbox'='Yes' } }
                 @{ Code='UNMEASURED_SOURCE';      Over=@{ 'Missing Data Sources'='MailboxUsage' } }
                 @{ Code='MAILBOX_QUOTA';          Over=@{ 'Mailbox Size (MB)'='47000' } }
                 @{ Code='TEAMS_ADDON_DEPENDENCY'; Over=@{ 'Assigned Licenses'='SPE_E3; MCOEV' } }
@@ -690,20 +695,20 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             $u = Get-BlkTier @{ 'Archive Status'='Inactive'; 'Mailbox Size (MB)'='2'
                                 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
             $u.Blocked    | Should -BeFalse
-            $u.BlockCodes | Should -Not -Contain 'HOLD_OR_ARCHIVE'
+            $u.BlockCodes | Should -Not -Contain 'ARCHIVE_PRESENT'
         }
         It 'Archive anchor: a real Active archive status DOES block a hold-blocked rung' {
             $u = Get-BlkTier @{ 'Archive Status'='Active'; 'Mailbox Size (MB)'='2'
                                 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
             $u.Blocked    | Should -BeTrue
-            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+            $u.BlockCodes | Should -Contain 'ARCHIVE_PRESENT'
         }
         It 'Archive-only path: an archive mailbox with NO litigation hold still blocks a sub-E3 rung' {
             $u = Get-BlkTier @{ 'Has Archive Mailbox'='Yes'; 'Litigation Hold'='No'; 'Mailbox Size (MB)'='2'
                                 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
             $u.Blocked    | Should -BeTrue
             $u.Tier       | Should -Be 'E3'
-            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+            $u.BlockCodes | Should -Contain 'ARCHIVE_PRESENT'
         }
 
         # (3) Direct reader-contract pins. Get-TlNumber is the COALESCING sibling and must stay
@@ -2025,7 +2030,7 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # and a single BlockReason string used to keep only one of them.
         $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
-        $m.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+        $m.BlockCodes | Should -Contain 'HOLD_UNESTABLISHED'
         $m.BlockCodes | Should -Contain 'UNMEASURED_SOURCE'
     }
     It 'a DISCLOSURE-only code (not blocked) still reaches BlockCodes and Evidence, and demotes Confidence' {

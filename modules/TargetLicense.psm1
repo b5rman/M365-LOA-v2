@@ -140,6 +140,17 @@ $script:TlTierRank = @{
 # EXO Plan 1 (no hold), F-series are kiosk, ExoOnly-kiosk. Business Standard/Premium keep full hold.
 $script:TlHoldBlockedTiers = @('E1', 'BusinessBasic', 'F3', 'F1', 'ExoOnly')
 
+# What the hold / archive block says, one fact per block code: the same words M365-RemediationPlan.ps1's rsBlockCodeProse
+# prints for the code. A hold is named only where the evidence confirms it (hold-wording follow-up, owner 2026-11-28).
+$script:TlHoldBlockFacts = @{
+    LITIGATION_HOLD     = 'a litigation hold is set on the mailbox'
+    EDISCOVERY_HOLD     = 'an eDiscovery hold is set on the mailbox'
+    RETENTION_HOLD      = 'a retention policy hold is set on the mailbox'
+    HOLD_EXCLUSION_ONLY = 'the mailbox carries a policy exclusion marker, which does not show that anything is preserved'
+    HOLD_UNESTABLISHED  = 'the mailbox carries a hold or retention marker that does not establish what is preserved'
+    ARCHIVE_PRESENT     = 'an archive mailbox is present'
+}
+
 # 'Missing Data Sources' vocabulary (UserContext.psm1:284-305). AvailableData tokens
 # ('ActivityData', 'M365AppUsageData', 'PstnData') are IN-PROCESS ONLY and NEVER appear on the CSV --
 # never test for them here or in Get-UserPopulation (R3). Measured, not assumed: 'ActivityData'
@@ -322,6 +333,24 @@ function Get-TlCell {
 function Test-TlFlag {
     param([string]$Value)
     return ((('' + $Value).Trim().ToLowerInvariant()) -in @('yes', 'true', '1', 'y'))
+}
+
+# The block code of a row whose 'Litigation Hold' flag is set, from its 'Mailbox Hold Evidence' cell (Helpers
+# Get-LoaHoldEvidenceLabel writes it). Exact strings only: a blank or unknown value, or an export without the column,
+# is unestablished. The cell chooses the WORDS alone -- whether the row is blocked is the flag's question.
+function Get-TlHoldBlockCode {
+    param([string]$Evidence)
+    if ($Evidence -ceq 'Policy exclusion only') { return 'HOLD_EXCLUSION_ONLY' }
+    if ($Evidence -cmatch '^Confirmed: (.+)\z') {
+        $kinds = @($Matches[1] -split ', ')
+        $unknown = @($kinds | Where-Object { $_ -cnotin @('litigation hold', 'eDiscovery hold', 'retention policy hold') })
+        if ($unknown.Count -eq 0) {
+            if ($kinds -ccontains 'litigation hold') { return 'LITIGATION_HOLD' }
+            if ($kinds -ccontains 'eDiscovery hold') { return 'EDISCOVERY_HOLD' }
+            return 'RETENTION_HOLD'
+        }
+    }
+    return 'HOLD_UNESTABLISHED'
 }
 
 # COALESCING numeric read: blank / absent / unparseable all return 0. That contract is correct ONLY
@@ -603,8 +632,8 @@ function Get-TargetLicenseBlockers {
 
     $missing = @((Get-TlCell $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
 
-    # -- Hold / active archive (spec 2.6). Moved here from Get-UsageBaseTier so every blocker emits a
-    # code; the sentence is preserved VERBATIM so Task 13's `Should -Match 'hold'` pin still holds.
+    # -- Hold marker / active archive (spec 2.6). Moved here from Get-UsageBaseTier so every blocker emits a code:
+    # one hold code, chosen by the evidence cell, and / or ARCHIVE_PRESENT, in one note that states the same facts.
     # The Archive Status test is ANCHORED: an unanchored '(?i)active' substring match also matches
     # 'Inactive' / 'NotActive', which would block a downgrade on the exact opposite fact.
     $hold = Test-TlFlag (Get-TlCell $UserRow 'Litigation Hold')
@@ -612,8 +641,13 @@ function Get-TargetLicenseBlockers {
                ((Get-TlCell $UserRow 'Archive Status') -match '(?i)^\s*active\s*$')
     if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $CandidateTier)) {
         $blocked = $true
-        [void]$codes.Add('HOLD_OR_ARCHIVE')
-        [void]$notes.Add('litigation hold or active archive present -- sub-E3 downgrade blocked, keep current and review')
+        $holdCodes = @(
+            if ($hold) { Get-TlHoldBlockCode (Get-TlCell $UserRow 'Mailbox Hold Evidence') }
+            if ($archive) { 'ARCHIVE_PRESENT' }
+        )
+        foreach ($code in $holdCodes) { [void]$codes.Add($code) }
+        $facts = @($holdCodes | ForEach-Object { $script:TlHoldBlockFacts[$_] }) -join '; '
+        [void]$notes.Add("$facts -- sub-E3 downgrade blocked, keep current and review")
     }
 
     # -- A1: never certify a rung-relevant signal whose source was not measured this run.

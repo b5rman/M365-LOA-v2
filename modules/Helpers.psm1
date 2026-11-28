@@ -9737,7 +9737,8 @@ function Get-MailboxReplacementPlan {
     .PARAMETER Ctx
         The [UserContext] (untyped -- Helpers.psm1 carries no 'using module Classes.psm1';
         only MailboxSizeMB, MissingDataSources, IsLitigationHold, HasArchiveMailbox,
-        ArchiveStatus and AutoExpandingArchive are read, each property-guarded). Mandatory,
+        ArchiveStatus and AutoExpandingArchive are read, each property-guarded; the hold
+        sentence's words also read HoldEvidenceState / HoldEvidenceKinds). Mandatory,
         so a null is refused at binding and never reaches the body; an ABSENT property is
         told apart from a collected value for the four mailbox facts, which is what the
         defensive Kiosk guard reads.
@@ -9956,8 +9957,16 @@ function Get-MailboxReplacementPlan {
         }
         return (& $plan2Candidate $why $true)
     }
+    # The hold words follow the evidence (Get-LoaHoldWording); the two shorter forms keep each sentence under 25 words.
+    $holdWords = Get-LoaHoldWording -Ctx $Ctx
     if ($hold -and ((-not $sizeUnmeasured -and $sizeMb -ge 46080) -or $sizeUnmeasured)) {
-        $why = 'Exchange Online Plan 2 is priced because the mailbox is on litigation hold and its primary size does not confirm a Plan 1 fit.'
+        $why = if ($holdWords.Literal) {
+            'Exchange Online Plan 2 is priced because the mailbox is on litigation hold and its primary size does not confirm a Plan 1 fit.'
+        } elseif ($holdWords.Confirmed) {
+            "Exchange Online Plan 2 is priced because the mailbox $($holdWords.Predicate) and its size does not confirm a Plan 1 fit."
+        } else {
+            "Exchange Online Plan 2 is priced because the mailbox's hold or retention marker is unresolved and a Plan 1 fit is unconfirmed."
+        }
         if ($retainedPlan2 -and -not [bool]$retained.HasExpandedArchive) { $why = $retainedPlan2ArchiveReason }
         return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
     }
@@ -10004,7 +10013,11 @@ function Get-MailboxReplacementPlan {
     # native archive boundary require expanded archive rights. Plan 2 and Plan 1 plus the
     # modern Archiving add-on are both eligible and are compared using authored prices.
     if ($hold) {
-        $why = 'Expanded archive rights are priced because the mailbox is on litigation hold, which native Plan 1 and Kiosk do not support.'
+        $why = if ($holdWords.Confirmed) {
+            "Expanded archive rights are priced because the mailbox $($holdWords.Predicate), which native Plan 1 and Kiosk do not support."
+        } else {
+            "Expanded archive rights are priced because the mailbox's hold or retention marker is unresolved."
+        }
         return (& $chooseCandidate @((& $expandedCandidate $why), (& $plan2Candidate $why $true)))
     }
     if ($autoExp) {
@@ -10426,6 +10439,62 @@ function Get-LoaHoldKindPhrase {
         if ($kinds -contains 'Retention') { return 'a retention policy hold' }
     }
     return 'litigation hold'
+}
+
+function Get-LoaHoldWording {
+    <#
+    .SYNOPSIS
+        How a card words the mailbox's hold or retention marker, or $null when no marker was read.
+    .DESCRIPTION
+        The one way to word a card for ANY marker (hold-wording follow-up, owner decision 2026-11-28), built on
+        Get-LoaHoldKindPhrase: a confirmed hold keeps its kind's words; every other marker (a policy exclusion,
+        something unread, no evidence) is said to be a marker that does not establish what is preserved. WORDING
+        ONLY: every gate keeps reading IsLitigationHold.
+        Confirmed  the evidence shows something is preserved
+        Literal    it is a literal litigation hold
+        AHold      'a litigation hold' | 'an eDiscovery hold' | 'a retention policy hold' | 'a hold or retention marker that ...'
+        Predicate  'is on litigation hold' | 'is on an eDiscovery hold' | ... | 'carries a hold or retention marker that ...'
+        Noun       'litigation hold' | 'eDiscovery hold' | 'retention policy hold' | 'hold or retention marker'
+    #>
+    param($Ctx)
+    if ($null -eq $Ctx -or -not $Ctx.IsLitigationHold) { return $null }
+    $kind = Get-LoaHoldKindPhrase -Ctx $Ctx
+    if (-not $kind) {
+        $marker = 'a hold or retention marker that does not establish what is preserved'
+        return @{ Confirmed = $false; Literal = $false; AHold = $marker; Predicate = "carries $marker"; Noun = 'hold or retention marker' }
+    }
+    $literal = ($kind -eq 'litigation hold')
+    $aHold = if ($literal) { 'a litigation hold' } else { $kind }
+    return @{ Confirmed = $true; Literal = $literal; AHold = $aHold; Predicate = "is on $kind"; Noun = ($aHold -replace '^an? ', '') }
+}
+
+function Get-LoaHoldEvidenceLabel {
+    <#
+    .SYNOPSIS
+        The 'Mailbox Hold Evidence' CSV cell: what the evidence behind the 'Litigation Hold' flag showed.
+    .DESCRIPTION
+        '' (no marker flag and no evidence: the mailbox was not collected) | 'No marker' | 'Confirmed: <kinds>' (litigation
+        hold, eDiscovery hold, retention policy hold, in that order) | 'Policy exclusion only' | 'Not established' for
+        every other combination. TargetLicense reads these exact strings: change both together.
+    #>
+    param($Ctx)
+    $state = "$($Ctx.HoldEvidenceState)"
+    if (-not $Ctx.IsLitigationHold) {
+        if ($state -eq '') { return '' }
+        if ($state -eq 'None') { return 'No marker' }
+        return 'Not established'
+    }
+    if ($state -eq 'Exclusion') { return 'Policy exclusion only' }
+    if ($state -eq 'Affirmative') {
+        $kinds = @($Ctx.HoldEvidenceKinds)
+        $words = @(
+            if ($kinds -contains 'LitigationHold') { 'litigation hold' }
+            if ($kinds -contains 'eDiscovery') { 'eDiscovery hold' }
+            if ($kinds -contains 'Retention') { 'retention policy hold' }
+        )
+        if ($words.Count -gt 0) { return "Confirmed: $($words -join ', ')" }
+    }
+    return 'Not established'
 }
 
 function Get-HoldDisclosure {
@@ -12044,6 +12113,8 @@ Export-ModuleMember -Function @(
     'Get-NoCloudMailboxHoldNote',
     'Get-HoldDisclosure',
     'Get-LoaHoldKindPhrase',
+    'Get-LoaHoldWording',
+    'Get-LoaHoldEvidenceLabel',
     'Get-UnlicensedOneDriveRetentionFact',
     'Get-ExoRetentionLicenseNote',
     'Test-HasMailboxEvidence',

@@ -174,8 +174,21 @@
         # shape) -- see $roomHoldOrArchive below. The CAUTION/NOTE here still renders
         # wherever the card fires; every other non-room SKU keeps its full figure.
         $roomRetentionNote = ""
+        # The words every hold sentence of this card uses ($null without a marker; Get-LoaHoldWording). A marker that
+        # establishes nothing is never called a hold that is on or active; what is kept and booked is the same.
+        $roomHold160 = Get-LoaHoldWording -Ctx $ctx
+        $roomMarkerOnly160 = [bool]($roomHold160 -and -not $roomHold160.Confirmed)
+        $roomHoldAdvice160 = if ($roomMarkerOnly160) {
+            " A license removal is not being recommended while that marker is unresolved -- confirm which holds apply before considering any change."
+        } else {
+            " A license removal is not being recommended while the hold is active -- confirm the hold still applies before considering any change."
+        }
         if ($ctx.IsLitigationHold) {
-            $roomRetentionNote += " CAUTION: this mailbox is on litigation hold, which requires a qualifying Exchange license to stay on the account -- verify which held license entitles the hold and retain that one before removing any license."
+            $roomRetentionNote += if ($roomHold160.Confirmed) {
+                " CAUTION: this mailbox $($roomHold160.Predicate), which requires a qualifying Exchange license to stay on the account -- verify which held license entitles the hold and retain that one before removing any license."
+            } else {
+                " CAUTION: this mailbox $($roomHold160.Predicate) -- confirm which holds apply, and which held license they need, before removing any license."
+            }
         }
         if ($ctx.AutoExpandingArchive) {
             $roomRetentionNote += " NOTE: an auto-expanding archive is active on this mailbox, which likewise requires a qualifying Exchange license -- verify which held license provides it before removing any license."
@@ -234,8 +247,14 @@
         $roomPlan2ExclusionNote = ""
         if ($roomHoldOrArchive -and $roomHeldPlan2.Count -gt 0) {
             $roomPlan2Names = ($roomHeldPlan2 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-            $roomPlan2Cause = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "litigation hold and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "litigation hold" } else { "auto-expanding archive" }
-            $roomPlan2ExclusionNote = " The held $roomPlan2Names is not counted as a removal candidate here -- the $roomPlan2Cause on this mailbox requires a qualifying Exchange license, which that plan supplies, so it must be retained."
+            $roomPlan2Cause = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "$($roomHold160.Noun) and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "$($roomHold160.Noun)" } else { "auto-expanding archive" }
+            $roomPlan2ExclusionNote = if (-not $roomMarkerOnly160) {
+                " The held $roomPlan2Names is not counted as a removal candidate here -- the $roomPlan2Cause on this mailbox requires a qualifying Exchange license, which that plan supplies, so it must be retained."
+            } elseif ($ctx.AutoExpandingArchive) {
+                " The held $roomPlan2Names is not counted as a removal candidate here. The auto-expanding archive on this mailbox requires a qualifying Exchange license, which that plan supplies, so it must be retained. The mailbox also $($roomHold160.Predicate)."
+            } else {
+                " The held $roomPlan2Names is not counted as a removal candidate here. The mailbox $($roomHold160.Predicate), so that plan is retained until the holds that apply are confirmed."
+            }
         }
         # 026-NonHumanAddon (Priority 26, runs first) already claims interactive add-ons
         # (Copilot/Visio/Power BI/Project) on resource accounts and carries Metadata.FlaggedSkus.
@@ -493,14 +512,25 @@
         if ($roomRetainedSkus.Count -gt 0) {
             $roomRetainedFriendly = (@($roomRetainedSkus) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             if ($roomRetainCauses.Contains('hold')) {
-                $roomRetainedCauseText = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "litigation hold and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "litigation hold" } else { "auto-expanding archive" }
-                $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. The $roomRetainedCauseText on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one."
+                # What a kept licence supplies, with its article: it ends every "licenses ..." sentence below.
+                if ($roomMarkerOnly160) {
+                    $roomRetainedCauseText = if ($ctx.AutoExpandingArchive) { "the auto-expanding archive and any hold that applies" } else { "any hold that applies" }
+                    $roomRetainedReason = if ($ctx.AutoExpandingArchive) {
+                        "The auto-expanding archive on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one. The mailbox also $($roomHold160.Predicate)."
+                    } else {
+                        "This mailbox $($roomHold160.Predicate), and nothing else on this account supplies the Exchange Online license a hold would need."
+                    }
+                } else {
+                    $roomRetainedCauseText = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "the $($roomHold160.Noun) and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "the $($roomHold160.Noun)" } else { "the auto-expanding archive" }
+                    $roomRetainedReason = "$($roomRetainedCauseText.Substring(0, 1).ToUpperInvariant() + $roomRetainedCauseText.Substring(1)) on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one."
+                }
+                $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. $roomRetainedReason"
                 # 2026-10-03: an add-on kept for the hold is kept beside its base, and the card
                 # names that base, so a reader does not take the add-on for a licence on its own.
                 if ($roomPairAddons.Count -gt 0 -and $roomPairBases.Count -gt 0) {
                     $roomPairAddonFriendly = (@($roomPairAddons) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
                     $roomPairBaseFriendly  = (@($roomPairBases) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-                    $roomRetainedNote += " $roomPairAddonFriendly licenses the $roomRetainedCauseText only together with an Exchange Online plan, which the held $roomPairBaseFriendly carries."
+                    $roomRetainedNote += " $roomPairAddonFriendly licenses $roomRetainedCauseText only together with an Exchange Online plan, which the held $roomPairBaseFriendly carries."
                 }
                 if ($roomRetainedSwitchedOff) {
                     $roomOffRetained = @($roomRetainedSkus | Where-Object { $roomArchiveOff -contains $_ })
@@ -518,11 +548,11 @@
                     }
                     if ($roomOffRetained.Count -gt 0) {
                         $roomOffPronoun = if ($roomOffRetained.Count -eq 1) { 'it' } else { 'them' }
-                        $roomRetainedNote += " $(Get-SwitchedOffArchiveClause -Skus $roomOffRetained), and switching $roomOffPronoun back on is what licenses the $roomRetainedCauseText."
+                        $roomRetainedNote += " $(Get-SwitchedOffArchiveClause -Skus $roomOffRetained), and switching $roomOffPronoun back on is what licenses $roomRetainedCauseText."
                     }
                     if ($roomOffMailbox.Count -gt 0) {
                         $roomOffMbxPronoun = if ($roomOffMailbox.Count -eq 1) { 'it' } else { 'them' }
-                        $roomOffMbxTail = if ($roomOffRetained.Count -gt 0) { ", and $roomOffMbxPronoun must be switched back on as well." } else { ", and switching $roomOffMbxPronoun back on is what licenses the $roomRetainedCauseText." }
+                        $roomOffMbxTail = if ($roomOffRetained.Count -gt 0) { ", and $roomOffMbxPronoun must be switched back on as well." } else { ", and switching $roomOffMbxPronoun back on is what licenses $roomRetainedCauseText." }
                         $roomRetainedNote += " $(Get-SwitchedOffPlanClause -Skus $roomOffMailbox -Token 'EXCHANGEENTERPRISE')$roomOffMbxTail"
                         # A base clause below continues the same list.
                         $roomOffRetained = @($roomOffRetained) + @($roomOffMailbox)
@@ -536,7 +566,7 @@
                             "The held $(($roomBaseOffNames[0..($roomBaseOffNames.Count - 2)] -join ', ') + ' and ' + $roomBaseOffNames[-1]) have their Exchange Online plans switched off for this account"
                         }
                         $roomBaseOffPronoun = if ($roomBaseOffNames.Count -eq 1) { 'it' } else { 'them' }
-                        $roomBaseOffTail = if ($roomOffRetained.Count -gt 0) { ", and $roomBaseOffPronoun must be switched back on as well." } else { ", and switching $roomBaseOffPronoun back on is what licenses the $roomRetainedCauseText." }
+                        $roomBaseOffTail = if ($roomOffRetained.Count -gt 0) { ", and $roomBaseOffPronoun must be switched back on as well." } else { ", and switching $roomBaseOffPronoun back on is what licenses $roomRetainedCauseText." }
                         $roomRetainedNote += " $roomBaseOffClause$roomBaseOffTail"
                     }
                 }
@@ -925,7 +955,7 @@
             # removal advice: the Options stay (each is conditional, and SIG-10's CAUTION
             # plus the adapted 025:141 hold sentence qualify them), but no arm below runs.
             if ($ctx.IsLitigationHold) {
-                $rec.Text = "$roomFallbackLead$roomOptionsText A license removal is not being recommended while the hold is active -- confirm the hold still applies before considering any change.$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
+                $rec.Text = "$roomFallbackLead$roomOptionsText$roomHoldAdvice160$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'
                 return $rec
             }
@@ -1045,10 +1075,10 @@
             # EX-13 (F8): the license-free pattern is only worth naming where no device is
             # on record, mirroring the fallback branch's own placement of it.
             $roomBlockedByod = if ($roomBlockedSignInPresent) { "" } else { " A room can also host meetings license-free in bring-your-own-device form -- attendees join from their own laptops with the room's screen and camera as passive peripherals." }
-            # The hold sentence is the fallback hold arm's literal, so a held room reads the
-            # same whichever arm it lands on; the generic form covers the size/archive causes.
+            # The hold sentence is the fallback hold arm's ($roomHoldAdvice160), so a held room
+            # reads the same whichever arm it lands on; the generic form covers the size/archive causes.
             $roomBlockedAdvice = if ($ctx.IsLitigationHold) {
-                " A license removal is not being recommended while the hold is active -- confirm the hold still applies before considering any change."
+                $roomHoldAdvice160
             } else {
                 " A license removal is not being recommended while that entitlement is still required."
             }
