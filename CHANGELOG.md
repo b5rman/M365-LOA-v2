@@ -12,7 +12,9 @@ Pester test count the change was gated on. The current release is summarised in
 
 - tests/SeatSweep.Tests.ps1 passed only when an earlier file in the same shard had loaded Helpers (its comparator tests use ConvertTo-StableDecimal since the decimal change above); it now imports Helpers itself when the command is missing.
 
-- Test gate for the ledger: pending (the full suite on PowerShell 7.6 and 7.7, and a full seat sweep against master at a49d598).
+- Test gate for the ledger: CI on the merged head (Windows runner, full suite on PowerShell 7.6 and 7.7, analyzer) green. Seat sweep of this branch against master at a49d598 over the whole grid, 435,660 seats, compared in four quarters by PSTN state and family (one comparison of the whole grid does not fit in a 16 GB machine): verdict PASS on every quarter, 0 seats differing, 0 recommendations added, removed or changed, 0 scenario errors, 0 new ledger items.
+
+- The ledger's first inventory, of master's money logic: 231,994 rows checked and 83,824 out of scope (a Tier 1 card); EUR 60,431,620.80 booked on the checked rows, 55.2 % of it on cards that name a licence. 1,516 over-claims in 13 patterns, all of them on master already: DUPLICATE beside TEAMS_UNBUNDLING (804), FRONTLINE (420) and FRONTLINE_RESCUE (228) on a Microsoft 365 E5 seat, and ROOM_EQUIPMENT beside INTUNE_SUITE_OVERLAP, REDUNDANT_ARCHIVE or SUITE_INVERSION (64); for example DUPLICATE=732.48 + TEAMS_UNBUNDLING=93.48 on SPE_E5 books 825.96 against the licence's 732.48. 316 shared groups listed for review; 0 cards naming a licence the seat does not hold. The over-claims are listed for triage; this change moves no figure.
 
 - Amounts in card text are now written with a comma for thousands and a point for decimals on every machine, for example 1,265.64. Before, the same data could read 1,265.64, 1.265,64, 1 265,64 or 1'265.64 depending on the machine's regional format. A OneDrive storage size on one card follows the same format. Dates in card text are unchanged.
 
