@@ -158,6 +158,8 @@ $removeCategories.Add('No Findings') | Out-Null
 #    First-Party Agent Interactions', column 122, from the Copilot identity fix, 2026-10-24) stay in the CSV and in the INTERNAL
 #    workbook, which keeps them (ExcelWriter.psm1 is not changed). The customer workbook leaves them out until a later PR explains
 #    them on a card. Names exactly as OutputWriter.psm1 writes them, in the CSV order.
+#  - 'Remediation Ineligible Tags' (column 123) is routing data the remediation post-processors read from the CSV; the cards
+#    themselves say what the workbook's reader needs.
 $customerHiddenColumns = @(
     'Savings Breakdown'
     'Power Apps Launches'
@@ -174,6 +176,7 @@ $customerHiddenColumns = @(
     'Copilot Plugins Enabled'
     'Copilot Other Interactions'
     'Microsoft First-Party Agent Interactions'
+    'Remediation Ineligible Tags'
 )
 
 $tabCategoryMap = [ordered]@{

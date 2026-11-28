@@ -34,8 +34,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 425,060 seats
-# (401 shapes x 265 stacks x 2 families x 2 PstnData states) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 435,660 seats
+# (411 shapes x 265 stacks x 2 families x 2 PstnData states) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
 # + Teams Phone beside the Defender and Purview Suites, alone, and beside Entra ID P2; no trait and no shape; 420,248 seats before it) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
 # Calling Minutes beside Teams Phone and beside Visio; no trait and no shape; 417,040 seats before it) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
 # two stacks, Office 365 E3 + Teams Phone + Power BI Pro and Microsoft 365 E3 (no Teams) + Teams Phone + the Defender Suite; no trait and no shape; 413,832 seats before
@@ -442,7 +442,13 @@
         # them and never its reclaim arm -- the seat where the Copilot cost was booked beside 020's removal
         # (PR #356's filed class) had no row on the grid.
         idleMbx   = @{ EmailReceive = 0; EmailTotal = 0; HasAnyActivity = $false }
-        hold      = @{ IsLitigationHold = $true }
+        # Audit finding 01: 'hold' is a MEASURED litigation hold, the case every earlier hold shape meant. The three
+        # traits after it are the other things a mailbox marker can be; a tree from before the evidence fields reads
+        # all four as the bare hold flag (the keys are skipped and named), which is what it collected.
+        hold      = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; HoldEvidenceKinds = @('LitigationHold') }
+        holdEDiscovery = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; HoldEvidenceKinds = @('eDiscovery') }
+        holdExclusion  = @{ IsLitigationHold = $true; HoldEvidenceState = 'Exclusion' }
+        holdUnresolved = @{ IsLitigationHold = $true; HoldEvidenceState = 'Ambiguous' }
         bigMbx    = @{ MailboxSizeMB = 60000 }
         # 2026-10-01: above 90% of the 100 GB Business mailbox (92,160 MB), so 170's mailbox
         # warning fires on Business Premium too -- bigMbx sits below that line.
@@ -1389,6 +1395,20 @@
         disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
         disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')
         disabledHoldDisServerArchive   = @('disabled', 'hold', 'disServerArchive')
+        # Audit finding 01: the disabled account whose marker is an eDiscovery hold (keeps the route), an exclusion
+        # or unresolved (the review card at 0), alone, with OneDrive data and as a shared mailbox; and the enabled
+        # seats whose money must not move on such a marker (dormant, never signed in, the Exchange right-size arm,
+        # a shared mailbox, a guest, an unlicensed mailbox holder is a stack of its own).
+        disabledHoldEDiscovery         = @('disabled', 'holdEDiscovery')
+        disabledHoldEDiscoveryOd       = @('disabled', 'holdEDiscovery', 'bigData')
+        disabledHoldExclusion          = @('disabled', 'holdExclusion')
+        disabledHoldUnresolved         = @('disabled', 'holdUnresolved')
+        disabledSharedHoldExclusion    = @('disabled', 'sharedMbx', 'holdExclusion')
+        nonGuestSharedMbxHoldExclusion = @('sharedMbx', 'holdExclusion')
+        nonGuestDormantHoldExclusion   = @('dormant', 'holdExclusion')
+        nonGuestNeverHoldUnresolved    = @('never', 'holdUnresolved')
+        exMeasuredHoldExclusion        = @('exchangeRows', 'webOnly', 'holdExclusion')
+        gMbxHoldExclusion              = @('guest', 'holdExclusion')
         disabledSharedArchive               = @('disabled', 'sharedMbx', 'archive')
         disabledSharedArchiveDisBpArchive   = @('disabled', 'sharedMbx', 'archive', 'disBpArchive')
         disabledSharedArchiveDisAddonArchive = @('disabled', 'sharedMbx', 'archive', 'disAddonArchive')

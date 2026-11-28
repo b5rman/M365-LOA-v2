@@ -53,6 +53,7 @@ BeforeAll {
             [string[]]$Disabled = @()
         )
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.UPN = 'archive@example.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
         $ctx.SkuList = [string[]]$Skus

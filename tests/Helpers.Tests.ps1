@@ -2229,7 +2229,7 @@ Describe 'Get-HoldDisclosure honours the per-user EXO depth gate (hybrid-tenant 
     }
     It 'Still reports a CONFIRMED hold as confirmed, not as unverified, when the user was swept' {
         $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
-        $ctx    = @{ IsLitigationHold = $true; MailboxType = 'UserMailbox' }
+        $ctx    = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; MailboxType = 'UserMailbox' }
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $result.Demote | Should -BeTrue
         $result.Suffix | Should -BeLike '*CAUTION*litigation hold*'
@@ -2253,7 +2253,7 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
         $result.Demote | Should -BeFalse
     }
     It 'Returns the CAUTION suffix and demotes when EXO is verified and the mailbox IS on litigation hold' {
-        $ctx = @{ IsLitigationHold = $true }
+        $ctx = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative' }
         $tenant = @{ ExoConnected = $true }
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $result.Suffix | Should -BeLike '*CAUTION*'
@@ -2276,7 +2276,7 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
         # On a -SkipEXO run, UserContext defaults IsLitigationHold to false anyway, but this
         # pins the precedence explicitly: the unverified state must win regardless of what
         # the (unmeasured, so untrustworthy) field happens to hold.
-        $ctx = @{ IsLitigationHold = $true; MailboxSizeMB = 500 }
+        $ctx = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; MailboxSizeMB = 500 }
         $tenant = @{ ExoConnected = $false }
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $result.Suffix | Should -BeLike '*NOTE*'
@@ -2328,7 +2328,7 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
             (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -BeLike '*NOTE*'
         }
         It 'A confirmed litigation hold (EXO verified) is unaffected by the evidence gate -- CAUTION still fires with zero mailbox-evidence fields set' {
-            $ctx = @{ IsLitigationHold = $true }
+            $ctx = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative' }
             $tenant = @{ ExoConnected = $true }
             $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
             $result.Suffix | Should -BeLike '*CAUTION*'
@@ -2348,13 +2348,13 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
     # self-contained callout.
     Context 'Fix wave 2 -- Suffix renders as one self-contained callout (dangling-reference fix)' {
         It 'The CAUTION suffix has no internal sentence boundary' {
-            $ctx = @{ IsLitigationHold = $true }
+            $ctx = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative' }
             $tenant = @{ ExoConnected = $true }
             $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
             $suffix | Should -Not -Match '[.!?]\s+[A-Z0-9]'
         }
         It 'The CAUTION suffix keeps every fact: litigation hold, 30-day grace period, permanent deletion, Inactive Mailbox conversion on a qualifying plan, resolve the hold question' {
-            $ctx = @{ IsLitigationHold = $true }
+            $ctx = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative' }
             $tenant = @{ ExoConnected = $true }
             $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
             $suffix | Should -Match 'this mailbox is on litigation hold'
@@ -6295,7 +6295,7 @@ Describe 'Task 1 budget -- shared helper notes are one sentence within the word 
 
     It 'Get-HoldDisclosure -- the confirmed-hold CAUTION is one sentence within budget, and the silent states stay silent' {
         # Its own It so the word-budget failure cannot be masked by the NOTE assertions above.
-        $caution = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true } -Tenant $script:tlVerified).Suffix
+        $caution = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative' } -Tenant $script:tlVerified).Suffix
         & $script:tlAssert 'confirmed-hold CAUTION' $caution 1
         (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = 'UserMailbox' } -Tenant $script:tlVerified).Suffix | Should -Be ''
         (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @(); MailboxLocation = 'None' } -Tenant $script:tlVerified).Suffix | Should -Be ''
@@ -6314,7 +6314,7 @@ Describe 'Task 1 budget -- shared helper notes are one sentence within the word 
         foreach ($case in @(
             @{ Label = 'cross-premises archive NOTE'; Suffix = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD'); MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $true } -Tenant $script:tlVerified).Suffix }
             @{ Label = 'EXO-unverified NOTE';         Suffix = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxSizeMB = 500 } -Tenant @{ ExoConnected = $false }).Suffix }
-            @{ Label = 'confirmed-hold CAUTION';      Suffix = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true } -Tenant $script:tlVerified).Suffix }
+            @{ Label = 'confirmed-hold CAUTION';      Suffix = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative' } -Tenant $script:tlVerified).Suffix }
         )) {
             $sentences = & $script:tlSentences ($lead + $case.Suffix)
             $sentences.Count | Should -Be 2 -Because "the $($case.Label) must render as its own sentence after the caller's period, not merge into it"
@@ -6617,7 +6617,7 @@ Describe 'Get-HoldDisclosure suppresses the hold errand when no Exchange Online 
         # (UserContext.psm1), so true implies a cloud mailbox and this combination should be
         # unreachable -- pin it so a future contract change cannot silently drop a real hold.
         $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
-        $ctx    = @{ IsLitigationHold = $true; MailboxType = 'UserMailbox'; MailboxLocation = 'OnPremises' }
+        $ctx    = @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; MailboxType = 'UserMailbox'; MailboxLocation = 'OnPremises' }
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $result.Demote | Should -BeTrue
         $result.Suffix | Should -BeLike '*CAUTION*litigation hold*'
@@ -6836,6 +6836,7 @@ Describe 'Test-HoldQuestionAnswered' {
                 MailboxLocation         = $Location
                 HasCrossPremisesArchive = $Archive
                 IsLitigationHold        = $Hold
+                HoldEvidenceState       = 'Affirmative'
             }
         }
     }
@@ -10577,7 +10578,7 @@ Describe 'Get-HoldDisclosure carries Confirmed -- true only for a hold READ from
     # not a hold to wait on, so it is deliberately NOT Confirmed -- on a -SkipEXO run every mailbox account's removal is
     # hold-unverified, and stamping those would release the later cards on every dormant seat of such a run.
     It 'a confirmed hold on a verified mailbox: Confirmed and Demote' {
-        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; MailboxType = 'UserMailbox' } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; MailboxType = 'UserMailbox' } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
         $result.Confirmed | Should -BeTrue
         $result.Demote | Should -BeTrue
         $result.Suffix | Should -BeLike '*CAUTION*'
@@ -10589,12 +10590,12 @@ Describe 'Get-HoldDisclosure carries Confirmed -- true only for a hold READ from
         $result.Suffix | Should -BeLike '*NOTE*'
     }
     It 'Exchange Online unverified wins over a stale IsLitigationHold = true: still NOT Confirmed' {
-        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; MailboxSizeMB = 500 } -Tenant @{ ExoConnected = $false }
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; MailboxSizeMB = 500 } -Tenant @{ ExoConnected = $false }
         $result.Demote | Should -BeTrue
         $result.Confirmed | Should -BeFalse
     }
     It 'this mailbox missed by the sweep on a populated tenant (the hybrid case): NOT Confirmed even with the hold flag set' {
-        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; HoldEvidenceState = 'Affirmative'; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
         $result.Demote | Should -BeTrue
         $result.Confirmed | Should -BeFalse
         $result.Suffix | Should -BeLike '*could not be verified*'

@@ -32,6 +32,7 @@ BeforeAll {
         param([ValidateSet('010','030','040')][string]$Scenario)
 
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $ctx.UPN = "archive-$Scenario@contoso.com"
         $ctx.IsLicensed = $true
         $ctx.IsAccountEnabled = $true

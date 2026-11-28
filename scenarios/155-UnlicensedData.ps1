@@ -73,7 +73,17 @@
             # fully disable a held mailbox on license removal -- it persists in an
             # unsupported/error state rather than a clean "no longer searchable" outcome, so
             # search behavior is not guaranteed either way, not confirmed lost.
-            $rec.Text = "Mailbox ($mbSizeDisplay) is unlicensed with an active Litigation Hold, but the user account still exists -- this is not a true Inactive Mailbox and Microsoft documents it as an unsupported/error state, where search behavior is not guaranteed. Consider either deleting the user account while the hold remains active, which converts the mailbox into a true Inactive Mailbox retained for eDiscovery at no license cost, or re-licensing the account to restore normal hold and search functionality."
+            # A hold is asserted, and named, only on affirmative evidence (audit finding 01). An unresolved marker
+            # supports no deletion advice: nothing shows the content would survive it.
+            $holdKind155 = Get-LoaHoldKindPhrase -Ctx $ctx
+            $literalHold155 = ($holdKind155 -eq 'litigation hold')
+            $holdLead155 = if ($literalHold155) { 'is unlicensed with an active Litigation Hold' } else { "is unlicensed and on $holdKind155 that may preserve only part of the mailbox" }
+            $holdResult155 = if ($literalHold155) { 'a true Inactive Mailbox retained for eDiscovery' } else { 'an Inactive Mailbox that retains the content the hold covers' }
+            $rec.Text = if ($holdKind155) {
+                "Mailbox ($mbSizeDisplay) $holdLead155, but the user account still exists -- this is not a true Inactive Mailbox and Microsoft documents it as an unsupported/error state, where search behavior is not guaranteed. Consider either deleting the user account while the hold remains active, which converts the mailbox into $holdResult155 at no license cost, or re-licensing the account to restore normal hold and search functionality."
+            } else {
+                "Mailbox ($mbSizeDisplay) is unlicensed and has hold information from Exchange Online that does not establish what is preserved, while the user account still exists. Consider confirming with the records owner which holds apply before any change to the account, and re-licensing it if the content must stay available."
+            }
             $rec.Savings = 0
             $results = [System.Collections.Generic.List[Recommendation]]::new()
             $results.Add($rec)
@@ -89,7 +99,8 @@
                 # of unpaid archive" fact. Nothing is folded onto
                 # Get-UnlicensedOneDriveRetentionFact (plan D9 -- that helper is a separate,
                 # count-pinned one-sentence contract). Text-only.
-                $rec2.Text = "OneDrive: $odSizeDisplay$odFilesSuffix present. Litigation Hold protects the mailbox but not OneDrive. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled (retention policies and holds are honored). Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. After 12 months of unpaid archive the data may be deleted regardless of holds.$udSignInAnchor"
+                $holdScope155 = if ($literalHold155) { 'Litigation Hold protects the mailbox but not OneDrive.' } else { 'A hold on the mailbox does not cover OneDrive.' }
+                $rec2.Text = "OneDrive: $odSizeDisplay$odFilesSuffix present. $holdScope155 Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled (retention policies and holds are honored). Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. After 12 months of unpaid archive the data may be deleted regardless of holds.$udSignInAnchor"
                 $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
                 $results.Add($rec2)
             }
