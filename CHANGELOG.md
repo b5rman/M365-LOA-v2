@@ -6,7 +6,13 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run
+### Unreleased -- The Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run; the seat sweep reports a licence ledger
+
+- Seat sweep (developer tooling, no assessment changes): the worker records each held licence's annual price on the seat, and the comparator gains a licence ledger, a "Licence ledger" section in seat-sweep.md and a `ledger` property on Compare-SeatSweepRuns' result. A row with a booked Tier 1 card is out of scope, because OutputWriter books that figure alone. On every other row, the booked Tier 2 cards that name a licence (FlaggedSkus) are grouped where they name a common one, transitively, and each group is checked against the annual price of the licences it names: an over-claim books more than they cost (the #421 shape, two cards booking one Teams Phone licence twice); a shared group has two or more cards within the price and is listed for review (correct for an increment or a netting card, a defect for two alternatives); an unheld card names a licence the seat does not hold. Booked money without FlaggedSkus is counted as unattributed, so the section states how much of the booked money the ledger sees. New items on the candidate are listed, and the candidate's own items are grouped by pattern as an inventory. The ledger reports only: it is not an input of the verdict. A baseline run from before this change has no prices, and its amount checks are skipped.
+
+- tests/SeatSweep.Tests.ps1 passed only when an earlier file in the same shard had loaded Helpers (its comparator tests use ConvertTo-StableDecimal since the decimal change above); it now imports Helpers itself when the command is missing.
+
+- Test gate for the ledger: pending (the full suite on PowerShell 7.6 and 7.7, and a full seat sweep against master at a49d598).
 
 - PowerShell 7.7 runs on .NET 11, which converts a double to a decimal exactly: [decimal]8.7 is 8.699999999999999289457264240 there, where PowerShell 7.6 and earlier give 8.7. PowerShell takes that route for every [decimal] cast of a double, for a CSV cell ([decimal]'8.70' parses through a double), and wherever it mixes a double into decimal arithmetic or a decimal comparison. On 7.7 the suite failed 861 tests that pass on 7.6.
 
