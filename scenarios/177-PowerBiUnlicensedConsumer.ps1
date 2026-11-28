@@ -367,7 +367,7 @@
         # sentence above, so nothing is lost. Verified by running the shipped cleanBody /
         # extractAmount chain over this card in tests/HeatmapHtml.Tests.ps1.
         if ($compCost177 -gt 0) {
-            $parts177.Add("Estimated compliance cost: $eur177$($proAnnual177.ToString('N2'))/yr.")
+            $parts177.Add("Estimated compliance cost: $eur177$($proAnnual177.ToString('N2', [cultureinfo]::InvariantCulture))/yr.")
         }
 
         $rec = [Recommendation]::new()

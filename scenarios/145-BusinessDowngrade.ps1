@@ -212,7 +212,7 @@
             # this note BEFORE the figure rather than after it. Reworded to name the booked
             # figure instead of its position; both euro facts (the conservative delta and the
             # full Standard cost) survive, in 26 rendered words.
-            $coHeldBasicNote = if ($bdCoHeldCore) { "$bdCoHeldCore The booked figure is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)." } else { "" }
+            $coHeldBasicNote = if ($bdCoHeldCore) { "$bdCoHeldCore The booked figure is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." } else { "" }
 
             # Activity volume context
             $bdActParts = [System.Collections.Generic.List[string]]::new()
@@ -259,7 +259,7 @@
             # is extractAmount pattern 1, which is why this card chipped from the start.
             # (255's "Potential annual savings:" sat outside all five patterns until
             # v0.9.159 taught both renderers a sixth; it chips now too.)
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering.$securityForkNote$coHeldBasicNote$copilotNote145 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$securityForkNote$coHeldBasicNote$copilotNote145 Savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             # BF-146 producer stamp (batch-B class (b)). This scenario prices the FIRST held
             # Business Standard spelling ($stdSku, :56) and no other, so a later consumer

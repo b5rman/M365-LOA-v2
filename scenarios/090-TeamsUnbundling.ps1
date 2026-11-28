@@ -374,7 +374,7 @@
             # Microsoft_365_Copilot_Business seat's eligibility on this specific
             # target can be confirmed rather than assumed.
             $copilotNote090 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $tuNoTeamsSku -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps -TargetKeepsTeams $tuTeamsKept -SkuData $tenant.SkuData
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
             $rec.Savings = $tuAnnualSave
         } else {
             # SIG-75 (signal sweep 2026-08-28): "The equivalent 'Without Teams' SKU may be

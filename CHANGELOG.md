@@ -6,7 +6,17 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run
+### Unreleased -- Card amounts use one number format on every machine; the Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run
+
+- Amounts in card text are now written with a comma for thousands and a point for decimals on every machine, for example 1,265.64. Before, the same data could read 1,265.64, 1.265,64, 1 265,64 or 1'265.64 depending on the machine's regional format. A OneDrive storage size on one card follows the same format. Dates in card text are unchanged.
+
+- Before this change, on a machine whose format groups thousands with a no-break space or a narrow no-break space (for example Belgian French), two held-back mailbox conversion cards (never signed in and dormant, on an account that holds a telephony licence) could carry a stray fragment of the savings figure they had just removed, such as 693,68. This happened only for figures of 1,000 or more. The booked amounts were not affected, because the held-back card books nothing.
+
+- The euro badge in the dashboards now picks up a complete amount grouped with the separators earlier runs wrote, so cards from older exports get their badge too. Before this change, a figure of 1,000 or more grouped with a no-break space, a narrow no-break space or an apostrophe got no euro badge on either dashboard page (the licence heatmap and the remediation plan). A figure with an ordinary space inside it is still not taken.
+
+- No amount changes: row savings, totals, compliance cost and annual cost are identical. A comparison of 435,660 synthetic seats showed no row higher or lower and no recommendation added or removed; only card text differed. The executive summary, the dashboard tiles, and the console and log lines are still written in the machine's own format, and the Word report and the remediation plan page keep their own fixed number formats. On a machine that uses a decimal comma, the cards can therefore read differently from the tiles, the summary, the Word report and the remediation plan. The change has not been tried against a live tenant.
+
+- Test gate: 18,194 passed / 0 failed / 2 skipped of 18,196 tests across 103 files.
 
 - PowerShell 7.7 runs on .NET 11, which converts a double to a decimal exactly: [decimal]8.7 is 8.699999999999999289457264240 there, where PowerShell 7.6 and earlier give 8.7. PowerShell takes that route for every [decimal] cast of a double, for a CSV cell ([decimal]'8.70' parses through a double), and wherever it mixes a double into decimal arithmetic or a decimal comparison. On 7.7 the suite failed 861 tests that pass on 7.6.
 

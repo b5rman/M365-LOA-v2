@@ -303,8 +303,8 @@ BeforeAll {
         & $helpers { param($map) $script:SkuData.FriendlyNames = $map } $copy
         try { & $Body } finally { & $helpers { param($map) $script:SkuData.FriendlyNames = $map } $original }
     }
-    # The body under a named culture ('Invariant' or a culture name): the card formats its figures with ToString('N2'), the house idiom of the zero-fork cards, so the host culture decides
-    # the decimal separator.
+    # The body under a named culture ('Invariant' or a culture name): the card formats its figures with the invariant culture, the house idiom of the zero-fork cards, so the host culture must not
+    # change a figure.
     function script:Invoke-PaWithCulture {
         param([string]$Name, [Parameter(Mandatory)] [scriptblock]$Body)
         $thread = [System.Threading.Thread]::CurrentThread
@@ -819,9 +819,9 @@ Describe 'Power Apps review card (283) -- the text, priced and unpriced (P4-R6)'
         $text | Should -BeExactly (Get-PaExpectedUnpriced)
     }
 
-    It 'the figures follow the host culture exactly as the zero-fork cards'' ToString(''N2'') does (de-DE writes 18,70 and 224,40)' {
+    It 'the figures keep the invariant separators on a comma-decimal host, as the zero-fork cards do (de-DE writes 18.70 and 224.40)' {
         $text = Invoke-PaWithCulture 'de-DE' { (Get-PaCardRow (New-PaSeat)).Text }
-        $text | Should -BeExactly (Get-PaExpectedPriced -Monthly '18,70' -Annual '224,40')
+        $text | Should -BeExactly (Get-PaExpectedPriced -Monthly '18.70' -Annual '224.40')
     }
 }
 
@@ -841,7 +841,7 @@ Describe 'Power Apps review card (283) -- rendered through the real dashboard ch
                 Invoke-PaWithPrice 20.00 { & $collect 'priced-20' (New-PaSeat) }
                 Invoke-PaWithPrice $null { & $collect 'unpriced' (New-PaSeat) }
             }
-            # A comma-decimal host (the figures read 18,70 and 224,40): the same five bullets and no badge.
+            # A comma-decimal host (the figures still read 18.70 and 224.40): the same five bullets and no badge.
             Invoke-PaWithCulture 'de-DE' { & $collect 'priced-de-DE' (New-PaSeat) }
             # Proof that the badge checks below can FAIL: the priced card with its last sentence swapped for the terminal money sentence the extractor lifts (the euro sign, not the letters EUR).
             $terminal = (Get-PaExpectedPriced).Replace(" Removing it would save about $($script:paEur)18.70/mo ($($script:paEur)224.40/yr) -- shown for comparison only and not booked, because this audit cannot see model-driven app use.",

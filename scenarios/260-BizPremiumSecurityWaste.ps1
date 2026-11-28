@@ -205,7 +205,7 @@
         # base card's gate below, which drops the downgrade and keeps the add-on findings.
         if ($stdPrice -le 0 -and -not $needsArchiving260) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. A downgrade to $stdName260 may be worth considering, but that edition is not in the current price catalogue, so the saving could not be quantified. Review once current pricing is confirmed."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. A downgrade to $stdName260 may be worth considering, but that edition is not in the current price catalogue, so the saving could not be quantified. Review once current pricing is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -366,7 +366,7 @@
         # generic over DepParts on purpose: it is a price fact, not a logic one, and a cheaper
         # Entra ID P1 or a wider SPB->Standard gap re-opens it without a code change.
         $complianceNote = if ($compAddonMeasured260 -gt 0) {
-            " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddonMeasured260.ToString('N2'))/mo) has been netted out of $nettedOutOf260."
+            " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddonMeasured260.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of $nettedOutOf260."
         } else { "" }
         # Derived from the amount ACTUALLY netted, never from the branch alone (256's rule, and
         # 050's BF-102 / 080's BF-135 narration rule verbatim): an unpriced ATP_ENTERPRISE row
@@ -375,7 +375,7 @@
         # prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
         $mdoPrecautionAmount260 = $compAddon - $compAddonMeasured260
         $mdoPrecautionNote260 = if ($mdoPrecautionAmount260 -gt 0) {
-            " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount260.ToString('N2'))/mo) has been netted out as a precaution rather than on confirmed coverage."
+            " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount260.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out as a precaution rather than on confirmed coverage."
         } else { "" }
 
         # BF-162: when a co-held licence is what released a netting, say so. Without this the
@@ -514,14 +514,14 @@
                 # Unknown on a card that would book: it books nothing, and its figure is the comparison sentence (no label the euro badge matches).
                 Get-IntuneAppProtectionSentence -Leg $mamLeg260 -Form Conditional -Annual $netAnnualSave
             } elseif ($holdUnverified260) {
-                " Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($quotedAnnual260.ToString('N2'))/yr -- shown for comparison only, not booked here."
+                " Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($quotedAnnual260.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only, not booked here."
             } elseif ($archiveSizeOpen260) {
-                " Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($quotedAnnual260.ToString('N2'))/yr -- shown for comparison only, not booked here."
+                " Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($quotedAnnual260.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only, not booked here."
             } else {
-                " Potential annual savings: $([char]0x20AC)$($quotedAnnual260.ToString('N2'))"
+                " Potential annual savings: $([char]0x20AC)$($quotedAnnual260.ToString('N2', [cultureinfo]::InvariantCulture))"
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote$mamNote260 If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$moneyLine260"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote$mamNote260 If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$moneyLine260"
             # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
             # co-held add-on's licensing prerequisite needs a human decision on the pair.
             # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes
@@ -543,7 +543,7 @@
             $defSuitePrice = Get-SkuMonthlyPrice 'M365_DEFENDER_SUITE_BUSINESS'
             $rec2 = [Recommendation]::new()
             $rec2.Tag = 'BIZ_PREMIUM_WASTE'
-            $rec2.Text = "User has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2'))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. If these advanced capabilities are not needed, the Defender Suite add-on may be removable."
+            $rec2.Text = "User has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. If these advanced capabilities are not needed, the Defender Suite add-on may be removable."
             $rec2.Savings = 0; $rec2.Confidence = 'Review'; $rec2.Tier = 2
             $results.Add($rec2)
         }
@@ -599,7 +599,7 @@
                     $rec3 = [Recommendation]::new()
                     $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
                     $rec3.Category = 'Business Premium Review'
-                    $rec3.Text = "User has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). While $dlpClaim, premium Teams/Endpoint DLP is not deployed. Before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
+                    $rec3.Text = "User has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). While $dlpClaim, premium Teams/Endpoint DLP is not deployed. Before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
                     $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
                     $rec3.Priority = 261
                     $results.Add($rec3)
@@ -609,7 +609,7 @@
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) but no proactive compliance features are configured tenant-wide (0 DLP policies, 0 sensitivity labels, 0 retention policies). Warning: before removing this add-on to save $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr, verify that your legal or security teams are not relying on reactive compliance tools -- specifically eDiscovery (Premium) and Audit (Premium) -- for ongoing investigations. If not, consider deploying proactive features to realize value, or removing the add-on."
+                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but no proactive compliance features are configured tenant-wide (0 DLP policies, 0 sensitivity labels, 0 retention policies). Warning: before removing this add-on to save $([char]0x20AC)$($purviewAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr, verify that your legal or security teams are not relying on reactive compliance tools -- specifically eDiscovery (Premium) and Audit (Premium) -- for ongoing investigations. If not, consider deploying proactive features to realize value, or removing the add-on."
                 $rec3.Savings = $purviewAnnual; $rec3.Confidence = 'Medium'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
@@ -624,7 +624,7 @@
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). $($unmeasuredParts -join '/') could not be measured this run -- verify actual deployment before treating this add-on as unused. If confirmed unused, removing it would save approximately $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr."
+                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). $($unmeasuredParts -join '/') could not be measured this run -- verify actual deployment before treating this add-on as unused. If confirmed unused, removing it would save approximately $([char]0x20AC)$($purviewAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                 $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
@@ -635,7 +635,7 @@
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). Purview configuration (DLP policies, sensitivity labels, retention policies) could not be measured this run (compliance data was not collected) -- verify actual deployment before treating this add-on as unused. If confirmed unused, removing it would save approximately $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr."
+                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). Purview configuration (DLP policies, sensitivity labels, retention policies) could not be measured this run (compliance data was not collected) -- verify actual deployment before treating this add-on as unused. If confirmed unused, removing it would save approximately $([char]0x20AC)$($purviewAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                 $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)

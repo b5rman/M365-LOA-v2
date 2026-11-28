@@ -298,7 +298,7 @@ Describe 'Downstream -- EffectiveSkuSet no longer counts a switched-off suite Po
         [decimal]$onCard[0].Savings | Should -Be $script:pbAddonAnnual
         $onCard[0].Text | Should -Match ([regex]::Escape('This account already holds a Power BI Pro license, which covers content on shared capacity.'))
         [decimal]$offCard[0].Savings | Should -Be $script:pbPpuAnnual -Because '175 books nothing beside a switched-off suite Power BI Pro'
-        $offCard[0].Text | Should -Match ([regex]::Escape("If Power BI is still used occasionally, a Power BI Pro license ($($script:pbEur)$($script:pbProMonthly.ToString('N2'))/mo) covers content on shared capacity."))
+        $offCard[0].Text | Should -Match ([regex]::Escape("If Power BI is still used occasionally, a Power BI Pro license ($($script:pbEur)$($script:pbProMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo) covers content on shared capacity."))
         $offCard[0].Text | Should -Not -Match 'already holds'
         foreach ($s in @($on, $off)) {
             [decimal](ConvertTo-StableDecimal (@($s.Recs | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum) | Should -Be $script:pbPpuAnnual -Because 'the row counts the Premium Per User licence once either way'

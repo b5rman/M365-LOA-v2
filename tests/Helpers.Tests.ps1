@@ -13546,7 +13546,7 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
 Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the audit knows about Intune app protection' {
     BeforeAll {
         $script:b2sEur = [string][char]0x20AC
-        $script:b2sP = $script:b2sEur + (6.9d).ToString('N2') + '/mo'
+        $script:b2sP = $script:b2sEur + (6.9d).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo'
         # A leg, as Get-IntuneAppProtectionLeg returns it, by its wording kind.
         function script:New-B2sLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = 6.9d } }
         function script:Get-B2sWords { param([string]$Text) @($Text -split '\s+' | Where-Object { $_ }).Count }
@@ -13654,7 +13654,7 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
 
     It 'words the figure of a card that books nothing as a comparison, with no label the euro badge matches' {
         $text = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown') -Form Conditional -Annual (371.64d)
-        $text | Should -BeExactly (' Once app-protection requirements are checked and none applies, this downgrade would be worth about ' + $script:b2sEur + (371.64d).ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+        $text | Should -BeExactly (' Once app-protection requirements are checked and none applies, this downgrade would be worth about ' + $script:b2sEur + (371.64d).ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.')
         $text | Should -Not -Match '(?i)potential annual savings|savings:|\bsaves\b'
         (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown') -Form Conditional) | Should -BeExactly '' -Because 'no figure, no sentence'
         # only a saving that is withheld has a comparison figure: every other kind says what it says on its own, whatever figure is handed in
@@ -13766,7 +13766,7 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
 Describe 'Get-IntuneDependencyFinding -- the Intune sentence of the E3 to E1 card, with the app-protection state folded in once the collector ran' {
     BeforeAll {
         $script:b2fEur = [string][char]0x20AC
-        $script:b2fP = $script:b2fEur + (6.9d).ToString('N2') + '/mo'
+        $script:b2fP = $script:b2fEur + (6.9d).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo'
         function script:New-B2fLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = 6.9d } }
         $script:b2fZero = ' No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed.'
         $script:b2fPositive = ' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
@@ -14524,7 +14524,7 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
         $without = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase
         $without | Should -BeExactly ($head + ' No saving is counted yet; consider reviewing it again in 85 days.')
         $amount = [decimal]1234.5
-        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2'))"
+        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2', [cultureinfo]::InvariantCulture))"
         $with = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount
         $with | Should -BeExactly ($head + " No saving is counted yet; consider reviewing it again in 85 days, and if it is still unused then, removing it would free about $euroAmount/yr.")
     }
@@ -14532,7 +14532,7 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
     It 'names the licence when -LicenseName is given: only the first sentence changes, to "The (name) license''s assignment state ...", in these words' {
         $decision = New-LgtDecision 5 85
         $amount = [decimal]1234.5
-        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2'))"
+        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2', [cultureinfo]::InvariantCulture))"
         $named = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount -LicenseName 'Power BI Pro'
         $named | Should -BeExactly (" The Power BI Pro license's assignment state last changed 5 days ago, so it may not yet have been held for the whole 90-day window this check reads." +
             " The change is the most recent one to the assignment, which is not necessarily when the license was first assigned." +
@@ -14601,7 +14601,7 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
     ) {
         $decision = New-LgtDecision 5 85
         $amount = [decimal]1234.5
-        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2'))"
+        $euroAmount = "$([char]0x20AC)$($amount.ToString('N2', [cultureinfo]::InvariantCulture))"
         $head = " The $Shown's assignment state last changed 5 days ago, so it may not yet have been held for the whole 90-day window this check reads." +
             " The change is the most recent one to the assignment, which is not necessarily when the add-on was first assigned."
         $with = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost $amount -LicenseName $Name
@@ -14695,7 +14695,7 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
             [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
             $amount = [decimal]1234.5
             $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase $script:lgtPhrase -AnnualCost $amount
-            $text | Should -Match ([regex]::Escape("about $([char]0x20AC)$($amount.ToString('N2'))/yr."))
+            $text | Should -Match ([regex]::Escape("about $([char]0x20AC)$($amount.ToString('N2', [cultureinfo]::InvariantCulture))/yr."))
             (Split-LgtSentences $text).Count | Should -Be 3
         } finally {
             [System.Threading.Thread]::CurrentThread.CurrentCulture = $before

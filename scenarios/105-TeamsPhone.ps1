@@ -94,8 +94,8 @@
                 $nhType = "Shared Mailbox"
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
-                $phoneLead105 = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo)."
-                $rec.Text = "$phoneLead105 Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
+                $phoneLead105 = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)."
+                $rec.Text = "$phoneLead105 Savings: $([char]0x20AC)$($phoneSaving.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                 $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 # THE ALTERNATIVE BESIDE 085 (owner ruling 2026-11-23, one of the three double claims tracked after PR #420). 085-SuiteInversion (Priority 85) consolidates the base suite
                 # and its add-ons into one E5 license, and when it BOOKS with this Teams Phone licence among the add-ons it absorbs, its stamp names MCOEV. That consolidation and this swap
@@ -118,14 +118,14 @@
                 }
                 if ($siBooked105 -gt 0) {
                     $alternativeMarker105 = 'are alternative uses of the same Teams Phone license'
-                    $siSentence105 = " The Suite Inversion assessment on this account puts forward $([char]0x20AC)$($siBooked105.ToString('N2'))/yr by consolidating the suite and its add-ons into one E5 license, this Teams Phone license included."
+                    $siSentence105 = " The Suite Inversion assessment on this account puts forward $([char]0x20AC)$($siBooked105.ToString('N2', [cultureinfo]::InvariantCulture))/yr by consolidating the suite and its add-ons into one E5 license, this Teams Phone license included."
                     $increment105 = [math]::Round($phoneAnnual - $siBooked105, 2)
                     if ($increment105 -gt 0) {
                         $incrementMonthly105 = [math]::Round($increment105 / 12, 2)
-                        $rec.Text = "$phoneLead105$siSentence105 The swap and the consolidation $alternativeMarker105, and the swap alone saves $([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr, so only the $([char]0x20AC)$($increment105.ToString('N2'))/yr difference is booked here. Savings: $([char]0x20AC)$($incrementMonthly105.ToString('N2'))/mo ($([char]0x20AC)$($increment105.ToString('N2'))/yr)."
+                        $rec.Text = "$phoneLead105$siSentence105 The swap and the consolidation $alternativeMarker105, and the swap alone saves $([char]0x20AC)$($phoneAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr, so only the $([char]0x20AC)$($increment105.ToString('N2', [cultureinfo]::InvariantCulture))/yr difference is booked here. Savings: $([char]0x20AC)$($incrementMonthly105.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($increment105.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                         $rec.Savings = $increment105
                     } else {
-                        $rec.Text = "$phoneLead105 Swapping it would otherwise save about $([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr, shown for comparison only and not booked here.$siSentence105 The swap and the consolidation $alternativeMarker105, and the consolidation saves more."
+                        $rec.Text = "$phoneLead105 Swapping it would otherwise save about $([char]0x20AC)$($phoneAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr, shown for comparison only and not booked here.$siSentence105 The swap and the consolidation $alternativeMarker105, and the consolidation saves more."
                         $rec.Savings = [decimal]0
                     }
                 }
@@ -152,7 +152,7 @@
             if ($mcoevPrice -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
-                $rec.Text = "This room or equipment account holds Teams Phone Standard ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo). The Teams Shared Devices license is not supported on Teams Rooms hardware, so it is not a valid downgrade target here -- the room-device options are Teams Rooms Basic (no additional cost) or Teams Rooms Pro. Whether the Teams Phone entitlement can be reduced depends on the device: a booking-only resource may not need it, while a Teams Rooms device should move to a Teams Rooms plan. Review the device type and its Teams Rooms licensing before changing the phone entitlement."
+                $rec.Text = "This room or equipment account holds Teams Phone Standard ($([char]0x20AC)$($mcoevPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). The Teams Shared Devices license is not supported on Teams Rooms hardware, so it is not a valid downgrade target here -- the room-device options are Teams Rooms Basic (no additional cost) or Teams Rooms Pro. Whether the Teams Phone entitlement can be reduced depends on the device: a booking-only resource may not need it, while a Teams Rooms device should move to a Teams Rooms plan. Review the device type and its Teams Rooms licensing before changing the phone entitlement."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)
             }
@@ -450,11 +450,11 @@
                 if ($cpPrice -gt 0) {
                     $cpAnnual = [math]::Round($cpPrice * 12, 2)
                     if ($pstnAvailable) {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote$tuCompatNote105 Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote$tuCompatNote105 Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
                         $rec.Confidence = 'High'
                         $rec.Savings = $cpAnnual
                     } else {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat$tuCompatNote105 Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat$tuCompatNote105 Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
                         $rec.Confidence = 'Review'
                         # BF-106 (second half): the Savings assignment used to sit outside this
                         # if/else and booked $cpAnnual on BOTH arms. This arm's own text says

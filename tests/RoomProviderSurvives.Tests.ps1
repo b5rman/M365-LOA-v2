@@ -22,7 +22,7 @@ using module ..\modules\Classes.psm1
 # Invoke-Scenarios) and the row is the real Build-UserRow; the plan is the real Build-RemediationPlan. The guard tests run scenario 160 alone behind a stub prior card (a scenario
 # hashtable) so that each condition on the claim list is reached by itself. An assertion marked (control) passes on the code from before this change: it is there so the change
 # cannot satisfy the new tests by deleting what must stay. Figures are typed ([decimal]) before they are compared, and every euro amount in a card is formatted the way the product
-# formats it (N2, the current culture).
+# formats it (N2, invariant culture).
 
 $script:rpsHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
 
@@ -51,7 +51,7 @@ BeforeAll {
 
     function script:Format-RpsEuro {
         param([decimal]$Amount)
-        return "$($script:rpsEur)$($Amount.ToString('N2'))"
+        return "$($script:rpsEur)$($Amount.ToString('N2', [cultureinfo]::InvariantCulture))"
     }
     # The annual figure of a held licence, as the cards compute it (monthly price x 12, rounded to the cent).
     function script:Get-RpsAnnual {

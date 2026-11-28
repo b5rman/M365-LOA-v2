@@ -524,11 +524,11 @@
         $rec = [Recommendation]::new()
         if ($ctx.HasUnknownSku) {
             $rec.Tag  = 'DUPLICATE_REVIEW'
-            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; ').$switchOnNote070 User also has unmapped SKU(s) -- review coverage manually before removing.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
+            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; ').$switchOnNote070 User also has unmapped SKU(s) -- review coverage manually before removing.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2', [cultureinfo]::InvariantCulture))$disabledCaution$dupTerminator"
             $rec.Confidence = 'Review'
         } else {
             $rec.Tag  = 'DUPLICATE'
-            $rec.Text = "Redundant with suite: $($duplicateHits -join '; ').$switchOnNote070 The redundant SKU(s) may be candidates for removal.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
+            $rec.Text = "Redundant with suite: $($duplicateHits -join '; ').$switchOnNote070 The redundant SKU(s) may be candidates for removal.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2', [cultureinfo]::InvariantCulture))$disabledCaution$dupTerminator"
             # A vacuous-coverage hit (above) hedges with "likely redundant" rather than a
             # verified "fully covered" claim -- Confidence must match that hedge rather than
             # stay High. So does a held-path hit: the removal is safe only once the plan is

@@ -485,7 +485,7 @@
                     if ($_e5Price -gt 0 -and $_e3Price -gt 0 -and $_e5Price -gt $_e3Price) {
                         $_monthlyDelta = [math]::Round($_e5Price - $_e3Price, 2)
                         $_annualDelta  = [math]::Round($_monthlyDelta * 12, 2)
-                        $savingsNote = " $_e3Friendly may be sufficient -- potential savings: $([char]0x20AC)$($_monthlyDelta.ToString('N2'))/mo ($([char]0x20AC)$($_annualDelta.ToString('N2'))/yr)."
+                        $savingsNote = " $_e3Friendly may be sufficient -- potential savings: $([char]0x20AC)$($_monthlyDelta.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($_annualDelta.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                     } elseif ($_e5Price -gt 0 -and $_e3Price -le 0) {
                         # BF-023: an unpriced target used to render NOTHING, which is exactly what
                         # hid the wrong-product mapping for so long -- the bug was concealed by a

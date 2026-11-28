@@ -1462,13 +1462,13 @@ function Get-IntuneAppProtectionSentence {
     }
     if ($kind.Length -eq 0) { return '' }
     if ($NoFigure -and $kind -eq 'Netted') { $kind = 'NeedsPlan1' }
-    $priceText = [string][char]0x20AC + $price.ToString('N2') + '/mo'
+    $priceText = [string][char]0x20AC + $price.ToString('N2', [cultureinfo]::InvariantCulture) + '/mo'
     $target = 'the target license'
     if (-not [string]::IsNullOrWhiteSpace($TargetName)) { $target = $TargetName.Trim() }
 
     if ($Form -eq 'Conditional') {
         if (($kind -ne 'UnknownScope' -and $kind -ne 'UnknownOther' -and $kind -ne 'UnknownReach') -or $null -eq $Annual) { return '' }
-        return " Once app-protection requirements are checked and none applies, this downgrade would be worth about $([char]0x20AC)$(([decimal]$Annual).ToString('N2'))/yr -- shown for comparison only, not booked here."
+        return " Once app-protection requirements are checked and none applies, this downgrade would be worth about $([char]0x20AC)$(([decimal]$Annual).ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only, not booked here."
     }
     if ($Form -eq 'DevicesFound') {
         if ($kind -eq 'Netted') { return ", and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 ($priceText, netted out of the savings figure)." }
@@ -5525,7 +5525,7 @@ function Get-UnassessedLicenceClause {
     [long]$count = @($held | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 }).Count
     if ($count -lt 1) { $count = $held.Count }
     $noun = Get-LoaCountPhrase -Count $count -Singular 'Dynamics 365 license' -Plural 'Dynamics 365 licenses'
-    $figure = "$([char]0x20AC)$($annual.ToString('N2'))/yr"
+    $figure = "$([char]0x20AC)$($annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr"
     $holds = 'holds'
     $assessableCostProp = $Ctx.PSObject.Properties['AnnualCost']
     if ($null -ne $assessableCostProp) {
@@ -11369,8 +11369,8 @@ function Get-LicenseGraceDeferralText {
         -WindowPhrase is the caller's own words for the window, e.g. 'the whole 90-day window this check
         reads'. The function does not invent one, so a card whose window is not 90 days says so itself; a
         trailing full stop is dropped. The amount is formatted the way every scenario formats a euro
-        figure, "$([char]0x20AC)$($cost.ToString('N2'))", in the host's culture, so it reads like the
-        figures beside it on the card.
+        figure, "$([char]0x20AC)$($cost.ToString('N2', [cultureinfo]::InvariantCulture))", with the
+        invariant culture's separators on every host, so it reads like the figures beside it on the card.
 
         -LicenseName is for a card that speaks of several licences: its first sentence then names the one
         this text is about, "The <name> license's assignment state last changed ...", in place of "The
@@ -11446,7 +11446,7 @@ function Get-LicenseGraceDeferralText {
     $text = " $subject assignment state last changed $heldPhrase, so it may not yet have been held for $window." +
         " The change is the most recent one to the assignment, which is not necessarily when the $assigned was first assigned."
     if ($AnnualCost -gt 0) {
-        $text += " No saving is counted yet; consider reviewing it again in $remainingPhrase, and if it is still unused then, removing it would free about $([char]0x20AC)$($AnnualCost.ToString('N2'))/yr."
+        $text += " No saving is counted yet; consider reviewing it again in $remainingPhrase, and if it is still unused then, removing it would free about $([char]0x20AC)$($AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
     } else {
         $text += " No saving is counted yet; consider reviewing it again in $remainingPhrase."
     }

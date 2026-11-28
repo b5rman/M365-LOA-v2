@@ -1600,7 +1600,7 @@ Describe 'The two sentences through the dashboard''s renderer (plan evidence E2c
 # Describe filter runs one Describe alone, which is how the mutation runner calls it). Every card is the REAL Evaluate of scenarios\100-CopilotAdoption.ps1 on a seat the REAL stamper
 # (Set-AuditLogContextFields) stamped from a profile entry; the master twin is the SAME scenario as it stood at the immutable base commit of PR 3 (origin/master after PR #366), read with
 # `git show` and run on the same seat, so "byte for byte master" is a comparison with master's own code and not with a copy typed here. The prices in the expected texts are computed from the
-# catalogue and formatted the way the scenario formats them (the host's own number format), never typed.
+# catalogue and formatted the way the scenario formats them (invariant culture), never typed.
 Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and the watchlist routing, through the real Evaluate on stamped seats, against master''s own code' {
     BeforeAll {
         $script:ci100Sku = Initialize-SkuData -ScriptRoot $script:ciRoot -WarningAction SilentlyContinue
@@ -1630,8 +1630,8 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             return @{
                 Monthly = $monthly
                 Annual  = $annual
-                Tag     = "($($script:ci100Eur)$($monthly.ToString('N2'))/mo)"
-                AtRisk  = " At-risk spend: $($script:ci100Eur)$($monthly.ToString('N2'))/mo ($($script:ci100Eur)$($annual.ToString('N2'))/yr)."
+                Tag     = "($($script:ci100Eur)$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo)"
+                AtRisk  = " At-risk spend: $($script:ci100Eur)$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($($script:ci100Eur)$($annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             }
         }
 
@@ -1704,7 +1704,12 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
         function script:Invoke-Ci100 {
             param([Parameter(Mandatory)] $Seat, [switch]$Master, [hashtable]$Prior = @{})
             $file = $(if ($Master) { $script:ci100MasterPath } else { '100-CopilotAdoption.ps1' })
-            return @(Invoke-CiScenario -ScenarioFile $file -Ctx $Seat.Ctx -Tenant $Seat.Tenant -PriorResults $Prior | Where-Object { $null -ne $_ })
+            # Master's scenario writes amounts in the host culture and this tree's writes them invariant (finding 05b), so the twin runs under the invariant culture.
+            $thread = [System.Threading.Thread]::CurrentThread; $saved = $thread.CurrentCulture
+            try {
+                if ($Master) { $thread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture }
+                return @(Invoke-CiScenario -ScenarioFile $file -Ctx $Seat.Ctx -Tenant $Seat.Tenant -PriorResults $Prior | Where-Object { $null -ne $_ })
+            } finally { $thread.CurrentCulture = $saved }
         }
         function script:Get-Ci100Card {
             param($Cards, [string]$Tag)
@@ -2828,7 +2833,7 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
         }
         function script:Format-T4FMoney {
             param([decimal]$Figure)
-            return "$([char]0x20AC)$($Figure.ToString('N2'))"
+            return "$([char]0x20AC)$($Figure.ToString('N2', [cultureinfo]::InvariantCulture))"
         }
         # The row Build-UserRow writes for the cards one scenario file writes on a seat (the downstream surface: the savings column the headline sums).
         function script:Get-T4FRow {

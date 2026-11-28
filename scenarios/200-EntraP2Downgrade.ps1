@@ -218,7 +218,7 @@
         # 232's consolidation, which keeps both, stays free to book on its own evidence), the dependency named feature by feature.
         if ($gov200.State -eq 'Present') {
             $presence200 = [Recommendation]::new()
-            $presence200.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo).$($govText200.Use)$($govText200.Requirement)$($govText200.Prerequisite)$($govText200.Azure)"
+            $presence200.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$($govText200.Use)$($govText200.Requirement)$($govText200.Prerequisite)$($govText200.Azure)"
             $presence200.Savings = 0; $presence200.Tier = 2; $presence200.Confidence = 'Review'; $presence200.Priority = $govCardPriority200
             return $presence200
         }
@@ -234,7 +234,7 @@
                 $deltaU = [math]::Round($p2Price - $p1PriceU, 2)
                 if ($deltaU -le 0) { return $null }
                 $annU = [math]::Round($deltaU * 12, 2)
-                $unknownFigure200 = " A downgrade to Entra ID P1 ($([char]0x20AC)$($p1PriceU.ToString('N2'))/mo) would otherwise save about $([char]0x20AC)$($annU.ToString('N2'))/yr, and it is not counted until this can be assessed."
+                $unknownFigure200 = " A downgrade to Entra ID P1 ($([char]0x20AC)$($p1PriceU.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would otherwise save about $([char]0x20AC)$($annU.ToString('N2', [cultureinfo]::InvariantCulture))/yr, and it is not counted until this can be assessed."
             } else {
                 $unknownFigure200 = ' The Entra ID P1 price is also missing from the loaded pricing data, so no figure is shown, and no saving is counted until both can be assessed.'
             }
@@ -248,7 +248,7 @@
                 $unknownChecks200 = " $($failedJoinedU.Substring(0,1).ToUpperInvariant())$($failedJoinedU.Substring(1)) could not be verified this run either (Graph fetch failed)."
             }
             $unknown200 = [Recommendation]::new()
-            $unknown200.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo).$($govText200.Gap)$unknownChecks200$unknownFigure200$($govText200.Azure)"
+            $unknown200.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$($govText200.Gap)$unknownChecks200$unknownFigure200$($govText200.Azure)"
             $unknown200.Savings = 0; $unknown200.Tier = 2; $unknown200.Confidence = 'Review'; $unknown200.Priority = $govCardPriority200
             $unknown200.Metadata = @{ GovernanceUnresolved = $true }
             return $unknown200
@@ -275,7 +275,7 @@
             # "(no directory-role PIM eligibility)", not "(no PIM)": this card reads admin roles, directory-role PIM eligibility and activation, and
             # risk-based CA. PIM for Groups, activation approvers, access reviews and access packages are never read, so a bare "no PIM" claimed more
             # than was checked. TEXT ONLY: the figure, the confidence and the stamp below are untouched.
-            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering.$govInsert200 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$govInsert200 Savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             $rec.Confidence = 'Medium'
         } else {
             # Self-review fix: only name a check as a confirmed negative when its OWN fetch
@@ -300,7 +300,7 @@
             # runs only when at least one of the three fetches did not load.
             $failedJoined200 = $failedChecks -join ' and '
             $failedList200 = "$($failedJoined200.Substring(0,1).ToUpperInvariant())$($failedJoined200.Substring(1))"
-            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). $($confirmedNote)$failedList200 could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering.$govInsert200 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo). $($confirmedNote)$failedList200 could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$govInsert200 Savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             $rec.Confidence = 'Review'
         }
         # BF-016 single-claimant plumbing: name the standalone P2 this rec's euros are

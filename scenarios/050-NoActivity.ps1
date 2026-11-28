@@ -686,7 +686,7 @@
             if ($cpcMonthly050 -gt 0) {
                 $cpcNames050 = ($cpcPriced050 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $cpcCostWord050 = if ($cpcPriced050.Count -gt 1) { 'their combined cost' } else { 'its cost' }
-                $cpcRetainedNote050 = " Note: the account also holds $cpcNames050, which this right-size keeps in place -- $cpcCostWord050 ($([char]0x20AC)$($cpcMonthly050.ToString('N2'))/mo) is excluded from the savings figure."
+                $cpcRetainedNote050 = " Note: the account also holds $cpcNames050, which this right-size keeps in place -- $cpcCostWord050 ($([char]0x20AC)$($cpcMonthly050.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is excluded from the savings figure."
             }
 
             $rec = [Recommendation]::new()
@@ -770,7 +770,7 @@
             if ($addonMonthly050 -gt 0) {
                 $addonNames050 = ($addonSkus050 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $addonCostWord050 = if ($addonSkus050.Count -gt 1) { 'their combined cost' } else { 'its cost' }
-                $addonRetainedNote050 = " Note: the account also holds $addonNames050, which a suite swap does not replace -- $addonCostWord050 ($([char]0x20AC)$($addonMonthly050.ToString('N2'))/mo) is excluded from the savings figure."
+                $addonRetainedNote050 = " Note: the account also holds $addonNames050, which a suite swap does not replace -- $addonCostWord050 ($([char]0x20AC)$($addonMonthly050.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is excluded from the savings figure."
             }
             if ($ctx.HasCpcEnterprise) {
                 # CPC Enterprise: recommend E3 (minimum suite with all CPC prerequisites).
@@ -798,7 +798,7 @@
                     # NoActRightsizeSave -- OutputWriter's first-priority hatch. A bare Savings 0
                     # on this Tier-1 rec would read as UNSET and fall back to the FULL AnnualCost
                     # (the D5 trap), which is the opposite of what this arm is for.
-                    $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                    $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     # 2026-10-09 ruling C: the target the right-size proposes, read by
@@ -807,7 +807,7 @@
                     $rec.Metadata['RightSizeTargetSku'] = $e3TargetSku
                     $rsAppsUnmeasured050 = $true
                 } elseif ($netSave -gt 0) {
-                    $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
+                    $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                     $rec.Metadata['RightSizeTargetSku'] = $e3TargetSku
@@ -1093,8 +1093,8 @@
                         $compParts = @()
                         if ($needsP1) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
                         if ($needsMdoMeasured) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
-                        $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2'))/mo)" } else { "" }
-                        $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" } else { "" }
+                        $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
+                        $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
                         # "required for compliance" is a claim about MEASURED coverage, so the
                         # price list beside it names only the measured legs (gated like
                         # $compParts, on $needsMdoMeasured -- NOT $needsMdo). A precautionary MDO
@@ -1120,7 +1120,7 @@
                     if ($needsMdo -and -not $needsMdoMeasured -and (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') -gt 0) {
                         # The precaution-only arm already printed the price in its note; the
                         # mixed arm (measured CA + precautionary MDO) has not, so name it here.
-                        $mdoPrecautionLabel = if ($mdoPriceStatedInNote) { "MDO P1" } else { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" }
+                        $mdoPrecautionLabel = if ($mdoPriceStatedInNote) { "MDO P1" } else { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2', [cultureinfo]::InvariantCulture))/mo)" }
                         $noActCompNote += " Defender for Office 365 policy coverage could not be evaluated this run, so the $mdoPrecautionLabel replacement cost has been netted out as a precaution rather than on confirmed coverage."
                     }
                     # BF-102 (a), CA half: a failed Entra CA fetch empties ctx.CaPolicies for
@@ -1174,7 +1174,7 @@
                         # two ways of stating a downgrade, and this one is about whether the
                         # downgrade can be proposed at all. $holdUnverifiedNote is still rendered
                         # so a determined or unverified hold state is disclosed either way.
-                        $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                         $rec.Metadata['RightSizeTargetSku'] = $e1TargetSku
@@ -1195,14 +1195,14 @@
                             # BF-132: the inline /mo figure is derived independently of $netSave,
                             # so it carries the same Cloud PC subtraction -- otherwise one
                             # sentence quotes two amounts that do not divide by 12.
-                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e1Price - $compAddon, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($netSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                             $rec.Savings = $netSave
                         } else {
                             # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
                             # figure in prose as a conditional, zero the actual Savings (matches
                             # 120-ExoRightSizing's RC2 fix for the identical EXO-not-connected gap).
                             $e1ReviewOnly = $true
-                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e1Price - $compAddon, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($netSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                             $rec.Savings = 0
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
@@ -1304,7 +1304,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
             } elseif (-not $m365AppMeasured050) {
-                $rec.Text = "Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), and no email, Teams, OneDrive or SharePoint activity was recorded for this account. The zero-usage reading therefore rests in part on data this run did not collect -- verify app usage before treating the license as a candidate for removal or reassignment. If app usage is confirmed absent, the license would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
+                $rec.Text = "Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), and no email, Teams, OneDrive or SharePoint activity was recorded for this account. The zero-usage reading therefore rests in part on data this run did not collect -- verify app usage before treating the license as a candidate for removal or reassignment. If app usage is confirmed absent, the license would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2

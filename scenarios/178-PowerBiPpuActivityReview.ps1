@@ -329,7 +329,7 @@
         # The licence(s) the swap and unclassified cards are ABOUT -- the Pro leg is a
         # shelfware-only question, so it is deliberately not in this figure.
         $licCostAnnual178   = [math]::Round([decimal]$ppuAnnual178 + $(if ($coHold178 -and $addonPriced178) { [decimal]$addonAnnual178 } else { [decimal]0 }), 2)
-        $costNote178        = " Annual cost: $eur178$($licCostAnnual178.ToString('N2'))."
+        $costNote178        = " Annual cost: $eur178$($licCostAnnual178.ToString('N2', [cultureinfo]::InvariantCulture))."
         # An add-on named on the card whose price is unknown, on the swap verdict.
         $addonGapNote178 = if ($coHold178 -and -not $addonPriced178) {
             " The $addonName178 is not in the current price list, so that cost is not included in the figure."
@@ -444,7 +444,7 @@
                 " This account already holds a Power BI Pro license, which covers content on shared capacity."
             }
             elseif ($proPriced178) {
-                " If Power BI is still used occasionally, a Power BI Pro license ($eur178$($proMonthly178.ToString('N2'))/mo) covers content on shared capacity."
+                " If Power BI is still used occasionally, a Power BI Pro license ($eur178$($proMonthly178.ToString('N2', [cultureinfo]::InvariantCulture))/mo) covers content on shared capacity."
             }
             else {
                 " If Power BI is still used occasionally, a Power BI Pro license covers content on shared capacity."
@@ -507,7 +507,7 @@
                 $shelfStamp178 += 'POWER_BI_PRO'
                 $shelfLegs178.Add(@{ Sku = 'POWER_BI_PRO'; Annual = [decimal]$proAnnual178; Name = 'the Power BI Pro license'; Label = 'Power BI Pro' })
             }
-            $shelfCostNote178 = " Annual cost: $eur178$($shelfAnnual178.ToString('N2'))."
+            $shelfCostNote178 = " Annual cost: $eur178$($shelfAnnual178.ToString('N2', [cultureinfo]::InvariantCulture))."
             # The truncated card names no licence (absence is unconfirmed, so it offers no
             # "consider whether ... needed"), yet its figure spans the Pro too whenever the
             # Pro leg is priced and bookable -- so the card says what the figure covers, in
@@ -724,7 +724,7 @@
             elseif ($booksToday178 -and $shelfBook178 -gt 0) {
                 # Today's booking card, for the legs that book: with no held-back leg every part below the money sentence is empty and
                 # the card is what it always was.
-                $rec.Text = "$lead178$consider178$alt178$groupNote178$shelfGapNote178$residualNote178$heldBackNotes178 Potential annual savings: $eur178$($shelfBook178.ToString('N2'))."
+                $rec.Text = "$lead178$consider178$alt178$groupNote178$shelfGapNote178$residualNote178$heldBackNotes178 Potential annual savings: $eur178$($shelfBook178.ToString('N2', [cultureinfo]::InvariantCulture))."
                 $rec.Savings = $shelfBook178
                 $rec.Metadata = @{ FlaggedSkus = [string[]]$shelfStamp178 }
                 if ($heldBackSkus178.Count -gt 0) { $rec.Metadata['GraceDeferredSkus'] = $heldBackSkus178 }
@@ -972,7 +972,7 @@
         if ($coHold178 -and $addonPriced178) { $toProStamp178 += $addonSku178 }
         $deltaBook178 = [math]::Round([math]::Max([decimal]0, [decimal]$deltaAnnual178 - $ppuPartialClaimed178), 2)
         if ($complete178 -and $deltaPriced178 -and $deltaBook178 -gt 0) {
-            $rec.Text = "$lead178$lastActNote178$none178$rule178$modeNote178$option1178$addonAlso178$option2178$groupNote178$addonGapNote178$residualNote178 Potential annual savings: $eur178$($deltaBook178.ToString('N2'))."
+            $rec.Text = "$lead178$lastActNote178$none178$rule178$modeNote178$option1178$addonAlso178$option2178$groupNote178$addonGapNote178$residualNote178 Potential annual savings: $eur178$($deltaBook178.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Savings = $deltaBook178
             $rec.Metadata = @{ FlaggedSkus = [string[]]$toProStamp178 }
             return $rec

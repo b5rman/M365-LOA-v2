@@ -527,7 +527,7 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
         # nothing the option would replace; the Microsoft 365 F3 beside it does.
         $rec = @((Invoke-EsGridSeat -Shape 'disabledSharedArchiveDisE3Exchange' -Skus @('SPE_F1', 'ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON')) | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
         $rec.Count | Should -Be 1
-        $delta = ([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')).ToString('N2')
+        $delta = ([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')).ToString('N2', [cultureinfo]::InvariantCulture)
         $rec[0].Text | Should -Match ([regex]::Escape("about $([char]0x20AC)$delta/mo less than the Microsoft 365 F3 and Exchange Online Archiving for Exchange Online it holds.") + '$')
         $rec[0].Text | Should -Not -Match 'less than the [^.]*Office 365 E3' -Because 'E3 with its mailbox plan off is not compared against'
         $rec[0].Savings | Should -Be 0
@@ -536,7 +536,7 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
         # cubic P2 on #333 (2026-10-04): a licence's own part of the set keeps its part number even
         # with its plan off, and a standalone Exchange Online plan IS its token -- so the host check
         # also reads that licence's switched-off plans.
-        $delta = ([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')).ToString('N2')
+        $delta = ([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')).ToString('N2', [cultureinfo]::InvariantCulture)
         $f3Only = [regex]::Escape("about $([char]0x20AC)$delta/mo less than the Microsoft 365 F3 and Exchange Online Archiving for Exchange Online it holds.") + '$'
         foreach ($c in @(
             @{ Plan = 'EXCHANGEENTERPRISE'; Off = 'EXCHANGE_S_ENTERPRISE' },
