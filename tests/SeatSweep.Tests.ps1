@@ -20,6 +20,13 @@ BeforeAll {
     $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $script:toolsDir = Join-Path $script:repoRoot 'tools'
     Import-Module (Join-Path $script:toolsDir 'SeatSweep.Compare.psm1') -Force
+    # ConvertTo-StableDecimal (Helpers.psm1) reads the run JSON's money (doubles after ConvertFrom-Json) the .NET 10 way. Without
+    # -Force, and only when it is missing: an import of a Helpers already in the session would reset its module-scope catalogue
+    # for every later test (the reason below for parsing Helpers, never importing it), while a first import has nothing to
+    # reset. Before this, the file passed only when an earlier test file in the same shard had loaded Helpers.
+    if (-not (Get-Command ConvertTo-StableDecimal -ErrorAction SilentlyContinue)) {
+        Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -DisableNameChecking -WarningAction SilentlyContinue
+    }
 
     # -- test-only run builders: the JSON shape the worker emits, as in-memory objects --
     function script:New-SwRec {
@@ -43,7 +50,8 @@ BeforeAll {
         # -UnassessedClaimed $null (the default) OMITS the seat's unassessedClaimed field, the shape of a run written before the claim existed.
         param([string]$Family = 'Enterprise', [bool]$Pstn = $true, [string]$Shape = 'gMbx',
               [string]$Stack = 'SPE_E3', [decimal]$Annual = 462, [decimal]$RowSav = 0,
-              [decimal]$RowComp = 0, [string]$Primary = '', [string]$Tier = '', [object[]]$Recs = @(), [object]$UnassessedClaimed = $null)
+              [decimal]$RowComp = 0, [string]$Primary = '', [string]$Tier = '', [object[]]$Recs = @(), [object]$UnassessedClaimed = $null,
+              [System.Collections.IDictionary]$SkuAnnual = $null)
         $recs = @($Recs)
         $tags = @($recs | ForEach-Object { $_.tag })
         $bd = @($recs | Where-Object { $_.savings -gt 0 } | ForEach-Object { '{0}={1:0.00}' -f $_.tag, $_.savings })
@@ -54,6 +62,8 @@ BeforeAll {
             recs = $recs
         }
         if ($null -ne $UnassessedClaimed) { $seat['unassessedClaimed'] = (ConvertTo-StableDecimal $UnassessedClaimed) }
+        # -SkuAnnual $null (the default) OMITS the per-licence prices, the shape of a run written before the licence ledger.
+        if ($null -ne $SkuAnnual) { $seat['skuAnnual'] = [PSCustomObject]$SkuAnnual }
         return [PSCustomObject]$seat
     }
     function script:New-SwRun {
@@ -473,6 +483,104 @@ Describe 'Compare-SeatSweepRuns -- co-fired removal claims in the matrix guard''
         $keys = @($script:d3.cofire.newPairKeys)
         @($keys | Where-Object { $_.key -eq 'GUEST_REVIEW -> SWEEP_MUTANT' })[0].count | Should -Be 1
         @($keys | Where-Object { $_.key -eq 'NO_ACTIVITY -> SWEEP_MUTANT' })[0].count | Should -Be 1
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- the licence ledger (report only)' {
+    # Per account and licence: the booked Tier 2 cards that name a licence (FlaggedSkus), grouped where they name a common
+    # one, against what those licences cost on the seat (the worker's skuAnnual). Planted: the #421 shape (085's consolidation
+    # and 105's swap both booking against one Teams Phone licence) as an over-claim; 135's netting beside FRONTLINE as a shared
+    # claim within the price (correct by design, listed for review); a Tier 1 row (out of scope: it books one figure); a card
+    # without FlaggedSkus (unattributed); a card naming a licence the seat does not hold; three cards chained through two licences.
+    BeforeAll {
+        $e3 = 476.04d
+        $phone = [ordered]@{ SPE_E3 = $e3; MCOEV = 96.00d }
+        $swap = New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings 74.40d -FlaggedSkus 'MCOEV'
+        $suite = New-SwRec -Tag 'SUITE_INVERSION' -Savings 47.04d -FlaggedSkus 'MCOEV'
+        $front = New-SwRec -Tag 'FRONTLINE' -Savings 302.76d -FlaggedSkus 'SPE_E3'
+        $fwd = New-SwRec -Tag 'FORWARDING_MAILBOX' -Savings 173.28d -FlaggedSkus 'SPE_E3'
+        $dorm = New-SwRec -Tag 'DORMANT' -Tier 1 -Savings $e3
+        $x = New-SwRec -Tag 'XTWICE' -Savings $e3 -FlaggedSkus 'SPE_E3'
+        $y = New-SwRec -Tag 'YTWICE' -Savings $e3 -FlaggedSkus 'SPE_E3'
+        $nostamp = New-SwRec -Tag 'NOSTAMP' -Savings 50d
+        $unheld = New-SwRec -Tag 'UNHELD' -Savings 10d -FlaggedSkus 'VISIOCLIENT'
+        $chainA = New-SwRec -Tag 'CHAIN_A' -Savings 100d -FlaggedSkus 'SKU1'
+        $chainB = New-SwRec -Tag 'CHAIN_B' -Savings 100d -FlaggedSkus 'SKU1,SKU2'
+        $chainC = New-SwRec -Tag 'CHAIN_C' -Savings 100d -FlaggedSkus 'SKU2'
+        $seats = {
+            param([bool]$Candidate)
+            @(
+                (New-SwSeat -Shape 'phone' -Stack 'SPE_E3+MCOEV' -SkuAnnual $phone -Recs $(if ($Candidate) { @($swap, $suite) } else { @($swap) }))
+                (New-SwSeat -Shape 'fwd' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($front, $fwd))
+                (New-SwSeat -Shape 'tier1' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($dorm, $x, $y))
+                (New-SwSeat -Shape 'nostamp' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($nostamp))
+                (New-SwSeat -Shape 'unheld' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs $(if ($Candidate) { @($unheld) } else { @() }))
+                (New-SwSeat -Shape 'chain' -Stack 'SKU1+SKU2' -SkuAnnual ([ordered]@{ SKU1 = 150d; SKU2 = 140d }) -Recs @($chainA, $chainB, $chainC))
+            )
+        }
+        $base = New-SwRun -Label 'base' -Seats (& $seats $false) -Files $script:swFiles -Scenarios $script:swScenarios
+        $cand = New-SwRun -Label 'cand' -Seats (& $seats $true) -Files $script:swFiles -Scenarios $script:swScenarios
+        $script:ld = Compare-Sw -Baseline $base -Candidate $cand
+        $script:ldMd = Format-SeatSweepMarkdown -Diff $script:ld
+    }
+    It 'reports the planted over-claim (two cards on one Teams Phone licence above its price) as new on the candidate, in its own line' {
+        @($script:ld.ledger.newOverClaims).Count | Should -Be 1
+        $script:ld.ledger.newOverClaims[0].line | Should -BeExactly 'Enterprise/pstn=True/phone/SPE_E3+MCOEV: SUITE_INVERSION=47.04 + TEAMS_PHONE_RIGHTSIZE=74.40 on MCOEV books 121.44 against 96.00'
+        @($script:ld.ledger.newOverClaimPatterns)[0].pattern | Should -BeExactly 'SUITE_INVERSION + TEAMS_PHONE_RIGHTSIZE on MCOEV'
+        @($script:ld.ledger.baseline.overClaims | Where-Object { $_.seat -like '*/phone/*' }).Count | Should -Be 0 -Because 'the swap alone (74.40 of 96.00) is within the price'
+    }
+    It 'lists a netting pair within the price as a shared claim on both runs, never as an over-claim or as new' {
+        $line = 'Enterprise/pstn=True/fwd/SPE_E3: FORWARDING_MAILBOX=173.28 + FRONTLINE=302.76 share SPE_E3, 476.04 within 476.04'
+        @($script:ld.ledger.baseline.shared | ForEach-Object line) | Should -Contain $line
+        @($script:ld.ledger.candidate.shared | ForEach-Object line) | Should -Contain $line
+        @($script:ld.ledger.newShared | Where-Object { $_.seat -like '*/fwd/*' }).Count | Should -Be 0
+        @($script:ld.ledger.candidate.overClaims | Where-Object { $_.seat -like '*/fwd/*' }).Count | Should -Be 0
+    }
+    It 'leaves a row with a booked Tier 1 card out of scope, even where two Tier 2 cards would claim its licence twice' {
+        $script:ld.ledger.candidate.exemptTier1Rows | Should -Be 1
+        @($script:ld.ledger.candidate.overClaims + $script:ld.ledger.candidate.shared | Where-Object { $_.seat -like '*/tier1/*' }).Count | Should -Be 0
+    }
+    It 'counts the money of a card without FlaggedSkus as unattributed, and the share of booked money it can see' {
+        $c = $script:ld.ledger.candidate
+        $c.unattributed | Should -Be 50d
+        $c.booked | Should -Be ($c.attributed + $c.unattributed)
+        $c.attributed | Should -Be (74.40d + 47.04d + 302.76d + 173.28d + 10d + 300d)
+        $c.attributedPercent | Should -Be ([math]::Round($c.attributed / $c.booked * 100, 1))
+    }
+    It 'reports a card naming a licence the seat does not hold as unheld only, not as an over-claim at price 0' {
+        @($script:ld.ledger.newUnheld).Count | Should -Be 1
+        $script:ld.ledger.newUnheld[0].line | Should -BeExactly 'Enterprise/pstn=True/unheld/SPE_E3: UNHELD names VISIOCLIENT, which the seat does not hold'
+        @($script:ld.ledger.candidate.overClaims | Where-Object { $_.seat -like '*/unheld/*' }).Count | Should -Be 0
+    }
+    It 'groups cards that name a common licence transitively (A-SKU1, B-SKU1+SKU2, C-SKU2: one group against both prices)' {
+        $chain = @($script:ld.ledger.candidate.overClaims | Where-Object { $_.seat -like '*/chain/*' })
+        $chain.Count | Should -Be 1
+        $chain[0].line | Should -BeExactly 'Enterprise/pstn=True/chain/SKU1+SKU2: CHAIN_A=100.00 + CHAIN_B=100.00 + CHAIN_C=100.00 on SKU1,SKU2 books 300.00 against 290.00'
+        @($script:ld.ledger.newOverClaims | Where-Object { $_.seat -like '*/chain/*' }).Count | Should -Be 0 -Because 'it is on the baseline too: inventory, not new'
+    }
+    It 'prints the ledger section with its table and the new over-claim line' {
+        $script:ldMd | Should -Match '## Licence ledger \(report only: it does not change the verdict\)'
+        $script:ldMd | Should -Match '\| Over-claims \(a group books more than its licences cost\) \| 1 \| 2 \| 1 \|'
+        $script:ldMd.Contains('SUITE_INVERSION=47.04 + TEAMS_PHONE_RIGHTSIZE=74.40 on MCOEV books 121.44 against 96.00') | Should -BeTrue
+    }
+    It 'never changes the verdict: a run pair that differs only in a licence price gets a new over-claim and the verdict of the same pair without prices' {
+        $rec = New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings 74.40d -FlaggedSkus 'MCOEV'
+        $mk = { param($Label, $Prices) New-SwRun -Label $Label -Seats @(New-SwSeat -Shape 'phone' -Stack 'SPE_E3+MCOEV' -RowSav 74.40d -SkuAnnual $Prices -Recs @($rec)) -Files $script:swFiles -Scenarios $script:swScenarios }
+        $priced = Compare-Sw -Baseline (& $mk 'base' ([ordered]@{ SPE_E3 = 476.04d; MCOEV = 96d })) -Candidate (& $mk 'cand' ([ordered]@{ SPE_E3 = 476.04d; MCOEV = 60d }))
+        $unpriced = Compare-Sw -Baseline (& $mk 'base' $null) -Candidate (& $mk 'cand' $null)
+        @($priced.ledger.newOverClaims).Count | Should -Be 1 -Because 'non-vacuity: the cheaper licence makes the swap an over-claim'
+        $priced.invariants.verdict | Should -BeExactly $unpriced.invariants.verdict
+        @($priced.invariants.failures) | Should -Be @($unpriced.invariants.failures)
+        @($priced.invariants.reviewItems) | Should -Be @($unpriced.invariants.reviewItems)
+    }
+    It 'skips the amount checks on a run from before the ledger (no skuAnnual) and still lists the shared claims' {
+        $old = New-SwRun -Label 'old' -Seats @(New-SwSeat -Shape 'phone' -Recs @($swap, $suite)) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $old -Candidate $old
+        $d.ledger.candidate.pricesKnown | Should -BeFalse
+        @($d.ledger.candidate.overClaims).Count | Should -Be 0
+        @($d.ledger.candidate.shared).Count | Should -Be 1
+        $d.ledger.candidate.shared[0].line | Should -Match 'within unpriced$'
+        (Format-SeatSweepMarkdown -Diff $d) | Should -Match 'carries no licence prices'
     }
 }
 
@@ -2555,6 +2663,19 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dy
         $script:csCand = Get-Content (Join-Path $script:csOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-CsSeat { param($Run, [string]$Shape, [string]$Stack) @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
     }
+    It 'records each held licence''s annual price on the seat (skuAnnual), every licence the stack holds, Dynamics and tenant-level ones included' {
+        foreach ($stack in $script:csStacks) {
+            $seat = Get-CsSeat -Run $script:csCand -Shape 'nonGuestActive' -Stack $stack
+            $seat | Should -Not -BeNullOrEmpty -Because $stack
+            $names = @($seat.skuAnnual.PSObject.Properties.Name)
+            ($names -join '+') | Should -BeExactly $stack -Because 'one entry per held part number, in stack order'
+        }
+        $e3 = Get-CsSeat -Run $script:csCand -Shape 'nonGuestActive' -Stack 'SPE_E3'
+        (ConvertTo-StableDecimal $e3.skuAnnual.SPE_E3) | Should -Be (ConvertTo-StableDecimal $e3.annual) -Because 'a one-licence seat costs that licence'
+        $ins = Get-CsSeat -Run $script:csCand -Shape 'nonGuestActive' -Stack 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE'
+        (ConvertTo-StableDecimal $ins.skuAnnual.DYN365_CUSTOMER_INSIGHTS_BASE) | Should -BeGreaterThan 0 -Because 'the ledger needs the price of a licence the seat cost leaves out'
+    }
+
     It 'records which tree applied the split: the copy without the predicates none, the current tree tree' {
         $script:csBase.grid.costSplitResolver | Should -Be 'none'
         $script:csCand.grid.costSplitResolver | Should -Be 'tree'
