@@ -665,4 +665,79 @@ Describe 'The executive summary does not count an unresolved hold as removable' 
         $script:heWithout.Text | Should -Not -Match 'hold review'
         $script:heWithout.Text | Should -Match '\(1 paid, 0 free-SKU-only\)'
     }
+
+    It 'leaves a review account off the unresolved-marker line, which would count it twice' {
+        $script:heOnly.Text | Should -Not -Match 'Hold marker unresolved'
+    }
+}
+
+Describe 'The executive summary counts as a hold only what retains content' {
+
+    BeforeAll {
+        $retainNothing = @("-mbx$($script:heId)")
+        $eDiscovery = @('UniH01234567-89ab-cdef-0123-456789abcdef')
+        function script:Get-HeMarked {
+            param([string]$Upn, [string]$Skus, [bool]$Litigation = $false, [object]$Holds = @())
+            Invoke-HePipeline -Upn $Upn -Skus $Skus -Enabled $true -Mailbox (New-HeMailbox -Upn $Upn -Litigation $Litigation -Holds $Holds) -Overrides @{ MailboxSizeMB = 1000 }
+        }
+        $litUnlicensed = Get-HeMarked -Upn 'lit-unlicensed@contoso.com' -Skus '[UNLICENSED]' -Litigation $true
+        $exclUnlicensed = Get-HeMarked -Upn 'excl-unlicensed@contoso.com' -Skus '[UNLICENSED]' -Holds $retainNothing
+        $exclLicensed = Get-HeMarked -Upn 'excl-licensed@contoso.com' -Skus 'SPE_E3' -Holds $retainNothing
+        $discoveryLicensed = Get-HeMarked -Upn 'discovery@contoso.com' -Skus 'SPE_E3' -Holds $eDiscovery
+        $discoveryUnlicensed = Get-HeMarked -Upn 'discovery-unlicensed@contoso.com' -Skus '[UNLICENSED]' -Holds $eDiscovery
+
+        function script:Join-HeInventory {
+            param([object[]]$Results)
+            $inventory = @{}
+            foreach ($key in $Results[0].Inventory.Keys) { $inventory[$key] = $Results[0].Inventory[$key] }
+            $evidence = @{}
+            foreach ($result in $Results) {
+                foreach ($upn in $result.Inventory.LkpMailboxHoldEvidence.Keys) { $evidence[$upn] = $result.Inventory.LkpMailboxHoldEvidence[$upn] }
+            }
+            $inventory.LkpMailboxHoldEvidence = $evidence
+            $inventory
+        }
+        $mixed = @($litUnlicensed, $exclUnlicensed, $exclLicensed, $discoveryLicensed)
+        $script:heMarkerCells = @($mixed | ForEach-Object { $_.Row.'Litigation Hold' })
+        $script:heCounts = Get-HeSummary -Rows @($mixed.Row) -Inventory (Join-HeInventory $mixed)
+        $literalOnly = @($litUnlicensed)
+        $script:heLiteral = Get-HeSummary -Rows @($literalOnly.Row) -Inventory (Join-HeInventory $literalOnly)
+        $partial = @($discoveryUnlicensed)
+        $script:hePartial = Get-HeSummary -Rows @($partial.Row) -Inventory (Join-HeInventory $partial)
+        $withoutMap = Join-HeInventory $mixed
+        $withoutMap.Remove('LkpMailboxHoldEvidence')
+        $script:heNoMap = Get-HeSummary -Rows @($mixed.Row) -Inventory $withoutMap
+    }
+
+    It 'counts the marked rows that retain nothing on their own line' {
+        # All four rows carry the marker cell, so only the evidence separates them.
+        @($script:heMarkerCells).Count | Should -Be 4
+        @($script:heMarkerCells | Where-Object { $_ -ne $true }).Count | Should -Be 0
+        $script:heCounts.Text | Should -Match 'Hold marker unresolved\s+: 2 <- the hold information does not establish what is preserved; confirm with the records owner'
+    }
+
+    It 'counts the retaining holds as active and says how many are not litigation hold' {
+        $script:heCounts.Text | Should -Match 'Litigation Hold \(active\)\s+: 2 <- review whether the account can be deleted to trigger free Inactive Mailbox conversion \(1 on an eDiscovery or retention hold, which may preserve only part of the mailbox\)'
+    }
+
+    It 'counts as a free inactive mailbox only an unlicensed account whose hold retains content' {
+        $script:heCounts.Text | Should -Match 'Inactive mailboxes \(free\)\s+: 1 <- unlicensed \+ litigation hold = free archival for eDiscovery'
+    }
+
+    It 'words a partial hold on an unlicensed account as covering the held content' {
+        $script:hePartial.Text | Should -Match 'Inactive mailboxes \(free\)\s+: 1 <- unlicensed \+ a hold = free archival of the content the hold covers'
+        $script:hePartial.Text | Should -Match 'Litigation Hold \(active\)\s+: 1 '
+    }
+
+    It 'keeps both lines word for word for literal litigation hold alone' {
+        $script:heLiteral.Text | Should -Match '(?m)Litigation Hold \(active\)\s+: 1 <- review whether the account can be deleted to trigger free Inactive Mailbox conversion\r?$'
+        $script:heLiteral.Text | Should -Match '(?m)Inactive mailboxes \(free\)\s+: 1 <- unlicensed \+ litigation hold = free archival for eDiscovery\r?$'
+        $script:heLiteral.Text | Should -Not -Match 'Hold marker unresolved'
+    }
+
+    It 'asserts no hold when the run carries no evidence for the marked mailboxes' {
+        $script:heNoMap.Text | Should -Match 'Litigation Hold \(active\)\s+: 0 '
+        $script:heNoMap.Text | Should -Match 'Inactive mailboxes \(free\)\s+: 0 '
+        $script:heNoMap.Text | Should -Match 'Hold marker unresolved\s+: 4 '
+    }
 }

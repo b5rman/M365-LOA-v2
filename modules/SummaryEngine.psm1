@@ -2256,11 +2256,29 @@ function Export-OptimizationSummaryText {
     $tier2Total = [math]::Round($txtTierSubtotals.Tier2, 2)
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
-    # ── Inactive mailbox count ──
-    $inactiveMailboxCount = @($UserRows | Where-Object {
-        $_.'Assigned Licenses' -eq '[UNLICENSED]' -and
-        ($_.'Litigation Hold' -eq $true -or $_.'Litigation Hold' -eq 'True')
-    }).Count
+    # ── Hold counters ──
+    # A row's 'Litigation Hold' cell is True for any hold or retention marker. The lines below assert a hold, so they
+    # count only a mailbox whose collected evidence shows it retains content (Get-LoaMailboxHoldEvidence, carried in the
+    # inventory); every other marked row is counted as unresolved, and without the evidence map nothing is asserted. A
+    # disabled account in hold review has its own ACCOUNT line and is in none of these.
+    $holdEvidenceMap = $null
+    if ($SkuInventoryData -and $SkuInventoryData.ContainsKey('LkpMailboxHoldEvidence')) { $holdEvidenceMap = $SkuInventoryData['LkpMailboxHoldEvidence'] }
+    $retainingRows = [System.Collections.Generic.List[object]]::new()
+    $holdUnresolvedCount = 0
+    $otherHoldCount = 0
+    $otherHoldUnlicensedCount = 0
+    foreach ($row in $UserRows) {
+        if (-not ($row.'Litigation Hold' -eq $true -or $row.'Litigation Hold' -eq 'True') -or (& $isHoldReview $row)) { continue }
+        $rowUpn = "$($row.'User Principal Name')"
+        $rowEvidence = if ($holdEvidenceMap -and $rowUpn) { $holdEvidenceMap[$rowUpn] }
+        if (-not $rowEvidence -or "$($rowEvidence.State)" -ne 'Affirmative') { $holdUnresolvedCount++; continue }
+        $retainingRows.Add($row)
+        if (@($rowEvidence.Kinds) -notcontains 'LitigationHold') {
+            $otherHoldCount++
+            if ($row.'Assigned Licenses' -eq '[UNLICENSED]') { $otherHoldUnlicensedCount++ }
+        }
+    }
+    $inactiveMailboxCount = @($retainingRows | Where-Object { $_.'Assigned Licenses' -eq '[UNLICENSED]' }).Count
 
     # ── Account counters ──
     $adminCount = @($UserRows | Where-Object { $_.'Admin Roles' -and $_.'Admin Roles' -ne '' }).Count
@@ -2270,7 +2288,7 @@ function Export-OptimizationSummaryText {
     # both correct on different bases, but a customer cross-reading the deliverables can't
     # tell that without the basis on the line.
     $sharedMbxLicensed = @($UserRows | Where-Object { $_.'Mailbox Type' -eq 'SharedMailbox' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' -and $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]' }).Count
-    $litHoldCount = @($UserRows | Where-Object { ($_.'Litigation Hold' -eq $true -or $_.'Litigation Hold' -eq 'True') -and -not (& $isHoldReview $_) }).Count
+    $litHoldCount = $retainingRows.Count
     $roomCount = @($UserRows | Where-Object { $_.'Mailbox Type' -in @('RoomMailbox','EquipmentMailbox') }).Count
     $guestCount = @($UserRows | Where-Object { $_.'User Type' -eq 'Guest' }).Count
     $guestsLicensed = @($UserRows | Where-Object { $_.'User Type' -eq 'Guest' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
@@ -2610,8 +2628,14 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Admin accounts               : $adminCount   <- consider limiting to Entra ID P1/P2")
     [void]$sb.AppendLine("  Guest users with licenses    : $guestsLicensed <- verify if guests need paid licenses")
     [void]$sb.AppendLine("  Shared mailboxes             : $sharedMbxCount ($sharedMbxLicensed licensed) <- licensed ones may not need a license (under 50 GB)")
-    [void]$sb.AppendLine("  Litigation Hold (active)     : $litHoldCount <- review whether the account can be deleted to trigger free Inactive Mailbox conversion")
-    [void]$sb.AppendLine("  Inactive mailboxes (free)    : $inactiveMailboxCount <- unlicensed + litigation hold = free archival for eDiscovery")
+    # Both tails keep their wording while only literal litigation holds are counted.
+    $otherHoldTail = if ($otherHoldCount -gt 0) { " ($otherHoldCount on an eDiscovery or retention hold, which may preserve only part of the mailbox)" } else { '' }
+    $inactiveTail = if ($otherHoldUnlicensedCount -gt 0) { 'unlicensed + a hold = free archival of the content the hold covers' } else { 'unlicensed + litigation hold = free archival for eDiscovery' }
+    [void]$sb.AppendLine("  Litigation Hold (active)     : $litHoldCount <- review whether the account can be deleted to trigger free Inactive Mailbox conversion$otherHoldTail")
+    [void]$sb.AppendLine("  Inactive mailboxes (free)    : $inactiveMailboxCount <- $inactiveTail")
+    if ($holdUnresolvedCount -gt 0) {
+        [void]$sb.AppendLine("  Hold marker unresolved       : $holdUnresolvedCount <- the hold information does not establish what is preserved; confirm with the records owner")
+    }
     if ($disabledHoldReview -gt 0) {
         [void]$sb.AppendLine("  Disabled accounts (hold review) : $disabledHoldReview <- a hold or retention marker is unresolved; no saving counted")
     }
