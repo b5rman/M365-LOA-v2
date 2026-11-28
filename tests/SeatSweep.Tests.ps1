@@ -580,10 +580,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 401 -Because '348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Shapes.Count | Should -Be 411 -Because '401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
         $script:grid.Stacks.Count | Should -Be 265 -Because '245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 425060
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 435660
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -4848,7 +4848,7 @@ Describe 'SeatSweep.Grid.psd1 -- the Intune app-protection evidence traits and s
         $script:miGrid.Traits['exoUnverified']['_Tenant'].ExoConnected | Should -BeOfType ([bool])
         $script:miGrid.Traits['exoUnverified']['_Tenant'].ExoConnected | Should -BeFalse -Because 'Test-ExoDataVerified reads a tenant that was not connected as unverified'
         $script:miGrid.Tenant.ExoConnected | Should -BeTrue -Because 'every other seat stays on a connected tenant'
-        @($script:miGrid.Traits['hold'].Keys) | Should -Be @('IsLitigationHold')
+        @($script:miGrid.Traits['hold'].Keys | Sort-Object) | Should -Be @('HoldEvidenceKinds', 'HoldEvidenceState', 'IsLitigationHold') -Because 'the hold of these shapes is a measured litigation hold (audit finding 01)'
         $expected = [ordered]@{
             nonGuestEmailOnlyHold                  = @('emailOnly', 'hold')
             nonGuestEmailOnlyHoldMamCovered        = @('emailOnly', 'hold', 'mamCovered')

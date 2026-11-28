@@ -319,6 +319,14 @@ function Build-RemediationPlan {
         $rowOrdinal++
         $tags = @("$($row.'All Tags')" -split '\s*;\s*' | Where-Object { $_ })
         if ($tags.Count -eq 0) { continue }
+        # R1 (audit finding 01): 'Remediation Ineligible Tags' names the advisories on this row that no package may act on
+        # and no Unplanned line may be labelled with. A text list, split and compared whole, ignoring case; a file without
+        # the column excludes nothing. Every selection below reads $routable, so an excluded tag cannot join a package.
+        $excluded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($row.PSObject.Properties['Remediation Ineligible Tags']) {
+            foreach ($name in ("$($row.'Remediation Ineligible Tags')" -split ';')) { if ($name.Trim()) { [void]$excluded.Add($name.Trim()) } }
+        }
+        $routable = @($tags | Where-Object { -not $excluded.Contains($_) })
         $savings = ConvertTo-RemDecimal $row.'Estimated Annual Savings (EUR)'
         $comp    = ConvertTo-RemDecimal $row.'Estimated Compliance Cost (EUR)'
         $userObj = @{
@@ -385,7 +393,7 @@ function Build-RemediationPlan {
         # tag (even hygiene) only when there is no non-hygiene one -- so a paying user
         # is never diverted to Unplanned and reconciliation stays exact. Zero-savings
         # users keep grouping under their first mapped tag (hygiene grouping is fine).
-        $savMapped = @($tags | Where-Object { $savActions.Contains($_) })
+        $savMapped = @($routable | Where-Object { $savActions.Contains($_) })
         # PR A item 16 (2026-07-24): a tag can be savings-capable in general yet book 0
         # for THIS user (e.g. a hedged Review FRONTLINE_DOWNGRADE next to a real
         # INACTIVE_ADDON reclaim) -- the package then advertises money its action cannot
@@ -417,7 +425,7 @@ function Build-RemediationPlan {
         } else {
             $savTag = $savMapped | Select-Object -First 1
         }
-        $compTag = $tags | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
+        $compTag = $routable | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
         # The alternative pair (see $alternativePair): filed under the swap, the consolidation's booked amount folded into the swap's own.
         $alternativeFolded = $false
         if ("$savTag" -eq $alternativePair.AlternativeTag -and $savActions.Contains($alternativePair.OwnTag) -and
@@ -493,7 +501,13 @@ function Build-RemediationPlan {
             # produced them, not under an unrelated leading compliance tag (crit gap 5).
             # Fully-unmapped tags carry no per-tag savings signal, so first-non-compliance
             # is the best available heuristic; fall back to $tags[0] if all are compliance.
-            $t = @($tags | Where-Object { -not $compActions.Contains($_) }) | Select-Object -First 1
+            # An excluded advisory never labels the money (R1). On a row that has one, a tag the Savings Breakdown shows
+            # as earning is preferred; rows without an exclusion keep the first-tag pick.
+            $candidates = @($routable | Where-Object { -not $compActions.Contains($_) })
+            $t = $null
+            if ($excluded.Count -gt 0 -and $null -ne $earningTags) { $t = $candidates | Where-Object { $earningTags.Contains($_) } | Select-Object -First 1 }
+            if (-not $t) { $t = $candidates | Select-Object -First 1 }
+            if (-not $t) { $t = $routable | Select-Object -First 1 }
             if (-not $t) { $t = $tags[0] }
             if (-not $unplanned.ContainsKey($t)) { $unplanned[$t] = @{ Tag = $t; Users = 0; SavingsEUR = [decimal]0; ComplianceCostEUR = [decimal]0 } }
             $unplanned[$t].Users++; $unplanned[$t].SavingsEUR += $savings
@@ -517,7 +531,8 @@ function Build-RemediationPlan {
             # Compliance cost and savings route independently -- a compliance cost whose tag is
             # unmapped must surface in Unplanned even when the user's savings were claimed by a
             # package (loud-appendix principle: money figures never vanish silently).
-            $t = $tags[0]
+            $t = $routable | Select-Object -First 1
+            if (-not $t) { $t = $tags[0] }
             if (-not $unplanned.ContainsKey($t)) { $unplanned[$t] = @{ Tag = $t; Users = 0; SavingsEUR = [decimal]0; ComplianceCostEUR = [decimal]0 } }
             $unplanned[$t].Users++; $unplanned[$t].ComplianceCostEUR += $comp
         }

@@ -946,62 +946,11 @@ Describe 'Get-TenantSkuInventory Cloud PC pagination (source-shape regression, F
 }
 
 # ============================================================
-# Batch 3 FIX 2 -- InPlaceHolds folded into LkpLitigationHold
+# The hold-evidence classifier (audit finding 01)
 # ============================================================
-# The fix changes the population CONDITION of an existing lookup table
-# ($lkpLitigationHold[$mbxUpnLower] = $true), not its shape/contract. Reproduce the exact
-# guard from modules/SkuInventory.psm1's $script:_FetchMailboxTypes scriptblock
-# (LitigationHoldEnabled -eq $true -or InPlaceHolds non-empty) against representative
-# Get-EXOMailbox-shaped fixtures, mirroring how this test file already replicates
-# orchestrator-level logic (see Add-SubscriptionToLifecycleMap tests above) rather than
-# invoking the full multi-thousand-line collection function.
-Describe 'LkpLitigationHold population folds in InPlaceHolds (FIX 2)' {
-    # Exact guard ported from SkuInventory.psm1's $script:_FetchMailboxTypes scriptblock.
-    function script:Test-MailboxHoldBound {
-        param($Mbx)
-        $hasInPlaceHold = $Mbx.InPlaceHolds -and @($Mbx.InPlaceHolds).Count -gt 0
-        return ($Mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold)
-    }
-
-    It 'Marks a mailbox hold-bound when InPlaceHolds is non-empty, even if LitigationHoldEnabled is false' {
-        $mbx = [PSCustomObject]@{
-            UserPrincipalName   = 'ediscovery@contoso.com'
-            LitigationHoldEnabled = $false
-            InPlaceHolds        = @('UniHold;12345678-90ab-cdef-1234-567890abcdef')
-        }
-        Test-MailboxHoldBound $mbx | Should -BeTrue
-    }
-
-    It 'Still marks a mailbox hold-bound via LitigationHoldEnabled alone (regression)' {
-        $mbx = [PSCustomObject]@{
-            UserPrincipalName   = 'litigation@contoso.com'
-            LitigationHoldEnabled = $true
-            InPlaceHolds        = $null
-        }
-        Test-MailboxHoldBound $mbx | Should -BeTrue
-    }
-
-    It 'Does NOT mark a mailbox hold-bound when InPlaceHolds is $null and LitigationHoldEnabled is false (negative control)' {
-        # Critical regression guard: @($null) produces an empty array (Count 0) in
-        # PowerShell -- if that ever silently became "truthy", every mailbox without
-        # InPlaceHolds would be wrongly flagged hold-bound.
-        $mbx = [PSCustomObject]@{
-            UserPrincipalName   = 'normal@contoso.com'
-            LitigationHoldEnabled = $false
-            InPlaceHolds        = $null
-        }
-        Test-MailboxHoldBound $mbx | Should -BeFalse
-    }
-
-    It 'Does NOT mark a mailbox hold-bound when InPlaceHolds is an empty array' {
-        $mbx = [PSCustomObject]@{
-            UserPrincipalName   = 'normal2@contoso.com'
-            LitigationHoldEnabled = $false
-            InPlaceHolds        = @()
-        }
-        Test-MailboxHoldBound $mbx | Should -BeFalse
-    }
-
+# Tests here once re-created the collector's hold predicate inside the test. The production classifier and the
+# shipped mailbox sweep are exercised in tests/DisabledHoldEvidence.Tests.ps1; the property list stays pinned here.
+Describe 'The mailbox sweep reads the hold properties (FIX 2)' {
     It 'Requests InPlaceHolds in the Get-EXOMailbox -Properties list (source assertion)' {
         $src = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
         $propsLineIdx = $src.IndexOf('Get-EXOMailbox -ResultSize Unlimited -Properties')

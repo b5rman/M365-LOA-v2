@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The privacy close-out is verified; every report is built from the selected audit run; money figures no longer depend on the PowerShell version
+### Unreleased -- The Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run
 
 - PowerShell 7.7 runs on .NET 11, which converts a double to a decimal exactly: [decimal]8.7 is 8.699999999999999289457264240 there, where PowerShell 7.6 and earlier give 8.7. PowerShell takes that route for every [decimal] cast of a double, for a CSV cell ([decimal]'8.70' parses through a double), and wherever it mixes a double into decimal arithmetic or a decimal comparison. On 7.7 the suite failed 861 tests that pass on 7.6.
 
@@ -19,6 +19,32 @@ Pester test count the change was gated on. The current release is summarised in
 - The tests no longer depend on the runtime either: a test that wrote a money figure as a double literal or cast one to [decimal] now writes the decimal literal 7.6 produced from it (value and scale), or converts through ConvertTo-StableDecimal. tests/StableDecimal.Tests.ps1 pins the conversion and fails on the patterns that bring the dependency back: an inexact double literal cast to [decimal], a [decimal] cast of a Measure-Object -Sum, and a new non-integer double literal on the money path.
 
 - Test gate (Linux, the suite's own runner in four shards, against the same run of master): PowerShell 7.6.10 17,663 passed / 198 failed / 10 skipped of 17,871 tests across 100 files; PowerShell 7.7.0 17,663 passed / 198 failed / 10 skipped of 17,871 tests across 100 files, where master failed 1,059. The 198 failures on both are exactly the set master fails on PowerShell 7.6 on Linux (Windows-only tests: the app-registration setup, reparse points, GDI+ autofit, CRLF byte pins); the Windows runner is the gate of record.
+
+- Before this change, the Word assessment report read its headline figures back out of the HTML dashboard using a pattern that only recognised digits, dots and commas. On a machine that groups thousands with a no-break space or an apostrophe, a headline figure was cut to its first group, so a six-figure spend printed as three digits. Unassigned-pool, Teams Rooms, spend-not-assessed and department amounts read from the summary text could also be dropped.
+
+- The report now reads each of these figures (headline, pool, Teams Rooms, spend-not-assessed and department) as one complete amount, or nothing. The patterns are checked, for amounts that are not negative, against the number formats of every culture installed on the machine that ran the tests, including Indian digit grouping and the Arabic and Adlam separators.
+
+- The executive summary CSV, and the Excel executive summary tab with it, has one new Overview row, "Estimated Annual Compliance Cost", for a run with account rows, and the summary text carries the same figure. It is not part of the spend and not a saving; no existing figure, subtotal or booked saving changes. The report takes its headline figures from the same run's files only, as exact numbers whenever those files state them exactly.
+
+- Readers see several differences. Where the run states a figure exactly, the headline boxes and the compliance box show it in whole euros in the report's own number format, whatever machine wrote the run; otherwise a box shows the figure as the run wrote it. A compliance cost of zero now shows a box saying no add-on licence cost is booked. A run whose files carry no compliance total anywhere shows "Not available". A report built from the summary text alone now drops a zero-value Tier 1 or Tier 2 row whatever culture wrote it (before, only a "0,00" zero was dropped).
+
+- Not changed: a thousands separator customised to an ordinary space is still not read on the tier-table rows of the summary text, so an older summary can print such a row cut, as before, and a current one stops the report because its tables do not add up. The change has not been tried against a live tenant, and the document has not been opened in Word.
+
+- Test gate: 18,129 passed / 0 failed / 2 skipped of 18,131 tests across 101 files.
+
+- Before this change, any Exchange Online In-Place Hold entry on a licensed disabled account that is not a shared or room mailbox (an eDiscovery hold, a retention policy, an exclusion, a policy that only deletes, or an unrecognised value) put the account on the inactive-mailbox route. On a qualifying licence the card proposed deleting the account; on others it proposed an upgrade or releasing the hold. Either way it booked the account's priced cost as a saving. That route now needs evidence that something retains content: litigation hold, an eDiscovery hold, or a mailbox retention policy that retains content. The card names which kind, and the disabled-account and unlicensed-mailbox cards describe a hold other than litigation hold as possibly covering only part of the mailbox. The wording for a literal litigation hold is unchanged.
+
+- A licensed disabled account that is not a shared or room mailbox, and whose marker shows no such evidence, now gets a review card: Tier 2, confidence Review, EUR 0, no licence claimed, no deletion advice, and no place in a remediation package. This is the one booked figure that changes: the card's saving goes from the account's priced cost, with any Dynamics 365 licence it claimed, to EUR 0. The cautious guard is unchanged: a marker still holds back downgrades and removals that a hold would block.
+
+- The shared-mailbox hold cards, the unlicensed-mailbox card and the common hold caution on other cards now state that a hold exists only on that same evidence. An unresolved shared-mailbox card is Review instead of High.
+
+- The per-user CSV has one new last column, "Remediation Ineligible Tags", naming advisories that no remediation package may act on. A CSV without the column is handled as before. The customer Excel workbook leaves the column out.
+
+- In the summary text, "Litigation Hold (active)" and "Inactive mailboxes (free)" now count only mailboxes whose evidence retains content (litigation, eDiscovery or retention holds). Other marked accounts appear on a new line, "Hold marker unresolved", and disabled accounts in review on "Disabled accounts (hold review)".
+
+- Not changed yet: the "Litigation Hold" CSV column is still True for any marker, and the remediation plan and some other cards can still say "litigation hold" for a marker that is only a policy exclusion. That wording is a planned follow-up. Compliance-tag and delay holds are not collected, and the change has not been tried against a live tenant.
+
+- Test gate: 18,053 passed / 0 failed / 2 skipped of 18,055 tests across 100 files.
 
 - With -RestorePrivacySetting, the audit now closes out the report privacy setting (displayConcealedNames) before it disconnects. It does this when the run completes and also when it stops with an error after connecting, such as when no users are found or every user fails analysis, whether or not this run changed the setting. Before, a final run that found names already visible restored nothing.
 

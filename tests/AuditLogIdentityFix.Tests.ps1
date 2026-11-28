@@ -892,11 +892,12 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         Assert-IdfBlank (New-IdfSeat -Tenant $unmeasured -Kind $Kind).Row.'Microsoft First-Party Agent Interactions' 'nothing read'
     }
 
-    It 'the row has 122 columns, column 122 is the LAST one and follows Copilot Other Interactions directly' {
+    It 'the row has 123 columns, column 122 follows Copilot Other Interactions directly and only the routing marker follows it' {
         $seat = New-IdfSeat -Tenant (New-IdfTenant -Entry (New-IdfEntry -Agent 6) -Confirmed @())
         $names = @($seat.Row.PSObject.Properties.Name)
-        $names.Count | Should -Be 122
+        $names.Count | Should -Be 123
         $names[121] | Should -BeExactly 'Microsoft First-Party Agent Interactions'
+        $names[122] | Should -BeExactly 'Remediation Ineligible Tags'
         $names[120] | Should -BeExactly 'Copilot Other Interactions'
     }
 
@@ -911,7 +912,7 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         )
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $folder -Timestamp '20261024_100000'
         $header = [System.IO.File]::ReadAllLines($path)[0]
-        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions"$'
+        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags"$'
         $back = @(Import-Csv -LiteralPath $path)
         $back.Count | Should -Be 3
         $back[0].'Microsoft First-Party Agent Interactions' | Should -BeExactly '' -Because 'row zero read nothing'
@@ -919,7 +920,7 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         $back[2].'Microsoft First-Party Agent Interactions' | Should -BeExactly '6' -Because 'the holder row keeps its count'
     }
 
-    It 'the customer workbook list holds it: M365-SummaryXLS.ps1 hides Savings Breakdown and exactly the fourteen audit-log columns the row builder writes after column 108, in order' {
+    It 'the customer workbook list holds it: M365-SummaryXLS.ps1 hides Savings Breakdown and exactly the columns the row builder writes after column 108 (the fourteen audit-log columns and the routing marker), in order' {
         $tokens = $null
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:idfRoot 'postprocess\M365-SummaryXLS.ps1'), [ref]$tokens, [ref]$parseErrors)
@@ -931,11 +932,12 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         $names = @($seat.Row.PSObject.Properties.Name)
         $after = [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') + 1
         $auditColumns = @($names[$after..($names.Count - 1)])
-        $auditColumns.Count | Should -Be 14 -Because 'non-vacuity: the thirteen of audit-log PR 1 and the first-party agent column'
+        $auditColumns.Count | Should -Be 15 -Because 'non-vacuity: the thirteen of audit-log PR 1, the first-party agent column and the routing marker of audit finding 01'
         $auditColumns | Should -Contain 'Microsoft First-Party Agent Interactions'
-        $hidden.Count | Should -Be 15
+        $auditColumns[-1] | Should -BeExactly 'Remediation Ineligible Tags'
+        $hidden.Count | Should -Be 16
         $hidden[0] | Should -BeExactly 'Savings Breakdown'
-        @($hidden[1..14]) | Should -Be $auditColumns -Because 'a column the row builder appends after column 108 is hidden from the customer by decision: add it to the list, or change this pin on purpose'
+        @($hidden[1..15]) | Should -Be $auditColumns -Because 'a column the row builder appends after column 108 is hidden from the customer by decision: add it to the list, or change this pin on purpose'
     }
 }
 

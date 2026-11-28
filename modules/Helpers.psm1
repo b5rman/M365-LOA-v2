@@ -10320,6 +10320,26 @@ function Get-NoCloudMailboxHoldNote {
     return " This account has no Exchange Online mailbox, so no Microsoft 365 litigation hold or cloud archive applies to it."
 }
 
+function Get-LoaHoldKindPhrase {
+    <#
+    .SYNOPSIS
+        The words for what a mailbox hold IS, or '' when the evidence does not show that anything is preserved.
+    .DESCRIPTION
+        IsLitigationHold is the conservative guard: ANY hold or retention marker sets it, an exclusion from a policy
+        included (audit finding 01). A card may assert a hold only on affirmative evidence
+        (SkuInventory Get-LoaMailboxHoldEvidence), and names the kind that was read. A literal litigation hold wins
+        over the narrower kinds. A context without evidence ('' state) asserts nothing.
+    #>
+    param($Ctx)
+    if ($null -eq $Ctx -or -not $Ctx.IsLitigationHold -or "$($Ctx.HoldEvidenceState)" -ne 'Affirmative') { return '' }
+    $kinds = @($Ctx.HoldEvidenceKinds)
+    if ($kinds -notcontains 'LitigationHold') {
+        if ($kinds -contains 'eDiscovery') { return 'an eDiscovery hold' }
+        if ($kinds -contains 'Retention') { return 'a retention policy hold' }
+    }
+    return 'litigation hold'
+}
+
 function Get-HoldDisclosure {
     <#
     .SYNOPSIS
@@ -10350,9 +10370,12 @@ function Get-HoldDisclosure {
              Test-HasMailboxEvidence -- evidence-based, so it stays conservative (fires)
              for any account with a real mailbox signal, and silent for an account with
              no mailbox evidence at all (a hold question is meaningless there).
-          2. IsLitigationHold is confirmed true -- caution wording, since this IS a
-             verified positive (not an unmeasured gap); NOT gated on mailbox evidence --
-             a confirmed hold via real EXO data already implies a real mailbox.
+          2. IsLitigationHold is true -- caution wording, since a marker WAS read from
+             this mailbox (not an unmeasured gap); NOT gated on mailbox evidence --
+             a marker read from real EXO data already implies a real mailbox. The words
+             follow Get-LoaHoldKindPhrase: a hold is asserted, and named, only on
+             affirmative evidence; otherwise the suffix says the marker does not
+             establish what is preserved. Demote and Confirmed are the same either way.
         Neither state fires -> empty suffix, no demotion (today's clean-case behavior,
         byte-identical).
 
@@ -10423,17 +10446,24 @@ function Get-HoldDisclosure {
         }
     }
     if ($Ctx.IsLitigationHold) {
+        $holdKind = Get-LoaHoldKindPhrase -Ctx $Ctx
+        # 39 rendered words, down from 42 (assessment-text plan, Task 1): the semicolon
+        # became a comma-joined clause and "to be preserved" went, since "the hold requires
+        # the license" already says it. Every pinned fact stays -- the hold kind, 30-day
+        # grace period, permanent deletion, the Inactive Mailbox conversion alternative,
+        # and the closing action. " CAUTION:" lead-in for the same boundary reason as the
+        # cross-premises NOTE above.
+        $caution = if ($holdKind) {
+            " CAUTION: this mailbox is on $holdKind, removing the license starts Microsoft's 30-day grace period toward permanent deletion, and the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) -- resolve the hold question before reclaiming."
+        } else {
+            " CAUTION: this mailbox has hold information from Exchange Online that does not establish what is preserved -- confirm with the records owner which holds apply before reclaiming."
+        }
         return @{
-            # 39 rendered words, down from 42 (assessment-text plan, Task 1): the semicolon
-            # became a comma-joined clause and "to be preserved" went, since "the hold requires
-            # the license" already says it. Every pinned fact stays -- litigation hold, 30-day
-            # grace period, permanent deletion, the Inactive Mailbox conversion alternative,
-            # and the closing action. " CAUTION:" lead-in for the same boundary reason as the
-            # cross-premises NOTE above.
-            Suffix = " CAUTION: this mailbox is on litigation hold, removing the license starts Microsoft's 30-day grace period toward permanent deletion, and the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) -- resolve the hold question before reclaiming."
+            Suffix = $caution
             Demote = $true
-            # The only Confirmed = $true in this function (owner ruling 2026-10-09): the hold was READ from
-            # Exchange Online for this mailbox, so a removal waits on the hold itself, not on a check.
+            # The only Confirmed = $true in this function (owner ruling 2026-10-09): a marker was READ from
+            # Exchange Online for this mailbox, so a removal waits on that hold question itself, not on a
+            # check that was never made. Money is the same whether or not the marker proves preservation.
             Confirmed = $true
         }
     }
@@ -11924,6 +11954,7 @@ Export-ModuleMember -Function @(
     'Test-HoldQuestionAnswered',
     'Get-NoCloudMailboxHoldNote',
     'Get-HoldDisclosure',
+    'Get-LoaHoldKindPhrase',
     'Get-UnlicensedOneDriveRetentionFact',
     'Get-ExoRetentionLicenseNote',
     'Test-HasMailboxEvidence',

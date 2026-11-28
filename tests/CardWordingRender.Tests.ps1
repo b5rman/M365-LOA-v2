@@ -341,6 +341,8 @@ BeforeAll {
         $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
         $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
+        # Audit finding 01: a case that sets IsLitigationHold = $true on this base means a measured litigation hold.
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')
         $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 10
         $ctx.HasExchangeEntitlement = $true
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }

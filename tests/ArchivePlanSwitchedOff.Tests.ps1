@@ -67,6 +67,7 @@ BeforeAll {
         $set = Get-SoDisabledSet -Skus $Skus -Off $Off -SkuData $SkuData
         $byLicense = Get-SoDisabledSet -Skus $Skus -Off $Off -PerLicense -SkuData $SkuData
         $ctx = [UserContext]::new()
+        $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $base = @{
             UPN = $script:soUpn; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
             LastSignIn = '2025-03-01'; DaysSinceSignIn = 10; CaPolicies = ''; RiskPolicies = ''; MdoPolicyCoverage = ''

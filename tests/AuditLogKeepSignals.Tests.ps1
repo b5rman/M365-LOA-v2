@@ -93,6 +93,7 @@ BeforeAll {
     function script:New-KsContext {
         param($Tenant, [string]$Upn = $script:ksUpn)
         $context = [UserContext]::new()
+        $context.HoldEvidenceState = 'Affirmative'; $context.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $context.UPN = $Upn
         Set-AuditLogContextFields -Ctx $context -Upn $Upn -Tenant $Tenant
         return $context
@@ -102,6 +103,7 @@ BeforeAll {
     function script:New-KsBareContext {
         param([hashtable]$Counts = @{})
         $context = [UserContext]::new()
+        $context.HoldEvidenceState = 'Affirmative'; $context.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $context.UPN = $script:ksUpn
         foreach ($name in $Counts.Keys) { $context.$name = $Counts[$name] }
         return $context
@@ -166,6 +168,7 @@ BeforeAll {
     function script:New-KsNaSeat {
         param([ValidateSet('removal', 'rightsize')] [string]$Arm = 'removal', [int]$SignInDays = -1, [int]$MailboxMB = 1500, [switch]$OdSync, [string[]]$Skus = @('SPE_E3'), [int]$MeetingsOrganized = 0)
         $seat = [UserContext]::new()
+        $seat.HoldEvidenceState = 'Affirmative'; $seat.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
         $seat.UPN = $script:ksUpn
         $seat.IsLicensed = $true
         $seat.IsAccountEnabled = $true
@@ -1220,6 +1223,7 @@ Describe 'Get-HumanAppUseEvidence -- the audit-log item, ONE item after the web,
         function script:New-KsUseContext {
             param($Tenant = $null)
             $context = [UserContext]::new()
+            $context.HoldEvidenceState = 'Affirmative'; $context.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
             $context.UPN = $script:ksUpn
             $context.UsesWeb = $true
             $context.WebApps = [string[]]@('Word')
@@ -1538,6 +1542,7 @@ Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and
         function script:New-KsSeat {
             param([ValidateSet('pop3', 'outlook')] [string]$Client = 'pop3', [ValidateSet('none', 'low', 'dormant')] [string]$Forward = 'none', [string[]]$Web = @())
             $seat = [UserContext]::new()
+            $seat.HoldEvidenceState = 'Affirmative'; $seat.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
             $seat.UPN = $script:ksUpn
             $seat.IsLicensed = $true
             $seat.IsAccountEnabled = $true

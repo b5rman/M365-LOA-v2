@@ -186,31 +186,54 @@ coverChildren.push(pageBreak());
 // ── EXECUTIVE FINANCIAL SUMMARY ─────────────────────────────────────────────
 coverChildren.push(heading('Executive Financial Summary'));
 
+// The headline money. M365-AssessmentDoc.ps1 sends each figure as a number when the run states it exactly, beside
+// the text field earlier payloads carry. A number is tested for presence, never truthiness: a measured zero prints.
+const isAmount = v => typeof v === 'number' && Number.isFinite(v);
+/**
+ * A euro amount in the report's own number format.
+ * @param {number} v
+ * @param {number} digits decimals shown (0 for the headline boxes, 2 for the reconciliation line)
+ * @returns {string}
+ */
+function euro(v, digits) {
+  return '€' + v.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+const spendText = isAmount(d.totalAnnualSpendAmount) ? euro(d.totalAnnualSpendAmount, 0) : (d.totalAnnualSpend || '');
+const potentialText = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 0) : (d.optimizationPotential || '');
+
 // Big numbers callout
-if (d.totalAnnualSpend || d.optimizationPotential) {
+if (spendText || potentialText) {
   coverChildren.push(calloutTable([
     [
       brand.cellPara('Total Annual Spend'),
-      brand.cellPara([txt(d.totalAnnualSpend || '—', { bold: true, size: 36 })])
+      brand.cellPara([txt(spendText || '—', { bold: true, size: 36 })])
     ],
     [
       brand.cellPara('Estimated Optimization Potential'),
-      brand.cellPara([txt(d.optimizationPotential || '—', { bold: true, color: PURPLE, size: 36 })]),
+      brand.cellPara([txt(potentialText || '—', { bold: true, color: PURPLE, size: 36 })]),
       brand.cellPara(d.optimizationPct || '')
     ]
   ]));
   coverChildren.push(emptyPara());
 }
 
-// Compliance cost callout (if available) -- its own guard: a compliance figure is
-// reported whether or not the spend figures above are present.
-if (d.complianceCost) {
+// Compliance cost callout -- its own guard: a compliance figure is reported whether or not the spend figures above
+// are present. A run that carries no total says so; a measured zero is printed as zero.
+const complianceText = isAmount(d.complianceCostAmount) ? `${euro(d.complianceCostAmount, 0)}/yr`
+  : (d.complianceCost || (d.complianceCostUnavailable ? 'Not available' : ''));
+if (complianceText) {
+  let complianceNote = 'This represents the estimated annual cost of add-on licenses needed to close identified compliance gaps (Conditional Access, Defender for Office 365, Privileged Identity Management). Alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost.';
+  if (d.complianceCostAmount === 0) {
+    complianceNote = 'No add-on license cost is booked for compliance findings in this assessment.';
+  } else if (!isAmount(d.complianceCostAmount) && !d.complianceCost) {
+    complianceNote = 'The files of this run carry no total for the compliance remediation cost.';
+  }
   coverChildren.push(calloutTable([[
     brand.cellPara([
       txt('Estimated Compliance Remediation Cost: '),
-      txt(d.complianceCost, { bold: true })
+      txt(complianceText, { bold: true })
     ]),
-    brand.cellPara([txt('This represents the estimated annual cost of add-on licenses needed to close identified compliance gaps (Conditional Access, Defender for Office 365, Privileged Identity Management). Alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost.', { italics: true })])
+    brand.cellPara([txt(complianceNote, { italics: true })])
   ]]));
   coverChildren.push(emptyPara());
 }
@@ -302,15 +325,16 @@ if (d.otherSavings) {
   coverChildren.push(para(otherItems.length > 0
     ? [txt('Other Subtotal: ', { bold: true }), txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })]
     : [txt('Other savings (secondary findings on compliance-primary users): '), txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })], { after: 80 }));
-  // FIX 1: prefer the .txt-parsed exact-cents figure so this equation's two sides actually
-  // balance; fall back to the (whole-euro, heatmap-KPI-derived) optimizationPotential for an
-  // older output folder whose .txt predates the exact field.
+  // The equation's right side is the exact amount, so both sides balance: the number when the payload has one, else the
+  // summary text's exact-cents string, else (an older output folder) the whole-euro headline text.
   // With a Teams Rooms Pro-to-Basic amount (the tenant-level term that joined the headline 2026-10-11) the sum has a
   // fifth part; without one the sentence is the long-standing four-part form, unchanged.
+  const equationTotal = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 2)
+    : (d.optimizationPotentialExact || d.optimizationPotential || '—');
   coverChildren.push(para([
     txt(tenantRs
-      ? `Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = ${d.optimizationPotentialExact || d.optimizationPotential || '—'}`
-      : `Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotentialExact || d.optimizationPotential || '—'}`, { italics: true })
+      ? `Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = ${equationTotal}`
+      : `Tier 1 + Tier 2 + Other savings + Unassigned pool = ${equationTotal}`, { italics: true })
   ], { after: 200 }));
 }
 

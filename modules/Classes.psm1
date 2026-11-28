@@ -185,7 +185,11 @@ class UserContext {
     [int]$MailboxItemCount
     [string]$MailboxHasArchive
     [bool]$HasArchiveMailbox                  # Derived from MailboxHasArchive (True/Yes -> $true)
-    [bool]$IsLitigationHold
+    [bool]$IsLitigationHold                  # Any mailbox-level hold or retention marker (the conservative guard)
+    # What the marker was (SkuInventory Get-LoaMailboxHoldEvidence): 'Affirmative' | 'Exclusion' | 'Ambiguous' |
+    # 'None', and '' when no evidence was collected. Defaults to '' so that nothing asserts preservation unmeasured.
+    [string]$HoldEvidenceState = ''
+    [string[]]$HoldEvidenceKinds = @()       # 'LitigationHold', 'eDiscovery', 'Retention'; Affirmative only
     [string]$ArchiveStatus
     [bool]$AutoExpandingArchive
     [string]$ForwardingTarget
