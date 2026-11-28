@@ -6,7 +6,19 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The privacy close-out is verified; every report is built from the selected audit run
+### Unreleased -- The privacy close-out is verified; every report is built from the selected audit run; money figures no longer depend on the PowerShell version
+
+- PowerShell 7.7 runs on .NET 11, which converts a double to a decimal exactly: [decimal]8.7 is 8.699999999999999289457264240 there, where PowerShell 7.6 and earlier give 8.7. PowerShell takes that route for every [decimal] cast of a double, for a CSV cell ([decimal]'8.70' parses through a double), and wherever it mixes a double into decimal arithmetic or a decimal comparison. On 7.7 the suite failed 861 tests that pass on 7.6.
+
+- What a customer would have seen on 7.7: the remediation plan's totals and the dashboard KPIs summed through Measure-Object (always a double) with a binary tail (489.60000000000002273736754432); the dashboard's Copilot annual investment priced from a CSV cell with the same tail; the Word assessment's tile, pool and Copilot amounts read from the dashboard JSON likewise. An archive at exactly 90 % of its 50 GB or 100 GB reference stopped raising the storage warning (scenario 170), and an archive of exactly 0.01 MB read '<0.01 MB' (scenarios 080, 120, 130), because a decimal compared with the double 0.9 or 0.01 moved the boundary. The paired-step tolerance and the quota buffer, written as [decimal]0.005 and [decimal]0.9, gained the same tail.
+
+- New ConvertTo-StableDecimal (modules/Helpers.psm1, a KEEP-IN-SYNC copy in postprocess/M365-SummaryXLS.ps1) is a port of .NET 10's double-to-decimal conversion, and converts a string the way PowerShell's own cast does. Fuzz-checked against the native cast on PowerShell 7.6 (1.2 million doubles and singles, 800,000 strings, value and scale compared as text: no difference) and on 7.7 against the 7.6 output (no difference). Every place above now goes through it, or writes the constant as a decimal literal (0.9d, 0.01d, 0.005d). The JSON price override in M365SkuData.json and the engagement file's hourly rate, both read with ConvertFrom-Json, go through it as well.
+
+- On PowerShell 7.6 and earlier nothing changes: the helper returns exactly what the cast returned. No assessment, price, text or permission changes.
+
+- The tests no longer depend on the runtime either: a test that wrote a money figure as a double literal or cast one to [decimal] now writes the decimal literal 7.6 produced from it (value and scale), or converts through ConvertTo-StableDecimal. tests/StableDecimal.Tests.ps1 pins the conversion and fails on the patterns that bring the dependency back: an inexact double literal cast to [decimal], a [decimal] cast of a Measure-Object -Sum, and a new non-integer double literal on the money path.
+
+- Test gate (Linux, the suite's own runner in four shards, against the same run of master): PowerShell 7.6.10 17,663 passed / 198 failed / 10 skipped of 17,871 tests across 100 files; PowerShell 7.7.0 17,663 passed / 198 failed / 10 skipped of 17,871 tests across 100 files, where master failed 1,059. The 198 failures on both are exactly the set master fails on PowerShell 7.6 on Linux (Windows-only tests: the app-registration setup, reparse points, GDI+ autofit, CRLF byte pins); the Windows runner is the gate of record.
 
 - With -RestorePrivacySetting, the audit now closes out the report privacy setting (displayConcealedNames) before it disconnects. It does this when the run completes and also when it stops with an error after connecting, such as when no users are found or every user fails analysis, whether or not this run changed the setting. Before, a final run that found names already visible restored nothing.
 
