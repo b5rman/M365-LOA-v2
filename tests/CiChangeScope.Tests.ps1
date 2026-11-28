@@ -873,8 +873,14 @@ Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
     It 'sweeps against the base branch on every processor but one, and leaves the decision to the gate step, which runs after a failure too' {
         $sweep = @($script:ssSteps | Where-Object { $_ -like '*id: sweep*' })
         $sweep.Count | Should -Be 1
-        $sweep[0].Contains('./tools/Invoke-SeatSweep.ps1 -BaselineRef "origin/$env:LOA_BASE_REF"') | Should -BeTrue
-        $sweep[0] | Should -BeLike '*LOA_BASE_REF: ${{ github.base_ref }}*'
+        # The baseline is the merge commit's first parent (the base as GitHub merged it), not the base branch as it stands
+        # when the job runs, which may have moved since (Bugbot, #433).
+        $sweep[0] | Should -BeLike '*LOA_SHA: ${{ github.sha }}*'
+        $sweep[0].Contains('git rev-list --parents -n 1 $env:LOA_SHA') | Should -BeTrue
+        $sweep[0].Contains('$parents.Count -ne 2') | Should -BeTrue -Because 'anything but a two-parent merge is refused, not swept against a guess'
+        $sweep[0].Contains('$baseline = $parents[0]') | Should -BeTrue
+        $sweep[0].Contains('./tools/Invoke-SeatSweep.ps1 -BaselineRef $baseline') | Should -BeTrue
+        $sweep[0] | Should -Not -BeLike '*origin/$env:LOA_BASE_REF*' -Because 'the base branch can move between the event and the job'
         $sweep[0].Contains('-WorkersPerTree $workers') | Should -BeTrue
         $sweep[0].Contains('[Environment]::ProcessorCount - 1') | Should -BeTrue
         $sweep[0] | Should -Not -BeLike '*-WorkerPriority*' -Because 'the tool''s default, below normal, keeps the owner''s machine usable'

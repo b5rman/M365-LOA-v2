@@ -44,27 +44,37 @@ jobs:
     # a runner for the 360-minute default; each worker has its own timeout inside it (-TimeoutSeconds).
     timeout-minutes: 150
     steps:
-      # Full history: the baseline is exported from the base branch with `git archive`, which needs it in the clone.
+      # Full history: the baseline, the merge commit's first parent, is exported with `git archive`, which needs it in the clone.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
+      # The candidate is the checkout: GitHub's merge of the pull request into its base, the commit in github.sha. The
+      # baseline is that commit's first parent, the base exactly as GitHub merged it -- never the base branch as it stands
+      # when the job runs, which may have moved since (a queue, a re-run): the base's new commits would then count, in
+      # reverse, as the pull request's own, and the gate would pass or fail on another change.
       - name: Sweep the pull request against its base branch
         id: sweep
         shell: pwsh
         env:
           LOA_BASE_REF: ${{ github.base_ref }}
+          LOA_SHA: ${{ github.sha }}
           LOA_PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'seat-sweep'
           if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+          $parents = @((git rev-list --parents -n 1 $env:LOA_SHA) -split ' ' | Select-Object -Skip 1)
+          if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2) {
+              throw "Expected $env:LOA_SHA to be GitHub's merge of the pull request into $env:LOA_BASE_REF, with two parents; it has $($parents.Count). Nothing was swept."
+          }
+          $baseline = $parents[0]
           $workers = [Math]::Max(1, [Math]::Floor(([Environment]::ProcessorCount - 1) / 2))
-          Write-Host "Sweeping PR #$env:LOA_PR_NUMBER against origin/$env:LOA_BASE_REF with $workers worker(s) per tree on $([Environment]::ProcessorCount) logical processors"
+          Write-Host "Sweeping PR #$env:LOA_PR_NUMBER (merge $env:LOA_SHA) against $env:LOA_BASE_REF at $baseline with $workers worker(s) per tree on $([Environment]::ProcessorCount) logical processors"
           # The sweep exits 0 on PASS, 2 on FAIL (the report is written first) and 1 when it could not run. The gate step
           # below reads the report and decides the check, so a FAIL does not stop this step's job here.
-          ./tools/Invoke-SeatSweep.ps1 -BaselineRef "origin/$env:LOA_BASE_REF" -BaselineLabel $env:LOA_BASE_REF -CandidateLabel "PR #$env:LOA_PR_NUMBER" `
+          ./tools/Invoke-SeatSweep.ps1 -BaselineRef $baseline -BaselineLabel "$env:LOA_BASE_REF@$($baseline.Substring(0, 7))" -CandidateLabel "PR #$env:LOA_PR_NUMBER" `
               -OutputDirectory $out -WorkersPerTree $workers -TimeoutSeconds 7200
           Write-Host "Invoke-SeatSweep exited $LASTEXITCODE"
           exit 0
