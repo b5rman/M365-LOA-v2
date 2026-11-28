@@ -13,8 +13,8 @@ BeforeAll {
     }
     $script:heSkuData = Initialize-SkuData -ScriptRoot $script:heRoot -WarningAction SilentlyContinue 6> $null
     $script:heScenarios = @(Import-Scenarios -Path (Join-Path $script:heRoot 'scenarios'))
-    $script:heE3 = [math]::Round([decimal]$script:heSkuData.MonthlyPrices['SPE_E3'] * 12, 2)
-    $script:heDyn = [math]::Round([decimal]$script:heSkuData.MonthlyPrices['DYN365_ENTERPRISE_SALES'] * 12, 2)
+    $script:heE3 = [math]::Round((ConvertTo-StableDecimal $script:heSkuData.MonthlyPrices['SPE_E3']) * 12, 2)
+    $script:heDyn = [math]::Round((ConvertTo-StableDecimal $script:heSkuData.MonthlyPrices['DYN365_ENTERPRISE_SALES']) * 12, 2)
     $script:heId = '0123456789abcdef0123456789abcdef'
     $script:heUniH = 'UniH01234567-89ab-cdef-0123-456789abcdef'
     $script:heColumn = 'Remediation Ineligible Tags'
@@ -564,7 +564,7 @@ Describe 'The CSV boundary and both remediation post-processors -- <Profile> out
             $blank = Get-HePriced -Upn 'blank@contoso.com'
             # The first row has a blank cell: the header comes from row zero.
             $rows = @($blank.Row, $advisory.Row, $priced.Row, $unmappedRow, $multiRow)
-            $script:heExpectedSavings = [decimal](($rows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum)
+            $script:heExpectedSavings = (ConvertTo-StableDecimal (($rows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum))
 
             $script:heFolder = Join-Path $TestDrive "run-$Profile"
             New-Item -ItemType Directory -Path $script:heFolder -Force | Out-Null
@@ -616,12 +616,12 @@ Describe 'The CSV boundary and both remediation post-processors -- <Profile> out
         $held = @($packages | Where-Object { $_.Action -eq 'Reclaim held disabled accounts' })
         $held.Count | Should -Be 1
         $held[0].UserCount | Should -Be 2 -Because 'blank@ and priced@ carry the priced card; neither advisory account joins'
-        [decimal]$held[0].SavingsEUR | Should -Be (2 * $script:heE3)
+        (ConvertTo-StableDecimal $held[0].SavingsEUR) | Should -Be (2 * $script:heE3)
         $unplanned = @($script:hePayload.plan.Unplanned)
         $unplanned.Count | Should -Be 1
         $unplanned[0].Tag | Should -BeExactly 'SYNTH_UNMAPPED'
-        [decimal]$unplanned[0].SavingsEUR | Should -Be 50
-        [decimal]$script:hePayload.plan.Totals.SavingsEUR + [decimal]$unplanned[0].SavingsEUR | Should -Be $script:heExpectedSavings
+        (ConvertTo-StableDecimal $unplanned[0].SavingsEUR) | Should -Be 50
+        (ConvertTo-StableDecimal $script:hePayload.plan.Totals.SavingsEUR) + (ConvertTo-StableDecimal $unplanned[0].SavingsEUR) | Should -Be $script:heExpectedSavings
     }
 }
 
@@ -658,7 +658,7 @@ Describe 'The executive summary does not count an unresolved hold as removable' 
         $script:heOnly.Text | Should -Match 'Disabled accounts \(paid SKU\) : 0 '
         $script:heOnly.Text | Should -Match 'Litigation Hold \(active\)\s+: 0 '
         $total = @($script:heOnly.Summary | Where-Object { $_.Category -eq 'Disabled Accounts (sign-in blocked)' })
-        @($total | Where-Object { [decimal]$_.'Annual Amount (EUR)' -ne 0 }) | Should -BeNullOrEmpty
+        @($total | Where-Object { (ConvertTo-StableDecimal $_.'Annual Amount (EUR)') -ne 0 }) | Should -BeNullOrEmpty
     }
 
     It 'leaves the lines as they were when no account is in hold review' {

@@ -426,7 +426,8 @@ function Get-LoaTierDisplayTable {
             if ($sliceIndex.LegacyTagUsers.ContainsKey($t)) { foreach ($x in $sliceIndex.LegacyTagUsers[$t]) { [void]$legacy.Add($x) } }
         }
         if ($legacy.Count -gt 0) {
-            $sum += (($UserRows | Where-Object { $legacy.Contains("$($_.'User Principal Name')") } |
+            # $sum is a [decimal] and Measure-Object -Sum a [double]: convert it the .NET 10 way, not PowerShell's runtime way.
+            $sum += ConvertTo-StableDecimal (($UserRows | Where-Object { $legacy.Contains("$($_.'User Principal Name')") } |
                 Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
         }
         [math]::Round($sum, 2)
@@ -1160,7 +1161,8 @@ function Build-ExecutiveSummary {
         $complianceTotal = ($complianceRows | Measure-Object -Property 'Estimated Compliance Cost (EUR)' -Sum).Sum
         if (-not $complianceTotal) { $complianceTotal = 0 }
         $complianceAccounts = @($complianceRows | Where-Object { $_.'Estimated Compliance Cost (EUR)' -gt 0 }).Count
-        & $addRow "Overview" "Estimated Annual Compliance Cost" $complianceAccounts ([decimal]$complianceTotal) ""
+        # Measure-Object -Sum is a [double]: ConvertTo-StableDecimal (Helpers.psm1) gives the decimal .NET 10 gave, on every runtime.
+        & $addRow "Overview" "Estimated Annual Compliance Cost" $complianceAccounts (ConvertTo-StableDecimal $complianceTotal) ""
     }
 
     # -- Tier 1 / Tier 2 / Other: the display rows follow each row's own tier (owner decision 2026-11-09) --
@@ -2430,7 +2432,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Total Annual M365 Spend      : $E$($totalAnnualSpend.ToString('N2'))")
     [void]$sb.AppendLine("  Estimated Optimization Potential   : $E$($totalMoneyOnTable.ToString('N2'))  ($wastePercentage% of annual spend)")
     if ($overviewCompliance) {
-        [void]$sb.AppendLine("  Estimated Annual Compliance Cost   : $E$(([decimal]$overviewCompliance.'Annual Amount (EUR)').ToString('N2'))  (not a saving; not part of the figures above)")
+        [void]$sb.AppendLine("  Estimated Annual Compliance Cost   : $E$((ConvertTo-StableDecimal $overviewCompliance.'Annual Amount (EUR)').ToString('N2'))  (not a saving; not part of the figures above)")
     }
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  NOTE: Users may appear in multiple categories below (e.g. a dormant account")

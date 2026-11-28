@@ -182,6 +182,48 @@ Describe 'Source guards: patterns that make a money figure depend on the runtime
         @($offenders) | Should -BeNullOrEmpty -Because 'Measure-Object -Sum returns a [double], and a [decimal] cast of it depends on the runtime'
     }
 
+    It 'no production file puts a raw Measure-Object -Sum into a [decimal] through a variable (the indirect form of the guard above)' {
+        $isRawSum = { param($expr)
+            # A Measure-Object -Sum in the expression that no ConvertTo-StableDecimal wraps.
+            $null -ne $expr.Find({ param($m)
+                if (-not ($m -is [System.Management.Automation.Language.CommandAst] -and $m.GetCommandName() -eq 'Measure-Object' -and
+                    @($m.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Sum' }).Count -gt 0)) { return $false }
+                $p = $m.Parent
+                while ($p -and $p -ne $expr.Parent) {
+                    if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -eq 'ConvertTo-StableDecimal') { return $false }
+                    $p = $p.Parent
+                }
+                return $true }, $true) }
+        $offenders = foreach ($file in $script:sdProductionFiles) {
+            $ast = Get-SdAst -Path $file.FullName
+            $scopes = @($ast) + @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockAst] -and $null -ne $n.Parent }, $true))
+            foreach ($scope in $scopes) {
+                # Only the nodes whose nearest script block is this one.
+                $own = { param($n) $q = $n.Parent; while ($q -and $q -isnot [System.Management.Automation.Language.ScriptBlockAst]) { $q = $q.Parent }; $q -eq $scope }
+                $assignments = @($scope.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | Where-Object { & $own $_ })
+                $decimalVars = @($assignments | Where-Object {
+                    $_.Left -is [System.Management.Automation.Language.ConvertExpressionAst] -and $_.Left.Type.TypeName.FullName -in @('decimal', 'System.Decimal') -and
+                    $_.Left.Child -is [System.Management.Automation.Language.VariableExpressionAst] } | ForEach-Object { $_.Left.Child.VariablePath.UserPath })
+                $sumAssignments = @($assignments | Where-Object { & $isRawSum $_.Right })
+                foreach ($asg in $sumAssignments) {
+                    $target = if ($asg.Left -is [System.Management.Automation.Language.ConvertExpressionAst]) { $asg.Left.Child } else { $asg.Left }
+                    if ($target -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+                    $name = $target.VariablePath.UserPath
+                    # (a) the sum lands in a variable typed [decimal] in this scope
+                    if ($decimalVars -contains $name) { '{0}:{1} ${2} is [decimal]' -f (Get-SdRelativePath $file.FullName), $asg.Extent.StartLineNumber, $name; continue }
+                    # (b) the variable holding the sum is cast to [decimal] (an expression cast, not a type constraint)
+                    $scope.FindAll({ param($n)
+                        $n -is [System.Management.Automation.Language.ConvertExpressionAst] -and $n.Type.TypeName.FullName -in @('decimal', 'System.Decimal') -and
+                        $n.Child -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Child.VariablePath.UserPath -eq $name -and
+                        -not ($n.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Parent.Left -eq $n) }, $true) |
+                        Where-Object { & $own $_ } |
+                        ForEach-Object { '{0}:{1} {2}' -f (Get-SdRelativePath $file.FullName), $_.Extent.StartLineNumber, $_.Extent.Text }
+                }
+            }
+        }
+        @($offenders | Select-Object -Unique) | Should -BeNullOrEmpty -Because 'Measure-Object -Sum is a [double]; convert it with ConvertTo-StableDecimal before it meets a decimal'
+    }
+
     It 'every non-integer double literal on the money path is a known pure-double site (a new one decides: decimal literal, or listed here)' {
         # These literals only ever meet doubles or ints (connected hours, effort minutes, a stopwatch, an [int] quota), so
         # .NET 11 does not move them. Anything that meets a decimal must be written as a decimal literal (0.01d).
