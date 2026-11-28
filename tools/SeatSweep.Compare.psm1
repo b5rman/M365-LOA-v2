@@ -841,6 +841,70 @@ function Get-SweepRunMeta {
     }
 }
 
+# -- slices (Invoke-SeatSweep -WorkersPerTree) --
+# A tree swept by N workers comes back as N runs, slice i holding the seats at grid positions i, i + N, i + 2N, ... in the grid's
+# own enumeration order (SeatSweep.Worker.ps1). This puts them back together as the one run a single worker would have written:
+# the seats interleaved into that order, the per-seat counters and the scenario errors summed, the trait keys a tree's class does
+# not declare united (each slice saw only its own seats' traits). What the tree itself decides -- its label, root, scenario
+# catalogue, file hashes and resolvers -- must be the same in every slice; a difference means the slices did not sweep one tree
+# with one grid, and that throws rather than merge two different things.
+function Merge-SeatSweepSlices {
+    param([Parameter(Mandatory)][object[]]$Runs)
+    $n = $Runs.Count
+    if ($n -eq 0) { throw 'Merge-SeatSweepSlices: no runs' }
+    $first = $Runs[0]
+    $firstGrid = Get-SweepProp $first 'grid' $null
+    if ($null -eq $firstGrid) { throw 'Merge-SeatSweepSlices: slice 1 has no grid' }
+    $gridSeats = [int](Get-SweepNumber (Get-SweepProp (Get-SweepProp $firstGrid 'slice' $null) 'gridSeats' 0))
+    $same = { param($v) if ($null -eq $v) { return '' } return ($v | ConvertTo-Json -Depth 8 -Compress) }
+    $perTree = @('label', 'root', 'schema', 'scenarios', 'files')
+    $perTreeGrid = @('path', 'families', 'pstn', 'shapes', 'stacks', 'filtered', 'disabledPlanResolver', 'licenseOffMapResolver',
+        'effectiveSetResolver', 'unknownSkuResolver', 'costSplitResolver', 'licenseStateResolver')
+    $summed = @('disabledPlanSeats', 'licenseOffMapSeats', 'licenseStateSeats', 'tenantDataSeats')
+    $seatLists = [System.Collections.Generic.List[object]]::new()
+    $traitKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $sums = @{}; foreach ($k in $summed) { $sums[$k] = 0 }
+    [int]$errors = 0; [double]$elapsed = 0; $generated = ''
+    for ($i = 0; $i -lt $n; $i++) {
+        $run = $Runs[$i]
+        $grid = Get-SweepProp $run 'grid' $null
+        $slice = Get-SweepProp $grid 'slice' $null
+        $index = [int](Get-SweepNumber (Get-SweepProp $slice 'index' -1))
+        $count = [int](Get-SweepNumber (Get-SweepProp $slice 'count' 0))
+        if ($index -ne $i -or $count -ne $n) { throw "Merge-SeatSweepSlices: run $($i + 1) is slice $($index + 1) of $count, expected slice $($i + 1) of $n" }
+        if ([int](Get-SweepNumber (Get-SweepProp $slice 'gridSeats' 0)) -ne $gridSeats) { throw "Merge-SeatSweepSlices: slice $($i + 1) swept a grid of a different size" }
+        foreach ($k in $perTree) { if ((& $same (Get-SweepProp $run $k $null)) -ne (& $same (Get-SweepProp $first $k $null))) { throw "Merge-SeatSweepSlices: slice $($i + 1) differs from slice 1 in '$k'" } }
+        foreach ($k in $perTreeGrid) { if ((& $same (Get-SweepProp $grid $k $null)) -ne (& $same (Get-SweepProp $firstGrid $k $null))) { throw "Merge-SeatSweepSlices: slice $($i + 1) differs from slice 1 in grid.$k" } }
+        $seats = @(Get-SweepProp $run 'seats' @())
+        $expected = 0
+        if ($gridSeats -gt $i) { $expected = [int][math]::Floor(($gridSeats - 1 - $i) / $n) + 1 }
+        if ($seats.Count -ne $expected) { throw "Merge-SeatSweepSlices: slice $($i + 1) holds $($seats.Count) seats, its share of $gridSeats is $expected" }
+        $seatLists.Add($seats)
+        foreach ($t in @(Get-SweepProp $grid 'unsupportedTraitKeys' @())) { if ($null -ne $t) { [void]$traitKeys.Add([string]$t) } }
+        foreach ($k in $summed) { $sums[$k] += [int](Get-SweepNumber (Get-SweepProp $grid $k 0)) }
+        $errors += [int](Get-SweepNumber (Get-SweepProp $run 'scenarioErrors' 0))
+        $e = [double](Get-SweepNumber (Get-SweepProp $run 'elapsedSeconds' 0)); if ($e -gt $elapsed) { $elapsed = $e }
+        $g = [string](Get-SweepProp $run 'generatedUtc' ''); if ([string]::CompareOrdinal($g, $generated) -gt 0) { $generated = $g }
+    }
+    # Grid position k is seat k div n of slice k mod n.
+    $merged = [object[]]::new($gridSeats)
+    for ($k = 0; $k -lt $gridSeats; $k++) { $merged[$k] = $seatLists[$k % $n][[int][math]::Floor($k / $n)] }
+    $gridOut = [ordered]@{}
+    $gridNames = if ($firstGrid -is [System.Collections.IDictionary]) { @($firstGrid.Keys) } else { @($firstGrid.PSObject.Properties | ForEach-Object Name) }
+    foreach ($name in $gridNames) { if ($name -ne 'slice') { $gridOut[[string]$name] = Get-SweepProp $firstGrid ([string]$name) $null } }
+    $gridOut['seats'] = $gridSeats
+    $gridOut['unsupportedTraitKeys'] = @(@($traitKeys) | Sort-Object)
+    foreach ($k in $summed) { if ($gridOut.Contains($k)) { $gridOut[$k] = $sums[$k] } }
+    $gridOut['slices'] = $n
+    return [PSCustomObject][ordered]@{
+        schema = (Get-SweepProp $first 'schema' 1); label = (Get-SweepProp $first 'label' ''); root = (Get-SweepProp $first 'root' '')
+        generatedUtc = $generated; elapsedSeconds = $elapsed; scenarioErrors = $errors
+        grid = [PSCustomObject]$gridOut
+        scenarios = (Get-SweepProp $first 'scenarios' @()); files = (Get-SweepProp $first 'files' $null)
+        seats = $merged
+    }
+}
+
 function Compare-SeatSweepRuns {
     <#
     .SYNOPSIS
@@ -1169,4 +1233,4 @@ function Format-SeatSweepMarkdown {
     return ($o -join $nl) + $nl
 }
 
-Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Get-SweepFileHash, Get-SweepLegacyPlanNameToStringIdMap, Get-SweepLegacyDisabledPlanSet
+Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Merge-SeatSweepSlices, Get-SweepFileHash, Get-SweepLegacyPlanNameToStringIdMap, Get-SweepLegacyDisabledPlanSet

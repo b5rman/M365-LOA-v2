@@ -2900,6 +2900,40 @@ Describe 'Invoke-SeatSweep.ps1 -- the same tree swept twice' {
         $script:e2e = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false -Shapes $script:e2eShapes -Stacks $script:e2eStacks `
             -OutputDirectory $script:e2eOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru
+        # The same subset with three workers per tree: 8 seats split 3 + 3 + 2, so an uneven last slice is covered.
+        $script:e2eSlicedOut = Join-Path $TestDrive 'identity-sliced'
+        $script:e2eSliced = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $false -Shapes $script:e2eShapes -Stacks $script:e2eStacks `
+            -OutputDirectory $script:e2eSlicedOut -BaselineLabel 'left' -CandidateLabel 'right' -WorkersPerTree 3 -PassThru
+    }
+    It 'with -WorkersPerTree 3, puts each tree back together seat for seat as the run one worker writes, in the grid''s order' {
+        foreach ($side in @('baseline', 'candidate')) {
+            $whole = Get-Content (Join-Path $script:e2eOut "run-$side.json") -Raw | ConvertFrom-Json
+            $merged = Get-Content (Join-Path $script:e2eSlicedOut "run-$side.json") -Raw | ConvertFrom-Json
+            ($merged.seats | ConvertTo-Json -Depth 8 -Compress) | Should -BeExactly ($whole.seats | ConvertTo-Json -Depth 8 -Compress) -Because "the $side seats, their order included, do not depend on the worker count"
+            ($merged.scenarios | ConvertTo-Json -Depth 6 -Compress) | Should -BeExactly ($whole.scenarios | ConvertTo-Json -Depth 6 -Compress)
+            ($merged.files | ConvertTo-Json -Compress) | Should -BeExactly ($whole.files | ConvertTo-Json -Compress)
+            $merged.scenarioErrors | Should -Be $whole.scenarioErrors
+            $merged.grid.seats | Should -Be 8
+            $merged.grid.slices | Should -Be 3
+            $merged.grid.tenantDataSeats | Should -Be $whole.grid.tenantDataSeats
+            $merged.grid.disabledPlanSeats | Should -Be $whole.grid.disabledPlanSeats
+        }
+        $script:e2eSliced.seatsCompared | Should -Be 8
+        $script:e2eSliced.invariants.verdict | Should -Be 'PASS'
+    }
+    It 'runs three workers per tree, each on its own share of the seats (3 + 3 + 2), and keeps their runs and logs apart' {
+        $counts = foreach ($i in 1..3) {
+            $slice = Get-Content (Join-Path $script:e2eSlicedOut "run-candidate-$i.json") -Raw | ConvertFrom-Json
+            $slice.grid.slice.index | Should -Be ($i - 1)
+            $slice.grid.slice.count | Should -Be 3
+            @($slice.seats).Count
+        }
+        $counts | Should -Be @(3, 3, 2)
+        foreach ($side in @('baseline', 'candidate')) { foreach ($i in 1..3) { Test-Path (Join-Path $script:e2eSlicedOut "worker-$side-$i.log") | Should -BeTrue } }
+        @($script:e2eSliced.outputs.candidateLog).Count | Should -Be 3
+        $script:e2eSliced.outputs.candidateRun | Should -Be (Join-Path $script:e2eSlicedOut 'run-candidate.json')
+        $script:e2e.outputs.candidateLog | Should -BeOfType ([string]) -Because 'one worker per tree keeps the single log path of every earlier run'
     }
     It 'sweeps the filtered grid on both sides with the expected seat count' {
         $script:e2e.meta.baseline.seats | Should -Be 8
@@ -3631,6 +3665,80 @@ Describe 'Compare-SeatSweepRuns -- generatedUtc survives the ConvertFrom-Json Da
         $run.generatedUtc.GetType().Name | Should -Be 'DateTime' -Because 'ConvertFrom-Json re-types the ISO string; the fixture must carry that shape'
         $d = Compare-Sw -Baseline $run -Candidate $run
         $d.meta.baseline.generatedUtc | Should -Be $iso
+    }
+}
+
+Describe 'Merge-SeatSweepSlices -- N slices of one tree become the run one worker writes' {
+    BeforeAll {
+        # Slice i of n holds grid positions i, i + n, ...; the seat ids name their grid position.
+        function script:New-SwSlice {
+            param([int]$Index, [int]$Count, [int]$GridSeats, [string[]]$TraitKeys = @(), [int]$TenantDataSeats = 0, [int]$Errors = 0,
+                  [double]$Elapsed = 1, [string]$Generated = '2026-11-28T10:00:00.0000000Z', [string]$Label = 'tree', [object]$Files = $null)
+            $seats = @(for ($k = $Index; $k -lt $GridSeats; $k += $Count) { [ordered]@{ seat = "s$k"; rowSav = [decimal]$k; recs = @() } })
+            if ($null -eq $Files) { $Files = [ordered]@{ 'scenarios/010-A.ps1' = 'aa' } }
+            return [ordered]@{
+                schema = 1; label = $Label; root = '/tree'; generatedUtc = $Generated; elapsedSeconds = $Elapsed; scenarioErrors = $Errors
+                grid = [ordered]@{
+                    path = 'grid.psd1'; families = @('Enterprise'); pstn = @($false); shapes = 7; stacks = 1; seats = $seats.Count; filtered = $true
+                    unsupportedTraitKeys = $TraitKeys; disabledPlanResolver = 'tree'; disabledPlanSeats = 0; licenseOffMapResolver = 'tree'; licenseOffMapSeats = 0
+                    effectiveSetResolver = 'tree'; unknownSkuResolver = 'tree'; costSplitResolver = 'tree'; licenseStateResolver = 'tree'; licenseStateSeats = 0
+                    tenantDataSeats = $TenantDataSeats
+                    slice = [ordered]@{ index = $Index; count = $Count; gridSeats = $GridSeats }
+                }
+                scenarios = @([ordered]@{ file = '010-A.ps1'; tag = 'A'; priority = 10; tier = 2; emits = @('A') })
+                files = $Files
+                seats = $seats
+            }
+        }
+    }
+    It 'interleaves the seats back into the grid''s order (7 seats in 3 slices: 3 + 2 + 2)' {
+        $m = Merge-SeatSweepSlices -Runs @((New-SwSlice 0 3 7), (New-SwSlice 1 3 7), (New-SwSlice 2 3 7))
+        @($m.seats | ForEach-Object { $_.seat }) | Should -Be @('s0', 's1', 's2', 's3', 's4', 's5', 's6')
+        $m.grid.seats | Should -Be 7
+        $m.grid.slices | Should -Be 3
+        $m.grid.PSObject.Properties.Name | Should -Not -Contain 'slice' -Because 'the merged run is the whole tree, not a slice of it'
+    }
+    It 'sums the per-seat counters and the scenario errors, unites the trait keys, keeps the longest elapsed time and the latest stamp' {
+        $m = Merge-SeatSweepSlices -Runs @(
+            (New-SwSlice 0 2 5 -TraitKeys @('t.B') -TenantDataSeats 2 -Errors 1 -Elapsed 10 -Generated '2026-11-28T10:00:00.0000000Z'),
+            (New-SwSlice 1 2 5 -TraitKeys @('t.A', 't.B') -TenantDataSeats 3 -Errors 2 -Elapsed 12 -Generated '2026-11-28T10:05:00.0000000Z'))
+        $m.grid.tenantDataSeats | Should -Be 5
+        $m.scenarioErrors | Should -Be 3
+        @($m.grid.unsupportedTraitKeys) | Should -Be @('t.A', 't.B')
+        $m.elapsedSeconds | Should -Be 12
+        $m.generatedUtc | Should -Be '2026-11-28T10:05:00.0000000Z'
+        $m.grid.disabledPlanResolver | Should -Be 'tree' -Because 'what the tree decides is carried over'
+    }
+    It 'refuses slices that are not one tree in order: <Case>' -ForEach @(
+        @{ Case = 'a slice out of place'; Make = { @((New-SwSlice 1 2 4), (New-SwSlice 0 2 4)) }; Pattern = 'is slice 2 of 2, expected slice 1' }
+        @{ Case = 'a slice of another split'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 3 4)) }; Pattern = 'is slice 2 of 3' }
+        @{ Case = 'another tree''s file hashes'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 2 4 -Files ([ordered]@{ 'scenarios/010-A.ps1' = 'bb' }))) }; Pattern = "differs from slice 1 in 'files'" }
+        @{ Case = 'another label'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 2 4 -Label 'other')) }; Pattern = "differs from slice 1 in 'label'" }
+        @{ Case = 'a grid of another size'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 2 6)) }; Pattern = 'grid of a different size' }
+    ) {
+        { Merge-SeatSweepSlices -Runs (& $Make) } | Should -Throw -ExpectedMessage "*$Pattern*"
+    }
+    It 'refuses a slice that holds more or fewer seats than its share' {
+        $short = New-SwSlice 1 2 5
+        $short.seats = @($short.seats[0])
+        { Merge-SeatSweepSlices -Runs @((New-SwSlice 0 2 5), $short) } | Should -Throw -ExpectedMessage '*holds 1 seats, its share of 5 is 2*'
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 and the worker -- the slice settings are checked before any work' {
+    It 'refuses -WorkersPerTree <Value> at parameter binding' -ForEach @(@{ Value = 0 }, @{ Value = 65 }) {
+        { & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -WorkersPerTree $Value -OutputDirectory (Join-Path $TestDrive 'never') } |
+            Should -Throw -ExpectedMessage '*WorkersPerTree*'
+    }
+    It 'the worker refuses slice <Index> of <Count> before it imports anything' -ForEach @(@{ Index = 3; Count = 3 }, @{ Index = -1; Count = 2 }, @{ Index = 0; Count = 0 }) {
+        $jobPath = Join-Path $TestDrive "bad-slice-$Index-$Count.json"
+        $job = [ordered]@{ Root = (Join-Path $TestDrive 'no-tree'); GridPath = 'x'; OutPath = (Join-Path $TestDrive 'x.json'); Label = 'x'; ScannerPath = 'x'
+            Families = @(); PstnData = @(); Shapes = @(); Stacks = @(); SliceIndex = $Index; SliceCount = $Count }
+        [System.IO.File]::WriteAllText($jobPath, ($job | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+        # In its own pwsh, as the orchestrator runs it: the worker sets $PSStyle.OutputRendering, which would leak into this session.
+        $out = & pwsh -NoProfile -NonInteractive -File (Join-Path $script:toolsDir 'SeatSweep.Worker.ps1') -JobPath $jobPath 2>&1
+        $LASTEXITCODE | Should -Not -Be 0
+        ($out | Out-String) | Should -Match 'Invalid slice'
     }
 }
 

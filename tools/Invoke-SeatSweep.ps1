@@ -31,7 +31,9 @@
     Each tree is swept in its own pwsh: the classes must come from THAT tree's Classes.psm1,
     which `using module` binds at parse time, so this script writes a two-line wrapper per tree
     and runs tools/SeatSweep.Worker.ps1 -- always the copy next to this script, whichever tree
-    it sweeps -- through it. The two trees run in parallel unless -Sequential.
+    it sweeps -- through it. The two trees run in parallel unless -Sequential. With
+    -WorkersPerTree N each tree is swept by N workers, each taking every N-th seat of the grid,
+    and the N runs are put back together (Merge-SeatSweepSlices) before anything is compared.
 .PARAMETER BaselinePath
     The baseline tree (any directory with modules\, scenarios\ and the two catalogue files).
 .PARAMETER BaselineRef
@@ -48,7 +50,14 @@
     (a stack is its partnumbers joined with '+', e.g. 'ENTERPRISEPACK+WIN10_PRO_ENT_SUB').
     A name not in the grid is an error, never a silent empty sweep.
 .PARAMETER Sequential
-    Run the two workers one after the other instead of side by side.
+    Run the workers one after the other instead of side by side.
+.PARAMETER WorkersPerTree
+    Workers per tree (default 1). Each worker is one single-threaded pwsh, so the default uses
+    two logical processors; N workers per tree use 2 x N. Each worker takes every N-th seat of
+    the grid (the expensive shapes spread evenly) and the slices are interleaved back into the
+    grid's order, so the report is the one a single worker per tree gives. Each worker holds its
+    own runs in memory (several hundred MB on the full grid), and the timeout applies to each.
+    Two threads of one core share it: past the physical cores a worker adds less than a core.
 .PARAMETER TimeoutSeconds
     Per-worker wall-clock limit (default 3600).
 .PARAMETER MaxRows
@@ -65,6 +74,9 @@
 .EXAMPLE
     ./tools/Invoke-SeatSweep.ps1 -BaselinePath D:\M365-LOA-v2-wtN -Shapes gMbx,gNoMbxCa -Stacks SPE_E3
     A quick subset against another worktree.
+.EXAMPLE
+    ./tools/Invoke-SeatSweep.ps1 -BaselineRef master -WorkersPerTree ([Math]::Max(1, [Math]::Floor(([Environment]::ProcessorCount - 1) / 2)))
+    The whole grid on every logical processor but one.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Path')]
 param(
@@ -82,6 +94,7 @@ param(
     [string[]]$Shapes,
     [string[]]$Stacks,
     [switch]$Sequential,
+    [ValidateRange(1, 64)][int]$WorkersPerTree = 1,
     [int]$TimeoutSeconds = 3600,
     [int]$MaxRows = 40,
     [switch]$PassThru
@@ -151,16 +164,21 @@ if ($removalTags.Count -eq 0) { throw "The grid $gridFull declares no RemovalTag
 
 # -- one job, one wrapper, one child per tree --
 function New-SweepJob {
-    param([string]$Side, [string]$Root, [string]$Label)
-    $jobPath = Join-Path $outDir "job-$Side.json"
-    $runPath = Join-Path $outDir "run-$Side.json"
-    $wrapperPath = Join-Path $outDir "wrapper-$Side.ps1"
+    # -SliceCount 1 is the whole tree in one worker, with the file names of every earlier run; a slice of N adds its number to
+    # each name (job-baseline-2.json, worker-baseline-2.log, ...) and to the label printed here, never to the label in the run.
+    param([string]$Side, [string]$Root, [string]$Label, [int]$SliceIndex = 0, [int]$SliceCount = 1)
+    $name = $Side; $shown = $Label
+    if ($SliceCount -gt 1) { $name = "$Side-$($SliceIndex + 1)"; $shown = "$Label $($SliceIndex + 1)/$SliceCount" }
+    $jobPath = Join-Path $outDir "job-$name.json"
+    $runPath = Join-Path $outDir "run-$name.json"
+    $wrapperPath = Join-Path $outDir "wrapper-$name.ps1"
     # An unset filter is an EMPTY list, never @($null): '[null]' would read as a filter that
     # names nothing and the worker refuses it (measured on the first unfiltered run).
     $asList = { param($v) if ($null -eq $v) { return , @() } return , @($v | Where-Object { $null -ne $_ }) }
     $job = [ordered]@{
         Root = $Root; GridPath = $gridFull; OutPath = $runPath; Label = $Label; ScannerPath = $scannerPath
         Families = (& $asList $Families); PstnData = (& $asList $pstnStates); Shapes = (& $asList $Shapes); Stacks = (& $asList $Stacks)
+        SliceIndex = $SliceIndex; SliceCount = $SliceCount
     }
     [System.IO.File]::WriteAllText($jobPath, ($job | ConvertTo-Json -Depth 4), $utf8NoBom)
     $classes = Join-Path $Root 'modules\Classes.psm1'
@@ -174,9 +192,9 @@ function New-SweepJob {
     ) -join "`r`n"
     [System.IO.File]::WriteAllText($wrapperPath, $wrapper + "`r`n", $utf8NoBom)
     return [PSCustomObject]@{
-        Side = $Side; Root = $Root; Label = $Label; Wrapper = $wrapperPath; Run = $runPath
-        Log = (Join-Path $outDir "worker-$Side.log"); ErrLog = (Join-Path $outDir "worker-$Side.err.log")
-        PidFile = (Join-Path $outDir "worker-$Side.pid"); Process = $null; Started = $null
+        Side = $Side; Root = $Root; Label = $shown; Wrapper = $wrapperPath; Run = $runPath
+        Log = (Join-Path $outDir "worker-$name.log"); ErrLog = (Join-Path $outDir "worker-$name.err.log")
+        PidFile = (Join-Path $outDir "worker-$name.pid"); Process = $null; Started = $null
     }
 }
 
@@ -226,9 +244,11 @@ function Wait-SweepJob {
 }
 
 $jobs = @(
-    (New-SweepJob -Side 'baseline' -Root $baselineRoot -Label $BaselineLabel),
-    (New-SweepJob -Side 'candidate' -Root $candidateRoot -Label $CandidateLabel)
+    for ($i = 0; $i -lt $WorkersPerTree; $i++) { New-SweepJob -Side 'baseline' -Root $baselineRoot -Label $BaselineLabel -SliceIndex $i -SliceCount $WorkersPerTree }
+    for ($i = 0; $i -lt $WorkersPerTree; $i++) { New-SweepJob -Side 'candidate' -Root $candidateRoot -Label $CandidateLabel -SliceIndex $i -SliceCount $WorkersPerTree }
 )
+$baselineJobs = @($jobs | Where-Object { $_.Side -eq 'baseline' })
+$candidateJobs = @($jobs | Where-Object { $_.Side -eq 'candidate' })
 try {
     if ($Sequential) {
         foreach ($j in $jobs) { Start-SweepJob -Job $j; Wait-SweepJob -Job $j }
@@ -240,8 +260,22 @@ try {
     Stop-SweepJobs -Jobs $jobs
 }
 
-$baselineRun = [System.IO.File]::ReadAllText($jobs[0].Run, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-$candidateRun = [System.IO.File]::ReadAllText($jobs[1].Run, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+function Read-SweepTreeRun {
+    # One worker: its run file, read as before. N workers: their slices put back together, and written as run-<side>.json, so a
+    # tree's run is one file whatever the worker count (the -PassThru outputs and anyone re-reading the run rely on it).
+    param([object[]]$TreeJobs, [string]$Side)
+    $read = { param($path) [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json }
+    if ($TreeJobs.Count -eq 1) { return [PSCustomObject]@{ Run = (& $read $TreeJobs[0].Run); Path = $TreeJobs[0].Run } }
+    $merged = Merge-SeatSweepSlices -Runs @($TreeJobs | ForEach-Object { & $read $_.Run })
+    $path = Join-Path $outDir "run-$Side.json"
+    [System.IO.File]::WriteAllText($path, ($merged | ConvertTo-Json -Depth 8 -Compress), $utf8NoBom)
+    Write-Host "[$Side] $($TreeJobs.Count) slices merged: $(@($merged.seats).Count) seats -> $path"
+    return [PSCustomObject]@{ Run = $merged; Path = $path }
+}
+$baselineRead = Read-SweepTreeRun -TreeJobs $baselineJobs -Side 'baseline'
+$candidateRead = Read-SweepTreeRun -TreeJobs $candidateJobs -Side 'candidate'
+$baselineRun = $baselineRead.Run
+$candidateRun = $candidateRead.Run
 
 $diff = Compare-SeatSweepRuns -Baseline $baselineRun -Candidate $candidateRun -RemovalTags $removalTags
 $markdown = Format-SeatSweepMarkdown -Diff $diff -MaxRows $MaxRows
@@ -279,8 +313,10 @@ Write-Host "Report: $mdPath"
 if ($PassThru) {
     $diff | Add-Member -NotePropertyName 'outputs' -NotePropertyValue ([PSCustomObject]@{
         directory = $outDir; json = $jsonPath; markdown = $mdPath
-        baselineRun = $jobs[0].Run; candidateRun = $jobs[1].Run
-        baselineLog = $jobs[0].Log; candidateLog = $jobs[1].Log
+        baselineRun = $baselineRead.Path; candidateRun = $candidateRead.Path
+        # One log per worker: a string for one worker per tree (as before), the list of slice logs for more.
+        baselineLog = $(if ($baselineJobs.Count -eq 1) { $baselineJobs[0].Log } else { @($baselineJobs | ForEach-Object Log) })
+        candidateLog = $(if ($candidateJobs.Count -eq 1) { $candidateJobs[0].Log } else { @($candidateJobs | ForEach-Object Log) })
     })
     $diff
 }
