@@ -928,11 +928,20 @@ foreach ($family in $families) {
                         category = [string]$r.Category; textHash = (Get-SweepTextHash -Text ([string]$r.Text))
                     })
                 }
+                # The licence ledger (SeatSweep.Compare.psm1, Get-SweepLedger) checks the money the cards book against each licence
+                # against what that licence costs: each held part number's annual price, from this tree's catalogue (the price the
+                # cards themselves read), summed when the stack holds a part number twice.
+                $skuAnnual = [ordered]@{}
+                foreach ($s in $skus) {
+                    $price = [math]::Round([decimal](Get-SkuMonthlyPrice $s) * 12, 2)
+                    if ($skuAnnual.Contains($s)) { $skuAnnual[$s] = [decimal]$skuAnnual[$s] + $price } else { $skuAnnual[$s] = $price }
+                }
                 $seats.Add([ordered]@{
                     seat = "$family/pstn=$withPstn/$shape/$($skus -join '+')"
                     family = $family; pstn = $withPstn; shape = $shape; stack = ($skus -join '+')
                     disabledPlans = $seatDisabled
                     annual = [decimal]$ctx.AnnualCost
+                    skuAnnual = $skuAnnual
                     unassessedClaimed = $claimedUnassessed
                     rowSav = [decimal]$row.'Estimated Annual Savings (EUR)'
                     rowComp = [decimal]$row.'Estimated Compliance Cost (EUR)'
