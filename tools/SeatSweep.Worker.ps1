@@ -45,7 +45,10 @@
     LF) per scenario, module and catalogue file of the swept tree.
 .PARAMETER JobPath
     A JSON job the orchestrator wrote: Root (the tree), GridPath, OutPath, Label, ScannerPath,
-    and the optional subset filters Families / PstnData / Shapes / Stacks.
+    the optional subset filters Families / PstnData / Shapes / Stacks, and the optional slice
+    SliceIndex / SliceCount (Invoke-SeatSweep -WorkersPerTree): the worker then evaluates only the
+    seats whose position in the grid's enumeration order is SliceIndex modulo SliceCount, and the
+    orchestrator interleaves the slices back into that order (Merge-SeatSweepSlices).
 .OUTPUTS
     None to the pipeline. The JSON run at the job's OutPath; progress lines on stdout.
 #>
@@ -81,6 +84,14 @@ $filterFamilies = Get-JobList $job.Families
 $filterPstn = Get-JobList $job.PstnData
 $filterShapes = Get-JobList $job.Shapes
 $filterStacks = Get-JobList $job.Stacks
+# The slice (absent from a job written before -WorkersPerTree: the whole grid, as before). Every N-th seat of the grid's own
+# enumeration order rather than a block of it, so the expensive shapes spread evenly over the workers. A seat is evaluated
+# exactly as in a whole-grid run: nothing a scenario reads depends on the seats before it (each seat builds its own context
+# and tenant), which tests/SeatSweep.Tests.ps1 checks by comparing a sliced run with a whole one.
+$sliceCount = 1; $sliceIndex = 0
+if ($null -ne $job.PSObject.Properties['SliceCount'] -and $null -ne $job.SliceCount) { $sliceCount = [int]$job.SliceCount }
+if ($null -ne $job.PSObject.Properties['SliceIndex'] -and $null -ne $job.SliceIndex) { $sliceIndex = [int]$job.SliceIndex }
+if ($sliceCount -lt 1 -or $sliceIndex -lt 0 -or $sliceIndex -ge $sliceCount) { throw "Invalid slice: index $sliceIndex of $sliceCount (0 <= index < count)" }
 
 if (-not (Test-Path (Join-Path $Root 'modules\Classes.psm1'))) { throw "Not a sweepable tree (no modules\Classes.psm1): $Root" }
 if (-not (Test-Path $ScannerPath)) { throw "ScenarioTagScanner.psm1 not found at $ScannerPath" }
@@ -848,13 +859,22 @@ function Get-SweepTextHash {
 
 # -- the sweep --
 $seatCount = $families.Count * $pstnStates.Count * $shapes.Count * $stacks.Count
-Write-Host "[$Label] $Root : $($families.Count) families x $($pstnStates.Count) pstn x $($shapes.Count) shapes x $($stacks.Count) stacks = $seatCount seats, $($allScenarios.Count) scenarios"
+# The seats at positions sliceIndex, sliceIndex + sliceCount, ... below seatCount (all of them for a whole-grid run).
+$sliceSeats = 0
+if ($seatCount -gt $sliceIndex) { $sliceSeats = [int][math]::Floor(($seatCount - 1 - $sliceIndex) / $sliceCount) + 1 }
+$sliceNote = ''
+if ($sliceCount -gt 1) { $sliceNote = ", slice $($sliceIndex + 1) of $sliceCount ($sliceSeats seats)" }
+Write-Host "[$Label] $Root : $($families.Count) families x $($pstnStates.Count) pstn x $($shapes.Count) shapes x $($stacks.Count) stacks = $seatCount seats, $($allScenarios.Count) scenarios$sliceNote"
 $seats = [System.Collections.Generic.List[object]]::new()
 $done = 0
+$position = 0
 foreach ($family in $families) {
     foreach ($withPstn in $pstnStates) {
         foreach ($shape in $shapes) {
             foreach ($stack in $stacks) {
+                # Before any work on the seat: a seat of another slice costs nothing here, and no per-seat counter below moves for it.
+                $thisPosition = $position; $position++
+                if (($thisPosition % $sliceCount) -ne $sliceIndex) { continue }
                 $skus = [string[]]@($stack)
                 $built = New-SweepContext -Skus $skus -Shape $shape
                 $ctx = $built.Ctx
@@ -928,11 +948,20 @@ foreach ($family in $families) {
                         category = [string]$r.Category; textHash = (Get-SweepTextHash -Text ([string]$r.Text))
                     })
                 }
+                # The licence ledger (SeatSweep.Compare.psm1, Get-SweepLedger) checks the money the cards book against each licence
+                # against what that licence costs: each held part number's annual price, from this tree's catalogue (the price the
+                # cards themselves read), summed when the stack holds a part number twice.
+                $skuAnnual = [ordered]@{}
+                foreach ($s in $skus) {
+                    $price = [math]::Round([decimal](Get-SkuMonthlyPrice $s) * 12, 2)
+                    if ($skuAnnual.Contains($s)) { $skuAnnual[$s] = [decimal]$skuAnnual[$s] + $price } else { $skuAnnual[$s] = $price }
+                }
                 $seats.Add([ordered]@{
                     seat = "$family/pstn=$withPstn/$shape/$($skus -join '+')"
                     family = $family; pstn = $withPstn; shape = $shape; stack = ($skus -join '+')
                     disabledPlans = $seatDisabled
                     annual = [decimal]$ctx.AnnualCost
+                    skuAnnual = $skuAnnual
                     unassessedClaimed = $claimedUnassessed
                     rowSav = [decimal]$row.'Estimated Annual Savings (EUR)'
                     rowComp = [decimal]$row.'Estimated Compliance Cost (EUR)'
@@ -943,7 +972,7 @@ foreach ($family in $families) {
                     recs = $recList.ToArray()
                 })
                 $done++
-                if (($done % 500) -eq 0) { Write-Host "[$Label] $done / $seatCount seats ($([int]$stopwatch.Elapsed.TotalSeconds) s)" }
+                if (($done % 500) -eq 0) { Write-Host "[$Label] $done / $sliceSeats seats ($([int]$stopwatch.Elapsed.TotalSeconds) s)" }
             }
         }
     }
@@ -970,6 +999,7 @@ $run = [ordered]@{
         licenseStateResolver = $licenseStateResolver
         licenseStateSeats = $licenseStateSeats
         tenantDataSeats = $tenantDataSeats
+        slice = [ordered]@{ index = $sliceIndex; count = $sliceCount; gridSeats = $seatCount }
     }
     scenarios = $scenarioInfo.ToArray()
     files = $files

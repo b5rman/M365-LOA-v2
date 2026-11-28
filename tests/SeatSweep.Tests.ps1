@@ -20,6 +20,13 @@ BeforeAll {
     $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $script:toolsDir = Join-Path $script:repoRoot 'tools'
     Import-Module (Join-Path $script:toolsDir 'SeatSweep.Compare.psm1') -Force
+    # ConvertTo-StableDecimal (Helpers.psm1) reads the run JSON's money (doubles after ConvertFrom-Json) the .NET 10 way. Without
+    # -Force, and only when it is missing: an import of a Helpers already in the session would reset its module-scope catalogue
+    # for every later test (the reason below for parsing Helpers, never importing it), while a first import has nothing to
+    # reset. Before this, the file passed only when an earlier test file in the same shard had loaded Helpers.
+    if (-not (Get-Command ConvertTo-StableDecimal -ErrorAction SilentlyContinue)) {
+        Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -DisableNameChecking -WarningAction SilentlyContinue
+    }
 
     # -- test-only run builders: the JSON shape the worker emits, as in-memory objects --
     function script:New-SwRec {
@@ -43,7 +50,8 @@ BeforeAll {
         # -UnassessedClaimed $null (the default) OMITS the seat's unassessedClaimed field, the shape of a run written before the claim existed.
         param([string]$Family = 'Enterprise', [bool]$Pstn = $true, [string]$Shape = 'gMbx',
               [string]$Stack = 'SPE_E3', [decimal]$Annual = 462, [decimal]$RowSav = 0,
-              [decimal]$RowComp = 0, [string]$Primary = '', [string]$Tier = '', [object[]]$Recs = @(), [object]$UnassessedClaimed = $null)
+              [decimal]$RowComp = 0, [string]$Primary = '', [string]$Tier = '', [object[]]$Recs = @(), [object]$UnassessedClaimed = $null,
+              [System.Collections.IDictionary]$SkuAnnual = $null)
         $recs = @($Recs)
         $tags = @($recs | ForEach-Object { $_.tag })
         $bd = @($recs | Where-Object { $_.savings -gt 0 } | ForEach-Object { '{0}={1:0.00}' -f $_.tag, $_.savings })
@@ -54,6 +62,8 @@ BeforeAll {
             recs = $recs
         }
         if ($null -ne $UnassessedClaimed) { $seat['unassessedClaimed'] = (ConvertTo-StableDecimal $UnassessedClaimed) }
+        # -SkuAnnual $null (the default) OMITS the per-licence prices, the shape of a run written before the licence ledger.
+        if ($null -ne $SkuAnnual) { $seat['skuAnnual'] = [PSCustomObject]$SkuAnnual }
         return [PSCustomObject]$seat
     }
     function script:New-SwRun {
@@ -473,6 +483,120 @@ Describe 'Compare-SeatSweepRuns -- co-fired removal claims in the matrix guard''
         $keys = @($script:d3.cofire.newPairKeys)
         @($keys | Where-Object { $_.key -eq 'GUEST_REVIEW -> SWEEP_MUTANT' })[0].count | Should -Be 1
         @($keys | Where-Object { $_.key -eq 'NO_ACTIVITY -> SWEEP_MUTANT' })[0].count | Should -Be 1
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- the licence ledger (report only)' {
+    # Per account and licence: the booked Tier 2 cards that name a licence (FlaggedSkus), grouped where they name a common
+    # one, against what those licences cost on the seat (the worker's skuAnnual). Planted: the #421 shape (085's consolidation
+    # and 105's swap both booking against one Teams Phone licence) as an over-claim; 135's netting beside FRONTLINE as a shared
+    # claim within the price (correct by design, listed for review); two Tier 1 rows, one booked and one at 0 (out of scope: the
+    # row builder books its Tier 1 figure alone); a card
+    # without FlaggedSkus (unattributed); a card naming a licence the seat does not hold; three cards chained through two licences.
+    BeforeAll {
+        $e3 = 476.04d
+        $phone = [ordered]@{ SPE_E3 = $e3; MCOEV = 96.00d }
+        $swap = New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings 74.40d -FlaggedSkus 'MCOEV'
+        $suite = New-SwRec -Tag 'SUITE_INVERSION' -Savings 47.04d -FlaggedSkus 'MCOEV'
+        $front = New-SwRec -Tag 'FRONTLINE' -Savings 302.76d -FlaggedSkus 'SPE_E3'
+        $fwd = New-SwRec -Tag 'FORWARDING_MAILBOX' -Savings 173.28d -FlaggedSkus 'SPE_E3'
+        $dorm = New-SwRec -Tag 'DORMANT' -Tier 1 -Savings $e3
+        # A Tier 1 card at 0 (050's exact-zero right-size hatch): Build-UserRow still overrides the Tier 2 sum, so the row is out of scope.
+        $zeroT1 = New-SwRec -Tag 'NO_ACTIVITY' -Tier 1 -Savings 0 -Priority 50 -Hatch '0'
+        $x = New-SwRec -Tag 'XTWICE' -Savings $e3 -FlaggedSkus 'SPE_E3'
+        $y = New-SwRec -Tag 'YTWICE' -Savings $e3 -FlaggedSkus 'SPE_E3'
+        $nostamp = New-SwRec -Tag 'NOSTAMP' -Savings 50d
+        $unheld = New-SwRec -Tag 'UNHELD' -Savings 10d -FlaggedSkus 'VISIOCLIENT'
+        $chainA = New-SwRec -Tag 'CHAIN_A' -Savings 100d -FlaggedSkus 'SKU1'
+        $chainB = New-SwRec -Tag 'CHAIN_B' -Savings 100d -FlaggedSkus 'SKU1,SKU2'
+        $chainC = New-SwRec -Tag 'CHAIN_C' -Savings 100d -FlaggedSkus 'SKU2'
+        $seats = {
+            param([bool]$Candidate)
+            @(
+                (New-SwSeat -Shape 'phone' -Stack 'SPE_E3+MCOEV' -SkuAnnual $phone -Recs $(if ($Candidate) { @($swap, $suite) } else { @($swap) }))
+                (New-SwSeat -Shape 'fwd' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($front, $fwd))
+                (New-SwSeat -Shape 'tier1' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($dorm, $x, $y))
+                (New-SwSeat -Shape 'tier1zero' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($zeroT1, $x, $y))
+                (New-SwSeat -Shape 'nostamp' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs @($nostamp))
+                (New-SwSeat -Shape 'unheld' -SkuAnnual ([ordered]@{ SPE_E3 = $e3 }) -Recs $(if ($Candidate) { @($unheld) } else { @() }))
+                (New-SwSeat -Shape 'chain' -Stack 'SKU1+SKU2' -SkuAnnual ([ordered]@{ SKU1 = 150d; SKU2 = 140d }) -Recs @($chainA, $chainB, $chainC))
+            )
+        }
+        $base = New-SwRun -Label 'base' -Seats (& $seats $false) -Files $script:swFiles -Scenarios $script:swScenarios
+        $cand = New-SwRun -Label 'cand' -Seats (& $seats $true) -Files $script:swFiles -Scenarios $script:swScenarios
+        $script:ld = Compare-Sw -Baseline $base -Candidate $cand
+        $script:ldMd = Format-SeatSweepMarkdown -Diff $script:ld
+    }
+    It 'reports the planted over-claim (two cards on one Teams Phone licence above its price) as new on the candidate, in its own line' {
+        @($script:ld.ledger.newOverClaims).Count | Should -Be 1
+        $script:ld.ledger.newOverClaims[0].line | Should -BeExactly 'Enterprise/pstn=True/phone/SPE_E3+MCOEV: SUITE_INVERSION=47.04 + TEAMS_PHONE_RIGHTSIZE=74.40 on MCOEV books 121.44 against 96.00'
+        @($script:ld.ledger.newOverClaimPatterns)[0].pattern | Should -BeExactly 'SUITE_INVERSION + TEAMS_PHONE_RIGHTSIZE on MCOEV'
+        @($script:ld.ledger.baseline.overClaims | Where-Object { $_.seat -like '*/phone/*' }).Count | Should -Be 0 -Because 'the swap alone (74.40 of 96.00) is within the price'
+    }
+    It 'lists a netting pair within the price as a shared claim on both runs, never as an over-claim or as new' {
+        $line = 'Enterprise/pstn=True/fwd/SPE_E3: FORWARDING_MAILBOX=173.28 + FRONTLINE=302.76 share SPE_E3, 476.04 within 476.04'
+        @($script:ld.ledger.baseline.shared | ForEach-Object line) | Should -Contain $line
+        @($script:ld.ledger.candidate.shared | ForEach-Object line) | Should -Contain $line
+        @($script:ld.ledger.newShared | Where-Object { $_.seat -like '*/fwd/*' }).Count | Should -Be 0
+        @($script:ld.ledger.candidate.overClaims | Where-Object { $_.seat -like '*/fwd/*' }).Count | Should -Be 0
+    }
+    It 'leaves a row with a Tier 1 card out of scope, a booked one or one at 0, even where two Tier 2 cards would claim its licence twice' {
+        $script:ld.ledger.candidate.exemptTier1Rows | Should -Be 2
+        @($script:ld.ledger.candidate.overClaims + $script:ld.ledger.candidate.shared | Where-Object { $_.seat -like '*/tier1/*' }).Count | Should -Be 0
+        # The row builder overrides on any Tier 1 card, so the Tier 2 money beside one at 0 never reaches the row (Codex, #429).
+        @($script:ld.ledger.candidate.overClaims + $script:ld.ledger.candidate.shared | Where-Object { $_.seat -like '*/tier1zero/*' }).Count | Should -Be 0
+    }
+    It 'returns every pattern list as an array, empty or of one, in memory and in seat-sweep.json (Bugbot, #429)' {
+        foreach ($name in @('newOverClaimPatterns', 'newSharedPatterns', 'candidateOverClaimPatterns', 'candidateSharedPatterns')) {
+            ($script:ld.ledger.$name -is [array]) | Should -BeTrue -Because "$name is a list, whatever it holds"
+        }
+        $script:ld.ledger.newOverClaimPatterns.Count | Should -Be 1 -Because 'non-vacuity: a list of one'
+        $script:ld.ledger.newSharedPatterns.Count | Should -Be 0 -Because 'non-vacuity: an empty list'
+        $json = $script:ld.ledger | ConvertTo-Json -Depth 12
+        $json | Should -Match '"newSharedPatterns":\s*\[\s*\]'
+        $json | Should -Match '"newOverClaimPatterns":\s*\[\s*\{'
+    }
+    It 'counts the money of a card without FlaggedSkus as unattributed, and the share of booked money it can see' {
+        $c = $script:ld.ledger.candidate
+        $c.unattributed | Should -Be 50d
+        $c.booked | Should -Be ($c.attributed + $c.unattributed)
+        $c.attributed | Should -Be (74.40d + 47.04d + 302.76d + 173.28d + 10d + 300d)
+        $c.attributedPercent | Should -Be ([math]::Round($c.attributed / $c.booked * 100, 1))
+    }
+    It 'reports a card naming a licence the seat does not hold as unheld only, not as an over-claim at price 0' {
+        @($script:ld.ledger.newUnheld).Count | Should -Be 1
+        $script:ld.ledger.newUnheld[0].line | Should -BeExactly 'Enterprise/pstn=True/unheld/SPE_E3: UNHELD names VISIOCLIENT, which the seat does not hold'
+        @($script:ld.ledger.candidate.overClaims | Where-Object { $_.seat -like '*/unheld/*' }).Count | Should -Be 0
+    }
+    It 'groups cards that name a common licence transitively (A-SKU1, B-SKU1+SKU2, C-SKU2: one group against both prices)' {
+        $chain = @($script:ld.ledger.candidate.overClaims | Where-Object { $_.seat -like '*/chain/*' })
+        $chain.Count | Should -Be 1
+        $chain[0].line | Should -BeExactly 'Enterprise/pstn=True/chain/SKU1+SKU2: CHAIN_A=100.00 + CHAIN_B=100.00 + CHAIN_C=100.00 on SKU1,SKU2 books 300.00 against 290.00'
+        @($script:ld.ledger.newOverClaims | Where-Object { $_.seat -like '*/chain/*' }).Count | Should -Be 0 -Because 'it is on the baseline too: inventory, not new'
+    }
+    It 'prints the ledger section with its table and the new over-claim line' {
+        $script:ldMd | Should -Match '## Licence ledger \(report only: it does not change the verdict\)'
+        $script:ldMd | Should -Match '\| Over-claims \(a group books more than its licences cost\) \| 1 \| 2 \| 1 \|'
+        $script:ldMd.Contains('SUITE_INVERSION=47.04 + TEAMS_PHONE_RIGHTSIZE=74.40 on MCOEV books 121.44 against 96.00') | Should -BeTrue
+    }
+    It 'never changes the verdict: a run pair that differs only in a licence price gets a new over-claim and the verdict of the same pair without prices' {
+        $rec = New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings 74.40d -FlaggedSkus 'MCOEV'
+        $mk = { param($Label, $Prices) New-SwRun -Label $Label -Seats @(New-SwSeat -Shape 'phone' -Stack 'SPE_E3+MCOEV' -RowSav 74.40d -SkuAnnual $Prices -Recs @($rec)) -Files $script:swFiles -Scenarios $script:swScenarios }
+        $priced = Compare-Sw -Baseline (& $mk 'base' ([ordered]@{ SPE_E3 = 476.04d; MCOEV = 96d })) -Candidate (& $mk 'cand' ([ordered]@{ SPE_E3 = 476.04d; MCOEV = 60d }))
+        $unpriced = Compare-Sw -Baseline (& $mk 'base' $null) -Candidate (& $mk 'cand' $null)
+        @($priced.ledger.newOverClaims).Count | Should -Be 1 -Because 'non-vacuity: the cheaper licence makes the swap an over-claim'
+        $priced.invariants.verdict | Should -BeExactly $unpriced.invariants.verdict
+        @($priced.invariants.failures) | Should -Be @($unpriced.invariants.failures)
+        @($priced.invariants.reviewItems) | Should -Be @($unpriced.invariants.reviewItems)
+    }
+    It 'skips the amount checks on a run from before the ledger (no skuAnnual) and still lists the shared claims' {
+        $old = New-SwRun -Label 'old' -Seats @(New-SwSeat -Shape 'phone' -Recs @($swap, $suite)) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $old -Candidate $old
+        $d.ledger.candidate.pricesKnown | Should -BeFalse
+        @($d.ledger.candidate.overClaims).Count | Should -Be 0
+        @($d.ledger.candidate.shared).Count | Should -Be 1
+        $d.ledger.candidate.shared[0].line | Should -Match 'within unpriced$'
+        (Format-SeatSweepMarkdown -Diff $d) | Should -Match 'carries no licence prices'
     }
 }
 
@@ -2555,6 +2679,19 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dy
         $script:csCand = Get-Content (Join-Path $script:csOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-CsSeat { param($Run, [string]$Shape, [string]$Stack) @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
     }
+    It 'records each held licence''s annual price on the seat (skuAnnual), every licence the stack holds, Dynamics and tenant-level ones included' {
+        foreach ($stack in $script:csStacks) {
+            $seat = Get-CsSeat -Run $script:csCand -Shape 'nonGuestActive' -Stack $stack
+            $seat | Should -Not -BeNullOrEmpty -Because $stack
+            $names = @($seat.skuAnnual.PSObject.Properties.Name)
+            ($names -join '+') | Should -BeExactly $stack -Because 'one entry per held part number, in stack order'
+        }
+        $e3 = Get-CsSeat -Run $script:csCand -Shape 'nonGuestActive' -Stack 'SPE_E3'
+        (ConvertTo-StableDecimal $e3.skuAnnual.SPE_E3) | Should -Be (ConvertTo-StableDecimal $e3.annual) -Because 'a one-licence seat costs that licence'
+        $ins = Get-CsSeat -Run $script:csCand -Shape 'nonGuestActive' -Stack 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE'
+        (ConvertTo-StableDecimal $ins.skuAnnual.DYN365_CUSTOMER_INSIGHTS_BASE) | Should -BeGreaterThan 0 -Because 'the ledger needs the price of a licence the seat cost leaves out'
+    }
+
     It 'records which tree applied the split: the copy without the predicates none, the current tree tree' {
         $script:csBase.grid.costSplitResolver | Should -Be 'none'
         $script:csCand.grid.costSplitResolver | Should -Be 'tree'
@@ -2763,6 +2900,40 @@ Describe 'Invoke-SeatSweep.ps1 -- the same tree swept twice' {
         $script:e2e = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false -Shapes $script:e2eShapes -Stacks $script:e2eStacks `
             -OutputDirectory $script:e2eOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru
+        # The same subset with three workers per tree: 8 seats split 3 + 3 + 2, so an uneven last slice is covered.
+        $script:e2eSlicedOut = Join-Path $TestDrive 'identity-sliced'
+        $script:e2eSliced = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $false -Shapes $script:e2eShapes -Stacks $script:e2eStacks `
+            -OutputDirectory $script:e2eSlicedOut -BaselineLabel 'left' -CandidateLabel 'right' -WorkersPerTree 3 -PassThru
+    }
+    It 'with -WorkersPerTree 3, puts each tree back together seat for seat as the run one worker writes, in the grid''s order' {
+        foreach ($side in @('baseline', 'candidate')) {
+            $whole = Get-Content (Join-Path $script:e2eOut "run-$side.json") -Raw | ConvertFrom-Json
+            $merged = Get-Content (Join-Path $script:e2eSlicedOut "run-$side.json") -Raw | ConvertFrom-Json
+            ($merged.seats | ConvertTo-Json -Depth 8 -Compress) | Should -BeExactly ($whole.seats | ConvertTo-Json -Depth 8 -Compress) -Because "the $side seats, their order included, do not depend on the worker count"
+            ($merged.scenarios | ConvertTo-Json -Depth 6 -Compress) | Should -BeExactly ($whole.scenarios | ConvertTo-Json -Depth 6 -Compress)
+            ($merged.files | ConvertTo-Json -Compress) | Should -BeExactly ($whole.files | ConvertTo-Json -Compress)
+            $merged.scenarioErrors | Should -Be $whole.scenarioErrors
+            $merged.grid.seats | Should -Be 8
+            $merged.grid.slices | Should -Be 3
+            $merged.grid.tenantDataSeats | Should -Be $whole.grid.tenantDataSeats
+            $merged.grid.disabledPlanSeats | Should -Be $whole.grid.disabledPlanSeats
+        }
+        $script:e2eSliced.seatsCompared | Should -Be 8
+        $script:e2eSliced.invariants.verdict | Should -Be 'PASS'
+    }
+    It 'runs three workers per tree, each on its own share of the seats (3 + 3 + 2), and keeps their runs and logs apart' {
+        $counts = foreach ($i in 1..3) {
+            $slice = Get-Content (Join-Path $script:e2eSlicedOut "run-candidate-$i.json") -Raw | ConvertFrom-Json
+            $slice.grid.slice.index | Should -Be ($i - 1)
+            $slice.grid.slice.count | Should -Be 3
+            @($slice.seats).Count
+        }
+        $counts | Should -Be @(3, 3, 2)
+        foreach ($side in @('baseline', 'candidate')) { foreach ($i in 1..3) { Test-Path (Join-Path $script:e2eSlicedOut "worker-$side-$i.log") | Should -BeTrue } }
+        @($script:e2eSliced.outputs.candidateLog).Count | Should -Be 3
+        $script:e2eSliced.outputs.candidateRun | Should -Be (Join-Path $script:e2eSlicedOut 'run-candidate.json')
+        $script:e2e.outputs.candidateLog | Should -BeOfType ([string]) -Because 'one worker per tree keeps the single log path of every earlier run'
     }
     It 'sweeps the filtered grid on both sides with the expected seat count' {
         $script:e2e.meta.baseline.seats | Should -Be 8
@@ -3494,6 +3665,88 @@ Describe 'Compare-SeatSweepRuns -- generatedUtc survives the ConvertFrom-Json Da
         $run.generatedUtc.GetType().Name | Should -Be 'DateTime' -Because 'ConvertFrom-Json re-types the ISO string; the fixture must carry that shape'
         $d = Compare-Sw -Baseline $run -Candidate $run
         $d.meta.baseline.generatedUtc | Should -Be $iso
+    }
+}
+
+Describe 'Merge-SeatSweepSlices -- N slices of one tree become the run one worker writes' {
+    BeforeAll {
+        # Slice i of n holds grid positions i, i + n, ...; the seat ids name their grid position.
+        function script:New-SwSlice {
+            param([int]$Index, [int]$Count, [int]$GridSeats, [string[]]$TraitKeys = @(), [int]$TenantDataSeats = 0, [int]$Errors = 0,
+                  [double]$Elapsed = 1, [string]$Generated = '2026-11-28T10:00:00.0000000Z', [string]$Label = 'tree', [object]$Files = $null)
+            $seats = @(for ($k = $Index; $k -lt $GridSeats; $k += $Count) { [ordered]@{ seat = "s$k"; rowSav = [decimal]$k; recs = @() } })
+            if ($null -eq $Files) { $Files = [ordered]@{ 'scenarios/010-A.ps1' = 'aa' } }
+            return [ordered]@{
+                schema = 1; label = $Label; root = '/tree'; generatedUtc = $Generated; elapsedSeconds = $Elapsed; scenarioErrors = $Errors
+                grid = [ordered]@{
+                    path = 'grid.psd1'; families = @('Enterprise'); pstn = @($false); shapes = 7; stacks = 1; seats = $seats.Count; filtered = $true
+                    unsupportedTraitKeys = $TraitKeys; disabledPlanResolver = 'tree'; disabledPlanSeats = 0; licenseOffMapResolver = 'tree'; licenseOffMapSeats = 0
+                    effectiveSetResolver = 'tree'; unknownSkuResolver = 'tree'; costSplitResolver = 'tree'; licenseStateResolver = 'tree'; licenseStateSeats = 0
+                    tenantDataSeats = $TenantDataSeats
+                    slice = [ordered]@{ index = $Index; count = $Count; gridSeats = $GridSeats }
+                }
+                scenarios = @([ordered]@{ file = '010-A.ps1'; tag = 'A'; priority = 10; tier = 2; emits = @('A') })
+                files = $Files
+                seats = $seats
+            }
+        }
+    }
+    It 'interleaves the seats back into the grid''s order (7 seats in 3 slices: 3 + 2 + 2)' {
+        $m = Merge-SeatSweepSlices -Runs @((New-SwSlice 0 3 7), (New-SwSlice 1 3 7), (New-SwSlice 2 3 7))
+        @($m.seats | ForEach-Object { $_.seat }) | Should -Be @('s0', 's1', 's2', 's3', 's4', 's5', 's6')
+        $m.grid.seats | Should -Be 7
+        $m.grid.slices | Should -Be 3
+        $m.grid.PSObject.Properties.Name | Should -Not -Contain 'slice' -Because 'the merged run is the whole tree, not a slice of it'
+    }
+    It 'sums the per-seat counters and the scenario errors, unites the trait keys, keeps the longest elapsed time and the latest stamp' {
+        $m = Merge-SeatSweepSlices -Runs @(
+            (New-SwSlice 0 2 5 -TraitKeys @('t.B') -TenantDataSeats 2 -Errors 1 -Elapsed 10 -Generated '2026-11-28T10:00:00.0000000Z'),
+            (New-SwSlice 1 2 5 -TraitKeys @('t.A', 't.B') -TenantDataSeats 3 -Errors 2 -Elapsed 12 -Generated '2026-11-28T10:05:00.0000000Z'))
+        $m.grid.tenantDataSeats | Should -Be 5
+        $m.scenarioErrors | Should -Be 3
+        @($m.grid.unsupportedTraitKeys) | Should -Be @('t.A', 't.B')
+        $m.elapsedSeconds | Should -Be 12
+        $m.generatedUtc | Should -Be '2026-11-28T10:05:00.0000000Z'
+        $m.grid.disabledPlanResolver | Should -Be 'tree' -Because 'what the tree decides is carried over'
+    }
+    It 'keeps the latest stamp in its round-trip form after the JSON round trip, chosen by time across a year boundary (Codex, #431)' {
+        # As Invoke-SeatSweep reads the slices: ConvertFrom-Json turns the stamps into [DateTime] values.
+        $read = { param($run) $run | ConvertTo-Json -Depth 8 | ConvertFrom-Json }
+        $m = Merge-SeatSweepSlices -Runs @(
+            (& $read (New-SwSlice 0 2 4 -Generated '2026-12-31T23:59:00.1234567Z')),
+            (& $read (New-SwSlice 1 2 4 -Generated '2027-01-01T00:01:00.7654321Z')))
+        $m.generatedUtc | Should -BeExactly '2027-01-01T00:01:00.7654321Z' -Because 'a text order of the default DateTime string (12/31/2026 after 01/01/2027) would keep the older one, and lose the Z and the fraction'
+    }
+    It 'refuses slices that are not one tree in order: <Case>' -ForEach @(
+        @{ Case = 'a slice out of place'; Make = { @((New-SwSlice 1 2 4), (New-SwSlice 0 2 4)) }; Pattern = 'is slice 2 of 2, expected slice 1' }
+        @{ Case = 'a slice of another split'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 3 4)) }; Pattern = 'is slice 2 of 3' }
+        @{ Case = 'another tree''s file hashes'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 2 4 -Files ([ordered]@{ 'scenarios/010-A.ps1' = 'bb' }))) }; Pattern = "differs from slice 1 in 'files'" }
+        @{ Case = 'another label'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 2 4 -Label 'other')) }; Pattern = "differs from slice 1 in 'label'" }
+        @{ Case = 'a grid of another size'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 2 6)) }; Pattern = 'grid of a different size' }
+    ) {
+        { Merge-SeatSweepSlices -Runs (& $Make) } | Should -Throw -ExpectedMessage "*$Pattern*"
+    }
+    It 'refuses a slice that holds more or fewer seats than its share' {
+        $short = New-SwSlice 1 2 5
+        $short.seats = @($short.seats[0])
+        { Merge-SeatSweepSlices -Runs @((New-SwSlice 0 2 5), $short) } | Should -Throw -ExpectedMessage '*holds 1 seats, its share of 5 is 2*'
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 and the worker -- the slice settings are checked before any work' {
+    It 'refuses -WorkersPerTree <Value> at parameter binding' -ForEach @(@{ Value = 0 }, @{ Value = 65 }) {
+        { & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -WorkersPerTree $Value -OutputDirectory (Join-Path $TestDrive 'never') } |
+            Should -Throw -ExpectedMessage '*WorkersPerTree*'
+    }
+    It 'the worker refuses slice <Index> of <Count> before it imports anything' -ForEach @(@{ Index = 3; Count = 3 }, @{ Index = -1; Count = 2 }, @{ Index = 0; Count = 0 }) {
+        $jobPath = Join-Path $TestDrive "bad-slice-$Index-$Count.json"
+        $job = [ordered]@{ Root = (Join-Path $TestDrive 'no-tree'); GridPath = 'x'; OutPath = (Join-Path $TestDrive 'x.json'); Label = 'x'; ScannerPath = 'x'
+            Families = @(); PstnData = @(); Shapes = @(); Stacks = @(); SliceIndex = $Index; SliceCount = $Count }
+        [System.IO.File]::WriteAllText($jobPath, ($job | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+        # In its own pwsh, as the orchestrator runs it: the worker sets $PSStyle.OutputRendering, which would leak into this session.
+        $out = & pwsh -NoProfile -NonInteractive -File (Join-Path $script:toolsDir 'SeatSweep.Worker.ps1') -JobPath $jobPath 2>&1
+        $LASTEXITCODE | Should -Not -Be 0
+        ($out | Out-String) | Should -Match 'Invalid slice'
     }
 }
 
