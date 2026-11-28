@@ -569,7 +569,9 @@ function Build-RemediationPlan {
             $skuSave = [decimal]($avail * $price * 12)
             $poolSavings += $skuSave
             # "unassigned" lives on the modal's column header now, not every row (2026-07-13, Bruno ask)
-            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = "$avail seat(s)"; SavingsEUR = $skuSave })
+            # A licence with seats left out says how many are unassigned in all, so the paid count is not read as every one.
+            $seatText = if ($paidPool.NotCounted -gt 0) { "$avail paid of $($paidPool.Available) seat(s)" } else { "$avail seat(s)" }
+            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = $seatText; SavingsEUR = $skuSave })
             # The paid renewal date: the end of a trial is no deadline for a true-down.
             if ("$($s.'Subscription Status')" -eq 'Enabled' -and $paidPool.PaidRenewal) {
                 $dt = [datetime]::MinValue

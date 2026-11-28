@@ -29,18 +29,44 @@ BeforeAll {
         $map
     }
     function script:New-PpSku {
-        param([string]$Sku = 'SPE_E3', [int]$Total, [int]$Consumed)
+        param([string]$Sku = 'SPE_E3', [int]$Total, [int]$Consumed, [int]$Warning = 0)
         [PSCustomObject]@{
             SkuPartNumber = $Sku; SkuId = [guid]::NewGuid().ToString(); AppliesTo = 'User'; CapabilityStatus = 'Enabled'
-            ConsumedUnits = $Consumed; PrepaidUnits = [PSCustomObject]@{ Enabled = $Total; Warning = 0; Suspended = 0 }
+            ConsumedUnits = $Consumed; PrepaidUnits = [PSCustomObject]@{ Enabled = ($Total - $Warning); Warning = $Warning; Suspended = 0 }
         }
+    }
+    # The Word report's .txt parse loop, cut from the shipped script and run under StrictMode as the script runs it.
+    function script:Read-PpTxt {
+        param([string]$Path)
+        $source = Get-Content -LiteralPath (Join-Path $script:ppRoot 'postprocess\M365-AssessmentDoc.ps1') -Raw -Encoding UTF8
+        $from = $source.IndexOf('$loaGroup =')
+        $groups = $source.Substring($from, $source.IndexOf("`n", $source.IndexOf('$loaAmount =', $from)) - $from)
+        $start = $source.IndexOf('function Get-LineValue([string]$line) {')
+        $end = $source.IndexOf('Override financial data from HTML heatmap')
+        if ($from -lt 0 -or $start -lt 0 -or $end -le $start) { throw 'the .txt parse loop anchors moved' }
+        $lines = @(Get-Content -LiteralPath $Path -Encoding UTF8)
+        $CustomerName = 'Contoso'
+        & ([scriptblock]::Create("Set-StrictMode -Version Latest`n" + $groups + "`n" + $source.Substring($start, $end - $start) + "`n`$result"))
+    }
+    # The Word report's POOL_SKUS override, cut from the shipped script.
+    function script:Read-PpPoolSkus {
+        param([string]$Html)
+        $source = Get-Content -LiteralPath (Join-Path $script:ppRoot 'postprocess\M365-AssessmentDoc.ps1') -Raw -Encoding UTF8
+        $start = $source.IndexOf("if (`$htmlContent -match 'const POOL_SKUS")
+        $end = $source.IndexOf("if (`$htmlContent -match 'const SUB_ALERTS")
+        if ($start -lt 0 -or $end -le $start) { throw 'the POOL_SKUS block anchors moved' }
+        $htmlContent = $Html
+        $deDE = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+        $result = @{ poolWaste = @{ items = @(); total = '' } }
+        & ([scriptblock]::Create("Set-StrictMode -Version Latest`n" + $source.Substring($start, $end - $start))) 6>$null
+        $result
     }
     # One SPE_E3 licence with the given paid and trial seats; the trial renews first.
     function script:New-PpTenant {
         param([int]$Paid, [int]$Trial, [int]$Consumed)
         $subs = @()
-        if ($Paid -gt 0) { $subs += New-PpSub -Seats $Paid -Next '2027-06-30T00:00:00Z' }
-        if ($Trial -gt 0) { $subs += New-PpSub -Seats $Trial -Trial $true -Next '2027-01-15T00:00:00Z' }
+        if ($Paid -gt 0) { $subs += New-PpSub -Seats $Paid -Next '2027-06-30T12:00:00Z' }
+        if ($Trial -gt 0) { $subs += New-PpSub -Seats $Trial -Trial $true -Next '2027-01-15T12:00:00Z' }
         @{ Skus = @(New-PpSku -Total ($Paid + $Trial) -Consumed $Consumed); Inventory = @{ LkpSubscription = (New-PpMap -Subscriptions $subs) } }
     }
     function script:New-PpUserRow {
@@ -99,7 +125,8 @@ Describe 'The lifecycle map splits active seats into paid and trial' {
     It 'counts an active subscription with no trial flag as neither paid nor trial: <Name>' -ForEach @(
         @{ Name = 'flag absent'; Sub = @{ skuPartNumber = 'SPE_E3'; status = 'Enabled'; totalLicenses = 4 } }
         @{ Name = 'flag null'; Sub = @{ skuPartNumber = 'SPE_E3'; status = 'Enabled'; totalLicenses = 4; isTrial = $null } }
-        @{ Name = 'flag as text'; Sub = @{ skuPartNumber = 'SPE_E3'; status = 'Enabled'; totalLicenses = 4; isTrial = 'False' } }
+        @{ Name = 'flag as the text False'; Sub = @{ skuPartNumber = 'SPE_E3'; status = 'Enabled'; totalLicenses = 4; isTrial = 'False' } }
+        @{ Name = 'flag as a number'; Sub = @{ skuPartNumber = 'SPE_E3'; status = 'Enabled'; totalLicenses = 4; isTrial = 0 } }
         @{ Name = 'seat count absent'; Sub = @{ skuPartNumber = 'SPE_E3'; status = 'Enabled'; isTrial = $false } }
     ) {
         $map = New-PpMap -Subscriptions @($Sub)
@@ -113,9 +140,9 @@ Describe 'The lifecycle map splits active seats into paid and trial' {
         $map['SPE_E3'].PaidLicenses | Should -Be 5
     }
     It 'keeps the earliest paid renewal apart from an earlier trial date, in either order' -ForEach @(@{ Order = 'paid first' }, @{ Order = 'trial first' }) {
-        $paidLate = New-PpSub -Seats 5 -Next '2027-09-30T00:00:00Z'
-        $paidSoon = New-PpSub -Seats 5 -Next '2027-06-30T00:00:00Z'
-        $trial = New-PpSub -Seats 5 -Trial $true -Next '2027-01-15T00:00:00Z'
+        $paidLate = New-PpSub -Seats 5 -Next '2027-09-30T12:00:00Z'
+        $paidSoon = New-PpSub -Seats 5 -Next '2027-06-30T12:00:00Z'
+        $trial = New-PpSub -Seats 5 -Trial $true -Next '2027-01-15T12:00:00Z'
         $subs = if ($Order -eq 'paid first') { @($paidLate, $paidSoon, $trial) } else { @($trial, $paidSoon, $paidLate) }
         $map = New-PpMap -Subscriptions $subs
         $map['SPE_E3'].PaidNextLifecycle | Should -Match '^2027-06-30'
@@ -178,6 +205,13 @@ Describe 'Get-LoaPaidPool from the Graph inventory' {
         $pool.PaidAvailable | Should -Be $Expected
         $pool.NotCounted | Should -Be $Excluded
     }
+    It 'counts seats in the Warning state on both sides of the reconciliation' {
+        $map = New-PpMap -Subscriptions @((New-PpSub -Seats 20), (New-PpSub -Seats 5 -Status 'Warning'))
+        $tenant = @{ Skus = @(New-PpSku -Total 25 -Warning 5 -Consumed 22); Inventory = @{ LkpSubscription = $map } }
+        $tenant.Skus[0].PrepaidUnits.Warning | Should -Be 5 -Because 'non-vacuity: the licence holds Warning units'
+        $row = @(Get-PpSummary -Tenant $tenant | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' })
+        $row[0].Category | Should -BeExactly 'Microsoft 365 E3 (3/25 unassigned)'
+    }
     It 'counts the paid seats of a licence whose trial has expired' {
         $map = New-PpMap -Subscriptions @((New-PpSub -Seats 20), (New-PpSub -Seats 25 -Trial $true -Status 'Suspended'))
         $pool = Get-LoaPaidPool -Total 20 -Consumed 17 -Subscription $map['SPE_E3']
@@ -210,6 +244,9 @@ Describe 'Get-LoaPaidPool from the Graph inventory' {
 }
 
 Describe 'Get-LoaPaidPool from an exported inventory row' {
+    It 'reads the trial cell whatever its casing, as a re-saved file writes it' {
+        (Get-LoaPaidPool -InventoryRow (New-PpRow @{ 'Is Trial' = 'FALSE' })).PaidAvailable | Should -Be 8
+    }
     It 'an older export with a live subscription and no trial flag set counts every unassigned seat' -ForEach @(
         @{ Status = 'Enabled' }, @{ Status = 'Warning' }, @{ Status = 'Active' }
     ) {
@@ -335,7 +372,7 @@ Describe 'The executive summary books the paid pool only' {
         $rows = Get-PpSummary -Tenant $tenant -Users $users
         $pool = @($rows | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' })
         $pool.Count | Should -Be 1
-        $pool[0].Category | Should -BeExactly 'Microsoft 365 E3 (3/25 unassigned paid)'
+        $pool[0].Category | Should -BeExactly 'Microsoft 365 E3 (3/25 unassigned paid, 8 unassigned in all)'
         $pool[0].Users | Should -Be 3
         ConvertTo-StableDecimal $pool[0].'Annual Amount (EUR)' | Should -Be 1428.12d
         Get-PpOverview $rows 'Total Annual M365 Spend' | Should -Be 1904.16d
@@ -367,9 +404,45 @@ Describe 'The executive summary books the paid pool only' {
             $text | Should -Match ([regex]::Escape('Microsoft 365 E3: 25 seat(s) -- the licence also has 25 trial seat(s)'))
         } else {
             $amount = (1428.12d).ToString('N2')
-            $text | Should -Match ([regex]::Escape("Microsoft 365 E3: 3/25 unassigned paid (12%) -- $([char]0x20AC)$amount/yr"))
+            $text | Should -Match ([regex]::Escape("Microsoft 365 E3: 3/25 unassigned paid, 8 unassigned in all (12%) -- $([char]0x20AC)$amount/yr"))
             $text | Should -Match ([regex]::Escape('Microsoft 365 E3: 5 seat(s) -- the licence also has 5 trial seat(s)'))
         }
+    }
+}
+
+Describe 'The text summary through the Word report parser' {
+    It 'reads <Name>' -ForEach @(
+        @{ Name = 'the paid part of a mixed licence'; Paid = 20; Trial = 5; Consumed = 17; Seats = '3 paid of 8 / 25'; Amount = '1428.12' }
+        @{ Name = 'a licence whose every seat is paid'; Paid = 25; Trial = 0; Consumed = 17; Seats = '8/25'; Amount = '3808.32' }
+        @{ Name = 'no pool item for trial seats alone'; Paid = 0; Trial = 25; Consumed = 0; Seats = ''; Amount = '' }
+    ) {
+        $tenant = New-PpTenant -Paid $Paid -Trial $Trial -Consumed $Consumed
+        $users = @(New-PpUserRow)
+        $folder = Join-Path $TestDrive "word-$Paid-$Trial"
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $previous = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [cultureinfo]::InvariantCulture
+            $summary = Get-PpSummary -Tenant $tenant -Users $users
+            $null = Export-OptimizationSummaryText -UserRows $users -SummaryRows $summary -OutputFolder $folder -Timestamp '20990101_000000' -SkuInventoryData $tenant.Inventory -SubscribedSkus $tenant.Skus
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $previous }
+        $parsed = Read-PpTxt (Join-Path $folder 'M365_OptimizationSummary_20990101_000000.txt')
+        $items = @($parsed.poolWaste.items)
+        if (-not $Seats) { $items.Count | Should -Be 0; return }
+        $items.Count | Should -Be 1
+        $items[0].sku | Should -BeExactly 'Microsoft 365 E3'
+        $items[0].seats | Should -BeExactly $Seats
+        ($items[0].amount -replace '[^\d.]', '') | Should -BeExactly $Amount
+    }
+    It 'writes a licence name that carries a section word with a hyphen in the capacity block' {
+        Mock -ModuleName SummaryEngine Resolve-SkuFriendlyName { 'Contacts Tier 1 Pack' }
+        $tenant = New-PpTenant -Paid 0 -Trial 25 -Consumed 0
+        $users = @(New-PpUserRow)
+        $folder = Join-Path $TestDrive 'word-name'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $null = Export-OptimizationSummaryText -UserRows $users -SummaryRows (Get-PpSummary -Tenant $tenant -Users $users) -OutputFolder $folder -Timestamp '20990101_000000' -SkuInventoryData $tenant.Inventory -SubscribedSkus $tenant.Skus
+        $text = Get-Content -LiteralPath (Join-Path $folder 'M365_OptimizationSummary_20990101_000000.txt') -Raw -Encoding UTF8
+        $text | Should -Match ([regex]::Escape('Contacts Tier-1 Pack: 25 seat(s) -- the licence also has 25 trial seat(s)'))
     }
 }
 
@@ -384,12 +457,27 @@ Describe 'The remediation plan trues down paid seats only' {
         $package = Get-PpPoolPackage (Get-PpPlan $rows)
         $package.Count | Should -Be 1
         $package[0].SavingsEUR | Should -Be 1428.12d
-        $package[0].Users[0].Dept | Should -BeExactly '3 seat(s)'
+        $package[0].Users[0].Dept | Should -BeExactly '3 paid of 8 seat(s)'
         $package[0].DeadlineDate | Should -BeExactly '30/06/2027'
+    }
+    It 'writes the plain seat count when every unassigned seat is paid' {
+        $rows = Export-PpInventory -Tenant (New-PpTenant -Paid 25 -Trial 0 -Consumed 17) -Folder (Join-Path $TestDrive 'plan-paid')
+        (Get-PpPoolPackage (Get-PpPlan $rows))[0].Users[0].Dept | Should -BeExactly '8 seat(s)'
+    }
+    It 'sorts a paid-of-all seat cell by the seats the row books' -Skip:(-not $script:ppHasNode) {
+        $page = Get-Content -LiteralPath (Join-Path $script:ppRoot 'postprocess\M365-RemediationPlan.ps1') -Raw -Encoding UTF8
+        $line = [regex]::Match($page, '(?m)^\s*var seatSort = .+;\s*$')
+        $line.Success | Should -BeTrue
+        $script = Join-Path $TestDrive 'seat-sort.js'
+        $js = "var cells = ['3 paid of 8 seat(s)', '12 seat(s)', '0 paid of 5 seat(s)'];`nconsole.log(JSON.stringify(cells.map(function (c) { var u = { Dept: c };`n" + $line.Value + "`nreturn seatSort; })));"
+        [System.IO.File]::WriteAllText($script, $js, [System.Text.UTF8Encoding]::new($false))
+        $out = (& node $script | Out-String)
+        $LASTEXITCODE | Should -Be 0
+        @($out | ConvertFrom-Json) | Should -Be @('3', '12', '0')
     }
 }
 
-Describe 'The dashboard reads a paid-part pool row' -Skip:(-not $script:ppHasNode) {
+Describe 'The dashboard reads a paid-part pool row' {
     BeforeAll {
         Import-Module (Join-Path $script:ppRoot 'modules\Classes.psm1') -Force -DisableNameChecking
         $folder = Join-Path $TestDrive 'heatmap'
@@ -412,6 +500,38 @@ Describe 'The dashboard reads a paid-part pool row' -Skip:(-not $script:ppHasNod
         $pool.Count | Should -Be 1
         $pool[0].sku | Should -BeExactly 'Microsoft 365 E3'
         $pool[0].unassigned | Should -Be 3
+        $pool[0].inAll | Should -Be 8
         ConvertTo-StableDecimal $pool[0].waste | Should -Be 1428.12d
+    }
+    It 'prints 3 paid of 8 in the pool window, and a plain count for a licence counting every seat' -Skip:(-not $script:ppHasNode) {
+        $functions = foreach ($name in 'poolSeats', 'showPoolModal') {
+            $match = [regex]::Match($script:ppHtml, "function $name\([^)]*\) \{[\s\S]*?\r?\n\}")
+            if (-not $match.Success) { throw "$name was not found in the rendered page" }
+            $match.Value
+        }
+        $poolJson = [regex]::Match($script:ppHtml, 'const POOL_SKUS\s*=\s*(\[.*\]);').Groups[1].Value
+        $js = "var box = { innerHTML: '' };`n" +
+            "var document = { getElementById: function (id) { return id === 'modal-content' ? box : { classList: { add: function () {} } }; } };`n" +
+            "function clearBackState() {}`nfunction escHtml(s) { return String(s); }`nfunction fmtEur(n) { return 'EUR ' + n; }`n" +
+            "var POOL_SKUS = $poolJson;`nPOOL_SKUS.push({ sku: 'Plain', unassigned: 4, waste: 1 });`n" + ($functions -join "`n") + "`nshowPoolModal();`nconsole.log(box.innerHTML);"
+        $script = Join-Path $TestDrive 'pool-modal.js'
+        [System.IO.File]::WriteAllText($script, $js, [System.Text.UTF8Encoding]::new($false))
+        $out = (& node $script | Out-String)
+        $LASTEXITCODE | Should -Be 0
+        $out | Should -Match '>3 paid of 8</td>'
+        $out | Should -Match '>4</td>'
+    }
+    It 'the per-licence window uses the same seat text' {
+        $script:ppHtml | Should -Match ([regex]::Escape('${poolSeats(p)} unassigned seat(s)'))
+    }
+    It 'the Word report reads the same seats from the page' {
+        $result = Read-PpPoolSkus $script:ppHtml
+        @($result.poolWaste.items).Count | Should -Be 1
+        $result.poolWaste.items[0].seats | Should -BeExactly '3 paid of 8'
+        $result.poolWaste.total | Should -BeExactly "$([char]0x20AC)1.428,12"
+    }
+    It 'does not send the reader to a trial date for the paid renewal' {
+        $script:ppHtml | Should -Match ([regex]::Escape('check the renewal date of the paid subscription'))
+        $script:ppHtml | Should -Not -Match ([regex]::Escape('so note the renewal date in the Subscription Alerts panel'))
     }
 }

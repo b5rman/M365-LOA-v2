@@ -909,6 +909,13 @@ function Get-LoaCopilotAuditView {
     return [PSCustomObject]@{ Written = $true; StateWords = $stateWords; Buckets = $buckets }
 }
 
+function Get-LoaTxtSafeName {
+    # A licence name is data: one that carries a word M365-AssessmentDoc.ps1 switches sections on (TIER 1/2, UNASSIGNED
+    # LICENSES, TENANT POOL) is written with a hyphen in a block that follows the pool, so it cannot flip the parser.
+    param([AllowNull()][string]$Name)
+    ("$Name" -replace '(?i)\b(tier) ([12])\b', '$1-$2') -replace '(?i)\b(unassigned) (licenses)\b', '$1-$2' -replace '(?i)\b(tenant) (pool)\b', '$1-$2'
+}
+
 function Get-LoaUnassignedPool {
     <#
     .SYNOPSIS
@@ -947,8 +954,9 @@ function Get-LoaUnassignedPool {
             Total        = $total
             Physical     = $seats.Available
             Unassigned   = $seats.PaidAvailable
-            # The word 'paid' marks a row that counts only part of the licence's unassigned seats.
-            Label        = if ($seats.NotCounted -gt 0) { 'unassigned paid' } else { 'unassigned' }
+            # A row that counts only part of the licence's unassigned seats says so and says how many there are: the
+            # dashboard and the Word report read both numbers from this label ("3 paid of 8").
+            Label        = if ($seats.NotCounted -gt 0) { "unassigned paid, $($seats.Available) unassigned in all" } else { 'unassigned' }
             NotCounted   = $seats.NotCounted
             Reason       = if ($seats.Split -eq 'Verified') { "the licence also has $($seats.TrialSeats) trial seat(s)" }
                            else { 'paid and trial seats could not be told apart' }
@@ -2540,14 +2548,15 @@ function Export-OptimizationSummaryText {
         }
     }
     # -- CAPACITY NOT COUNTED AS PAID --
-    # Narrative twin of the exec CSV's 'Capacity' rows: the unassigned seats the pool leaves out, with no amount. Neither
-    # the header nor a line carries a word M365-AssessmentDoc.ps1 switches sections on, so its parser reads past them.
+    # Narrative twin of the exec CSV's 'Capacity' rows: the unassigned seats the pool leaves out, with no amount. The
+    # header and the reasons carry no word M365-AssessmentDoc.ps1 switches sections on and the names are made safe, so
+    # its parser reads past the block.
     $notCounted = @($unassignedPool | Where-Object { $_.NotCounted -gt 0 })
     if ($notCounted.Count -gt 0) {
         if ($poolWarnings.Count -gt 0 -or $roomsTxt.AnnualSavings -gt 0) { [void]$sb.AppendLine("") }
         [void]$sb.AppendLine("  CAPACITY NOT COUNTED AS PAID:")
         foreach ($nc in $notCounted) {
-            [void]$sb.AppendLine("    $($nc.FriendlyName): $($nc.NotCounted) seat(s) -- $($nc.Reason)")
+            [void]$sb.AppendLine("    $(Get-LoaTxtSafeName $nc.FriendlyName): $($nc.NotCounted) seat(s) -- $($nc.Reason)")
         }
         [void]$sb.AppendLine("    Note: These seats are not in the pool total or in Estimated Optimization Potential.")
     }
@@ -2565,7 +2574,7 @@ function Export-OptimizationSummaryText {
         if (@($spendTxt.TenantLevel).Count -gt 0) {
             [void]$sb.AppendLine("    Tenant-level subscriptions (bought for the tenant, never a per-user cost):")
             foreach ($tlTxt in $spendTxt.TenantLevel) {
-                $tlName = ("$($tlTxt.FriendlyName)" -replace '(?i)\b(tier) ([12])\b', '$1-$2') -replace '(?i)\b(unassigned) (licenses)\b', '$1-$2' -replace '(?i)\b(tenant) (pool)\b', '$1-$2'
+                $tlName = Get-LoaTxtSafeName $tlTxt.FriendlyName
                 [void]$sb.AppendLine("      ${tlName}: $($tlTxt.Units) unit(s) -- $E$($tlTxt.Annual.ToString('N2'))/yr")
             }
             $tlPctTxt = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($spendTxt.TenantLevelSpend / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
