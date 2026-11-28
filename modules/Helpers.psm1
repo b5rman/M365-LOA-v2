@@ -589,6 +589,103 @@ function ConvertTo-DoubleField {
     return 0
 }
 
+# Exact powers of ten as the nearest doubles (the C# literals 1E0 .. 1E80), the table ConvertTo-StableDecimal scales by.
+# Parsed, not [math]::Pow: Pow is not guaranteed to return the correctly rounded double for large exponents.
+$script:StableDecimalPowers10 = [double[]]@(0..80 | ForEach-Object { [double]::Parse("1e$_", [System.Globalization.CultureInfo]::InvariantCulture) })
+
+function ConvertTo-StableDecimal {
+    <#
+    .SYNOPSIS
+        Converts a double or single to [decimal] exactly as .NET 10 and earlier did, on every runtime.
+    .DESCRIPTION
+        .NET 11 (PowerShell 7.7) changed the double-to-decimal conversion: [decimal]8.7 is now
+        8.699999999999999289457264240, the double's exact binary value, where .NET 10 and earlier
+        (PowerShell 7.6 and earlier) gave 8.7. Every cast of a double to [decimal], and every implicit
+        conversion where PowerShell mixes a double into decimal arithmetic or a decimal comparison,
+        follows the runtime. A money total that passes through a double (Measure-Object -Sum always
+        returns one) therefore reaches the CSV, the plan and the dashboards as 489.60000000000002273736754432
+        on 7.7, and a comparison such as 0.01d -lt [decimal]0.01 flips at the boundary.
+
+        This function is a port of the .NET 10 runtime's VarDecFromR8 (and VarDecFromR4 for [single]):
+        estimate the power of ten from the binary exponent, scale by the double power table, round
+        the result to a 15-digit (7 for single) integer with banker's rounding, and strip trailing
+        zeros no further than the scale. It is NOT ToString('G15'): .NET 10 scales in double arithmetic,
+        so about one value in 25 differs from a correctly rounded G15 in the last digit, and this
+        function reproduces .NET 10, not an idealised rounding.
+
+        A string is converted the way PowerShell's own [decimal] cast converts it: PowerShell parses it as
+        a number literal, so an integer string stays exact and a real one ('8.70') becomes a double first.
+        That double step is why [decimal]'8.70' is 8.7 on PowerShell 7.6 and 8.699999999999999289457264240
+        on 7.7: every [decimal] cast of a CSV cell follows the runtime too. Here the double takes the
+        .NET 10 route. Any other input (decimal, int, long, $null) goes through a plain [decimal] cast,
+        unchanged: those conversions did not change in .NET 11.
+    .PARAMETER Value
+        The value to convert. NaN and infinity throw as the [decimal] cast does; a magnitude above
+        about 7.9E28 throws OverflowException; one below 1E-28 or so returns 0.
+    .OUTPUTS
+        [decimal]
+    .EXAMPLE
+        ConvertTo-StableDecimal ($rows | Measure-Object -Property SavingsEUR -Sum).Sum
+    .NOTES
+        Fuzz-checked against the native [decimal] cast on PowerShell 7.6.10 / .NET 10.0.15 (1.2 million
+        doubles and singles across the whole range, and 800,000 strings -- money amounts, integers up to the
+        decimal maximum, exponents, blanks, hex, invalid text -- value and scale compared as text: no
+        difference), and on PowerShell 7.7.0 / .NET 11 against the 7.6 output (no difference).
+        tests/StableDecimal.Tests.ps1 pins the boundary values.
+    #>
+    [OutputType([decimal])]
+    param([Parameter(Mandatory)][AllowNull()][object]$Value)
+    if ($Value -is [string]) {
+        # PowerShell casts a string to [decimal] by parsing it as a number literal first: an integer literal stays exact
+        # (int, long or decimal), a real literal ('8.70', '1e3') becomes a [double] and then takes the double route below.
+        # 0 + $Value runs that same literal parse. A string that is no number throws from the plain cast, as before.
+        $parsed = $null
+        try { $parsed = 0 + $Value } catch { return [decimal]$Value }
+        if ($parsed -isnot [double]) { return [decimal]$parsed }
+        $Value = $parsed
+    }
+    if (-not ($Value -is [double] -or $Value -is [single])) { return [decimal]$Value }
+    $isSingle = $Value -is [single]
+    $dbl = [double]$Value
+    if ([double]::IsNaN($dbl) -or [double]::IsInfinity($dbl)) { return [decimal]$Value }
+    if ($isSingle) {
+        $biased = [int](([System.BitConverter]::SingleToUInt32Bits([single]$Value) -shr 23) -band 0xFF)
+        $exp = $biased - 126; $digits = 7; $maxStrip = 6
+    } else {
+        $biased = [int](([System.BitConverter]::DoubleToUInt64Bits($dbl) -shr 52) -band 0x7FF)
+        $exp = $biased - 1022; $digits = 15; $maxStrip = 14
+    }
+    # 10^28 is just above 2^93: a binary exponent below -94 cannot reach 0.5 at the largest scale.
+    if ($exp -lt -94) { return [decimal]0 }
+    if ($exp -gt 96) { throw [System.OverflowException]::new('Value was either too large or too small for a Decimal.') }
+    $negative = $dbl -lt 0
+    if ($negative) { $dbl = -$dbl }
+    $low = [math]::Pow(10, $digits - 1); $high = [math]::Pow(10, $digits)
+    # log10(2) * 2^16 = 19728.3: the largest power of ten the value can carry, from its exponent.
+    $power = ($digits - 1) - (($exp * 19728) -shr 16)
+    if ($power -ge 0) {
+        if ($power -gt 28) { $power = 28 }
+        $dbl *= $script:StableDecimalPowers10[$power]
+    } else {
+        if ($power -ne -1 -or $dbl -ge $high) { $dbl /= $script:StableDecimalPowers10[-$power] } else { $power = 0 }
+    }
+    if ($dbl -lt $low -and $power -lt 28) { $dbl *= 10; $power++ }
+    $mant = [uint64][math]::Round($dbl, [System.MidpointRounding]::ToEven)
+    if ($mant -eq 0) { return [decimal]0 }
+    if ($power -lt 0) {
+        $result = [decimal]$mant * [decimal]::Parse("1e$(-$power)", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture)
+        $scale = 0
+    } else {
+        $lmax = [math]::Min($power, $maxStrip)
+        # $mant is below 10^15 (< 2^53), so the division PowerShell does in double is exact.
+        while ($lmax -gt 0 -and ($mant % 10) -eq 0) { $mant = [uint64]($mant / 10); $power--; $lmax-- }
+        $result = [decimal]$mant
+        $scale = $power
+    }
+    $bits = [decimal]::GetBits($result)
+    return [decimal]::new($bits[0], $bits[1], $bits[2], $negative, [byte]$scale)
+}
+
 function Import-CsvStripBom {
     param ([string]$Path)
     $raw = [System.IO.File]::ReadAllText($Path)
@@ -5921,7 +6018,8 @@ function Initialize-SkuData {
             }
             if ($jsonData.PSObject.Properties['skuMonthlyPricesEUR']) {
                 foreach ($prop in $jsonData.skuMonthlyPricesEUR.PSObject.Properties) {
-                    $_jsonPrice = [decimal]$prop.Value
+                    # ConvertFrom-Json reads 9.99 as a [double]: ConvertTo-StableDecimal gives the 9.99 a [decimal] cast gave on .NET 10.
+                    $_jsonPrice = ConvertTo-StableDecimal $prop.Value
                     # The JSON price block wins over the CSV (last-wins, kept). When it changes a price the CSV
                     # already holds, say so in the log, as the CSV's own duplicate-partnumber case above does: a
                     # silent override lets a catalogue figure decide savings math without anyone having chosen it.
@@ -11734,6 +11832,7 @@ Export-ModuleMember -Function @(
     'Get-Intensity',
     'ConvertTo-NumericField',
     'ConvertTo-DoubleField',
+    'ConvertTo-StableDecimal',
     'Import-CsvStripBom',
     'Download-GraphReport',
     'Download-GraphReportNoPeriod',

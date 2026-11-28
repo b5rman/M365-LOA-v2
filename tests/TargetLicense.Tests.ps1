@@ -11,7 +11,7 @@ BeforeAll {
 Describe 'TargetLicense module scaffold' {
     It 'imports and the Helpers dependency guard leaves Get-SkuMonthlyPrice resolvable with real prices' {
         (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty
-        (Get-SkuMonthlyPrice 'STANDARDPACK') | Should -Be ([decimal]8.70)
+        (Get-SkuMonthlyPrice 'STANDARDPACK') | Should -Be (8.7d)
     }
 
     It 'exposes the section-3.4 locked disclaimer as an ASCII constant with no directive wording' {
@@ -164,7 +164,7 @@ Describe 'Resolve-CurrentBaseSku (section 2.0.1 pin tests)' {
             $r = Resolve-CurrentBaseSku -AssignedSkus @('SPE_E3','VISIOCLIENT','Microsoft_365_Copilot') -SkuData $Sku
             $r.NoBase | Should -BeFalse
             $r.BaseSku | Should -Be 'SPE_E3'; $r.Tier | Should -Be 'E3'
-            $r.MonthlyEUR | Should -Be ([decimal]39.67)
+            $r.MonthlyEUR | Should -Be (39.67d)
             $r.SecondaryBaseSku | Should -Be ''
         }
     }
@@ -192,14 +192,14 @@ Describe 'Resolve-CurrentBaseSku (section 2.0.1 pin tests)' {
             param($Sku)
             $r = Resolve-CurrentBaseSku -AssignedSkus @('MICROSOFT365_E3') -SkuData $Sku
             $r.BaseSku | Should -Be 'MICROSOFT365_E3'; $r.Canonical | Should -Be 'SPE_E3'
-            $r.Tier | Should -Be 'E3'; $r.MonthlyEUR | Should -Be ([decimal]39.67)
+            $r.Tier | Should -Be 'E3'; $r.MonthlyEUR | Should -Be (39.67d)
         }
     }
     It 'A6) multi-base picks the single highest tier and names the secondary, never sums' {
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
             $r = Resolve-CurrentBaseSku -AssignedSkus @('STANDARDPACK','SPE_E5','VISIOCLIENT') -SkuData $Sku
-            $r.BaseSku | Should -Be 'SPE_E5'; $r.MonthlyEUR | Should -Be ([decimal]61.04)
+            $r.BaseSku | Should -Be 'SPE_E5'; $r.MonthlyEUR | Should -Be (61.04d)
             $r.SecondaryBaseSku | Should -Be 'STANDARDPACK'
         }
     }
@@ -249,7 +249,7 @@ Describe 'Get-ResolvedSkuPrice' {
     It 'prices the held spelling when priced' {
         InModuleScope TargetLicense {
             $r = Get-ResolvedSkuPrice -Held 'MICROSOFT365_E3' -Canonical 'SPE_E3'
-            $r.MonthlyEUR | Should -Be ([decimal]39.67); $r.Priced | Should -BeTrue
+            $r.MonthlyEUR | Should -Be (39.67d); $r.Priced | Should -BeTrue
         }
     }
     It 'falls back to the canonical when the held spelling is unpriced' {
@@ -264,7 +264,7 @@ Describe 'Get-ResolvedSkuPrice' {
             # row, this fails loudly here instead of quietly pinning the wrong branch.
             (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be ([decimal]0) -Because 'the fallback branch is only exercised while the held spelling stays unpriced'
             $r = Get-ResolvedSkuPrice -Held 'SPE_E5_CALLINGMINUTES' -Canonical 'SPE_E5'
-            $r.MonthlyEUR | Should -Be ([decimal]61.04); $r.Priced | Should -BeTrue
+            $r.MonthlyEUR | Should -Be (61.04d); $r.Priced | Should -BeTrue
         }
     }
     It 'reports Priced=$false and 0 when neither spelling is priced' {
@@ -758,7 +758,7 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             # 100 GB once (July 2026 packaging).
             $script:TlE1CapMB = InModuleScope TargetLicense -Parameters @{ S = $script:Sku } {
                 param($S)
-                ([decimal](Get-MailboxQuotaGB -SkuData $S -Skus @($script:TlTierQuotaSku['E1']))) * 1024 * $script:TlQuotaBuffer
+                ((ConvertTo-StableDecimal (Get-MailboxQuotaGB -SkuData $S -Skus @($script:TlTierQuotaSku['E1'])))) * 1024 * $script:TlQuotaBuffer
             }
         }
 
@@ -845,16 +845,16 @@ Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reco
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
             $m = Resolve-TargetBaseSku -Tier 'E3' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku
-            $m.TargetSku | Should -Be 'SPE_E3'; $m.ListMonthlyEUR | Should -Be ([decimal]39.67); $m.Priced | Should -BeTrue
+            $m.TargetSku | Should -Be 'SPE_E3'; $m.ListMonthlyEUR | Should -Be (39.67d); $m.Priced | Should -BeTrue
             $o = Resolve-TargetBaseSku -Tier 'E3' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'ENTERPRISEPACK' -SkuData $Sku
-            $o.TargetSku | Should -Be 'ENTERPRISEPACK'; $o.ListMonthlyEUR | Should -Be ([decimal]27.58)
+            $o.TargetSku | Should -Be 'ENTERPRISEPACK'; $o.ListMonthlyEUR | Should -Be (27.58d)
         }
     }
     It 'E3 no Teams O365 reconciles to the PRICED spelling O365_w/o_Teams_Bundle_E3 (19.79)' {
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
             $r = Resolve-TargetBaseSku -Tier 'E3' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'ENTERPRISEPACK' -SkuData $Sku
-            $r.TargetSku | Should -Be 'O365_w/o_Teams_Bundle_E3'; $r.ListMonthlyEUR | Should -Be ([decimal]19.79); $r.Priced | Should -BeTrue
+            $r.TargetSku | Should -Be 'O365_w/o_Teams_Bundle_E3'; $r.ListMonthlyEUR | Should -Be (19.79d); $r.Priced | Should -BeTrue
         }
     }
     It 'E1 is O365-only for both lineages; no-Teams -> Office_365_E1_(no_Teams) (5.88)' {
@@ -862,7 +862,7 @@ Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reco
             param($Sku)
             (Resolve-TargetBaseSku -Tier 'E1' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku).TargetSku | Should -Be 'STANDARDPACK'
             $nt = Resolve-TargetBaseSku -Tier 'E1' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'STANDARDPACK' -SkuData $Sku
-            $nt.TargetSku | Should -Be 'Office_365_E1_(no_Teams)'; $nt.ListMonthlyEUR | Should -Be ([decimal]5.88)
+            $nt.TargetSku | Should -Be 'Office_365_E1_(no_Teams)'; $nt.ListMonthlyEUR | Should -Be (5.88d)
         }
     }
     It 'F3 no Teams: O365 -> Office_365_F3_EEA_(no_Teams) (6.00), M365 -> Microsoft_365_F3_EEA_(no_Teams) (8.12)' {
@@ -876,7 +876,7 @@ Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reco
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
             $r = Resolve-TargetBaseSku -Tier 'BusinessStandard' -Teams 'NoTeams' -Family 'Business' -CurrentCanonical 'O365_BUSINESS_PREMIUM' -SkuData $Sku
-            $r.TargetSku | Should -Be 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'; $r.ListMonthlyEUR | Should -Be ([decimal]10.83)
+            $r.TargetSku | Should -Be 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'; $r.ListMonthlyEUR | Should -Be (10.83d)
         }
     }
     It 'ExoOnly and unknown tiers return the current canonical (no lower rung)' {
@@ -1427,36 +1427,36 @@ Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)'
     # inside the module scope with nothing to marshal across the boundary.
     It 'no Teams unbundle (WithTeams->WithTeams) yields ONE base-tier slice = whole delta' {
         InModuleScope TargetLicense {
-            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]39.67 }
-            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=[decimal]8.70; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=39.67d }
+            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=8.7d; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=8.7d }
             $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
             $s.Count           | Should -Be 1
             $s[0].Kind         | Should -Be 'BaseTier'
-            $s[0].MonthlyEUR   | Should -Be ([decimal]30.97)
+            $s[0].MonthlyEUR   | Should -Be (30.97d)
             $s[0].RealizingTags| Should -Contain 'E3_TO_E1'
         }
     }
     It 'both slices non-negative -> two slices (BaseTier + TeamsUnbundle) summing to the delta' {
         InModuleScope TargetLicense {
             # E3 WithTeams (27.58) -> E1 NoTeams (5.88); intermediate = E1 WithTeams (8.70).
-            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=27.58d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=5.88d; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=8.7d }
             $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
             $s.Count | Should -Be 2
-            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be ([decimal]18.88)  # 27.58 - 8.70
-            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be ([decimal]2.82)   # 8.70 - 5.88
-            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum)  | Should -Be ([decimal]21.70)  # 27.58 - 5.88
+            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be (18.88d)  # 27.58 - 8.70
+            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be (2.82d)   # 8.70 - 5.88
+            ((ConvertTo-StableDecimal ($s | Measure-Object -Property MonthlyEUR -Sum).Sum))  | Should -Be (21.7d)  # 27.58 - 5.88
         }
     }
     It 'A1 flagship: a NEGATIVE Teams slice collapses to ONE slice = post-clamp total with union realizing tags' {
         InModuleScope TargetLicense {
             # STANDARDPACK (E1 WithTeams 8.70) -> Office_365_F3_EEA_(no_Teams) 6.00; intermediate F3 WithTeams = DESKLESSPACK 3.68.
-            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=8.7d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=3.68d }
             $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
             $s.Count            | Should -Be 1
             $s[0].Kind          | Should -Be 'Collapsed'
-            $s[0].MonthlyEUR    | Should -Be ([decimal]2.70)
+            $s[0].MonthlyEUR    | Should -Be (2.7d)
             $s[0].RealizingTags | Should -Contain 'TEAMS_UNBUNDLING'
             $s[0].RealizingTags | Should -Contain 'FRONTLINE'
         }
@@ -1464,24 +1464,24 @@ Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)'
     It 'post-clamp delta <= 0 (inversion) returns NO slices' {
         InModuleScope TargetLicense {
             # Office_365_E1_(no_Teams) 5.88 -> Office_365_F3_EEA_(no_Teams) 6.00 (raw -0.12).
-            $cur = [PSCustomObject]@{ BaseSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; MonthlyEUR=[decimal]5.88 }
+            $cur = [PSCustomObject]@{ BaseSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; MonthlyEUR=5.88d }
             $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='Office_365_F3_EEA_(no_Teams)'; IntermediateWithTeamsMonthlyEUR=[decimal]6.00 }
             @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0)).Count | Should -Be 0
         }
     }
     It 'compliance add-back folds into the base-tier slice only' {
         InModuleScope TargetLicense {
-            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]39.67 }
-            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=[decimal]8.70; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
-            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]6.10))  # e.g. AAD_PREMIUM add-back
+            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=39.67d }
+            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=8.7d; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=8.7d }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly (6.1d))  # e.g. AAD_PREMIUM add-back
             $s.Count         | Should -Be 1
-            $s[0].MonthlyEUR | Should -Be ([decimal]24.87)  # 39.67 - (8.70 + 6.10)
+            $s[0].MonthlyEUR | Should -Be (24.87d)  # 39.67 - (8.70 + 6.10)
         }
     }
     It 'never emits a negative-amount slice' {
         InModuleScope TargetLicense {
-            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=8.7d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=3.68d }
             foreach ($sl in @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))) { $sl.MonthlyEUR | Should -BeGreaterOrEqual ([decimal]0) }
         }
     }
@@ -1498,10 +1498,10 @@ Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)'
             # honest post-clamp total is 2.70. Emitting the decomposed base slice instead of the collapsed
             # total would OVERSTATE this user's contribution to X - Y by 2.32/mo -- so this pin fails on
             # exactly the bug the collapse exists to prevent.
-            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=8.7d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=3.68d }
             $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
-            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]2.70)
+            ((ConvertTo-StableDecimal ($s | Measure-Object -Property MonthlyEUR -Sum).Sum)) | Should -Be (2.7d)
         }
     }
     It 'on a TWO-slice move the add-back lands on the base slice only -- the Teams slice is untouched' {
@@ -1513,21 +1513,21 @@ Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)'
             # DIFFERENT tag sets -- so a misfold silently reclassifies real money between Committed and
             # Additional. The tier change is what strips the bundled CA/MDO capability, never the Teams
             # position, so the base slice is the only honest home for it.
-            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=27.58d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=5.88d; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=8.7d }
             $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]2.00))
             $s.Count | Should -Be 2
-            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be ([decimal]16.88)  # 27.58 - (8.70 + 2.00)
-            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be ([decimal]2.82)   # 8.70 - 5.88, add-back free
-            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum)   | Should -Be ([decimal]19.70)  # 27.58 - 5.88 - 2.00
+            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be (16.88d)  # 27.58 - (8.70 + 2.00)
+            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be (2.82d)   # 8.70 - 5.88, add-back free
+            ((ConvertTo-StableDecimal ($s | Measure-Object -Property MonthlyEUR -Sum).Sum))   | Should -Be (19.7d)  # 27.58 - 5.88 - 2.00
         }
     }
     It 'every slice is built UNREALIZED in the Additional bucket -- realization is stamped later by Build' {
         InModuleScope TargetLicense {
             # Task 20/21 contract. If a slice were ever born Realized, Build's stamping pass would have
             # nothing to overturn and the whole user's delta would land in Committed unread.
-            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=27.58d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=5.88d; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=8.7d }
             foreach ($sl in @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))) {
                 $sl.Realized | Should -BeFalse
                 $sl.Bucket   | Should -Be 'Additional'
@@ -1548,12 +1548,12 @@ Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)'
             # neither of them covers it. Discriminating by construction: dropping the add-back from
             # the collapsed total yields 2.70 (the amount the collapse pin above asserts), so this
             # It goes red on exactly that mutation while every other slice test stays green.
-            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
-            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]1.73))  # real ATP_ENTERPRISE price
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=8.7d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=3.68d }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly (1.73d))  # real ATP_ENTERPRISE price
             $s.Count         | Should -Be 1
             $s[0].Kind       | Should -Be 'Collapsed'
-            $s[0].MonthlyEUR | Should -Be ([decimal]0.97)   # 8.70 - (6.00 + 1.73)
+            $s[0].MonthlyEUR | Should -Be (0.97d)   # 8.70 - (6.00 + 1.73)
         }
     }
     It 'a BaseTier slice is NOT realizable by TEAMS_UNBUNDLING, and IS realizable off the off-ladder EXO tag' {
@@ -1565,8 +1565,8 @@ Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)'
             # proposed a tier change. The positive half pins the off-ladder EXO tag, which is in the
             # base set by design (a plan packaging EXO_ONLY_DOWNGRADE has realized the base move,
             # just further down than the model ladder goes).
-            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
-            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=27.58d }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=5.88d; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=8.7d }
             $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
             $base = @($s | Where-Object Kind -eq 'BaseTier')[0]
             $base.RealizingTags | Should -Not -Contain 'TEAMS_UNBUNDLING'
@@ -1585,12 +1585,12 @@ Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
     # scope anyway).
     BeforeEach {
         InModuleScope TargetLicense {
-            $script:baseSlice = New-TLSlice -Kind 'BaseTier' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR ([decimal]30.97) -RealizingTags @('E3_TO_E1','FRONTLINE','EXO_ONLY_DOWNGRADE')
+            $script:baseSlice = New-TLSlice -Kind 'BaseTier' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR (30.97d) -RealizingTags @('E3_TO_E1','FRONTLINE','EXO_ONLY_DOWNGRADE')
         }
     }
     It 'realized when the savings-attribution tag is in the slice set and savings > 0' {
         InModuleScope TargetLicense {
-            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeTrue
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR (371.64d) -SkuData @{} | Should -BeTrue
         }
     }
     It 'NOT realized when the attribution tag is outside the slice set (single-claimant went elsewhere)' {
@@ -1605,17 +1605,17 @@ Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
     }
     It 'CSV-only fallback: no attribution tag, but a realizing tag present + savings > 0 -> realized' {
         InModuleScope TargetLicense {
-            Test-SliceRealized -Slice $script:baseSlice -Tags @('FRONTLINE') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]88.80) -SkuData @{} | Should -BeTrue
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('FRONTLINE') -RealizedSavingsTag '' -RealizedSavingsEUR (88.8d) -SkuData @{} | Should -BeTrue
         }
     }
     It 'CSV-only fallback with no realizing tag present -> NOT realized' {
         InModuleScope TargetLicense {
-            Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]88.80) -SkuData @{} | Should -BeFalse
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT') -RealizedSavingsTag '' -RealizedSavingsEUR (88.8d) -SkuData @{} | Should -BeFalse
         }
     }
     It 'collapsed slice realizes on its union set (Teams tag alone)' {
         InModuleScope TargetLicense {
-            $col = New-TLSlice -Kind 'Collapsed' -FromSku 'STANDARDPACK' -ToSku 'Office_365_F3_EEA_(no_Teams)' -MonthlyEUR ([decimal]2.70) -RealizingTags @('E3_TO_E1','FRONTLINE','TEAMS_UNBUNDLING','EXO_ONLY_DOWNGRADE')
+            $col = New-TLSlice -Kind 'Collapsed' -FromSku 'STANDARDPACK' -ToSku 'Office_365_F3_EEA_(no_Teams)' -MonthlyEUR (2.7d) -RealizingTags @('E3_TO_E1','FRONTLINE','TEAMS_UNBUNDLING','EXO_ONLY_DOWNGRADE')
             Test-SliceRealized -Slice $col -Tags @('TEAMS_UNBUNDLING') -RealizedSavingsTag 'TEAMS_UNBUNDLING' -RealizedSavingsEUR ([decimal]12) -SkuData @{} | Should -BeTrue
         }
     }
@@ -1628,8 +1628,8 @@ Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
             # $present is built with @(... | Where-Object ...), so returning it (or any array/count
             # expression) instead of a comparison would still be TRUTHY under Should -BeTrue while
             # being an Object[]. Task 21 assigns this to $realized and branches on it.
-            (Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{}) | Should -BeOfType [bool]
-            (Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT')  -RealizedSavingsTag ''          -RealizedSavingsEUR ([decimal]88.80) -SkuData @{}) | Should -BeOfType [bool]
+            (Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR (371.64d) -SkuData @{}) | Should -BeOfType [bool]
+            (Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT')  -RealizedSavingsTag ''          -RealizedSavingsEUR (88.8d) -SkuData @{}) | Should -BeOfType [bool]
         }
     }
     It 'CSV-only fallback with a realizing tag present but ZERO booked savings -> NOT realized' {
@@ -1654,7 +1654,7 @@ Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
             # What the fixture below really exercises: INACTIVE_ADDON is in neither the slice set nor
             # any realizer set, so part 1 short-circuits BEFORE the attribution branch is reached --
             # the sibling fallback pin covers the same early return on the empty-attribution path only.
-            Test-SliceRealized -Slice $script:baseSlice -Tags @('INACTIVE_ADDON') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeFalse
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('INACTIVE_ADDON') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR (371.64d) -SkuData @{} | Should -BeFalse
         }
     }
     It 'a HYGIENE tag with real savings never realizes, on a slice carrying EVERY realizer the constants define (Constraint 8 non-hygiene clause)' {
@@ -1670,9 +1670,9 @@ Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
             # delta as Committed, i.e. as sellable, off an action nobody committed to. The savings
             # figure is deliberately non-zero so this can only fail on the tag axis.
             $allRealizers = @($script:TL_BaseTierTags + $script:TL_TeamsTags + $script:TL_OffLadderTags) | Select-Object -Unique
-            $wide = New-TLSlice -Kind 'Collapsed' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR ([decimal]30.97) -RealizingTags $allRealizers
+            $wide = New-TLSlice -Kind 'Collapsed' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR (30.97d) -RealizingTags $allRealizers
             foreach ($hyg in @('BIZ_BASIC_REVIEW', 'STALE_SIGNIN')) {
-                Test-SliceRealized -Slice $wide -Tags @($hyg) -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeFalse -Because "$hyg is a hygiene action and must never realize a base slice"
+                Test-SliceRealized -Slice $wide -Tags @($hyg) -RealizedSavingsTag '' -RealizedSavingsEUR (371.64d) -SkuData @{} | Should -BeFalse -Because "$hyg is a hygiene action and must never realize a base slice"
             }
         }
     }
@@ -1728,13 +1728,13 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
     It 'A1 flagship: STANDARDPACK zero-Teams F3 target collapses to a single 2.70/mo slice' {
         # 'All Tags' carries FRONTLINE as well as the PlanContext attribution: Test-SliceRealized's
         # part 1 asks the ROW, so an attribution alone realizes nothing (and must not).
-        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=32.4d }
         $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext $ctx
         $m.Population              | Should -Be 'Assessed'
-        $m.CurrentBaseMonthlyEUR   | Should -Be ([decimal]8.70)
+        $m.CurrentBaseMonthlyEUR   | Should -Be (8.7d)
         $m.TargetBaseMonthlyEUR    | Should -Be ([decimal]6.00)
-        $m.DeltaBaseMonthlyEUR     | Should -Be ([decimal]2.70)
-        $m.DeltaBaseAnnualEUR      | Should -Be ([decimal]32.40)
+        $m.DeltaBaseMonthlyEUR     | Should -Be (2.7d)
+        $m.DeltaBaseAnnualEUR      | Should -Be (32.4d)
         @($m.Slices).Count         | Should -Be 1
         $m.Slices[0].Kind          | Should -Be 'Collapsed'
         $m.Realization             | Should -Be 'Committed'
@@ -1744,10 +1744,10 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
     }
     It 'A2: E3 + idle Visio -- current_base is SPE_E3 alone (Visio not summed); base delta only' {
         $r = New-URow @{ 'Assigned Licenses'='SPE_E3; VISIOCLIENT'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1; INACTIVE_ADDON'; 'Estimated Annual Savings (EUR)'='371.64' }
-        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=371.64d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.CurrentBaseSku        | Should -Be 'SPE_E3'
-        $m.CurrentBaseMonthlyEUR | Should -Be ([decimal]39.67)   # NOT the whole stack
+        $m.CurrentBaseMonthlyEUR | Should -Be (39.67d)   # NOT the whole stack
         $m.RetainedAddOns        | Should -Contain 'VISIOCLIENT'
         # BARE-consumption pin for Get-TargetStackDisplay's leading-comma return: @()-wrapping that
         # call NESTS it (measured: Count 1 holding a [string[]]), which turns the add-on filter into
@@ -1761,22 +1761,22 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # base slice (61.04 - 8.70 = 52.34, the conservative ladder E1 WITH-Teams delta the EXO
         # package books, Committed) plus a Teams-unbundle remainder (8.70 - 5.88 = 2.82, Additional).
         $r = New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='High'; 'Mailbox Size (MB)'='40000'; 'All Tags'='EXO_ONLY_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='628.08' }
-        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=[decimal]628.08 }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=628.08d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.TargetTier          | Should -Be 'E1'
         $m.TargetTeams         | Should -Be 'NoTeams'
-        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]55.16)   # 61.04 - 5.88 (whole row)
+        $m.DeltaBaseMonthlyEUR | Should -Be (55.16d)   # 61.04 - 5.88 (whole row)
         $m.Realization         | Should -Be 'Committed'
         $m.Divergence          | Should -BeTrue
         ($m.Slices | Where-Object Realized).Kind | Should -Contain 'OffLadderBase'
-        (@($m.Slices | Where-Object { $_.Kind -eq 'OffLadderBase' })[0]).MonthlyEUR | Should -Be ([decimal]52.34)  # 61.04 - 8.70
-        (@($m.Slices | Where-Object { $_.Kind -eq 'TeamsUnbundle' -and -not $_.Realized })[0]).MonthlyEUR | Should -Be ([decimal]2.82)  # 8.70 - 5.88
+        (@($m.Slices | Where-Object { $_.Kind -eq 'OffLadderBase' })[0]).MonthlyEUR | Should -Be (52.34d)  # 61.04 - 8.70
+        (@($m.Slices | Where-Object { $_.Kind -eq 'TeamsUnbundle' -and -not $_.Realized })[0]).MonthlyEUR | Should -Be (2.82d)  # 8.70 - 5.88
         # X - Y = C + A still holds: 52.34 committed + 2.82 additional == 55.16.
-        (($m.Slices | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]55.16)
+        ((ConvertTo-StableDecimal ($m.Slices | Measure-Object -Property MonthlyEUR -Sum).Sum)) | Should -Be (55.16d)
     }
     It 'A4: FRONTLINE_RESCUE (E1) vs model F3 -> divergence flagged, C uses the conservative min' {
         $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='30'; 'Teams Intensity'='Medium'; 'Mailbox Size (MB)'='1500'; 'All Tags'='FRONTLINE_RESCUE'; 'Estimated Annual Savings (EUR)'='366.96' }
-        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=[decimal]366.96 }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=366.96d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.TargetTier   | Should -Be 'F3'
         $m.Divergence   | Should -BeTrue
@@ -1810,7 +1810,7 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $r = New-URow @{ 'Assigned Licenses'='MICROSOFT365_E3; Microsoft_365_Copilot; VISIOCLIENT'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No' }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
         $m.CurrentBaseSku        | Should -Be 'MICROSOFT365_E3'
-        $m.CurrentBaseMonthlyEUR | Should -Be ([decimal]39.67)
+        $m.CurrentBaseMonthlyEUR | Should -Be (39.67d)
         $m.TargetStack           | Should -Contain 'Microsoft_365_Copilot'
         $m.TargetStack           | Should -Contain 'VISIOCLIENT'
     }
@@ -1945,15 +1945,15 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]120 }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.TargetTier          | Should -Be 'E1'
-        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]30.97)   # 39.67 - 8.70
+        $m.DeltaBaseMonthlyEUR | Should -Be (30.97d)   # 39.67 - 8.70
         $m.IsD2Consolidation   | Should -BeTrue
         $m.Divergence          | Should -BeTrue
         $m.DivergenceNote      | Should -Not -Be ''
         $m.Realization         | Should -Be 'Additional'       # D2 tag never realizes a ladder slice
         # [decimal] cast on the Committed sum: Measure-Object over an EMPTY set returns a $null Sum,
         # and C = 0 is precisely what this test is asserting.
-        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' }  | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
-        ($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum | Should -Be ([decimal]30.97)
+        (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Committed' }  | Measure-Object -Property MonthlyEUR -Sum).Sum)) | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal ($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be (30.97d)
     }
     It 'excluded row (disabled) -> Excluded record, target = current, delta 0, not $null' {
         $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Account Enabled'='False'; 'Assigned Licenses'='STANDARDPACK' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
@@ -2048,7 +2048,7 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $m.Evidence    | Should -Not -Match '(?i)recommend'
     }
     It 'D2 honesty: a Committed row does NOT carry the unpackaged sentence' {
-        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=32.4d }
         $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext $ctx
         $m.Realization | Should -Be 'Committed'
         $m.Evidence    | Should -Not -BeLike '*does not yet package*'
@@ -2090,8 +2090,8 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
 
     # -- X - Y = C + A, by construction on every path (Global Constraints 6/7) -------------------
     It 'the money identity holds on every branch: X - Y == C + A and every term is >= 0' {
-        $ctxA1 = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
-        $ctxA3 = @{ Family='Enterprise'; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=[decimal]628.08 }
+        $ctxA1 = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=32.4d }
+        $ctxA3 = @{ Family='Enterprise'; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=628.08d }
         $cases = @(
             @{ Row = (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }); Ctx = $ctxA1 }                      # A1 collapsed
             @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='40000'; 'All Tags'='EXO_ONLY_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='628.08' }); Ctx = $ctxA3 }  # A3 off-ladder split
@@ -2103,16 +2103,16 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         )
         foreach ($c in $cases) {
             $m = Build-TargetLicenseModel -UserRow $c.Row -SkuData $script:Sku -PlanContext $c.Ctx
-            $x = [decimal]$m.CurrentBaseMonthlyEUR
-            $y = [decimal]$m.TargetBaseMonthlyEUR
-            $committed  = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum)
-            $additional = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+            $x = (ConvertTo-StableDecimal $m.CurrentBaseMonthlyEUR)
+            $y = (ConvertTo-StableDecimal $m.TargetBaseMonthlyEUR)
+            $committed  = (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum))
+            $additional = (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum))
             ($x - $y)              | Should -Be ($committed + $additional)
             ($x - $y)              | Should -BeGreaterOrEqual ([decimal]0)
             $committed             | Should -BeGreaterOrEqual ([decimal]0)
             $additional            | Should -BeGreaterOrEqual ([decimal]0)
             $m.DeltaBaseMonthlyEUR | Should -Be ($x - $y)
-            foreach ($sl in @($m.Slices)) { [decimal]$sl.MonthlyEUR | Should -BeGreaterOrEqual ([decimal]0) }
+            foreach ($sl in @($m.Slices)) { (ConvertTo-StableDecimal $sl.MonthlyEUR) | Should -BeGreaterOrEqual ([decimal]0) }
         }
     }
 
@@ -2125,15 +2125,15 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $r = New-URow @{ 'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
                          'Exchange: Sent'='0'; 'Exchange: Received'='0'
                          'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32' }
-        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=[decimal]43.32 }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=43.32d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.TargetTier  | Should -Be 'F1'
         $m.Realization | Should -Be 'Committed'      # dead without the realizer-set half of the pairing
         $m.Divergence  | Should -BeTrue              # dead without the implied-tier half
-        $committed = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        $committed = (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum))
         $f3Implied = (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'DESKLESSPACK')
         $committed | Should -Be $f3Implied                                   # capped at the package rung
-        $committed | Should -BeLessThan ([decimal]$m.DeltaBaseMonthlyEUR)    # the rest stayed Additional
+        $committed | Should -BeLessThan ((ConvertTo-StableDecimal $m.DeltaBaseMonthlyEUR))    # the rest stayed Additional
     }
 
     # -- Fix wave 1: the divergence cap covers COLLAPSED slices too ------------------------------
@@ -2144,13 +2144,13 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # realizing set. TEAMS_UNBUNDLING is in that union and packages a Teams-axis move only -- it
         # implies no base-rung change at all -- yet it used to commit the entire 2.70/mo base move.
         $r = New-URow @{ 'All Tags'='TEAMS_UNBUNDLING'; 'Estimated Annual Savings (EUR)'='32.40' }
-        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=[decimal]32.40 }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=32.4d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         @($m.Slices).Count      | Should -Be 1                    # capped to zero -> no 0.00 Committed twin
         $m.Slices[0].Kind       | Should -Be 'Collapsed'
-        $m.DeltaBaseMonthlyEUR  | Should -Be ([decimal]2.70)
-        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
-        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]2.70)
+        $m.DeltaBaseMonthlyEUR  | Should -Be (2.7d)
+        (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum)) | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal ((ConvertTo-StableDecimal ($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum))) | Should -Be (2.7d)
         $m.Divergence           | Should -BeTrue
         $m.DivergenceNote       | Should -Not -Be ''
     }
@@ -2159,7 +2159,7 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # Task 22 counts committed rows off Realization, and the Additional-honesty sentence is gated
         # on it, so a 0.00 "Committed" would both inflate that count and silence the disclosure.
         $r = New-URow @{ 'All Tags'='TEAMS_UNBUNDLING'; 'Estimated Annual Savings (EUR)'='32.40' }
-        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=[decimal]32.40 }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=32.4d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.Realization | Should -Be 'Additional'
         $m.Evidence    | Should -BeLike '*does not yet package*'
@@ -2216,17 +2216,17 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # F3 target 3.68, Business Basic 6.37 -> the cap bites at 6.37 and 2.69 stays Additional.
         $r = New-URow @{ 'Assigned Licenses'='O365_BUSINESS_PREMIUM'; 'Teams: Team Chat'='40'
                          'All Tags'='BIZ_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='76.44' }
-        $ctx = @{ Family='Business'; RealizedSavingsTag='BIZ_DOWNGRADE'; RealizedSavingsEUR=[decimal]76.44 }
+        $ctx = @{ Family='Business'; RealizedSavingsTag='BIZ_DOWNGRADE'; RealizedSavingsEUR=76.44d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.CurrentTier | Should -Be 'BusinessStandard'
         $m.Divergence  | Should -BeTrue
         $m.Realization | Should -Be 'Committed'
-        $committed = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        $committed = (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum))
         $packageBasicDelta = (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')
         $committed | Should -BeGreaterThan ([decimal]0)          # 0 under the source-rung defect
         $committed | Should -Be $packageBasicDelta               # min-of-deltas at the TARGET rung
-        $additional = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
-        ($committed + $additional) | Should -Be ([decimal]$m.DeltaBaseMonthlyEUR)   # X-Y=C+A survives
+        $additional = (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum))
+        ($committed + $additional) | Should -Be ((ConvertTo-StableDecimal $m.DeltaBaseMonthlyEUR))   # X-Y=C+A survives
     }
     It 'an UNPRICED package rung books nothing, not everything (conservative cap fallback)' {
         # Contrived on purpose (the plan sanctions contrived fixtures for the close-tier cases): every
@@ -2243,13 +2243,13 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         } -ParameterFilter { $Tier -eq 'E1' }
         $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='30'; 'Mailbox Size (MB)'='1500'
                          'All Tags'='FRONTLINE_RESCUE'; 'Estimated Annual Savings (EUR)'='366.96' }
-        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=[decimal]366.96 }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=366.96d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.TargetTier          | Should -Be 'F3'                       # the model's own target still priced
         $m.DeltaBaseMonthlyEUR | Should -BeGreaterThan ([decimal]0)     # ... so the row still identifies a move
         $m.Divergence          | Should -BeTrue
-        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
-        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]$m.DeltaBaseMonthlyEUR)
+        (ConvertTo-StableDecimal (($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum)) | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal ((ConvertTo-StableDecimal ($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum))) | Should -Be ((ConvertTo-StableDecimal $m.DeltaBaseMonthlyEUR))
         $m.Realization         | Should -Be 'Additional'
         $m.Evidence            | Should -BeLike '*does not yet package*'
     }
@@ -2257,11 +2257,11 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
     # -- Assigned item 2: European-aware money parse (Get-TlMoney) -------------------------------
     It 'Get-TlMoney reads European, US and plain money cells (Get-TlNumber cannot -- it is invariant-only)' {
         InModuleScope TargetLicense {
-            Get-TlMoney '88,80'    | Should -Be ([decimal]88.80)
-            Get-TlMoney '1.234,56' | Should -Be ([decimal]1234.56)
-            Get-TlMoney '1234.56'  | Should -Be ([decimal]1234.56)
-            Get-TlMoney '1,234.56' | Should -Be ([decimal]1234.56)
-            Get-TlMoney '-114,96'  | Should -Be ([decimal]-114.96)
+            Get-TlMoney '88,80'    | Should -Be (88.8d)
+            Get-TlMoney '1.234,56' | Should -Be (1234.56d)
+            Get-TlMoney '1234.56'  | Should -Be (1234.56d)
+            Get-TlMoney '1,234.56' | Should -Be (1234.56d)
+            Get-TlMoney '-114,96'  | Should -Be (-114.96d)
             Get-TlMoney ''         | Should -Be ([decimal]0)
             Get-TlMoney 'not a number' | Should -Be ([decimal]0)
             # The discriminating contrast that makes the helper necessary rather than decorative:
@@ -2295,7 +2295,7 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # here is 0 -> Additional.
         $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
                          'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='0' }
-        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=371.64d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
         $m.Realization | Should -Be 'Additional'
     }
@@ -2383,8 +2383,8 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
     }
     It 'X - Y == C + A to the cent, and every term >= 0, over a mixed cohort' {
         $rows = @(
-            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }),
-            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='371.64' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=32.4d }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='371.64' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=371.64d }),
             (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='0' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),   # unrealized -> Additional
             (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })   # correctly-sized
         ) | Where-Object { $_ }
@@ -2401,9 +2401,9 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # Not merely self-consistent: the annual figures are the real monthly sums x 12, so a totalling
         # bug that preserved the identity while scaling both sides would still fail here.
         # X = 8.70 + 39.67 + 39.67 + 61.04 = 149.08/mo; Y = 3.68 + 9.09 + 9.09 + 61.04 = 82.90/mo.
-        $a.CurrentBaseAnnualEUR | Should -Be ([decimal]1788.96)
-        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]994.80)
-        $a.OpportunityAnnualEUR | Should -Be ([decimal]794.16)
+        $a.CurrentBaseAnnualEUR | Should -Be (1788.96d)
+        $a.TargetBaseAnnualEUR  | Should -Be (994.8d)
+        $a.OpportunityAnnualEUR | Should -Be (794.16d)
         $a.Users.Count          | Should -Be 4
     }
     It 'counts + buckets: assessed/correctly-sized + excluded/not-assessed reconcile to the record count' {
@@ -2439,7 +2439,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
     }
     It 'mix table groups assessed users by (Tier,Teams,Family,TargetSku) with a friendly name' {
         $rows = @(
-            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 })
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=32.4d })
         ) | Where-Object { $_ }
         $a = Get-TargetLicenseAggregate -Rows $rows
         @($a.MixRows).Count | Should -BeGreaterOrEqual 1
@@ -2461,7 +2461,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $e1Row[0].TeamsPosition| Should -Be 'WithTeams'
         $e1Row[0].Family       | Should -Be 'Enterprise'
         # 2 x STANDARDPACK at 8.70/mo = 208.80/yr of target spend on that rung.
-        $e1Row[0].TargetAnnualEUR | Should -Be ([decimal]208.80)
+        $e1Row[0].TargetAnnualEUR | Should -Be (208.8d)
         $e1Row[0].PriceUnconfirmed| Should -BeFalse
     }
     It 'ConsolidationLine fires when a D2 tag flags the row (IsD2Consolidation)' {
@@ -2485,7 +2485,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $allCommitted = Build-TargetLicenseModel -UserRow (New-ARow @{
             'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
             'All Tags'='E3_TO_E1; SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
-            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=371.64d }
         $allCommitted.IsD2Consolidation | Should -BeTrue        # the D2 tag IS on the row ...
         @($allCommitted.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -Be 0   # ... and every euro is Committed
         (Get-TargetLicenseAggregate -Rows @($allCommitted)).ConsolidationLine | Should -Be ''
@@ -2493,7 +2493,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $additional = Build-TargetLicenseModel -UserRow (New-ARow @{
             'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
             'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
-            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]371.64 }
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=371.64d }
         $additional.IsD2Consolidation | Should -BeTrue
         @($additional.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -BeGreaterThan 0
         $line = (Get-TargetLicenseAggregate -Rows @($additional)).ConsolidationLine
@@ -2512,7 +2512,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $row = Build-TargetLicenseModel -UserRow (New-ARow @{
             'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
             'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
-            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]371.64 }
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=371.64d }
         # Positive control on the very same object: with money in the slice the line DOES fire, so
         # the silence asserted below is the amount filter and not a broken fixture.
         (Get-TargetLicenseAggregate -Rows @($row)).ConsolidationLine | Should -Match '^1 user'
@@ -2549,10 +2549,10 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $m = Build-TargetLicenseModel -UserRow (New-ARow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
         $m.PriceGuarded              | Should -BeTrue
         $m.TargetBaseListMonthlyEUR  | Should -Be ([decimal]0)          # the component
-        $m.TargetBaseMonthlyEUR      | Should -Be ([decimal]8.70)       # the authoritative figure
+        $m.TargetBaseMonthlyEUR      | Should -Be (8.7d)       # the authoritative figure
         $a = Get-TargetLicenseAggregate -Rows @($m)
         $a.PriceGuardedCount    | Should -Be 1
-        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]104.40)          # NOT 0 -- the component was not used
+        $a.TargetBaseAnnualEUR  | Should -Be (104.4d)          # NOT 0 -- the component was not used
         $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
         $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
         # Global Constraint 4: the move is still shown, under a "price unconfirmed" footnote -- a price
@@ -2561,7 +2561,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # figure that also contradicts the KPI printed beside it.
         @($a.MixRows).Count                | Should -Be 1
         $a.MixRows[0].PriceUnconfirmed     | Should -BeTrue
-        $a.MixRows[0].TargetAnnualEUR      | Should -Be ([decimal]104.40)
+        $a.MixRows[0].TargetAnnualEUR      | Should -Be (104.4d)
         $a.MixRows[0].TargetAnnualEUR      | Should -Be $a.TargetBaseAnnualEUR
         # T3 Task 25 (fix wave 1): the rung still counts the MOVE -- the model keeps the identified
         # target in the display fields, so this user IS a mover -- but its DELTA is 0, because the
@@ -2589,8 +2589,8 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $a.MixRows[0].TargetSku       | Should -Be 'STANDARDPACK'
         $a.MixRows[0].UserCount       | Should -Be 2     # ... holding both users
         $a.MixRows[0].MoverCount      | Should -Be 1     # ... but only one is moving
-        $a.MixRows[0].DeltaAnnualEUR  | Should -Be ([decimal]371.64)   # (39.67 - 8.70) x 12, the mover alone
-        $a.MixRows[0].TargetAnnualEUR | Should -Be ([decimal]208.80)   # 2 x 8.70 x 12 -- deliberately NOT the delta
+        $a.MixRows[0].DeltaAnnualEUR  | Should -Be (371.64d)   # (39.67 - 8.70) x 12, the mover alone
+        $a.MixRows[0].TargetAnnualEUR | Should -Be (208.8d)   # 2 x 8.70 x 12 -- deliberately NOT the delta
         $a.CorrectlySizedCount        | Should -Be 1
     }
     It 'T3-25 free invariant: the mix rows delta column totals to OpportunityAnnualEUR to the cent' {
@@ -2599,14 +2599,14 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # clamped / price-guarded / blocked row contributes exactly 0 on both sides. Anything else
         # means a second, contradictory arithmetic for the same figure -- the money-truth class.
         $rows = @(
-            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }),
-            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='371.64' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=32.4d }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='371.64' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=371.64d }),
             (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='0' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
             (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })
         ) | Where-Object { $_ }
         $a = Get-TargetLicenseAggregate -Rows $rows
         @($a.MixRows).Count | Should -BeGreaterThan 1 -Because 'a single-rung cohort would make the sum trivially equal'
-        $sumDelta = [decimal]0; foreach ($r in @($a.MixRows)) { $sumDelta += [decimal]$r.DeltaAnnualEUR }
+        $sumDelta = [decimal]0; foreach ($r in @($a.MixRows)) { $sumDelta += (ConvertTo-StableDecimal $r.DeltaAnnualEUR) }
         $sumDelta | Should -Be $a.OpportunityAnnualEUR
         $a.OpportunityAnnualEUR | Should -BeGreaterThan ([decimal]0)   # non-vacuity: 0 == 0 proves nothing
         # ... and the mover column reconciles the same way against the assessed population: every
@@ -2672,13 +2672,13 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
             'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
             'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32'
         }
-        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=[decimal]43.32 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=43.32d }
         $m.Realization     | Should -Be 'Committed'      # row level says Committed ...
         @($m.Slices).Count | Should -Be 2                # ... but it split
         $a = Get-TargetLicenseAggregate -Rows @($m)
-        $a.CommittedAnnualEUR   | Should -Be ([decimal]60.24)    # (8.70 - 3.68) x 12, the F3-implied cap
-        $a.AdditionalAnnualEUR  | Should -Be ([decimal]11.40)    # (3.68 - 2.73) x 12, the residual
-        $a.OpportunityAnnualEUR | Should -Be ([decimal]71.64)    # (8.70 - 2.73) x 12
+        $a.CommittedAnnualEUR   | Should -Be (60.24d)    # (8.70 - 3.68) x 12, the F3-implied cap
+        $a.AdditionalAnnualEUR  | Should -Be (11.4d)    # (3.68 - 2.73) x 12, the residual
+        $a.OpportunityAnnualEUR | Should -Be (71.64d)    # (8.70 - 2.73) x 12
         $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
     }
     It 'P7 compliance-lane disjointness: a 110 Compliance Cost + CA_COMPLIANCE tag never enters X-Y/C/A (spec 2.4)' {
@@ -2690,12 +2690,12 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # the SAME EUR 371.64 -- so a leak of the 500 EUR compliance lane could not hide in a rounding
         # difference between two nearby rungs.
         $rows = @(
-            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1; CA_COMPLIANCE'; 'Estimated Annual Savings (EUR)'='371.64'; 'Estimated Compliance Cost (EUR)'='500' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 })
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1; CA_COMPLIANCE'; 'Estimated Annual Savings (EUR)'='371.64'; 'Estimated Compliance Cost (EUR)'='500' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=371.64d })
         ) | Where-Object { $_ }
         $a = Get-TargetLicenseAggregate -Rows $rows
-        $a.OpportunityAnnualEUR | Should -Be ([decimal]371.64)                       # base delta only -- the 500 EUR 110 cost is excluded
+        $a.OpportunityAnnualEUR | Should -Be (371.64d)                       # base delta only -- the 500 EUR 110 cost is excluded
         $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
-        $a.CommittedAnnualEUR   | Should -Be ([decimal]371.64)
+        $a.CommittedAnnualEUR   | Should -Be (371.64d)
         $a.AdditionalAnnualEUR  | Should -Be ([decimal]0)
     }
     It 'accuracy fold: BlockedCount counts assessed rows a safety floor held at current, and they contribute 0 to X-Y' {
@@ -2823,11 +2823,11 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # Current* / Delta* trio below was added with the T3-25 mix fields for exactly that reason.
         $blankFamily = [PSCustomObject]@{
             UPN='blank@x.com'; Population='Assessed'; ExclusionReason=''; NotAssessedReason=''
-            Family=''; CurrentBaseSku='STANDARDPACK'; CurrentBaseMonthlyEUR=[decimal]8.70
+            Family=''; CurrentBaseSku='STANDARDPACK'; CurrentBaseMonthlyEUR=8.7d
             CurrentTier='E1'; CurrentTeams='WithTeams'
             TargetBaseSku='STANDARDPACK'; TargetTier='E1'; TargetTeams='WithTeams'
-            TargetBaseListMonthlyEUR=[decimal]8.70; ComplianceAddOnMonthlyEUR=[decimal]0
-            TargetBaseMonthlyEUR=[decimal]8.70
+            TargetBaseListMonthlyEUR=8.7d; ComplianceAddOnMonthlyEUR=[decimal]0
+            TargetBaseMonthlyEUR=8.7d
             DeltaBaseMonthlyEUR=[decimal]0; DeltaBaseAnnualEUR=[decimal]0
             Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
             DependencyHeld=$false
@@ -2872,7 +2872,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # The mix column and Y are the SAME money seen two ways (both read TargetBaseMonthlyEUR), so
         # they must agree to the cent -- otherwise the tab's table contradicts its own KPI.
         $mixTotal = [decimal]0
-        foreach ($m in @($a.MixRows)) { $mixTotal += [decimal]$m.TargetAnnualEUR }
+        foreach ($m in @($a.MixRows)) { $mixTotal += (ConvertTo-StableDecimal $m.TargetAnnualEUR) }
         $mixTotal | Should -Be $a.TargetBaseAnnualEUR
         $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
     }

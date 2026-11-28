@@ -330,8 +330,8 @@ BeforeAll {
             # Build-UserContext's cost split: a tenant-level part number is in no per-user figure, and a Dynamics 365 app licence goes to the
             # unassessed cost and the unassessed list instead of AnnualCost.
             if (Test-SkuIsTenantLevel -Sku $sku -SkuData $script:cwSku) { continue }
-            if (Test-SkuIsUnassessedApp -Sku $sku -SkuData $script:cwSku) { $unassessed += [decimal](Get-SkuMonthlyPrice $sku); $unassessedHeld.Add($sku); continue }
-            $monthly += [decimal](Get-SkuMonthlyPrice $sku)
+            if (Test-SkuIsUnassessedApp -Sku $sku -SkuData $script:cwSku) { $unassessed += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku)); $unassessedHeld.Add($sku); continue }
+            $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku))
         }
         $ctx.SkuList = [string[]]$Skus
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
@@ -457,7 +457,7 @@ BeforeAll {
     }
     # The set the clause is handed to build the SAME sentence the 125 card carries beside that stub.
     $cwBookedRec = [Recommendation]::new()
-    $cwBookedRec.Tag = 'ZZ_CLAIM'; $cwBookedRec.Tier = 1; $cwBookedRec.Savings = 1568.04; $cwBookedRec.Metadata.ClaimsUnassessedCost = [decimal]1092.00
+    $cwBookedRec.Tag = 'ZZ_CLAIM'; $cwBookedRec.Tier = 1; $cwBookedRec.Savings = 1568.04d; $cwBookedRec.Metadata.ClaimsUnassessedCost = [decimal]1092.00
     $script:cwBookedPriors = @{ ZZ_CLAIM = @($cwBookedRec) }
     $mixed = @('SPE_E3', $script:cwDyn)
     $only = @($script:cwDyn)
@@ -1330,7 +1330,7 @@ BeforeAll {
     # ... and the booked arm, which the shipped list cannot reach (the pair saves less a month than Intune Plan 1 costs): Business Premium priced so that the pair saves 10.00 a month.
     $lbSavedPrices = @{ SPB = $script:cwSku.MonthlyPrices['SPB'] }
     try {
-        $script:cwSku.MonthlyPrices['SPB'] = [decimal]22.74
+        $script:cwSku.MonthlyPrices['SPB'] = 22.74d
         New-CwCase 'lb-260-synthetic-none' '260-BizPremiumSecurityWaste.ps1' (New-Lb260Ctx) (New-Lb260Tenant)
         New-CwCase 'lb-260-synthetic-netted' '260-BizPremiumSecurityWaste.ps1' (New-Lb260Ctx) (New-Lb260Tenant -Evidence 'Covered')
     } finally { $script:cwSku.MonthlyPrices['SPB'] = $lbSavedPrices['SPB'] }
@@ -1774,7 +1774,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $ctx = New-CwCtx $Skus
             $inline = (Get-UnassessedLicenceClause -Ctx $ctx -Claimed -Inline -Reason 'the account is disabled').Trim()
             $inline | Should -BeLike '(the account*, included in this figure because the account is disabled)' -Because 'non-vacuity: the expected parenthetical is the real one'
-            $total = [decimal]$ctx.AnnualCost + [decimal]$ctx.UnassessedAnnualCost
+            $total = (ConvertTo-StableDecimal $ctx.AnnualCost) + (ConvertTo-StableDecimal $ctx.UnassessedAnnualCost)
             $bullets = Get-CwBullets $script:cwCards[$Case]
             @($bullets | Where-Object { $_ -match 'included in this figure because' }).Count | Should -Be 1 -Because "$Case : exactly one bullet carries the clause"
             @($bullets | Where-Object { $_ -match 'counts in spend' }).Count | Should -Be 0 -Because "$Case : a claiming card never also says the licence is not assessed"
@@ -1787,11 +1787,11 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
                 $monthlyBullets = @($bullets | Where-Object { $_.StartsWith('Account is disabled but retains a paid license (', [StringComparison]::Ordinal) })
                 $monthlyBullets.Count | Should -Be 1 -Because "$Case : non-vacuity: the qualifying card opens on its monthly amount"
                 $monthlyBullets[0] | Should -BeLike "*($($script:cwEur)$(([math]::Round($total / 12, 2)).ToString('N2'))/mo) due to litigation hold.*" -Because "$Case : the monthly amount follows the annual figure the money bullet quotes"
-                $monthlyBullets[0] | Should -Not -BeLike "*($($script:cwEur)$(([decimal]$ctx.MonthlyCost).ToString('N2'))/mo)*" -Because "$Case : and is not the Microsoft 365 cost alone"
+                $monthlyBullets[0] | Should -Not -BeLike "*($($script:cwEur)$(((ConvertTo-StableDecimal $ctx.MonthlyCost)).ToString('N2'))/mo)*" -Because "$Case : and is not the Microsoft 365 cost alone"
             }
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the conditional label never chips, and no figure is pulled out of the parenthetical"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be $total -Because "$Case : the row books the claimed figure"
-            [decimal]$script:cwRows[$Case].'Unassessed Licence Claimed (EUR)' | Should -Be ([decimal]$ctx.UnassessedAnnualCost)
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be $total -Because "$Case : the row books the claimed figure"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Unassessed Licence Claimed (EUR)') | Should -Be ((ConvertTo-StableDecimal $ctx.UnassessedAnnualCost))
         }
 
         It '<Case>: the clause is one whole bullet of its own (claimed: <Claimed>), and no figure is pulled out of it' -Skip:(-not $script:cwHasNode) -ForEach @(
@@ -1816,10 +1816,10 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : none of these cards chipped before, so a chip is a figure lifted out of the clause"
             if ($Claimed) {
                 # The row books the card's own cost plus the licence's price, and reports the licence's part in column 108.
-                [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$ctx.AnnualCost + [decimal]$ctx.UnassessedAnnualCost) -Because "$Case : the row books the claimed figure"
-                [decimal]$script:cwRows[$Case].'Unassessed Licence Claimed (EUR)' | Should -Be ([decimal]$ctx.UnassessedAnnualCost)
+                (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $ctx.AnnualCost) + (ConvertTo-StableDecimal $ctx.UnassessedAnnualCost)) -Because "$Case : the row books the claimed figure"
+                (ConvertTo-StableDecimal $script:cwRows[$Case].'Unassessed Licence Claimed (EUR)') | Should -Be ((ConvertTo-StableDecimal $ctx.UnassessedAnnualCost))
             } else {
-                [decimal]$script:cwRows[$Case].'Unassessed Licence Claimed (EUR)' | Should -Be 0 -Because "$Case : a card that does not claim leaves column 108 at 0"
+                (ConvertTo-StableDecimal $script:cwRows[$Case].'Unassessed Licence Claimed (EUR)') | Should -Be 0 -Because "$Case : a card that does not claim leaves column 108 at 0"
             }
         }
 
@@ -1851,8 +1851,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         It '<Case>: the clause is one whole bullet of its own, exactly once (claimed: <Claims>); the euro badge is the card''s own figure and never the licence''s' -Skip:(-not $script:cwHasNode) -ForEach @(
             foreach ($arm in $cwBookedArms) { @{ Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Chip = $arm.Chip; Savings = $arm.Savings; Admin = $arm.Admin; Known = $arm.Known; Marker = $arm.Marker; Claims = [bool]($arm.ContainsKey('Claims') -and $arm.Claims); Booked = [bool]($arm.ContainsKey('Booked') -and $arm.Booked); Reason = $(if ($arm.ContainsKey('Reason')) { [string]$arm.Reason } else { '' }) } }
         ) {
-            $e3Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)
-            $dynAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'DYN365_ENTERPRISE_SALES') * 12, 2)
+            $e3Annual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
+            $dynAnnual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'DYN365_ENTERPRISE_SALES')) * 12, 2)
             # The bullets these cards have always had that the whole-bullet rules flag: the evidence's "This pattern ..." and 040's "This may indicate ..."
             # (a sentence that opens on "This"), 040's pattern card opening on a lower-case "service account UPN pattern detected.", and the dormant admin
             # card's "This represents both unused license spend (...)" -- which, on a card that CLAIMS the licence, quotes the claimed total. None is the
@@ -1890,10 +1890,10 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             # The row books the card's figure: the same with and without the licence, except on a card that CLAIMS it, where the claimed licence's price is
             # on top (and column 108 reports it).
             $booked = if ($Claims) { $Savings + $dynAnnual } else { $Savings }
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be $booked -Because "$Case : the row books the card's own figure$(if ($Claims) { ' plus the licence it claims' })"
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -Be $Savings
-            [decimal]$script:cwRows[$Case].'Unassessed Licence Claimed (EUR)' | Should -Be $(if ($Claims) { $dynAnnual } else { 0 })
-            [decimal]$script:cwRows[$Twin].'Unassessed Licence Claimed (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be $booked -Because "$Case : the row books the card's own figure$(if ($Claims) { ' plus the licence it claims' })"
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -Be $Savings
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Unassessed Licence Claimed (EUR)') | Should -Be $(if ($Claims) { $dynAnnual } else { 0 })
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Unassessed Licence Claimed (EUR)') | Should -Be 0
         }
     }
 
@@ -1968,7 +1968,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($bullets | Where-Object { $_ -ceq $workingUser }).Count | Should -Be 1 -Because "$Case : the working-user sentence is a bullet of its own (R4)"
             @($bullets | Where-Object { $_ -ceq $contradicts }).Count | Should -Be 1
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the comparison figure is prose and never a chip"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0 -Because "$Case : a person at work books nothing"
             $twin = @(Get-CwBullets $script:cwCards['al-lsa-web'])
             $bullets.Count | Should -Be $twin.Count -Because "$Case : the audit-log item adds no bullet"
             $others = @($bullets | Where-Object { $_ -notlike 'This account also shows activity beyond email*' })
@@ -1995,12 +1995,12 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $evidenceBullet | Should -MatchExactly '^[A-Z0-9]'
             $evidenceBullet | Should -Match '[.!?]$'
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
         }
 
         It '130 on a seat that books on master: the unconfirmed launch (stamped, nothing read) renders the booked card exactly, and the figure is the same' -Skip:(-not $script:cwHasNode) {
-            [decimal]$script:cwRows['al-lsa-plain'].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because 'non-vacuity: the seat books its Exchange-only replacement'
-            [decimal]$script:cwRows['al-lsa-unc'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['al-lsa-plain'].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows['al-lsa-plain'].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because 'non-vacuity: the seat books its Exchange-only replacement'
+            (ConvertTo-StableDecimal $script:cwRows['al-lsa-unc'].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows['al-lsa-plain'].'Estimated Annual Savings (EUR)'))
             $script:cwTexts['al-lsa-unc'] | Should -BeExactly $script:cwTexts['al-lsa-plain']
             $script:cwCards['al-lsa-unc'] | Should -BeExactly $script:cwCards['al-lsa-plain']
             $script:cwTexts['al-lsa-plain'] | Should -Not -BeLike '*activity beyond email*'
@@ -2021,10 +2021,10 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq 'The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }).Count | Should -Be 1 -Because "$Case : the booking consequence is a bullet of its own on both arms"
             $script:cwTexts[$Case] | Should -Not -BeLike '* -- the license is serving*' -Because "$Case : the evidence sentence ends at its closing parenthesis (the R4 split, as in 130)"
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0 -Because "$Case : a person at work books nothing"
             # CONTROL: the booked card, and the unconfirmed twin renders it exactly
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the seat books on master"
-            [decimal]$script:cwRows[$Unconfirmed].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the seat books on master"
+            (ConvertTo-StableDecimal $script:cwRows[$Unconfirmed].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)'))
             $script:cwTexts[$Unconfirmed] | Should -BeExactly $script:cwTexts[$Twin]
             $script:cwCards[$Unconfirmed] | Should -BeExactly $script:cwCards[$Twin]
         }
@@ -2045,7 +2045,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($bullets | Where-Object { $_ -ceq $consequence }).Count | Should -Be 1 -Because "$Case : the booking consequence is a bullet of its own"
             $script:cwTexts[$Case] | Should -Not -BeLike '* -- the license is serving*' -Because "$Case : the old merged form is gone"
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0 -Because "$Case : a person at work books nothing"
             # the same bullets as the twin with Office on the web, bar the evidence bullet
             $twin = @(Get-CwBullets $script:cwCards['al-fwd-low-web'])
             $bullets.Count | Should -Be $twin.Count -Because "$Case : the audit-log item adds no bullet"
@@ -2071,7 +2071,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             }
             @($bullets | Where-Object { $_ -ceq 'The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }).Count | Should -Be 1
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
         }
 
         It '<Case>: 135''s low-mail arm with the legs that existed BEFORE the audit log at their widest, and no audit-log leg, renders whole bullets and books nothing; its longest bullet is reported, not asserted' -Skip:(-not $script:cwHasNode) -ForEach @(
@@ -2090,7 +2090,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($bullets | Where-Object { $_ -ceq 'The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable.' }).Count | Should -Be 1
             $script:cwTexts[$Case] | Should -Not -BeLike '*audit log*' -Because "$Case : no audit-log leg"
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
         }
     }
 
@@ -2124,8 +2124,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $callouts.Count | Should -Be (@(Get-CwCallouts $script:cwCards[$Twin])).Count -Because "$Case : no callout is added or lost"
             $bullets.Count | Should -Be $twinBullets.Count -Because "$Case : the same number of bullets as the unread twin"
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : no chip is added or lost"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review' -Because "$Case : the note demotes in every state"
         }
 
@@ -2136,7 +2136,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         ) {
             $script:cwTexts[$Unconfirmed] | Should -BeExactly $script:cwTexts[$Unread]
             $script:cwCards[$Unconfirmed] | Should -BeExactly $script:cwCards[$Unread]
-            [decimal]$script:cwRows[$Unconfirmed].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Unread].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows[$Unconfirmed].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Unread].'Estimated Annual Savings (EUR)'))
             $script:cwTexts[$Unread] | Should -Not -BeLike '*audit log*' -Because "$Unread : master's card names no audit log"
         }
 
@@ -2157,7 +2157,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($bullets | Where-Object { $_ -ceq 'The account is in use, so this is a data-hygiene observation rather than a licensing finding.' }).Count | Should -Be 1 -Because "$Case : the standard closing"
             $script:cwTexts[$Case] | Should -Not -BeLike '*only measured activity is OneDrive sync*'
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
         }
 
@@ -2245,7 +2245,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $chipTexts.Count | Should -Be $Chips -Because "$Case : the chip is the money sentence of a booking card and no figure is lifted out of the new sentence"
             ($chipTexts -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chip is the twin's"
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence'
         }
 
@@ -2276,7 +2276,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         ) {
             $script:cwTexts["$Key-unc"] | Should -BeExactly $script:cwTexts["$Key-unread"]
             $script:cwCards["$Key-unc"] | Should -BeExactly $script:cwCards["$Key-unread"]
-            [decimal]$script:cwRows["$Key-unc"].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows["$Key-unread"].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows["$Key-unc"].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows["$Key-unread"].'Estimated Annual Savings (EUR)'))
             $script:cwTexts["$Key-unread"] | Should -Not -BeLike '*audit log*' -Because "$Key-unread : master's card names no audit log"
         }
 
@@ -2308,10 +2308,10 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $script:cwTexts["$Key-pos"] | Should -Not -BeLike '*Power Apps*'
             $script:cwTexts["$Key-pos"] | Should -Not -BeLike '*Microsoft 365 F1*'
             @(Get-CwChips $script:cwCards["$Key-pos"]).Count | Should -Be $Chips
-            [decimal]$script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows["$Key-mail"].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows["$Key-mail"].'Estimated Annual Savings (EUR)'))
             if ($Chips -gt 0) {
-                [decimal]$script:cwRows["$Key-unread"].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan ([decimal]$script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)') -Because "$Key : the F1 card booked more than the F3 card"
-                [decimal]$script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Key : the F3 saving is booked, never zeroed"
+                (ConvertTo-StableDecimal $script:cwRows["$Key-unread"].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan ((ConvertTo-StableDecimal $script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)')) -Because "$Key : the F1 card booked more than the F3 card"
+                (ConvertTo-StableDecimal $script:cwRows["$Key-pos"].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Key : the F3 saving is booked, never zeroed"
             }
         }
     }
@@ -2346,8 +2346,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $chipTexts.Count | Should -Be 1 -Because "$Case : the card still books, so the money sentence is still lifted into its chip, and no figure is lifted out of the new sentence"
             ($chipTexts -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chip is the twin's"
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence'
         }
 
@@ -2367,13 +2367,13 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         It 'the real state today (the log loaded and the coverage stated, no family confirmed) renders the unread card exactly' -Skip:(-not $script:cwHasNode) {
             $script:cwTexts['f3-265-unc'] | Should -BeExactly $script:cwTexts['f3-265-unread']
             $script:cwCards['f3-265-unc'] | Should -BeExactly $script:cwCards['f3-265-unread']
-            [decimal]$script:cwRows['f3-265-unc'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['f3-265-unread'].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows['f3-265-unc'].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows['f3-265-unread'].'Estimated Annual Savings (EUR)'))
             $script:cwTexts['f3-265-unread'] | Should -Not -BeLike '*audit log*' -Because "f3-265-unread : master's card names no audit log"
         }
 
         It '<Case>: a confirmed positive is two whole bullets of its own -- the use, and the figure in prose -- with no euro chip, nothing booked, at Review' -Skip:(-not $script:cwHasNode) -ForEach $cwF3PositiveCases {
             Assert-CwWholeBullets $Case
-            $figure = [math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
+            $figure = [math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_F1')) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'M365_F1'))) * 12, 2)
             $useBullet = "The audit log shows $Use, and F1 includes no Power Apps or Power Automate for Microsoft 365."
             $figureBullet = "The downgrade would otherwise save about $($script:cwEur)$($figure.ToString('N2'))/yr, shown for comparison only and not booked here while the account's Power Platform activity stands."
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
@@ -2387,8 +2387,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             (@($bullets | Where-Object { $_ -cne $useBullet -and $_ -cne $figureBullet }) -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every other bullet is the twin's"
             $bullets.Count | Should -Be ($twinBullets.Count + 2) -Because "$Case : the two sentences are the only bullets the positive adds"
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards['f3-265-unread']).Count -Because "$Case : no callout is added or lost"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
-            [decimal]$script:cwRows['f3-265-unread'].'Estimated Annual Savings (EUR)' | Should -Be $figure -Because 'non-vacuity: the unread twin books the figure'
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows['f3-265-unread'].'Estimated Annual Savings (EUR)') | Should -Be $figure -Because 'non-vacuity: the unread twin books the figure'
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
         }
 
@@ -2436,7 +2436,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $bullets.Count | Should -Be ($twinBullets.Count + 1) -Because 'nothing out, one in'
             @(Get-CwChips $script:cwCards['f3-265-none-agent']).Count | Should -Be 1 -Because 'the card still books, so its money sentence is still lifted into the chip'
             (@(Get-CwChips $script:cwCards['f3-265-none-agent']) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards['f3-265-none']) -join '|')
-            [decimal]$script:cwRows['f3-265-none-agent'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['f3-265-none'].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows['f3-265-none-agent'].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows['f3-265-none'].'Estimated Annual Savings (EUR)'))
             $script:cwRows['f3-265-none-agent'].'Assessment Confidence' | Should -BeExactly $script:cwRows['f3-265-none'].'Assessment Confidence'
             # the held count changes nothing at all: same seat, same tenant, an entry with nothing positive in it renders the same card byte for byte
             $script:cwTexts['f3-265-none-agent'] | Should -BeExactly $script:cwTexts['f3-265-none-obs'] -Because 'the held agent interaction changes nothing: f3-265-none-obs is the same seat on the same tenant with a quiet entry'
@@ -2455,7 +2455,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $bullets.Count | Should -Be $twinBullets.Count -Because 'one bullet out, one in'
             @(Get-CwChips $script:cwCards['f3-265-none-copilot']).Count | Should -Be 1 -Because 'the card still books, so its money sentence is still lifted into the chip'
             (@(Get-CwChips $script:cwCards['f3-265-none-copilot']) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards['f3-265-none']) -join '|')
-            [decimal]$script:cwRows['f3-265-none-copilot'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['f3-265-none'].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows['f3-265-none-copilot'].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows['f3-265-none'].'Estimated Annual Savings (EUR)'))
             $script:cwRows['f3-265-none-copilot'].'Assessment Confidence' | Should -BeExactly $script:cwRows['f3-265-none'].'Assessment Confidence'
             $script:cwTexts['f3-265-none-copilot-unc'] | Should -BeExactly $script:cwTexts['f3-265-none']
             $script:cwCards['f3-265-none-copilot-unc'] | Should -BeExactly $script:cwCards['f3-265-none']
@@ -2512,8 +2512,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             ($bullets -join "`n") | Should -BeExactly ($twinBullets -join "`n") -Because "$Case : every bullet is the twin's, word for word"
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's"
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence' -Because "$Case : a zero from the log never moves the confidence"
         }
 
@@ -2534,7 +2534,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         It 'the real state today (the log loaded and the coverage stated, no family confirmed) renders the unread card exactly: <Arm>' -Skip:(-not $script:cwHasNode) -ForEach $cwG125Arms {
             $script:cwTexts["g125-$Arm-unc"] | Should -BeExactly $script:cwTexts["g125-$Arm-unread"]
             $script:cwCards["g125-$Arm-unc"] | Should -BeExactly $script:cwCards["g125-$Arm-unread"]
-            [decimal]$script:cwRows["g125-$Arm-unc"].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows["g125-$Arm-unread"].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows["g125-$Arm-unc"].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows["g125-$Arm-unread"].'Estimated Annual Savings (EUR)'))
             $script:cwRows["g125-$Arm-unc"].'Assessment Confidence' | Should -BeExactly $script:cwRows["g125-$Arm-unread"].'Assessment Confidence'
             $script:cwTexts["g125-$Arm-unread"] | Should -Not -BeLike '*audit log*' -Because "g125-$Arm-unread : master's card names no audit log"
         }
@@ -2552,8 +2552,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $script:cwTexts[$Case] | Should -Not -Match 'would end'
             $script:cwTexts[$Case] | Should -Not -BeLike '*actively use Power Platform*'
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
             if ($Arm -eq 'nodep') {
                 $script:cwRows[$Twin].'Assessment Confidence' | Should -BeExactly 'High' -Because "$Twin : non-vacuity, master's no-dependency card is High on this seat"
                 $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
@@ -2595,7 +2595,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($callouts | Where-Object { $_ -ceq $unreadCallout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is today's one callout"
             $callouts.Count | Should -Be @(Get-CwCallouts $script:cwCards[$twinName]).Count -Because "$Case : no callout is added or lost"
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$twinName]) -join '|') -Because "$Case : the chips are the twin's"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$twinName].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$twinName].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
             $script:cwRows[$twinName].'Assessment Confidence' | Should -BeExactly 'High' -Because "$twinName : non-vacuity, master's no-dependency card is High on this seat"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'High' -Because "$Case : a held count leaves the twin's High (it moved the card to Review while the interaction was read)"
         }
@@ -2625,7 +2625,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $callouts.Count | Should -Be @(Get-CwCallouts $script:cwCards[$twinName]).Count -Because "$Case : no callout is added or lost"
             $script:cwTexts[$Case] | Should -Not -BeLike '*Note: the audit log shows*' -Because "$Case : an agent count is no Positive for the Power Platform note"
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$twinName]) -join '|') -Because "$Case : the chips are the twin's"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$twinName].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$twinName].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
             $script:cwRows[$twinName].'Assessment Confidence' | Should -BeExactly 'High' -Because "$twinName : non-vacuity, master's no-dependency card is High on this seat"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
         }
@@ -2674,8 +2674,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($callouts | Where-Object { $_ -ceq $unreadCallout }).Count | Should -Be 1 -Because "$Case : the Power Platform caution is today's one callout (the copilot family's count is no launch)"
             $callouts.Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
         }
 
@@ -2704,7 +2704,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             ([regex]::Matches([System.Net.WebUtility]::HtmlDecode($script:cwCards[$Case]), [regex]::Escape($evidenceItem))).Count | Should -Be 1 -Because "$Case : the copilot family's counts are named once"
             $script:cwTexts[$Case] | Should -Not -MatchExactly 'The audit log shows (?!no )[^.]*Power Apps launch' -Because "$Case : the sentence of its own never names the launch the note names"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$twinName].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$twinName].'Estimated Annual Savings (EUR)'))
         }
     }
     Context '280 and 120 -- the measured zero' {
@@ -2796,7 +2796,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $card[4] | Should -BeExactly 'Monitor adoption depth for ROI.'
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
             $script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a holder the log shows prompting books nothing"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0 -Because "$Case : a holder the log shows prompting books nothing"
         }
 
         It 'the longest forms: the intensity sentence is ONE whole bullet of 26 words and the host sentence ONE of 20 (plan evidence E2c), on the usage-report-active card and on the veto card with the unavailable lead' -Skip:(-not $script:cwHasNode) -ForEach @(
@@ -2859,7 +2859,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             for ($i = 0; $i -lt $expected.Count; $i++) { $card[$i] | Should -BeLikeExactly $expected[$i] -Because "$Case : bullet $($i + 1) of $Bullets" }
             $script:cwTexts[$Case] | Should -Not -BeLike '*zero Copilot activity*' -Because "$Case : the log has shown Copilot interactions, so the card never claims zero"
             $script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty -Because "$Case : non-vacuity, the row carries a figure (a blank cell would cast to 0)"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
         }
 
         # Since 2026-10-25 (Studio hold) this path is covered on agent AUTHORING, the copilot-family count that is not held: -author-idle takes the place of -agent-idle and -author-active stays; the two agent-interaction cases have their own It below.
@@ -2876,7 +2876,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $card[4] | Should -BeLike 'At-risk spend: *'
             $script:cwTexts[$Case] | Should -Not -BeLike '*zero Copilot activity*' -Because "$Case : the log HAS shown Copilot-related use, so the card never claims zero"
             $script:cwTexts[$Case] | Should -Not -BeLike '*verified prompt*' -Because "$Case : no Copilot interaction is named, so no sentence about a verified prompt"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
         }
 
         # STUDIO HOLD (owner decision 2026-10-25): the 4 agent interactions of these two cases are Copilot Studio's and never read, so the log shows this holder nothing the card can use and each case renders the card of the
@@ -2895,8 +2895,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             (@(Get-CwBullets $script:cwCards[$Case]) -join "`n") | Should -BeExactly (@(Get-CwBullets $script:cwCards[$Twin]) -join "`n") -Because "$Case : every bullet is the twin's, word for word"
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$Twin]) -join '|') -Because "$Case : the chips are the twin's"
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be $(if ($Booked) { 1 } else { 0 }) -Because "$Case : the reclaim card chips its money sentence, the watchlist card chips nothing"
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
-            if ($Booked) { [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Case : non-vacuity, the reclaim card books" }
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
+            if ($Booked) { (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Case : non-vacuity, the reclaim card books" }
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$Twin].'Assessment Confidence' -Because "$Case : the confidence is the twin's"
         }
 
@@ -3013,7 +3013,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @{ Case = 'f3d-265-auth-chat'; Twin = 'f3-265-unread'; Words = 'authoring beside agent and Copilot chat counts: the authoring event only'; Item = '1 agent authoring event observed in the last 90 days'; Form = 'alone' }
         ) {
             Assert-CwWholeBullets $Case
-            $figure = [math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
+            $figure = [math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_F1')) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'M365_F1'))) * 12, 2)
             $money = "$($script:cwEur)$($figure.ToString('N2'))"
             # (the dashboard turns " -- " into ", " in cleanBody)
             $comparison = if ($Form -eq 'alone') { "The downgrade would otherwise save about $money/yr, shown for comparison only and not booked here while the account's agent authoring stands." }
@@ -3036,8 +3036,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$Twin]).Count -Because "$Case : no callout is added or lost"
             foreach ($expected in $expectedBullets) { @($expected -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : at most 40 words: $expected" }
             Assert-CwBulletBudget -Case $Case -Limit 7
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
-            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows[$Twin].'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin books"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly 'Review'
         }
 
@@ -3060,11 +3060,11 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($chatBullets | Where-Object { $_ -ceq 'The audit log shows 1 agent authoring event observed in the last 90 days, and F1 includes no Copilot Studio for Teams.' }).Count | Should -Be 1 -Because 'the authoring event is named ALONE (the chat counts on the seat are no reason), and the sentence stays one bullet'
             @($chatBullets | Where-Object { $_ -like '*agent interaction*' -or $_ -like '*Copilot interaction*' }).Count | Should -Be 0 -Because 'chat never blocks F1 (owner 2026-10-23): no bullet names it'
             Assert-CwBulletBudget -Case 'f3d-265-auth-chat' -Limit 7
-            [decimal]$script:cwRows['f3d-265-auth-chat'].'Estimated Annual Savings (EUR)' | Should -Be 0
+            (ConvertTo-StableDecimal $script:cwRows['f3d-265-auth-chat'].'Estimated Annual Savings (EUR)') | Should -Be 0
 
             $script:cwTexts['f3d-265-auth-unc'] | Should -BeExactly $script:cwTexts['f3-265-unread']
             $script:cwCards['f3d-265-auth-unc'] | Should -BeExactly $script:cwCards['f3-265-unread']
-            [decimal]$script:cwRows['f3d-265-auth-unc'].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows['f3-265-unread'].'Estimated Annual Savings (EUR)')
+            (ConvertTo-StableDecimal $script:cwRows['f3d-265-auth-unc'].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows['f3-265-unread'].'Estimated Annual Savings (EUR)'))
         }
     }
 
@@ -3095,7 +3095,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             (@(Get-CwChips $script:cwCards[$Case]) -join '|') | Should -BeExactly (@(Get-CwChips $script:cwCards[$twinName]) -join '|') -Because "$Case : the chip is the twin's, and no figure is lifted out of the new sentence"
             @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be @(Get-CwCallouts $script:cwCards[$twinName]).Count -Because "$Case : no callout is added or lost"
             Assert-CwBulletBudget -Case $Case -Limit 7
-            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$script:cwRows[$twinName].'Estimated Annual Savings (EUR)') -Because "$Case : the figure is the twin's"
+            (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $script:cwRows[$twinName].'Estimated Annual Savings (EUR)')) -Because "$Case : the figure is the twin's"
             $script:cwRows[$Case].'Assessment Confidence' | Should -BeExactly $script:cwRows[$twinName].'Assessment Confidence'
         }
 
@@ -3151,7 +3151,7 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         $script:cwTexts[$Case] | Should -Not -BeLike '*verified prompt*' -Because 'no Copilot interaction is named, so no sentence about a verified prompt'
         @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : no figure is lifted out of either new sentence"
         @(Get-CwCallouts $script:cwCards[$Case]).Count | Should -Be 0
-        [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : the watchlist card books nothing"
+        (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0 -Because "$Case : the watchlist card books nothing"
         Assert-CwBulletBudget -Case $Case -Limit 7
         if ($Twin) {
             $twinBullets = @(Get-CwBullets $script:cwCards[$Twin])
@@ -3184,7 +3184,7 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         else { $script:cwTexts[$Case] | Should -Not -BeLike '*No Copilot activity recorded*' -Because 'the report was not available, so it recorded nothing to quote' }
         (Measure-CwLegWords (Get-CwLongestBullet $Case)) | Should -Be $Longest
         @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
-        [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0
+        (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0
     }
 
     # Studio hold (owner decision 2026-10-25): the six-count seat names FIVE (the 4 agent interactions are never read) and the five-count seat of the reference names FOUR, so the first-party count still adds exactly 6 words.
@@ -3224,7 +3224,7 @@ Describe 'The sixth audit-log leg in MIXED evidence (Copilot identity fix, Task 
         if ($Check -eq 'refuses') { $wholeBullets | Should -Throw -ExpectedMessage '*rendered bullet over 40 words*' -Because "$Case : the 40-word rule bites on this bullet, so the limit is disclosed here and not hidden" }
         else { $wholeBullets | Should -Not -Throw }
         @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the comparison figure is prose and never a chip"
-        [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "$Case : a person at work books nothing"
+        (ConvertTo-StableDecimal $script:cwRows[$Case].'Estimated Annual Savings (EUR)') | Should -Be 0 -Because "$Case : a person at work books nothing"
     }
 }
 
@@ -3327,7 +3327,7 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
         # 200's templates: {E} the euro sign, {P2} and {P1} the monthly prices, {D} the monthly difference, {A} the booked annual figure -- all built the way the scenario builds them (N2, the host's culture).
         function script:Expand-LaPrice {
             param([string]$Template)
-            $p2 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2'); $p1 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')
+            $p2 = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'AAD_PREMIUM_P2')); $p1 = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'AAD_PREMIUM'))
             $monthly = [math]::Round($p2 - $p1, 2); $annual = [math]::Round($monthly * 12, 2)
             return $Template.Replace('{E}', [string]$script:cwEur).Replace('{P2}', $p2.ToString('N2')).Replace('{P1}', $p1.ToString('N2')).Replace('{D}', $monthly.ToString('N2')).Replace('{A}', $annual.ToString('N2'))
         }
@@ -3445,9 +3445,9 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
             $row = $script:cwRows[$Case]
             $cell = $row.'Estimated Annual Savings (EUR)'
             $cell | Should -BeOfType ([decimal])
-            $cell | Should -Be 32.76
-            $annualDifference = [math]::Round([math]::Round(([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2')) - ([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')), 2) * 12, 2)
-            $annualDifference | Should -Be 32.76 -Because 'non-vacuity: the literal is the P2 to P1 difference x 12 on this catalogue'
+            $cell | Should -Be 32.76d
+            $annualDifference = [math]::Round([math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'AAD_PREMIUM_P2'))) - ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'AAD_PREMIUM'))), 2) * 12, 2)
+            $annualDifference | Should -Be 32.76d -Because 'non-vacuity: the literal is the P2 to P1 difference x 12 on this catalogue'
             $row.'Assessment Category' | Should -BeExactly 'Entra P2 Downgrade'
             $row.'Assessment Tier' | Should -Be 2
             $row.'Assessment Confidence' | Should -BeExactly $Confidence
@@ -3456,7 +3456,7 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
             $rec = $recs[0]
             $rec.Tag | Should -BeExactly 'ENTRA_P2_DOWNGRADE'
             $rec.Savings | Should -BeOfType ([decimal])
-            $rec.Savings | Should -Be 32.76
+            $rec.Savings | Should -Be 32.76d
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -BeExactly $Confidence
             $rec.Priority | Should -Be 200
@@ -3656,7 +3656,7 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
             DevicesNoneReach1  = 'No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read.'
             DevFoldNetted      = 'Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, and Intune app protection also applies, so this comparison keeps both through Intune Plan 1 ({E}{PRICE}/mo, netted out of the savings figure).'
         }
-        $script:lbPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+        $script:lbPrice = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
         $script:lbGross260 = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
         $script:lbGross255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $script:lbNet255 = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2)
@@ -3774,14 +3774,14 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
         It '260 the booked arm on a synthetic price list (Business Premium priced so the pair saves 10.00 a month): the net, 37.20, is the badge, at Review, with the Netted sentence a bullet of its own' -Skip:(-not $script:cwHasNode) {
             $row = $script:cwRows['lb-260-synthetic-netted']
             $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
-            $row.'Estimated Annual Savings (EUR)' | Should -Be 37.20
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 37.20d
             $script:cwRows['lb-260-synthetic-none'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
             $script:cwRows['lb-260-synthetic-none'].'Estimated Annual Savings (EUR)' | Should -Be 120.00 -Because 'the twin books the whole pair'
             $row.'Assessment Confidence' | Should -BeExactly 'Review'
             @(Get-CwBullets $script:cwCards['lb-260-synthetic-netted']) | Should -Contain (Expand-LbToken '{Netted255}')
             $chips = @(Get-CwChips $script:cwCards['lb-260-synthetic-netted'])
             $chips.Count | Should -Be 1
-            $chips[0] | Should -BeLike ('*' + ([decimal]37.20).ToString('N2') + '*')
+            $chips[0] | Should -BeLike ('*' + (37.2d).ToString('N2') + '*')
             Assert-LbWholeBullets 'lb-260-synthetic-netted'
         }
     }
@@ -3957,7 +3957,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
     BeforeAll {
         function script:Measure-LcWords { param([string]$Text) return @($Text -split '\s+' | Where-Object { $_ }).Count }
         $script:lcEur = [string]$script:cwEur
-        function script:Get-LcPrice { param([string]$Sku) return [decimal](Get-SkuMonthlyPrice $Sku) }
+        function script:Get-LcPrice { param([string]$Sku) return (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $Sku)) }
         $script:lcIntune = Get-LcPrice 'INTUNE_A'
         # The figures before and after the Intune Plan 1 deduction (the scenario rounds the annual figure to 2 places): E3 and Business Premium to Exchange Online (Plan 1), E3 to Plan 2 (a hold),
         # and the -SkipEXO card's two figures, each net of the Defender for Office 365 precaution (Plan 1 and the Plan 2 alternative).
@@ -4402,10 +4402,10 @@ Describe 'Lane D (2026-11-03) -- the cards a licence''s per-window grace holds b
         function script:Expand-GdAmount {
             param([string]$Template, [string[]]$Parts)
             [decimal]$annual = 0
-            foreach ($part in $Parts) { $annual += [math]::Round([decimal](Get-SkuMonthlyPrice $part) * 12, 2) }
+            foreach ($part in $Parts) { $annual += [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice $part)) * 12, 2) }
             return $Template.Replace('{E}', [string]$script:cwEur).Replace('{amt}', $annual.ToString('N2'))
         }
-        function script:Get-GdAnnual { param([string[]]$Parts) [decimal]$sum = 0; foreach ($part in $Parts) { $sum += [math]::Round([decimal](Get-SkuMonthlyPrice $part) * 12, 2) }; return $sum }
+        function script:Get-GdAnnual { param([string[]]$Parts) [decimal]$sum = 0; foreach ($part in $Parts) { $sum += [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice $part)) * 12, 2) }; return $sum }
         # Every bullet of one rendered card is a whole sentence: a capital or digit at the start, a full stop at the end, 40 words at most.
         function script:Assert-GdWholeBullets {
             param([string]$Case)

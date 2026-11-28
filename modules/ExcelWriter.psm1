@@ -14,7 +14,8 @@ Set-StrictMode -Version Latest
 # this guard every sanitized Export-Excel call site would throw CommandNotFound there.
 # Deliberately NOT -Force: a forced re-import mid-pipeline would reset Helpers'
 # script-scope logging state (log path, VerboseLog).
-if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue) -or
+    -not (Get-Command ConvertTo-StableDecimal -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
@@ -66,8 +67,10 @@ if (-not $_loaPrimaryTagCmd -or -not $_loaPrimaryTagCmd.Parameters.ContainsKey('
 function ConvertTo-LoaDecimal {
     param([object]$Value)
     if ($null -eq $Value) { return [decimal]0 }
-    if ($Value -is [decimal] -or $Value -is [double] -or $Value -is [single] -or
-        $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
+    # A double or single (an EPPlus numeric cell is one) goes through ConvertTo-StableDecimal: a plain [decimal] cast
+    # keeps the double's binary error on .NET 11 / PowerShell 7.7 (8.7 -> 8.699999999999999289457264240).
+    if ($Value -is [double] -or $Value -is [single]) { return ConvertTo-StableDecimal $Value }
+    if ($Value -is [decimal] -or $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
     $s = ([string]$Value -replace '[^\d,.\-]', '').Trim()
     if (-not $s) { return [decimal]0 }
     $lastComma = $s.LastIndexOf(','); $lastDot = $s.LastIndexOf('.')

@@ -638,8 +638,8 @@ Describe 'TrialReaders 200 -- the downgrade of a standalone Entra ID P2 stands d
         $script:trSkuData.SuiteIncludes['ENTRA_SUITE'] | Should -Contain 'AAD_PREMIUM_P2'
         Test-SkuBundlesEntraP2 'ENTRA_SUITE' | Should -BeFalse -Because 'a prerequisite product, deliberately not a bundler'
         Test-SkuBundlesEntraP2 'EMSPREMIUM' | Should -BeTrue -Because 'EMS E5 bundles the P2, so 200 stands down on its own gate there'
-        $script:t8P2Annual | Should -Be 109.68
-        $script:t8Downgrade | Should -Be 32.76
+        $script:t8P2Annual | Should -Be 109.68d
+        $script:t8Downgrade | Should -Be 32.76d
     }
 
     It 'control: with no earlier card the downgrade books, at the P2 to P1 difference' {
@@ -711,8 +711,8 @@ Describe 'TrialReaders sweep stacks -- Entra ID P2 beside the trial, and the Ent
             Test-IdentityOnlyLicenseStack -SkuList $withTrial -FreeSkuSet $script:trSkuData.FreeSkuSet |
                 Should -BeFalse -Because 'the raw reading takes the trial for a paid licence, the reading 050 stood down on'
         }
-        $script:t9P2Annual | Should -Be 109.68
-        $script:t9Downgrade | Should -Be 32.76
+        $script:t9P2Annual | Should -Be 109.68d
+        $script:t9Downgrade | Should -Be 32.76d
     }
 
     It 'every stack gets exactly the one card it is named for, with and without the trial, at the figure the licence prices' {

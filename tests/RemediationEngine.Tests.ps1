@@ -149,17 +149,17 @@ Describe 'Get-EngagementConfig' {
 }
 
 Describe 'ConvertTo-RemDecimal (locale-robust CSV amounts)' {
-    It 'Parses European format' { ConvertTo-RemDecimal '1.234,56' | Should -Be 1234.56 }
-    It 'Parses simple comma decimal' { ConvertTo-RemDecimal '114,96' | Should -Be 114.96 }
-    It 'Parses US format' { ConvertTo-RemDecimal '1,234.56' | Should -Be 1234.56 }
-    It 'Parses plain dot decimal' { ConvertTo-RemDecimal '114.96' | Should -Be 114.96 }
+    It 'Parses European format' { ConvertTo-RemDecimal '1.234,56' | Should -Be 1234.56d }
+    It 'Parses simple comma decimal' { ConvertTo-RemDecimal '114,96' | Should -Be 114.96d }
+    It 'Parses US format' { ConvertTo-RemDecimal '1,234.56' | Should -Be 1234.56d }
+    It 'Parses plain dot decimal' { ConvertTo-RemDecimal '114.96' | Should -Be 114.96d }
     It 'Returns 0 for empty/null' {
         ConvertTo-RemDecimal '' | Should -Be 0
         ConvertTo-RemDecimal $null | Should -Be 0
     }
-    It 'Preserves a negative European amount' { ConvertTo-RemDecimal '-114,96' | Should -Be (-114.96) }
-    It 'Preserves a negative European amount with thousands separator' { ConvertTo-RemDecimal '-1.234,56' | Should -Be (-1234.56) }
-    It 'Resolves bare 1.234 as a dot-decimal (documented ambiguity)' { ConvertTo-RemDecimal '1.234' | Should -Be 1.234 }
+    It 'Preserves a negative European amount' { ConvertTo-RemDecimal '-114,96' | Should -Be (-114.96d) }
+    It 'Preserves a negative European amount with thousands separator' { ConvertTo-RemDecimal '-1.234,56' | Should -Be (-1234.56d) }
+    It 'Resolves bare 1.234 as a dot-decimal (documented ambiguity)' { ConvertTo-RemDecimal '1.234' | Should -Be 1.234d }
 }
 
 Describe 'Get-PackageEffortHours' {
@@ -309,7 +309,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         )
         $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
         $pkgs = ($plan.Phases | ForEach-Object { $_.Packages })
-        ($pkgs | Where-Object { $_.Action -eq 'Downgrade capacity viewers to Fabric (Free)' }).SavingsEUR | Should -Be 145.20
+        ($pkgs | Where-Object { $_.Action -eq 'Downgrade capacity viewers to Fabric (Free)' }).SavingsEUR | Should -Be 145.20d
         $blockedPkg = ($pkgs | Where-Object { $_.Action -eq 'Not Free-eligible until content is on F64+/P' })
         $blockedPkg | Should -Not -BeNullOrEmpty
         $blockedPkg.UserCount | Should -Be 1
@@ -409,7 +409,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
         $u.Licenses | Should -Be 'Microsoft 365 E3; Visio Plan 2'
-        $u.AnnualCostEUR | Should -Be 662.16
+        $u.AnnualCostEUR | Should -Be 662.16d
         $u.Rec | Should -BeLike '*sign-in is blocked*'
         $u.AllTags | Should -Be 'DISABLED_ACCOUNT'
         $u.Category | Should -Be 'Disabled Account'
@@ -636,7 +636,7 @@ Describe 'Build-RemediationPlan savings-aware pick (Savings Breakdown)' {
         $addOn   = $all | Where-Object { $_.Tags -contains 'INACTIVE_ADDON' }
         $fSeries | Should -BeNullOrEmpty            # user must NOT land in the F-series package
         $addOn | Should -Not -BeNullOrEmpty
-        $addOn.SavingsEUR | Should -Be 27.72
+        $addOn.SavingsEUR | Should -Be 27.72d
         $addOn.Users[0].UPN | Should -Be 'teamsbe@x.com'
     }
 
@@ -1046,7 +1046,7 @@ Describe 'Build-RemediationPlan -- SHARED_MAILBOX_RETAIN tag split (DR-016, deci
         $pkgs = ($plan.Phases | ForEach-Object { $_.Packages })
         $archivePkg = $pkgs | Where-Object { $_.Action -eq 'Remove redundant archive add-ons' }
         $archivePkg | Should -Not -BeNullOrEmpty
-        $archivePkg.SavingsEUR | Should -Be 124.80
+        $archivePkg.SavingsEUR | Should -Be 124.80d
         ($pkgs | Where-Object { $_.Action -eq $script:actionDataSmr.Actions['SHARED_MAILBOX_RETAIN'].Action }) | Should -BeNullOrEmpty
         $plan.Unplanned.Count | Should -Be 0
     }
@@ -1499,7 +1499,7 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
         # The X pin is the INITIALIZATION pin: a TargetLicense resolving an UNinitialized Helpers
         # instance prices every SKU at 0, which keeps X-Y=C+A true as 0=0+0 and reports a whole
         # tenant's base licensing as costing nothing.
-        $plan.TargetLicense.CurrentBaseAnnualEUR | Should -Be ([decimal]104.40)
+        $plan.TargetLicense.CurrentBaseAnnualEUR | Should -Be (104.4d)
         @($plan.TargetLicense.Users).Count       | Should -Be 1
     }
 
@@ -1554,7 +1554,7 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
         $u = @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'c@x.com' })[0]
         $u.Divergence     | Should -BeFalse
         $u.DivergenceNote | Should -BeNullOrEmpty
-        $plan.TargetLicense.CommittedAnnualEUR  | Should -Be ([decimal]371.64)
+        $plan.TargetLicense.CommittedAnnualEUR  | Should -Be (371.64d)
         $plan.TargetLicense.AdditionalAnnualEUR | Should -Be ([decimal]0)
     }
 
@@ -1588,7 +1588,7 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
 
     It 'fail-closed: a throwing target-license chain still returns the 4 legacy keys plus an empty aggregate' {
         { $script:tlFailPlan = Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -SkuData 'not-a-sku-table' -WarningAction SilentlyContinue } | Should -Not -Throw
-        $script:tlFailPlan.Totals.SavingsEUR           | Should -Be ([decimal]32.40)
+        $script:tlFailPlan.Totals.SavingsEUR           | Should -Be (32.4d)
         $script:tlFailPlan.Keys                        | Should -Contain 'TargetLicense'
         $script:tlFailPlan.TargetLicense.AssessedCount | Should -Be 0
         $script:tlFailPlan.TargetLicense.Disclaimer    | Should -BeLike 'Base-license view only.*'
@@ -1643,7 +1643,7 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
         $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:tlActions -SkuData $script:tlSku
         $u = @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'after@x.com' })[0]
         $u.Realization                         | Should -Be 'Committed'
-        $plan.TargetLicense.CommittedAnnualEUR | Should -Be ([decimal]371.64)
+        $plan.TargetLicense.CommittedAnnualEUR | Should -Be (371.64d)
     }
 
     It 'D4: the Business-target gate closes when SkuRows is empty and stays open on a real small-tenant inventory' {
@@ -1720,7 +1720,7 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
         $pkg = Get-ZaPkg $rows 'Reclaim never-used Cloud PCs'
         $pkg.UserCount | Should -Be 1
         @($pkg.Users.UPN) | Should -Be @('real@contoso.com')
-        $pkg.SavingsEUR | Should -Be 452.40 -Because 'the removed member contributed nothing, so no subtotal moves'
+        $pkg.SavingsEUR | Should -Be 452.40d -Because 'the removed member contributed nothing, so no subtotal moves'
     }
 
     It 'a tag that books NOTHING keeps every member -- it IS the review' {
@@ -2243,21 +2243,21 @@ Describe 'Build-RemediationPlan -- Teams Rooms Pro to Basic tenant package (2026
         @(($plan.Phases | Where-Object Number -eq 2).Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' }).Count | Should -Be 1 -Because 'Phase 2 is the right-sizing phase'
         $pkg.Phase | Should -Be 2
         $pkg.Action | Should -Be 'Move Teams Rooms Pro devices to the free Basic licence'
-        $pkg.SavingsEUR | Should -Be ([decimal]1249.20)
+        $pkg.SavingsEUR | Should -Be (1249.2d)
         $pkg.RiskClass | Should -Be 'Low'
         $pkg.UserCount | Should -Be 1 -Because 'one row per held Pro SPELLING, not per room and not per person'
         @($pkg.Users).Count | Should -Be 1
         $pkg.Users[0].UPN | Should -Be 'Microsoft_Teams_Rooms_Pro'
         $pkg.Users[0].Name | Should -Be 'Microsoft Teams Rooms Pro'
         $pkg.Users[0].Dept | Should -Be '3 room(s)'
-        $pkg.Users[0].SavingsEUR | Should -Be ([decimal]1249.20)
+        $pkg.Users[0].SavingsEUR | Should -Be (1249.2d)
         @($pkg.Prerequisites).Count | Should -Be 2
         $pkg.Prerequisites[0] | Should -Be 'Confirm each room runs on certified Teams Rooms hardware (Basic requires it)'
         $pkg.Prerequisites[1] | Should -Be 'Basic is limited to 25 devices per tenant; the count here respects the free slots left'
         $pkg.Steps | Should -Be 'Assign Teams Rooms Basic to the selected rooms, then remove their Pro licence at the next renewal'
         $pkg.DeadlineDate | Should -BeNullOrEmpty
         $pkg.ComplianceCostEUR | Should -Be 0
-        $plan.Totals.SavingsEUR | Should -Be ([decimal]1249.20)
+        $plan.Totals.SavingsEUR | Should -Be (1249.2d)
         $plan.Totals.UserCount | Should -Be 0 -Because 'a licence is not a person'
     }
 
@@ -2275,9 +2275,9 @@ Describe 'Build-RemediationPlan -- Teams Rooms Pro to Basic tenant package (2026
             (New-RmSku 'Microsoft_Teams_Rooms_Basic' 'Microsoft Teams Rooms Basic' 24 '0.00'))
         $pkg = @(Get-RmPkg $plan)[0]
         $pkg | Should -Not -BeNullOrEmpty
-        $pkg.SavingsEUR | Should -Be ([decimal]416.40) -Because '1 x 34.70 x 12'
+        $pkg.SavingsEUR | Should -Be (416.4d) -Because '1 x 34.70 x 12'
         $pkg.Users[0].Dept | Should -Be '3 room(s)'
-        $pkg.Users[0].SavingsEUR | Should -Be ([decimal]416.40)
+        $pkg.Users[0].SavingsEUR | Should -Be (416.4d)
     }
 
     It 'prices through the SkuInventory CSV column: a CSV price of 40.00 books 3 x 40.00 x 12 whatever the catalogue says' {
@@ -2314,14 +2314,14 @@ Describe 'Build-RemediationPlan -- Teams Rooms Pro to Basic tenant package (2026
         $pkg | Should -Not -BeNullOrEmpty -Because 'five free slots remain'
         $pkg.UserCount | Should -Be 3
         # (7 x 28.50 + 5 x 34.70 + 4 x 33.33) = 506.32 a month over 16 rooms; 5 may move: 506.32 x 5 x 12 / 16 = 1898.70.
-        $pkg.SavingsEUR | Should -Be ([decimal]1898.70)
+        $pkg.SavingsEUR | Should -Be (1898.7d)
         $byPart = @{}; foreach ($u in $pkg.Users) { $byPart[$u.UPN] = $u }
         # The first two rows are their proportional shares to the cent (748.125 and 650.625 round half to even) ...
-        $byPart['MEETING_ROOM'].SavingsEUR | Should -Be ([decimal]748.12)
-        $byPart['Microsoft_Teams_Rooms_Pro'].SavingsEUR | Should -Be ([decimal]650.62)
+        $byPart['MEETING_ROOM'].SavingsEUR | Should -Be (748.12d)
+        $byPart['Microsoft_Teams_Rooms_Pro'].SavingsEUR | Should -Be (650.62d)
         # ... and the last priced row absorbs the remainder: its own share would be 499.95, the package needs 499.96.
-        $byPart['Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'].SavingsEUR | Should -Be ([decimal]499.96) -Because 'the last row takes the cent the rounded shares left over'
-        (($pkg.Users | ForEach-Object { $_.SavingsEUR } | Measure-Object -Sum).Sum) | Should -Be $pkg.SavingsEUR
+        $byPart['Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'].SavingsEUR | Should -Be (499.96d) -Because 'the last row takes the cent the rounded shares left over'
+        ((ConvertTo-StableDecimal ($pkg.Users | ForEach-Object { $_.SavingsEUR } | Measure-Object -Sum).Sum)) | Should -Be $pkg.SavingsEUR
     }
 
     It 'a tenant whose Pro rooms all have no price gets no package (nothing to book)' {
@@ -2338,7 +2338,7 @@ Describe 'Build-RemediationPlan -- Teams Rooms Pro to Basic tenant package (2026
         $plan = New-RmPlan -Users @(New-RmUserRow 'dormant@contoso.com' 'DORMANT' '500') -Skus @(
             (New-RmSku 'SPE_E3' 'Microsoft 365 E3' 95 '33.10' 'Enabled' 5),
             (New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '34.70'))
-        $plan.Totals.SavingsEUR | Should -Be ([decimal](500 + 5 * 33.10 * 12 + 3 * 34.70 * 12))
+        $plan.Totals.SavingsEUR | Should -Be ([decimal](500 + 5 * 33.10d * 12 + 3 * 34.70d * 12))
         $plan.Totals.UserCount | Should -Be 1
     }
 

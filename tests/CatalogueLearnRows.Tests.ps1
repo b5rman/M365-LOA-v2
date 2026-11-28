@@ -248,9 +248,9 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
             # unknown bundle again -- no duplicate is booked.
             foreach ($case in @(
                 @{ Plan = 'EXCHANGESTANDARD';      Annual = [decimal]42.00 },
-                @{ Plan = 'EXCHANGEARCHIVE_ADDON'; Annual = [decimal]31.20 },
-                @{ Plan = 'AAD_PREMIUM';           Annual = [decimal]76.92 },
-                @{ Plan = 'ATP_ENTERPRISE';        Annual = [decimal]20.76 }
+                @{ Plan = 'EXCHANGEARCHIVE_ADDON'; Annual = 31.2d },
+                @{ Plan = 'AAD_PREMIUM';           Annual = 76.92d },
+                @{ Plan = 'ATP_ENTERPRISE';        Annual = 20.76d }
             )) {
                 $seat = Invoke-ClbSeat -Skus @($script:clbDonation, $case.Plan)
                 $dup = @(Get-ClbClaims -Seat $seat -Sku $case.Plan -Tags @('DUPLICATE'))
@@ -282,8 +282,8 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
             # MUTANT: drop AAD_PREMIUM_P2 / ATA / ADALLOM_S_STANDALONE from the add-on's row and
             # the matching standalone is no longer called redundant.
             foreach ($case in @(
-                @{ Skus = @('M365_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'AAD_PREMIUM_P2'); Plan = 'AAD_PREMIUM_P2';     Annual = [decimal]109.68 },
-                @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ATA');             Plan = 'ATA';                Annual = [decimal]57.60 },
+                @{ Skus = @('M365_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'AAD_PREMIUM_P2'); Plan = 'AAD_PREMIUM_P2';     Annual = 109.68d },
+                @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ATA');             Plan = 'ATA';                Annual = 57.6d },
                 @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ADALLOM_STANDALONE'); Plan = 'ADALLOM_STANDALONE'; Annual = [decimal]36.00 }
             )) {
                 $seat = Invoke-ClbSeat -Skus $case.Skus
@@ -313,13 +313,13 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
             # P1 leg although the kept F1 also carries P1 (no survivor test), so the figure is the
             # lower one. MUTANT: drop AAD_PREMIUM_P2 from the add-on's row and this books 180.00.
             $seat = Invoke-ClbSeat -Skus @('M365_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW') -Traits @('guest', 'ca')
-            $seat.Ctx.AnnualCost | Should -Be ([decimal]212.76)
+            $seat.Ctx.AnnualCost | Should -Be (212.76d)
             $guest = @($seat.Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
             $guest.Count | Should -Be 1
             $prior = @(Get-ClbClaims -Seat $seat -Sku 'M365_F1' -Tags @('TEAMS_UNBUNDLING'))
             $prior.Count | Should -Be 1 -Because 'non-vacuity: the netted route needs the earlier claim'
             $guest[0].Savings | Should -Be ([math]::Round($seat.Ctx.AnnualCost - (Get-ClbAnnual 'AAD_PREMIUM') - $prior[0].Savings, 2))
-            $guest[0].Savings | Should -Be ([decimal]130.32)
+            $guest[0].Savings | Should -Be (130.32d)
             $guest[0].Text | Should -Match 'replacing it with Entra ID P1'
         }
     }

@@ -96,8 +96,8 @@ Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing
 
     It 'books Plan 1 only for measured archive values strictly below 50 GB' {
         foreach ($case in @(
-            @{ Mb = [decimal]0; Want = [decimal]40.80; Confidence = 'Medium' },
-            @{ Mb = [decimal]51199; Want = [decimal]40.80; Confidence = 'Medium' },
+            @{ Mb = [decimal]0; Want = 40.8d; Confidence = 'Medium' },
+            @{ Mb = [decimal]51199; Want = 40.8d; Confidence = 'Medium' },
             @{ Mb = [decimal]51200; Want = [decimal]0; Confidence = 'Review' },
             @{ Mb = [decimal]51201; Want = [decimal]0; Confidence = 'Review' }
         )) {
@@ -130,7 +130,7 @@ Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing
     It 'uses a retained valid reading even when the stage-wide archive flag is false' {
         $tenant = New-AecTenant; $tenant.ArchiveSizeLoaded = $false
         $rec = Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 100) $tenant
-        $rec.Savings | Should -Be ([decimal]40.80)
+        $rec.Savings | Should -Be (40.8d)
         $rec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEENTERPRISE'
     }
 
@@ -138,7 +138,7 @@ Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing
         $ctx = New-AecCtx -ArchiveSizeMB 0
         $ctx.HasArchiveMailbox | Should -BeFalse; $ctx.ArchiveStatus | Should -BeExactly 'None'
         $rec = Get-AecRec $script:aec120 $ctx
-        $rec.Savings | Should -Be ([decimal]40.80)
+        $rec.Savings | Should -Be (40.8d)
         $rec.Text | Should -Match 'archive mailbox active and measured at 0 MB'
 
         $legacy = New-AecCtx -ArchiveSizeMB 0 -Legacy
@@ -148,7 +148,7 @@ Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing
     }
 
     It 'keeps the 45 GB primary boundary and existing hold and auto-expansion hard exits' {
-        (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46079)).Savings | Should -Be ([decimal]40.80)
+        (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46079)).Savings | Should -Be (40.8d)
         (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46080)) | Should -BeNullOrEmpty
         (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -Hold)) | Should -BeNullOrEmpty
         (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -AutoExp)) | Should -BeNullOrEmpty
@@ -161,7 +161,7 @@ Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing
         $unknownCtx = New-AecCtx -Archive
         try {
             foreach ($case in @(
-                @{ Source=$true; Target=$true; WantFit=[decimal]40.80; Missing='' },
+                @{ Source=$true; Target=$true; WantFit=40.8d; Missing='' },
                 @{ Source=$false; Target=$true; WantFit=[decimal]0; Missing='held Plan 2 price' },
                 @{ Source=$true; Target=$false; WantFit=[decimal]0; Missing='Plan 1 target price' },
                 @{ Source=$false; Target=$false; WantFit=[decimal]0; Missing='Prices for the held Plan 2 and the Plan 1 target' }
@@ -188,7 +188,7 @@ Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing
         $unknownCtx = New-AecCtx -Archive
         try {
             $prices['EXCHANGEENTERPRISE'] = $saved.EXCHANGEENTERPRISE; $prices['EXCHANGESTANDARD'] = [decimal]0
-            (Get-AecRec $script:aec120 $fitCtx (New-AecTenant)).Savings | Should -Be ([decimal]82.80)
+            (Get-AecRec $script:aec120 $fitCtx (New-AecTenant)).Savings | Should -Be (82.8d)
             (Get-AecRec $script:aec120 $unknownCtx (New-AecTenant)).Savings | Should -Be 0
 
             $prices['EXCHANGEENTERPRISE'] = [decimal]0; $prices['EXCHANGESTANDARD'] = [decimal]0
@@ -205,7 +205,7 @@ Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing
 Describe 'Issue 274 retained modern EOA proof and real 070 provenance' {
     It 'does not retain a normally priced EOA that real duplicate detection positively claims' {
         foreach ($case in @(
-            @{ Mb=[decimal]100; Want120=[decimal]40.80 },
+            @{ Mb=[decimal]100; Want120=40.8d },
             @{ Mb=$null; Want120=[decimal]0 },
             @{ Mb=[decimal]60000; Want120=[decimal]0 }
         )) {
@@ -213,7 +213,7 @@ Describe 'Issue 274 retained modern EOA proof and real 070 provenance' {
             $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
             $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' })
             $dup.Count | Should -BeGreaterThan 0
-            $dup[0].Savings | Should -Be ([decimal]31.20)
+            $dup[0].Savings | Should -Be (31.2d)
             $rightsize = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })[0]
             $rightsize.Savings | Should -Be $case.Want120
             if ($case.Want120 -eq 0) { $rightsize.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse }
@@ -230,7 +230,7 @@ Describe 'Issue 274 retained modern EOA proof and real 070 provenance' {
             $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120) -Context $ctx -TenantContext (New-AecTenant))
             @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' }).Count | Should -Be 0
             $rightsize = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })[0]
-            $rightsize.Savings | Should -Be ([decimal]40.80)
+            $rightsize.Savings | Should -Be (40.8d)
             $rightsize.Text | Should -Match 'Exchange Online Archiving add-on retained'
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
         $prices['EXCHANGEARCHIVE_ADDON'] | Should -Be $saved
@@ -256,7 +256,7 @@ Describe 'Issue 274 retained modern EOA proof and real 070 provenance' {
             }
             $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120) -Context $ctx -TenantContext $tenant)
             $rightsize = @($results | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]
-            $rightsize.Savings | Should -Be ([decimal]40.80)
+            $rightsize.Savings | Should -Be (40.8d)
             $rightsize.Text | Should -Not -Match "Plan 1 is not on Microsoft's license list"
             $rightsize.Text | Should -Match 'Archiving add-on retained.*preserves expanded archive rights'
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
@@ -266,8 +266,8 @@ Describe 'Issue 274 retained modern EOA proof and real 070 provenance' {
 Describe 'Issue 274 measured archive gate -- legacy service target' {
     It 'uses Plan 1 below 50 GB, Plan 2 at and above, and retains the source stack when unknown' {
         foreach ($case in @(
-            @{ Mb = [decimal]0; Want = [decimal]40.80; Target = 'Exchange Plan 1'; Confidence = 'Medium' },
-            @{ Mb = [decimal]51199; Want = [decimal]40.80; Target = 'Exchange Plan 1'; Confidence = 'Medium' },
+            @{ Mb = [decimal]0; Want = 40.8d; Target = 'Exchange Plan 1'; Confidence = 'Medium' },
+            @{ Mb = [decimal]51199; Want = 40.8d; Target = 'Exchange Plan 1'; Confidence = 'Medium' },
             @{ Mb = [decimal]51200; Want = [decimal]0; Target = 'Exchange Plan 2'; Confidence = 'Review' },
             @{ Mb = [decimal]51201; Want = [decimal]0; Target = 'Exchange Plan 2'; Confidence = 'Review' }
         )) {
@@ -297,7 +297,7 @@ Describe 'Issue 274 measured archive gate -- legacy service target' {
         $rec = Get-AecRec $script:aec130 $ctx
         $rec.Text | Should -Match 'Exchange Plan 1'
         $rec.Text | Should -Not -Match 'Exchange Plan 1 is not a fit here because ;'
-        $rec.Savings | Should -Be ([decimal]40.80)
+        $rec.Savings | Should -Be (40.8d)
         $rec.Confidence | Should -BeExactly 'Medium'
     }
     It 'preserves the separate 45 GB primary, hold, and auto-expansion Plan 2 routes' {
@@ -325,7 +325,7 @@ Describe 'Issue 274 measured archive gate -- legacy service target' {
             $missingP1.Text | Should -Not -Match 'Plan 1.*0[.,]00/mo'
 
             $prices['EXCHANGESTANDARD'] = [decimal]0
-            (Get-AecRec $script:aec130 $fitCtx (New-AecTenant)).Savings | Should -Be ([decimal]82.80)
+            (Get-AecRec $script:aec130 $fitCtx (New-AecTenant)).Savings | Should -Be (82.8d)
 
             [void]$prices.Remove('EXCHANGEENTERPRISE')
             $missingP2 = Get-AecRec $script:aec130 $largeCtx (New-AecTenant)
@@ -333,7 +333,7 @@ Describe 'Issue 274 measured archive gate -- legacy service target' {
             $missingP2.Text | Should -Not -Match 'Plan 2.*0[.,]00/mo'
 
             $prices['EXCHANGEENTERPRISE'] = [decimal]0
-            (Get-AecRec $script:aec130 $largeCtx (New-AecTenant)).Savings | Should -Be ([decimal]82.80)
+            (Get-AecRec $script:aec130 $largeCtx (New-AecTenant)).Savings | Should -Be (82.8d)
         } finally {
             $prices['EXCHANGEENTERPRISE'] = $saved.EXCHANGEENTERPRISE
             $prices['EXCHANGESTANDARD'] = $saved.EXCHANGESTANDARD
@@ -344,10 +344,10 @@ Describe 'Issue 274 measured archive gate -- legacy service target' {
 Describe 'Issue 274 real downstream ownership controls' {
     It 'does not let 210 reclaim a legacy archive add-on already removed by a positive Plan 2 whole-stack legacy target' {
         foreach ($case in @(
-            @{ Mb=[decimal]100; Want120=[decimal]40.80; Want130=[decimal]31.20; Want210=[decimal]0; WantSum=[decimal]72.00 },
-            @{ Mb=[decimal]51200; Want120=[decimal]0; Want130=[decimal]31.20; Want210=[decimal]0; WantSum=[decimal]31.20 },
-            @{ Mb=[decimal]51201; Want120=[decimal]0; Want130=[decimal]31.20; Want210=[decimal]0; WantSum=[decimal]31.20 },
-            @{ Mb=$null; Want120=[decimal]0; Want130=[decimal]0; Want210=[decimal]31.20; WantSum=[decimal]31.20 }
+            @{ Mb=[decimal]100; Want120=40.8d; Want130=31.2d; Want210=[decimal]0; WantSum=[decimal]72.00 },
+            @{ Mb=[decimal]51200; Want120=[decimal]0; Want130=31.2d; Want210=[decimal]0; WantSum=31.2d },
+            @{ Mb=[decimal]51201; Want120=[decimal]0; Want130=31.2d; Want210=[decimal]0; WantSum=31.2d },
+            @{ Mb=$null; Want120=[decimal]0; Want130=[decimal]0; Want210=31.2d; WantSum=31.2d }
         )) {
             $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB $case.Mb -Legacy
             $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec130,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
@@ -399,7 +399,7 @@ Describe 'Issue 274 real downstream ownership controls' {
             $released = @(Invoke-Scenarios -Scenarios @($script:aec120,$script:aec275) -Context $noArchive -TenantContext (New-AecTenant))
             (@($released | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be 0
             $positive275 = @($released | Where-Object Tag -eq 'EXO_SHELFWARE')[0]
-            $positive275.Savings | Should -Be ([decimal]82.80)
+            $positive275.Savings | Should -Be (82.8d)
             $positive275.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEENTERPRISE'
         } finally { $prices['EXCHANGESTANDARD'] = $savedPlan1 }
     }
@@ -408,7 +408,7 @@ Describe 'Issue 274 real downstream ownership controls' {
         $fit = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB 100
         $fitResults = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec210) -Context $fit -TenantContext (New-AecTenant))
         @($fitResults | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') }).Count | Should -Be 0
-        (@($fitResults | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be ([decimal]40.80)
+        (@($fitResults | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be (40.8d)
         $fit210 = @($fitResults | Where-Object Tag -eq 'REDUNDANT_ARCHIVE')[0]
         $fit210.Savings | Should -Be 0; $fit210.Confidence | Should -BeExactly 'Review'
 
@@ -416,7 +416,7 @@ Describe 'Issue 274 real downstream ownership controls' {
         $unknownResults = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec210) -Context $unknown -TenantContext (New-AecTenant))
         (@($unknownResults | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be 0
         $unknown210 = @($unknownResults | Where-Object Tag -eq 'REDUNDANT_ARCHIVE')[0]
-        $unknown210.Savings | Should -Be ([decimal]31.20); $unknown210.Confidence | Should -BeExactly 'High'
+        $unknown210.Savings | Should -Be (31.2d); $unknown210.Confidence | Should -BeExactly 'High'
     }
 
     It 'demotes missing and authored-zero archive prices on both absence and Plan 2 routes' {
@@ -470,7 +470,7 @@ Describe 'Issue 274 real downstream ownership controls' {
         $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
         $bundle = @($results | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY')[0]
         $legacy.Savings | Should -Be 0; $legacy.Text | Should -Match 'retain the current licensing stack'
-        $bundle.Savings | Should -Be ([decimal]27.72)
+        $bundle.Savings | Should -Be (27.72d)
         $bundle.Text | Should -Match 'Exchange Plan 1.*M365 Business Standard'
         $bundle.Metadata.FlaggedSkus | Should -Not -Contain 'EXCHANGEARCHIVE_ADDON'
 
@@ -498,7 +498,7 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
             $aecLong = 'A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1'
             $aecShort = 'A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on'
             foreach ($case in @(
-                @{ Mb = [decimal]100; Want130 = [decimal]76.92; Basis = 'MeasuredNative'; Phrase = 'other licensing'; Absent = ''; Disclosure = 'none' },
+                @{ Mb = [decimal]100; Want130 = 76.92d; Basis = 'MeasuredNative'; Phrase = 'other licensing'; Absent = ''; Disclosure = 'none' },
                 @{ Mb = [decimal]51200; Want130 = [decimal]0; Basis = 'RetainedEoa'; Phrase = 'does not establish the same retained archive coverage'
                    Absent = 'no savings are booked because this target differs'; Disclosure = 'long' },
                 @{ Mb = $null; Want130 = [decimal]0; Basis = 'RetainedEoa'; Phrase = 'archive size was not measured, so native Plan 1 capacity is not established'
@@ -508,7 +508,7 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
                 $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec130) -Context $ctx -TenantContext (New-AecTenant))
                 $r120 = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
                 $r130 = @($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
-                $r120.Count | Should -Be 1; $r120[0].Savings | Should -Be ([decimal]40.80)
+                $r120.Count | Should -Be 1; $r120[0].Savings | Should -Be (40.8d)
                 $r120[0].Metadata['ArchiveCapacityBasis'] | Should -BeExactly $case.Basis -Because 'vacuity guard: only a RetainedEoa prior puts a tail sentence at stake'
                 $r130.Count | Should -Be 1; $r130[0].Savings | Should -Be $case.Want130
                 $r130[0].Text | Should -Match $case.Phrase
@@ -540,7 +540,7 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         # blocked arm instead -- so no seat reaches this arm with a diverging claim today.
         # That is an ordering in ANOTHER file, which this guard must not depend on.
         $prior = [Recommendation]::new()
-        $prior.Tag = 'EXO_RIGHTSIZE'; $prior.Savings = [decimal]40.80; $prior.Confidence = 'Medium'; $prior.Tier = 2
+        $prior.Tag = 'EXO_RIGHTSIZE'; $prior.Savings = 40.8d; $prior.Confidence = 'Medium'; $prior.Tier = 2
         $prior.Text = 'right-sizing prior'
         $prior.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
         $prior.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
@@ -572,13 +572,13 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         # nets to a positive residual and is reachable today -- says "is not booked here" over a
         # booked 31.20 (measured: mutant passes 37/37 without this control).
         $sameMovePrior = [Recommendation]::new()
-        $sameMovePrior.Tag = 'EXO_RIGHTSIZE'; $sameMovePrior.Savings = [decimal]40.80; $sameMovePrior.Confidence = 'Medium'; $sameMovePrior.Tier = 2
+        $sameMovePrior.Tag = 'EXO_RIGHTSIZE'; $sameMovePrior.Savings = 40.8d; $sameMovePrior.Confidence = 'Medium'; $sameMovePrior.Tier = 2
         $sameMovePrior.Text = 'right-sizing prior'
         $sameMovePrior.Metadata['ArchiveCapacityBasis'] = 'MeasuredNative'
         $sameMovePrior.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD')
         $sameMovePrior.Metadata['FlaggedSkus'] = [string[]]@('EXCHANGEENTERPRISE')
         $residual = Get-AecRec $script:aec130 $ctx (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($sameMovePrior) }
-        $residual.Savings | Should -Be ([decimal]31.20)
+        $residual.Savings | Should -Be (31.2d)
         $residual.Text | Should -Match 'Potential savings: .*31[.,]20/yr'
         $residual.Text | Should -Not -Match 'shown for comparison only' -Because 'a claim that does not diverge still books its residual and keeps the booking voice'
 
@@ -623,13 +623,13 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         try {
         $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
         $div = [Recommendation]::new()
-        $div.Tag = 'EXO_RIGHTSIZE'; $div.Savings = [decimal]40.80; $div.Confidence = 'Medium'; $div.Tier = 2
+        $div.Tag = 'EXO_RIGHTSIZE'; $div.Savings = 40.8d; $div.Confidence = 'Medium'; $div.Tier = 2
         $div.Text = 'right-sizing prior'
         $div.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
         $div.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
         $div.Metadata['FlaggedSkus'] = [string[]]@('EXCHANGESTANDARD')
         $claim = [Recommendation]::new()
-        $claim.Tag = 'DUPLICATE'; $claim.Savings = [decimal]76.92; $claim.Confidence = 'High'; $claim.Tier = 2
+        $claim.Tag = 'DUPLICATE'; $claim.Savings = 76.92d; $claim.Confidence = 'High'; $claim.Tier = 2
         $claim.Text = 'unrelated claim'
         $claim.Metadata['FlaggedSkus'] = [string[]]@('AAD_PREMIUM')
 
@@ -639,7 +639,7 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         # on the line above and cannot fail. The seat's realism is a property of how the fixture
         # is built, and the assertion below is the one that can actually break -- it fails the
         # moment the authored-zero price stops holding and the add-on moves the gross.
-        ([decimal]$ctx.AnnualCost) | Should -Be ([decimal]118.92) -Because 'the authored-zero add-on must not move the gross this case depends on (42.00 Plan 1 + 76.92 Entra P1)'
+        ([decimal]$ctx.AnnualCost) | Should -Be (118.92d) -Because 'the authored-zero add-on must not move the gross this case depends on (42.00 Plan 1 + 76.92 Entra P1)'
         # Non-vacuity, both halves: with the diverging prior ALONE the card keeps a figure and
         # takes the LONG form, so the assertions below are about the netting, not about a seat
         # that never had a figure; and the claim alone must really consume the whole difference.
@@ -666,7 +666,7 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         # divergence reason itself, and the tail then stated it again four bullets later.
         # Rendered, never source text -- a comment saying "edit them together" cannot fail.
         $prior = [Recommendation]::new()
-        $prior.Tag = 'EXO_RIGHTSIZE'; $prior.Savings = [decimal]40.80; $prior.Confidence = 'Medium'; $prior.Tier = 2
+        $prior.Tag = 'EXO_RIGHTSIZE'; $prior.Savings = 40.8d; $prior.Confidence = 'Medium'; $prior.Tier = 2
         $prior.Text = 'right-sizing prior'
         $prior.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
         $prior.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
@@ -708,7 +708,7 @@ Describe 'Issue 277 measured empty modern archive add-on ownership' {
         $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
         $rec | Should -Not -BeNullOrEmpty
         $rec.Tag | Should -BeExactly 'OVER_LICENSED_ARCHIVE'
-        $rec.Savings | Should -Be ([decimal]31.20)
+        $rec.Savings | Should -Be (31.2d)
         $rec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
         $rec.Text | Should -Match 'measured at 0 MB'
     }
@@ -728,7 +728,7 @@ Describe 'Issue 277 real legacy-service ownership of a measured-empty add-on' {
         $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec130,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
         $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
         $legacy | Should -Not -BeNullOrEmpty
-        $legacy.Savings | Should -Be ([decimal]31.20)
+        $legacy.Savings | Should -Be (31.2d)
         @($results | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0
     }
 
@@ -739,14 +739,14 @@ Describe 'Issue 277 real legacy-service ownership of a measured-empty add-on' {
         $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
         $legacy.Savings | Should -Be 0
         $archive = @($results | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
-        $archive.Savings | Should -Be ([decimal]31.20)
+        $archive.Savings | Should -Be (31.2d)
     }
 }
 
 Describe 'Issue 277 measured-empty evidence boundaries' {
     It 'requires enabled retained Plan 1, verified hold-clear evidence, and no auto-expansion' {
         $baseline = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)
-        (Get-AecRec $script:aec210 $baseline (New-AecTenant)).Savings | Should -Be ([decimal]31.20)
+        (Get-AecRec $script:aec210 $baseline (New-AecTenant)).Savings | Should -Be (31.2d)
 
         $disabled = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Disabled @('EXCHANGESTANDARD')
         (Get-AecRec $script:aec210 $disabled (New-AecTenant -Disabled @('EXCHANGESTANDARD'))) | Should -BeNullOrEmpty
@@ -772,7 +772,7 @@ Describe 'Issue 277 retained-proof and true-absence boundaries' {
     It 'keeps existing redundancy only with an independently enabled retained expanded provider' {
         $positive = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB ([decimal]100)
         $positiveRec = Get-AecRec $script:aec210 $positive (New-AecTenant)
-        $positiveRec.Savings | Should -Be ([decimal]31.20)
+        $positiveRec.Savings | Should -Be (31.2d)
         $positiveRec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEARCHIVE'
 
         $disabled = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB ([decimal]100) -Disabled @('EXCHANGE_ARCHIVE')
@@ -786,7 +786,7 @@ Describe 'Issue 277 retained-proof and true-absence boundaries' {
         $absent = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
         $absent.MailboxHasArchive = 'False'; $absent.MissingDataSources = @()
         $absenceRec = Get-AecRec $script:aec210 $absent (New-AecTenant)
-        $absenceRec.Savings | Should -Be ([decimal]31.20)
+        $absenceRec.Savings | Should -Be (31.2d)
 
         $unmeasured = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
         $unmeasured.MailboxHasArchive = 'False'; $unmeasured.MissingDataSources = @('ArchiveSize')
@@ -795,7 +795,7 @@ Describe 'Issue 277 retained-proof and true-absence boundaries' {
         $staleZero = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB ([decimal]0)
         $staleZero.MailboxHasArchive = 'False'; $staleZero.MissingDataSources = @()
         $staleRec = Get-AecRec $script:aec210 $staleZero (New-AecTenant)
-        $staleRec.Savings | Should -Be ([decimal]31.20)
+        $staleRec.Savings | Should -Be (31.2d)
         $staleRec.Text | Should -Match 'measured at 0 MB'
 
         $staleDisabled = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB ([decimal]0) -Disabled @('EXCHANGESTANDARD')
@@ -811,7 +811,7 @@ Describe 'Issue 277 component proof remains usable under aggregate unknown' {
         $entitlement.State | Should -BeExactly 'Unknown'
         $entitlement.HasPlan1 | Should -BeTrue
         $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
-        $rec.Savings | Should -Be ([decimal]31.20)
+        $rec.Savings | Should -Be (31.2d)
     }
 
     It 'keeps an authored-zero held add-on distinct from a missing price and never claims financial savings' {

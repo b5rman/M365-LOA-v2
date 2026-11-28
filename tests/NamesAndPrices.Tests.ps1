@@ -126,8 +126,8 @@ BeforeAll {
         $unassessedHeld = [System.Collections.Generic.List[string]]::new()
         foreach ($s in $Skus) {
             if (Test-SkuIsTenantLevel -Sku $s -SkuData $script:npSku) { continue }
-            if (Test-SkuIsUnassessedApp -Sku $s -SkuData $script:npSku) { $unassessed += [decimal](Get-SkuMonthlyPrice $s); $unassessedHeld.Add($s); continue }
-            $monthly += [decimal](Get-SkuMonthlyPrice $s)
+            if (Test-SkuIsUnassessedApp -Sku $s -SkuData $script:npSku) { $unassessed += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)); $unassessedHeld.Add($s); continue }
+            $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s))
         }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
         # Both fields, as Build-UserContext sets them: Get-UnassessedLicenceClause reads the part numbers AND the yearly price, and says
@@ -239,9 +239,9 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $bad = [System.Collections.Generic.List[string]]::new()
         foreach ($sku in $script:npPriced.Keys) {
             $row = $script:npSku.MonthlyPrices.ContainsKey($sku)
-            $got = [decimal](Get-SkuMonthlyPrice $sku)
+            $got = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku))
             if (-not $row) { $bad.Add("$sku has no price row") }
-            elseif ($got -ne [decimal]$script:npPriced[$sku]) { $bad.Add("$sku reads $got, approved $($script:npPriced[$sku])") }
+            elseif ($got -ne (ConvertTo-StableDecimal $script:npPriced[$sku])) { $bad.Add("$sku reads $got, approved $($script:npPriced[$sku])") }
             if ($script:npSku.FreeSkuSet.Contains($sku)) { $bad.Add("$sku is priced above zero and still in FreeSkuSet") }
         }
         @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
@@ -249,8 +249,8 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
 
     It 'gives the Entra Suite Step-Up 7.80 in place of its 0.00 placeholder' {
         $script:npSku.FreeSkuSet.Contains($script:npStepUp) | Should -BeFalse -Because 'a 0.00 row made it free to every scenario'
-        [decimal](Get-SkuMonthlyPrice $script:npStepUp) | Should -Be ([decimal]7.80)
-        [decimal](Get-SkuMonthlyPrice $script:npStepUp) | Should -BeGreaterThan ([decimal](Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE')) `
+        (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $script:npStepUp)) | Should -Be (7.8d)
+        (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $script:npStepUp)) | Should -BeGreaterThan ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE'))) `
             -Because 'the Step-Up is dearer than the Governance licence it would replace, which is why 232 books nothing on it'
     }
 
@@ -259,7 +259,7 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $bad = [System.Collections.Generic.List[string]]::new()
         foreach ($sku in $script:npFree) {
             if (-not $script:npSku.MonthlyPrices.ContainsKey($sku)) { $bad.Add("$sku has no price row"); continue }
-            if ([decimal]$script:npSku.MonthlyPrices[$sku] -ne 0) { $bad.Add("$sku is not 0.00") }
+            if ((ConvertTo-StableDecimal $script:npSku.MonthlyPrices[$sku]) -ne 0) { $bad.Add("$sku is not 0.00") }
             if (-not $script:npSku.FreeSkuSet.Contains($sku)) { $bad.Add("$sku is not in FreeSkuSet") }
             if (-not (Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku)) { $bad.Add("$sku is not recognised free") }
         }
@@ -270,10 +270,10 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $script:npSku.MonthlyPrices.ContainsKey('DYN365_BUSINESS_MARKETING') | Should -BeFalse -Because 'retired; owner-agreed 2026-10-08'
         # 2026-10-12: Dynamics_365_Customer_Insights was a 0.00 placeholder (unverified); the owner priced it at the Customer
         # Insights plan's per-tenant figure. A priced licence is no longer in the free set.
-        [decimal]$script:npSku.MonthlyPrices['Dynamics_365_Customer_Insights'] | Should -Be 1473.00 -Because 'it was a 0.00 placeholder until the owner priced it'
+        (ConvertTo-StableDecimal $script:npSku.MonthlyPrices['Dynamics_365_Customer_Insights']) | Should -Be 1473.00 -Because 'it was a 0.00 placeholder until the owner priced it'
         $script:npSku.FreeSkuSet.Contains('Dynamics_365_Customer_Insights') | Should -BeFalse
         $script:npSku.MonthlyPrices.ContainsKey('MCOPSTNC') | Should -BeTrue -Because 'MCOPSTNC keeps its 0.00 row'
-        [decimal]$script:npSku.MonthlyPrices['MCOPSTNC'] | Should -Be 0
+        (ConvertTo-StableDecimal $script:npSku.MonthlyPrices['MCOPSTNC']) | Should -Be 0
         # 232 rows before, +32 new, the Step-Up replaced in place, -1 dropped (263); 2026-10-12: +8 rows (three Dynamics user
         # licences, three Customer Insights offers, two Dataverse capacities; Customer Insights and the extra file storage
         # edited in place; D365_MARKETING_USER already carried its 0.00 row). 2026-10-14: -1, the PURVIEW_SUITE_FLW
@@ -296,14 +296,14 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $approved = [ordered]@{ 'DYN365_CUSTOMER_INSIGHTS_BASE' = 1473.00d; 'DYN365_CUSTOMER_INSIGHTS_ATTACH' = 866.50d; 'Dynamics_365_Customer_Insights_Attach_New' = 866.50d }
         foreach ($sku in $approved.Keys) {
             $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku is priced"
-            [decimal](Get-SkuMonthlyPrice $sku) | Should -Be $approved[$sku]
+            (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku)) | Should -Be $approved[$sku]
             Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeFalse -Because 'priced above zero, never free'
             $script:npSku.FreeSkuSet.Contains($sku) | Should -BeFalse
             Test-SkuIsTenantLevel -Sku $sku -SkuData $script:npSku | Should -BeTrue -Because "$sku is a tenant subscription"
         }
         # The probe, through the real scenarios: the three whole-account cards book the Microsoft 365 E3 figure and nothing of the base licence.
         $e3Annual = [math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)
-        $e3Annual | Should -Be 476.04 -Because 'non-vacuity: the figure the cards must stay at'
+        $e3Annual | Should -Be 476.04d -Because 'non-vacuity: the figure the cards must stay at'
         # 050 is probed on its flat arm (a stale sign-in books the whole AnnualCost) and, below, on its right-size arm (a recent
         # sign-in), which subtracts the price of every other held licence from MonthlyCost. The tenant plan is not in that cost, so
         # before the class rule of 2026-10-12 (Test-SkuIsAssessable) that arm booked 0 beside the plan where it books 371.64 alone.
@@ -322,8 +322,8 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         # 050's right-size arm: the tenant plan is no add-on to carve out of a cost it is not in, so the arm books what it books alone.
         $rsAlone = Invoke-NpEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3')
         $rsBase = Invoke-NpEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3', 'DYN365_CUSTOMER_INSIGHTS_BASE')
-        $rsAlone[0].Savings | Should -Be 371.64 -Because 'non-vacuity: the right-size arm books 30.97 a month on the E3 seat'
-        $rsBase[0].Savings | Should -Be 371.64 -Because 'the tenant plan is in no cost, so nothing of it is subtracted'
+        $rsAlone[0].Savings | Should -Be 371.64d -Because 'non-vacuity: the right-size arm books 30.97 a month on the E3 seat'
+        $rsBase[0].Savings | Should -Be 371.64d -Because 'the tenant plan is in no cost, so nothing of it is subtracted'
         # CONTROL: a per-user priced add-on beside the same suite does enter the figure, so the exclusion is the tenant-level test's doing.
         $withAddOn = Invoke-NpEval -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @('SPE_E3', 'POWER_BI_PRO')
         $withAddOn[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'POWER_BI_PRO')) * 12, 2))
@@ -372,7 +372,7 @@ Describe 'Names and prices 2026-10-11 -- the catalogue names' {
         $unpricedFive = @('Dynamics_365_Customer_Service_Digital_Messaging_Partner_Sandbox', 'DYN365_MARKETING_APP', 'Microsoft 365 A3 Suite features for faculty',
                           'Microsoft_Copilot_for_Finance_trial', 'VIDEO_INTEROP')
         (@($pricedFive) + @($unpricedFive) | Sort-Object) | Should -Be @($script:npNewNames.Keys | Sort-Object) -Because 'non-vacuity: the two lists are the ten'
-        foreach ($sku in $pricedFive) { [decimal](Get-SkuMonthlyPrice $sku) | Should -BeGreaterThan 0 -Because "$sku is priced" }
+        foreach ($sku in $pricedFive) { (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku)) | Should -BeGreaterThan 0 -Because "$sku is priced" }
         foreach ($sku in $unpricedFive) { $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeFalse -Because "$sku stays unpriced" }
         Test-SkuRecognisedFree -Sku 'Microsoft_Copilot_for_Finance_trial' -SkuData $script:npSku | Should -BeTrue -Because 'its part number carries the trial marker'
         $paidUnknown = @($unpricedFive | Where-Object { $_ -ne 'Microsoft_Copilot_for_Finance_trial' })
@@ -529,13 +529,13 @@ Describe 'Names and prices 2026-10-11 -- the executive summary counts the withou
     It 'offers a without-Audio-Conferencing Pro room the free Basic at 34.70 a month, the way it offers a plain Pro room' {
         $plain = Get-NpRoomsRows -Subscribed @(New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Pro' -Consumed 1)
         $plain.Count | Should -Be 1 -Because 'non-vacuity: the plain Pro room has its row'
-        $plain[0].'Annual Amount (EUR)' | Should -Be ([decimal]416.40)
+        $plain[0].'Annual Amount (EUR)' | Should -Be (416.4d)
         $rows = Get-NpRoomsRows -Subscribed @(New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing' -Consumed 3)
         $rows.Count | Should -Be 1
         $rows[0].Category | Should -BeExactly 'Teams Rooms: 3 of 3 Pro can use free Basic (0/25 Basic slots used)'
         $rows[0].Users | Should -Be 3
         $rows[0].'Annual Amount (EUR)' | Should -Be ([math]::Round(3 * (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing') * 12, 2))
-        $rows[0].'Annual Amount (EUR)' | Should -Be ([decimal]1249.20)
+        $rows[0].'Annual Amount (EUR)' | Should -Be (1249.2d)
     }
 
     It 'counts every Basic room against the 25 free slots: 25 without-Audio-Conferencing Basic rooms leave none to offer (control: 24 leave one)' {
@@ -545,7 +545,7 @@ Describe 'Names and prices 2026-10-11 -- the executive summary counts the withou
         $one = Get-NpRoomsRows -Subscribed @($pro, (New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' -Consumed 24))
         $one.Count | Should -Be 1 -Because 'non-vacuity: with a slot left the row is there'
         $one[0].Category | Should -BeExactly 'Teams Rooms: 1 of 2 Pro can use free Basic (24/25 Basic slots used)'
-        $one[0].'Annual Amount (EUR)' | Should -Be ([decimal]416.40)
+        $one[0].'Annual Amount (EUR)' | Should -Be (416.4d)
         # The two Basic spellings share the one cap.
         $mixed = Get-NpRoomsRows -Subscribed @($pro, (New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Basic' -Consumed 15), (New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' -Consumed 10))
         $mixed.Count | Should -Be 0 -Because '15 plain and 10 without Audio Conferencing are 25 Basic rooms'
@@ -569,7 +569,7 @@ Describe 'Names and prices 2026-10-11 -- Teams Premium has one claimant per seat
             (Get-NpFlagged $shelf[0]) | Should -Be @($Sku)
             $shelf[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2') + '.'))
             @($recs | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0 -Because "100 stands down on 095's claim of $Sku"
-            @($recs | Where-Object { $_.Tag -in @('INACTIVE_ADDON', 'AI_ADDON_OVERLAP') } | Measure-Object -Property Savings -Sum).Sum | Should -Be $annual `
+            (ConvertTo-StableDecimal @($recs | Where-Object { $_.Tag -in @('INACTIVE_ADDON', 'AI_ADDON_OVERLAP') } | Measure-Object -Property Savings -Sum).Sum) | Should -Be $annual `
                 -Because 'the Teams Premium cost is booked once'
             # NON-VACUITY: without 095 in the chain, 100 books the same overlap at the same figure, so the stand-down is the claim's doing.
             $alone = Invoke-NpChain -Defs @('COPILOT') -Shape 'nonGuestActive' -Skus @('SPE_E3', 'Microsoft_365_Copilot', $Sku) -Override $seat
@@ -641,15 +641,15 @@ Describe 'Names and prices 2026-10-11 -- 070 sees Intune Plan 2 beside Microsoft
 
 Describe 'Names and prices 2026-10-11 -- 105 reads the 120-minute Domestic Calling Plan as a priced calling plan' {
     It 'books the shelfware at the plan''s annual price on authoritative zero PSTN calls, and books nothing at Review where the call log is unmeasured' {
-        $price = [decimal](Get-SkuMonthlyPrice 'MCOPSTN_5')
-        $price | Should -Be ([decimal]5.20)
+        $price = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'MCOPSTN_5'))
+        $price | Should -Be (5.2d)
         $script:npSku.CallingPlanSkus.Contains('MCOPSTN_5') | Should -BeTrue -Because 'non-vacuity: the plan was always on 105''s calling-plan list; the price is what opens the card'
         $annual = [math]::Round($price * 12, 2)
         $skus = @('SPE_E5', 'MCOEV', 'MCOPSTN_5')
         $measured = @(Invoke-NpEval -Def 'TEAMS_PHONE' -Shape 'nonGuestActive' -Skus $skus -Pstn | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
         $measured.Count | Should -Be 1
         $measured[0].Savings | Should -Be $annual
-        $annual | Should -Be ([decimal]62.40)
+        $annual | Should -Be (62.4d)
         $measured[0].Confidence | Should -Be 'High'
         (Get-NpFlagged $measured[0]) | Should -Be @('MCOPSTN_5')
         $measured[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOPSTN_5')))
@@ -671,7 +671,7 @@ Describe 'Names and prices 2026-10-11 -- 100''s Teams Premium + Copilot overlap 
         # inside that figure and 095 stands down on the claim; 100's overlap block booked it a second time on top (104.40).
         $script:npF4Skus = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS', 'M365_TEAMS_PREMIUM')
         $script:npF4Cards = @('AI_ADDON_OVERLAP', 'AI_OVERLAP_REVIEW')
-        $script:npF4Annual = [decimal]562.92
+        $script:npF4Annual = 562.92d
         # A real shared mailbox is a member: the grid trait sharedMbx on a non-guest base, with and without Defender for Office 365 scope.
         $script:npF4Member = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
         $script:npF4MemberMdo = $script:npF4Member + @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
@@ -679,7 +679,7 @@ Describe 'Names and prices 2026-10-11 -- 100''s Teams Premium + Copilot overlap 
         function script:Get-NpF4Recs {
             param([int]$Meetings, $Booked = $null, [string]$Shape = 'gSharedMbxMdo')
             $stubs = @()
-            if ($null -ne $Booked) { $stubs = @(New-NpClaim -Tag 'SHARED_MAILBOX' -Sku 'SPB' -Savings ([decimal]$Booked)) }
+            if ($null -ne $Booked) { $stubs = @(New-NpClaim -Tag 'SHARED_MAILBOX' -Sku 'SPB' -Savings ((ConvertTo-StableDecimal $Booked))) }
             Invoke-NpChain -Defs @('COPILOT') -Shape $Shape -Skus $script:npF4Skus -Override @{ TeamsMeetingsOrganized = $Meetings } -Stubs $stubs
         }
         # The whole scenario set on a seat, the way the sweep worker runs it.
@@ -694,7 +694,7 @@ Describe 'Names and prices 2026-10-11 -- 100''s Teams Premium + Copilot overlap 
         function script:Get-NpPositiveSum {
             param($Recs)
             $sum = [decimal]0
-            foreach ($r in $Recs) { if ($r.Savings -gt 0) { $sum += [decimal]$r.Savings } }
+            foreach ($r in $Recs) { if ($r.Savings -gt 0) { $sum += (ConvertTo-StableDecimal $r.Savings) } }
             return $sum
         }
     }
@@ -710,7 +710,7 @@ Describe 'Names and prices 2026-10-11 -- 100''s Teams Premium + Copilot overlap 
 
     It 'keeps the overlap cards where SHARED_MAILBOX books nothing (the licence is retained) and where no card came before (controls)' {
         $annual = [math]::Round((Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM') * 12, 2)
-        $annual | Should -Be ([decimal]104.40) -Because 'non-vacuity: the priced arm'
+        $annual | Should -Be (104.4d) -Because 'non-vacuity: the priced arm'
         foreach ($booked in @($null, 0)) {
             $label = if ($null -eq $booked) { 'no card before it' } else { 'a SHARED_MAILBOX card at Savings 0' }
             $organiser = Get-NpF4Recs -Meetings 0 -Booked $booked
@@ -777,13 +777,13 @@ Describe 'Copilot reclaim 2026-10-12 -- 100''s COPILOT_RECLAIM stands down besid
         # with Defender for Office 365 scope (020's Tier-1 removal and its Tier-2 swap).
         $script:cpShapes = @('nonGuestSharedMbxIdle', 'nonGuestSharedMbxIdleMdo')
         $script:cpAnnual = [math]::Round((Get-SkuMonthlyPrice 'MICROSOFT_365_COPILOT_FOR_BUSINESS') * 12, 2)
-        $script:cpStackAnnual = [decimal]458.52
+        $script:cpStackAnnual = 458.52d
         # 100 alone on an idle shared mailbox, after an optional earlier card under $Tag carrying $Booked euros ($null: no card).
         function script:Get-CpRecs {
             param([string]$Shape = 'nonGuestSharedMbxIdle', [string]$Tag = 'SHARED_MAILBOX', $Booked = $null,
                   [hashtable]$Override = @{}, $CopilotRow = $null, [switch]$Unmeasured)
             $stubs = @()
-            if ($null -ne $Booked) { $stubs = @(New-NpClaim -Tag $Tag -Sku 'SPB' -Savings ([decimal]$Booked)) }
+            if ($null -ne $Booked) { $stubs = @(New-NpClaim -Tag $Tag -Sku 'SPB' -Savings ((ConvertTo-StableDecimal $Booked))) }
             $definitions = @($stubs) + @(Get-NpDefinition -Tag 'COPILOT')
             $seat = New-NpSeat -Shape $Shape -Skus $script:cpSkus -Override $Override
             # The Copilot usage report did not download this run: the worker's token is withheld.
@@ -805,7 +805,7 @@ Describe 'Copilot reclaim 2026-10-12 -- 100''s COPILOT_RECLAIM stands down besid
         function script:Get-CpPositiveSum {
             param($Recs)
             $sum = [decimal]0
-            foreach ($r in $Recs) { if ($r.Savings -gt 0) { $sum += [decimal]$r.Savings } }
+            foreach ($r in $Recs) { if ($r.Savings -gt 0) { $sum += (ConvertTo-StableDecimal $r.Savings) } }
             return $sum
         }
     }
@@ -927,7 +927,7 @@ Describe 'Names and prices 2026-10-11 -- the seat-sweep grid holds the stacks th
 Describe 'Names and prices -- the seat builder mirrors Build-UserContext''s cost split, so the Dynamics 365 sentence renders in these probes (2026-10-12)' {
     It 'a seat holding a Dynamics 365 licence and a tenant-level part number carries the held Dynamics part numbers beside their yearly price, and the clause speaks' {
         $seat = New-NpSeat -Shape 'nonGuestActive' -Skus @('SPE_E3', 'DYN365_ENTERPRISE_SALES', 'SHAREPOINTSTORAGE')
-        $seat.Ctx.AnnualCost | Should -Be 476.04 -Because 'the suite alone: a Dynamics licence and a tenant part number are in no per-user cost'
+        $seat.Ctx.AnnualCost | Should -Be 476.04d -Because 'the suite alone: a Dynamics licence and a tenant part number are in no per-user cost'
         $seat.Ctx.UnassessedAnnualCost | Should -Be 1092.00
         @($seat.Ctx.UnassessedSkus) | Should -Be @('DYN365_ENTERPRISE_SALES') -Because 'the tenant-level part number is in neither figure'
         Get-UnassessedLicenceClause -Ctx $seat.Ctx | Should -BeLike ' The account also holds 1 Dynamics 365 license (*) that this audit counts in spend and does not assess, so it is not in this figure.'

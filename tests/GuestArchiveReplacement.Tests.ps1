@@ -40,7 +40,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         foreach ($mb in @([decimal]51200, [decimal]51201)) {
             $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB $mb) -Skus @('SPE_E3') -SkuData $script:garSkuData
             $leg.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
-            $leg.MonthlyCost | Should -Be ([decimal]6.10)
+            $leg.MonthlyCost | Should -Be (6.1d)
             $leg.Name | Should -BeExactly 'Exchange Online Plan 1 + Exchange Online Archiving'
         }
         $edge = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 51200) -Skus @('SPE_E3') -SkuData $script:garSkuData
@@ -59,7 +59,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         foreach ($ctx in $contexts) {
             $leg = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $script:garSkuData
             $leg.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
-            $leg.MonthlyCost | Should -Be ([decimal]6.10)
+            $leg.MonthlyCost | Should -Be (6.1d)
             $leg.PriceKnown | Should -BeTrue
         }
     }
@@ -71,16 +71,16 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
 
         $edge = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 100 -MailboxSizeMB 46080) -Skus @('SPE_E3') -SkuData $script:garSkuData
         $edge.Skus | Should -Be @('EXCHANGEENTERPRISE')
-        $edge.MonthlyCost | Should -Be ([decimal]6.90)
+        $edge.MonthlyCost | Should -Be (6.9d)
         $edge.Reason | Should -Match 'mailbox'
     }
 
     It 'chooses only fully priced candidates, distinguishes missing from authored zero, and falls back without fabricating a price' {
-        $comboMissing = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEENTERPRISE = [decimal]6.9 }
+        $comboMissing = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEENTERPRISE = 6.9d }
         $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $comboMissing
-        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE'); $leg.PriceKnown | Should -BeTrue; $leg.MonthlyCost | Should -Be ([decimal]6.9)
+        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE'); $leg.PriceKnown | Should -BeTrue; $leg.MonthlyCost | Should -Be (6.9d)
 
-        $plan2Missing = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEARCHIVE_ADDON = [decimal]2.6 }
+        $plan2Missing = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEARCHIVE_ADDON = 2.6d }
         $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $plan2Missing
         $leg.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); $leg.PriceKnown | Should -BeTrue
 
@@ -88,7 +88,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $nonePriced
         $leg.Skus | Should -Be @('EXCHANGEENTERPRISE'); $leg.PriceKnown | Should -BeFalse; $leg.MonthlyCost | Should -Be 0
 
-        $zeroPlan2 = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEARCHIVE_ADDON = [decimal]2.6; EXCHANGEENTERPRISE = [decimal]0 }
+        $zeroPlan2 = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEARCHIVE_ADDON = 2.6d; EXCHANGEENTERPRISE = [decimal]0 }
         $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $zeroPlan2
         $leg.Skus | Should -Be @('EXCHANGEENTERPRISE'); $leg.PriceKnown | Should -BeTrue; $leg.MonthlyCost | Should -Be 0
     }
@@ -102,7 +102,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
 
         $ctx = New-GarCtx -Archive -ArchiveSizeMB 60000
         $p1 = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $skuData -Tenant (New-GarTenant) -RetainedSkus @('FREE_P1')
-        $p1.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON'); $p1.MonthlyCost | Should -Be ([decimal]2.6)
+        $p1.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON'); $p1.MonthlyCost | Should -Be (2.6d)
 
         $eoa = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $skuData -Tenant (New-GarTenant) -RetainedSkus @('EXCHANGEARCHIVE_ADDON')
         $eoa.Skus | Should -Be @('EXCHANGESTANDARD'); $eoa.MonthlyCost | Should -Be ([decimal]3.5)
@@ -130,7 +130,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $largePrimary = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000 -MailboxSizeMB 46080) -Skus @('SPE_E3') `
             -SkuData $script:garSkuData -Tenant (New-GarTenant) -RetainedSkus @('SPB')
         $largePrimary.Skus | Should -Be @('EXCHANGEENTERPRISE')
-        $largePrimary.MonthlyCost | Should -Be ([decimal]6.9)
+        $largePrimary.MonthlyCost | Should -Be (6.9d)
         $largePrimary.CoveredByRetained | Should -BeFalse
     }
 
@@ -147,7 +147,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $disabled = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $script:garSkuData `
             -Tenant (New-GarTenant -Disabled @('EXCHANGE_ARCHIVE')) -RetainedSkus @('EXCHANGEARCHIVE_ADDON','FLOW_FREE')
         $disabled.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
-        $disabled.MonthlyCost | Should -Be ([decimal]6.1)
+        $disabled.MonthlyCost | Should -Be (6.1d)
     }
 
     It 'preserves retained Plan 2 primary proof without crediting its disabled archive component' {
@@ -165,7 +165,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
                 $leg.Skus | Should -BeNullOrEmpty
             } else {
                 $leg.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON') -Because 'an archive needs an enabled component, while the retained Plan 2 already supplies primary Exchange'
-                $leg.MonthlyCost | Should -Be ([decimal]2.6)
+                $leg.MonthlyCost | Should -Be (2.6d)
             }
         }
 
@@ -183,7 +183,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $negative = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') `
             -SkuData $script:garSkuData -Tenant $primaryDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
         $negative.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
-        $negative.MonthlyCost | Should -Be ([decimal]6.1)
+        $negative.MonthlyCost | Should -Be (6.1d)
     }
 
     It 'keeps archive requirements on unmeasured primary paths and chooses the missing component when every price is absent' {
@@ -212,7 +212,7 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -ArchiveSizeMB $null) -Skus @('SPE_E3') `
             -SkuData $script:garSkuData -HoldUnverified
         $leg.Skus | Should -Be @('EXCHANGEENTERPRISE')
-        $leg.MonthlyCost | Should -Be ([decimal]6.9)
+        $leg.MonthlyCost | Should -Be (6.9d)
         $leg.Reason | Should -Match 'Exchange Online Plan 2 is priced'
     }
 }

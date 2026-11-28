@@ -344,7 +344,7 @@ Describe 'Build-ExecutiveSummary' {
         $catRow = @($result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'License Arbitrage (*' })
         $catRow.Count | Should -Be 1 -Because 'one partition row for the category, under Tier 2'
         $catRow[0].Users | Should -Be 2
-        [decimal]$catRow[0].'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'the category row books both accounts whole; the views are the per-tag detail'
+        (ConvertTo-StableDecimal $catRow[0].'Annual Amount (EUR)') | Should -Be ([decimal]90) -Because 'the category row books both accounts whole; the views are the per-tag detail'
     }
 
     It 'Stale Sign-In exec row is count-only -- STALE_SIGNIN is unconditionally Savings=0, so any euro there is another finding''s money (run-review item B, PR #100 Watchlist precedent)' {
@@ -579,7 +579,7 @@ Describe 'Export-OptimizationSummaryText' {
         $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 2 -Consumed 1
         $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
         $overview = $summary | Where-Object Category -eq 'Total Annual M365 Spend'
-        $overview.'Annual Amount (EUR)' | Should -Be ([decimal]1476.04)
+        $overview.'Annual Amount (EUR)' | Should -Be (1476.04d)
 
         $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
             -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'POOLDENOM1'
@@ -603,7 +603,7 @@ Describe 'Export-OptimizationSummaryText' {
         $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 2 -Consumed 1
         $summary = @(
             [pscustomobject]@{ Tier='Overview'; Category='Total Annual M365 Spend'; Users=1; 'Annual Amount (EUR)'=$Spend; 'Pct of Spend'='100.0%' },
-            [pscustomobject]@{ Tier='Overview'; Category='Estimated Optimization Potential'; Users=1; 'Annual Amount (EUR)'=[decimal]576.04; 'Pct of Spend'='39.0%' }
+            [pscustomobject]@{ Tier='Overview'; Category='Estimated Optimization Potential'; Users=1; 'Annual Amount (EUR)'=576.04d; 'Pct of Spend'='39.0%' }
         )
 
         $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
@@ -768,7 +768,7 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
         $currentRows = @([PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Annual License Cost (EUR)' = '1234,56' })
         $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA001'
         $csvOut = Import-Csv $result
-        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56d
         (ParseInv $csvOut[0].'Cost Delta (EUR)') | Should -Be 0
     }
 
@@ -778,7 +778,7 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
         $currentRows = @([PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Annual License Cost (EUR)' = '1234.56' })
         $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA002'
         $csvOut = Import-Csv $result
-        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56d
         # Never the 100x-inflated wrong value a naive [decimal] cast under a European
         # host culture (or a bare culture-invariant parse of "1.234,56") could produce.
         (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Not -Be 123456
@@ -790,7 +790,7 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
         $currentRows = @([PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Annual License Cost (EUR)' = '1234.56' })
         $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA003'
         $csvOut = Import-Csv $result
-        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56d
     }
 
     It 'Treats an empty prior cost cell as 0 without throwing' {
@@ -1570,7 +1570,7 @@ Describe 'CSV / .txt narrative consistency -- final-review fix wave' {
         function Get-TxtCurrencyAmount {
             param([string]$Content, [string]$LabelPattern)
             if ($Content -match "$LabelPattern\s*:\s*.(\d+)[.,](\d{2})") {
-                return [decimal]"$($Matches[1]).$($Matches[2])"
+                return (ConvertTo-StableDecimal "$($Matches[1]).$($Matches[2])")
             }
             throw "Label pattern not found in .txt content: $LabelPattern"
         }
@@ -1620,7 +1620,7 @@ Describe 'CSV / .txt narrative consistency -- final-review fix wave' {
         $script:consistencyContent | Should -Match 'Device account / Stale Intune device reclaim\s*:\s*.\d+[.,]\d{2}\s*\(2 accounts\)'
         $residual = @($script:consistencySummary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Savings from other findings on review-only accounts*' })
         $residual.Count | Should -Be 1
-        [decimal]$residual[0].'Annual Amount (EUR)' | Should -Be ([decimal]155) -Because 'the Device Account Review 80 and the Admin Review 75 are review-only primaries'' co-fired money'
+        (ConvertTo-StableDecimal $residual[0].'Annual Amount (EUR)') | Should -Be ([decimal]155) -Because 'the Device Account Review 80 and the Admin Review 75 are review-only primaries'' co-fired money'
         $txtResidual = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Savings from other findings on review-only accounts'
         $txtResidual | Should -Be ([decimal]155)
     }
@@ -1661,7 +1661,7 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
 
         $content | Should -Match 'Other savings'
         if ($content -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
-            $txtOther = [decimal]"$($Matches[1]).$($Matches[2])"
+            $txtOther = (ConvertTo-StableDecimal "$($Matches[1]).$($Matches[2])")
         } else {
             throw "'Other savings' line not found in the expected EUR N,NN format"
         }
@@ -1703,7 +1703,7 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
         $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV03'
         $content = Get-Content $outPath -Raw
         if ($content -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
-            $txtOther = [decimal]"$($Matches[1]).$($Matches[2])"
+            $txtOther = (ConvertTo-StableDecimal "$($Matches[1]).$($Matches[2])")
         } else {
             throw "'Other savings' line not found in the expected EUR N,NN format"
         }
@@ -1724,7 +1724,7 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
         $outPathWith = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV04A'
         $contentWith = Get-Content $outPathWith -Raw
         if ($contentWith -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
-            $txtOtherWith = [decimal]"$($Matches[1]).$($Matches[2])"
+            $txtOtherWith = (ConvertTo-StableDecimal "$($Matches[1]).$($Matches[2])")
         } else {
             throw "'Other savings' line not found in the expected EUR N,NN format (with -SubscribedSkus)"
         }
@@ -1736,7 +1736,7 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
         $outPathWithout = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'OTHERSAV04B'
         $contentWithout = Get-Content $outPathWithout -Raw
         if ($contentWithout -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
-            $txtOtherWithout = [decimal]"$($Matches[1]).$($Matches[2])"
+            $txtOtherWithout = (ConvertTo-StableDecimal "$($Matches[1]).$($Matches[2])")
         } else {
             throw "'Other savings' line not found in the expected EUR N,NN format (without -SubscribedSkus)"
         }
@@ -1943,9 +1943,9 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $guestRow = $result | Where-Object { $_.Category -eq 'Guest Users with Paid Licenses' }
         $guestRow.Users | Should -Be 1
-        [decimal]$guestRow.'Annual Amount (EUR)' | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal $guestRow.'Annual Amount (EUR)') | Should -Be ([decimal]0)
         $dormantRow = $result | Where-Object { $_.Category -like 'Dormant Accounts*' }
-        [decimal]$dormantRow.'Annual Amount (EUR)' | Should -Be ([decimal]104)
+        (ConvertTo-StableDecimal $dormantRow.'Annual Amount (EUR)') | Should -Be ([decimal]104)
     }
 
     It 'Business Downgrade row counts demoted BIZ_DOWNGRADE / BIZ_BASIC_REVIEW users' {
@@ -1989,7 +1989,7 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         # Finding #12: Amount used to read catSavings('Device Account Review') ONLY --
         # 226's own euros book under category 'Intune Device Reclaim', so the row's title
         # claimed both reclaim types but the money column silently dropped 226's half.
-        [decimal]$daRow.'Annual Amount (EUR)' | Should -Be ([decimal]22) -Because '226 books its euros under Intune Device Reclaim, not Device Account Review'
+        (ConvertTo-StableDecimal $daRow.'Annual Amount (EUR)') | Should -Be ([decimal]22) -Because '226 books its euros under Intune Device Reclaim, not Device Account Review'
     }
 
     It 'Emits a Teams Phone / Calling Plan row counting all 105/106 tags' {
@@ -2007,7 +2007,7 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $tpRow | Should -Not -BeNullOrEmpty
         $tpRow.Users | Should -Be 4
         # Money = the four tags' own slices (tp3 124 + tp4 104); tp2's DORMANT slice is not theirs
-        [decimal]$tpRow.'Annual Amount (EUR)' | Should -Be ([decimal]228)
+        (ConvertTo-StableDecimal $tpRow.'Annual Amount (EUR)') | Should -Be ([decimal]228)
     }
 
     It 'Admin-section Compliance Gap total counts demoted compliance tags' {
@@ -2111,9 +2111,9 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $t1 = $result | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }
-        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]104)
+        (ConvertTo-StableDecimal $t1.'Annual Amount (EUR)') | Should -Be ([decimal]104)
         $potential = $result | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }
-        [decimal]$potential.'Annual Amount (EUR)' | Should -Be ([decimal]174)
+        (ConvertTo-StableDecimal $potential.'Annual Amount (EUR)') | Should -Be ([decimal]174)
     }
 }
 
@@ -2130,7 +2130,7 @@ Describe 'Windows License Waste row shows its savings amount (finding #13)' {
         $wwRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Windows License Waste*' }
         $wwRow | Should -Not -BeNullOrEmpty
         $wwRow.Users | Should -Be 1
-        [decimal]$wwRow.'Annual Amount (EUR)' | Should -Be ([decimal]90)
+        (ConvertTo-StableDecimal $wwRow.'Annual Amount (EUR)') | Should -Be ([decimal]90)
     }
 }
 
@@ -2174,21 +2174,21 @@ Describe 'Teams Standalone Shelfware gets a named Tier-1 row (finding #14)' {
         $tssRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Teams Standalone Shelfware*' }
         $tssRow | Should -Not -BeNullOrEmpty -Because 'finding #14 was that no named row existed anywhere for this Tier-1 category'
         $tssRow.Users | Should -Be 1
-        [decimal]$tssRow.'Annual Amount (EUR)' | Should -Be ([decimal]88.80)
+        (ConvertTo-StableDecimal $tssRow.'Annual Amount (EUR)') | Should -Be (88.8d)
 
         $tier1 = $result | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }
         $tier2 = $result | Where-Object { $_.Category -eq 'TIER 2 SUBTOTAL' }
         $otherRow = $result | Where-Object { $_.Category -like 'OTHER SAVINGS*' }
         $optPot = $result | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }
 
-        [decimal]$tier1.'Annual Amount (EUR)' | Should -Be ([decimal]88.80) -Because 'Teams Standalone Shelfware money must now sit in Tier 1'
-        [decimal]$tier2.'Annual Amount (EUR)' | Should -Be ([decimal]100) -Because 'the same euros must no longer double-count in Tier 2'
-        $otherAmount = if ($otherRow) { [decimal]$otherRow.'Annual Amount (EUR)' } else { [decimal]0 }
+        (ConvertTo-StableDecimal $tier1.'Annual Amount (EUR)') | Should -Be (88.8d) -Because 'Teams Standalone Shelfware money must now sit in Tier 1'
+        (ConvertTo-StableDecimal $tier2.'Annual Amount (EUR)') | Should -Be ([decimal]100) -Because 'the same euros must no longer double-count in Tier 2'
+        $otherAmount = if ($otherRow) { (ConvertTo-StableDecimal $otherRow.'Annual Amount (EUR)') } else { [decimal]0 }
         $otherAmount | Should -Be ([decimal]0)
 
         # Reconciliation invariant (no pool in this fixture).
-        ([decimal]$tier1.'Annual Amount (EUR)' + [decimal]$tier2.'Annual Amount (EUR)' + $otherAmount) |
-            Should -Be ([decimal]$optPot.'Annual Amount (EUR)')
+        ((ConvertTo-StableDecimal $tier1.'Annual Amount (EUR)') + (ConvertTo-StableDecimal $tier2.'Annual Amount (EUR)') + $otherAmount) |
+            Should -Be ((ConvertTo-StableDecimal $optPot.'Annual Amount (EUR)'))
     }
 }
 
@@ -2224,7 +2224,7 @@ Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, nar
         $e1Row = $result | Where-Object { $_.Tier -eq 'Tier 2 view' -and $_.Category -like 'O365 E1 to Business Basic*' }
         $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Unused Premium Add-Ons*' }
 
-        [decimal]$e1Row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'with no slices available the fallback attributes the whole row to E1_TO_BASIC'
+        (ConvertTo-StableDecimal $e1Row.'Annual Amount (EUR)') | Should -Be ([decimal]90) -Because 'with no slices available the fallback attributes the whole row to E1_TO_BASIC'
         $addOnRow.Users | Should -Be 1 -Because 'tagCount picks up the secondary INACTIVE_ADDON tag'
         $addOnRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'catSavings keys on primary category (License Arbitrage here, not Shelfware), so the row now renders count-only rather than asserting a zero'
     }
@@ -2331,12 +2331,12 @@ Describe 'BF-025 -- the exec-summary device row follows 226 category' {
         $row | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the exec row must exist'
         # 2026-11-09: the row reads 226's category by name (a stale term would still drop the 40); 028's own primary
         # routes 'info' (the card books 0), so the 80 on that fixture row is co-fired money on the Tier 2 residual line.
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]40) `
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]40) `
             -Because "the row books $cat226 (40); a stale term for 226's category would silently drop it"
         [int]$row.Users | Should -Be 2 -Because 'the count is tag-based and covers both carriers'
         $residual = @($summary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Savings from other findings on review-only accounts*' })
         $residual.Count | Should -Be 1
-        [decimal]$residual[0].'Annual Amount (EUR)' | Should -Be ([decimal]80) -Because 'the Device Account Review primary is review-only'
+        (ConvertTo-StableDecimal $residual[0].'Annual Amount (EUR)') | Should -Be ([decimal]80) -Because 'the Device Account Review primary is review-only'
     }
 
 }
@@ -2387,20 +2387,20 @@ Describe 'BF-142 -- Zero M365 Usage exec figures are invariant across the Backgr
     It 'The Tier 1 Zero M365 Usage row sums both categories savings' {
         $pre  = Get-Bf142Row -Rows $script:bf142PreSum  -Tier 'Tier 1' -CategoryLike 'Zero M365 Usage*'
         $post = Get-Bf142Row -Rows $script:bf142PostSum -Tier 'Tier 1' -CategoryLike 'Zero M365 Usage*'
-        [decimal]$pre.'Annual Amount (EUR)'  | Should -Be 350 -Because 'control: 150 + 200'
-        [decimal]$post.'Annual Amount (EUR)' | Should -Be ([decimal]$pre.'Annual Amount (EUR)')
+        (ConvertTo-StableDecimal $pre.'Annual Amount (EUR)')  | Should -Be 350 -Because 'control: 150 + 200'
+        (ConvertTo-StableDecimal $post.'Annual Amount (EUR)') | Should -Be ((ConvertTo-StableDecimal $pre.'Annual Amount (EUR)'))
     }
 
     It 'The Tier 1 and Tier 2 subtotals are unchanged by the split' {
         $preT1  = Get-Bf142Row -Rows $script:bf142PreSum  -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
         $postT1 = Get-Bf142Row -Rows $script:bf142PostSum -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
-        [decimal]$preT1.'Annual Amount (EUR)'  | Should -Be 350
-        [decimal]$postT1.'Annual Amount (EUR)' | Should -Be ([decimal]$preT1.'Annual Amount (EUR)') -Because 'the background-sync reclaim is still a full-cost Tier 1 finding'
+        (ConvertTo-StableDecimal $preT1.'Annual Amount (EUR)')  | Should -Be 350
+        (ConvertTo-StableDecimal $postT1.'Annual Amount (EUR)') | Should -Be ((ConvertTo-StableDecimal $preT1.'Annual Amount (EUR)')) -Because 'the background-sync reclaim is still a full-cost Tier 1 finding'
 
         $preT2  = Get-Bf142Row -Rows $script:bf142PreSum  -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
         $postT2 = Get-Bf142Row -Rows $script:bf142PostSum -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
-        [decimal]$preT2.'Annual Amount (EUR)'  | Should -Be 100
-        [decimal]$postT2.'Annual Amount (EUR)' | Should -Be ([decimal]$preT2.'Annual Amount (EUR)') -Because 'a category left out of the Tier 1 list falls into Tier 2 and double-books'
+        (ConvertTo-StableDecimal $preT2.'Annual Amount (EUR)')  | Should -Be 100
+        (ConvertTo-StableDecimal $postT2.'Annual Amount (EUR)') | Should -Be ((ConvertTo-StableDecimal $preT2.'Annual Amount (EUR)')) -Because 'a category left out of the Tier 1 list falls into Tier 2 and double-books'
     }
 
     It 'No OTHER SAVINGS reconciliation row appears after the split' {
@@ -2476,25 +2476,25 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
     It 'E1 to Business Basic shows only the E1_TO_BASIC slice, not the whole row' {
         $row = Get-Bf152Row -CategoryLike 'O365 E1 to Business Basic*'
         $row | Should -Not -BeNullOrEmpty
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'the other 50 belongs to the co-fired INACTIVE_ADDON finding on the same row'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]90) -Because 'the other 50 belongs to the co-fired INACTIVE_ADDON finding on the same row'
         $row.Users | Should -Be 1 -Because 'the Users column stays tag-based and must not move'
     }
 
     It 'A tag that booked nothing on the row contributes 0, not the row total' {
         $row = Get-Bf152Row -CategoryLike 'E3 to E1*'
         $row | Should -Not -BeNullOrEmpty
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'E3_TO_E1 has no slice on that row -- the 400 is the Dormant reclaim'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]0) -Because 'E3_TO_E1 has no slice on that row -- the 400 is the Dormant reclaim'
         $row.Users | Should -Be 1 -Because 'the user still carries the tag, so the count is unchanged'
     }
 
     It 'E3 to Business Premium shows its own slice' {
         $row = Get-Bf152Row -CategoryLike 'M365 E3 to Business Premium*'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]210) -Because 'the row total is 260 -- the extra 50 is a co-fired add-on reclaim'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]210) -Because 'the row total is 260 -- the extra 50 is a co-fired add-on reclaim'
     }
 
     It 'Apps arbitrage shows its own slice and parses invariant-culture decimals' {
         $row = Get-Bf152Row -CategoryLike 'Apps Enterprise to Apps Business*'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]64.80) -Because 'the 65.20 belongs to a co-fired add-on finding'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be (64.8d) -Because 'the 65.20 belongs to a co-fired add-on finding'
     }
 
     It 'Mixes slice rows and trimmed rows without column 98 in one run' {
@@ -2507,7 +2507,7 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
         )
         $sum = Build-ExecutiveSummary -UserRows $mixed -SkuInventoryData @{}
         $row = $sum | Where-Object { $_.Tier -eq 'Tier 2 view' -and $_.Category -like 'O365 E1 to Business Basic*' } | Select-Object -First 1
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]150) -Because '90 from the slice plus the trimmed row''s whole 60'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]150) -Because '90 from the slice plus the trimmed row''s whole 60'
         $row.Users | Should -Be 2
     }
 
@@ -2519,7 +2519,7 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
         )
         $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $row = $sum | Where-Object { $_.Tier -eq 'Tier 2 view' -and $_.Category -like 'O365 E1 to Business Basic*' } | Select-Object -First 1
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]0)
     }
 
     It 'The .txt narrative arbitrage lines agree with the exec CSV rows' {
@@ -2549,7 +2549,7 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
         )
         $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $row = $sum | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' } | Select-Object -First 1
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]400)
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]400)
     }
 }
 
@@ -2598,7 +2598,7 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
     It 'The Teams Unbundling row books the whole row of its primary account (486.24), the Cloud PC slice on it included (partition rule 2026-11-09)' {
         $row = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'Teams Unbundling*'
         $row | Should -Not -BeNullOrEmpty
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]486.24) -Because 'the row is the booked saving of its Teams-Unbundling-primary account; the 452.40 Cloud PC slice rides it (partition rule)'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be (486.24d) -Because 'the row is the booked saving of its Teams-Unbundling-primary account; the 452.40 Cloud PC slice rides it (partition rule)'
         $row.Users | Should -Be 1 -Because 'the Users column stays tag-based and must not move'
     }
 
@@ -2606,18 +2606,18 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
         $row = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'Cloud PC Reclaim / Downsize*'
         $row | Should -Not -BeNullOrEmpty -Because 'the Tier-2 row must exist'
         # 200.00 (cpc@c.com, primary Cloud PC Review); vlada's 452.40 is booked on the Teams Unbundling row, once.
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]200.00)
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]200.00)
         [int]$row.Users | Should -Be 2 -Because 'both a demoted and a primary Cloud PC carrier count (the count stays tag-based)'
     }
 
     It 'The Frontline row books its primary accounts (120.00); the rescue slice on a Stale-Sign-In primary is the residual line''s' {
         $row = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'E3/E5 to Frontline*'
         $row | Should -Not -BeNullOrEmpty
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]120.00) -Because 'iris''s 27.12 sits on a review-only (Stale Sign-In) primary, so it is residual money, named on its own line'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]120.00) -Because 'iris''s 27.12 sits on a review-only (Stale Sign-In) primary, so it is residual money, named on its own line'
         $row.Users | Should -Be 2 -Because 'the count covers both tag carriers'
         $residual = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'Savings from other findings on review-only accounts*'
         $residual | Should -Not -BeNullOrEmpty
-        [decimal]$residual.'Annual Amount (EUR)' | Should -Be ([decimal]27.12)
+        (ConvertTo-StableDecimal $residual.'Annual Amount (EUR)') | Should -Be (27.12d)
         $residual.Users | Should -Be 1
     }
 
@@ -2625,7 +2625,7 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
         $tier2 = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'Teams Unbundling*'
         $tenant = Get-Bf173Row -Tier 'Tenant' -CategoryLike 'Inactive Teams Entitlement*'
         $tenant | Should -Not -BeNullOrEmpty
-        [decimal]$tenant.'Annual Amount (EUR)' | Should -Be ([decimal]$tier2.'Annual Amount (EUR)') -Because 'two rows describing one finding must not disagree about its money'
+        (ConvertTo-StableDecimal $tenant.'Annual Amount (EUR)') | Should -Be ((ConvertTo-StableDecimal $tier2.'Annual Amount (EUR)')) -Because 'two rows describing one finding must not disagree about its money'
     }
 
     It 'The Cloud PC section rows stay count-only -- the money lives on the Tier-2 row' {
@@ -2649,8 +2649,8 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
         # Both are whole-row sums: a slice figure (33.84 / 147.12 / 652.40) must never appear.
         $t1 = Get-Bf173Row -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
         $t2 = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
-        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]400.00)
-        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]833.36)
+        (ConvertTo-StableDecimal $t1.'Annual Amount (EUR)') | Should -Be ([decimal]400.00)
+        (ConvertTo-StableDecimal $t2.'Annual Amount (EUR)') | Should -Be (833.36d)
     }
 
     It 'Trimmed CSV rows without column 98 keep the whole-row fallback on all three converted rows' {
@@ -2666,9 +2666,9 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
         $tu  = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Unbundling*' } | Select-Object -First 1
         $fl  = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'E3/E5 to Frontline*' } | Select-Object -First 1
         $cpc = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Cloud PC Reclaim / Downsize*' } | Select-Object -First 1
-        [decimal]$tu.'Annual Amount (EUR)'  | Should -Be ([decimal]88)
-        [decimal]$fl.'Annual Amount (EUR)'  | Should -Be ([decimal]60)
-        [decimal]$cpc.'Annual Amount (EUR)' | Should -Be ([decimal]452.40)
+        (ConvertTo-StableDecimal $tu.'Annual Amount (EUR)')  | Should -Be ([decimal]88)
+        (ConvertTo-StableDecimal $fl.'Annual Amount (EUR)')  | Should -Be ([decimal]60)
+        (ConvertTo-StableDecimal $cpc.'Annual Amount (EUR)') | Should -Be (452.4d)
     }
 
     It 'A present-but-empty column 98 contributes 0 to the new Cloud PC row rather than the row total' {
@@ -2827,8 +2827,8 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
     It '(a)+(b) Duplicate Licenses (Tier 2 since 2026-11-09) books oliver''s whole row and counts the 070 tags only' {
         $row = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Duplicate Licenses*'
         $row | Should -Not -BeNullOrEmpty
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]165.96) -Because 'oliver is the one Duplicate-Coverage primary: his row books 165.96 (DUPLICATE 20.76 + a Power BI slice 145.20), once, here'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Not -Be ([decimal]558.36) -Because 'danny''s 392.40 is a Cloud-PC-Review primary''s and stays on that row (the B3 defect summed both categories)'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be (165.96d) -Because 'oliver is the one Duplicate-Coverage primary: his row books 165.96 (DUPLICATE 20.76 + a Power BI slice 145.20), once, here'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Not -Be (558.36d) -Because 'danny''s 392.40 is a Cloud-PC-Review primary''s and stays on that row (the B3 defect summed both categories)'
         $row.Users | Should -Be 1 -Because 'OVERLAPPING carriers (danny, kim) are not duplicate licences -- they keep their own Tenant row'
     }
 
@@ -2836,7 +2836,7 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         # Tag-based (BF-173), so danny's figures here are unchanged by the 115 -> 281
         # renumber -- only which of his two findings wins the primary slot moved.
         $row = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Cloud PC Reclaim / Downsize*'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]392.40)
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be (392.4d)
         $row.Users | Should -Be 1
     }
 
@@ -2846,7 +2846,7 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         $row.Users | Should -Be 2
         $residual = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Savings from other findings on review-only accounts*'
         $residual | Should -Not -BeNullOrEmpty
-        [decimal]$residual.'Annual Amount (EUR)' | Should -Be ([decimal]290.40) -Because 'sofie (Teams Phone Review) 145.20 + kim (Admin Review) 145.20: the Tier 2 review-only primaries'' co-fired money'
+        (ConvertTo-StableDecimal $residual.'Annual Amount (EUR)') | Should -Be (290.4d) -Because 'sofie (Teams Phone Review) 145.20 + kim (Admin Review) 145.20: the Tier 2 review-only primaries'' co-fired money'
         $residual.Users | Should -Be 2
     }
 
@@ -2854,8 +2854,8 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         $row = Get-B3Row -Tier 'Tier 1' -CategoryLike 'Shared Mailbox (no license*'
         $row | Should -Not -BeNullOrEmpty
         $row.Users | Should -Be 1 -Because 'smx is the only SHARED_MAILBOX carrier; the two RETAIN rows are told to keep the licence'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]104) -Because 'the two 146.40 figures are 025 NON_HUMAN_PREMIUM slices, not shared-mailbox removals'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Not -Be ([decimal]396.80) -Because 'the whole-row catSavings("Shared Mailbox") figure is exactly the B3 defect'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]104) -Because 'the two 146.40 figures are 025 NON_HUMAN_PREMIUM slices, not shared-mailbox removals'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Not -Be (396.8d) -Because 'the whole-row catSavings("Shared Mailbox") figure is exactly the B3 defect'
     }
 
     It '(c) Non-Human Premium (Tier 2 since 2026-11-09) counts by tag and books nothing: the two retained mailboxes'' euros are the Tier 1 residual line''s' {
@@ -2865,7 +2865,7 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         "$($row.'Annual Amount (EUR)')" | Should -BeExactly '' -Because 'anna and personal are Shared Mailbox primaries on 020''s RETAIN card (review-only): their 292.80 is residual money, not this row''s'
         $residual1 = Get-B3Row -Tier 'Tier 1' -CategoryLike 'Savings from other findings on review-only accounts*'
         $residual1 | Should -Not -BeNullOrEmpty
-        [decimal]$residual1.'Annual Amount (EUR)' | Should -Be ([decimal]292.80)
+        (ConvertTo-StableDecimal $residual1.'Annual Amount (EUR)') | Should -Be (292.8d)
         $residual1.Users | Should -Be 2
     }
 
@@ -2918,7 +2918,7 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $row = $sum | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Shared Mailbox (no license*' } | Select-Object -First 1
         $row.Users | Should -Be 1 -Because 'only the plain carrier is removable; the CONTROL proves the row still counts a real one'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]104)
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]104)
     }
 
     It 'Neither subtotal nor the headline moves -- slices are display-only (BF-152 contract), pinned to values derived from the fixture' {
@@ -2943,9 +2943,9 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         $hl = $script:b3Sum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
         # 2026-11-09: the fixture builder gives a Duplicate Coverage row the tier its card writes (2), so oliver's 165.96 is
         # Tier 2 money: Tier 1 = dorm 400 + anna 146.40 + personal 146.40 + smx 104 = 796.80; Tier 2 = 682.80 + 165.96.
-        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]796.80)
-        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]848.76)
-        [decimal]$hl.'Annual Amount (EUR)' | Should -Be ([decimal]1645.56)
+        (ConvertTo-StableDecimal $t1.'Annual Amount (EUR)') | Should -Be (796.8d)
+        (ConvertTo-StableDecimal $t2.'Annual Amount (EUR)') | Should -Be (848.76d)
+        (ConvertTo-StableDecimal $hl.'Annual Amount (EUR)') | Should -Be (1645.56d)
         $other = Get-B3Row -Tier 'Other' -CategoryLike 'OTHER SAVINGS*'
         $other | Should -BeNullOrEmpty -Because 'Tier 1 + Tier 2 already reconcile to the headline on this fixture'
     }
@@ -2970,9 +2970,9 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         # Owner decision 2026-11-08: the subtotals follow the row's own tier. 281's card is Tier 2, so the
         # Cloud PC euros riding its row are Tier 2 money now; before that decision the category sat on an
         # exclusion list and the 392.40 fell to OTHER SAVINGS (and before run 20260903_135829 to Tier 1).
-        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]796.80) -Because 'the synthetic row must not join Quick Wins -- 1189.20 would be the pre-fix figure on this fixture'
-        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]1241.16) -Because 'the row says Tier 2, so its 392.40 joins the 848.76 (682.80 + oliver''s Tier 2 Duplicate row); 848.76 alone is the exclusion-list figure'
-        [decimal]$hl.'Annual Amount (EUR)' | Should -Be ([decimal]2037.96) -Because '1645.56 + the synthetic 392.40: the headline sums every row regardless of category'
+        (ConvertTo-StableDecimal $t1.'Annual Amount (EUR)') | Should -Be (796.8d) -Because 'the synthetic row must not join Quick Wins -- 1189.20 would be the pre-fix figure on this fixture'
+        (ConvertTo-StableDecimal $t2.'Annual Amount (EUR)') | Should -Be (1241.16d) -Because 'the row says Tier 2, so its 392.40 joins the 848.76 (682.80 + oliver''s Tier 2 Duplicate row); 848.76 alone is the exclusion-list figure'
+        (ConvertTo-StableDecimal $hl.'Annual Amount (EUR)') | Should -Be (2037.96d) -Because '1645.56 + the synthetic 392.40: the headline sums every row regardless of category'
         $other = $sum | Where-Object { $_.Tier -eq 'Other' -and $_.Category -like 'OTHER SAVINGS*' } | Select-Object -First 1
         $other | Should -BeNullOrEmpty -Because 'Tier 1 + Tier 2 reconcile to the headline again, so there is no remainder to name'
     }
@@ -3078,13 +3078,13 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         $tp  = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone / Calling*' } | Select-Object -First 1
         $adm = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Admin Review (admin*' } | Select-Object -First 1
         # The partition rows never needed column 98: they book whole rows by primary category (2026-11-09).
-        [decimal]$dup.'Annual Amount (EUR)' | Should -Be ([decimal]100)
+        (ConvertTo-StableDecimal $dup.'Annual Amount (EUR)') | Should -Be ([decimal]100)
         $dup.Users | Should -Be 1
-        [decimal]$sm.'Annual Amount (EUR)'  | Should -Be ([decimal]104) -Because 'the RETAIN row is excluded from the count and is a review-only primary'
+        (ConvertTo-StableDecimal $sm.'Annual Amount (EUR)')  | Should -Be ([decimal]104) -Because 'the RETAIN row is excluded from the count and is a review-only primary'
         $sm.Users | Should -Be 1
         "$($nh.'Annual Amount (EUR)')" | Should -BeExactly '' -Because 'the retained mailbox is a review-only Shared Mailbox primary: its 146.40 is the Tier 1 residual line''s'
         $nh.Users | Should -Be 1
-        [decimal]$tp.'Annual Amount (EUR)'  | Should -Be ([decimal]104) -Because 'CALLING_PLAN_SHELFWARE books its own money (a savings route), so the Teams Phone Review primary''s row is partition money'
+        (ConvertTo-StableDecimal $tp.'Annual Amount (EUR)')  | Should -Be ([decimal]104) -Because 'CALLING_PLAN_SHELFWARE books its own money (a savings route), so the Teams Phone Review primary''s row is partition money'
         # Admin Review has no money to fall back to: a whole-row fallback there would
         # re-import exactly the relabel this fix removes (the 75 is not ADMIN_REVIEW money).
         $adm.'Annual Amount (EUR)' | Should -BeOfType [string]
@@ -3149,7 +3149,7 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
             param([string]$Line)
             $m = [regex]::Match($Line, '(\d+)[.,](\d{2})')
             $m.Success | Should -BeTrue -Because "a money line must carry an amount: '$Line'"
-            [decimal]$m.Groups[1].Value + ([decimal]$m.Groups[2].Value / 100)
+            (ConvertTo-StableDecimal $m.Groups[1].Value) + ((ConvertTo-StableDecimal $m.Groups[2].Value) / 100)
         }
         # (a) one plain removable shared mailbox + one RETAIN/NON_HUMAN_PREMIUM downgrade + a
         # Dormant control so the total has a non-shared-mailbox member. The downgrade row's
@@ -3189,9 +3189,9 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
         #   total = 266.40 + Dormant 400 = 666.40 (no disabled/no-activity/shelfware/copilot rows)
         $remove    = Get-B10Amount $script:b10A.Remove[0]
         $downgrade = Get-B10Amount $script:b10A.Downgrade[0]
-        ($remove + $downgrade) | Should -Be ([decimal]266.40)
+        ($remove + $downgrade) | Should -Be (266.4d)
         $script:b10A.Total.Count | Should -Be 1
-        (Get-B10Amount $script:b10A.Total[0]) | Should -Be ([decimal]666.40)
+        (Get-B10Amount $script:b10A.Total[0]) | Should -Be (666.4d)
         (Get-B10Amount $script:b10A.Total[0]) | Should -Be ($remove + $downgrade + 400) -Because 'the split moved the label, not the money'
     }
 
@@ -3207,7 +3207,7 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
     }
 
     It '(b) Total identified waste is unchanged by the split (whole-row 292.80 + Dormant 400)' {
-        (Get-B10Amount $script:b10B.Total[0]) | Should -Be ([decimal]692.80)
+        (Get-B10Amount $script:b10B.Total[0]) | Should -Be (692.8d)
         (Get-B10Amount $script:b10B.Total[0]) | Should -Not -Be ([decimal]600) -Because 'a slice-summed shared-mailbox figure (200) would move the total'
     }
 
@@ -3243,8 +3243,8 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
         )
         $r = Get-B10Lines -Rows $rows -Stamp 'B10PART'
         $r.Downgrade[0] | Should -Match '\(1 flagged\)'
-        (Get-B10Amount $r.Downgrade[0]) | Should -Be ([decimal]146.40)
-        (Get-B10Amount $r.Total[0]) | Should -Be ([decimal]666.40) -Because 'the room row was never in the Shared Mailbox category sum'
+        (Get-B10Amount $r.Downgrade[0]) | Should -Be (146.4d)
+        (Get-B10Amount $r.Total[0]) | Should -Be (666.4d) -Because 'the room row was never in the Shared Mailbox category sum'
     }
 
     It 'the tag read uses the file''s split idiom: separator spacing and a mid-list position do not change the attribution' {
@@ -3257,7 +3257,7 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
         $r = Get-B10Lines -Rows $rows -Stamp 'B10SPLIT'
         $r.Downgrade.Count | Should -Be 1
         $r.Downgrade[0] | Should -Match '\(1 flagged\)' -Because 'a whole-token match: NON_HUMAN_PREMIUM_X is not the tag'
-        (Get-B10Amount $r.Downgrade[0]) | Should -Be ([decimal]146.40)
+        (Get-B10Amount $r.Downgrade[0]) | Should -Be (146.4d)
         $r.Remove[0] | Should -Match '\(1 flagged\)'
         (Get-B10Amount $r.Remove[0]) | Should -Be ([decimal]120)
     }
@@ -3920,7 +3920,7 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Unused Premium Add-Ons*' }
-        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]145.20)
+        (ConvertTo-StableDecimal $addOnRow.'Annual Amount (EUR)') | Should -Be (145.2d)
     }
 
     It 'keeps the Category label byte-identical (pinned by the ''shelfware row label'' It of this file)' {
@@ -3947,7 +3947,7 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
         # The whole-cost Shared Mailbox Candidate row is 030/040's Tier 1 fork, so 588.48 + the Dormant 100 is the Tier 1
         # subtotal; a blanked display cell touches no subtotal.
         $sub = ($result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)'
-        [decimal]$sub | Should -Be ([decimal]688.48) -Because 'the subtotal sums per-user rows by their own tier and must be unaffected by a blanked display cell'
+        (ConvertTo-StableDecimal $sub) | Should -Be (688.48d) -Because 'the subtotal sums per-user rows by their own tier and must be unaffected by a blanked display cell'
     }
 
     It 'a NEGATIVE category total is shown, not softened into the count-only wording' {
@@ -3964,7 +3964,7 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
         # Assert the VALUE, not just non-emptiness: a regression writing 0, or a positive
         # figure, or the absolute value, would all pass a non-empty check while reporting
         # the wrong money.
-        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]-25)
+        (ConvertTo-StableDecimal $addOnRow.'Annual Amount (EUR)') | Should -Be ([decimal]-25)
     }
 }
 
@@ -4376,7 +4376,7 @@ Describe 'Executive summary CSV amounts are rounded, not binary floats' {
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $dup = $result | Where-Object { $_.Category -like 'Duplicate Licenses*' }
         $dup.'Annual Amount (EUR)' | Should -BeOfType [decimal]
-        $dup.'Annual Amount (EUR)' | Should -Be ([decimal]413.16)
+        $dup.'Annual Amount (EUR)' | Should -Be (413.16d)
         $csv = Export-ExecutiveSummaryCsv -SummaryRows $result -OutputFolder $TestDrive -Timestamp 'FLOAT01'
         $raw = Get-Content -LiteralPath $csv -Raw
         $raw | Should -Not -Match '99999'
@@ -4486,7 +4486,7 @@ Describe 'DATA QUALITY missing-sources count excludes expected unlicensed gaps' 
 Describe 'Export-ExecutiveSummaryCsv writes a UTF-8 BOM for Excel' {
     It 'starts with EF BB BF so Windows Excel keeps the euro sign' {
         $rows = @(
-            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Tenant'; Users = 'Contoso'; 'Annual Amount (EUR)' = [decimal]12.34; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Tenant'; Users = 'Contoso'; 'Annual Amount (EUR)' = 12.34d; 'Pct of Spend' = '' }
         )
         $path = Export-ExecutiveSummaryCsv -SummaryRows $rows -OutputFolder $TestDrive -Timestamp 'BOM-EXEC'
         $bytes = [System.IO.File]::ReadAllBytes($path)
@@ -4516,7 +4516,7 @@ Describe 'Task 6 -- Power BI activity rows' {
         $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Power BI Pro Unused / Viewer on Capacity*' } | Select-Object -First 1
         $row | Should -Not -BeNullOrEmpty
         $row.Users | Should -Be 2 -Because 'free@c.com and shelf@c.com each carry one of the two booked tags; blocked@c.com carries neither'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]290.40)
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be (290.4d)
     }
 
     It 'The Product row for the zero-events verdict counts only the shelfware user' {
@@ -4557,7 +4557,7 @@ Describe 'Task 6 -- Power BI activity rows' {
     It 'Estimated Optimization Potential does not include the blocked user''s Pro price' {
         $opt = $script:pbiSum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
         $opt | Should -Not -BeNullOrEmpty
-        [decimal]$opt.'Annual Amount (EUR)' | Should -Be ([decimal]290.40) -Because 'blocked@c.com books Savings=0 on its own row -- the tenant-level opportunity row never feeds this total'
+        (ConvertTo-StableDecimal $opt.'Annual Amount (EUR)') | Should -Be (290.4d) -Because 'blocked@c.com books Savings=0 on its own row -- the tenant-level opportunity row never feeds this total'
     }
 
     It 'The .txt twin renders the three count lines and the Tier-2 money line' {
@@ -4765,7 +4765,7 @@ Describe 'B1 -- 178 Power BI PPU rows reach both summary surfaces' {
         $row = $script:ppuSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq $script:ppuTier2Label } | Select-Object -First 1
         $row | Should -Not -BeNullOrEmpty
         [int]$row.Users | Should -Be 2 -Because 'shelf@c.com and topro@c.com carry the two booked tags; gap@c.com carries neither'
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]354.00)
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]354.00)
     }
 
     It 'It is its OWN row -- the Power BI Pro activity row does not absorb it' {
@@ -4792,7 +4792,7 @@ Describe 'B1 -- 178 Power BI PPU rows reach both summary surfaces' {
     It 'Estimated Optimization Potential carries the two booked figures and not the gap' {
         $opt = $script:ppuSum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
         $opt | Should -Not -BeNullOrEmpty
-        [decimal]$opt.'Annual Amount (EUR)' | Should -Be ([decimal]354.00) -Because 'gap@c.com books Savings=0 on its own row'
+        (ConvertTo-StableDecimal $opt.'Annual Amount (EUR)') | Should -Be ([decimal]354.00) -Because 'gap@c.com books Savings=0 on its own row'
     }
 
     It 'The .txt twin renders the Tier-2 money line and the three count lines' {
@@ -4823,7 +4823,7 @@ Describe 'B1 -- 178 Power BI PPU rows reach both summary surfaces' {
             -OutputFolder $TestDrive -Timestamp 'B1PPUAGREE'
         $tier2Line = @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI PPU right-sizing \(unused / no PPU work\)' }) | Select-Object -First 1
         $tier2Line | Should -Not -BeNullOrEmpty
-        $digits = ([decimal]$row.'Annual Amount (EUR)').ToString('N2') -replace '[^\d]', ''
+        $digits = ((ConvertTo-StableDecimal $row.'Annual Amount (EUR)')).ToString('N2') -replace '[^\d]', ''
         (($tier2Line -replace '[^\d]', '') -match $digits) | Should -BeTrue -Because "the .txt line must carry the CSV amount $($row.'Annual Amount (EUR)')"
         $tier2Line | Should -Match "\($([int]$row.Users) accounts\)"
     }
@@ -5367,19 +5367,19 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
             param($Rows, [string]$Tier, [string]$Category)
             $row = Get-RmRow -Rows $Rows -Tier $Tier -Category $Category
             if (-not $row) { throw "no $Tier row named '$Category'" }
-            [decimal]$row.'Annual Amount (EUR)'
+            (ConvertTo-StableDecimal $row.'Annual Amount (EUR)')
         }
 
-        $script:rmUser   = [decimal](420 + 100 + 60)
-        $script:rmPool   = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12 * 20, 2)
-        $script:rmRooms  = [decimal](3 * 34.70 * 12)
+        $script:rmUser   = (ConvertTo-StableDecimal (420 + 100 + 60))
+        $script:rmPool   = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3')) * 12 * 20, 2)
+        $script:rmRooms  = (ConvertTo-StableDecimal (3 * 34.70 * 12))
         $script:rmWith   = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus)
         $script:rmWithout = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 0)
     }
 
     It 'the headline is user rows + unassigned pool + the Rooms amount (CONTROL: without the Rooms SKUs it is the first two)' {
         $script:rmPool | Should -BeGreaterThan 0 -Because 'non-vacuity: the fixture really has a pool'
-        $script:rmRooms | Should -Be ([decimal]1249.20) -Because 'non-vacuity: 3 Pro rooms at 34.70 a month, a year'
+        $script:rmRooms | Should -Be (1249.2d) -Because 'non-vacuity: 3 Pro rooms at 34.70 a month, a year'
         Get-RmAmount $script:rmWith 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool + $script:rmRooms)
         Get-RmAmount $script:rmWithout 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool)
     }
@@ -5415,14 +5415,14 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         $with = Get-RmAmount $script:rmWith 'Overview' 'Total Annual M365 Spend'
         $without = Get-RmAmount $script:rmWithout 'Overview' 'Total Annual M365 Spend'
         $with | Should -Be $without
-        $with | Should -Be ([math]::Round([decimal](420 + 300 + 200) + $script:rmPool, 2)) -Because 'user licence costs + the pool, nothing for Rooms'
+        $with | Should -Be ([math]::Round((ConvertTo-StableDecimal (420 + 300 + 200)) + $script:rmPool, 2)) -Because 'user licence costs + the pool, nothing for Rooms'
     }
 
     It 'the descriptive row keeps its lead and carries the same amount as the total' {
         $row = Get-RmRow $script:rmWith 'Tenant' 'Teams Rooms: 3 of 3 Pro can use free Basic (0/25 Basic slots used)'
         $row | Should -Not -BeNullOrEmpty
         $row.Users | Should -Be 3
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be $script:rmRooms
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be $script:rmRooms
     }
 
     It 'a Pro spelling with no list price is named on the row and left out of the amount, headline and total alike' {
@@ -5435,7 +5435,7 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         $row = Get-RmRow $sum 'Tenant' $lead
         $row | Should -Not -BeNullOrEmpty -Because 'the lead counts all five rooms and the suffix names the two with no price'
         $row.Users | Should -Be 5
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be $script:rmRooms -Because 'only the three priced rooms are valued, at 34.70'
+        (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be $script:rmRooms -Because 'only the three priced rooms are valued, at 34.70'
         Get-RmAmount $sum 'Tenant' 'TENANT RIGHT-SIZING TOTAL' | Should -Be $script:rmRooms
         Get-RmAmount $sum 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool + $script:rmRooms)
         # CONTROL: the all-priced tenant's lead has no suffix.
@@ -5463,14 +5463,14 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         }
         # CONTROL: one free slot left puts the rooms back.
         $one = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 3 -Basic 24)
-        Get-RmAmount $one 'Tenant' 'TENANT RIGHT-SIZING TOTAL' | Should -Be ([decimal](1 * 34.70 * 12))
+        Get-RmAmount $one 'Tenant' 'TENANT RIGHT-SIZING TOTAL' | Should -Be ((ConvertTo-StableDecimal (1 * 34.70d * 12)))
     }
 
     It 'no other Tenant row joins the reconciliation: the Tenant Teams Unbundling twin carries money and stays outside it' {
         $rows = @(New-RmRows) + @(New-MockUserRow -UPN 'tu@contoso.com' -AnnualCost 500 -Savings 150 -Category 'Teams Unbundling' -Tags 'TEAMS_UNBUNDLING')
         $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus (New-RmSkus)
         $twin = Get-RmRow $sum 'Tenant' 'Inactive Teams Entitlement (Without Teams SKU)'
-        [decimal]$twin.'Annual Amount (EUR)' | Should -Be 150 -Because 'non-vacuity: a Tenant row that prints money must not be summed into the reconciliation'
+        (ConvertTo-StableDecimal $twin.'Annual Amount (EUR)') | Should -Be 150 -Because 'non-vacuity: a Tenant row that prints money must not be summed into the reconciliation'
         $tier1 = Get-RmAmount $sum 'Tier 1' 'TIER 1 SUBTOTAL'
         $tier2 = Get-RmAmount $sum 'Tier 2' 'TIER 2 SUBTOTAL'
         $other = Get-RmAmount $sum 'Other' 'OTHER SAVINGS (Tier-3-primary rows with secondary reclaim)'
@@ -5552,7 +5552,7 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         $csv = Get-RmAmount $script:rmTxt.Summary 'Tenant' 'TENANT RIGHT-SIZING TOTAL'
         $txt = Get-RmTxtAmount $script:rmTxt.Text 'Teams Rooms Pro to Basic: \d+ of \d+ rooms -- \D([\d.,]+?)/yr'
         $txt | Should -Be $csv
-        $txt | Should -Be ([decimal]1249.20)
+        $txt | Should -Be (1249.2d)
     }
 
     It 'the visible .txt lines sum to the headline: Tier 1 + Tier 2 + Other + Pool + Rooms (the PR A invariant, with the fifth term)' {
@@ -5608,7 +5608,7 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         $t = Get-Content $path -Raw
         $t | Should -Match '(?m)^    Teams Rooms Pro to Basic: 5 of 5 rooms -- .[\d.,]+/yr \(0/25 free Basic slots used\)\r?$'
         $t | Should -Match '(?m)^    Note: 2 room\(s\) on a retired Rooms licence with no list price are counted in the rooms but not in the amount\.\r?$'
-        Get-RmTxtAmount $t 'Teams Rooms Pro to Basic: \d+ of \d+ rooms -- \D([\d.,]+?)/yr' | Should -Be ([decimal]1249.20) -Because 'only the three priced rooms are valued'
+        Get-RmTxtAmount $t 'Teams Rooms Pro to Basic: \d+ of \d+ rooms -- \D([\d.,]+?)/yr' | Should -Be (1249.2d) -Because 'only the three priced rooms are valued'
         $script:rmTxt.Text | Should -Not -Match 'retired Rooms licence'
     }
     }
@@ -5628,7 +5628,7 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
             param([string]$UPN, [string]$Category = 'No Findings', [decimal]$AnnualCost = 0, [decimal]$Savings = 0, [string]$Tags = '',
                   [string]$Licenses = 'Microsoft 365 E3', $Unassessed = $null)
             $row = New-MockUserRow -UPN $UPN -Category $Category -AnnualCost $AnnualCost -Savings $Savings -Tags $Tags -Licenses $Licenses
-            if ($null -ne $Unassessed) { $row | Add-Member -NotePropertyName 'Unassessed Licence Cost (EUR)' -NotePropertyValue ([decimal]$Unassessed) }
+            if ($null -ne $Unassessed) { $row | Add-Member -NotePropertyName 'Unassessed Licence Cost (EUR)' -NotePropertyValue ((ConvertTo-StableDecimal $Unassessed)) }
             $row
         }
         # Three savings rows (Tier 1 420, Tier 2 100, Other 60) and two accounts that hold a Dynamics 365 app licence beside Microsoft 365 E3.
@@ -5660,28 +5660,28 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
             param($Rows, [string]$Tier, [string]$Category)
             $row = @($Rows | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category }) | Select-Object -First 1
             if (-not $row) { throw "no $Tier row named '$Category'" }
-            [decimal]$row.'Annual Amount (EUR)'
+            (ConvertTo-StableDecimal $row.'Annual Amount (EUR)')
         }
-        $script:spAssessable = [decimal](420 + 300 + 200 + 476.04 + 476.04)
-        $script:spUnassessed = [decimal](2 * 1092.00)
-        $script:spStorage    = [math]::Round([decimal](Get-SkuMonthlyPrice 'SHAREPOINTSTORAGE') * 12 * 1000, 2)
-        $script:spDataverse  = [math]::Round([decimal](Get-SkuMonthlyPrice 'CDS_DB_CAPACITY') * 12 * 20, 2)
+        $script:spAssessable = (ConvertTo-StableDecimal (420 + 300 + 200 + 476.04 + 476.04))
+        $script:spUnassessed = (ConvertTo-StableDecimal (2 * 1092.00))
+        $script:spStorage    = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SHAREPOINTSTORAGE')) * 12 * 1000, 2)
+        $script:spDataverse  = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'CDS_DB_CAPACITY')) * 12 * 20, 2)
         $script:spTenant     = $script:spStorage + $script:spDataverse
-        $script:spPool       = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12 * 20, 2)
-        $script:spUser       = [decimal](420 + 100 + 60)
+        $script:spPool       = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3')) * 12 * 20, 2)
+        $script:spUser       = (ConvertTo-StableDecimal (420 + 100 + 60))
         $script:spWith       = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus)
     }
 
     It 'the fixture amounts are what the price list says (non-vacuity for every figure below)' {
         $script:spStorage | Should -Be 2160.00 -Because '0.18 x 12 x 1000 GB'
         $script:spDataverse | Should -Be 8328.00 -Because '34.70 x 12 x 20'
-        $script:spPool | Should -Be 9520.80 -Because '39.67 x 12 x 20 spare seats'
-        [decimal](Get-SkuMonthlyPrice 'DYN365_ENTERPRISE_SALES') * 12 | Should -Be 1092.00
+        $script:spPool | Should -Be 9520.80d -Because '39.67 x 12 x 20 spare seats'
+        (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'DYN365_ENTERPRISE_SALES')) * 12 | Should -Be 1092.00
     }
 
     It 'Total Annual M365 Spend = the assessable cost + the Dynamics licences + the tenant-level subscriptions + the pool' {
         Get-SpAmount $script:spWith 'Overview' 'Total Annual M365 Spend' | Should -Be ($script:spAssessable + $script:spUnassessed + $script:spTenant + $script:spPool)
-        Get-SpAmount $script:spWith 'Overview' 'Total Annual M365 Spend' | Should -Be 24064.88
+        Get-SpAmount $script:spWith 'Overview' 'Total Annual M365 Spend' | Should -Be 24064.88d
     }
 
     It 'CONTROL: each term moves the total by exactly its own amount (the column, the tenant-level SKUs, both, neither)' {
@@ -5710,20 +5710,20 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
         $spend.Count | Should -Be 5
         $spend[0].Category | Should -Be 'Tenant-level subscription: Dataverse Database Capacity'
         $spend[0].Users | Should -Be 20 -Because 'Users = the prepaid units'
-        [decimal]$spend[0].'Annual Amount (EUR)' | Should -Be 8328.00
+        (ConvertTo-StableDecimal $spend[0].'Annual Amount (EUR)') | Should -Be 8328.00
         $spend[0].'Pct of Spend' | Should -Be "$([math]::Round(8328.00 / 24064.88 * 100, 1))%"
         $spend[1].Category | Should -Be 'Tenant-level subscription: Office 365 Extra File Storage'
         $spend[1].Users | Should -Be 1000
-        [decimal]$spend[1].'Annual Amount (EUR)' | Should -Be 2160.00
+        (ConvertTo-StableDecimal $spend[1].'Annual Amount (EUR)') | Should -Be 2160.00
         $spend[2].Category | Should -Be 'Tenant-level subscription: Dataverse Log Capacity (no list price)'
         $spend[2].Users | Should -Be 5
         $spend[2].'Annual Amount (EUR)' | Should -Be '' -Because 'count-only: a printed zero would assert there is nothing here'
         $spend[3].Category | Should -Be 'TENANT-LEVEL SUBSCRIPTIONS TOTAL'
-        [decimal]$spend[3].'Annual Amount (EUR)' | Should -Be 10488.00
+        (ConvertTo-StableDecimal $spend[3].'Annual Amount (EUR)') | Should -Be 10488.00
         $spend[3].Users | Should -Be ''
         $spend[4].Category | Should -Be 'Unassessed app licences (Dynamics 365): 2 account(s)'
         $spend[4].Users | Should -Be 2 -Because 'Users = the accounts whose column is above zero, not the five rows'
-        [decimal]$spend[4].'Annual Amount (EUR)' | Should -Be 2184.00
+        (ConvertTo-StableDecimal $spend[4].'Annual Amount (EUR)') | Should -Be 2184.00
         $spend[4].'Pct of Spend' | Should -Be "$([math]::Round(2184.00 / 24064.88 * 100, 1))%"
     }
 
@@ -5858,7 +5858,7 @@ Describe 'Export-OptimizationSummaryText -- the SPEND COUNTED, NOT ASSESSED bloc
         $t.Lines[$i + 5] | Should -BeExactly "    Dynamics 365 user licences: 2 account(s) -- ${e}2,184.00/yr counted in spend; no assessment books them (no Dynamics usage is collected)"
         $t.Lines[$i + 6] | Should -BeExactly '    Note: these amounts are inside Total Annual M365 Spend and in no saving.'
         # The headline the .txt prints carries the amounts the block names.
-        $totalText = ([decimal]$total).ToString('N2', [System.Globalization.CultureInfo]::GetCultureInfo('en-US'))
+        $totalText = ((ConvertTo-StableDecimal $total)).ToString('N2', [System.Globalization.CultureInfo]::GetCultureInfo('en-US'))
         @($t.Lines | Where-Object { $_ -match "^  Total Annual M365 Spend\s+: ${e}$([regex]::Escape($totalText))$" }).Count | Should -Be 1
     }
 
@@ -6053,7 +6053,7 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
             foreach ($sku in $Skus) {
                 [void]$ctx.EffectiveSkuSet.Add($sku)
                 foreach ($token in @(@($script:wlSku.SuiteIncludes[$sku]) | Where-Object { $_ })) { [void]$ctx.EffectiveSkuSet.Add($token) }
-                $monthly += [decimal](Get-SkuMonthlyPrice $sku)
+                $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku))
             }
             $ctx.SkuList = [string[]]$Skus
             $ctx.AssignedSkus = ($Skus -join '; ')
@@ -6185,7 +6185,7 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
         foreach ($phrase in $Must) { $card.Text | Should -BeLike "*$phrase*" -Because "seat ${Name}: the owner's phrase for its arm" }
         foreach ($phrase in $MustNot) { $card.Text | Should -Not -BeLike "*$phrase*" -Because "seat ${Name}: that phrase belongs to the other arm" }
         $card.Text | Should -Not -Match '(?i)\bzero\b' -Because "seat ${Name}: being on the watchlist establishes no zero use"
-        [decimal]$script:wlRuns[$Name].Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because "seat ${Name}: the row books nothing"
+        (ConvertTo-StableDecimal $script:wlRuns[$Name].Row.'Estimated Annual Savings (EUR)') | Should -Be 0 -Because "seat ${Name}: the row books nothing"
     }
 
     It 'seat <Name>: the executive summary calls the population "Copilot adoption to review" on both rows that name it, and only the Reclaim rows carry the zero-usage words (state <State>)' -ForEach @(
@@ -6331,7 +6331,7 @@ Describe 'Build-ExecutiveSummary -- the Intune app-protection leg: the netted fi
             $ctx.UPN = $Upn; $ctx.DisplayName = 'Test User'; $ctx.Department = 'IT'; $ctx.UserType = 'Member'
             $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
             $ctx.AssignedSkus = $Sku; $ctx.LicenseFriendly = (Resolve-SkuFriendlyName $Sku); $ctx.SkuList = @($Sku)
-            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice $Sku); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $ctx.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $Sku)); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
             foreach ($field in 'LicenseAssignmentPath', 'LicenseGroups', 'LicenseErrors', 'AdminRoles', 'AdminPrivilegeLevel', 'PimEligibleRoles', 'PimActiveRoles', 'RiskPolicies', 'MdoPolicyCoverage', 'ActivatedPlatforms',
                 'ActivatedProducts', 'EmailClientsStr', 'TeamsPlatStr', 'ArchiveStatus', 'MissingDataSourcesStr', 'CopilotActiveApps', 'CpcStatus', 'MailboxType', 'OverlappingSkus') { $ctx.$field = '' }
             $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false; $ctx.AutoExpandingArchive = $false
@@ -6469,7 +6469,7 @@ Describe 'Build-ExecutiveSummary -- the Intune app-protection leg of the 256 car
             $ctx.UPN = $Upn; $ctx.DisplayName = 'Test User'; $ctx.Department = 'IT'; $ctx.UserType = 'Member'
             $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
             $ctx.AssignedSkus = $Sku; $ctx.LicenseFriendly = (Resolve-SkuFriendlyName $Sku); $ctx.SkuList = @($Sku)
-            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice $Sku); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $ctx.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $Sku)); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
             foreach ($field in 'LicenseAssignmentPath', 'LicenseGroups', 'LicenseErrors', 'AdminRoles', 'AdminPrivilegeLevel', 'PimEligibleRoles', 'PimActiveRoles', 'RiskPolicies', 'MdoPolicyCoverage', 'ActivatedPlatforms',
                 'ActivatedProducts', 'EmailClientsStr', 'TeamsPlatStr', 'ArchiveStatus', 'MissingDataSourcesStr', 'CopilotActiveApps', 'CpcStatus', 'MailboxType', 'OverlappingSkus') { $ctx.$field = '' }
             $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false; $ctx.AutoExpandingArchive = $false
@@ -6591,7 +6591,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
         $script:yurSku = (& (Get-Module Helpers) { $script:SkuData })
         $script:yurScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
         $script:yurTags = @('E3_TO_E1', 'EXO_ONLY_DOWNGRADE', 'BIZ_PREMIUM_WASTE')
-        $script:yurPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+        $script:yurPrice = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
 
         # -- the mocked Graph: a routing table of global state (a mock runs in module scope and cannot see this file's $script: variables) --
         function script:New-YurError {
@@ -6685,7 +6685,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
             $ctx.UPN = $Upn; $ctx.DisplayName = 'Test User'; $ctx.Department = 'IT'; $ctx.UserType = 'Member'
             $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
             $ctx.AssignedSkus = $Sku; $ctx.LicenseFriendly = (Resolve-SkuFriendlyName $Sku); $ctx.SkuList = @($Sku)
-            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice $Sku); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $ctx.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $Sku)); $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
             foreach ($field in 'LicenseAssignmentPath', 'LicenseGroups', 'LicenseErrors', 'AdminRoles', 'AdminPrivilegeLevel', 'PimEligibleRoles', 'PimActiveRoles', 'RiskPolicies', 'MdoPolicyCoverage', 'ActivatedPlatforms',
                 'ActivatedProducts', 'EmailClientsStr', 'TeamsPlatStr', 'ArchiveStatus', 'MissingDataSourcesStr', 'CopilotActiveApps', 'CpcStatus', 'MailboxType', 'OverlappingSkus') { $ctx.$field = '' }
             $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false; $ctx.AutoExpandingArchive = $false
@@ -6930,7 +6930,7 @@ Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-wi
             $ctx = [UserContext]::new()
             $ctx.UPN = $Upn; $ctx.DisplayName = 'Contoso User'; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true; $ctx.UserType = 'Member'
             [decimal]$monthly = 0
-            foreach ($sku in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $sku) }
+            foreach ($sku in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku)) }
             $ctx.SkuList = [string[]]$Skus
             $ctx.AssignedSkus = ($Skus -join '; ')
             $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
@@ -7018,9 +7018,9 @@ Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-wi
         $script:sgAddOns = 'Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)'
         $script:sgPro = 'Power BI Pro Unused / Viewer on Capacity -> Fabric (Free)'
         $script:sgPpu = 'Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)'
-        $script:sgProAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
-        $script:sgPpuAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
-        $script:sgTpAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') * 12, 2)
+        $script:sgProAnnual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'POWER_BI_PRO')) * 12, 2)
+        $script:sgPpuAnnual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER')) * 12, 2)
+        $script:sgTpAnnual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'Microsoft_Teams_Premium')) * 12, 2)
 
         # The summary rows and the .txt lines of a set of users, in the invariant culture (the .txt formats every euro with the host's N2).
         function script:New-SgRun {
@@ -7270,7 +7270,7 @@ Describe 'Tier subtotals follow each account card''s own tier -- owner decision 
         function script:Get-TierAmount {
             param($Row)
             if ($null -eq $Row -or "$($Row.'Annual Amount (EUR)')" -eq '') { return [decimal]0 }
-            [decimal]$Row.'Annual Amount (EUR)'
+            (ConvertTo-StableDecimal $Row.'Annual Amount (EUR)')
         }
         # The four figures the reconciliation is made of, read off the exec rows.
         function script:Get-Subtotals {
@@ -7288,7 +7288,7 @@ Describe 'Tier subtotals follow each account card''s own tier -- owner decision 
             param([string]$Text)
             $digits = $Text -replace '[^\d]', ''
             if ($digits -eq '') { throw "no amount in '$Text'" }
-            [decimal]$digits / 100
+            (ConvertTo-StableDecimal $digits) / 100
         }
         function script:Get-TxtAmount {
             param([string]$Content, [string]$LabelRegex)
@@ -7341,8 +7341,8 @@ Describe 'Tier subtotals follow each account card''s own tier -- owner decision 
         $t2.Count | Should -Be 1
         $line.Count | Should -Be 1 -Because 'PR #400 gave the category its own Tier 1 line; it stays'
         $line[0].Users | Should -Be 2
-        (Get-TierAmount $line[0]) | Should -Be ([decimal]1324.80)
-        (Get-TierAmount $t1[0]) | Should -Be ([decimal]1324.80) -Because '040 books DORMANT_ADMIN at Tier 1 with the admin''s whole licence, and the rows say Tier 1'
+        (Get-TierAmount $line[0]) | Should -Be (1324.8d)
+        (Get-TierAmount $t1[0]) | Should -Be (1324.8d) -Because '040 books DORMANT_ADMIN at Tier 1 with the admin''s whole licence, and the rows say Tier 1'
         (Get-TierAmount $t2[0]) | Should -Be ([decimal]100) -Because 'the residual holds only the right-sizing the Exchange line names'
         (Get-TierAmount $t2[0]) | Should -Be (Get-TierAmount $exo[0]) -Because 'every euro in TIER 2 SUBTOTAL here has a Tier 2 line that names it'
     }
@@ -7352,21 +7352,21 @@ Describe 'Tier subtotals follow each account card''s own tier -- owner decision 
             $s = Get-Subtotals $sum
             ($s.T1 + $s.T2 + $s.Other) | Should -Be $s.Headline -Because 'every booked euro belongs to exactly one subtotal and the total does not move'
         }
-        (Get-Subtotals $script:darSum).Headline | Should -Be ([decimal]1424.80)
-        (Get-Subtotals $script:mixedSum).Headline | Should -Be ([decimal]2509.04)
+        (Get-Subtotals $script:darSum).Headline | Should -Be (1424.8d)
+        (Get-Subtotals $script:mixedSum).Headline | Should -Be (2509.04d)
     }
 
     It 'books each of the five mixed-tier categories by the row''s own tier, beside the ordinary Tier 1 and Tier 2 controls' {
         $s = Get-Subtotals $script:mixedSum
-        $s.T1 | Should -Be ([decimal]1392.80) -Because 'the five Tier-1 controls (88.80 + 300 + 104 + 500) and the Dormant row (400); on the category convention it read 2,409.04'
-        $s.T2 | Should -Be ([decimal]1116.24) -Because 'the five Tier-2 cards (54.96 + 279.24 + 83.24 + 452.40 + 146.40) and the Exchange right-size (100); on the category convention it read 100'
+        $s.T1 | Should -Be (1392.8d) -Because 'the five Tier-1 controls (88.80 + 300 + 104 + 500) and the Dormant row (400); on the category convention it read 2,409.04'
+        $s.T2 | Should -Be (1116.24d) -Because 'the five Tier-2 cards (54.96 + 279.24 + 83.24 + 452.40 + 146.40) and the Exchange right-size (100); on the category convention it read 100'
         $s.Other | Should -Be ([decimal]0) -Because 'no Tier-3 row here'
     }
 
     It 'books 020''s Defender swap in TIER 2 SUBTOTAL under its own Tier 2 line, and the Tier 1 "no license needed" line keeps only the removal' {
         $s = Get-Subtotals $script:smxSum
         $s.T1 | Should -Be ([decimal]104) -Because 'only the removal row says Tier 1'
-        $s.T2 | Should -Be ([decimal]641.64) -Because 'the swap row says Tier 2'
+        $s.T2 | Should -Be (641.64d) -Because 'the swap row says Tier 2'
         $remove = Get-TierLine $script:smxSum 'Tier 1' 'Shared Mailbox (no license needed*'
         $remove.Count | Should -Be 1
         $remove[0].Users | Should -Be 1 -Because 'the swap keeps a licence, so it is not "no license needed"'
@@ -7374,7 +7374,7 @@ Describe 'Tier subtotals follow each account card''s own tier -- owner decision 
         $swap = Get-TierLine $script:smxSum 'Tier 2' 'Shared Mailbox to Defender for Office 365 P1 add-on*'
         $swap.Count | Should -Be 1
         $swap[0].Users | Should -Be 1
-        (Get-TierAmount $swap[0]) | Should -Be ([decimal]641.64)
+        (Get-TierAmount $swap[0]) | Should -Be (641.64d)
         (Get-TierAmount $swap[0]) | Should -Be $s.T2 -Because 'the swap line names every euro the residual holds here'
         $s.Other | Should -Be ([decimal]0)
     }
@@ -7389,7 +7389,7 @@ Describe 'Tier subtotals follow each account card''s own tier -- owner decision 
         $sum = Build-ExecutiveSummary -UserRows @($retain, $both, $remove) -SkuInventoryData @{}
         $s = Get-Subtotals $sum
         $s.T1 | Should -Be ([decimal]104) -Because 'on the category convention it read 250.40'
-        $s.T2 | Should -Be ([decimal]146.40) -Because 'the retained mailbox''s row says Tier 2'
+        $s.T2 | Should -Be (146.4d) -Because 'the retained mailbox''s row says Tier 2'
         (Get-TierLine $sum 'Tier 2' 'Shared Mailbox to Defender*')[0].Users | Should -Be 0 -Because 'a retain row is not a swap, whatever its tier'
         $removeLine = (Get-TierLine $sum 'Tier 1' 'Shared Mailbox (no license needed*')[0]
         $removeLine.Users | Should -Be 1
@@ -7470,20 +7470,20 @@ Describe 'Tier subtotals follow each account card''s own tier -- owner decision 
 
     It 'prints the same subtotals and the named lines in the .txt narrative' {
         $txtDar = Get-Content (Export-OptimizationSummaryText -UserRows $script:dar -SummaryRows $script:darSum -OutputFolder $TestDrive -Timestamp 'TIERDAR01') -Raw
-        (Get-TxtAmount $txtDar 'Tier 1 Subtotal') | Should -Be ([decimal]1324.80)
+        (Get-TxtAmount $txtDar 'Tier 1 Subtotal') | Should -Be (1324.8d)
         (Get-TxtAmount $txtDar 'Tier 2 Subtotal') | Should -Be ([decimal]100)
-        (Get-TxtAmount $txtDar 'Dormant admin accounts \(no interactive sign-in >\d+d\)') | Should -Be ([decimal]1324.80)
+        (Get-TxtAmount $txtDar 'Dormant admin accounts \(no interactive sign-in >\d+d\)') | Should -Be (1324.8d)
 
         $txtSmx = Get-Content (Export-OptimizationSummaryText -UserRows $script:smx -SummaryRows $script:smxSum -OutputFolder $TestDrive -Timestamp 'TIERSMX01') -Raw
         (Get-TxtAmount $txtSmx 'Tier 1 Subtotal') | Should -Be ([decimal]104)
-        (Get-TxtAmount $txtSmx 'Tier 2 Subtotal') | Should -Be ([decimal]641.64)
+        (Get-TxtAmount $txtSmx 'Tier 2 Subtotal') | Should -Be (641.64d)
         (Get-TxtAmount $txtSmx 'Shared mailbox \(no license needed <50 GB\)') | Should -Be ([decimal]104)
-        (Get-TxtAmount $txtSmx 'Shared mailbox -> Defender for Office 365 P1 add-on \(<50 GB\)') | Should -Be ([decimal]641.64)
-        (Get-TxtAmount $txtSmx 'Total identified waste') | Should -Be ([decimal]745.64)
+        (Get-TxtAmount $txtSmx 'Shared mailbox -> Defender for Office 365 P1 add-on \(<50 GB\)') | Should -Be (641.64d)
+        (Get-TxtAmount $txtSmx 'Total identified waste') | Should -Be (745.64d)
 
         $txtMixed = Get-Content (Export-OptimizationSummaryText -UserRows $script:mixed -SummaryRows $script:mixedSum -OutputFolder $TestDrive -Timestamp 'TIERMIX01') -Raw
-        (Get-TxtAmount $txtMixed 'Tier 1 Subtotal') | Should -Be ([decimal]1392.80)
-        (Get-TxtAmount $txtMixed 'Tier 2 Subtotal') | Should -Be ([decimal]1116.24)
+        (Get-TxtAmount $txtMixed 'Tier 1 Subtotal') | Should -Be (1392.8d)
+        (Get-TxtAmount $txtMixed 'Tier 2 Subtotal') | Should -Be (1116.24d)
     }
 
     It 'keeps no Tier 1 category list in SummaryEngine.psm1 and reads the tier inside Get-LoaTierSubtotal' {
@@ -7538,7 +7538,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         function script:Get-DrAmount {
             param($Row)
             if ($null -eq $Row -or "$($Row.'Annual Amount (EUR)')" -eq '') { return $null }
-            [decimal]$Row.'Annual Amount (EUR)'
+            (ConvertTo-StableDecimal $Row.'Annual Amount (EUR)')
         }
         # The acceptance rule, read off the emitted rows: the additive rows of a section (everything under its Tier
         # value but the SUBTOTAL, the residual line included) sum to the SUBTOTAL; the Other rows sum to OTHER SAVINGS.
@@ -7549,13 +7549,13 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
                 $rows = @(Get-DrRows $Sum "Tier $t" '*' | Where-Object { $_.Category -ne "TIER $t SUBTOTAL" -and $_.Category -notlike 'Unassigned Licenses:*' })
                 [decimal]$sumRows = 0
                 foreach ($r in $rows) { $a = Get-DrAmount $r; if ($null -ne $a) { $sumRows += $a } }
-                $sumRows | Should -Be ([decimal]$sub.'Annual Amount (EUR)') -Because "Tier $t : partition rows + residual = SUBTOTAL, to the cent"
+                $sumRows | Should -Be ((ConvertTo-StableDecimal $sub.'Annual Amount (EUR)')) -Because "Tier $t : partition rows + residual = SUBTOTAL, to the cent"
             }
             $otherTotal = Get-DrRows $Sum 'Other' 'OTHER SAVINGS*'
             $otherRows = @(Get-DrRows $Sum 'Other' '*' | Where-Object { $_.Category -notlike 'OTHER SAVINGS*' })
             [decimal]$sumOther = 0
             foreach ($r in $otherRows) { $a = Get-DrAmount $r; if ($null -ne $a) { $sumOther += $a } }
-            $expectedOther = if ($otherTotal.Count -gt 0) { [decimal]$otherTotal[0].'Annual Amount (EUR)' } else { [decimal]0 }
+            $expectedOther = if ($otherTotal.Count -gt 0) { (ConvertTo-StableDecimal $otherTotal[0].'Annual Amount (EUR)') } else { [decimal]0 }
             $sumOther | Should -Be $expectedOther -Because 'the Tier 3 rows + their residual = OTHER SAVINGS'
         }
         $script:drRows = @(
@@ -7624,7 +7624,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $row.Count | Should -Be 1
         $row[0].Users | Should -Be 1
         $row[0].'Annual Amount (EUR)' | Should -BeOfType [decimal] -Because 'the account''s own finding is the primary (a savings route) and booked 0: a measured zero, not a review blank'
-        [decimal]$row[0].'Annual Amount (EUR)' | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal $row[0].'Annual Amount (EUR)') | Should -Be ([decimal]0)
         (Get-DrRows $script:drSum 'Tier 1' 'Never Signed In*').Count | Should -Be 0 -Because 'no Never Signed In account sits at Tier 1 here, so the fixed row leaves its home section rather than printing an empty line beside its twin'
     }
 
@@ -7645,7 +7645,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $remove = Get-DrRows $script:drSum 'Tier 1' 'Shared Mailbox (no license needed*'
         $remove.Count | Should -Be 1
         $remove[0].Users | Should -Be 1
-        (Get-DrAmount $remove[0]) | Should -Be ([decimal]104.40)
+        (Get-DrAmount $remove[0]) | Should -Be (104.4d)
         $swap = Get-DrRows $script:drSum 'Tier 2' 'Shared Mailbox to Defender*'
         $swap.Count | Should -Be 1
         $swap[0].Users | Should -Be 1 -Because 'a5 only: a6 carries SHARED_MAILBOX_RETAIN'
@@ -7686,7 +7686,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $addOns = (Get-DrRows $sum 'Tier 2' 'Unused Premium Add-Ons*')[0]
         $addOns.'Annual Amount (EUR)' | Should -BeOfType [decimal]
-        [decimal]$addOns.'Annual Amount (EUR)' | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal $addOns.'Annual Amount (EUR)') | Should -Be ([decimal]0)
         $adm = (Get-DrRows $sum 'Tier 2' 'Admin Review (admin*')[0]
         "$($adm.'Annual Amount (EUR)')" | Should -BeExactly ''
         (Get-DrRows $sum 'Tier 2' 'Savings from other findings*').Count | Should -Be 0 -Because 'a review-only account without money adds no residual line'
@@ -7837,7 +7837,7 @@ Describe 'The display rows follow each account card''s own tier -- owner decisio
         $pbi = @(Get-DrRows $sum 'Tier 2' 'Power BI Pro Unused*')
         $pbi.Count | Should -Be 1
         $pbi[0].Users | Should -Be 2
-        Get-DrAmount $pbi[0] | Should -Be 206.40
+        Get-DrAmount $pbi[0] | Should -Be 206.40d
         @(Get-DrRows $sum 'Tier 2' 'Savings from other findings*').Count | Should -Be 0 -Because 'no info-route PRIMARY here: DATA_GAP leads All Tags by file order only'
         Assert-DrReconciles $sum
         # the same two tags on a row whose card IS Data Gap (Tier 3; the money is a co-fired finding's) stay a residual
@@ -7885,5 +7885,34 @@ try { `$sum = Build-ExecutiveSummary -UserRows @(`$row) -SkuInventoryData @{} 6>
             $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $gen }, $true)
             @($fn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LoaTierDisplayTable' }, $true)).Count | Should -Be 1 -Because "$gen prints the one builder's rows"
         }
+    }
+}
+
+Describe 'The executive summary converts its double amounts the .NET 10 way (Bugbot on PR #427)' {
+    # Measure-Object -Sum returns a [double]. The summary's row helper rounds every amount to cents, which hides the binary
+    # tail .NET 11 (PowerShell 7.7) keeps when it converts a double to a decimal -- except at a cent midpoint: a 2.675
+    # is the double 2.67499999999999982236431605997495353221893310546875, which .NET 10's [decimal] makes 2.675 (rounded
+    # to even: 2.68) and .NET 11's makes 2.674999... (2.67). The helper converts through ConvertTo-StableDecimal, so the
+    # cent is the same on every runtime. The Frontline rescue view's whole-row sum is a [decimal] like its siblings.
+    It 'rounds a cent-midpoint potential the way PowerShell 7.6 did, on this runtime too' {
+        $rows = @(New-MockUserRow -UPN 'mid@contoso.com' -AnnualCost 100 -Savings 2.675d -Category 'Dormant' -Tags 'DORMANT')
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = @($result | Where-Object { $_.Tier -eq 'Overview' -and $_.Category -eq 'Estimated Optimization Potential' })[0]
+        $row | Should -Not -BeNullOrEmpty
+        $row.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
+        $row.'Annual Amount (EUR)'.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '2.68'
+    }
+
+    It 'gives the Frontline rescue view a [decimal] whole-row amount, rounded as before' {
+        $rows = @(New-MockUserRow -UPN 'rescue@contoso.com' -AnnualCost 300 -Savings 249.6d -Category 'Frontline Right-Sizing' -Tags 'FRONTLINE_RESCUE')
+        $views = InModuleScope SummaryEngine -Parameters @{ Rows = $rows } {
+            param($Rows)
+            @(Get-LoaTierDisplayTable -UserRows $Rows -InactiveSignInDays 90 | Where-Object { $_.Kind -eq 'view' })
+        }
+        $frontline = @($views | Where-Object { $_.TxtLabel -like 'F-License blocked*' })[0]
+        $frontline | Should -Not -BeNullOrEmpty
+        $frontline.Amount | Should -BeOfType ([decimal])
+        $frontline.Amount | Should -Be 249.6d
+        $frontline.Amount.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '249.60'
     }
 }

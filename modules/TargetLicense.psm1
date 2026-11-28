@@ -191,7 +191,7 @@ $script:TlTierQuotaSku = @{
 $script:TlTierPlanSku        = @{ 'F3'='SPE_F1'; 'F1'='M365_F1' }   # F rungs for the A3/A4 strip test
 $script:TlKioskTiers         = @('F3','F1')
 $script:TlKioskMailboxCapMB  = 2048            # 080 GUARD 4 kiosk cap -- hard, no buffer
-$script:TlQuotaBuffer        = [decimal]0.9    # repo convention (190's E3_TO_BP gate)
+$script:TlQuotaBuffer        = 0.9d     # repo convention (190's E3_TO_BP gate)
 
 # Resolves a held partnumber to its canonical base via SkuData.PlanCapabilityAliases
 # (e.g. MICROSOFT365_E3 -> SPE_E3, Office_365_E3_(no_Teams) -> ENTERPRISEPACK), so every

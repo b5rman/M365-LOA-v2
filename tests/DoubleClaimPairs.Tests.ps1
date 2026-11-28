@@ -199,37 +199,37 @@ Describe 'P1 -- 085 stands down beside a booked whole-account shared-mailbox rou
 
     It 'a guest shared mailbox past 50 GB (Office 365 E3 + Teams Phone + Power BI Pro, Conditional Access in scope): 025 books 497.76 and 085 books nothing (was 556.44 on 580.56)' {
         $run = Get-DcpRun -Key 'p1/guestE3' -Spec $script:dcpP1.GuestE3
-        $run.Seat.Ctx.AnnualCost | Should -Be ([decimal]580.56)
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 497.76 -Where 'guest E3 60 GB'
+        $run.Seat.Ctx.AnnualCost | Should -Be (580.56d)
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 497.76d -Where 'guest E3 60 GB'
         @(Get-DcpCards $run 'SUITE_INVERSION').Count | Should -Be 0 -Because 'the whole-account switch to Plan 2 already prices the suite 085 would consolidate'
         @(Get-DcpCards $run 'E5_CONSOLIDATION').Count | Should -Be 0 -Because 'the card stands down whole, the zero arm included'
-        Assert-DcpRowMoney -Row $run.Row -Amount 497.76 -Where 'guest E3 60 GB'
+        Assert-DcpRowMoney -Row $run.Row -Amount 497.76d -Where 'guest E3 60 GB'
     }
 
     It 'a member shared mailbox past 50 GB (Microsoft 365 E3 no Teams + Teams + Teams Phone + Defender Suite): 025 books 583.56 and 085 books nothing (was 610.92 on 666.36)' {
         $run = Get-DcpRun -Key 'p1/memberM3' -Spec $script:dcpP1.MemberM3
-        $run.Seat.Ctx.AnnualCost | Should -Be ([decimal]666.36)
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 583.56 -Where 'member M365 E3 60 GB'
+        $run.Seat.Ctx.AnnualCost | Should -Be (666.36d)
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 583.56d -Where 'member M365 E3 60 GB'
         @(Get-DcpCards $run 'SUITE_INVERSION').Count | Should -Be 0
-        Assert-DcpRowMoney -Row $run.Row -Amount 583.56 -Where 'member M365 E3 60 GB'
+        Assert-DcpRowMoney -Row $run.Row -Amount 583.56d -Where 'member M365 E3 60 GB'
     }
 
     It '020''s replacement with a standalone Defender for Office 365 P1 (in that policy''s scope) books 559.80 alone; the row was capped at the account cost 580.56 before' {
         $run = Get-DcpRun -Key 'p1/netted020' -Spec $script:dcpP1.Netted020
         $shared = @(Get-DcpCards $run 'SHARED_MAILBOX')[0]
-        Assert-DcpSaving -Rec $shared -Amount 559.80 -Where '020 netted'
+        Assert-DcpSaving -Rec $shared -Amount 559.80d -Where '020 netted'
         $shared.Tier | Should -Be 2 -Because 'this is the netted Tier 2 arm, whose card OutputWriter sums with the others'
         @(Get-DcpFlagged $shared).Count | Should -Be 0 -Because 'the netted arm stamps nothing, so only a tag-level stand-down sees it'
         @(Get-DcpCards $run 'SUITE_INVERSION').Count | Should -Be 0
-        Assert-DcpRowMoney -Row $run.Row -Amount 559.80 -Where '020 netted'
+        Assert-DcpRowMoney -Row $run.Row -Amount 559.8d -Where '020 netted'
     }
 
     It '020''s Tier 1 removal: the row stays the account cost and the Savings Breakdown no longer lists 085 beside it' {
         $run = Get-DcpRun -Key 'p1/removal020' -Spec $script:dcpP1.Removal020
         $shared = @(Get-DcpCards $run 'SHARED_MAILBOX')[0]
-        Assert-DcpSaving -Rec $shared -Amount 580.56 -Where '020 removal'
+        Assert-DcpSaving -Rec $shared -Amount 580.56d -Where '020 removal'
         $shared.Tier | Should -Be 1
-        Assert-DcpRowMoney -Row $run.Row -Amount 580.56 -Where '020 removal'
+        Assert-DcpRowMoney -Row $run.Row -Amount 580.56d -Where '020 removal'
         $bd = Get-DcpBreakdown -Row $run.Row
         @($bd.Keys) | Should -Be @('SHARED_MAILBOX') -Because "the breakdown reads '$($run.Row.'Savings Breakdown')'"
     }
@@ -239,15 +239,15 @@ Describe 'P1 -- 085 stands down beside a booked whole-account shared-mailbox rou
         Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SHARED_MAILBOX_HOLD')[0]) -Amount 0 -Where 'held'
         @(Get-DcpCards $run 'NON_HUMAN_PREMIUM').Count | Should -Be 0
         $si = @(Get-DcpCards $run 'SUITE_INVERSION')[0]
-        Assert-DcpSaving -Rec $si -Amount 47.76 -Where 'held'
+        Assert-DcpSaving -Rec $si -Amount 47.76d -Where 'held'
         @(Get-DcpFlagged $si) | Should -Be @('IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE', 'Microsoft_365_E3_(no_Teams)')
-        Assert-DcpRowMoney -Row $run.Row -Amount 47.76 -Where 'held'
+        Assert-DcpRowMoney -Row $run.Row -Amount 47.76d -Where 'held'
     }
 
     It '(control) a person (user mailbox) holding the same stack: 085 books 58.68' {
         $run = Get-DcpRun -Key 'p1/person' -Spec $script:dcpP1.PersonControl
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 58.68 -Where 'person'
-        Assert-DcpRowMoney -Row $run.Row -Amount 58.68 -Where 'person'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 58.68d -Where 'person'
+        Assert-DcpRowMoney -Row $run.Row -Amount 58.68d -Where 'person'
     }
 
     It 'savings-aware, each route on its own: a booked SHARED_MAILBOX or NON_HUMAN_PREMIUM stands 085 down, the same card at 0 leaves it live (085''s own Evaluate on the held seat)' {
@@ -258,10 +258,10 @@ Describe 'P1 -- 085 stands down beside a booked whole-account shared-mailbox rou
             $live = @(Invoke-DcpScenario -File '085-SuiteInversion.ps1' -Seat $seat -Prior @{ $tag = @(New-DcpPrior -Tag $tag -Savings 0) })
             @($live).Count | Should -Be 1 -Because "$tag at 0 claims nothing"
             $live[0].Tag | Should -Be 'SUITE_INVERSION'
-            $live[0].Savings | Should -Be ([decimal]47.76)
+            $live[0].Savings | Should -Be (47.76d)
         }
         # Neither route present: the card books (the same seat, no prior).
-        @(Invoke-DcpScenario -File '085-SuiteInversion.ps1' -Seat $seat)[0].Savings | Should -Be ([decimal]47.76)
+        @(Invoke-DcpScenario -File '085-SuiteInversion.ps1' -Seat $seat)[0].Savings | Should -Be (47.76d)
     }
 }
 
@@ -282,47 +282,47 @@ Describe 'P2 -- 180 and its twin 250 stand down beside 070''s removal claim on t
 
     It 'E5 + E5 with Calling Minutes + Visio: 070 732.48 and the idle Visio 104.40 book, neither swap card does, and the row is 836.88 (was 888.48, the account cost, by the cap)' {
         $run = Get-DcpRun -Key 'p2/visio' -Spec $script:dcpP2.Visio
-        $run.Seat.Ctx.AnnualCost | Should -Be ([decimal]888.48)
+        $run.Seat.Ctx.AnnualCost | Should -Be (888.48d)
         $dup = @(Get-DcpCards $run 'DUPLICATE')[0]
-        Assert-DcpSaving -Rec $dup -Amount 732.48 -Where 'visio'
+        Assert-DcpSaving -Rec $dup -Amount 732.48d -Where 'visio'
         @(Get-DcpFlagged $dup) | Should -Be @('SPE_E5')
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'INACTIVE_ADDON')[0]) -Amount 104.40 -Where 'visio'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'INACTIVE_ADDON')[0]) -Amount 104.4d -Where 'visio'
         @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0 -Because '070 removes the E5 this card would swap'
         @(Get-DcpCards $run 'AUDIO_CONF_SHELFWARE').Count | Should -Be 0 -Because '250 offers the same swap and only stood down for 180''s booked card; it carries the same guard'
-        Assert-DcpRowMoney -Row $run.Row -Amount 836.88 -Where 'visio'
+        Assert-DcpRowMoney -Row $run.Row -Amount 836.88d -Where 'visio'
     }
 
     It 'the guest shared mailbox on hold (Teams Phone + E5 with Calling Minutes + E5): the row stays 836.88 and the Savings Breakdown lists 070 alone' {
         $run = Get-DcpRun -Key 'p2/guestHold' -Spec $script:dcpP2.GuestHold
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 836.88 -Where 'guest hold'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 836.88d -Where 'guest hold'
         @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0
         @(Get-DcpCards $run 'AUDIO_CONF_SHELFWARE').Count | Should -Be 0
-        Assert-DcpRowMoney -Row $run.Row -Amount 836.88 -Where 'guest hold'
+        Assert-DcpRowMoney -Row $run.Row -Amount 836.88d -Where 'guest hold'
         @((Get-DcpBreakdown -Row $run.Row).Keys) | Should -Be @('DUPLICATE') -Because "the breakdown reads '$($run.Row.'Savings Breakdown')'"
     }
 
     It 'a member on E5 + E5 with Calling Minutes + Teams Phone: the Savings Breakdown lists 070 alone at the row''s 836.88' {
         $run = Get-DcpRun -Key 'p2/memberPhone' -Spec $script:dcpP2.MemberPhone
         @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0
-        Assert-DcpRowMoney -Row $run.Row -Amount 836.88 -Where 'member phone'
+        Assert-DcpRowMoney -Row $run.Row -Amount 836.88d -Where 'member phone'
         @((Get-DcpBreakdown -Row $run.Row).Keys) | Should -Be @('DUPLICATE')
     }
 
     It 'without a call log 180''s proxy card (Savings 0) is withdrawn too: swapping a licence 070 removes is void advice at any figure' {
         $run = Get-DcpRun -Key 'p2/noPstn' -Spec $script:dcpP2.NoPstn
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 842.16 -Where 'no PSTN'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 842.16d -Where 'no PSTN'
         @(Get-DcpCards $run 'E5_VOICE').Count | Should -Be 0
         @(Get-DcpCards $run 'AUDIO_CONF_SHELFWARE').Count | Should -Be 0
-        Assert-DcpRowMoney -Row $run.Row -Amount 842.16 -Where 'no PSTN'
+        Assert-DcpRowMoney -Row $run.Row -Amount 842.16d -Where 'no PSTN'
     }
 
     It '(control) E5 + Visio with no second E5: 070 claims nothing and 180 books its swap, 77.28, beside the idle Visio' {
         $run = Get-DcpRun -Key 'p2/control' -Spec $script:dcpP2.Control
         @(Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
         $voice = @(Get-DcpCards $run 'E5_VOICE')[0]
-        Assert-DcpSaving -Rec $voice -Amount 77.28 -Where 'control'
+        Assert-DcpSaving -Rec $voice -Amount 77.28d -Where 'control'
         @(Get-DcpFlagged $voice) | Should -Be @('SPE_E5')
-        Assert-DcpRowMoney -Row $run.Row -Amount 181.68 -Where 'control'
+        Assert-DcpRowMoney -Row $run.Row -Amount 181.68d -Where 'control'
     }
 
     It 'SKU-precise, through each card''s own Evaluate on the control seat: a claim on the picked E5 stands 180 and 250 down, a claim on another licence leaves them booking' {
@@ -335,10 +335,10 @@ Describe 'P2 -- 180 and its twin 250 stand down beside 070''s removal claim on t
         $other = @{ DUPLICATE = @(New-DcpPrior -Tag 'DUPLICATE' -Savings 521.88 -Flagged @('ENTERPRISEPREMIUM')) }
         $voice = @(Invoke-DcpScenario -File '180-E5VoiceShelfware.ps1' -Seat $seat -Prior $other)
         $voice.Count | Should -Be 1
-        $voice[0].Savings | Should -Be ([decimal]77.28)
+        $voice[0].Savings | Should -Be (77.28d)
         $audio = @(Invoke-DcpScenario -File '250-AudioConfShelfware.ps1' -Seat $seat -Prior $other)
         $audio.Count | Should -Be 1 -Because '250 books the swap when neither 180 nor 070 claims the E5'
-        $audio[0].Savings | Should -Be ([decimal]77.28)
+        $audio[0].Savings | Should -Be (77.28d)
     }
 }
 
@@ -364,15 +364,15 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
     It 'the swap is worth more (Microsoft 365 E3 no Teams + Teams Phone + Purview Suite, on hold): 085 books 27.36, 105 books the 47.04 difference and says so, the row is 74.40 (was 101.76)' {
         $run = Get-DcpRun -Key 'p3/swapWins' -Spec $script:dcpP3.SwapWins
         $si = @(Get-DcpCards $run 'SUITE_INVERSION')[0]
-        Assert-DcpSaving -Rec $si -Amount 27.36 -Where 'swap wins'
+        Assert-DcpSaving -Rec $si -Amount 27.36d -Where 'swap wins'
         @(Get-DcpFlagged $si) | Should -Contain 'MCOEV' -Because '085 absorbs the Teams Phone licence, so its stamp names it'
         $swap = @(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]
-        Assert-DcpSaving -Rec $swap -Amount 47.04 -Where 'swap wins'
+        Assert-DcpSaving -Rec $swap -Amount 47.04d -Where 'swap wins'
         @(Get-DcpFlagged $swap) | Should -Be @('MCOEV')
         $swap.Text | Should -BeExactly ("$($script:dcpPhoneLead) The Suite Inversion assessment on this account puts forward $($script:dcpE)27.36/yr by consolidating the suite and its add-ons into one E5 license, this Teams Phone license included." +
             " The swap and the consolidation are alternative uses of the same Teams Phone license, and the swap alone saves $($script:dcpE)74.40/yr, so only the $($script:dcpE)47.04/yr difference is booked here." +
             " Savings: $($script:dcpE)3.92/mo ($($script:dcpE)47.04/yr).")
-        Assert-DcpRowMoney -Row $run.Row -Amount 74.40 -Where 'swap wins'
+        Assert-DcpRowMoney -Row $run.Row -Amount 74.4d -Where 'swap wins'
     }
 
     It 'the swap is worth more: the proposal files the account under the swap with the whole 74.40 and the swap''s own step, never under the consolidation' {
@@ -380,7 +380,7 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
         $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
         $packages.Count | Should -Be 1 -Because "one package per account; got: $(($packages | ForEach-Object { $_.Action }) -join ' | ')"
         $packages[0].Action | Should -BeExactly $script:dcpSwapDef.Action
-        $packages[0].SavingsEUR | Should -Be ([decimal]74.40)
+        $packages[0].SavingsEUR | Should -Be (74.4d)
         $packages[0].Steps | Should -BeExactly $script:dcpSwapDef.Steps -Because 'the swap alone delivers the total, so the package says the swap''s own step and nothing more'
         "$($packages[0].Steps)" | Should -Not -BeLike "*$($script:dcpSuiteDef.Steps)*"
         @($packages[0].Users).Count | Should -Be 1
@@ -389,7 +389,7 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
 
     It 'the consolidation is worth more (Defender Suite + Purview Suite beside it): 085 books 152.16, 105 stays visible at 0 for comparison and stamps nothing, the row is 152.16 (was 226.56)' {
         $run = Get-DcpRun -Key 'p3/suiteWins' -Spec $script:dcpP3.SuiteWins
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 152.16 -Where 'suite wins'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 152.16d -Where 'suite wins'
         $swap = @(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]
         Assert-DcpSaving -Rec $swap -Amount 0 -Where 'suite wins'
         @(Get-DcpFlagged $swap).Count | Should -Be 0 -Because 'a card at 0 claims no licence'
@@ -397,20 +397,20 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
             " The Suite Inversion assessment on this account puts forward $($script:dcpE)152.16/yr by consolidating the suite and its add-ons into one E5 license, this Teams Phone license included." +
             " The swap and the consolidation are alternative uses of the same Teams Phone license, and the consolidation saves more.")
         $swap.Text | Should -Not -Match 'Savings:' -Because 'no booking-voice money sentence on a card that books nothing'
-        Assert-DcpRowMoney -Row $run.Row -Amount 152.16 -Where 'suite wins'
+        Assert-DcpRowMoney -Row $run.Row -Amount 152.16d -Where 'suite wins'
         $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
         $packages.Count | Should -Be 1
         $packages[0].Action | Should -BeExactly $script:dcpSuiteDef.Action -Because 'the consolidation is the selected action'
-        $packages[0].SavingsEUR | Should -Be ([decimal]152.16)
+        $packages[0].SavingsEUR | Should -Be (152.16d)
         $packages[0].Steps | Should -BeExactly $script:dcpSuiteDef.Steps
     }
 
     It 'the brief''s guest seat (Teams Phone + Entra ID P2 + E3 no Teams, Conditional Access): 105 books the 62.16 difference over 085''s 12.24, the row stays 125''s whole route 501.12, the proposal names the swap with the fallback sentence' {
         $run = Get-DcpRun -Key 'p3/guest' -Spec $script:dcpP3.Guest
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 12.24 -Where 'guest'
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]) -Amount 62.16 -Where 'guest'
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'GUEST_REVIEW')[0]) -Amount 426.72 -Where 'guest (125 nets 12.24 + 62.16 = 74.40 where it netted 86.64)'
-        Assert-DcpRowMoney -Row $run.Row -Amount 501.12 -Where 'guest'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 12.24d -Where 'guest'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]) -Amount 62.16d -Where 'guest'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'GUEST_REVIEW')[0]) -Amount 426.72d -Where 'guest (125 nets 12.24 + 62.16 = 74.40 where it netted 86.64)'
+        Assert-DcpRowMoney -Row $run.Row -Amount 501.12d -Where 'guest'
         $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
         $packages.Count | Should -Be 1
         $packages[0].Action | Should -BeExactly $script:dcpSwapDef.Action
@@ -423,10 +423,10 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
         Assert-DcpSaving -Rec $e5c -Amount 0 -Where 'control'
         @(Get-DcpFlagged $e5c).Count | Should -Be 0
         $swap = @(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]
-        Assert-DcpSaving -Rec $swap -Amount 74.40 -Where 'control'
+        Assert-DcpSaving -Rec $swap -Amount 74.40d -Where 'control'
         $swap.Text | Should -BeExactly "$($script:dcpPhoneLead) Savings: $($script:dcpE)6.20/mo ($($script:dcpE)74.40/yr)."
         @(Get-DcpFlagged $swap) | Should -Be @('MCOEV')
-        Assert-DcpRowMoney -Row $run.Row -Amount 74.40 -Where 'control'
+        Assert-DcpRowMoney -Row $run.Row -Amount 74.4d -Where 'control'
         $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
         $packages.Count | Should -Be 1
         $packages[0].Action | Should -BeExactly $script:dcpSwapDef.Action
@@ -447,7 +447,7 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
         foreach ($case in $cases) {
             $recs = @(Invoke-DcpScenario -File '105-TeamsPhone.ps1' -Seat $seat -Prior @{ SUITE_INVERSION = @($case.Prior) } | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' })
             $recs.Count | Should -Be 1 -Because $case.Name
-            $recs[0].Savings | Should -Be ([decimal]$case.Expect) -Because $case.Name
+            $recs[0].Savings | Should -Be ((ConvertTo-StableDecimal $case.Expect)) -Because $case.Name
             if ($case.Plain) { $recs[0].Text | Should -BeExactly $plain -Because $case.Name }
             else { $recs[0].Text | Should -BeLike '*are alternative uses of the same Teams Phone license*' -Because $case.Name }
             @(Get-DcpFlagged $recs[0]).Count | Should -Be $(if ($case.Expect -gt 0) { 1 } else { 0 }) -Because "$($case.Name): the stamp follows the figure"
@@ -468,7 +468,7 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
         $withP2.'All Tags' = "$($run.Row.'All Tags');ENTRA_P2_DOWNGRADE"
         $withP2.Assessment = "$($run.Row.Assessment) | Entra ID P2 downgrade."
         $withP2.'Savings Breakdown' = "$($run.Row.'Savings Breakdown');ENTRA_P2_DOWNGRADE=32.76"
-        $withP2.'Estimated Annual Savings (EUR)' = [decimal]107.16
+        $withP2.'Estimated Annual Savings (EUR)' = 107.16d
         $pk2 = @(Get-DcpPackages (Get-DcpPlan @($withP2)))
         $pk2.Count | Should -Be 1
         $pk2[0].Action | Should -BeExactly $script:dcpSwapDef.Action
@@ -479,7 +479,7 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
         $earlier.'All Tags' = "NON_HUMAN_ADDON;$($run.Row.'All Tags')"
         $earlier.Assessment = "Add-on reclaim. | $($run.Row.Assessment)"
         $earlier.'Savings Breakdown' = "NON_HUMAN_ADDON=145.20;$($run.Row.'Savings Breakdown')"
-        $earlier.'Estimated Annual Savings (EUR)' = [decimal]219.60
+        $earlier.'Estimated Annual Savings (EUR)' = 219.6d
         $pk3 = @(Get-DcpPackages (Get-DcpPlan @($earlier)))
         $pk3.Count | Should -Be 1
         $pk3[0].Action | Should -BeExactly $script:dcpActions.Actions['NON_HUMAN_ADDON'].Action

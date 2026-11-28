@@ -226,7 +226,7 @@
         $archivePresent080 = ($archiveProvisioned080 -or $archiveStateUnresolved080)
         $archiveSizeSentence080 = if ($archiveReading080.Measured) {
             [decimal]$archiveMb080 = $archiveReading080.Mb
-            $archiveMbDisplay080 = if ($archiveMb080 -gt 0 -and $archiveMb080 -lt [decimal]0.01) {
+            $archiveMbDisplay080 = if ($archiveMb080 -gt 0 -and $archiveMb080 -lt 0.01d) {
                 '<0.01'
             } elseif ($archiveMb080 -lt [decimal]51200 -and [math]::Round($archiveMb080, 2) -ge [decimal]51200) {
                 '<51200'

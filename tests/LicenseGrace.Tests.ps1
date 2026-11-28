@@ -930,7 +930,7 @@ Describe 'Per-window grace on 095 -- every licence has its own clock' {
         $tp[0].Savings | Should -Be 0
         $tp[0].Metadata['GraceWindowDays'] | Should -Be 90
         $audio[0].Savings | Should -BeOfType ([decimal])
-        $audio[0].Savings | Should -Be 27.72
+        $audio[0].Savings | Should -Be 27.72d
         $audio[0].Text.Contains('in the last 60 days.') | Should -BeTrue -Because 'the booked card prints the call log window actually read'
     }
 
@@ -939,7 +939,7 @@ Describe 'Per-window grace on 095 -- every licence has its own clock' {
         $card = Get-LgCardFor -Cards (Invoke-Lg095 -Seat (New-LgSeat -Skus @('SPE_E3', 'M365_TEAMS_PREMIUM') -Set $set -Ages @{ M365_TEAMS_PREMIUM = 400; SPE_E3 = 1 })) -Sku 'M365_TEAMS_PREMIUM'
         $card.Count | Should -Be 1
         $card[0].Savings | Should -BeOfType ([decimal])
-        $card[0].Savings | Should -Be 104.40
+        $card[0].Savings | Should -Be 104.40d
         $card[0].Metadata.ContainsKey('GraceDeferred') | Should -BeFalse
     }
 }
@@ -977,14 +977,14 @@ Describe 'Per-window grace on 095 -- the stamp stays on the deferred card, so th
         $overlapAlone = @($alone | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' })
         $overlapAlone.Count | Should -Be 1 -Because '100 alone books the Teams Premium overlap'
         $overlapAlone[0].Savings | Should -BeOfType ([decimal])
-        $overlapAlone[0].Savings | Should -Be 104.40
+        $overlapAlone[0].Savings | Should -Be 104.40d
 
         # the control: no evidence, 095 books the Teams Premium cost once and 100 stands down on its stamp
         $control = Invoke-LgChain -Tags @('INACTIVE_ADDON', 'COPILOT') -Skus $skus -Set $script:lgQuietSet -Ages @{}
         $shelfControl = @($control | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
         $shelfControl.Count | Should -Be 1
         $shelfControl[0].Savings | Should -BeOfType ([decimal])
-        $shelfControl[0].Savings | Should -Be 104.40
+        $shelfControl[0].Savings | Should -Be 104.40d
         $shelfControl[0].Confidence | Should -BeExactly 'High'
         @($control | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0
 
@@ -1032,7 +1032,7 @@ Describe 'Per-window grace on 095 -- the stamp stays on the deferred card, so th
             $duplicate = @($recs | Where-Object { $_.Tag -eq 'DUPLICATE' })
             $duplicate.Count | Should -Be 1 -Because '070 claims the Power BI Pro that Microsoft 365 E5 already includes, whatever the licence age'
             $duplicate[0].Savings | Should -BeOfType ([decimal])
-            $duplicate[0].Savings | Should -Be 145.20
+            $duplicate[0].Savings | Should -Be 145.20d
             @($duplicate[0].Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
             @($recs | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 0 -Because '095 stands down on 070''s claim'
         }

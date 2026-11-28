@@ -527,12 +527,12 @@ Describe 'A person with a Teams Rooms licence beside Microsoft 365 E3 or E5 read
     }
 
     It 'app-protection coverage KNOWN to reach the account: the Intune Plan 1 cost stays netted, so the figure and the Review confidence are the twin''s (<Base> beside <Rooms>, <Shape>)' -ForEach @(
-        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'E3_TO_E1'; Amount = [decimal]288.84 }
-        @{ Base = 'SPE_E3'; Rooms = 'MEETING_ROOM'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'E3_TO_E1'; Amount = [decimal]288.84 }
-        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'E3_TO_E1'; Amount = [decimal]288.84 }
-        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyHoldMamCovered'; Tag = 'EXO_ONLY_DOWNGRADE'; Amount = [decimal]310.44 }
-        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'EXO_ONLY_DOWNGRADE'; Amount = [decimal]607.68 }
-        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyHoldMamCovered'; Tag = 'EXO_ONLY_DOWNGRADE'; Amount = [decimal]566.88 }
+        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'E3_TO_E1'; Amount = 288.84d }
+        @{ Base = 'SPE_E3'; Rooms = 'MEETING_ROOM'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'E3_TO_E1'; Amount = 288.84d }
+        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'E3_TO_E1'; Amount = 288.84d }
+        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyHoldMamCovered'; Tag = 'EXO_ONLY_DOWNGRADE'; Amount = 310.44d }
+        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyMamCovered'; Tag = 'EXO_ONLY_DOWNGRADE'; Amount = 607.68d }
+        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Shape = 'nonGuestEmailOnlyHoldMamCovered'; Tag = 'EXO_ONLY_DOWNGRADE'; Amount = 566.88d }
     ) {
         $where = "$Base + $Rooms, $Shape"
         $run = Invoke-RlpShape -Skus @($Base, $Rooms) -Shape $Shape
@@ -551,8 +551,8 @@ Describe 'A person with a Teams Rooms licence beside Microsoft 365 E3 or E5 read
     }
 
     It 'a Conditional Access policy in scope: no card says another licence on the account already provides Entra ID P1, and the P1 replacement is netted as on the twin (<Rooms>, <Coverage>)' -ForEach @(
-        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Coverage = 'no app-protection evidence'; Traits = @('emailOnly', 'ca'); Tags = 'E3_TO_E1'; Amount = [decimal]294.72 }
-        @{ Rooms = 'MTR_PREM'; Coverage = 'no app-protection evidence'; Traits = @('emailOnly', 'ca'); Tags = 'E3_TO_E1'; Amount = [decimal]294.72 }
+        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Coverage = 'no app-protection evidence'; Traits = @('emailOnly', 'ca'); Tags = 'E3_TO_E1'; Amount = 294.72d }
+        @{ Rooms = 'MTR_PREM'; Coverage = 'no app-protection evidence'; Traits = @('emailOnly', 'ca'); Tags = 'E3_TO_E1'; Amount = 294.72d }
         @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Coverage = 'coverage unknown'; Traits = @('emailOnly', 'ca', 'mamUnknownScope'); Tags = 'E3_TO_E1,EXO_ONLY_DOWNGRADE'; Amount = [decimal]0 }
     ) {
         # Microsoft 365 E3 bundles Entra ID P1, so the Conditional Access dependency is netted -- unless a licence that STAYS supplies P1 (the owner ruling: not a Rooms licence).
@@ -578,10 +578,10 @@ Describe 'A person with a Teams Rooms licence beside Microsoft 365 E3 or E5 read
     }
 
     It 'the archive-rescue seat (080): <Base> beside <Rooms> books the twin''s figure, not the figure with the Entra ID P1 replacement left un-netted' -ForEach @(
-        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = [decimal]242.76 }
-        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Amount = [decimal]242.76 }
-        @{ Base = 'SPE_E3'; Rooms = 'MEETING_ROOM'; Amount = [decimal]242.76 }
-        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = [decimal]499.20 }
+        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = 242.76d }
+        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Amount = 242.76d }
+        @{ Base = 'SPE_E3'; Rooms = 'MEETING_ROOM'; Amount = 242.76d }
+        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = 499.2d }
     ) {
         $where = "$Base + $Rooms, exMeasuredArchiveWebCaMdo"
         $run = Invoke-RlpShape -Skus @($Base, $Rooms) -Shape 'exMeasuredArchiveWebCaMdo'
@@ -625,7 +625,7 @@ Describe 'A person with a Teams Rooms licence beside Microsoft 365 E3 or E5 read
         $control = Invoke-RlpSet (New-RlpSeat -Skus @('SPE_E3', $cloudPc, 'EMS', 'WIN10_VDA_E3') -Traits $traits)
         $controlCards = Get-RlpCards -Recs $control.Recs -Tags @('E3_TO_E1')
         $controlCards.Count | Should -Be 1 -Because (Get-RlpTexts $control.Recs)
-        $controlCards[0].Savings | Should -Be ([decimal]371.64) -Because 'EMS and the Windows entitlement are user licences that stay: nothing the Cloud PC needs is lost'
+        $controlCards[0].Savings | Should -Be (371.64d) -Because 'EMS and the Windows entitlement are user licences that stay: nothing the Cloud PC needs is lost'
         $controlCards[0].Confidence | Should -BeExactly 'Medium'
         $controlCards[0].Text | Should -Not -Match 'Windows 365 Enterprise'
     }
@@ -650,7 +650,7 @@ Describe 'A person with a Teams Rooms licence beside Microsoft 365 E3 or E5 read
             $genuine = Invoke-RlpShape -Skus @('SPB', 'EMS') -Shape $shape
             $genuineCards = Get-RlpCards -Recs $genuine.Recs -Tags @('BIZ_PREMIUM_WASTE')
             $genuineCards.Count | Should -Be 1 -Because "$shape : $(Get-RlpTexts $genuine.Recs)"
-            $genuineCards[0].Savings | Should -Be ([decimal]76.32) -Because "$shape : EMS is a user licence that keeps the person's Intune and Entra ID P1, so Business Premium to Business Standard books its full 76.32"
+            $genuineCards[0].Savings | Should -Be (76.32d) -Because "$shape : EMS is a user licence that keeps the person's Intune and Entra ID P1, so Business Premium to Business Standard books its full 76.32"
             $genuineCards[0].Confidence | Should -BeExactly 'Medium'
             $genuineCards[0].Text | Should -Match ([regex]::Escape($script:rlpIntuneSurvivorSentence)) -Because 'the live wording the Rooms regression denies'
         }
@@ -663,11 +663,11 @@ Describe 'POSITIVE CONTROL -- a genuine user licence that stays still releases t
         $cards = Get-RlpCards -Recs $run.Recs -Tags $script:rlpClassTags
         (@($cards | ForEach-Object { $_.Tag }) -join ',') | Should -BeExactly 'EXO_ONLY_DOWNGRADE' -Because (Get-RlpTexts $run.Recs)
         $cards[0].Savings | Should -BeOfType ([decimal])
-        $cards[0].Savings | Should -Be ([decimal]187.20) -Because 'EMS is a user licence that stays: it keeps Intune whoever the policy reaches, so nothing is withheld and nothing is netted'
+        $cards[0].Savings | Should -Be (187.2d) -Because 'EMS is a user licence that stays: it keeps Intune whoever the policy reaches, so nothing is withheld and nothing is netted'
         $cards[0].Confidence | Should -BeExactly 'Medium'
         (Get-RlpFlagged $cards[0]) | Should -BeExactly 'SPB'
         $cards[0].Text | Should -Match ([regex]::Escape($script:rlpIntuneSurvivorSentence)) -Because 'the live wording the Rooms regressions deny'
-        Assert-RlpRow -Run $run -Amount ([decimal]187.20) -Where 'SPB + EMS'
+        Assert-RlpRow -Run $run -Amount (187.2d) -Where 'SPB + EMS'
         # the twin without EMS (Business Premium alone) books nothing and stays at Review: the difference between the two seats is exactly the genuine survivor
         $twin = Invoke-RlpShape -Skus @('SPB') -Shape 'nonGuestEmailOnlyMamUnknownScope'
         $twinCards = Get-RlpCards -Recs $twin.Recs -Tags $script:rlpClassTags
@@ -682,7 +682,7 @@ Describe 'POSITIVE CONTROL -- a genuine user licence that stays still releases t
             $run = Invoke-RlpSet (New-RlpSeat -Skus @('SPB', 'EMS') -Traits $traits)
             $cards = Get-RlpCards -Recs $run.Recs -Tags $script:rlpClassTags
             (@($cards | ForEach-Object { $_.Tag }) -join ',') | Should -BeExactly 'EXO_ONLY_DOWNGRADE' -Because "$($traits -join '+'): $(Get-RlpTexts $run.Recs)"
-            $cards[0].Savings | Should -Be ([decimal]187.20) -Because "$($traits -join '+'): EMS keeps the person's Entra ID P1"
+            $cards[0].Savings | Should -Be (187.2d) -Because "$($traits -join '+'): EMS keeps the person's Entra ID P1"
             $cards[0].Text | Should -Match ([regex]::Escape($script:rlpEntraSurvivorSentence)) -Because "$($traits -join '+'): the sentence is true here: another licence (EMS) provides Entra ID P1"
         }
     }
@@ -693,7 +693,7 @@ Describe 'POSITIVE CONTROL -- a genuine user licence that stays still releases t
         Assert-RlpEqualsTwin -Run $run -Twin $twin -Tags $script:rlpClassTags -Where 'SPB + EMS + Rooms Pro'
         $cards = Get-RlpCards -Recs $run.Recs -Tags $script:rlpClassTags
         $cards.Count | Should -Be 1
-        $cards[0].Savings | Should -Be ([decimal]187.20)
+        $cards[0].Savings | Should -Be (187.2d)
     }
 }
 
@@ -713,15 +713,15 @@ Describe 'Scenario 025 on a shared mailbox holding Teams Rooms Premium beside Mi
     # the twin: the NON_HUMAN_PREMIUM card's Savings, Confidence, Tier, stamped licences and Text (byte for byte, so the netted add-on sentence and the figure are the twin's) and the row's
     # money. Across the two seats the difference is exactly the Entra ID P1 replacement. The second seat passes on master as well: it is the control inside this test.
     It 'a shared mailbox holding <Base> and Teams Rooms Premium books its twin''s figure: the P1 replacement netted with a Conditional Access policy in scope, none with Conditional Access collected and the mailbox outside it' -ForEach @(
-        @{ Base = 'SPE_E3'; WithCa = [decimal]295.56; WithoutCa = [decimal]372.48 }
-        @{ Base = 'SPE_E5'; WithCa = [decimal]552.00; WithoutCa = [decimal]628.92 }
+        @{ Base = 'SPE_E3'; WithCa = 295.56d; WithoutCa = 372.48d }
+        @{ Base = 'SPE_E5'; WithCa = [decimal]552.00; WithoutCa = 628.92d }
     ) {
         $rooms = 'MTR_PREM'
         # non-vacuity: why Premium is the licence that matters here, and what the replacement costs
         [decimal](Get-SkuMonthlyPrice $rooms) | Should -Be ([decimal]0) -Because 'Teams Rooms Premium has no price row, so scenario 025 leaves it in the pool of licences that stay'
         @($script:rlpSku.SuiteIncludes[$rooms]) | Should -Contain 'AAD_PREMIUM' -Because 'the Premium row names Entra ID P1: the entitlement is real, the question is whose it is'
         $p1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12, 2)
-        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, derived from the live price map'
+        $p1Annual | Should -Be (76.92d) -Because '6.41 x 12, derived from the live price map'
         # the pair is a pair: the two grid shapes differ by the Conditional Access trait alone
         $traitsWithCa = @($script:rlpGrid.Shapes['nonGuestSharedMbxBigCaMdo'])
         $traitsWithoutCa = @($script:rlpGrid.Shapes['nonGuestSharedMbxBigMdo'])
