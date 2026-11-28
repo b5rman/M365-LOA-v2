@@ -57,7 +57,7 @@ BeforeAll {
     function script:Get-RpsAnnual {
         param([string[]]$Skus)
         [decimal]$monthly = 0
-        foreach ($sku in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $sku) }
+        foreach ($sku in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku)) }
         return [math]::Round($monthly * 12, 2)
     }
     function script:Get-RpsName { param([string]$Sku) return (Resolve-SkuFriendlyName $Sku) }
@@ -250,7 +250,7 @@ BeforeAll {
                     $alternative = $false
                     if ($other.Metadata.Contains('AlternativeToClaim') -and (@($other.Metadata['AlternativeToClaim']) -contains $claimed) -and $other.Metadata.Contains('NettedPriorClaim') -and
                         ($other.Metadata['NettedPriorClaim'] -is [decimal]) -and ($other.Metadata['NettedPriorClaim'] -gt [decimal]0) -and ($null -ne $RowSavings) -and
-                        ([decimal]$RowSavings -eq ([decimal]$dup.Savings + [decimal]$other.Savings))) { $alternative = $true }
+                        ((ConvertTo-StableDecimal $RowSavings) -eq ((ConvertTo-StableDecimal $dup.Savings) + (ConvertTo-StableDecimal $other.Savings)))) { $alternative = $true }
                     if (-not ($independent -or $covered -or $alternative)) { $breaks.Add("$claimed -> $provider removed by $($other.Tag)") }
                 }
             }
@@ -472,8 +472,8 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE')
             $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
             $p2 = Get-RpsAnnual @('AAD_PREMIUM_P2'); $e5 = Get-RpsAnnual @('SPE_E5')
-            $p2 | Should -Be 109.68 -Because 'non-vacuity: the shipped price list'
-            $e5 | Should -Be 732.48 -Because 'non-vacuity: the shipped price list'
+            $p2 | Should -Be 109.68d -Because 'non-vacuity: the shipped price list'
+            $e5 | Should -Be 732.48d -Because 'non-vacuity: the shipped price list'
             Assert-RpsMoney $dup $p2 "$Name 070"
             $dup.Metadata['CoveredBy']['AAD_PREMIUM_P2'] | Should -BeExactly 'SPE_E5'
             Assert-RpsMoney $room $e5 "$Name 160"
@@ -504,12 +504,12 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
         It 'books the suite (124.80) and the standalone (109.68): the whole cost, with the sentence' {
             $run = Get-RpsRun 'suite-p2-1' { New-RpsSeat -Skus @('ENTRA_SUITE', 'AAD_PREMIUM_P2') -Disabled -NoSignIn }
             $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE'); $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
-            Assert-RpsMoney $dup 109.68 '070'
-            Assert-RpsMoney $room 124.80 '160'
+            Assert-RpsMoney $dup 109.68d '070'
+            Assert-RpsMoney $room 124.8d '160'
             (Get-RpsFlagged $room) | Should -Be @('ENTRA_SUITE')
             @($room.Metadata['IndependentOfProvider']) | Should -Be @('AAD_PREMIUM_P2')
             $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteB @('AAD_PREMIUM_P2') 'ENTRA_SUITE')))
-            Assert-RpsRowSavings $run 234.48 'row'
+            Assert-RpsRowSavings $run 234.48d 'row'
             (Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList).Count | Should -Be 0
         }
     }
@@ -519,8 +519,8 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $run = Get-RpsRun 'e5-mcoev' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV') -NoSignIn -Created '' }
             $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE'); $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
             $e5 = Get-RpsAnnual @('SPE_E5'); $phone = Get-RpsAnnual @('MCOEV')
-            $e5 | Should -Be 732.48 -Because 'non-vacuity: the shipped price list'
-            $phone | Should -Be 104.40 -Because 'non-vacuity: the shipped price list'
+            $e5 | Should -Be 732.48d -Because 'non-vacuity: the shipped price list'
+            $phone | Should -Be 104.40d -Because 'non-vacuity: the shipped price list'
             Assert-RpsMoney $dup $phone '070'
             $dup.Metadata['CoveredBy']['MCOEV'] | Should -BeExactly 'SPE_E5'
             Assert-RpsMoney $room ($e5 - $phone) '160: E5 less what 070 already counts for the standalone'
@@ -538,9 +538,9 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $room.Text | Should -Not -Match 'no pricing data'
             # The two routes: A keeps E5 and removes the standalone (070's figure alone); B hands E5 back and keeps the standalone (E5's own cost). The row is B.
             Assert-RpsRowSavings $run $e5 'row: the better route (836.88 on master)'
-            $row = [decimal]$run.Run.Row.$($script:rpsMoneyColumn)
-            $row | Should -Be ([math]::Max([decimal]$dup.Savings, $e5)) -Because 'the row is the better of the two routes'
-            $row | Should -BeGreaterThan ([decimal]$dup.Savings) -Because 'and it is not route A, which keeps the suite'
+            $row = (ConvertTo-StableDecimal $run.Run.Row.$($script:rpsMoneyColumn))
+            $row | Should -Be ([math]::Max((ConvertTo-StableDecimal $dup.Savings), $e5)) -Because 'the row is the better of the two routes'
+            $row | Should -BeGreaterThan ((ConvertTo-StableDecimal $dup.Savings)) -Because 'and it is not route A, which keeps the suite'
             $run.Run.Row.'Annual License Cost (EUR)' | Should -Be ($e5 + $phone) -Because 'the room keeps the Teams Phone licence it is entitled to'
             $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList -RowSavings $row
             $breaks.Count | Should -Be 0
@@ -559,7 +559,7 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $shelfware | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the calling plan has no call on record'
             Assert-RpsMoney $shelfware $callingPlan '105'
             Assert-RpsRowSavings $run ($e5 + $callingPlan) 'row: E5 (the better route) plus the idle calling plan (899.28 on master)'
-            $row = [decimal]$run.Run.Row.$($script:rpsMoneyColumn)
+            $row = (ConvertTo-StableDecimal $run.Run.Row.$($script:rpsMoneyColumn))
             $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList -RowSavings ($row - $callingPlan)
             $breaks.Count | Should -Be 0 -Because 'the row less the card that is independent of the pair is the sum of the two cards'
         }
@@ -577,7 +577,7 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $expected = (Get-RpsNoteAlt @('MCOEV') 'SPE_E5') + (Get-RpsNoteB @('EXCHANGEENTERPRISE') 'SPE_E5') + (Get-RpsNoteIncrement @('SPE_E5') @('MCOEV') $e5 $phone)
             $room.Text | Should -Match ([regex]::Escape($expected)) -Because "$($room.Text)"
             Assert-RpsRowSavings $run ($e5 + $plan2) 'row: E5 and Plan 2 go, the Teams Phone licence stays'
-            $row = [decimal]$run.Run.Row.$($script:rpsMoneyColumn)
+            $row = (ConvertTo-StableDecimal $run.Run.Row.$($script:rpsMoneyColumn))
             $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList -RowSavings $row
             $breaks.Count | Should -Be 0
         }
@@ -599,8 +599,8 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $run = Get-RpsRun $Key $build
             $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE'); $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
             $suite = Get-RpsAnnual @('SPB'); $plan2 = Get-RpsAnnual @('EXCHANGEENTERPRISE')
-            $suite | Should -Be 229.20 -Because 'non-vacuity: the shipped price list'
-            $plan2 | Should -Be 82.80 -Because 'non-vacuity: the shipped price list'
+            $suite | Should -Be 229.20d -Because 'non-vacuity: the shipped price list'
+            $plan2 | Should -Be 82.80d -Because 'non-vacuity: the shipped price list'
             (Get-RpsFlagged $dup) | Should -Be @('EXCHANGEENTERPRISE')
             $dup.Metadata['CoveredBy']['EXCHANGEENTERPRISE'] | Should -BeExactly 'SPB'
             Assert-RpsMoney $dup $plan2 "$Name 070"
@@ -614,7 +614,7 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $room.Text | Should -Match ([regex]::Escape($expected)) -Because "$Name : $($room.Text)"
             $room.Text.EndsWith(" Potential annual savings: $(Format-RpsEuro ($suite - $plan2))") | Should -BeTrue
             Assert-RpsRowSavings $run $suite "$Name row"
-            $row = [decimal]$run.Run.Row.$($script:rpsMoneyColumn)
+            $row = (ConvertTo-StableDecimal $run.Run.Row.$($script:rpsMoneyColumn))
             $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList -RowSavings $row
             $breaks.Count | Should -Be 0
         }
@@ -687,13 +687,13 @@ Describe 'Positive controls and the arms that book nothing -- 160 is what it was
         $run = Get-RpsRun 'control-pro-ex1-p1' { New-RpsSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'AAD_PREMIUM') -NoSignIn -Created '' }
         $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE'); $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
         $dup.Metadata['CoveredBy']['AAD_PREMIUM'] | Should -BeExactly 'Microsoft_Teams_Rooms_Pro' -Because 'a Teams Rooms licence stays a provider on a room'
-        Assert-RpsMoney $dup 76.92 '070'
+        Assert-RpsMoney $dup 76.92d '070'
         Assert-RpsMoney $room 42.00 '160'
         $room.Confidence | Should -BeExactly 'High'
         (Get-RpsFlagged $room) | Should -Be @('EXCHANGESTANDARD')
         (Get-RpsMetaKeys $room) | Should -BeExactly 'FlaggedSkus'
         $room.Text | Should -BeExactly "RoomMailbox -- resource account has a Teams Rooms license but also carries Exchange Online (Plan 1). The non-room license(s) may be candidates for removal. Potential annual savings: $(Format-RpsEuro 42.00)"
-        Assert-RpsRowSavings $run 118.92 'row'
+        Assert-RpsRowSavings $run 118.92d 'row'
         (Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList).Count | Should -Be 0
     }
 
@@ -981,14 +981,14 @@ Describe 'The claim list and the retained pool -- every condition reached by its
 
     It 'two claims on one card share its budget in the order of the stamp: <Name>' -ForEach @(
         @{ Name = 'some of it is left for the second claim'; Budget = 150; Netted = 150; Alternative = @('MCOEV', 'MCOPSTN_5') }
-        @{ Name = 'nothing is left, so the second claim is no alternative'; Budget = 104.40; Netted = 104.40; Alternative = @('MCOEV') }
+        @{ Name = 'nothing is left, so the second claim is no alternative'; Budget = 104.4d; Netted = 104.4d; Alternative = @('MCOEV') }
     ) {
         $stub = New-RpsStub -Savings $Budget -Flagged @('MCOEV', 'MCOPSTN_5') -CoveredBy @{ MCOEV = 'SPE_E5'; MCOPSTN_5 = 'SPE_E5' }
         $r = Get-RpsBase160 @($stub) @('SPE_E5', 'MCOEV', 'MCOPSTN_5')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        Assert-RpsMoney $room ((Get-RpsAnnual @('SPE_E5')) - [decimal]$Netted) $Name
+        Assert-RpsMoney $room ((Get-RpsAnnual @('SPE_E5')) - (ConvertTo-StableDecimal $Netted)) $Name
         @($room.Metadata['AlternativeToClaim']) | Should -Be $Alternative -Because $Name
-        $room.Metadata['NettedPriorClaim'] | Should -Be ([decimal]$Netted) -Because $Name
+        $room.Metadata['NettedPriorClaim'] | Should -Be ((ConvertTo-StableDecimal $Netted)) -Because $Name
         $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteAlt $Alternative 'SPE_E5'))) -Because "$Name : the sentence names only the claims that are netted"
     }
 
@@ -1031,7 +1031,7 @@ Describe 'The claim list and the retained pool -- every condition reached by its
     ) {
         $prices = $script:rpsSku.MonthlyPrices
         $original = $prices[$Provider]
-        $prices[$Provider] = [decimal]$Price
+        $prices[$Provider] = (ConvertTo-StableDecimal $Price)
         try {
             $seatBuild = if ($Arm -eq 'closed') { { New-RpsSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -NoSignIn -UnknownSize } } else { $null }
             $r = Get-RpsBase160 @((New-RpsStub -Flagged @($Claimed) -CoveredBy @{ $Claimed = $Provider })) $Skus -SeatBuild $seatBuild
@@ -1121,20 +1121,20 @@ Describe 'The invariant as a helper -- no booked action relies solely on a provi
             $cb = if ($dup.Metadata.ContainsKey('CoveredBy')) { $dup.Metadata['CoveredBy'] } else { $null }
             $keys = if ($cb -is [System.Collections.IDictionary]) { @($cb.Keys | Sort-Object) } else { @() }
             if (($keys -join ',') -ne ((Get-RpsFlagged $dup | Sort-Object) -join ',')) { $failures.Add("$stack : CoveredBy names [$($keys -join ',')], the stamp [$((Get-RpsFlagged $dup) -join ',')]") }
-            $rowSavings = [decimal]$run.Row.$($script:rpsMoneyColumn)
+            $rowSavings = (ConvertTo-StableDecimal $run.Row.$($script:rpsMoneyColumn))
             $found = Get-RpsBreaks $run.Recs $seat.Ctx.SkuList -RowSavings $rowSavings
             foreach ($brk in $found) { $failures.Add("$stack : $brk") }
             # The alternatives: 160 books its sum less what 070 puts forward for the standalone, and the row is the better of the two routes -- never the sum of both.
             $room = Get-RpsCard $run.Recs @('ROOM_EQUIPMENT')
             if ($null -ne $room -and $room.Metadata.ContainsKey('AlternativeToClaim')) {
                 $alternativesSeen++
-                $netted = [decimal]$room.Metadata['NettedPriorClaim']
+                $netted = (ConvertTo-StableDecimal $room.Metadata['NettedPriorClaim'])
                 $total = Get-RpsAnnual (Get-RpsFlagged $room)
                 $providers = [string[]]@($room.Metadata['AlternativeToClaim'] | ForEach-Object { [string]$dup.Metadata['CoveredBy'][$_] } | Select-Object -Unique)
-                $routeA = [decimal]$dup.Savings + ($total - (Get-RpsAnnual $providers))
-                $routeB = ([decimal]$dup.Savings - $netted) + $total
-                $annual = [decimal]$run.Row.'Annual License Cost (EUR)'
-                if ([decimal]$room.Savings -ne ($total - $netted)) { $failures.Add("$stack : 160 books $($room.Savings), not its sum $total less $netted") }
+                $routeA = (ConvertTo-StableDecimal $dup.Savings) + ($total - (Get-RpsAnnual $providers))
+                $routeB = ((ConvertTo-StableDecimal $dup.Savings) - $netted) + $total
+                $annual = (ConvertTo-StableDecimal $run.Row.'Annual License Cost (EUR)')
+                if ((ConvertTo-StableDecimal $room.Savings) -ne ($total - $netted)) { $failures.Add("$stack : 160 books $($room.Savings), not its sum $total less $netted") }
                 if ($rowSavings -ne [math]::Min($annual, [math]::Max($routeA, $routeB))) { $failures.Add("$stack : the row $rowSavings is not the better route (keep the provider $routeA, hand it back $routeB, cost $annual)") }
                 if (-not ($routeB -gt $routeA)) { $failures.Add("$stack : keeping the provider ($routeA) is not the worse route ($routeB): the premise of the alternatives fails here") }
             }
@@ -1187,7 +1187,7 @@ Describe 'The sentences render whole through the real dashboard -- advisory, one
             'c' {
                 $kept = [string[]]@($rec.Metadata['AlternativeToClaim'])
                 $total = Get-RpsAnnual (Get-RpsFlagged $rec)
-                @(((Get-RpsNoteAlt $Claimed $Provider) + (Get-RpsNoteIncrement (Get-RpsFlagged $rec) $kept $total ([decimal]$rec.Metadata['NettedPriorClaim']))).Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+                @(((Get-RpsNoteAlt $Claimed $Provider) + (Get-RpsNoteIncrement (Get-RpsFlagged $rec) $kept $total ((ConvertTo-StableDecimal $rec.Metadata['NettedPriorClaim'])))).Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
             }
             'a' { @((Get-RpsNoteA $Claimed $Provider @('Microsoft_Teams_Rooms_Pro')).Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])') }
         }
@@ -1251,7 +1251,7 @@ Describe 'Build-RemediationPlan for the seats of this change -- what the plan sa
         $packages.Count | Should -Be 1
         $packages[0].Tags | Should -Contain 'DUPLICATE'
         $packages[0].SavingsEUR | Should -BeOfType ([decimal])
-        $packages[0].SavingsEUR | Should -Be 732.48
+        $packages[0].SavingsEUR | Should -Be 732.48d
         $plan.Totals.SavingsEUR | Should -Be $run.Run.Row.$($script:rpsMoneyColumn)
         # The same ruling as the owner's seat above: the package and its amount stay, the step is the review instruction.
         $packages[0].Steps | Should -BeExactly $script:rpsJointStep
@@ -1279,7 +1279,7 @@ Describe 'Build-RemediationPlan for the seats of this change -- what the plan sa
         $dup = @(Get-RpsPackages $plan | Where-Object { $_.Tags -contains 'DUPLICATE' })
         $dup.Count | Should -Be 1 -Because 'one package per account, and both accounts are filed under the same action'
         $dup[0].UserCount | Should -Be 2
-        $dup[0].SavingsEUR | Should -Be ([decimal]$ordinary.Run.Row.$($script:rpsMoneyColumn) + [decimal]$affected.Run.Row.$($script:rpsMoneyColumn))
+        $dup[0].SavingsEUR | Should -Be ((ConvertTo-StableDecimal $ordinary.Run.Row.$($script:rpsMoneyColumn)) + (ConvertTo-StableDecimal $affected.Run.Row.$($script:rpsMoneyColumn)))
         $dup[0].Steps | Should -BeExactly "$($script:rpsOrdinaryStep), except on the 1 room or equipment account(s) whose assessment also lists another license for removal; For those accounts: $($script:rpsJointStep)"
     }
     It 'the seat where a Rooms licence covers: the plan is the row, both licences go' {

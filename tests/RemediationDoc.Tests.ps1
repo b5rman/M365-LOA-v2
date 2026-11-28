@@ -189,11 +189,12 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
             # operand to the left operand's type), so pin the JSON type too.
             $tl2.$f | Should -BeOfType [double]
         }
-        $tl2.CurrentBaseAnnualEUR | Should -Be $eng2.TargetLicense.CurrentBaseAnnualEUR
-        $tl2.TargetBaseAnnualEUR  | Should -Be $eng2.TargetLicense.TargetBaseAnnualEUR
-        $tl2.OpportunityAnnualEUR | Should -Be $eng2.TargetLicense.OpportunityAnnualEUR
-        $tl2.CommittedAnnualEUR   | Should -Be $eng2.TargetLicense.CommittedAnnualEUR
-        $tl2.AdditionalAnnualEUR  | Should -Be $eng2.TargetLicense.AdditionalAnnualEUR
+        # The payload number is a [double] and the engine's figure a [decimal]: compare them as .NET 10 did, on every runtime.
+        (ConvertTo-StableDecimal $tl2.CurrentBaseAnnualEUR) | Should -Be $eng2.TargetLicense.CurrentBaseAnnualEUR
+        (ConvertTo-StableDecimal $tl2.TargetBaseAnnualEUR) | Should -Be $eng2.TargetLicense.TargetBaseAnnualEUR
+        (ConvertTo-StableDecimal $tl2.OpportunityAnnualEUR) | Should -Be $eng2.TargetLicense.OpportunityAnnualEUR
+        (ConvertTo-StableDecimal $tl2.CommittedAnnualEUR) | Should -Be $eng2.TargetLicense.CommittedAnnualEUR
+        (ConvertTo-StableDecimal $tl2.AdditionalAnnualEUR) | Should -Be $eng2.TargetLicense.AdditionalAnnualEUR
     }
 
     It 'TargetLicense marks the base-license-only money basis' {
@@ -440,14 +441,14 @@ Describe 'M365-RemediationDoc.ps1 -- Teams Rooms Pro to Basic package in the pay
     It 'carries the Rooms package in Phase 2 with its amount and licence count, and no Users array (the proposal is package-level)' {
         $pkg = @($script:rmPayload.plan.Phases[1].Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })
         $pkg.Count | Should -Be 1
-        [decimal]$pkg[0].SavingsEUR | Should -Be ([decimal]1249.20)
+        (ConvertTo-StableDecimal $pkg[0].SavingsEUR) | Should -Be (1249.2d)
         $pkg[0].UserCount | Should -Be 1 -Because 'one Pro spelling, not three rooms'
         $pkg[0].PSObject.Properties['Users'] | Should -BeNullOrEmpty
         $pkg[0].Action | Should -Be 'Move Teams Rooms Pro devices to the free Basic licence'
     }
 
     It 'the proposal total includes the package and the people count does not: 500 + the pool + 1249.20, two people' {
-        [decimal]$script:rmPayload.plan.Totals.SavingsEUR | Should -Be ([decimal](500 + 5 * 33.10 * 12 + 3 * 34.70 * 12))
+        (ConvertTo-StableDecimal $script:rmPayload.plan.Totals.SavingsEUR) | Should -Be ((ConvertTo-StableDecimal (500 + 5 * 33.10 * 12 + 3 * 34.70 * 12)))
         $script:rmPayload.plan.Totals.UserCount | Should -Be 2 -Because 'Alice (savings) and Bob (compliance only); a licence row is not a person'
     }
 }

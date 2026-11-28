@@ -81,7 +81,7 @@ Describe '205 names the mail clients the email app report observed (2026-10-05)'
     It 'a POP3-only mailbox: the card says POP3, says Kiosk supports POP, and no longer claims OWA or web-only access' {
         $r = Invoke-KcKiosk -Shape 'exMeasuredLegacy' -Skus @('EXCHANGESTANDARD')
         $r.Kiosk.Count | Should -Be 1
-        $r.Kiosk[0].Savings | Should -Be ([decimal]21.24) -Because 'text only: the Kiosk step books what it booked before'
+        $r.Kiosk[0].Savings | Should -Be (21.24d) -Because 'text only: the Kiosk step books what it booked before'
         $text = [string]$r.Kiosk[0].Text
         $text | Should -BeLike "Has Exchange Plan 1 ($(Get-KcEur 3.50)/mo) but uses POP3 only, *150 emails (50 sent, 100 received) $($script:kcNoDesktop) $($script:kcPopNote) *"
         $text | Should -Not -BeLike '*uses OWA only*'
@@ -100,7 +100,7 @@ Describe '205 names the mail clients the email app report observed (2026-10-05)'
 
     It 'OWA alone: the existing sentence, unchanged' {
         $r = Invoke-KcKiosk -Shape 'exMeasuredWeb' -Skus @('EXCHANGESTANDARD') -Override (Get-KcClients @('OWA'))
-        $r.Kiosk[0].Savings | Should -Be ([decimal]21.24)
+        $r.Kiosk[0].Savings | Should -Be (21.24d)
         [string]$r.Kiosk[0].Text | Should -BeLike "Has Exchange Plan 1 ($(Get-KcEur 3.50)/mo) but uses OWA only, *, web-only access $($script:kcNoDesktop) *"
         [string]$r.Kiosk[0].Text | Should -Not -BeLike "*$($script:kcPopNote)*"
     }
@@ -119,7 +119,7 @@ Describe '205 names the mail clients the email app report observed (2026-10-05)'
 
     It 'no client observed: the card lists the mailbox facts and claims no client at all' {
         $r = Invoke-KcKiosk -Shape 'exMeasuredWeb' -Skus @('EXCHANGESTANDARD')
-        $r.Kiosk[0].Savings | Should -Be ([decimal]21.24)
+        $r.Kiosk[0].Savings | Should -Be (21.24d)
         $text = [string]$r.Kiosk[0].Text
         $text | Should -BeLike "Has Exchange Plan 1 ($(Get-KcEur 3.50)/mo), *(< 2 GB), 100 emails (20 sent, 80 received) $($script:kcNoDesktop) *"
         $text | Should -Not -BeLike '*uses OWA only*'

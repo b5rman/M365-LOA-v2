@@ -487,8 +487,8 @@ Describe 'C1 -- Get-LoaPersonalEffectiveSkuSet: the account''s entitlements with
 
 Describe 'C2 -- scenario 110 on an account in Conditional Access scope: the Entra ID P1 in three states' {
     It 'the premises: the two annual figures are the shipped price list''s (Entra ID P1 76.92, Defender for Office 365 Plan 1 20.76) and the twin of a Rooms seat is the ordinary gap' {
-        $script:rfcP1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, derived from the live price map'
-        $script:rfcMdoAnnual | Should -Be ([decimal]20.76) -Because '1.73 x 12, derived from the live price map'
+        $script:rfcP1Annual | Should -Be (76.92d) -Because '6.41 x 12, derived from the live price map'
+        $script:rfcMdoAnnual | Should -Be (20.76d) -Because '1.73 x 12, derived from the live price map'
         $twin = Get-RfcRun -Key 'twin-plan1' -Build { New-RfcSeat -Skus @('EXCHANGESTANDARD') }
         $cards = Get-RfcCaCards -Recs $twin.Run.Recs
         $cards.Count | Should -Be 1 -Because (Get-RfcTexts $twin.Run.Recs)

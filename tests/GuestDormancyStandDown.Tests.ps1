@@ -86,7 +86,7 @@ BeforeAll {
         $ctx.SkuList = [string[]]$Skus
         $ctx.HasCpcEnterprise = @($Skus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0
         $monthly = [decimal]0
-        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        foreach ($s in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
         $ctx.LicenseFriendly = ($Skus -join '+')
         $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:gdSkuData.SuiteIncludes -DisabledPlans $null
@@ -111,11 +111,11 @@ BeforeAll {
         $recs = @(Invoke-Scenarios -Scenarios $script:gdScenarios -Context $s.Ctx -TenantContext $s.Tenant)
         if ((Get-ScenarioErrorTotal) -gt 0) { throw "a scenario threw on $Shape$($Traits -join '+') / $($Skus -join '+')" }
         $row = Build-UserRow -Context $s.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)
-        return @{ Recs = $recs; Row = $row; Annual = [decimal]$s.Ctx.AnnualCost }
+        return @{ Recs = $recs; Row = $row; Annual = (ConvertTo-StableDecimal $s.Ctx.AnnualCost) }
     }
     function script:Get-GdRecs { param($Recs, [string]$Tag) return @($Recs | Where-Object { $_.Tag -eq $Tag }) }
     function script:Get-GdBooked { param($Recs, [string]$Tag) return @($Recs | Where-Object { $_.Tag -eq $Tag -and $_.Savings -gt 0 }) }
-    function script:Get-GdRowSavings { param($Row) return [decimal]$Row.'Estimated Annual Savings (EUR)' }
+    function script:Get-GdRowSavings { param($Row) return (ConvertTo-StableDecimal $Row.'Estimated Annual Savings (EUR)') }
     function script:Format-GdSlice { param([string]$Tag, [decimal]$Value) return "$Tag=$($Value.ToString('0.00', $script:gdInv))" }
     # One scenario's Evaluate alone, its cards tagged the way Invoke-Scenarios tags them (a card that
     # leaves its Tag empty takes the definition's).
@@ -164,13 +164,13 @@ Describe '175 and 220 stand down beside a booked guest review -- grid seats thro
         # Not $guest: PowerShell names are case-insensitive, and that would overwrite $Guest above.
         $guestRecs = @(Get-GdRecs $r.Recs 'GUEST_REVIEW')
         $guestRecs.Count | Should -Be 1
-        $guestRecs[0].Savings | Should -Be ([decimal]$Guest)
+        $guestRecs[0].Savings | Should -Be ((ConvertTo-StableDecimal $Guest))
         $guestRecs[0].Tier | Should -Be 2 -Because 'the increment arm is the unstamped one a later card cannot net'
         @(Get-GdRecs $r.Recs $Card).Count | Should -Be 0
-        $r.Annual | Should -Be ([decimal]$Was) -Because 'the row used to sum both cards and stop at the licence cost'
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]$Guest)
+        $r.Annual | Should -Be ((ConvertTo-StableDecimal $Was)) -Because 'the row used to sum both cards and stop at the licence cost'
+        (Get-GdRowSavings $r.Row) | Should -Be ((ConvertTo-StableDecimal $Guest))
         [string]$r.Row.'Savings Breakdown' | Should -Be (Format-GdSlice 'GUEST_REVIEW' $Guest)
-        ($r.Annual - [decimal]$Guest) | Should -Be ([decimal]42.00) -Because 'the guest review keeps an Exchange Online (Plan 1) mailbox, 3.50 a month'
+        ($r.Annual - (ConvertTo-StableDecimal $Guest)) | Should -Be ([decimal]42.00) -Because 'the guest review keeps an Exchange Online (Plan 1) mailbox, 3.50 a month'
     }
 
     It 'CONTROL (the member twin): with no guest review <Card> books its own <Fig> on the same stack' -ForEach @(
@@ -181,7 +181,7 @@ Describe '175 and 220 stand down beside a booked guest review -- grid seats thro
         @(Get-GdRecs $r.Recs 'GUEST_REVIEW').Count | Should -Be 0
         $card = @(Get-GdBooked $r.Recs $Card)
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]$Fig)
+        $card[0].Savings | Should -Be ((ConvertTo-StableDecimal $Fig))
     }
 }
 
@@ -197,7 +197,7 @@ Describe '175 and 220 read the guest review savings-aware -- the real Evaluate w
         foreach ($prior in @($script:gdNone, $script:gdZero)) {
             $card = @(Invoke-GdDef -DefTag 'VISIO_SEEDED' -Seat $s -Prior $prior)
             $card.Count | Should -Be 1
-            $card[0].Savings | Should -Be ([decimal]51.60)
+            $card[0].Savings | Should -Be (51.6d)
         }
         @(Invoke-GdDef -DefTag 'VISIO_SEEDED' -Seat $s -Prior $script:gdBooked).Count | Should -Be 0
     }
@@ -207,7 +207,7 @@ Describe '175 and 220 read the guest review savings-aware -- the real Evaluate w
         foreach ($prior in @($script:gdNone, $script:gdZero)) {
             $card = @(Invoke-GdDef -DefTag 'PBI_REVIEW' -Seat $s -Prior $prior | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
             $card.Count | Should -Be 1
-            $card[0].Savings | Should -Be ([decimal]145.20)
+            $card[0].Savings | Should -Be (145.2d)
             (@($card[0].Metadata['FlaggedSkus']) -join ',') | Should -Be 'POWER_BI_PRO'
         }
         @(Invoke-GdDef -DefTag 'PBI_REVIEW' -Seat $s -Prior $script:gdBooked).Count | Should -Be 0
@@ -219,7 +219,7 @@ Describe '175 and 220 read the guest review savings-aware -- the real Evaluate w
         foreach ($prior in @($script:gdNone, $script:gdZero)) {
             $card = @(Invoke-GdDef -DefTag 'PBI_REVIEW' -Seat $s -Prior $prior | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
             $card.Count | Should -Be 1
-            $card[0].Savings | Should -Be ([decimal]147.60)
+            $card[0].Savings | Should -Be (147.6d)
             (@($card[0].Metadata['FlaggedSkus']) -join ',') | Should -Be 'PBI_PREMIUM_PER_USER'
         }
         @(Invoke-GdDef -DefTag 'PBI_REVIEW' -Seat $s -Prior $script:gdBooked).Count | Should -Be 0
@@ -286,7 +286,7 @@ Describe '140''s Defender consolidation reads a booked full removal and a booked
     It 'with no earlier card the consolidation books 72.60 (the stack 197.40 less the Defender Suite 124.80)' {
         $card = @(Get-Gd140Defender -Prior @{})
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]72.60)
+        $card[0].Savings | Should -Be (72.6d)
         $card[0].Tier | Should -Be 2
     }
 
@@ -313,7 +313,7 @@ Describe '140''s Defender consolidation reads a booked full removal and a booked
         $prior = @{ $Tag = @(New-GdPrior -Tag $Tag -Savings 0 -Tier $Tier) }
         $card = @(Get-Gd140Defender -Prior $prior)
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]72.60)
+        $card[0].Savings | Should -Be (72.6d)
     }
 
     # Ruling C. Test-AnyFullRemovalClaimed reads a NO_ACTIVITY card carrying Metadata.NoActRightsizeSave as a
@@ -325,12 +325,12 @@ Describe '140''s Defender consolidation reads a booked full removal and a booked
         @{ Target = 'Office_365_E1_(no_Teams)'; Why = 'the same step on the no-Teams edition' }
         @{ Target = 'ENTERPRISEPACK';           Why = 'Office 365 E3 is no Defender Suite base: the match is an exact list, not a family or an alias hop' }
     ) {
-        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 371.64 -Tier 1 -Meta @{ NoActRightsizeSave = [decimal]371.64; RightSizeTargetSku = $Target }) }
+        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 371.64 -Tier 1 -Meta @{ NoActRightsizeSave = 371.64d; RightSizeTargetSku = $Target }) }
         @(Get-Gd140Defender -Prior $prior).Count | Should -Be 0
     }
 
     It 'ruling C, fail closed: a booked right-size that stamps NO target reads as replacing the base, so the consolidation stands down' {
-        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 371.64 -Tier 1 -Meta @{ NoActRightsizeSave = [decimal]371.64 }) }
+        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 371.64 -Tier 1 -Meta @{ NoActRightsizeSave = 371.64d }) }
         @(Get-Gd140Defender -Prior $prior).Count | Should -Be 0
     }
 
@@ -341,7 +341,7 @@ Describe '140''s Defender consolidation reads a booked full removal and a booked
         $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 100.00 -Tier 1 -Meta @{ NoActRightsizeSave = [decimal]100.00; RightSizeTargetSku = $Target }) }
         $card = @(Get-Gd140Defender -Prior $prior)
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]72.60)
+        $card[0].Savings | Should -Be (72.6d)
     }
 
     It 'ruling C CONTROL (savings-aware): beside a right-size that books nothing (<Why>) the consolidation stays at 72.60' -ForEach @(
@@ -354,7 +354,7 @@ Describe '140''s Defender consolidation reads a booked full removal and a booked
         $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 0 -Tier 1 -Meta $meta) }
         $card = @(Get-Gd140Defender -Prior $prior)
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]72.60)
+        $card[0].Savings | Should -Be (72.6d)
     }
 
     It 'CONTROL (scoped to the arm): the security-gap card still renders beside a booked removal, with its retained-licence note' {
@@ -380,10 +380,10 @@ Describe '140''s Defender consolidation stands down beside a booked full removal
         $r = Invoke-GdSeat -Shape $Shape -Skus $script:gdDefenderStack
         $claimRecs = @(Get-GdBooked $r.Recs $Claim)
         $claimRecs.Count | Should -Be 1 -Because 'the seat has to book the removal for this to prove anything'
-        $claimRecs[0].Savings | Should -Be ([decimal]673.44)
+        $claimRecs[0].Savings | Should -Be (673.44d)
         $claimRecs[0].Tier | Should -Be 1
         @(Get-GdRecs $r.Recs 'DEFENDER_REVIEW').Count | Should -Be 0
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]673.44) -Because 'the Tier-1 removal already replaced the sum; the row does not move'
+        (Get-GdRowSavings $r.Row) | Should -Be (673.44d) -Because 'the Tier-1 removal already replaced the sum; the row does not move'
         [string]$r.Row.'Savings Breakdown' | Should -Not -BeLike '*DEFENDER_REVIEW*'
         [string]$r.Row.'Savings Breakdown' | Should -BeLike "*$(Format-GdSlice $Claim 673.44)*"
     }
@@ -392,7 +392,7 @@ Describe '140''s Defender consolidation stands down beside a booked full removal
         $r = Invoke-GdSeat -Shape 'nonGuestActive' -Skus $script:gdDefenderStack
         $card = @(Get-GdBooked $r.Recs 'DEFENDER_REVIEW')
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]72.60)
+        $card[0].Savings | Should -Be (72.6d)
     }
 
     It 'PIN (ruling C): beside 050''s booked right-size to Office 365 E1 the consolidation stands down, and the row is the right-size''s exact figure' {
@@ -400,10 +400,10 @@ Describe '140''s Defender consolidation stands down beside a booked full removal
         $noAct = @(Get-GdRecs $r.Recs 'NO_ACTIVITY')
         $noAct.Count | Should -Be 1
         $noAct[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue -Because 'non-vacuity: this is the right-size arm, not the flat removal'
-        $noAct[0].Savings | Should -Be ([decimal]371.64)
+        $noAct[0].Savings | Should -Be (371.64d)
         $noAct[0].Metadata['RightSizeTargetSku'] | Should -Be 'STANDARDPACK' -Because 'the stamp is what 140 reads to tell a base the Defender Suite still sits on from one it cannot'
         @(Get-GdRecs $r.Recs 'DEFENDER_REVIEW').Count | Should -Be 0 -Because 'the Defender Suite attaches to the E3 base this right-size replaces; the card used to book 72.60 beside it'
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]371.64)
+        (Get-GdRowSavings $r.Row) | Should -Be (371.64d)
         [string]$r.Row.'Savings Breakdown' | Should -Not -BeLike '*DEFENDER_REVIEW*'
     }
 
@@ -412,11 +412,11 @@ Describe '140''s Defender consolidation stands down beside a booked full removal
         $noAct = @(Get-GdRecs $r.Recs 'NO_ACTIVITY')
         $noAct.Count | Should -Be 1
         $noAct[0].Savings | Should -Be ([decimal]0) -Because 'non-vacuity: the archive blocks the step, so this right-size books nothing'
-        [decimal]$noAct[0].Metadata['NoActRightsizeSave'] | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal $noAct[0].Metadata['NoActRightsizeSave']) | Should -Be ([decimal]0)
         $noAct[0].Metadata['RightSizeTargetSku'] | Should -Be 'STANDARDPACK' -Because 'it still names the licence it would have proposed, which the booked check comes before'
         $card = @(Get-GdBooked $r.Recs 'DEFENDER_REVIEW')
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]72.60)
+        $card[0].Savings | Should -Be (72.6d)
     }
 }
 
@@ -449,7 +449,7 @@ Describe '050''s right-size arms stamp the licence they propose, and 140 reads t
         $cards[0].Metadata['RightSizeTargetSku'] | Should -Be $Target
         if ($Books) {
             $cards[0].Savings | Should -BeGreaterThan 0
-            [decimal]$cards[0].Metadata['NoActRightsizeSave'] | Should -Be $cards[0].Savings
+            (ConvertTo-StableDecimal $cards[0].Metadata['NoActRightsizeSave']) | Should -Be $cards[0].Savings
         } else {
             $cards[0].Savings | Should -Be 0
         }
@@ -463,7 +463,7 @@ Describe '050''s right-size arms stamp the licence they propose, and 140 reads t
         $defenderSeat = New-GdSeat -Shape 'nonGuestActive' -Skus $script:gdDefenderStack
         $card = @(Invoke-GdDef -DefTag 'SECURITY_GAP' -Seat $defenderSeat -Prior @{ 'NO_ACTIVITY' = $realCard } | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]72.60)
+        $card[0].Savings | Should -Be (72.6d)
     }
 }
 
@@ -492,13 +492,13 @@ Describe 'The three cards stand down beside the other whole-account routes the s
         $script:gdCards.Count | Should -Be 3 -Because 'non-vacuity: the loop below must visit all three cards'
         foreach ($c in $script:gdCards) {
             $seat = $c.Seat
-            @(Get-GdCardFig -DefTag $c.DefTag -Card $c.Card -Seat $seat -Prior @{})[0].Savings | Should -Be ([decimal]$c.Fig) -Because "$($c.Card) books with no earlier card"
-            foreach ($arm in @(@{ Tier = 1; Savings = [decimal]$seat.Ctx.AnnualCost }, @{ Tier = 2; Savings = [decimal]$seat.Ctx.AnnualCost - 20.76 })) {
+            @(Get-GdCardFig -DefTag $c.DefTag -Card $c.Card -Seat $seat -Prior @{})[0].Savings | Should -Be ((ConvertTo-StableDecimal $c.Fig)) -Because "$($c.Card) books with no earlier card"
+            foreach ($arm in @(@{ Tier = 1; Savings = (ConvertTo-StableDecimal $seat.Ctx.AnnualCost) }, @{ Tier = 2; Savings = (ConvertTo-StableDecimal $seat.Ctx.AnnualCost) - 20.76 })) {
                 $prior = @{ 'SHARED_MAILBOX' = @(New-GdPrior -Tag 'SHARED_MAILBOX' -Savings $arm.Savings -Tier $arm.Tier) }
                 @(Get-GdCardFig -DefTag $c.DefTag -Card $c.Card -Seat $seat -Prior $prior).Count | Should -Be 0 -Because "$($c.Card) beside the Tier-$($arm.Tier) arm"
             }
             $zero = @{ 'SHARED_MAILBOX' = @(New-GdPrior -Tag 'SHARED_MAILBOX' -Savings 0 -Tier 2) }
-            @(Get-GdCardFig -DefTag $c.DefTag -Card $c.Card -Seat $seat -Prior $zero)[0].Savings | Should -Be ([decimal]$c.Fig) -Because "$($c.Card) stays beside a card at 0"
+            @(Get-GdCardFig -DefTag $c.DefTag -Card $c.Card -Seat $seat -Prior $zero)[0].Savings | Should -Be ((ConvertTo-StableDecimal $c.Fig)) -Because "$($c.Card) stays beside a card at 0"
         }
     }
 
@@ -509,7 +509,7 @@ Describe 'The three cards stand down beside the other whole-account routes the s
         $booked = @{ 'SHARED_MAILBOX' = @(New-GdPrior -Tag 'SHARED_MAILBOX' -Savings 100.00 -Tier 1) }
         $zero   = @{ 'SHARED_MAILBOX' = @(New-GdPrior -Tag 'SHARED_MAILBOX' -Savings 0 -Tier 2) }
         foreach ($prior in @(@{}, $zero)) {
-            @(Invoke-GdDef -DefTag 'PBI_REVIEW' -Seat $p2 -Prior $prior | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })[0].Savings | Should -Be ([decimal]147.60)
+            @(Invoke-GdDef -DefTag 'PBI_REVIEW' -Seat $p2 -Prior $prior | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })[0].Savings | Should -Be (147.6d)
             $review = @(Invoke-GdDef -DefTag 'PBI_REVIEW' -Seat $p4 -Prior $prior)
             $review.Count | Should -Be 1
             [string]$review[0].Text | Should -BeLike 'Tenant subscriptions include Power BI Premium capacity*'
@@ -522,7 +522,7 @@ Describe 'The three cards stand down beside the other whole-account routes the s
         @(Get-GdCardFig -DefTag 'VISIO_SEEDED' -Card 'VISIO_SEEDED' -Seat $script:gdSeatVisio -Prior @{ 'SHARED_MBX_CANDIDATE' = @(New-GdPrior -Tag 'SHARED_MBX_CANDIDATE' -Savings 204.48 -Tier 1) }).Count |
             Should -Be 0
         @(Get-GdCardFig -DefTag 'VISIO_SEEDED' -Card 'VISIO_SEEDED' -Seat $script:gdSeatVisio -Prior @{ 'SHARED_MBX_CANDIDATE' = @(New-GdPrior -Tag 'SHARED_MBX_CANDIDATE' -Savings 0 -Tier 2) })[0].Savings |
-            Should -Be ([decimal]51.60)
+            Should -Be (51.6d)
     }
 
     It 'NON_HUMAN_PREMIUM: 140 stands down where 025''s booked downgrade stamps the add-ons, SKU-precise' {
@@ -531,7 +531,7 @@ Describe 'The three cards stand down beside the other whole-account routes the s
         @(Get-GdCardFig -DefTag 'SECURITY_GAP' -Card 'DEFENDER_REVIEW' -Seat $script:gdSeatDefender -Prior $stamped).Count | Should -Be 0
         # CONTROL (SKU-precise): a claim naming only the suite leaves the add-ons, and the consolidation, live.
         $suiteOnly = @{ 'NON_HUMAN_PREMIUM' = @(New-GdPrior -Tag 'NON_HUMAN_PREMIUM' -Savings 393.24 -Meta @{ FlaggedSkus = [string[]]@('SPE_E3') }) }
-        @(Get-GdCardFig -DefTag 'SECURITY_GAP' -Card 'DEFENDER_REVIEW' -Seat $script:gdSeatDefender -Prior $suiteOnly)[0].Savings | Should -Be ([decimal]72.60)
+        @(Get-GdCardFig -DefTag 'SECURITY_GAP' -Card 'DEFENDER_REVIEW' -Seat $script:gdSeatDefender -Prior $suiteOnly)[0].Savings | Should -Be (72.6d)
     }
 }
 
@@ -547,25 +547,25 @@ Describe 'The three cards stand down beside the other whole-account routes -- gr
         $r = Invoke-GdSeat -Shape $Shape -Skus $Stack
         $shared = @(Get-GdBooked $r.Recs 'SHARED_MAILBOX')
         $shared.Count | Should -Be 1
-        $shared[0].Savings | Should -Be ([decimal]$Route)
+        $shared[0].Savings | Should -Be ((ConvertTo-StableDecimal $Route))
         $shared[0].Tier | Should -Be $Tier
         @(Get-GdRecs $r.Recs $Card).Count | Should -Be 0
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]$Route) -Because 'on the Tier-2 arm the card summed past it to the licence cost before'
+        (Get-GdRowSavings $r.Row) | Should -Be ((ConvertTo-StableDecimal $Route)) -Because 'on the Tier-2 arm the card summed past it to the licence cost before'
         [string]$r.Row.'Savings Breakdown' | Should -Be (Format-GdSlice 'SHARED_MAILBOX' $Route)
     }
 
     It 'NON_HUMAN_PREMIUM on <Shape>: the consolidation stands down and the row is 025''s downgrade, <Route> (was <Was>)' -ForEach @(
-        @{ Shape = 'nonGuestSharedMbxBig';    Route = 590.64; Was = 663.24 }
-        @{ Shape = 'nonGuestSharedMbxBigMdo'; Route = 569.88; Was = 642.48 }
+        @{ Shape = 'nonGuestSharedMbxBig';    Route = 590.64d; Was = 663.24d }
+        @{ Shape = 'nonGuestSharedMbxBigMdo'; Route = 569.88d; Was = 642.48d }
     ) {
         $r = Invoke-GdSeat -Shape $Shape -Skus $script:gdDefenderStack
         $nhp = @(Get-GdBooked $r.Recs 'NON_HUMAN_PREMIUM')
         $nhp.Count | Should -Be 1
-        $nhp[0].Savings | Should -Be ([decimal]$Route)
+        $nhp[0].Savings | Should -Be ((ConvertTo-StableDecimal $Route))
         @($nhp[0].Metadata['FlaggedSkus']) | Should -Contain 'ATA' -Because 'non-vacuity: 025 stamps the add-ons it prices'
         @(Get-GdRecs $r.Recs 'DEFENDER_REVIEW').Count | Should -Be 0
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]$Route)
-        ([decimal]$Route + 72.60) | Should -Be ([decimal]$Was) -Because 'the row used to add the consolidation on top of a figure that already contains the add-ons'
+        (Get-GdRowSavings $r.Row) | Should -Be ((ConvertTo-StableDecimal $Route))
+        ((ConvertTo-StableDecimal $Route) + 72.6d) | Should -Be ((ConvertTo-StableDecimal $Was)) -Because 'the row used to add the consolidation on top of a figure that already contains the add-ons'
     }
 }
 
@@ -584,10 +584,10 @@ Describe '178 -- the consumer 175''s stand-down released -- stands down beside a
         $r = Invoke-GdSeat -Traits @('guest', 'active', 'pbiLogViewer') -Skus $Stack
         $guestRecs = @(Get-GdBooked $r.Recs 'GUEST_REVIEW')
         $guestRecs.Count | Should -Be 1
-        $guestRecs[0].Savings | Should -Be ([decimal]$Guest)
+        $guestRecs[0].Savings | Should -Be ((ConvertTo-StableDecimal $Guest))
         @($r.Recs | Where-Object { $_.Tag -like 'PBI_PPU_*' }).Count | Should -Be 0
         @(Get-GdRecs $r.Recs 'PBI_OVERLAP').Count | Should -Be 0
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]$Guest)
+        (Get-GdRowSavings $r.Row) | Should -Be ((ConvertTo-StableDecimal $Guest))
         [string]$r.Row.'Savings Breakdown' | Should -Be (Format-GdSlice 'GUEST_REVIEW' $Guest)
     }
 
@@ -595,7 +595,7 @@ Describe '178 -- the consumer 175''s stand-down released -- stands down beside a
         $r = Invoke-GdSeat -Traits @('active', 'pbiLogViewer') -Skus @('SPE_E3', 'PBI_PREMIUM_PER_USER')
         $card = @(Get-GdBooked $r.Recs 'PBI_PPU_TO_PRO')
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]104.40)
+        $card[0].Savings | Should -Be (104.4d)
     }
 
     It 'savings-aware: the real Evaluate books 104.40 with no guest review and beside one at 0, and nothing beside a booked one' {
@@ -604,7 +604,7 @@ Describe '178 -- the consumer 175''s stand-down released -- stands down beside a
             $card = @(Invoke-GdDef -DefTag 'PBI_PPU_SHELFWARE' -Seat $s -Prior $prior | Where-Object { $_.Savings -gt 0 })
             $card.Count | Should -Be 1
             $card[0].Tag | Should -Be 'PBI_PPU_TO_PRO'
-            $card[0].Savings | Should -Be ([decimal]104.40)
+            $card[0].Savings | Should -Be (104.4d)
         }
         @(Invoke-GdDef -DefTag 'PBI_PPU_SHELFWARE' -Seat $s -Prior @{ 'GUEST_REVIEW' = @(New-GdPrior -Tag 'GUEST_REVIEW' -Savings 1.00) }).Count | Should -Be 0
     }
@@ -629,10 +629,10 @@ Describe '176 -- the Power BI Pro reclaim -- stands down beside a booked guest r
         $guestRecs = @(Get-GdBooked $r.Recs 'GUEST_REVIEW')
         $guestRecs.Count | Should -Be 1
         $guestRecs[0].Tier | Should -Be $Tier
-        $guestRecs[0].Savings | Should -Be ([decimal]$Guest)
+        $guestRecs[0].Savings | Should -Be ((ConvertTo-StableDecimal $Guest))
         @($r.Recs | Where-Object { $_.Tag -like 'PBI_*' }).Count | Should -Be 0
-        $r.Annual | Should -Be ([decimal]621.24)
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]$Row)
+        $r.Annual | Should -Be (621.24d)
+        (Get-GdRowSavings $r.Row) | Should -Be ((ConvertTo-StableDecimal $Row))
         [string]$r.Row.'Savings Breakdown' | Should -Not -BeLike '*PBI_*'
         [string]$r.Row.'Savings Breakdown' | Should -BeLike "*$(Format-GdSlice 'GUEST_REVIEW' $Guest)*"
     }
@@ -646,17 +646,17 @@ Describe '176 -- the Power BI Pro reclaim -- stands down beside a booked guest r
         # Not $card: PowerShell names are case-insensitive, and that would overwrite $Card above.
         $cardRecs = @(Get-GdBooked $r.Recs $Card)
         $cardRecs.Count | Should -Be 1
-        $cardRecs[0].Savings | Should -Be ([decimal]145.20)
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]145.20)
+        $cardRecs[0].Savings | Should -Be (145.2d)
+        (Get-GdRowSavings $r.Row) | Should -Be (145.2d)
     }
 
     It 'CONTROL (an author): 176 gives an author no card, so the guest review is the whole row with or without the stand-down' {
         $r = Invoke-GdSeat -Traits @('guest', 'active', 'pbiLogAuthor') -Skus @('SPE_E3', 'POWER_BI_PRO')
         $guestRecs = @(Get-GdBooked $r.Recs 'GUEST_REVIEW')
         $guestRecs.Count | Should -Be 1
-        $guestRecs[0].Savings | Should -Be ([decimal]579.24)
+        $guestRecs[0].Savings | Should -Be (579.24d)
         @($r.Recs | Where-Object { $_.Tag -like 'PBI_*' }).Count | Should -Be 0
-        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]579.24)
+        (Get-GdRowSavings $r.Row) | Should -Be (579.24d)
     }
 
     It 'savings-aware: every arm books with no guest review and beside one at 0, and stands down beside a booked one (<Arm>)' -ForEach @(
@@ -676,7 +676,7 @@ Describe '176 -- the Power BI Pro reclaim -- stands down beside a booked guest r
             $armRecs = @(Invoke-GdDef -DefTag 'PBI_SHELFWARE' -Seat $s -Prior $prior)
             $armRecs.Count | Should -Be 1 -Because 'non-vacuity: the arm has to be live for the stand-down to mean anything'
             $armRecs[0].Tag | Should -Be $Card
-            $armRecs[0].Savings | Should -Be ([decimal]$Savings)
+            $armRecs[0].Savings | Should -Be ((ConvertTo-StableDecimal $Savings))
         }
         @(Invoke-GdDef -DefTag 'PBI_SHELFWARE' -Seat $s -Prior @{ 'GUEST_REVIEW' = @(New-GdPrior -Tag 'GUEST_REVIEW' -Savings 1.00) }).Count |
             Should -Be 0 -Because 'a booked guest review stands every arm down, the Savings-0 ones included'
@@ -695,7 +695,7 @@ Describe '177 -- the Power BI licence-gap card exits on a guest, so it never sit
         $guestRecs = @(Get-GdBooked $r.Recs 'GUEST_REVIEW')
         $guestRecs.Count | Should -Be 1 -Because 'non-vacuity: the seat has to carry a booked guest review'
         @(Get-GdRecs $r.Recs 'PBI_UNLICENSED_CONSUMER').Count | Should -Be 0
-        [decimal]$r.Row.'Estimated Compliance Cost (EUR)' | Should -Be ([decimal]0) -Because 'no compliance cost is put forward beside the removal of the licence stack'
+        (ConvertTo-StableDecimal $r.Row.'Estimated Compliance Cost (EUR)') | Should -Be ([decimal]0) -Because 'no compliance cost is put forward beside the removal of the licence stack'
     }
 
     It 'CONTROL (the member twin): the same log raises the card, Tier 3, at the Pro price as a compliance cost' {
@@ -704,7 +704,7 @@ Describe '177 -- the Power BI licence-gap card exits on a guest, so it never sit
         $card.Count | Should -Be 1
         $card[0].Tier | Should -Be 3
         $card[0].Savings | Should -Be ([decimal]0)
-        $card[0].ComplianceCost | Should -Be ([decimal]145.20)
+        $card[0].ComplianceCost | Should -Be (145.2d)
     }
 
     It 'the real Evaluate: a guest is outside it whatever the earlier cards say, and the member is accused on the same fixture' {

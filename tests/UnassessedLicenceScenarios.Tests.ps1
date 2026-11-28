@@ -373,7 +373,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         $beside | Should -BeExactly " The account also holds 1 Dynamics 365 license ($figure) that this audit counts in spend and does not assess, so it is not in this figure."
     }
     It 'words several in the plural, and counts only the licences that carry a price' {
-        $figure = "$($script:ulEur)$(([decimal]1174.8).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $figure = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $two = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 100)
         $two | Should -BeExactly " The account also holds 2 Dynamics 365 licenses ($figure) that this audit counts in spend and does not assess, so they are not in this figure."
         $withUnpriced = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, $script:ulDynUnpriced) -Annual 1092 -AnnualCost 100)
@@ -383,7 +383,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         # A Dynamics-only account (AnnualCost 0) books nothing and its card has no money sentence (030 and 125 say "No Microsoft 365 license cost is
         # involved."), so the "also holds" tail is replaced together with the word "also". The controls are the neighbouring Its, which keep the old tail.
         $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
-        $two = "$($script:ulEur)$(([decimal]1174.8).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $single = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0)
         $single | Should -BeExactly " The account holds 1 Dynamics 365 license ($one) that this audit counts in spend and does not assess, so no figure is quoted for it."
         $several = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 0)
@@ -396,7 +396,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
     }
     It 'the parenthetical form follows the same switch: no cost of its own ends "so no figure is quoted for it)" (or "for them)"), a cost of its own keeps "not in this figure)"' {
         $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
-        $two = "$($script:ulEur)$(([decimal]1174.8).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $single = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0) -Inline
         $single | Should -BeExactly " (the account holds 1 Dynamics 365 license at $one that this audit counts in spend and does not assess, so no figure is quoted for it)"
         $several = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 0) -Inline
@@ -416,7 +416,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
     }
     It '-Claimed words a card that BOOKS the licence: the same sentence, the same "also holds" / "holds" switch and the same plural, with the tail "included in this figure because" and the route''s own evidence (-Reason)' {
         $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
-        $two = "$($script:ulEur)$(([decimal]1174.8).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $reason = $script:ulReasonRecord
         $tail = "included in this figure because $reason"
         Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04) -Claimed -Reason $reason |
@@ -511,7 +511,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
     }
     It 'beside a BOOKED claim (a prior with a Savings above 0 and the claim marker) the card that does not claim says the licence is already included in that removal: the same "also holds" / "holds" switch, the singular and the plural, in the sentence and in the parenthetical -- and never that it is not in the figure (the first fix round)' {
         $one = "$($script:ulEur)$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
-        $two = "$($script:ulEur)$(([decimal]1174.8).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+        $two = "$($script:ulEur)$((1174.8d).ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $whole = 'already included in the whole-account removal another assessment books for this account'
         $booked = $script:ulBookedPriors
         $forms = @(
@@ -620,7 +620,7 @@ Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on si
         $sentence = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku -Reason $script:ulReasonRecord
         $sentence | Should -BeExactly (Get-UnassessedLicenceClause -Ctx $ctx -Claimed -Reason $script:ulReasonRecord) -Because 'the helper returns the -Claimed sentence, built in the one place'
         $sentence | Should -BeLike " The account also holds 1 Dynamics 365 license (*), included in this figure because $($script:ulReasonRecord)."
-        $rec.Savings | Should -Be 1568.04 -Because '476.04 + 91.00 x 12'
+        $rec.Savings | Should -Be 1568.04d -Because '476.04 + 91.00 x 12'
         @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn) -Because 'APPENDED to the stamp the rec carried'
         $rec.Metadata['ClaimsUnassessedCost'] | Should -Be 1092.00
         $rec.Metadata['ClaimsUnassessedCost'] | Should -BeOfType [decimal]
@@ -646,7 +646,7 @@ Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on si
         $ctx = New-UlCtx @('SPE_E3', $script:ulDyn)
         $rec = New-UlRec -Savings 0
         $null = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
-        $rec.Savings | Should -Be 1568.04 -Because '0 stands for the AnnualCost (476.04), plus the licence'
+        $rec.Savings | Should -Be 1568.04d -Because '0 stands for the AnnualCost (476.04), plus the licence'
     }
     It 'a Dynamics-only account books the licence alone: 0 + the yearly price, and the stamp is the licence (the paid stack is empty)' {
         $ctx = New-UlCtx @($script:ulDyn)
@@ -661,7 +661,7 @@ Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on si
         $ctx = New-UlCtx @('SPE_E3', $script:ulDyn, $script:ulDynUnpriced)
         $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3', $script:ulDynUnpriced)
         $null = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
-        $rec.Savings | Should -Be 1568.04 -Because 'the unpriced licence adds no money'
+        $rec.Savings | Should -Be 1568.04d -Because 'the unpriced licence adds no money'
         @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDynUnpriced, $script:ulDyn) -Because 'the stamp the rec carried (an unpriced licence is paid, PR #207) plus the priced one'
     }
     It 'the 0.00 legacy Marketing licence is never stamped and never adds money, and on its own it claims nothing at all' {
@@ -669,7 +669,7 @@ Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on si
         $beside = New-UlCtx @('SPE_E3', $script:ulDyn, $script:ulMarketing)
         $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
         $sentence = Add-UnassessedLicenceClaim -Rec $rec -Ctx $beside -SkuData $script:ulSku
-        $rec.Savings | Should -Be 1568.04
+        $rec.Savings | Should -Be 1568.04d
         @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn)
         @($rec.Metadata['FlaggedSkus']) | Should -Not -Contain $script:ulMarketing
         $sentence | Should -BeLike ' The account also holds 1 Dynamics 365 license (*' -Because 'the sentence counts the licences with a price'
@@ -703,7 +703,7 @@ Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on si
         $first = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
         $second = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
         $second | Should -BeExactly $first
-        $rec.Savings | Should -Be 1568.04
+        $rec.Savings | Should -Be 1568.04d
         @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn)
     }
     It 'never names a part number twice, whatever the spelling of the case' {
@@ -729,7 +729,7 @@ Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on si
         foreach ($reason in @($script:ulReasonRecord, $script:ulReasonDormant, $script:ulReasonDisabled)) {
             $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
             Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku -Reason $reason | Should -BeLike "* included in this figure because $reason."
-            $rec.Savings | Should -Be 1568.04
+            $rec.Savings | Should -Be 1568.04d
             $recInline = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
             Add-UnassessedLicenceClaim -Rec $recInline -Ctx $ctx -SkuData $script:ulSku -Reason $reason -Inline | Should -BeLike "* included in this figure because $reason)"
         }
@@ -737,7 +737,7 @@ Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on si
             $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
             $sentence = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku -Reason $blank
             $sentence | Should -BeLike '* included in this figure because the account is not in use.'
-            $rec.Savings | Should -Be 1568.04 -Because 'a missing reason costs a sentence its evidence, never the claim'
+            $rec.Savings | Should -Be 1568.04d -Because 'a missing reason costs a sentence its evidence, never the claim'
             $rec.Metadata['ClaimsUnassessedCost'] | Should -Be 1092.00
         }
         $omitted = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
@@ -773,8 +773,8 @@ Describe '160-RoomEquipment -- a room that holds a Dynamics 365 licence' {
         $script:rmClause = Get-UlClause -Skus ($script:rmBase + $script:ulDyn)
     }
     It 'books the same reclaim as the room without it, and claims only the licence the figure holds' {
-        $script:rmCtl.Savings | Should -Be 476.04 -Because 'non-vacuity: the control books the E3 reclaim'
-        $script:rmDyn.Savings | Should -Be 476.04 -Because 'the 91.00 a month is in no figure (it was booked on the first sweep of the cost split)'
+        $script:rmCtl.Savings | Should -Be 476.04d -Because 'non-vacuity: the control books the E3 reclaim'
+        $script:rmDyn.Savings | Should -Be 476.04d -Because 'the 91.00 a month is in no figure (it was booked on the first sweep of the cost split)'
         $script:rmDyn.Tier | Should -Be $script:rmCtl.Tier
         $script:rmDyn.Confidence | Should -Be $script:rmCtl.Confidence
         @($script:rmCtl.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3')
@@ -789,15 +789,15 @@ Describe '160-RoomEquipment -- a room that holds a Dynamics 365 licence' {
     }
     It 'CONTROL: an ordinary add-on beside the suite is part of the reclaim and is claimed' {
         $pbi = Get-UlCard -Def 'ROOM_EQUIPMENT' -Shape 'roomPlain' -Skus ($script:rmBase + 'POWER_BI_PRO')
-        $pbi.Savings | Should -Be 621.24 -Because '(39.67 + 12.10) x 12'
+        $pbi.Savings | Should -Be 621.24d -Because '(39.67 + 12.10) x 12'
         @($pbi.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', 'POWER_BI_PRO')
     }
     It 'the same on the closed-negative arm: a DISABLED room holding the suite and a Dynamics licence' {
         $off = @{ IsAccountEnabled = $false }
         $ctl = Get-UlCard -Def 'ROOM_EQUIPMENT' -Shape 'roomPlain' -Skus @('SPE_E3') -Override $off
         $dyn = Get-UlCard -Def 'ROOM_EQUIPMENT' -Shape 'roomPlain' -Skus @('SPE_E3', $script:ulDyn) -Override $off
-        $ctl.Savings | Should -Be 476.04 -Because 'non-vacuity: this arm books the E3 reclaim'
-        $dyn.Savings | Should -Be 476.04
+        $ctl.Savings | Should -Be 476.04d -Because 'non-vacuity: this arm books the E3 reclaim'
+        $dyn.Savings | Should -Be 476.04d
         @($dyn.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3')
         $clause = Get-UlClause -Skus @('SPE_E3', $script:ulDyn)
         $dyn.Text.Contains("$clause Potential annual savings:") | Should -BeTrue
@@ -852,8 +852,8 @@ Describe '050-NoActivity -- the right-size of a suite beside a licence the audit
     It 'is the same card, to the byte, as the suite alone when the other licence is a Dynamics 365 app licence' {
         $ctl = Get-UlCard -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3')
         $dyn = Get-UlCard -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3', $script:ulDyn)
-        $ctl.Savings | Should -Be 371.64 -Because 'non-vacuity: the right-size books 30.97 a month'
-        $dyn.Savings | Should -Be 371.64 -Because 'the 91.00 was subtracted from a cost it was never in, which took the right-size away (371.64 to 0) and let 135 book the whole licence'
+        $ctl.Savings | Should -Be 371.64d -Because 'non-vacuity: the right-size books 30.97 a month'
+        $dyn.Savings | Should -Be 371.64d -Because 'the 91.00 was subtracted from a cost it was never in, which took the right-size away (371.64 to 0) and let 135 book the whole licence'
         $dyn.Text | Should -BeExactly $ctl.Text
         $dyn.Metadata['NoActRightsizeSave'] | Should -Be $ctl.Metadata['NoActRightsizeSave']
     }
@@ -947,8 +947,8 @@ Describe '025-NonHumanPremium -- a shared mailbox holding a premium suite beside
     It 'books the same figure and claims the same licences with a Dynamics 365 licence beside the suite' {
         $ctl = Get-Ul025 @('ENTERPRISEPACK')
         $dyn = Get-Ul025 @('ENTERPRISEPACK', $script:ulDyn)
-        $ctl.Savings | Should -Be 248.16 -Because 'non-vacuity: the control books the suite less Exchange Online Plan 2'
-        $dyn.Savings | Should -Be 248.16
+        $ctl.Savings | Should -Be 248.16d -Because 'non-vacuity: the control books the suite less Exchange Online Plan 2'
+        $dyn.Savings | Should -Be 248.16d
         @($ctl.Metadata['FlaggedSkus']) | Should -Be @('ENTERPRISEPACK')
         @($dyn.Metadata['FlaggedSkus']) | Should -Be @('ENTERPRISEPACK') -Because 'a licence the figure does not hold is not claimed (125 would net its price out of a baseline it was never in)'
     }
@@ -964,13 +964,13 @@ Describe '025-NonHumanPremium -- a shared mailbox holding a premium suite beside
     }
     It 'CONTROL: an ordinary priced add-on IS named as removed with the suite and claimed' {
         $visio = Get-Ul025 @('ENTERPRISEPACK', 'VISIOCLIENT')
-        $visio.Savings | Should -Be 404.16
+        $visio.Savings | Should -Be 404.16d
         $visio.Text | Should -BeLike "*other priced license(s) ($(Resolve-SkuFriendlyName 'VISIOCLIENT')) are also removed*"
         @($visio.Metadata['FlaggedSkus']) | Should -Be @('ENTERPRISEPACK', 'VISIOCLIENT')
     }
     It 'beside an ordinary add-on AND a Dynamics licence, only the add-on is named and claimed' {
         $both = Get-Ul025 @('ENTERPRISEPACK', 'VISIOCLIENT', $script:ulDyn)
-        $both.Savings | Should -Be 404.16
+        $both.Savings | Should -Be 404.16d
         @($both.Metadata['FlaggedSkus']) | Should -Be @('ENTERPRISEPACK', 'VISIOCLIENT')
         $both.Text | Should -BeLike "*other priced license(s) ($(Resolve-SkuFriendlyName 'VISIOCLIENT')) are also removed*"
         $both.Text | Should -Not -BeLike "*$($script:ulDynName)*"
@@ -990,8 +990,8 @@ Describe '130-LegacyServiceAccount -- the legacy-protocol replacement beside a l
     It 'books the same figure with a Dynamics 365 licence beside the suite, and adds the clause after the stack it leaves out' {
         $ctl = Get-Ul130 @('ENTERPRISEPACK')
         $dyn = Get-Ul130 @('ENTERPRISEPACK', $script:ulDyn)
-        $ctl.Savings | Should -Be 248.16 -Because 'non-vacuity'
-        $dyn.Savings | Should -Be 248.16
+        $ctl.Savings | Should -Be 248.16d -Because 'non-vacuity'
+        $dyn.Savings | Should -Be 248.16d
         $clause = Get-UlClause -Skus @('ENTERPRISEPACK', $script:ulDyn)
         $dyn.Text.Contains($clause) | Should -BeTrue -Because 'non-vacuity: the clause is on the card (removing an absent clause changes nothing)'
         $dyn.Text.Replace($clause, '') | Should -BeExactly $ctl.Text
@@ -1010,8 +1010,8 @@ Describe '130-LegacyServiceAccount -- the legacy-protocol replacement beside a l
         $plain = Get-Ul130 @('ENTERPRISEPACK', 'POWER_BI_PRO', $script:ulDyn)
         $netted = Get-Ul130 @('ENTERPRISEPACK', 'POWER_BI_PRO', $script:ulDyn) -Claim 'POWER_BI_PRO'
         $onDyn = Get-Ul130 @('ENTERPRISEPACK', 'POWER_BI_PRO', $script:ulDyn) -Claim $script:ulDyn
-        $plain.Savings | Should -Be 393.36
-        $netted.Savings | Should -Be 248.16 -Because 'CONTROL: 393.36 less the 145.20 a year of Power BI Pro that another card already puts forward'
+        $plain.Savings | Should -Be 393.36d
+        $netted.Savings | Should -Be 248.16d -Because 'CONTROL: 393.36 less the 145.20 a year of Power BI Pro that another card already puts forward'
         $onDyn.Savings | Should -Be $plain.Savings -Because 'the 1,092.00 a year of the Dynamics licence is not in the 393.36'
         $onDyn.Text | Should -BeExactly $plain.Text
     }
@@ -1019,7 +1019,7 @@ Describe '130-LegacyServiceAccount -- the legacy-protocol replacement beside a l
         $skus = @('ENTERPRISEPACK', 'POWER_BI_PRO', $script:ulDyn)
         $both = Get-Ul130 $skus -Claim @('POWER_BI_PRO', $script:ulDyn)
         $only = Get-Ul130 $skus -Claim @('POWER_BI_PRO')
-        $both.Savings | Should -Be 248.16
+        $both.Savings | Should -Be 248.16d
         $both.Savings | Should -Be $only.Savings
         $both.Text | Should -BeLike "*is already put forward by a separate assessment*"
         $both.Text | Should -BeLike "*for $(Resolve-SkuFriendlyName 'POWER_BI_PRO') is already put forward*"
@@ -1057,7 +1057,7 @@ Describe '125-GuestReview -- a guest whose licence is one the audit counts aside
         $plain = Get-UlCard -Def 'GUEST_REVIEW' -Shape 'gMbx' -Skus $skus
         $recs = Get-UlChain -Defs @('GUEST_REVIEW') -Shape 'gMbx' -Skus $skus -Stubs @(New-UlClaim -Tag 'ZZ_CLAIM' -Sku $script:ulDyn -Savings 100)
         $onDyn = Get-UlCard -Recs $recs -Tag 'GUEST_REVIEW' -Def 'GUEST_REVIEW' -Shape 'gMbx' -Skus $skus
-        $plain.Savings | Should -Be 434.04 -Because 'non-vacuity: 476.04 less the 42.00 Exchange Online Plan 1 replacement'
+        $plain.Savings | Should -Be 434.04d -Because 'non-vacuity: 476.04 less the 42.00 Exchange Online Plan 1 replacement'
         $onDyn.Savings | Should -Be $plain.Savings
         $onDyn.Text | Should -BeExactly $plain.Text
     }
@@ -1624,8 +1624,8 @@ Describe '010-DisabledAccount -- a disabled account whose licence is one the aud
     It 'a suite beside the Dynamics licence books the suite AND the licence it claims, and carries the claimed sentence, with the "also"' {
         $ctl = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @('SPE_E3')
         $dyn = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @('SPE_E3', $script:ulDyn)
-        $ctl.Savings | Should -Be 476.04 -Because 'non-vacuity'
-        $dyn.Savings | Should -Be 1568.04 -Because '476.04 + 91.00 x 12'
+        $ctl.Savings | Should -Be 476.04d -Because 'non-vacuity'
+        $dyn.Savings | Should -Be 1568.04d -Because '476.04 + 91.00 x 12'
         @($dyn.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn)
         $clause = Get-UlClause -Skus @('SPE_E3', $script:ulDyn) -Claimed -Reason $script:ulReasonDisabled
         $clause | Should -BeLike ' The account also holds*'

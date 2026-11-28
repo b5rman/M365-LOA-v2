@@ -27,7 +27,7 @@ Describe 'Scenario 070 deterministic equivalent-provider selection' {
         $removed = 'IDENTITY_THREAT_PROTECTION'
         (Get-SkuMonthlyPrice $retained) | Should -BeLessThan (Get-SkuMonthlyPrice $removed) -Because 'functionally equivalent providers retain the cheaper SKU'
         $annual = [math]::Round((Get-SkuMonthlyPrice $removed) * 12, 2)
-        $annual | Should -Be ([decimal]124.80) -Because 'the expected amount comes from the live price map'
+        $annual | Should -Be (124.8d) -Because 'the expected amount comes from the live price map'
 
         $ctx = [UserContext]::new()
         $ctx.UPN = 'order@test.invalid'; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
@@ -66,7 +66,7 @@ Describe 'Scenario 070 deterministic equivalent-provider selection' {
         @($absent.Metadata.FlaggedSkus) | Should -Not -Contain 'SPE_E5_CALLINGMINUTES'
         $absent.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5\)'
         $absent.Text | Should -Match 'Microsoft 365 E5 \(fully covered by Microsoft 365 E5 with Calling Minutes\)'
-        $absent.Savings | Should -Be ([decimal]809.40)
+        $absent.Savings | Should -Be (809.4d)
 
         try {
             $prices['SPE_E5_CALLINGMINUTES'] = [decimal]0
@@ -76,7 +76,7 @@ Describe 'Scenario 070 deterministic equivalent-provider selection' {
             @($zero.Metadata.FlaggedSkus) | Should -Not -Contain 'SPE_E5_CALLINGMINUTES'
             $zero.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
             $zero.Text | Should -Match 'Microsoft 365 E5 \(fully covered by Microsoft 365 E5 with Calling Minutes\)'
-            $zero.Savings | Should -Be ([decimal]809.40)
+            $zero.Savings | Should -Be (809.4d)
         } finally {
             [void]$prices.Remove('SPE_E5_CALLINGMINUTES')
         }
@@ -238,7 +238,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
         function script:Assert-O70rRoomBooksOnlyE5 {
             param([string[]]$Skus)
             $e5Annual = Get-O70rAnnual 'SPE_E5'
-            $e5Annual | Should -Be ([decimal]732.48) -Because '61.04 x 12, derived from the live price map'
+            $e5Annual | Should -Be (732.48d) -Because '61.04 x 12, derived from the live price map'
             foreach ($sku in $Skus) { [decimal](Get-SkuMonthlyPrice $sku) | Should -BeGreaterThan 0 -Because "$sku is priced, so this is an entitlement defect and not a missing-price one" }
             $run = Invoke-O70rSet (New-O70rSeat -Skus $Skus)
             Assert-O70rBooked -Run $run -Amount $e5Annual -Breakdown 'ROOM_EQUIPMENT=732.48' -PackageTag 'ROOM_EQUIPMENT'
@@ -322,7 +322,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
 
     It 'C1: a Rooms licence beside Microsoft 365 E3 on a room is not a duplicate, and 160 books the E3 suite (control)' {
         $e3Annual = Get-O70rAnnual 'SPE_E3'
-        $e3Annual | Should -Be ([decimal]476.04) -Because '39.67 x 12, derived from the live price map'
+        $e3Annual | Should -Be (476.04d) -Because '39.67 x 12, derived from the live price map'
         $run = Invoke-O70rSet (New-O70rSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_E3'))
         (Get-O70rDuplicates $run.Recs).Count | Should -Be 0 -Because 'Microsoft 365 E3 does not carry the Rooms plans'
         $roomCards = @($run.Recs | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
@@ -334,7 +334,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
 
     It 'C2: a Rooms licence still PROVIDES -- Entra ID P1 beside Teams Rooms Pro on a room is put forward (control)' {
         $p1Annual = Get-O70rAnnual 'AAD_PREMIUM'
-        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, derived from the live price map'
+        $p1Annual | Should -Be (76.92d) -Because '6.41 x 12, derived from the live price map'
         $run = Invoke-O70rAlone (New-O70rSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'AAD_PREMIUM'))
         $dups = Get-O70rDuplicates $run.Recs
         $dups.Count | Should -Be 1 -Because 'the Rooms row carries Entra ID P1, so a standalone P1 beside it is redundant'
@@ -349,7 +349,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
 
     It 'C4: an ordinary user keeps the ordinary detection -- Entra ID P2 beside Microsoft 365 E5 is put forward (control)' {
         $p2Annual = Get-O70rAnnual 'AAD_PREMIUM_P2'
-        $p2Annual | Should -Be ([decimal]109.68) -Because '9.14 x 12, derived from the live price map'
+        $p2Annual | Should -Be (109.68d) -Because '9.14 x 12, derived from the live price map'
         $seat = New-O70rSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -Mailbox UserMailbox
         $run = Invoke-O70rAlone $seat
         $dups = Get-O70rDuplicates $run.Recs
@@ -571,7 +571,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
 
     It 'C3: a valid duplicate on the same seat survives -- Entra ID P1 beside Microsoft 365 E5 is put forward and the Rooms licence is not' {
         $p1Annual = Get-O70rAnnual 'AAD_PREMIUM'
-        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, derived from the live price map'
+        $p1Annual | Should -Be (76.92d) -Because '6.41 x 12, derived from the live price map'
         $run = Invoke-O70rAlone (New-O70rSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_E5', 'AAD_PREMIUM'))
         $dups = Get-O70rDuplicates $run.Recs
         $dups.Count | Should -Be 1 -Because '070 fires on the valid duplicate'

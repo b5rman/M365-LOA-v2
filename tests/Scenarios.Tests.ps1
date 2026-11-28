@@ -252,7 +252,7 @@ BeforeAll {
         $ctx.UPN = $Upn
         $ctx.SkuList = [string[]](@($Trigger) + @($script:t1stFreeSku, $script:t1stUnpricedSku))
         $m = [decimal]0
-        foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+        foreach ($s in $ctx.SkuList) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
         $ctx.MonthlyCost = $m
         $ctx.AnnualCost = [math]::Round($m * 12, 2)
         $ctx.LicenseFriendly = ($Trigger -join '+')
@@ -369,7 +369,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
             $ctx.PimActiveRoles = ''
             $ctx.RiskPolicies = ''
             $ctx.MonthlyCost = [decimal]0
-            foreach ($sku in $Skus) { $ctx.MonthlyCost += [decimal](Get-SkuMonthlyPrice $sku) }
+            foreach ($sku in $Skus) { $ctx.MonthlyCost += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku)) }
             $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
             return $ctx
         }
@@ -416,7 +416,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
         ($null -eq $recs[0].Metadata -or -not $recs[0].Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
 
         $row = Get-E200Row -Context $ctx -Recommendations $recs
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be 0
     }
 
     It 'preserves an explicitly configured zero P1 price as known and books the full P2 delta' {
@@ -425,7 +425,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
         $recs = @(Invoke-Scenarios -Scenarios @($script:e200Scenario) -Context $ctx -TenantContext (New-E200Tenant))
 
         $recs.Count | Should -Be 1
-        $recs[0].Savings | Should -Be ([decimal]109.68)
+        $recs[0].Savings | Should -Be (109.68d)
         $recs[0].Confidence | Should -Be 'Medium'
         $recs[0].Text | Should -Match 'Entra ID P1 \(€0[.,]00/mo\)'
         @($recs[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM_P2')
@@ -435,7 +435,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
         $ctx = New-E200Context
         $priced = @(Invoke-Scenarios -Scenarios @($script:e200Scenario) -Context $ctx -TenantContext (New-E200Tenant))
         $priced.Count | Should -Be 1
-        $priced[0].Savings | Should -Be ([decimal]32.76)
+        $priced[0].Savings | Should -Be (32.76d)
         $priced[0].Confidence | Should -Be 'Medium'
         @($priced[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM_P2')
 
@@ -455,11 +455,11 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
         ($null -eq $p2[0].Metadata -or -not $p2[0].Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
         $bundle = @($chain | Where-Object Tag -eq 'ENTRA_BUNDLE')
         $bundle.Count | Should -Be 1
-        $bundle[0].Savings | Should -Be ([decimal]58.08)
+        $bundle[0].Savings | Should -Be (58.08d)
         $bundle[0].Confidence | Should -Be 'High'
 
         $row = Get-E200Row -Context $ctx -Recommendations $chain
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]58.08)
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (58.08d)
     }
 
     It 'keeps scenario 232 deferred to Review when the priced scenario 200 claim is present' {
@@ -468,7 +468,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
 
         $p2 = @($chain | Where-Object Tag -eq 'ENTRA_P2_DOWNGRADE')
         $p2.Count | Should -Be 1
-        $p2[0].Savings | Should -Be ([decimal]32.76)
+        $p2[0].Savings | Should -Be (32.76d)
         @($p2[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
         $bundle = @($chain | Where-Object Tag -eq 'ENTRA_BUNDLE')
         $bundle.Count | Should -Be 1
@@ -1112,7 +1112,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
             $ctx.IsDormant = $false
             $ctx.HasAnyActivity = $false
             $ctx.SkuList = @('AAD_PREMIUM')
-            $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.AnnualCost = 72.36d; $ctx.MonthlyCost = 6.03d
             $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
             $results.Count | Should -Be 1
             $rec = $results[0]
@@ -1137,7 +1137,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
             $ctx.IsDormant = $false
             $ctx.HasAnyActivity = $false
             $ctx.SkuList = @('AAD_PREMIUM', 'STANDARDPACK')
-            $ctx.AnnualCost = 100.00; $ctx.MonthlyCost = 8.33
+            $ctx.AnnualCost = 100.00; $ctx.MonthlyCost = 8.33d
             $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
             $results.Count | Should -Be 1
             $rec = $results[0]
@@ -1187,7 +1187,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
             $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false
             $ctx.SkuList = @('AAD_PREMIUM')
-            $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.AnnualCost = 72.36d; $ctx.MonthlyCost = 6.03d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 0
             $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0
             $ctx.TeamsMeetingsOrganized = 3
@@ -1268,13 +1268,13 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 279
-        $ctx.AnnualCost = 114.96
+        $ctx.AnnualCost = 114.96d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
         $ctx.EmailSend = 0
         $ctx.EmailReceive = 1053       # heavy receive
-        $ctx.MailboxSizeMB = 3934.4    # significant retained content
+        $ctx.MailboxSizeMB = 3934.4d    # significant retained content
         $ctx.MdoCoverageNonBuiltIn = $false  # no MDO -> simple conversion path
         $ctx.HasAnyActivity = $true     # EmailReceive>0 sets this in real Build-UserContext
         $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
@@ -1282,7 +1282,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Tier | Should -Be 1
         $rec.Confidence | Should -Be 'High'
-        $rec.Savings | Should -Be 114.96    # full annual cost reclaimable
+        $rec.Savings | Should -Be 114.96d    # full annual cost reclaimable
         $rec.Text | Should -Match 'Distribution-shape mailbox'
         $rec.Text | Should -Match 'candidate for conversion to a shared mailbox'
         # The MDO branch must NOT have fired
@@ -1301,7 +1301,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 95
-        $ctx.AnnualCost = 588.48
+        $ctx.AnnualCost = 588.48d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1333,7 +1333,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 95
-        $ctx.AnnualCost = 588.48
+        $ctx.AnnualCost = 588.48d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsAdmin = $false
         $ctx.EmailSend = 0
@@ -1359,7 +1359,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 95
-        $ctx.AnnualCost = 588.48
+        $ctx.AnnualCost = 588.48d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsAdmin = $false
         $ctx.EmailSend = 0
@@ -1383,7 +1383,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 95
-        $ctx.AnnualCost = 588.48
+        $ctx.AnnualCost = 588.48d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1409,7 +1409,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 95
-        $ctx.AnnualCost = 588.48
+        $ctx.AnnualCost = 588.48d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1434,7 +1434,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 279
-        $ctx.AnnualCost = 114.96
+        $ctx.AnnualCost = 114.96d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1455,7 +1455,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         # Net savings = 114.96 - (1.73 * 12) = 114.96 - 20.76 = 94.20
         # Use explicit [decimal] in the comparison to avoid double-precision FP drift
         # (PowerShell numeric literals default to [double]).
-        $rec.Savings | Should -Be ([decimal]94.20)
+        $rec.Savings | Should -Be (94.2d)
         $rec.Text | Should -Match 'currently in MDO policy scope'
         $rec.Text | Should -Match 'Defender for O365 P1'
         $rec.Text | Should -Match 'excluding this mailbox from MDO policy scope'
@@ -1485,7 +1485,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 286
-        $ctx.AnnualCost = 114.96
+        $ctx.AnnualCost = 114.96d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1508,7 +1508,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 279
-        $ctx.AnnualCost = 114.96
+        $ctx.AnnualCost = 114.96d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1537,7 +1537,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 279
-        $ctx.AnnualCost = 114.96
+        $ctx.AnnualCost = 114.96d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1563,7 +1563,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 279
-        $ctx.AnnualCost = 114.96
+        $ctx.AnnualCost = 114.96d
         $ctx.MailboxType = 'UserMailbox'
         $ctx.IsSharedMailbox = $false
         $ctx.IsAdmin = $false
@@ -1642,7 +1642,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctxNoMdo = New-BaseUserContext
         $ctxNoMdo.IsDormant = $true
         $ctxNoMdo.DaysSinceSignIn = 279
-        $ctxNoMdo.AnnualCost = 114.96
+        $ctxNoMdo.AnnualCost = 114.96d
         $ctxNoMdo.MailboxType = 'UserMailbox'
         $ctxNoMdo.IsSharedMailbox = $false
         $ctxNoMdo.IsAdmin = $false
@@ -1661,7 +1661,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctxMdo = New-BaseUserContext
         $ctxMdo.IsDormant = $true
         $ctxMdo.DaysSinceSignIn = 279
-        $ctxMdo.AnnualCost = 114.96
+        $ctxMdo.AnnualCost = 114.96d
         $ctxMdo.MailboxType = 'UserMailbox'
         $ctxMdo.IsSharedMailbox = $false
         $ctxMdo.IsAdmin = $false
@@ -2558,7 +2558,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A_D')
         [void]$ctx.EffectiveSkuSet.Add('MDATP_XPLAT')
         $ctx.IsAdmin = $false
-        $ctx.AnnualCost = 74.04
+        $ctx.AnnualCost = 74.04d
         $ctx.ManagedDeviceCount = 1   # Has an enrolled device -- active-kiosk branch
         $tenantWithDevices = @{} + $script:tenant
         $tenantWithDevices['ManagedDevicesLoaded'] = $true
@@ -2590,7 +2590,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.SkuList = @('INTUNE_A_D')
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A_D')
         $ctx.IsAdmin = $false
-        $ctx.AnnualCost = 21.84
+        $ctx.AnnualCost = 21.84d
         $ctx.ManagedDeviceCount = 1
         $ctx.ManagedDeviceStaleCount = 1     # All enrolled devices stale
         $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-242)
@@ -2614,7 +2614,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.SkuList = @('MDATP_XPLAT')
         [void]$ctx.EffectiveSkuSet.Add('MDATP_XPLAT')
         $ctx.IsAdmin = $false
-        $ctx.AnnualCost = 52.20
+        $ctx.AnnualCost = 52.2d
         $tenantWithDevices = @{} + $script:tenant
         $tenantWithDevices['ManagedDevicesLoaded'] = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario028) -Context $ctx -TenantContext $tenantWithDevices
@@ -2631,7 +2631,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.SkuList = @('INTUNE_A_D')
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A_D')
         $ctx.IsAdmin = $false
-        $ctx.AnnualCost = 21.84
+        $ctx.AnnualCost = 21.84d
         $ctx.ManagedDeviceCount = 0   # Key: no device enrolled
         $tenantWithDevices = @{} + $script:tenant
         $tenantWithDevices['ManagedDevicesLoaded'] = $true
@@ -2667,7 +2667,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $ctx.LastNonInteractiveSignIn = '2025-03-27'
             $ctx.IsAdmin = $false
             $ctx.SkuList = @('AAD_PREMIUM')
-            $ctx.AnnualCost = 72.36
+            $ctx.AnnualCost = 72.36d
             $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
@@ -2900,8 +2900,8 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         }
 
         It 'keeps the cheaper equivalent security add-on and books the dearer one for both input orders' -ForEach @(
-            @{ Order = @('SPE_F1', 'SPE_F5_SEC', 'IDENTITY_THREAT_PROTECTION'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = [decimal]124.80 }
-            @{ Order = @('SPE_F1', 'IDENTITY_THREAT_PROTECTION', 'SPE_F5_SEC'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = [decimal]124.80 }
+            @{ Order = @('SPE_F1', 'SPE_F5_SEC', 'IDENTITY_THREAT_PROTECTION'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = 124.8d }
+            @{ Order = @('SPE_F1', 'IDENTITY_THREAT_PROTECTION', 'SPE_F5_SEC'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = 124.8d }
         ) {
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Order
@@ -2919,7 +2919,7 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice $Removed) * 12, 2))
 
             $row = Build-UserRow -Context $ctx -Recommendations $results -PrimaryCategory 'Duplicate Coverage' -SkuInventoryData $script:dupInventory
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $Annual
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $Annual
             $row.'Savings Breakdown' | Should -Be "DUPLICATE=$($Annual.ToString('F2', [Globalization.CultureInfo]::InvariantCulture))"
         }
 
@@ -2940,7 +2940,7 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             try {
                 foreach ($pair in @{ TEST_CHAIN_A = 30; TEST_CHAIN_B = 20; TEST_CHAIN_C = 10 }.GetEnumerator()) {
                     $originalPrices[$pair.Key] = $script:minimalSkuData.MonthlyPrices[$pair.Key]
-                    $script:minimalSkuData.MonthlyPrices[$pair.Key] = [decimal]$pair.Value
+                    $script:minimalSkuData.MonthlyPrices[$pair.Key] = (ConvertTo-StableDecimal $pair.Value)
                 }
                 $ctx = New-BaseUserContext
                 $ctx.SkuList = @('TEST_CHAIN_B', 'TEST_CHAIN_C', 'TEST_CHAIN_A')
@@ -2972,7 +2972,7 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             try {
                 foreach ($pair in @{ TEST_UNIQUE_PARENT = 30; TEST_UNIQUE_CHILD = 20 }.GetEnumerator()) {
                     $originalPrices[$pair.Key] = $script:minimalSkuData.MonthlyPrices[$pair.Key]
-                    $script:minimalSkuData.MonthlyPrices[$pair.Key] = [decimal]$pair.Value
+                    $script:minimalSkuData.MonthlyPrices[$pair.Key] = (ConvertTo-StableDecimal $pair.Value)
                 }
                 $ctx = New-BaseUserContext
                 $ctx.SkuList = @('TEST_UNIQUE_PARENT', 'TEST_UNIQUE_CHILD')
@@ -3675,7 +3675,7 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Confidence | Should -Be 'Review'
-            $r.Savings | Should -Be 104.40
+            $r.Savings | Should -Be 104.40d
             $r.Text | Should -Match 'downgrade to Visio Plan 1'
         }
 
@@ -3845,8 +3845,8 @@ Describe '095-Shelfware -- ExpensiveStandalone carries MCOMEETADV (item 3 data)'
     }
 
     It 'Prices MCOMEETADV at 2.31/mo so the yearly reclaim figure is 27.72 (price guard is live, not zero)' {
-        $script:minimalSkuData.MonthlyPrices['MCOMEETADV'] | Should -Be 2.31
-        [math]::Round(($script:minimalSkuData.MonthlyPrices['MCOMEETADV']) * 12, 2) | Should -Be 27.72
+        $script:minimalSkuData.MonthlyPrices['MCOMEETADV'] | Should -Be 2.31d
+        [math]::Round(($script:minimalSkuData.MonthlyPrices['MCOMEETADV']) * 12, 2) | Should -Be 27.72d
     }
 }
 
@@ -3887,7 +3887,7 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
         $r.Tag | Should -Be 'INACTIVE_ADDON'
         $r.Tier | Should -Be 2
         $r.Confidence | Should -Be 'Medium'
-        $r.Savings | Should -Be 27.72
+        $r.Savings | Should -Be 27.72d
         $r.Metadata.FlaggedSkus | Should -Contain 'MCOMEETADV'
         # Advisory tone + correct idle signal (dial-in), NOT the generic Branch C wording
         $r.Text | Should -Match 'Audio Conferencing'
@@ -3956,7 +3956,7 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
         $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
         $recs = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Text -match 'Audio Conferencing' })
         $recs.Count         | Should -Be 1
-        $recs[0].Savings    | Should -Be 27.72
+        $recs[0].Savings    | Should -Be 27.72d
         $recs[0].Confidence | Should -Be 'Medium'
         $recs[0].Text       | Should -Match 'Direct Routing'
         $recs[0].Text       | Should -Match 'no Audio Conferencing dial-in'
@@ -4055,7 +4055,7 @@ Describe '095-Shelfware -- MCOMEETADV guards, single-claimant defer, 250 partiti
             Evaluate = {
                 param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
                 $r = [Recommendation]::new()
-                $r.Tag = 'NON_HUMAN_ADDON'; $r.Tier = 2; $r.Savings = 27.72
+                $r.Tag = 'NON_HUMAN_ADDON'; $r.Tier = 2; $r.Savings = 27.72d
                 $r.Metadata = @{ FlaggedSkus = [string[]]@('MCOMEETADV') }
                 return $r
             }
@@ -4823,7 +4823,7 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
         $overlapRec.Priority = [int]$script:scenario281.Priority
         $cpcRec = [Recommendation]::new()
         $cpcRec.Tag = 'CPC_LOW_USAGE'; $cpcRec.Category = 'Cloud PC Review'
-        $cpcRec.Savings = 392.40; $cpcRec.Tier = 2
+        $cpcRec.Savings = 392.4d; $cpcRec.Tier = 2
         $cpcRec.Priority = [int]$s150[0].Priority
         # Both orders: the win must come from Priority, never from emission order.
         (Get-WinningRecommendation -Recommendations @($overlapRec, $cpcRec)).Tag | Should -Be 'CPC_LOW_USAGE'
@@ -6237,7 +6237,7 @@ Describe 'Mutually exclusive downgrades book savings only once' {
         # email use. 090 gates on HasTeamsEntitlement AND a present ActiveUser row (:9, :11).
         function New-E1WebOnlyContext {
             $c = New-BaseUserContext
-            $c.SkuList = @('STANDARDPACK'); $c.AnnualCost = 104.40
+            $c.SkuList = @('STANDARDPACK'); $c.AnnualCost = 104.4d
             $c.LicenseFriendly = 'Office 365 E1'
             $c.IsLicensed = $true; $c.IsAccountEnabled = $true
             $c.HasTeamsEntitlement = $true
@@ -6330,7 +6330,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
         $ctx.MailboxType = ''                      # absent from the EXO sweep
-        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.40
+        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.4d
         $ctx.LicenseFriendly = 'Office 365 E1'
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD')   # a mailbox WAS expected
@@ -6343,7 +6343,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $rec.Text | Should -Not -BeLike '*no litigation hold detected*'
         $rec.Text | Should -BeLike '*not available for this account*'
         $rec.Confidence | Should -Be 'Review'
-        $rec.Savings | Should -Be 104.40          # money is unchanged -- only the claim is
+        $rec.Savings | Should -Be 104.4d          # money is unchanged -- only the claim is
     }
 
     It 'Drops the hold errand entirely once the mailbox is known to be outside Exchange Online' {
@@ -6364,7 +6364,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
         $ctx.MailboxType = ''
         $ctx.MailboxLocation = 'OnPremises'; $ctx.HasCrossPremisesArchive = $false
-        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.40
+        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.4d
         $ctx.LicenseFriendly = 'Office 365 E1'
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD')
@@ -6380,7 +6380,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         # Location-neutral: MailUser is also a cloud-native / cross-tenant-migration type,
         # so the card must not assert on-premises hosting.
         $rec.Text | Should -Not -BeLike '*on-premises*'
-        $rec.Savings | Should -Be 104.40          # money unchanged
+        $rec.Savings | Should -Be 104.4d          # money unchanged
         $rec.Tier | Should -Be 1
     }
 
@@ -6396,7 +6396,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
         $ctx.MailboxType = ''
         $ctx.MailboxLocation = 'OnPremises'; $ctx.HasCrossPremisesArchive = $true
-        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.40
+        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.4d
         $ctx.LicenseFriendly = 'Office 365 E1'
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD')
@@ -6407,7 +6407,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Not -BeLike '*no litigation hold detected*'
-        $rec.Savings | Should -Be 104.40
+        $rec.Savings | Should -Be 104.4d
     }
 
     It 'Fires INACTIVE_HOLD for disabled user on litigation hold with expensive SKU' {
@@ -6610,7 +6610,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
-            $ctx.AnnualCost = 457.20
+            $ctx.AnnualCost = 457.2d
             $ctx.EmailSend = 60; $ctx.EmailReceive = 737
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
@@ -6633,7 +6633,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 10
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
@@ -6652,7 +6652,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 10
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
             $ctx.MdoCoverageNonBuiltIn = $true
@@ -6712,7 +6712,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -6722,7 +6722,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Category | Should -Be 'Shared Mailbox Candidate'
             $rec.Tier | Should -Be 1
             $rec.Confidence | Should -Be 'High'
-            $rec.Savings | Should -Be 114.96
+            $rec.Savings | Should -Be 114.96d
             $rec.Text | Should -Match 'no interactive sign-in on record'
             $rec.Text | Should -Match 'candidate for conversion to a shared mailbox'
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0 -Because 'the specific conversion rec replaces the generic activity-detected rec (mirrors 040''s sub-tag replacement)'
@@ -6737,7 +6737,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -6756,7 +6756,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -6771,7 +6771,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -6781,7 +6781,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             # 114.96 - 20.76 = 94.20 exactly ([decimal] comparison avoids FP drift)
-            $rec.Savings | Should -Be ([decimal]94.20)
+            $rec.Savings | Should -Be (94.2d)
             $rec.Tier | Should -Be 2 -Because 'a rec whose prose promises a NETTED figure must be Tier 2 or OutputWriter books full AnnualCost (RC1 convention)'
             $rec.Text | Should -Match 'Defender for O365 P1'
         }
@@ -6792,7 +6792,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -6813,7 +6813,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 61440   # 60 GB
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -6830,7 +6830,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -6871,7 +6871,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.AccountCreatedDate = '2026-06-12'
             $ctx.DaysSinceAccountCreated = 33
-            $ctx.AnnualCost = 76.92
+            $ctx.AnnualCost = 76.92d
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
@@ -6962,7 +6962,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.DaysSinceAccountCreated = 33
             $ctx.SkuList = @('EXCHANGESTANDARD')
             $ctx.LicenseFriendly = 'Exchange Online (Plan 1)'
-            $ctx.AnnualCost = 48.72
+            $ctx.AnnualCost = 48.72d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext, $s275) -Context $ctx -TenantContext $script:tenant
             ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
@@ -7245,7 +7245,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.IsDormant = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -7258,7 +7258,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Category | Should -Be 'Shared Mailbox Candidate'
             $rec.Tier | Should -Be 1
             $rec.Confidence | Should -Be 'High'
-            $rec.Savings | Should -Be 114.96
+            $rec.Savings | Should -Be 114.96d
             $mbDisplay = "$([math]::Round(3000 / 1024, 1)) GB"
             # Task L (2026-08-28) rebaseline: every distribution-shape conversion card now
             # carries the mail-flow recency sentence. This fixture leaves ActiveUser at its
@@ -7707,7 +7707,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $ctx.IsAdmin = $false
             $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
             $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
-            $ctx.SkuList = @('AAD_PREMIUM'); $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.SkuList = @('AAD_PREMIUM'); $ctx.AnnualCost = 72.36d; $ctx.MonthlyCost = 6.03d
             $ctx.HasCpcEnterprise = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $tenant = New-TestTenantContext
@@ -7720,7 +7720,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $ctx.IsAdmin = $true
             $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
             $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
-            $ctx.SkuList = @('AAD_PREMIUM'); $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.SkuList = @('AAD_PREMIUM'); $ctx.AnnualCost = 72.36d; $ctx.MonthlyCost = 6.03d
             $ctx.HasCpcEnterprise = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $tenant = New-TestTenantContext
@@ -7733,7 +7733,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $ctx.IsAdmin = $false
             $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
             $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
-            $ctx.SkuList = @('AAD_PREMIUM', 'SPE_E3'); $ctx.AnnualCost = 524.64; $ctx.MonthlyCost = 43.72
+            $ctx.SkuList = @('AAD_PREMIUM', 'SPE_E3'); $ctx.AnnualCost = 524.64d; $ctx.MonthlyCost = 43.72d
             $ctx.HasCpcEnterprise = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $tenant = New-TestTenantContext
@@ -7754,7 +7754,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $ctx.IsAdmin = $false
             $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
             $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
-            $ctx.SkuList = @('AAD_PREMIUM', 'FLOW_FREE'); $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.SkuList = @('AAD_PREMIUM', 'FLOW_FREE'); $ctx.AnnualCost = 72.36d; $ctx.MonthlyCost = 6.03d
             $ctx.HasCpcEnterprise = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $tenant = New-TestTenantContext
@@ -10151,7 +10151,7 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Savings | Should -Be 252.60
+            $rec.Savings | Should -Be 252.60d
         } finally {
             $script:minimalSkuData.MonthlyPrices['SPE_E3'] = $originalE3
             $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = $originalE1
@@ -11884,7 +11884,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0 -Because 'the old fake EXCHANGE_ARCHIVE token made this gate dead code'
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
-        $rec.Savings | Should -Be 31.20
+        $rec.Savings | Should -Be 31.20d
         $rec.Text | Should -Match 'approaches 50 GB' -Because 'no Business-suite quota override applies here'
     }
 
@@ -11908,11 +11908,11 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0
-        ($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Savings | Should -Be 31.20
+        ($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Savings | Should -Be 31.20d
     }
 
     It 'Get-SkuMonthlyPrice resolves EXCHANGEARCHIVE_ADDON to 2.60/mo (31.20/yr), not 0.00' {
-        (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') | Should -Be 2.60
+        (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') | Should -Be 2.60d
     }
 
     It 'Fires REDUNDANT_ARCHIVE for a shared mailbox with Plan 2 + standalone archiving (existing behavior preserved)' {
@@ -11923,7 +11923,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 31.20
+        $rec.Savings | Should -Be 31.20d
         $rec.Text | Should -Match 'Shared mailbox'
     }
 
@@ -11937,7 +11937,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $rec | Should -Not -BeNullOrEmpty -Because 'before the fix, a non-shared Plan-2 user mailbox matched neither branch and silently produced no recommendation'
         $rec.Text | Should -Match 'User mailbox'
         $rec.Text | Should -Not -Match 'Shared mailbox'
-        $rec.Savings | Should -Be 31.20
+        $rec.Savings | Should -Be 31.20d
     }
 
     It 'Still fires OVER_LICENSED_ARCHIVE unchanged (no Plan 2, small mailbox, no archive provisioned)' {
@@ -11948,7 +11948,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 31.20
+        $rec.Savings | Should -Be 31.20d
     }
 
     # RC3 (litigation-hold guard): on a Plan 1-tier mailbox the EOA add-on is the
@@ -11976,7 +11976,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx.IsLitigationHold = $false
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
-        $rec.Savings | Should -Be 31.20
+        $rec.Savings | Should -Be 31.20d
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Match 'hold'
     }
@@ -12023,7 +12023,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
             $tenant.ExoConnected = $true
             $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
-            $rec.Savings | Should -Be 31.20
+            $rec.Savings | Should -Be 31.20d
             $rec.Confidence | Should -Be 'High'
             $rec.Text | Should -Not -BeLike '*could not be verified*'
         }
@@ -12375,7 +12375,7 @@ Describe 'Scenario evaluation -- 226-IntuneDeviceStale' {
     It 'Fires INTUNE_DEVICE_STALE when all INTUNE_A_D devices have not synced in 90+ days' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('INTUNE_A_D')
-        $ctx.AnnualCost = 21.84
+        $ctx.AnnualCost = 21.84d
         $ctx.ManagedDeviceCount = 1
         $ctx.ManagedDeviceStaleCount = 1
         $ctx.ManagedDeviceNeverSyncedCount = 0
@@ -12398,7 +12398,7 @@ Describe 'Scenario evaluation -- 226-IntuneDeviceStale' {
     It 'Fires INTUNE_DEVICE_NEVER_SYNCED when all devices were provisioned but never connected' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('INTUNE_A_D')
-        $ctx.AnnualCost = 21.84
+        $ctx.AnnualCost = 21.84d
         $ctx.ManagedDeviceCount = 1
         $ctx.ManagedDeviceStaleCount = 1
         $ctx.ManagedDeviceNeverSyncedCount = 1
@@ -13048,7 +13048,7 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
         $results[0].Tag        | Should -Be 'FRONTLINE_DOWNGRADE'
-        $results[0].Savings    | Should -Be 60.24
+        $results[0].Savings    | Should -Be 60.24d
         $results[0].Confidence | Should -Be 'Medium'
     }
 
@@ -13115,7 +13115,7 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Medium'
-        $results[0].Savings    | Should -Be 60.24
+        $results[0].Savings    | Should -Be 60.24d
     }
 
     It 'A dormant user whose seat 040 already claimed (AUTOMATION_ACCOUNT, Savings > 0) never gets an 081 card even with live-use evidence (no double-claim -- plan-review fix #6)' {
@@ -13238,7 +13238,7 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
             # branch. Prices restored in finally.
             $origTgt = $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)']
             try {
-                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = [decimal]($script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] + 1)
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = (ConvertTo-StableDecimal ($script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] + 1))
                 $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)', 'STANDARDPACK')
                 $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
                 $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
@@ -13252,7 +13252,7 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
         It 'cubic R4 control: a SOLE inverted candidate stays silent (the 081 inversion convention)' {
             $origTgt = $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)']
             try {
-                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = [decimal]($script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] + 1)
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = (ConvertTo-StableDecimal ($script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] + 1))
                 $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
                 $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
                 @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0 -Because 'a priced-but-inverted delta is a known non-saving, not an unknown -- silence, not a Review card'
@@ -13296,7 +13296,7 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
                 Evaluate = {
                     param($ctx, $priorResults, $tenant)
                     $r = [Recommendation]::new()
-                    $r.Tag = 'FRONTLINE_DOWNGRADE'; $r.Savings = 43.32; $r.Tier = 2
+                    $r.Tag = 'FRONTLINE_DOWNGRADE'; $r.Savings = 43.32d; $r.Tier = 2
                     $r.Text = 'Stub claim on the no-Teams E1 seat.'
                     $r.Metadata.FlaggedSkus = [string[]]@('Office_365_E1_(no_Teams)')
                     return $r
@@ -13316,7 +13316,7 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
                 Evaluate = {
                     param($ctx, $priorResults, $tenant)
                     $r = [Recommendation]::new()
-                    $r.Tag = 'FRONTLINE_DOWNGRADE'; $r.Savings = 43.32; $r.Tier = 2
+                    $r.Tag = 'FRONTLINE_DOWNGRADE'; $r.Savings = 43.32d; $r.Tier = 2
                     $r.Text = 'Stub claim on the sole E1 seat.'
                     $r.Metadata.FlaggedSkus = [string[]]@('STANDARDPACK')
                     return $r
@@ -13331,8 +13331,8 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
             # Deltas from the live table: STANDARDPACK -> O365_BUSINESS_ESSENTIALS vs the
             # no-Teams E1 -> no-Teams Basic. The pick is delta-ranked ascending (185/195's
             # idiom), so the smaller delta wins in BOTH orders -- the under-commit direction.
-            $expectSku = if (([decimal]$script:c3P['STANDARDPACK'] - [decimal]$script:c3P['O365_BUSINESS_ESSENTIALS']) -le
-                             ([decimal]$script:c3P['Office_365_E1_(no_Teams)'] - [decimal]$script:c3P['Microsoft_365_Business_Basic_EEA_(no_Teams)'])) {
+            $expectSku = if (((ConvertTo-StableDecimal $script:c3P['STANDARDPACK']) - (ConvertTo-StableDecimal $script:c3P['O365_BUSINESS_ESSENTIALS'])) -le
+                             ((ConvertTo-StableDecimal $script:c3P['Office_365_E1_(no_Teams)']) - (ConvertTo-StableDecimal $script:c3P['Microsoft_365_Business_Basic_EEA_(no_Teams)']))) {
                 @{ Src = 'STANDARDPACK'; Tgt = 'O365_BUSINESS_ESSENTIALS' }
             } else {
                 @{ Src = 'Office_365_E1_(no_Teams)'; Tgt = 'Microsoft_365_Business_Basic_EEA_(no_Teams)' }
@@ -14257,7 +14257,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap extended' {
         $rec.Confidence | Should -Be 'High'
         $rec.Savings | Should -BeGreaterThan 0
         # Stack: 20.76 + 62.40 + 57.60 + 36.00 = 176.76; Suite: 124.80; delta = 51.96
-        $rec.Savings | Should -Be ([decimal]51.96)
+        $rec.Savings | Should -Be (51.96d)
         $rec.Text | Should -Match 'Defender Suite \(E3 base\)'
         $rec.Text | Should -Match 'Consolidating saves'
         $rec.Text | Should -Not -Match 'consider whether the missing capabilities are worth adding'
@@ -14793,7 +14793,7 @@ Describe 'Scenario evaluation -- 142 + 280 suppression on Tier-1 removal recs' {
         $ctx.IsDormant = $false
         $ctx.LastSignIn = ''                 # never signed in
         $ctx.SignInDataLoaded = $true
-        $ctx.AnnualCost = 114.96
+        $ctx.AnnualCost = 114.96d
         $ctx.EmailSend = 0
         $ctx.EmailReceive = 6
         $ctx.EmailIntensity = 'Low'
@@ -14818,7 +14818,7 @@ Describe 'Scenario evaluation -- 142 + 280 suppression on Tier-1 removal recs' {
         $ctx.IsAccountEnabled = $true
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 200
-        $ctx.AnnualCost = 229.20
+        $ctx.AnnualCost = 229.2d
         $ctx.Capabilities = @{
             MdoP1 = $true; MdoP2 = $false; MdeP1 = $true; MdeP2OrBusiness = $true
             Mdi = $false; MdcApps = $false
@@ -15887,7 +15887,7 @@ Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' 
         $results = Invoke-Scenarios -Scenarios @($script:s232fix) -Context $ctx -TenantContext $script:tenant232fix
         $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
         $rec | Should -Not -BeNullOrEmpty -Because 'the short-form-only literals ENTRA_SUITE/ENTRA_ID_GOVERNANCE were dead code against live-tenant SkuList data'
-        $rec.Savings | Should -Be 73.20
+        $rec.Savings | Should -Be 73.20d
     }
 
     It 'Check 2 (no other P1 source): demotes to Review/savings=0 at the shipped prices -- the Step-Up (7.80) costs more than the Governance licence it would replace (6.10)' {
@@ -20613,7 +20613,7 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
-        $rec.Savings | Should -Be 74.40
+        $rec.Savings | Should -Be 74.40d
         $rec.Text | Should -Match 'Teams Shared Devices'
         $rec.Text | Should -Not -Match 'Teams Rooms'
     }
@@ -21376,7 +21376,7 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
             # Money-drift proof: master 3d8c8a6 produces EUR 27.96/yr Medium/Tier 2 for this fixture.
-            $rec.Savings | Should -Be 27.96
+            $rec.Savings | Should -Be 27.96d
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Medium'
         }
@@ -21401,7 +21401,7 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Text | Should -Match 'Defender for Business \(included in Business Premium\) does not natively coexist'
             $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
             # Money-drift proof: master 3d8c8a6 produces EUR 246.84/yr Medium/Tier 2 for this fixture.
-            $rec.Savings | Should -Be 246.84
+            $rec.Savings | Should -Be 246.84d
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Medium'
         }
@@ -21463,7 +21463,7 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
             # Money-drift proof: master 3d8c8a6 produces EUR 55.44/yr Medium/Tier 2 for this fixture.
-            $rec.Savings | Should -Be 55.44
+            $rec.Savings | Should -Be 55.44d
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Medium'
         }
@@ -21489,7 +21489,7 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match 'Note: Business SKUs limited to 300-seat tenants\.$'
             # Money-drift proof: master 3d8c8a6 produces EUR 6.48/yr High/Tier 2 for this fixture.
-            $rec.Savings | Should -Be 6.48
+            $rec.Savings | Should -Be 6.48d
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'High'
         }
@@ -21510,7 +21510,7 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match 'Note: Business SKUs limited to 300-seat tenants\.$'
             # Money-drift proof: master 3d8c8a6 produces EUR 27.72/yr High/Tier 2 for this fixture.
-            $rec.Savings | Should -Be 27.72
+            $rec.Savings | Should -Be 27.72d
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'High'
         }
@@ -21532,7 +21532,7 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Text | Should -Not -Match 'assumes a CSP or Microsoft Customer Agreement'
             $rec.Text | Should -Not -Match 'Under an Enterprise Agreement with an Enterprise Commitment'
             # Money-drift proof: master 3d8c8a6 produces EUR 226.56/yr Medium/Tier 2 for this fixture.
-            $rec.Savings | Should -Be 226.56
+            $rec.Savings | Should -Be 226.56d
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Medium'
         }
@@ -21913,7 +21913,7 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:p175) -Context $ctx -TenantContext $script:pr1Tenant
             $r = @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 145.20
+            $r[0].Savings | Should -Be 145.20d
         }
         It '095 generic branch treats a zero-activity PBI_PREMIUM_PER_USER holder as shelfware (Review)' {
             $ctx = New-BaseUserContext
@@ -21922,7 +21922,7 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Savings | Should -Be 249.60
+            $r[0].Savings | Should -Be 249.60d
         }
         It '175 PPU paths defer when 095 already claimed the PPU as shelfware' {
             $ctx = New-BaseUserContext
@@ -22005,7 +22005,7 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $r = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
             $r.Count | Should -Be 1
             ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_EEA_New'
-            $r[0].Savings | Should -Be 88.80
+            $r[0].Savings | Should -Be 88.80d
         }
         It 'ENTERPRISEPACK + Microsoft_Teams_Enterprise_New fires DUPLICATE (friendly name + price wired)' {
             $ctx = New-BaseUserContext
@@ -22014,7 +22014,7 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $r = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
             $r.Count | Should -Be 1
             ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_Enterprise_New'
-            $r[0].Savings | Should -Be 88.80
+            $r[0].Savings | Should -Be 88.80d
         }
     }
 
@@ -22056,7 +22056,7 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
             $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 104.40
+            $r[0].Savings | Should -Be 104.40d
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -BeLike '*downgrade to Visio Plan 1*'
             $r[0].Text | Should -BeLike '*remove entirely*'
@@ -22118,7 +22118,7 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((104.40).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
             $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((156.00).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
             # money-safety pin (text-only task -- these must be unchanged)
-            $r[0].Savings | Should -Be 104.40
+            $r[0].Savings | Should -Be 104.40d
             $r[0].Tier | Should -Be 2
             $r[0].Confidence | Should -Be 'Review'
         }
@@ -22152,7 +22152,7 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
                 $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((231.60).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
                 $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((351.60).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
                 # money-safety pin
-                $r[0].Savings | Should -Be 231.60
+                $r[0].Savings | Should -Be 231.60d
                 $r[0].Tier | Should -Be 2
                 $r[0].Confidence | Should -Be 'Review'
             } finally {
@@ -22818,7 +22818,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 62.40
+            $r[0].Savings | Should -Be 62.40d
         }
 
         It 'Batch 2b: co-held standalone MCOEV adds the Teams-dependent add-on note to the EXO-only downgrade' {
@@ -26909,7 +26909,7 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             $results = & $script:xr140.Evaluate $ctx (New-DupClaimPrior @('ATP_ENTERPRISE')) $script:xrTenant
             $rec = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
             $rec.Count | Should -Be 1
-            $rec[0].Savings | Should -Be ([decimal]31.20)
+            $rec[0].Savings | Should -Be (31.2d)
             $rec[0].Text | Should -Not -Match 'Defender for Office 365 \(Plan 1\)'
         }
         It 'Does NOT fire at all when the 070 claim leaves fewer than 2 unclaimed add-ons' {
@@ -26935,7 +26935,7 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             $results = & $script:xr140.Evaluate $ctx @{} $script:xrTenant
             $rec = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
             $rec.Count | Should -Be 1
-            $rec[0].Savings | Should -Be ([decimal]51.96)
+            $rec[0].Savings | Should -Be (51.96d)
         }
     }
 
@@ -26996,7 +26996,7 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             # hand-stub into a test of nothing.
             $acRec = [Recommendation]::new()
             $acRec.Tag = 'AUDIO_CONF_SHELFWARE'; $acRec.Text = 'stub'; $acRec.Tier = 2
-            $acRec.Confidence = 'Medium'; $acRec.Savings = [decimal]40.32
+            $acRec.Confidence = 'Medium'; $acRec.Savings = 40.32d
             $acRec.Metadata.FlaggedSkus = [string[]]@('MICROSOFT365_E5')
             $results = & $script:xr256.Evaluate $ctx @{ 'AUDIO_CONF_SHELFWARE' = @($acRec) } $script:xrTenant
             @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
@@ -27889,7 +27889,7 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         # admin-review note into one 56-word run-on bullet (PR #107 class).
         $r.Text | Should -Match '/yr\)\. A separate assessment'
         # Text-only fix: money/tier/confidence must be byte-identical.
-        $r.Savings | Should -Be 38.88
+        $r.Savings | Should -Be 38.88d
         $r.Tier | Should -Be 2
         $r.Confidence | Should -Be 'Medium'
     }
@@ -29282,7 +29282,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 279
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsSharedMailbox = $false
             $ctx.IsAdmin = $false
@@ -29339,7 +29339,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 279
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsSharedMailbox = $false
             $ctx.IsAdmin = $false
@@ -29648,7 +29648,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $ctx.IsDormant = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -33705,7 +33705,7 @@ Describe 'Single-claimant SKU double-claim -- BF-008: 210-ArchiveWaste defers to
                 Evaluate = {
                     param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
                     $r = [Recommendation]::new()
-                    $r.Tag = $Tag; $r.Text = 'prior 070 stub'; $r.Savings = 31.20
+                    $r.Tag = $Tag; $r.Text = 'prior 070 stub'; $r.Savings = 31.2d
                     $r.Tier = 2; $r.Confidence = 'High'; $r.Priority = 70
                     $r.Metadata = @{ FlaggedSkus = [string[]]$FlaggedSkus }
                     return $r
@@ -33763,7 +33763,7 @@ Describe 'Single-claimant SKU double-claim -- BF-008: 210-ArchiveWaste defers to
         $results = Invoke-Scenarios -Scenarios @($stub, $script:b3s210) -Context (New-B3Plan2Ctx) -TenantContext $script:b3Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty -Because 'the guard must be SKU-precise, not blanket tag presence'
-        $rec.Savings | Should -Be 31.20
+        $rec.Savings | Should -Be 31.20d
     }
 
     It 'The legacy EXCHANGEARCHIVE partnumber is claimed under its OWN name, not the ADDON spelling' {
@@ -33787,11 +33787,11 @@ Describe 'Single-claimant SKU double-claim -- BF-008: 210-ArchiveWaste defers to
     It 'Regression: with no prior claim at all, both branches book 31.20 as before' {
         $redundant = Invoke-Scenarios -Scenarios @($script:b3s210) -Context (New-B3Plan2Ctx) -TenantContext $script:b3Tenant |
             Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' } | Select-Object -First 1
-        $redundant.Savings | Should -Be 31.20
+        $redundant.Savings | Should -Be 31.20d
 
         $overLicensed = Invoke-Scenarios -Scenarios @($script:b3s210) -Context (New-B3OverLicensedCtx) -TenantContext $script:b3Tenant |
             Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' } | Select-Object -First 1
-        $overLicensed.Savings | Should -Be 31.20
+        $overLicensed.Savings | Should -Be 31.20d
     }
 }
 
@@ -33823,7 +33823,7 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
                 Evaluate = {
                     param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
                     $r = [Recommendation]::new()
-                    $r.Tag = 'ENTRA_P2_DOWNGRADE'; $r.Text = 'prior 200 stub'; $r.Savings = 32.76
+                    $r.Tag = 'ENTRA_P2_DOWNGRADE'; $r.Text = 'prior 200 stub'; $r.Savings = 32.76d
                     $r.Tier = 2; $r.Confidence = 'Medium'; $r.Priority = 200
                     $r.Metadata = @{ FlaggedSkus = [string[]]$FlaggedSkus }
                     return $r
@@ -33836,7 +33836,7 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
         $rec = Invoke-Scenarios -Scenarios @($script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
             Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 58.08
+        $rec.Savings | Should -Be 58.08d
         $rec.Confidence | Should -Be 'High'
     }
 
@@ -33854,7 +33854,7 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
         # Vacuity guard: this test is meaningless unless 200 actually fired and claimed.
         $p2 = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' } | Select-Object -First 1
         $p2 | Should -Not -BeNullOrEmpty -Because 'the double-claim only exists when 200 fires'
-        $p2.Savings | Should -Be 32.76
+        $p2.Savings | Should -Be 32.76d
 
         $bundle = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
         $bundle | Should -Not -BeNullOrEmpty -Because 'the alternative stays visible (195/145 precedent), it just books nothing'
@@ -33904,7 +33904,7 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
         $bundle = Invoke-Scenarios -Scenarios @($stub, $script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
             Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
         $bundle | Should -Not -BeNullOrEmpty
-        $bundle.Savings | Should -Be 58.08 -Because 'a claim on a different license says nothing about this one'
+        $bundle.Savings | Should -Be 58.08d -Because 'a claim on a different license says nothing about this one'
         $bundle.Confidence | Should -Be 'High'
         $bundle.Text | Should -Not -Match 'alternative treatments'
     }
@@ -34235,7 +34235,7 @@ Describe 'SKU-alias resolution -- BF-013: F1 variants track their canonical base
             $c = New-BaseUserContext
             $c.IsSharedMailbox = $true
             $c.SkuList = $Skus
-            $c.AnnualCost = 32.76
+            $c.AnnualCost = 32.76d
             $c.MailboxSizeMB = 500
             $c.IsLitigationHold = $false
             $c.HasArchiveMailbox = $false; $c.ArchiveStatus = 'None'
@@ -34342,7 +34342,7 @@ Describe 'Overstated money on live populations -- BF-003: 010 suite-bundled MDO 
         $rec | Should -Not -BeNullOrEmpty
         $rec.Tier | Should -Be 2 -Because 'the card tells the customer to BUY a standalone MDO P1 replacement, so it must stay out of OutputWriter''s Tier-1 full-cost override'
         # 400 - (1.73 * 12 = 20.76) = 379.24
-        $rec.Savings | Should -Be ([decimal]379.24) -Because 'the MDO P1 replacement is netted out of the reclaim'
+        $rec.Savings | Should -Be (379.24d) -Because 'the MDO P1 replacement is netted out of the reclaim'
         $rec.Text | Should -BeLike '*A license is needed to maintain this protection*'
         $rec.Text | Should -Not -BeLike '*typically do not require a user license*' `
             -Because 'the plain safe-removal wording contradicts the account''s live MDO coverage'
@@ -34355,7 +34355,7 @@ Describe 'Overstated money on live populations -- BF-003: 010 suite-bundled MDO 
 
         $rec | Should -Not -BeNullOrEmpty
         $rec.Tier | Should -Be 2
-        $rec.Savings | Should -Be ([decimal]379.24)
+        $rec.Savings | Should -Be (379.24d)
         $rec.Text | Should -BeLike '*A license is needed to maintain this protection*'
     }
 
@@ -34929,7 +34929,7 @@ Describe 'PR #147 cubic round 1 -- four confirmed findings' {
             $rec = Invoke-Scenarios -Scenarios @($script:c1s100) -Context (New-C1TpCtx) -TenantContext (New-TestTenantContext) |
                 Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty -Because 'the hedge test below is only meaningful if this branch fires and books money'
-            $rec.Savings | Should -Be ([decimal]104.40) -Because '8.70/mo * 12'
+            $rec.Savings | Should -Be (104.4d) -Because '8.70/mo * 12'
             $rec.Confidence | Should -Be 'High'
         }
 
@@ -39937,8 +39937,8 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         $si[$ownRowSku] | Should -Not -Contain 'AAD_PREMIUM_P2'
         $si[$ownRowSku] | Should -Contain 'ATP_ENTERPRISE'
         $script:bf107Si['SPE_E5'] | Should -Contain 'AAD_PREMIUM_P2'
-        $ownRowAddon = [decimal]$script:bf107Prices['ATP_ENTERPRISE']
-        $canonAddon  = [decimal]$script:bf107Prices['ATP_ENTERPRISE'] + [decimal]$script:bf107Prices['AAD_PREMIUM_P2']
+        $ownRowAddon = (ConvertTo-StableDecimal $script:bf107Prices['ATP_ENTERPRISE'])
+        $canonAddon  = (ConvertTo-StableDecimal $script:bf107Prices['ATP_ENTERPRISE']) + (ConvertTo-StableDecimal $script:bf107Prices['AAD_PREMIUM_P2'])
         $ownRowAddon | Should -Not -Be $canonAddon -Because 'the two rows must net differently, or nothing here discriminates'
 
         $ctx = New-Bf107Ctx @($ownRowSku)
@@ -41153,7 +41153,7 @@ Describe 'Batch B wave 3 (BF-065) -- a legacy-protocol seat is not billed twice 
         function script:New-B3wLegacyCtx {
             $c = New-BaseUserContext
             $c.SkuList = @('EXCHANGEENTERPRISE')
-            $c.MonthlyCost = 6.90; $c.AnnualCost = 82.80
+            $c.MonthlyCost = 6.9d; $c.AnnualCost = 82.8d
             $c.EmailTotal = 50; $c.EmailSend = 20; $c.EmailReceive = 30; $c.EmailIntensity = 'Low'
             $c.MailboxSizeMB = 500
             $c.EmailApp = [PSCustomObject]@{
@@ -41171,7 +41171,7 @@ Describe 'Batch B wave 3 (BF-065) -- a legacy-protocol seat is not billed twice 
         # 080 silently not fire and the suppression test would pass for the wrong reason.
         function script:New-B3wFrontlineLegacyCtx {
             $c = New-B3wLegacyCtx
-            $c.SkuList = @('SPE_E3'); $c.MonthlyCost = 39.67; $c.AnnualCost = 476.04
+            $c.SkuList = @('SPE_E3'); $c.MonthlyCost = 39.67d; $c.AnnualCost = 476.04d
             $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.TeamsUsesDesktop = $false
             $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
             $c.ActiveUser = [PSCustomObject]@{ x = 1 }
@@ -41208,7 +41208,7 @@ Describe 'Batch B wave 3 (BF-065) -- a legacy-protocol seat is not billed twice 
         $r130[0].Savings | Should -Be 0
         $r130[0].Confidence | Should -Be 'Review'
         # The row now books one Exchange move, not two.
-        (@($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum) | Should -Be $r120[0].Savings
+        ((ConvertTo-StableDecimal @($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum)) | Should -Be $r120[0].Savings
     }
 
     It 'The demoted 130 card explains where the figure went, as a properly split sentence' {
@@ -41245,7 +41245,7 @@ Describe 'Batch B wave 3 (BF-065) -- a legacy-protocol seat is not billed twice 
         # against a EUR 277.20 licence.
         $s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
         $c = New-B3wLegacyCtx
-        $c.SkuList = @('ENTERPRISEPACK'); $c.MonthlyCost = 23.10; $c.AnnualCost = 277.20
+        $c.SkuList = @('ENTERPRISEPACK'); $c.MonthlyCost = 23.1d; $c.AnnualCost = 277.2d
         $c.TeamsTotal = 0; $c.HasTeamsEntitlement = $true; $c.ActiveUser = [PSCustomObject]@{ x = 1 }
         $results = Invoke-Scenarios -Scenarios @($s090, $script:b3w65S130) -Context $c -TenantContext (New-TestTenantContext)
         @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1 -Because 'vacuity guard'
@@ -41329,7 +41329,7 @@ Describe 'Batch B wave 3 (BF-081) -- the redundant Entra Governance licence is c
             $dup.Count | Should -Be 1 -Because "vacuity guard: 070 must claim $($pair[0]) for the guard to matter"
             ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain $pair[0]
             @($results | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }).Count | Should -Be 0 -Because "232 must not re-book $($pair[0])"
-            (@($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum) |
+            ((ConvertTo-StableDecimal @($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum)) |
                 Should -Be ([math]::Round((Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE') * 12, 2))
         }
     }
@@ -41402,7 +41402,7 @@ Describe 'Batch B wave 3 (BF-100) -- one standalone Exchange licence, one claim'
         function script:New-B3wPlan2Ctx {
             $c = New-BaseUserContext
             $c.SkuList = @('EXCHANGEENTERPRISE', 'VISIOCLIENT')
-            $c.MonthlyCost = 19.90; $c.AnnualCost = 238.80
+            $c.MonthlyCost = 19.9d; $c.AnnualCost = 238.8d
             $c.EmailTotal = 0; $c.EmailRead = 0; $c.EmailIntensity = 'Low'
             $c.MailboxSizeMB = 500
             $c.Mailbox = [PSCustomObject]@{ x = 1 }; $c.Email = [PSCustomObject]@{ x = 1 }
@@ -41412,7 +41412,7 @@ Describe 'Batch B wave 3 (BF-100) -- one standalone Exchange licence, one claim'
         function script:New-B3wPlan1AppsCtx {
             $c = New-BaseUserContext
             $c.SkuList = @('EXCHANGESTANDARD', 'OFFICESUBSCRIPTION')
-            $c.MonthlyCost = 14.60; $c.AnnualCost = 175.20
+            $c.MonthlyCost = 14.6d; $c.AnnualCost = 175.2d
             $c.EmailTotal = 0; $c.EmailRead = 0
             $c.MailboxSizeMB = 500; $c.EmailClientsStr = 'OWA'; $c.UsesOutlookDesktop = $false
             return $c
@@ -41434,7 +41434,7 @@ Describe 'Batch B wave 3 (BF-100) -- one standalone Exchange licence, one claim'
         $r120[0].Savings | Should -BeGreaterThan 0
         @($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }).Count | Should -Be 0
         # One licence, one figure -- 40.80 rather than 40.80 + 82.80.
-        (@($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum) | Should -Be $r120[0].Savings
+        ((ConvertTo-StableDecimal @($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum)) | Should -Be $r120[0].Savings
     }
 
     It 'STAY-LIVE: a 120 that booked nothing (unverified/unmeasured) leaves 275 firing' {
@@ -41559,7 +41559,7 @@ Describe 'Batch B wave 3 (BF-100) -- one standalone Exchange licence, one claim'
         # as its downgrade destination rather than its source -- neither can claim it.
         $c = New-BaseUserContext
         $c.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
-        $c.MonthlyCost = 13.10; $c.AnnualCost = 157.20
+        $c.MonthlyCost = 13.1d; $c.AnnualCost = 157.2d
         $results = Invoke-Scenarios -Scenarios @((New-B3wTagStub 'EXO_SHELFWARE' 42.00 275), $script:b3w100S278) `
                         -Context $c -TenantContext (New-B3wBizTenant)
         @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
@@ -41578,14 +41578,14 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
             $c = New-BaseUserContext
             $c.IsGuest = $true
             $c.SkuList = @('SPE_E3', 'VISIOCLIENT')
-            $c.MonthlyCost = 52.67; $c.AnnualCost = 632.04
+            $c.MonthlyCost = 52.67d; $c.AnnualCost = 632.04d
             $c.MailboxType = 'UserMailbox'; $c.MailboxSizeMB = 100
             $c.Capabilities = @{ EntraIdTier = 'P1'; MdoP1 = $true }
             return $c
         }
 
         # Every figure below is derived from the price rows, never hand-copied.
-        $script:b3wGuestAnnual = 632.04
+        $script:b3wGuestAnnual = 632.04d
         $script:b3wAltAnnual   = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
         $script:b3wVisioAnnual = [math]::Round((Get-SkuMonthlyPrice 'VISIOCLIENT') * 12, 2)
     }
@@ -41615,7 +41615,7 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $guest = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $guest.Count | Should -Be 1 -Because 'the guest finding is independent and must not be deleted'
         $guest[0].Savings | Should -Be ([math]::Round($script:b3wGuestAnnual - $script:b3wAltAnnual - $addon[0].Savings, 2))
-        $guest[0].Savings | Should -Be ([decimal]485.64) -Because 'derived above, and stated so a silent drift in either term is visible'
+        $guest[0].Savings | Should -Be (485.64d) -Because 'derived above, and stated so a silent drift in either term is visible'
         $guest[0].Tier | Should -Be 2
 
         # The row now books less than the stack costs, which was the whole defect.
@@ -41669,7 +41669,7 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $guest = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $guest.Count | Should -Be 1
         $guest[0].Savings | Should -Be ([math]::Round($script:b3wGuestAnnual - $script:b3wAltAnnual - $priorSum, 2))
-        $guest[0].Savings | Should -Be ([decimal]390.04)
+        $guest[0].Savings | Should -Be (390.04d)
         $guest[0].Tier | Should -Be 2
         $guest[0].Text | Should -Match 'so this assessment books the remaining'
         $guest[0].Text | Should -Not -Match 'A lower-cost alternative may exist'
@@ -42233,7 +42233,7 @@ Describe 'cubic PR #165 -- 130 keeps the part of its figure 120 never claimed' {
     It 'THE ROW NEVER DOUBLE-BOOKS THE EXCHANGE MOVE' {
         $ctx = New-C165LegacyCtx -Skus @('EXCHANGEENTERPRISE', 'VISIOCLIENT') -Monthly ((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + (Get-SkuMonthlyPrice 'VISIOCLIENT'))
         $results = Invoke-Scenarios -Scenarios @($script:c165S120b, $script:c165S130) -Context $ctx -TenantContext (New-TestTenantContext)
-        $sum = (@($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum)
+        $sum = (ConvertTo-StableDecimal (@($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum))
         $wholeStackVsPlan1 = [math]::Round(($ctx.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
         $sum | Should -Be $wholeStackVsPlan1 -Because 'the two cards partition one figure rather than overlapping'
     }
@@ -42294,7 +42294,7 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         }
         function script:Get-N130Tier2Sum {
             param($Results)
-            return [decimal](@($Results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum)
+            return (ConvertTo-StableDecimal (@($Results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum))
         }
     }
 
@@ -44967,7 +44967,7 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
             $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
             $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 5
             $ctx.SkuList = @('SPE_E3')
-            $ctx.AnnualCost = 476.04; $ctx.MonthlyCost = [math]::Round(476.04 / 12, 2)
+            $ctx.AnnualCost = 476.04d; $ctx.MonthlyCost = [math]::Round(476.04 / 12, 2)
             $ctx.MailboxSizeMB = 500
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             # Production always assigns CaPolicies ("" when nothing matches: UserContext.psm1
@@ -45191,7 +45191,7 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
             $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
             $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 5
             $ctx.SkuList = @('SPE_E3')
-            $ctx.AnnualCost = 476.04; $ctx.MonthlyCost = [math]::Round(476.04 / 12, 2)
+            $ctx.AnnualCost = 476.04d; $ctx.MonthlyCost = [math]::Round(476.04 / 12, 2)
             $ctx.MailboxSizeMB = 500
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             return $ctx
@@ -46155,7 +46155,7 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
             $sb = {
                 param($ctx, $pr, $tenant)
                 $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Text = 'stub'
-                $r.Savings = 109.68; $r.Confidence = 'High'; $r.Tier = 2
+                $r.Savings = 109.68d; $r.Confidence = 'High'; $r.Tier = 2
                 $r.Metadata = @{ FlaggedSkus = [string[]]$Skus }
                 return $r
             }.GetNewClosure()
@@ -46625,11 +46625,11 @@ Describe 'Wave 3 / BF-097 (rebaselined by Lane D) -- 025 is shared-mailbox-only;
         $exo2     = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
         $wholeAccount = [math]::Round((($e5 + $roomsPro) - $exo2) * 12, 2)   # 025's old booking
         $suiteOnly    = [math]::Round($e5 * 12, 2)                           # what 160 books
-        [math]::Round($wholeAccount - $suiteOnly, 2) | Should -Be 333.60 -Because 'derivation control: these catalogue prices must still produce the documented per-device overstatement'
+        [math]::Round($wholeAccount - $suiteOnly, 2) | Should -Be 333.60d -Because 'derivation control: these catalogue prices must still produce the documented per-device overstatement'
 
         $ctx = New-W3RoomCtx -SkuList @('SPE_E5', 'Microsoft_Teams_Rooms_Pro') -Enabled $true
         $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
-        [decimal]$booked = 0; foreach ($r in $results) { $booked += [decimal]$r.Savings }
+        [decimal]$booked = 0; foreach ($r in $results) { $booked += (ConvertTo-StableDecimal $r.Savings) }
         [math]::Round($booked, 2) | Should -Be $suiteOnly
         [math]::Round($booked, 2) | Should -Not -Be $wholeAccount
     }
@@ -46745,7 +46745,7 @@ Describe 'Wave 4 / BF-096 -- 025 downgrades a RETAINED shared mailbox to the pla
     It 'ARITHMETIC: the chained row books the 025 delta ALONE -- the retain card adds nothing' {
         $ctx = New-W4SharedCtx -SizeMB 60000
         $results = @(Invoke-Scenarios -Scenarios @($script:w4s020, $script:w4s025) -Context $ctx -TenantContext $script:w4Tenant)
-        [decimal]$booked = 0; foreach ($r in $results) { $booked += [decimal]$r.Savings }
+        [decimal]$booked = 0; foreach ($r in $results) { $booked += (ConvertTo-StableDecimal $r.Savings) }
         [math]::Round($booked, 2) | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2))
         [math]::Round($booked, 2) | Should -BeLessOrEqual $ctx.AnnualCost -Because 'a right-size can never release more than the seat costs'
     }
@@ -46782,7 +46782,7 @@ Describe 'Wave 4 / BF-096 -- 025 downgrades a RETAINED shared mailbox to the pla
         $nhp.Savings | Should -Be ([math]::Round((((Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'Microsoft_365_Copilot')) - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2))
         $nhp.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot'))) -Because 'the whole-account disclosure must name the add-on the figure consumes'
         @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty -Because '026 defers to a savings-bearing 025 -- the add-on euros are inside that figure, not additional to it'
-        [decimal]$booked = 0; foreach ($r in $results) { $booked += [decimal]$r.Savings }
+        [decimal]$booked = 0; foreach ($r in $results) { $booked += (ConvertTo-StableDecimal $r.Savings) }
         [math]::Round($booked, 2) | Should -BeLessOrEqual $ctx.AnnualCost
     }
 
@@ -46801,7 +46801,7 @@ Describe 'Wave 4 / BF-096 -- 025 downgrades a RETAINED shared mailbox to the pla
             $retain = @(Invoke-Scenarios -Scenarios @($script:w4s020) -Context $ctx -TenantContext $script:w4Tenant) |
                       Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
             $retain | Should -Not -BeNullOrEmpty
-            [decimal]$retain.Savings | Should -Be 0
+            (ConvertTo-StableDecimal $retain.Savings) | Should -Be 0
             $seen++
         }
         $seen | Should -Be 3 -Because 'non-vacuity: all three retain branches must have been exercised'
@@ -46890,11 +46890,11 @@ Describe 'Wave 4 / BF-114 -- 210 stops claiming the archive add-on while 120 pro
     It 'ARITHMETIC: the chained row books 40.80, not the 72.00 the two cards used to sum to' {
         $ctx = New-W4ArchiveCtx
         $results = @(Invoke-Scenarios -Scenarios @($script:w4s120, $script:w4s210) -Context $ctx -TenantContext $script:w4aTenant)
-        [decimal]$booked = 0; foreach ($r in $results) { $booked += [decimal]$r.Savings }
+        [decimal]$booked = 0; foreach ($r in $results) { $booked += (ConvertTo-StableDecimal $r.Savings) }
         $planDelta = [math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
         $eoaFull   = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE') * 12, 2)
-        [math]::Round($planDelta, 2) | Should -Be 40.80 -Because 'derivation control: these catalogue prices must still produce the documented figures'
-        [math]::Round($eoaFull, 2)   | Should -Be 31.20 -Because 'derivation control'
+        [math]::Round($planDelta, 2) | Should -Be 40.80d -Because 'derivation control: these catalogue prices must still produce the documented figures'
+        [math]::Round($eoaFull, 2)   | Should -Be 31.20d -Because 'derivation control'
         [math]::Round($booked, 2) | Should -Be $planDelta
         [math]::Round($booked, 2) | Should -Not -Be ([math]::Round($planDelta + $eoaFull, 2))
     }
@@ -46984,12 +46984,12 @@ Describe 'Wave 4 / BF-117 -- 195 stops stacking on 081 for a Business Basic + Ap
     It 'ARITHMETIC: the chained row books one route, not both' {
         $ctx = New-W4BasicAppsCtx
         $results = @(Invoke-Scenarios -Scenarios @($script:w4s081, $script:w4s195) -Context $ctx -TenantContext $script:w4bTenant)
-        [decimal]$booked = 0; foreach ($r in $results) { $booked += [decimal]$r.Savings }
+        [decimal]$booked = 0; foreach ($r in $results) { $booked += (ConvertTo-StableDecimal $r.Savings) }
         $bundleRoute = [math]::Round((((Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') + (Get-SkuMonthlyPrice 'SMB_BUSINESS')) - (Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD')) * 12, 2)
-        [math]::Round($bundleRoute, 2) | Should -Be 62.16 -Because 'derivation control: these catalogue prices must still produce the documented figure'
+        [math]::Round($bundleRoute, 2) | Should -Be 62.16d -Because 'derivation control: these catalogue prices must still produce the documented figure'
         $frontlineRoute = ($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Savings
-        [math]::Round($booked, 2) | Should -Be ([math]::Round([decimal]$frontlineRoute, 2))
-        [math]::Round($booked, 2) | Should -Not -Be ([math]::Round([decimal]$frontlineRoute + $bundleRoute, 2))
+        [math]::Round($booked, 2) | Should -Be ([math]::Round((ConvertTo-StableDecimal $frontlineRoute), 2))
+        [math]::Round($booked, 2) | Should -Not -Be ([math]::Round((ConvertTo-StableDecimal $frontlineRoute) + $bundleRoute, 2))
     }
 }
 
@@ -47114,9 +47114,9 @@ Describe 'Wave 4 / BF-116 -- 185 nets 070 claims out of its own stack, and the c
     It 'ARITHMETIC: the chained row books the 070 claim alone -- the same euros are never counted twice' {
         $ctx = New-W4StackCtx -SkuList @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'Microsoft_365_E3_(no_Teams)')
         $results = @(Invoke-Scenarios -Scenarios @($script:w4c070, $script:w4s185) -Context $ctx -TenantContext $script:w4cTenant)
-        [decimal]$booked = 0; foreach ($r in $results) { $booked += [decimal]$r.Savings }
+        [decimal]$booked = 0; foreach ($r in $results) { $booked += (ConvertTo-StableDecimal $r.Savings) }
         $emsFull = [math]::Round((Get-SkuMonthlyPrice 'EMS') * 12, 2)
-        [math]::Round($emsFull, 2) | Should -Be 131.04 -Because 'derivation control: these catalogue prices must still produce the documented figure'
+        [math]::Round($emsFull, 2) | Should -Be 131.04d -Because 'derivation control: these catalogue prices must still produce the documented figure'
         [math]::Round($booked, 2) | Should -Be $emsFull
     }
 
@@ -48363,7 +48363,7 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
         $targetPrice | Should -BeGreaterThan 0 -Because 'non-vacuity: derived from the real price list, never hardcoded'
         $mdo         | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced MDO row can never negate a delta'
         # Inside the band: a real (positive) delta before the precaution, non-positive after it.
-        $edgePrice = [decimal]($targetPrice + $mdo - 0.10)
+        $edgePrice = (ConvertTo-StableDecimal ($targetPrice + $mdo - 0.10))
 
         $si = @{}
         foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
@@ -48405,7 +48405,7 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
         # so the downgrade was never a saving and the precaution is not what removed it.
         $edgeSku = 'LOA_TEST_BF135_INVERTED_SUITE'
         $targetPrice = Get-SkuMonthlyPrice 'SPE_F1'
-        $edgePrice = [decimal]($targetPrice - 1.00)
+        $edgePrice = (ConvertTo-StableDecimal ($targetPrice - 1.00))
         $edgePrice | Should -BeGreaterThan 0
 
         $si = @{}
@@ -48655,7 +48655,7 @@ Describe 'BF-135 (downstream) -- the new suiteIncludes rows reach 110, 150 and 0
             # Named rather than counted so a future sixth tag cannot slip through unnoticed.
             @($results | Where-Object { $_.Tag -in @('PIM_COMPLIANCE', 'RISK_CA_COMPLIANCE', 'CA_COMPLIANCE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED') }).Count |
                 Should -Be 0 -Because 'this edition bundles Entra ID P2 (covering PIM, Identity Protection and Conditional Access) and MDO P1'
-            (@($results | ForEach-Object { [decimal]$_.ComplianceCost }) | Measure-Object -Sum).Sum |
+            (@($results | ForEach-Object { (ConvertTo-StableDecimal $_.ComplianceCost) }) | Measure-Object -Sum).Sum |
                 Should -Be 0 -Because 'no entitlement is missing, so no purchase may be priced'
         }
 
@@ -48671,8 +48671,8 @@ Describe 'BF-135 (downstream) -- the new suiteIncludes rows reach 110, 150 and 0
             $mdoAnnual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
             $p2Annual  | Should -BeGreaterThan 0 -Because 'non-vacuity: a zero price would make the sum below meaningless'
             $mdoAnnual | Should -BeGreaterThan 0
-            (@($results | ForEach-Object { [decimal]$_.ComplianceCost }) | Measure-Object -Sum).Sum |
-                Should -Be ([decimal]([math]::Round(($p2Annual * 2) + $mdoAnnual, 2)))
+            (ConvertTo-StableDecimal (@($results | ForEach-Object { (ConvertTo-StableDecimal $_.ComplianceCost) }) | Measure-Object -Sum).Sum) |
+                Should -Be ((ConvertTo-StableDecimal ([math]::Round(($p2Annual * 2) + $mdoAnnual, 2))))
         }
 
         It 'CONTROL: an E1 holder in the same scope still fires -- the suppression is entitlement-driven, not blanket' {
@@ -49172,7 +49172,7 @@ Describe 'BF-134 (consumers) -- 095 and 100 defer to a booked NON_HUMAN_PREMIUM 
             $c.IsSharedMailbox = $true
             $c.MailboxType = 'SharedMailbox'
             $c.SkuList = @('SPE_E5', $AddonSku)
-            $c.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E5') + [decimal](Get-SkuMonthlyPrice $AddonSku)
+            $c.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E5')) + (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $AddonSku))
             $c.AnnualCost = [math]::Round($c.MonthlyCost * 12, 2)
             $c.ActiveUser = 'row'
             return $c
@@ -49703,7 +49703,7 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
             $results = @(Invoke-Scenarios -Scenarios @($stub, $script:bfxS256) -Context (New-BfxEmailOnlyCtx @('SPE_E5')) -TenantContext (New-TestTenantContext))
             @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1 -Because 'a card booking nothing keeps the E5 on the seat, so the Exchange alternative stands'
 
-            $stubPaying = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings ([decimal]77.28)
+            $stubPaying = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings (77.28d)
             $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:bfxS256) -Context (New-BfxEmailOnlyCtx @('SPE_E5')) -TenantContext (New-TestTenantContext))
             @($resultsPaying | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
         }
@@ -50029,7 +50029,7 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
                    Where-Object { $_.Tag -eq 'E3_TO_E1' })
             $r.Count | Should -Be 1
             # SPE_E3 39.67 - STANDARDPACK 8.70 = 30.97/mo, nothing netted (no CA/MDO scope).
-            $r[0].Savings | Should -Be 371.64
+            $r[0].Savings | Should -Be 371.64d
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Text | Should -Not -Match 'desktop app usage could not be measured'
         }
@@ -50079,7 +50079,7 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-TestTenantContext) |
                    Where-Object { $_.Tag -eq 'E3_TO_E1' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 371.64
+            $r[0].Savings | Should -Be 371.64d
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Text | Should -Not -Match 'desktop app usage could not be measured'
         }
@@ -50091,7 +50091,7 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext $tenant |
                    Where-Object { $_.Tag -eq 'E3_TO_E1' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 371.64
+            $r[0].Savings | Should -Be 371.64d
         }
 
         It 'A Cloud PC holder whose suite supplies the prerequisites gets the dependency named IN the hedge (review-round MEDIUM)' {
@@ -50611,7 +50611,7 @@ Describe 'BF-137 -- a Dynamics Sales Copilot seat is never reclaimed as M365 Cop
 
     It 'BF-137 non-vacuity: the Sales SKU is priced, so the old residual had a real figure to book' {
         $script:bf137SalesAnnual | Should -BeGreaterThan 0 -Because 'the whole defect is that EUR 187.20/yr was booked off the wrong report'
-        $script:bf137SalesAnnual | Should -Be 187.20
+        $script:bf137SalesAnnual | Should -Be 187.20d
     }
 
     It 'BF-137: an idle Sales-only seat produces no M365 Copilot finding at all' {
@@ -51587,7 +51587,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
             # seat and the SKU term could never be shown to do anything -- exactly how a
             # guard rots into decoration. The stub supplies the divergent-pick shape a
             # change to either scan would start producing.
-            $stub = New-B2wClaim -Tag 'E5_VOICE' -Sku 'ENTERPRISEPREMIUM' -Savings ([decimal]77.28)
+            $stub = New-B2wClaim -Tag 'E5_VOICE' -Sku 'ENTERPRISEPREMIUM' -Savings (77.28d)
             $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1 -Because 'a claim on another licence is different euros'
         }
@@ -51597,7 +51597,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
             $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
 
-            $stubPaying = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings ([decimal]77.28)
+            $stubPaying = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings (77.28d)
             $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($resultsPaying | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
         }
@@ -52400,7 +52400,7 @@ Describe 'Round-4 PR 2 -- an unread Microsoft 365 Apps usage report is never a m
             # the full case set lives in the FU-15 Describe.
             $ctx = New-R4P2ZeroActivityCtx
             $ctx.DaysSinceSignIn = 10
-            $ctx.MonthlyCost = 39.67
+            $ctx.MonthlyCost = 39.67d
             $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
                    Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
             $r.Count | Should -Be 1
@@ -54141,7 +54141,7 @@ Describe 'FU-15 -- 050-NoActivity right-size arms on an unread Microsoft 365 App
                 $c.MonthlyCost = 61.04 + (Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB')
             } else {
                 $c.SkuList = @('SPE_E5')
-                $c.MonthlyCost = 61.04
+                $c.MonthlyCost = 61.04d
             }
             $c.AnnualCost = [math]::Round($c.MonthlyCost * 12, 2)
             return $c
@@ -54783,7 +54783,7 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 250
             $ctx.MailboxSizeMB = 3000
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -54799,7 +54799,7 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 279
-            $ctx.AnnualCost = 114.96
+            $ctx.AnnualCost = 114.96d
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsSharedMailbox = $false
             $ctx.IsAdmin = $false
@@ -55220,7 +55220,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $ctx.LastWorkloadActivitySource = 'SharePoint'
             $ctx.DaysSinceLastWorkloadActivity = 494
             $ctx.ODStorageMB = 36659.2
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $results = Invoke-Scenarios -Scenarios @($script:s3s040) -Context $ctx -TenantContext (New-TestTenantContext)
             return $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
         }
@@ -55239,7 +55239,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $ctx.NiSignatureVerdict = 'Automation'
             $ctx.NiEvidence = $NiEvidence
             $ctx.MailboxSizeMB = 204.8
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             if ($Admin) { $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator' }
             $results = Invoke-Scenarios -Scenarios @($script:s3s040) -Context $ctx -TenantContext (New-TestTenantContext)
             return $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
@@ -55253,7 +55253,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 11
             $ctx.MailboxSizeMB = 400
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -55397,12 +55397,12 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
 
         It 'Money/Tier/Confidence pins unchanged (text-only task)' {
             $ni = Get-S3Rec040NiRecency
-            $ni.Savings | Should -Be 104.40
+            $ni.Savings | Should -Be 104.4d
             $ni.Tier | Should -Be 1
             $ni.Confidence | Should -Be 'High'
             $ni.Priority | Should -Be 38
             $vd = Get-S3Rec040Verdict
-            $vd.Savings | Should -Be 104.40
+            $vd.Savings | Should -Be 104.4d
             $vd.Tier | Should -Be 1
             $vd.Confidence | Should -Be 'Medium'
             $adm = Get-S3Rec040Verdict -Admin
@@ -55449,7 +55449,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $ctx.EmailSend = 9; $ctx.EmailReceive = 248
             $ctx.MailboxSizeMB = 400
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -55476,7 +55476,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 11
             $ctx.MailboxSizeMB = 400
             $ctx.ArchiveStatus = 'Active'
@@ -55503,7 +55503,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 11
             $ctx.MailboxSizeMB = 400
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -55529,7 +55529,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
             $ctx.MailboxType = 'UserMailbox'
             $ctx.IsAdmin = $false
-            $ctx.AnnualCost = 104.40
+            $ctx.AnnualCost = 104.4d
             $ctx.EmailSend = 0; $ctx.EmailReceive = 11
             $ctx.MailboxSizeMB = 400
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
@@ -58786,7 +58786,7 @@ Describe 'PR-A final wave -- 050 right-size lead follows the evidence, not the g
             $c.MailboxSizeMB = 1024; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
             $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
-            $c.SkuList = @('SPE_E5'); $c.MonthlyCost = 61.04
+            $c.SkuList = @('SPE_E5'); $c.MonthlyCost = 61.04d
             if ($CpcEnterprise) {
                 $c.SkuList = @('SPE_E5', 'CPC_E_2C_8GB_128GB')
                 $c.HasCpcEnterprise = $true
@@ -60525,7 +60525,7 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
                 param($c,$p,$t)
                 $r = [Recommendation]::new()
                 $r.Tag = 'BUNDLE'; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'High'
-                $r.Savings = 104.40
+                $r.Savings = 104.4d
                 $r.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM') }
                 return $r
             }
@@ -60543,7 +60543,7 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
                 param($c,$p,$t)
                 $r = [Recommendation]::new()
                 $r.Tag = 'GUEST_REVIEW'; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'High'
-                $r.Savings = 104.40
+                $r.Savings = 104.4d
                 $r.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM') }
                 return $r
             }
@@ -61504,7 +61504,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
@@ -61655,8 +61655,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         # after 130 that can book (150 re-ranks only its Savings-0 DATA_GAP notice, to 282).
         $later = @($legacy | Where-Object { [int]$_.Priority -gt 130 -and $_.Savings -gt 0 } | ForEach-Object { "$($_.Tag) $($_.Savings)" })
         $later | Should -BeNullOrEmpty -Because 'a later card beside a booked LEGACY_SERVICE books euros the replacement already counts'
-        $tier2 = [decimal](@($legacy | Where-Object { [int]$_.Tier -eq 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
-        $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost)
+        $tier2 = (ConvertTo-StableDecimal (@($legacy | Where-Object { [int]$_.Tier -eq 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum)
+        $tier2 | Should -BeLessOrEqual ((ConvertTo-StableDecimal (New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost))
     }
 
     It '135 counts what the replacement leaves of the licence, at Review, so the row reads the Mail Contact route once -- <Branch>' -ForEach @(
@@ -61669,13 +61669,13 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         $fm = @($legacy | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fm.Count | Should -Be 1 -Because 'the tag must stay on the seat for the deferences that read it'
-        $annual = [decimal](New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost
-        $prior = [decimal](@($legacy | Where-Object { [int]$_.Priority -lt 135 -and [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
+        $annual = (ConvertTo-StableDecimal (New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost)
+        $prior = (ConvertTo-StableDecimal (@($legacy | Where-Object { [int]$_.Priority -lt 135 -and [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum)
         $prior | Should -BeGreaterThan 0
         $prior | Should -BeLessThan $annual -Because 'non-vacuity: 130 keeps one Exchange plan, so the conversion frees more than 130 counts'
         $fm[0].Savings | Should -Be ($annual - $prior) -Because 'the conversion frees the whole licence, and the earlier cards already count the rest of it'
         $fm[0].Confidence | Should -Be 'Review' -Because 'the Mail Contact route needs the legacy-protocol access retired first'
-        $row = [decimal](@($legacy | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
+        $row = (ConvertTo-StableDecimal (@($legacy | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum)
         $row | Should -Be $annual -Because 'the row books the whole Mail Contact route once, and nothing after 135 adds to it'
         $eur = [char]0x20AC
         $fm[0].Text | Should -Match ([regex]::Escape("$Conversion an option only if this account no longer needs to sign in through a legacy protocol."))
@@ -61702,7 +61702,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $l130[0].Savings | Should -Be 0
         $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fm.Count | Should -Be 1
-        $fm[0].Savings | Should -Be ([decimal](New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost)
+        $fm[0].Savings | Should -Be ((ConvertTo-StableDecimal (New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost))
         $fm[0].Confidence | Should -Be 'Review' -Because 'the conversion still needs the legacy-protocol access retired'
         $fm[0].Text | Should -Match ([regex]::Escape("$Conversion an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in."))
         $fm[0].Text | Should -Not -Match 'puts forward a single Exchange Online plan' -Because 'a card that books nothing puts no plan forward'
@@ -61721,12 +61721,12 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $ctx = New-LrCtx -Skus @('SPE_E3') -Shape $Shape
         $stub = [Recommendation]::new()
         $stub.Tag = 'LEGACY_SERVICE'; $stub.Tier = 2; $stub.Priority = 130; $stub.Confidence = 'Medium'
-        $stub.Savings = [decimal]$ctx.AnnualCost; $stub.Text = 'stub'
+        $stub.Savings = (ConvertTo-StableDecimal $ctx.AnnualCost); $stub.Text = 'stub'
         $r = @(& $s135.Evaluate $ctx @{ 'LEGACY_SERVICE' = @($stub) } (New-LrTenant -Data '') | Where-Object { $_ })
         $r.Count | Should -Be 1 -Because 'the card stays, never a return'
         $r[0].Savings | Should -Be 0
         $r[0].Confidence | Should -Be 'Review'
-        $r[0].Text | Should -Match ([regex]::Escape("The assessment before this one already counts the whole licence cost the conversion would free ($([char]0x20AC)$(([decimal]$ctx.AnnualCost).ToString('N2', [cultureinfo]::InvariantCulture))/yr), so nothing further is counted here."))
+        $r[0].Text | Should -Match ([regex]::Escape("The assessment before this one already counts the whole licence cost the conversion would free ($([char]0x20AC)$(((ConvertTo-StableDecimal $ctx.AnnualCost)).ToString('N2', [cultureinfo]::InvariantCulture))/yr), so nothing further is counted here."))
         $r[0].Text | Should -Not -Match 'The two routes add up'
     }
 
@@ -61758,7 +61758,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $booked.Count | Should -Be 1 -Because 'non-vacuity: exactly one other earlier card books'
         $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fm.Count | Should -Be 1
-        $fm[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]$booked[0].Savings).ToString('N2', [cultureinfo]::InvariantCulture))/yr of the licence cost"))
+        $fm[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(((ConvertTo-StableDecimal $booked[0].Savings)).ToString('N2', [cultureinfo]::InvariantCulture))/yr of the licence cost"))
         $fm[0].Text | Should -Not -Match 'the assessment before this one already counts'
     }
 
@@ -61782,7 +61782,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         }
         $r = @(& $s135.Evaluate $ctx $priors (New-LrTenant -Data '') | Where-Object { $_ })
         $r.Count | Should -Be 1
-        $r[0].Savings | Should -Be ([decimal]$ctx.AnnualCost - 130) -Because 'both booked Tier-2 cards are netted, and nothing else'
+        $r[0].Savings | Should -Be ((ConvertTo-StableDecimal $ctx.AnnualCost) - 130) -Because 'both booked Tier-2 cards are netted, and nothing else'
         $r[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]130).ToString('N2', [cultureinfo]::InvariantCulture))/yr of the licence cost")) -Because 'two earlier cards read in the plural'
     }
 
@@ -61892,8 +61892,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r130[0].Text | Should -Match ([regex]::Escape("This account also shows activity beyond email ($Evidence). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise"))
         $r130[0].Text | Should -Not -Match ([regex]::Escape(" -- a working user")) -Because "R4: the evidence sentence ends at its closing parenthesis and the working-user sentence stands alone"
         @($with | Where-Object { $_.Tag -eq $Fits -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because "$Fits prices the use 130 found, so it books once 130 does not"
-        $tier2 = [decimal](@($with | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
-        $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost)
+        $tier2 = (ConvertTo-StableDecimal (@($with | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum)
+        $tier2 | Should -BeLessOrEqual ((ConvertTo-StableDecimal (New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost))
 
         $without = Invoke-Lr -Skus $Skus -Shape $WithoutShape -Data $WithoutData
         $b130 = @($without | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
@@ -62003,8 +62003,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         } else {
             $fm[0].Text | Should -Not -Match ([regex]::Escape($caveat))
         }
-        $tier2 = [decimal](@($r | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
-        $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $skus -Shape $Shape).AnnualCost)
+        $tier2 = (ConvertTo-StableDecimal (@($r | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum)
+        $tier2 | Should -BeLessOrEqual ((ConvertTo-StableDecimal (New-LrCtx -Skus $skus -Shape $Shape).AnnualCost))
     }
 
     It '135''s dormant lead-in keeps the reporting period on Teams evidence and gives app use its own clause' {
@@ -62030,7 +62030,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r = Invoke-Lr -Skus $skus -Shape $Shape -Data $Data -Modern
         $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fm.Count | Should -Be 1
-        $fm[0].Savings | Should -Be ([decimal](New-LrCtx -Skus $skus -Shape $Shape).AnnualCost) -Because 'nothing here is a person working beyond email'
+        $fm[0].Savings | Should -Be ((ConvertTo-StableDecimal (New-LrCtx -Skus $skus -Shape $Shape).AnnualCost)) -Because 'nothing here is a person working beyond email'
         $fm[0].Text | Should -Not -Match 'active non-email workloads|app use beyond email'
     }
 }
@@ -62155,7 +62155,7 @@ Describe 'Opposite Exchange routes PR 1 -- 260 keeps Business Premium where Busi
         @{ Mb = 51201 }
     ) {
         $ctx = New-Hg260Ctx
-        $ctx.MailboxHasArchive = 'True'; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.ArchiveSizeMB = [decimal]$Mb
+        $ctx.MailboxHasArchive = 'True'; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.ArchiveSizeMB = (ConvertTo-StableDecimal $Mb)
         @(Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)).Count | Should -Be 0
     }
 
@@ -62340,7 +62340,7 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
                 [switch]$Dormant, [switch]$Mdo, [switch]$Blocked, [switch]$BelowThresholds
             )
             $c = New-BaseUserContext
-            $c.AnnualCost = 114.96
+            $c.AnnualCost = 114.96d
             $c.MailboxType = 'UserMailbox'
             $c.IsAdmin = $false
             $c.EmailSend = 0
@@ -62478,10 +62478,10 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
         # arm books the full annual cost. Both are pinned to their pre-Task-L values in every
         # state, so a recency-driven money regression cannot hide behind an equality check.
         It '<Arm> books <Savings> at Tier <Tier> / <Conf> in every recency state' -ForEach @(
-            @{ Arm = '030mdo';  Savings = 94.20;  Tier = 2; Conf = 'High' }
-            @{ Arm = '040mdo';  Savings = 94.20;  Tier = 2; Conf = 'High' }
-            @{ Arm = '030free'; Savings = 114.96; Tier = 1; Conf = 'High' }
-            @{ Arm = '040free'; Savings = 114.96; Tier = 1; Conf = 'High' }
+            @{ Arm = '030mdo';  Savings = 94.2d;  Tier = 2; Conf = 'High' }
+            @{ Arm = '040mdo';  Savings = 94.2d;  Tier = 2; Conf = 'High' }
+            @{ Arm = '030free'; Savings = 114.96d; Tier = 1; Conf = 'High' }
+            @{ Arm = '040free'; Savings = 114.96d; Tier = 1; Conf = 'High' }
             @{ Arm = '030blocked'; Savings = 0;   Tier = 2; Conf = 'Review' }
             @{ Arm = '040blocked'; Savings = 0;   Tier = 2; Conf = 'Review' }
             @{ Arm = '030prose';   Savings = 0;   Tier = 2; Conf = 'Review' }
@@ -62594,8 +62594,8 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
             # said "potential net savings EUR 0,00/yr" at High confidence. The house rule (the
             # PR #199/#200 zero-fork contract) is that a card booking no saving never uses the
             # booking voice. Both twins are pinned, and the non-zero path is pinned unchanged.
-            $kioskAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'EXCHANGEDESKLESS') * 12, 2)
-            $kioskAnnual | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)) `
+            $kioskAnnual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGEDESKLESS')) * 12, 2)
+            $kioskAnnual | Should -Be ([math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)) `
                 -Because 'non-vacuity: this fixture only proves the zero-net arm while the two catalogue prices match'
             foreach ($pair in @(@('030', $script:tlS030, $false), @('040', $script:tlS040, $true))) {
                 $c = New-TlCtx -State 'live' -Mdo -Dormant:$pair[2]
@@ -62611,7 +62611,7 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
             }
             # The non-zero path is untouched: a normally-priced stack still books and still says so.
             $ok = Get-TlRec -Arm '030mdo' -State 'live'
-            $ok.Savings | Should -Be 94.20
+            $ok.Savings | Should -Be 94.20d
             $ok.Text | Should -Match 'potential net savings'
             $ok.Text | Should -Not -Match 'frees nothing'
         }
@@ -62625,7 +62625,7 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
                 $r = Get-TlRec -Arm $arm -State 'stale'
                 $r.Text | Should -Match 'May be a candidate for conversion to a shared mailbox'
                 $r.Text | Should -Not -Match 'retired rather than converted'
-                $r.Savings | Should -Be 114.96 -Because "arm $arm books the full annual cost in every recency state"
+                $r.Savings | Should -Be 114.96d -Because "arm $arm books the full annual cost in every recency state"
                 (& $script:atxChip (& $script:atxRendered $r.Text)) | Should -Not -BeNullOrEmpty `
                     -Because "arm $arm must still surface its euro badge beside the offer"
             }
@@ -62744,7 +62744,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
         function script:New-Sw1025Ctx {
             $ctx = New-BaseUserContext
             $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
-            $ctx.SkuList = @('SPE_E3'); $ctx.AnnualCost = 400; $ctx.MonthlyCost = 33.33
+            $ctx.SkuList = @('SPE_E3'); $ctx.AnnualCost = 400; $ctx.MonthlyCost = 33.33d
             return $ctx
         }
         function script:New-Sw1210Ctx {
@@ -63949,7 +63949,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $s120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
             $c = New-BaseUserContext
             $c.SkuList = @('EXCHANGEENTERPRISE')
-            $c.MonthlyCost = 6.90; $c.AnnualCost = 82.80
+            $c.MonthlyCost = 6.9d; $c.AnnualCost = 82.8d
             $c.EmailTotal = 50; $c.EmailSend = 20; $c.EmailReceive = 30; $c.EmailIntensity = 'Low'
             $c.MailboxSizeMB = 500
             $c.EmailApp = New-Sb2EmailApp
@@ -63978,11 +63978,11 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             # contradicting activity the block runs exactly as before; on this multi-SKU
             # base fixture the residual arm books whole-stack minus the prior's claimed
             # figure -- both sides price-derived, decimal throughout.
-            $claimVal = [decimal]([math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+            $claimVal = (ConvertTo-StableDecimal ([math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)))
             $claim = New-B2wClaim -Tag 'EXO_RIGHTSIZE' -Sku 'EXCHANGEENTERPRISE' -Savings $claimVal
             $r = @(Invoke-Scenarios -Scenarios @($claim, $script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
-            $expected = [decimal]([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) - $claimVal
+            $expected = (ConvertTo-StableDecimal ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))) - $claimVal
             $r[0].Savings | Should -Be $expected
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -Match 'is not counted twice'
@@ -65919,7 +65919,7 @@ Describe 'Scenario evaluation -- 030 BF-PSTN: every money-bearing exit' {
             $c.IsDormant = $false; $c.HasAnyActivity = $false
             $c.MailboxType = 'UserMailbox'
             $c.IsAdmin = $false
-            $c.AnnualCost = 588.48
+            $c.AnnualCost = 588.48d
             $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
             $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
             $c.NiSignatureVerdict = $Verdict
@@ -65990,7 +65990,7 @@ Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured 
         function script:New-DormantPhoneCtx {
             param([string[]]$Skus = @('MCOEV','SPB'))
             $c = New-BaseUserContext
-            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48d
             $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
             $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
             $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
@@ -66002,7 +66002,7 @@ Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured 
             $c = New-BaseUserContext
             $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
             $c.IsDormant = $false; $c.HasAnyActivity = $false
-            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48d
             $c.EmailSend = 0; $c.EmailReceive = 0
             $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
             $c.SkuList = $Skus
@@ -66072,7 +66072,7 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
         $c = New-BaseUserContext
         $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
         $c.IsDormant = $false; $c.HasAnyActivity = $false
-        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48d
         $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
         $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
         $c.SkuList = @('MCOEV','SPB')
@@ -66090,7 +66090,7 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
         $c = New-BaseUserContext
         $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
         $c.IsDormant = $false; $c.HasAnyActivity = $false
-        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48d
         $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
         $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
         $c.SkuList = @('MCOEV','SPB')
@@ -66103,7 +66103,7 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
     }
     It '040: the retained card has Savings EXACTLY 0' {
         $c = New-BaseUserContext
-        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48d
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
         $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
         $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
@@ -66113,7 +66113,7 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
     }
     It '040: a suite-bundled phone line is hedged too (SkuList alone would miss it)' {
         $c = New-BaseUserContext
-        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48d
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
         $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
         $c.HasAnyActivity = $false
@@ -66161,7 +66161,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
             $c = New-BaseUserContext
             $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
             $c.IsDormant = $false; $c.HasAnyActivity = $false
-            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48d
             $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
             $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
             $c.MdoCoverageNonBuiltIn = $mdo
@@ -66180,7 +66180,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
     It '040: no savings badge survives on any hedged arm (generic and admin)' {
         foreach ($isAdmin in @($false, $true)) {
             $c = New-BaseUserContext
-            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48d
             $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $isAdmin
             # EmailReceive/MailboxSizeMB are LOAD-BEARING: they put the non-admin case on
             # the distribution-shape conversion branch, the ONLY 040 branch that emits the
@@ -66236,7 +66236,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
         $c.IsDormant = $false; $c.HasAnyActivity = $false
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
-        $c.AnnualCost = 20.76; $c.MonthlyCost = 1.73      # Kiosk-only: nets to exactly 0
+        $c.AnnualCost = 20.76d; $c.MonthlyCost = 1.73d      # Kiosk-only: nets to exactly 0
         $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
         $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
         $c.MdoCoverageNonBuiltIn = $true
@@ -66257,7 +66257,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         # old predicate -- and close with "consider whether converting to a dedicated
         # Workload Identity is appropriate", which would take the phone line with it.
         $c = New-BaseUserContext
-        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48d
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $true
         $c.AdminRolesDisplay = 'Global Reader'
         # Without this the branch order yields DORMANT_ADMIN, not AUTOMATION_ACCOUNT, so
@@ -66288,7 +66288,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         # be zeroed, demoted and caveated like any other concluding card. No test covered
         # it until review pointed that out.
         $c = New-BaseUserContext
-        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48d
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $true
         $c.AdminRolesDisplay = 'Global Reader'
         $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
@@ -66314,7 +66314,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         # clearlyActive suppression, or STALE_SIGNIN is never emitted.
         $c = New-BaseUserContext
         $c.IsDormant = $true; $c.DaysSinceSignIn = 400
-        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48d
         $c.EmailSend = 5; $c.EmailReceive = 0; $c.TeamsTotal = 0
         $c.HasAnyActivity = $true; $c.SkuList = @('MCOEV','SPB')
         $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
@@ -66328,7 +66328,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         # 040 previously had no cause pin at all -- it would have passed with the cause
         # hardcoded to one wording for every gap.
         $c = New-BaseUserContext
-        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48d
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
         $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
         $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
@@ -66425,7 +66425,7 @@ Describe 'A suite swap needs a suite to swap -- add-on-only stacks are not offer
             param([string[]]$Skus)
             $c = New-BaseUserContext
             $c.SkuList = $Skus
-            $c.MonthlyCost = 29.30; $c.AnnualCost = 351.60
+            $c.MonthlyCost = 29.3d; $c.AnnualCost = 351.6d
             $c.DaysSinceSignIn = 7; $c.LastSignIn = '2026-08-25'; $c.SignInDataLoaded = $true
             $c.MailboxType = ''
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
@@ -66790,7 +66790,7 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
         $t = New-Cap190Tenant 300
         $t.AppsEntToBizEligible = $true
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67
+        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67d
         $ctx.MailboxType = 'UserMailbox'
         $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $ctx -TenantContext $t)
         $card = @($r | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' })
@@ -66807,7 +66807,7 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
         $t = New-Cap190Tenant 100
         $t.AppsEntToBizEligible = $true
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67
+        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67d
         $ctx.MailboxType = 'UserMailbox'
         $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $ctx -TenantContext $t)
         $card = @($r | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' })
@@ -66820,7 +66820,7 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
         # Scope control. E3_TO_E1 moves inside the Enterprise family, so the Business cap has
         # no bearing on it; blocking it would withdraw a valid saving for an unrelated reason.
         $c = New-BaseUserContext
-        $c.SkuList = @('ENTERPRISEPACK'); $c.AnnualCost = 400; $c.MonthlyCost = 33.33
+        $c.SkuList = @('ENTERPRISEPACK'); $c.AnnualCost = 400; $c.MonthlyCost = 33.33d
         $c.MailboxType = 'UserMailbox'; $c.MailboxSizeMB = 1000
         # UsesWeb + M365App + no desktop is the branch gate (190:291). Without them the fixture
         # produced ZERO cards and the foreach below passed trivially -- proven vacuous by a
@@ -66877,8 +66877,8 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         param([string[]]$SkuList = @('POWER_BI_PRO'))
         $ctx = New-BaseUserContext
         $ctx.SkuList = $SkuList
-        $ctx.AnnualCost = 145.20
-        $ctx.MonthlyCost = 12.10
+        $ctx.AnnualCost = 145.2d
+        $ctx.MonthlyCost = 12.1d
         $ctx.LicenseAssignmentPath = 'Direct'
         $ctx.LicenseGroups = ''
         # A6: the per-SKU group map the cards now read. Empty by default so the direct-only
@@ -70708,7 +70708,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             }
         }
         It 'SPB (the two remaining reference cards): Business Premium licenses the archive and the CHEAPER Plan 1 + Archiving option is named with its delta as prose' {
-            $delta = [decimal](Get-SkuMonthlyPrice 'SPB') - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+            $delta = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPB')) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
             $delta | Should -BeGreaterThan 0
             foreach ($mb in @(554.8, 53.9)) {
                 $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB') -Mb $mb -MdoScope -Disabled @('MCOSTANDARD')) (New-B2ArchiveTenant -Disabled @('MCOSTANDARD'))
@@ -70723,7 +70723,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             # option sentence now has -- so it moved to the floor Describe at the foot of this
             # file, where it pins the ABSENCE of the sentence.
             foreach ($src in @('SPE_E3')) {
-                $delta = [decimal](Get-SkuMonthlyPrice $src) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+                $delta = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $src)) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
                 $delta | Should -BeGreaterOrEqual 1 -Because 'the option renders only at or above the EUR 1.00/mo floor'
                 $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @($src)) (New-B2ArchiveTenant)
                 $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName $src) it holds licenses that archive. Keeping that license keeps the archive."))
@@ -70760,7 +70760,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             } finally { $script:minimalSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = $orig }
         }
         It 'CONTROL: the same Plan 2 + Archiving add-on stack fully priced names the cheaper Plan 1 + Archiving option with the stack delta' {
-            $delta = [decimal]((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON')) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+            $delta = (ConvertTo-StableDecimal ((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'))) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
             $delta | Should -BeGreaterThan 0
             $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
             $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the licenses it holds."))
@@ -70771,7 +70771,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             try {
                 $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE'] = 0
                 $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
-                $delta = [decimal](Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
+                $delta = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPB')) - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
                 $rec.Text | Should -Match ([regex]::Escape("Consider an Exchange Online Plan 2 ($script:b2Eur$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2', [cultureinfo]::InvariantCulture))/mo), which would cost about $script:b2Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less"))
                 $rec.Text | Should -Not -Match 'Archiving add-on'
                 $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
@@ -71505,7 +71505,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
         # exactly as 030 builds it (the byte-identity control below compares against it).
         $script:t4MasterOutOfBand = {
             param([int]$Receive, [decimal]$Annual)
-            $mdo = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE'); $mdoYr = [math]::Round($mdo * 12, 2); $net = [math]::Round($Annual - $mdoYr, 2)
+            $mdo = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')); $mdoYr = [math]::Round($mdo * 12, 2); $net = [math]::Round($Annual - $mdoYr, 2)
             "No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in. The receive-only profile (0 sent, $Receive received, no other workload activity) matches a mailbox used only to receive mail. Received mail alone does not set Exchange's last-activity date; only sending or reading does, so the date of last real use is unknown. Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $script:t4Eur$($Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr). Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($script:t4Eur$($mdo.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $script:t4Eur$($mdoYr.ToString('N2', [cultureinfo]::InvariantCulture))/yr), netting approximately $script:t4Eur$($net.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Workload activity (last 90d): 0 emails sent, $Receive received; Teams 0; OneDrive 0; SharePoint 0."
         }
 
@@ -71515,7 +71515,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             param([string[]]$Skus)
             $c = New-BaseUserContext
             $c.SkuList = $Skus; $c = Set-CtxEffectiveFromRows -Ctx $c
-            $c.MonthlyCost = 2.73; $c.AnnualCost = 32.76
+            $c.MonthlyCost = 2.73d; $c.AnnualCost = 32.76d
             $c.DaysSinceSignIn = 8; $c.LastSignIn = '2026-08-26'; $c.SignInDataLoaded = $true
             $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'; $c.MailboxSizeMB = 3.8
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
@@ -71550,12 +71550,12 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             return $r[0]
         }
         $script:t4MdoLead = 'Account is disabled and converted to a shared mailbox, protected by 2 Defender for Office 365 policies. A license is needed to maintain this protection.'
-        $script:t4MdoAnnual = [math]::Round(([decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+        $script:t4MdoAnnual = [math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'ATP_ENTERPRISE'))) * 12, 2)
 
         # -- B8: 176's PBI_VIEWER_BLOCKED on a shared-capacity workspace (the reference rows).
         function script:New-T4PbiCtx {
             $c = New-BaseUserContext
-            $c.SkuList = @('POWER_BI_PRO'); $c.AnnualCost = 145.20; $c.MonthlyCost = 12.10
+            $c.SkuList = @('POWER_BI_PRO'); $c.AnnualCost = 145.2d; $c.MonthlyCost = 12.1d
             $c.LicenseAssignmentPath = 'Direct'; $c.LicenseGroups = ''; $c.LicenseGroupsBySku = @{}
             return $c
         }
@@ -71588,7 +71588,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             $r[0].Savings | Should -Be 0
             return $r[0]
         }
-        $script:t4OptionCost = [decimal]((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+        $script:t4OptionCost = (ConvertTo-StableDecimal ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE')))
     }
 
     Context 'B6 -- the in-band ONBOARDING_WATCH card states the account age and offers no conversion' {
@@ -71605,16 +71605,16 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             $rec = Get-T4Band (New-T4BandCtx -Days 400)
             $rec.Tag | Should -Be 'NEVER_SIGNED_IN'
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -BeExactly (& $script:t4MasterOutOfBand -Receive 1 -Annual ([decimal]62.76))
+            $rec.Text | Should -BeExactly (& $script:t4MasterOutOfBand -Receive 1 -Annual (62.76d))
             $rec.Text | Should -Not -Match 'days old'
         }
         It 'the second reference shape (SPB, 40 days, 3 received) leads with its own age and drops its EUR 229.20 offer; at 400 days the offer is back, byte-identical' {
             $inb = Get-T4Band (New-T4BandCtx -Skus @('SPB') -Monthly 19.10 -Days 40 -Receive 3 -Mb 2)
             $inb.Text | Should -Match ('^' + [regex]::Escape((& $script:t4BandLead 40)) + 'No interactive sign-in on record')
             $inb.Text | Should -Not -Match 'free the license'
-            $inb.Text | Should -Not -Match ([regex]::Escape("$script:t4Eur$(([decimal]229.20).ToString('N2', [cultureinfo]::InvariantCulture))"))
+            $inb.Text | Should -Not -Match ([regex]::Escape("$script:t4Eur$((229.2d).ToString('N2', [cultureinfo]::InvariantCulture))"))
             $out = Get-T4Band (New-T4BandCtx -Skus @('SPB') -Monthly 19.10 -Days 400 -Receive 3 -Mb 2)
-            $out.Text | Should -BeExactly (& $script:t4MasterOutOfBand -Receive 3 -Annual ([decimal]229.20))
+            $out.Text | Should -BeExactly (& $script:t4MasterOutOfBand -Receive 3 -Annual (229.2d))
         }
         It 'the in-band splice is a real sentence boundary -- the recency fact is followed directly by "Review account usage."' {
             # The recency helper returns a trailing space by contract; in band nothing follows
@@ -71734,7 +71734,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             $rec = Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23)
             $rec.Text | Should -BeExactly "$script:t4MdoLead The standalone Defender for Office 365 P1 it holds keeps that protection; consider whether the other licenses on this account are still needed."
             $rec.Text | Should -Not -Match 'Consider replacing'
-            $rec.Savings | Should -Be ([math]::Round([decimal]62.76 - $script:t4MdoAnnual, 2))
+            $rec.Savings | Should -Be ([math]::Round(62.76d - $script:t4MdoAnnual, 2))
             $rec.Savings | Should -Be ([decimal]42.00) -Because 'the reference row booked 42.00 before T4 and the retained add-on nets to the same figure'
         }
         It 'ATP_ENTERPRISE alone: the held add-on is the only license, nothing is proposed for removal, Savings 0' {
@@ -71749,17 +71749,17 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             # identical to the replacement netting BY ARITHMETIC (same partnumber, same price
             # row), so it is pinned as "annual minus the held add-on", never "annual".
             $rec = Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23)
-            $rec.Savings | Should -Not -Be ([decimal]62.76)
-            $rec.Savings | Should -Be ([math]::Round([decimal]62.76 - $script:t4MdoAnnual, 2))
+            $rec.Savings | Should -Not -Be (62.76d)
+            $rec.Savings | Should -Be ([math]::Round(62.76d - $script:t4MdoAnnual, 2))
             $suite = Get-T4Mdo (New-T4MdoCtx @('SPE_E3', 'ATP_ENTERPRISE') -Monthly 35.06)
             $suite.Text | Should -Match 'The standalone Defender for Office 365 P1 it holds keeps that protection; consider whether the other licenses'
-            $suite.Savings | Should -Be ([math]::Round([decimal]420.72 - $script:t4MdoAnnual, 2))
+            $suite.Savings | Should -Be ([math]::Round(420.72d - $script:t4MdoAnnual, 2))
         }
         It 'CONTROL: a suite-only holder (MDO via the suite) keeps the pre-T4 replacement sentence and netting byte for byte' {
             $rec = Get-T4Mdo (New-T4MdoCtx @('SPE_E3') -Monthly 33.33 -Mb 5000)
-            $mdo = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+            $mdo = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'ATP_ENTERPRISE'))
             $rec.Text | Should -BeExactly "$script:t4MdoLead Consider replacing with a standalone Defender for Office 365 P1 add-on ($script:t4Eur$($mdo.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $script:t4Eur$($script:t4MdoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
-            $rec.Savings | Should -Be ([math]::Round([decimal]399.96 - $script:t4MdoAnnual, 2))
+            $rec.Savings | Should -Be ([math]::Round(399.96d - $script:t4MdoAnnual, 2))
         }
         It 'the OneDrive removal warning follows the removal advice: kept beside "the other licenses", dropped when nothing is removed, kept on the replacement arm' {
             (Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23 -OdMb 5000)).Text | Should -Match 'IMPORTANT: this account has OneDrive data'
@@ -71776,7 +71776,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
 
     Context 'B2 follow-up -- the archive arm names its cheaper option only at or above EUR 1.00/mo' {
         It 'Business Basic (delta EUR 0.27): the archive is kept by the held license and no option is named' {
-            $delta = [decimal](Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') - $script:t4OptionCost
+            $delta = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')) - $script:t4OptionCost
             $delta | Should -BeGreaterThan 0 -Because 'non-vacuity: without the floor the option would render'
             $delta | Should -BeLessThan 1 -Because 'non-vacuity: this delta must sit under the floor'
             $rec = Get-T4Archive (New-T4ArchiveCtx @('O365_BUSINESS_ESSENTIALS'))
@@ -71784,7 +71784,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             $rec.Text | Should -Not -Match 'would cost about'
         }
         It 'Exchange Online Plan 2 (delta EUR 0.80): same -- under the floor, no option' {
-            $delta = [decimal](Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - $script:t4OptionCost
+            $delta = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) - $script:t4OptionCost
             $delta | Should -BeGreaterThan 0
             $delta | Should -BeLessThan 1
             $rec = Get-T4Archive (New-T4ArchiveCtx @('EXCHANGEENTERPRISE'))
@@ -71793,7 +71793,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
         }
         It 'CONTROL: Business Premium (EUR 13.00) and Microsoft 365 E3 (EUR 33.57) still name the option with their delta' {
             foreach ($src in @('SPB', 'SPE_E3')) {
-                $delta = [decimal](Get-SkuMonthlyPrice $src) - $script:t4OptionCost
+                $delta = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $src)) - $script:t4OptionCost
                 $delta | Should -BeGreaterOrEqual 1
                 $rec = Get-T4Archive (New-T4ArchiveCtx @($src))
                 $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:t4Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the license it holds."))
@@ -71881,8 +71881,8 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPB')
             $ctx.LicenseFriendly = 'Microsoft 365 Business Premium'
-            $ctx.AnnualCost = 229.20
-            $ctx.MonthlyCost = 19.10
+            $ctx.AnnualCost = 229.2d
+            $ctx.MonthlyCost = 19.1d
             # BF-162 fixture contract: a real SPB holder's effective set carries the
             # partnumber plus every enabled plan of its own suiteIncludes row.
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -71930,7 +71930,7 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         # Derived from the price list, never a literal 33.84: SPB minus its no-Teams twin,
         # the same arithmetic 090 does at 090:289-303.
         $script:t1NoTeamsAnnual = [math]::Round(
-            (([decimal](Get-SkuMonthlyPrice 'SPB')) - ([decimal](Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)'))) * 12, 2)
+            (((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPB'))) - ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)')))) * 12, 2)
         $script:t1NoTeamsAnnual | Should -BeGreaterThan 0 -Because 'a zero delta would make every "090 fired with money" assertion below vacuous'
     }
 
@@ -72247,7 +72247,7 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue -Because 'the explicit hand-off 150 keys on'
         $na[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue `
             -Because 'the hatch STAYS -- Test-AnyFullRemovalClaimed reads its presence as "the licence stays", which 110s ComplianceCost and 170/210s quota cards depend on'
-        [decimal]$na[0].Metadata['NoActRightsizeSave'] | Should -Be 0
+        (ConvertTo-StableDecimal $na[0].Metadata['NoActRightsizeSave']) | Should -Be 0
 
         $cpc = @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') })
         $cpc.Count | Should -Be 1 -Because 'the Cloud PC has to be assessed by somebody -- being claimed by nobody is the defect this test exists for'
@@ -72372,7 +72372,7 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $na[0].Tier     | Should -Be 1 -Because 'the booked arm relies on OutputWriters Tier-1 exact-figure hatch'
         $na[0].Priority | Should -Be 50 -Because 'a card that books the rows money keeps the primary slot'
         $na[0].Metadata.ContainsKey('CpcSeatReleased') | Should -BeFalse -Because 'only the no-cheaper-target arm releases the seat'
-        [decimal]$na[0].Metadata['NoActRightsizeSave'] | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $na[0].Metadata['NoActRightsizeSave']) | Should -BeGreaterThan 0
         # Derived, never a literal: the stack minus the retained Cloud PC minus the E3 target.
         $expected = [math]::Round((($ctx.MonthlyCost - $script:r2CpcMonthly) - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
         $na[0].Savings | Should -Be $expected
@@ -72847,7 +72847,7 @@ Describe 'Same-seat sweep 2026-09-03 -- a shared-mailbox conversion claim silenc
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
@@ -73131,7 +73131,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 020s shared-mailbox removal silences the
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
@@ -73250,7 +73250,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
@@ -73288,7 +73288,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         # silence in (b) proves nothing.
         $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
         $alone.Count | Should -Be 1 -Because "$Name has to fire on this retained shared mailbox on its own"
-        $alone[0].Savings | Should -Be ([decimal]$Expect) -Because 'the figure is the one the 2026-09-06 arm table measured'
+        $alone[0].Savings | Should -Be ((ConvertTo-StableDecimal $Expect)) -Because 'the figure is the one the 2026-09-06 arm table measured'
 
         # (b) the closure: 020 retains at 0, 025 books the whole-account downgrade and stamps
         # every priced licence, and the consumer goes silent.
@@ -73343,7 +73343,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $suiteOnly = @(Invoke-Scenarios -Scenarios @((New-B2wClaim -Tag 'NON_HUMAN_PREMIUM' -Sku 'SPE_E5'), $consumer) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
         $live = @($suiteOnly | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
         $live.Count | Should -Be 1 -Because 'the claim names the suite, and this card is about the standalone add-on beside it'
-        $live[0].Savings | Should -Be ([decimal]52.20)
+        $live[0].Savings | Should -Be (52.2d)
 
         $addOnClaimed = @(Invoke-Scenarios -Scenarios @((New-B2wClaim -Tag 'NON_HUMAN_PREMIUM' -Sku 'MDATP_XPLAT'), $consumer) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
         @($addOnClaimed | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
@@ -73378,15 +73378,15 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
 
         $member = New-NhpCtx -Skus @('SPE_E5', 'MDATP_XPLAT') -Oversize
-        $member.AnnualCost | Should -Be ([decimal]784.68) -Because 'derived: Microsoft 365 E5 61.04 plus Defender for Endpoint P2 4.35, annualised'
+        $member.AnnualCost | Should -Be (784.68d) -Because 'derived: Microsoft 365 E5 61.04 plus Defender for Endpoint P2 4.35, annualised'
         $mRecs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $member -TenantContext $tenant)
         @($mRecs | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
         $mClaim = @($mRecs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
         $mClaim.Count | Should -Be 1
-        $mClaim[0].Savings | Should -Be ([decimal]701.88) -Because 'derived: the 65.39/mo stack less Exchange Online Plan 2 at 6.90, annualised'
+        $mClaim[0].Savings | Should -Be (701.88d) -Because 'derived: the 65.39/mo stack less Exchange Online Plan 2 at 6.90, annualised'
         $mRow = Build-UserRow -Context $member -Recommendations $mRecs `
                     -PrimaryCategory (Get-PrimaryCategory -Results $mRecs) -SkuInventoryData $nhpInv
-        [decimal]$mRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]701.88) `
+        (ConvertTo-StableDecimal $mRow.'Estimated Annual Savings (EUR)') | Should -Be (701.88d) `
             -Because 'the row is the downgrade route alone -- it was 754.08, the route plus the add-on card, before this stand-down'
 
         # The same seat held by a GUEST. 125-GuestReview runs at Priority 125, after 025, so it
@@ -73399,7 +73399,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         @($gRecs | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
         $gClaim = @($gRecs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
         $gClaim.Count | Should -Be 1
-        $gClaim[0].Savings | Should -Be ([decimal]701.88)
+        $gClaim[0].Savings | Should -Be (701.88d)
         $gGuest = @($gRecs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $gGuest.Count | Should -Be 1
         # REBASELINED 2026-09-07 (the Exchange-leg release): the guest increment beside 025's
@@ -73413,9 +73413,9 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $gGuest[0].Text | Should -Match '701[.,]88.*701[.,]88' -Because 'the increment-zero sentence names both figures'
         $gRow = Build-UserRow -Context $guest -Recommendations $gRecs `
                     -PrimaryCategory (Get-PrimaryCategory -Results $gRecs) -SkuInventoryData $nhpInv
-        [decimal]$gRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]701.88) `
+        (ConvertTo-StableDecimal $gRow.'Estimated Annual Savings (EUR)') | Should -Be (701.88d) `
             -Because 'the row is the downgrade route alone -- it read 742.68 (701.88 + the 40.80 gap) before the leg followed the mailbox, and 784.68 on master before the 230/200/232 stand-down'
-        [decimal]$gRow.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $guest.AnnualCost
+        (ConvertTo-StableDecimal $gRow.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $guest.AnnualCost
     }
 
     It 'the member population survives: a member user with the Defender plan disabled keeps 230s review card' {
@@ -73438,7 +73438,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             -Because '025s entry gate is IsSharedMailbox, so a member seat is untouched by the whole class'
         $keep = @($recs | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
         $keep.Count | Should -Be 1 -Because 'this is the SIG-03 review card, and it is the member population the stand-down must not reach'
-        $keep[0].Savings | Should -Be ([decimal]52.20)
+        $keep[0].Savings | Should -Be (52.2d)
         $keep[0].Confidence | Should -Be 'Review' -Because 'the disabled plan is what 070 skips on and what makes this the surviving member card'
     }
 
@@ -73498,7 +73498,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be 0 `
             -Because 'non-vacuity on the catalogue fact this whole It rests on: the suite has no price row'
         $ctx = New-NhpCtx -Skus $skus -Oversize
-        $ctx.AnnualCost | Should -Be ([decimal]109.68) -Because 'derived: the unpriced suite contributes nothing, so the account costs the P2 alone'
+        $ctx.AnnualCost | Should -Be (109.68d) -Because 'derived: the unpriced suite contributes nothing, so the account costs the P2 alone'
 
         $chain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context $ctx -TenantContext $tenant)
         $retain = @($chain | Where-Object { $_.Tag -like 'SHARED_MAILBOX*' })
@@ -73515,7 +73515,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $claim[0].Text | Should -Not -Match 'Potential savings' -Because 'a booking-voice money line on a Savings-0 card is the zero-fork defect'
         $addOn = @($chain | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
         $addOn.Count | Should -Be 1 -Because 'the honest reclaim on this seat is 230s, and it is the LARGER of the two figures'
-        $addOn[0].Savings | Should -Be ([decimal]109.68)
+        $addOn[0].Savings | Should -Be (109.68d)
 
         # CONTROL: give the suite a price and every one of those answers flips.
         $originalSuite = $script:minimalSkuData.MonthlyPrices['SPE_E5_CALLINGMINUTES']
@@ -73524,7 +73524,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $ctl = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
             $ctlClaim = @($ctl | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
             $ctlClaim.Count | Should -Be 1
-            $ctlClaim[0].Savings | Should -Be ([decimal]759.36) -Because 'derived: (61.04 + 9.14 - 6.90) x 12'
+            $ctlClaim[0].Savings | Should -Be (759.36d) -Because 'derived: (61.04 + 9.14 - 6.90) x 12'
             $ctlClaim[0].Confidence | Should -Be 'High'
             foreach ($ps in $skus) { $ctlClaim[0].Metadata.FlaggedSkus | Should -Contain $ps }
             @($ctl | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
@@ -73548,12 +73548,12 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be 0 -Because 'non-vacuity: the mixed case needs one suite genuinely unpriced'
         (Get-SkuMonthlyPrice 'SPE_E5') | Should -BeGreaterThan 0 -Because 'and one genuinely priced'
         $ctx = New-NhpCtx -Skus $skus -Oversize
-        $ctx.AnnualCost | Should -Be ([decimal]842.16) -Because 'derived: 61.04 + 9.14 annualised, the unpriced suite adding nothing'
+        $ctx.AnnualCost | Should -Be (842.16d) -Because 'derived: 61.04 + 9.14 annualised, the unpriced suite adding nothing'
 
         $chain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context $ctx -TenantContext $tenant)
         $claim = @($chain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
         $claim.Count | Should -Be 1
-        $claim[0].Savings | Should -Be ([decimal]759.36) -Because 'derived: (61.04 + 9.14 - 6.90) x 12 -- the priced part, a lower bound on the real figure'
+        $claim[0].Savings | Should -Be (759.36d) -Because 'derived: (61.04 + 9.14 - 6.90) x 12 -- the priced part, a lower bound on the real figure'
         $claim[0].Confidence | Should -Be 'High'
         (@($claim[0].Metadata.FlaggedSkus) | Sort-Object) -join ',' | Should -Be 'AAD_PREMIUM_P2,SPE_E5' `
             -Because 'the stamp names exactly the priced licences the figure consumed, never the unpriced suite'
@@ -73562,12 +73562,12 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $claim[0].Text | Should -Match 'Potential savings' -Because 'this is the BOOKED arm, so the money line renders and chips'
         @($chain | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
             -Because 'the P2 reclaim is genuinely inside this figure, and 759.36 -ge 109.68 is why standing 230 down is correct here'
-        ([decimal]759.36) | Should -BeGreaterOrEqual ([decimal]109.68) -Because 'the written reason above, asserted rather than left as prose'
+        (759.36d) | Should -BeGreaterOrEqual (109.68d) -Because 'the written reason above, asserted rather than left as prose'
         $nhpInv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
         $row = Build-UserRow -Context $ctx -Recommendations $chain `
                     -PrimaryCategory (Get-PrimaryCategory -Results $chain) -SkuInventoryData $nhpInv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]759.36)
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (759.36d)
 
         # CONTROL: with the OTHER suite unpriced too the seat is the all-unpriced case, which
         # takes the zero arm and renders ITS sentence instead -- never both. 070 is in this
@@ -73585,7 +73585,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $ctlClaim[0].Text | Should -Match 'No price is listed for' -Because 'it states the all-unpriced fact instead'
             $dup = @($ctl | Where-Object { $_.Tag -eq 'DUPLICATE' })
             $dup.Count | Should -Be 1 -Because '025 claims nothing there, so 070 runs and reclaims the add-on'
-            $dup[0].Savings | Should -Be ([decimal]109.68)
+            $dup[0].Savings | Should -Be (109.68d)
         } finally {
             if ($null -eq $originalE5) { $script:minimalSkuData.MonthlyPrices.Remove('SPE_E5') }
             else { $script:minimalSkuData.MonthlyPrices['SPE_E5'] = $originalE5 }
@@ -73609,7 +73609,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             -Because 'non-vacuity on the precondition: this pair only exists because the unpriced suite makes 025 book nothing'
         $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
         $dup.Count | Should -Be 1
-        $dup[0].Savings | Should -Be ([decimal]104.40)
+        $dup[0].Savings | Should -Be (104.4d)
         $dup[0].Metadata.FlaggedSkus | Should -Contain 'MCOEV' -Because 'the guard reads THIS stamp'
         @($chain | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }) | Should -BeNullOrEmpty `
             -Because 'a downgrade of the licence 070 already books for removal is void advice and a second figure on it'
@@ -73617,7 +73617,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $ctl = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $s105) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
         $rs = @($ctl | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' })
         $rs.Count | Should -Be 1 -Because 'the same seat with no 070 claim keeps the rightsize -- the guard keys on the stamp, not the shape'
-        $rs[0].Savings | Should -Be ([decimal]74.40) -Because 'derived: Teams Phone 8.70 less Teams Shared Devices 2.50, annualised'
+        $rs[0].Savings | Should -Be (74.4d) -Because 'derived: Teams Phone 8.70 less Teams Shared Devices 2.50, annualised'
     }
 }
 
@@ -73677,7 +73677,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
@@ -73732,7 +73732,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         $alone = @(Invoke-Scenarios -Scenarios @($script:p2g232) -Context (New-P2gCtx -Skus @($Suite, 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
         $b = @($alone | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
         $b.Count | Should -Be 1 -Because 'with no prior claim in the chain, Check 2 still consolidates'
-        $b[0].Savings | Should -Be ([decimal]58.08) -Because 'derived: P2 9.14 + Governance 6.10 less the Entra Suite 10.40, annualised'
+        $b[0].Savings | Should -Be (58.08d) -Because 'derived: P2 9.14 + Governance 6.10 less the Entra Suite 10.40, annualised'
         $b[0].Confidence | Should -Be 'High'
     }
 
@@ -73744,7 +73744,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @($Suite, 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
         $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
         $dup.Count | Should -Be 1 -Because 'non-vacuity: the stand-down only exists when 070 claims'
-        $dup[0].Savings | Should -Be ([decimal]109.68) -Because 'derived: the standalone Entra ID P2 at 9.14, annualised'
+        $dup[0].Savings | Should -Be (109.68d) -Because 'derived: the standalone Entra ID P2 at 9.14, annualised'
         @($dup[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2' -Because 'the guard reads THIS stamp'
         @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty `
             -Because 'a consolidation of a licence another card already books for removal is void advice and a second figure on it'
@@ -73754,7 +73754,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'Microsoft_Entra_ID_Governance')) -TenantContext (New-P2gTenant))
         $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
         $dup.Count | Should -Be 1
-        $dup[0].Savings | Should -Be ([decimal]109.68)
+        $dup[0].Savings | Should -Be (109.68d)
         @($dup[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
         @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
     }
@@ -73765,12 +73765,12 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E3', 'AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
         $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
         $dup.Count | Should -Be 1 -Because 'non-vacuity: 070 has to claim SOMETHING for the SKU-precision to be tested'
-        $dup[0].Savings | Should -Be ([decimal]76.92) -Because 'derived: Entra ID P1 at 6.41, annualised'
+        $dup[0].Savings | Should -Be (76.92d) -Because 'derived: Entra ID P1 at 6.41, annualised'
         @($dup[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM'
         @($dup[0].Metadata.FlaggedSkus) | Should -Not -Contain 'AAD_PREMIUM_P2' -Because 'the P2 is NOT claimed on this seat'
         $b = @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
         $b.Count | Should -Be 1 -Because 'a claim on a different licence says nothing about this one'
-        $b[0].Savings | Should -Be ([decimal]58.08)
+        $b[0].Savings | Should -Be (58.08d)
         $b[0].Confidence | Should -Be 'High'
         $b[0].Text | Should -Match 'Potential savings' -Because 'and it books in the booking voice'
     }
@@ -73781,7 +73781,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         $rev = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE_REVIEW' })
         $rev.Count | Should -Be 1
         $rev[0].Confidence | Should -Be 'Review'
-        $rev[0].Savings | Should -Be ([decimal]109.68) -Because 'the Review branch books the same figure and carries the same stamp'
+        $rev[0].Savings | Should -Be (109.68d) -Because 'the Review branch books the same figure and carries the same stamp'
         @($rev[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
         @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
     }
@@ -73791,7 +73791,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         @($chain | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 1 -Because 'non-vacuity: the stub fired'
         $b = @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
         $b.Count | Should -Be 1 -Because 'the term is scoped to the two tags that book money; a verify-first note is not a claim'
-        $b[0].Savings | Should -Be ([decimal]58.08)
+        $b[0].Savings | Should -Be (58.08d)
         $b[0].Confidence | Should -Be 'High'
     }
 
@@ -73804,7 +73804,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
         $intune = @($chain | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
         $intune.Count | Should -Be 1 -Because 'the term lives on Check 2 alone -- a scenario-level return would take this card with it'
-        $intune[0].Savings | Should -Be ([decimal]104.40) -Because 'derived: the Intune Suite at 8.70, annualised'
+        $intune[0].Savings | Should -Be (104.4d) -Because 'derived: the Intune Suite at 8.70, annualised'
         @($intune[0].Metadata.FlaggedSkus) | Should -Contain 'INTUNE_SUITE'
     }
 
@@ -73812,7 +73812,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
         $chain = @(Invoke-Scenarios -Scenarios @($script:p2g200, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
         $p2 = @($chain | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' })
         $p2.Count | Should -Be 1 -Because 'non-vacuity: 200 fires on a P1-bundling suite'
-        $p2[0].Savings | Should -Be ([decimal]32.76)
+        $p2[0].Savings | Should -Be (32.76d)
         $b = @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
         $b.Count | Should -Be 1 -Because 'a downgrade leaves the Governance + P1 stack intact, so the card stays (BF-016) -- a merged, scenario-level term would delete it'
         $b[0].Savings | Should -Be 0
@@ -73828,23 +73828,23 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
 
         $a = New-P2gCtx -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
-        $a.AnnualCost | Should -Be ([decimal]915.36) -Because 'derived: 61.04 + 9.14 + 6.10, annualised'
+        $a.AnnualCost | Should -Be (915.36d) -Because 'derived: 61.04 + 9.14 + 6.10, annualised'
         $aRecs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $a -TenantContext $tenant)
-        @($aRecs | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -eq 109.68 }).Count | Should -Be 1
+        @($aRecs | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -eq 109.68d }).Count | Should -Be 1
         @($aRecs | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
         $aRow = Build-UserRow -Context $a -Recommendations $aRecs `
                     -PrimaryCategory (Get-PrimaryCategory -Results $aRecs) -SkuInventoryData $inv
-        [decimal]$aRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]186.96) `
+        (ConvertTo-StableDecimal $aRow.'Estimated Annual Savings (EUR)') | Should -Be (186.96d) `
             -Because 'the reclaim plus the no-PSTN E5 swap -- it was 245.04, the pair plus the swap, before this stand-down'
         $aRow.'Savings Breakdown' | Should -Be 'DUPLICATE=109.68;E5_VOICE=77.28'
 
         $c = New-P2gCtx -Skus @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
-        $c.AnnualCost | Should -Be ([decimal]379.44) -Because 'derived: 16.38 + 9.14 + 6.10, annualised'
+        $c.AnnualCost | Should -Be (379.44d) -Because 'derived: 16.38 + 9.14 + 6.10, annualised'
         $cRecs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $c -TenantContext $tenant)
         @($cRecs | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
         $cRow = Build-UserRow -Context $c -Recommendations $cRecs `
                     -PrimaryCategory (Get-PrimaryCategory -Results $cRecs) -SkuInventoryData $inv
-        [decimal]$cRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]109.68) `
+        (ConvertTo-StableDecimal $cRow.'Estimated Annual Savings (EUR)') | Should -Be (109.68d) `
             -Because 'the reclaim alone -- it was 167.76 before this stand-down'
         $cRow.'Savings Breakdown' | Should -Be 'DUPLICATE=109.68'
     }
@@ -73893,7 +73893,7 @@ Describe '070 names the Governance prerequisite beside a reclaimed standalone En
 
     It 'renders as its OWN bullet through the real splitter, between the hit list and the money sentence' {
         $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
-        $rec.Savings | Should -Be ([decimal]109.68) -Because 'the money is untouched by a text-only change'
+        $rec.Savings | Should -Be (109.68d) -Because 'the money is untouched by a text-only change'
         @($rec.Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM_P2') -Because 'non-vacuity: the P2 alone is flagged, and Governance is not'
         $sentences = @(& $script:atxSentences $rec.Text)
         $hits = @($sentences | Where-Object { $_ -cmatch $script:gpSentenceRx })
@@ -73998,7 +73998,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
@@ -74267,7 +74267,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $shelf = @($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' })
         $shelf.Count | Should -Be 1 -Because 'non-vacuity: the stronger card must still be there'
         $shelf[0].Tier | Should -Be 1
-        $shelf[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) `
+        $shelf[0].Savings | Should -Be ([math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD'))) * 12, 2)) `
             -Because 'the whole plan is reclaimed, and the row total is unchanged by this fix (Tier-1 supersede)'
 
         # THE CONTROL: one mail read is real OWA usage, and 205 fires exactly as before.
@@ -74275,7 +74275,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $ctl = @(Invoke-Scenarios -Scenarios @($s205) -Context (& $mkRead) -TenantContext $tenant)
         $kiosk = @($ctl | Where-Object { $_.Tag -eq 'EXO_KIOSK' })
         $kiosk.Count | Should -Be 1 -Because 'the gate is about zero email, not about this scenario'
-        $kiosk[0].Savings | Should -Be ([math]::Round((([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) - ([decimal](Get-SkuMonthlyPrice 'EXCHANGEDESKLESS'))) * 12, 2))
+        $kiosk[0].Savings | Should -Be ([math]::Round((((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD'))) - ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGEDESKLESS')))) * 12, 2))
 
         # EmailTotal alone is enough too -- the gate reads sends/receives OR reads, because
         # EmailTotal deliberately excludes reads.
@@ -74367,22 +74367,22 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $guest[0].Savings | Should -BeGreaterThan 0
 
         $ctx.CaPolicies | Should -BeNullOrEmpty -Because 'the derivation below prices no policy leg, so the seat must have none'
-        $exoAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2)
+        $exoAnnual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2)
         $exoAnnual | Should -BeGreaterThan 0 -Because 'non-vacuity: the leg the whole route buys must be priced'
-        $p2Annual = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM_P2') * 12, 2)
+        $p2Annual = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM_P2')) * 12, 2)
         $wholeRoute = [math]::Round($ctx.AnnualCost - $exoAnnual, 2)
         $residualRoute = [math]::Round($front[0].Savings + $p2Annual, 2)
         $selected = [math]::Max($wholeRoute, $residualRoute)
-        $selected | Should -Be ([decimal]543.72) -Because 'derived: the 585.72 stack less the 42.00 mailbox plan, which beats 476.64'
+        $selected | Should -Be (543.72d) -Because 'derived: the 585.72 stack less the 42.00 mailbox plan, which beats 476.64'
         [math]::Round($front[0].Savings + $guest[0].Savings, 2) | Should -Be $selected `
             -Because '125 books exactly what 080s figure has not already put forward, so the two sum to one route'
         $ssgInv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
         $row = Build-UserRow -Context $ctx -Recommendations $results `
                     -PrimaryCategory (Get-PrimaryCategory -Results $results) -SkuInventoryData $ssgInv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $selected `
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $selected `
             -Because 'and the row is that route, not a sum of two'
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $ctx.AnnualCost
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $ctx.AnnualCost
         $guest[0].Text | Should -Match 'The figure above excludes' -Because 'and it says so on the card'
     }
 }
@@ -74740,7 +74740,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     # base and 140 stands down beside it, so that pair is an offender.
                     $md = $ClaimRec.PSObject.Properties['Metadata']
                     if (-not ($md -and ($md.Value -is [System.Collections.IDictionary]) -and $md.Value.ContainsKey('NoActRightsizeSave'))) { return $false }
-                    if (-not ([decimal]$ClaimRec.Savings -gt 0)) { return $true }
+                    if (-not ((ConvertTo-StableDecimal $ClaimRec.Savings) -gt 0)) { return $true }
                     $rsTarget = if ($md.Value.ContainsKey('RightSizeTargetSku')) { [string]$md.Value['RightSizeTargetSku'] } else { '' }
                     return [bool]($rsTarget -in $script:ssmDefenderE3Bases)
                 } else {
@@ -74907,7 +74907,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
@@ -75927,7 +75927,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         # a PART of the stack would be summable and must not be excused.
                         foreach ($g1 in $gr) {
                             if ([int]$g1.Tier -eq 1 -and $g1.Savings -gt 0 -and
-                                [math]::Abs([decimal]$g1.Savings - [decimal]$ctx.AnnualCost) -gt 0.005) {
+                                [math]::Abs((ConvertTo-StableDecimal $g1.Savings) - (ConvertTo-StableDecimal $ctx.AnnualCost)) -gt 0.005) {
                                 $grWholeCostBad.Add("$fam/pstn=$withPstn/$shape/$($st -join '+'): Tier-1 GUEST_REVIEW $($g1.Savings) on a $($ctx.AnnualCost) account")
                             }
                         }
@@ -76416,7 +76416,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             param([decimal]$Savings, $Hatch, [string]$Target)
             $card = New-SsmPairRec -Tag 'NO_ACTIVITY' -Priority 50 -Flagged $null
             $card.Savings = $Savings
-            if ($null -ne $Hatch) { $card.Metadata['NoActRightsizeSave'] = [decimal]$Hatch }
+            if ($null -ne $Hatch) { $card.Metadata['NoActRightsizeSave'] = (ConvertTo-StableDecimal $Hatch) }
             if ($Target) { $card.Metadata['RightSizeTargetSku'] = $Target }
             return $card
         }
@@ -76530,7 +76530,7 @@ Describe 'Tier-1 stamping -- 010-DisabledAccount names the paid stack its remova
         $rec = @(Invoke-T1st010 -Ctx $ctx | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Savings | Should -Be $ctx.AnnualCost
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
@@ -76547,7 +76547,7 @@ Describe 'Tier-1 stamping -- 010-DisabledAccount names the paid stack its remova
         $rec = @(Invoke-T1st010 -Ctx (New-T1st010Ctx) -Tenant $tenant | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'Review'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76559,7 +76559,7 @@ Describe 'Tier-1 stamping -- 010-DisabledAccount names the paid stack its remova
         $rec = @(Invoke-T1st010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76568,7 +76568,7 @@ Describe 'Tier-1 stamping -- 010-DisabledAccount names the paid stack its remova
         $rec = @(Invoke-T1st010 -Ctx (New-T1st010Ctx) | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76657,7 +76657,7 @@ Describe 'Tier-1 stamping -- 020-SharedMailbox names the paid stack its removal 
         $rec = @(Invoke-T1st020 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 82.80
+        $rec[0].Savings | Should -Be 82.80d
         $rec[0].Savings | Should -Be $ctx.AnnualCost
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'EXCHANGEENTERPRISE,Cross_tenant_user_data_migration'
@@ -76746,7 +76746,7 @@ Describe 'Tier-1 stamping -- 030-NeverSignedIn names the paid stack, and the tel
         $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'Medium'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
         ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
@@ -76759,7 +76759,7 @@ Describe 'Tier-1 stamping -- 030-NeverSignedIn names the paid stack, and the tel
         $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'Medium'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76772,7 +76772,7 @@ Describe 'Tier-1 stamping -- 030-NeverSignedIn names the paid stack, and the tel
         $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76782,7 +76782,7 @@ Describe 'Tier-1 stamping -- 030-NeverSignedIn names the paid stack, and the tel
         $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76889,7 +76889,7 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'Medium'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
         ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
@@ -76901,7 +76901,7 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         $rec = @(Invoke-T1st040 -Ctx (New-T1st040Ctx) | Where-Object { $_.Tag -eq 'DORMANT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76914,7 +76914,7 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76924,7 +76924,7 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'Medium'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76937,7 +76937,7 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -76950,7 +76950,7 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -77074,7 +77074,7 @@ Describe 'Tier-1 stamping -- 050-NoActivity names the paid stack, and a right-si
         $rec = @(Invoke-T1st050 -Ctx $ctx | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'Medium'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
         ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
@@ -77087,7 +77087,7 @@ Describe 'Tier-1 stamping -- 050-NoActivity names the paid stack, and a right-si
         $rec = @(Invoke-T1st050 -Ctx $ctx | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
         $rec[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeFalse `
@@ -77181,7 +77181,7 @@ Describe 'Tier-1 stamping -- 125-GuestReview names the paid stack its removal ta
         $rec = @(Invoke-T1st125 -Ctx $ctx -Tenant $tenant | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Savings | Should -Be $ctx.AnnualCost
         $rec[0].Confidence | Should -Be 'Review'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
@@ -77195,7 +77195,7 @@ Describe 'Tier-1 stamping -- 125-GuestReview names the paid stack its removal ta
         $rec = @(Invoke-T1st125 -Ctx $ctx | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 1
-        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be 476.04d
         $rec[0].Confidence | Should -Be 'High'
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
     }
@@ -77523,7 +77523,7 @@ Describe 'Tier-1 stamping -- a licensed guest that is also dormant: the stamped 
             $ctx = New-BaseUserContext
             $ctx.UPN = 'guest_example.com#EXT#@contoso.com'
             $ctx.SkuList = [string[]]@('SPE_E3')
-            $m = [decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3')
+            $m = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3'))
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
             $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
@@ -77539,8 +77539,8 @@ Describe 'Tier-1 stamping -- a licensed guest that is also dormant: the stamped 
             else { $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10 }
             return $ctx
         }
-        $script:t1gdStack = [math]::Round(([decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3')) * 12, 2)
-        $script:t1gdSwap  = [math]::Round(([decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3') - [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2)
+        $script:t1gdStack = [math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3'))) * 12, 2)
+        $script:t1gdSwap  = [math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3')) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD'))) * 12, 2)
         function script:New-T1gdPriorDormant {
             param([string[]]$Flagged)
             $r = [Recommendation]::new()
@@ -77552,8 +77552,8 @@ Describe 'Tier-1 stamping -- a licensed guest that is also dormant: the stamped 
     }
 
     It 'NON-VACUITY: the two figures really are the measured ones (476.04 stack, 434.04 swap on the current price list)' {
-        $script:t1gdStack | Should -Be ([decimal]476.04)
-        $script:t1gdSwap  | Should -Be ([decimal]434.04)
+        $script:t1gdStack | Should -Be (476.04d)
+        $script:t1gdSwap  | Should -Be (434.04d)
     }
 
     It 'CONTROL: the guest alone (not dormant) books the netted swap figure with the booking voice' {
@@ -77618,7 +77618,7 @@ Describe 'Tier-1 stamping -- a licensed guest that is also dormant: the stamped 
         $recs = @(Invoke-Scenarios -Scenarios @($script:t1gd040, $script:t1gd125) -Context (New-T1gdCtx -Dormant) -TenantContext (New-TestTenantContext))
         $inv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }
         $row = Build-UserRow -Context (New-T1gdCtx -Dormant) -Recommendations $recs -PrimaryCategory 'Dormant' -SkuInventoryData $inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:t1gdStack
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:t1gdStack
         $row.'Savings Breakdown' | Should -Match 'DORMANT=476\.04'
         $row.'Savings Breakdown' | Should -Not -Match 'GUEST_REVIEW' -Because 'the second slice that summed the breakdown past the row is gone'
         $row.'All Tags' | Should -Match 'DORMANT'
@@ -77683,7 +77683,7 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stan
             $ctx = New-BaseUserContext
             $ctx.SkuList = [string[]]$Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -77723,15 +77723,15 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stan
 
         # THE FIGURES, derived from the live price list with the arithmetic stated.
         $script:t1cTrio   = [string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
-        $script:t1cPacked = [decimal](Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK')
-        $script:t1cEms    = [decimal](Get-SkuMonthlyPrice -Sku 'EMS')
-        $script:t1cWin    = [decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB')
-        $script:t1cSpe3   = [decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3')
-        $script:t1cSpb    = [decimal](Get-SkuMonthlyPrice -Sku 'SPB')
-        $script:t1cEmsP   = [decimal](Get-SkuMonthlyPrice -Sku 'EMSPREMIUM')
-        $script:t1cP1     = [decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM')
-        $script:t1cMdoP1  = [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')
-        $script:t1cExo1   = [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')
+        $script:t1cPacked = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK'))
+        $script:t1cEms    = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EMS'))
+        $script:t1cWin    = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB'))
+        $script:t1cSpe3   = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3'))
+        $script:t1cSpb    = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPB'))
+        $script:t1cEmsP   = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EMSPREMIUM'))
+        $script:t1cP1     = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM'))
+        $script:t1cMdoP1  = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE'))
+        $script:t1cExo1   = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD'))
         # 185: (Office 365 E3 + EMS E3 + Windows E3) minus Microsoft 365 E3, annualised.
         $script:t1cTrioAnnual  = [math]::Round(($script:t1cPacked + $script:t1cEms + $script:t1cWin) * 12, 2)
         $script:t1cBundleDelta = [math]::Round((($script:t1cPacked + $script:t1cEms + $script:t1cWin) - $script:t1cSpe3) * 12, 2)
@@ -77773,8 +77773,8 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stan
     # 'Wave 4 / BF-116' Describe, which reaches the netting through a producer this
     # stand-down does not name.
     It 'NON-VACUITY (185): the bundle delta really is the measured 69.12 on a 545.16 a-la-carte trio' {
-        $script:t1cTrioAnnual | Should -Be ([decimal]545.16)
-        $script:t1cBundleDelta | Should -Be ([decimal]69.12)
+        $script:t1cTrioAnnual | Should -Be (545.16d)
+        $script:t1cBundleDelta | Should -Be (69.12d)
     }
 
     It 'SHAPE 1 (superseded): 125s netted swap arm books euros and stamps nothing -- and 185 now stands down on it anyway' {
@@ -77862,11 +77862,11 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stan
 
     # -------------------------------------------------------------- 256 (shapes 3 and 4)
     It 'NON-VACUITY (256): the four measured figures are the price lists own arithmetic (187.20 / 110.28 / 166.44 / 89.52)' {
-        $script:t1cSpbStack    | Should -Be ([decimal]425.76)
-        $script:t1c256Gross    | Should -Be ([decimal]187.20)
-        $script:t1c256NetCa    | Should -Be ([decimal]110.28)
-        $script:t1c256GrossMdo | Should -Be ([decimal]166.44)
-        $script:t1c256NetCaMdo | Should -Be ([decimal]89.52)
+        $script:t1cSpbStack    | Should -Be (425.76d)
+        $script:t1c256Gross    | Should -Be (187.2d)
+        $script:t1c256NetCa    | Should -Be (110.28d)
+        $script:t1c256GrossMdo | Should -Be (166.44d)
+        $script:t1c256NetCaMdo | Should -Be (89.52d)
         # The netting the stamp keeps alive is the Entra ID P1 leg, and it only exists because
         # the co-held EMS E5 is what would otherwise have supplied it.
         @($script:minimalSkuData.SuiteIncludes['EMSPREMIUM']) | Should -Contain 'AAD_PREMIUM' `
@@ -77977,9 +77977,9 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stan
 
     # ---------------------------------------------------------- 125 (shapes 5, 6 and 7)
     It 'NON-VACUITY (125): the guest figures are the price lists own arithmetic (399.12 CA only, 357.12 CA plus mailbox, on a 476.04 stack)' {
-        $script:t1cE3Annual    | Should -Be ([decimal]476.04)
-        $script:t1cGuestCaOnly | Should -Be ([decimal]399.12)
-        $script:t1cGuestCaMbx  | Should -Be ([decimal]357.12)
+        $script:t1cE3Annual    | Should -Be (476.04d)
+        $script:t1cGuestCaOnly | Should -Be (399.12d)
+        $script:t1cGuestCaMbx  | Should -Be (357.12d)
     }
 
     It 'SHAPE 5 -- THE CHAIN: 040s stamped DORMANT removal takes the guest review from 399.12 to 0 on its already-covered arm' {
@@ -78008,7 +78008,7 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stan
         $unstamped.Count | Should -Be 1; $stamped.Count | Should -Be 1
         $unstamped[0].Savings | Should -Be 0
         $stamped[0].Savings | Should -Be 0
-        $script:t1cGuestCaOnly | Should -Be ([decimal]399.12) -Because 'non-vacuity: the figure the gate withholds is a real one'
+        $script:t1cGuestCaOnly | Should -Be (399.12d) -Because 'non-vacuity: the figure the gate withholds is a real one'
     }
 
     It 'SHAPE 6 -- THE CHAIN: 030s stamped NEVER_SIGNED_IN removal takes the guest review from 399.12 to 0' {
@@ -78075,7 +78075,7 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stan
         $booked | Should -BeNullOrEmpty -Because 'a booked shared-mailbox removal already prices this seat'
         $retained.Count | Should -Be 1
         $retained[0].Savings | Should -Be $script:t1cGuestCaMbx
-        $retained[0].Savings | Should -Be ([decimal]357.12) -Because 'the figure the rebaselined chain no longer renders is still live here'
+        $retained[0].Savings | Should -Be (357.12d) -Because 'the figure the rebaselined chain no longer renders is still live here'
     }
 }
 # ============================================================
@@ -78126,7 +78126,7 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
             $ctx = New-BaseUserContext
             $ctx.SkuList = $script:e185Trio
             [decimal]$m = 0
-            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $ctx.SkuList) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -78201,12 +78201,12 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
 
         # THE FIGURES, every one derived from the live price list with its arithmetic here.
-        $script:e185Packed = [decimal](Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK')
-        $script:e185Ems = [decimal](Get-SkuMonthlyPrice -Sku 'EMS')
-        $script:e185Win = [decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB')
-        $script:e185Spe3 = [decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3')
-        $script:e185MdoP1 = [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')
-        $script:e185Exo1 = [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')
+        $script:e185Packed = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK'))
+        $script:e185Ems = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EMS'))
+        $script:e185Win = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB'))
+        $script:e185Spe3 = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3'))
+        $script:e185MdoP1 = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE'))
+        $script:e185Exo1 = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD'))
         # The stack: 27.58 + 10.92 + 6.93 = 45.43/mo = 545.16/yr.
         $script:e185Stack = [math]::Round(($script:e185Packed + $script:e185Ems + $script:e185Win) * 12, 2)
         # 185: the same sum minus Microsoft 365 E3 (39.67), annualised -> 5.76/mo = 69.12/yr.
@@ -78222,10 +78222,10 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
     }
 
     It 'NON-VACUITY: the four figures are the price lists own arithmetic (545.16 stack / 69.12 bundle / 524.40 shared / 503.16 guest)' {
-        $script:e185Stack | Should -Be ([decimal]545.16)
-        $script:e185Delta | Should -Be ([decimal]69.12)
-        $script:e185SharedNetted | Should -Be ([decimal]524.40)
-        $script:e185GuestNetted | Should -Be ([decimal]503.16)
+        $script:e185Stack | Should -Be (545.16d)
+        $script:e185Delta | Should -Be (69.12d)
+        $script:e185SharedNetted | Should -Be (524.4d)
+        $script:e185GuestNetted | Should -Be (503.16d)
         # And the two figures really did sum past the stack before the stand-down, which is
         # the whole reason this Describe exists: 524.40 + 69.12 and 503.16 + 69.12 both
         # exceed 545.16. What the customer saw was the CAPPED consequence -- OutputWriter
@@ -78259,12 +78259,12 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
         # route achieves is 524.40. The uncapped slices printed beside it in column 98
         # summed to 593.52, above the row they belonged to. The -Be below is the
         # discriminating assertion (545.16 on master, 524.40 now).
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e185SharedNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e185SharedNetted
         # The range statement, kept explicit and MEASURED NON-DISCRIMINATING: the cap
         # already enforces it, so it cannot fail on its own. It is here because the cap is
         # what hid the overstatement's size, and a future change that books past the stack
         # should trip something that says so.
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $script:e185Stack `
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $script:e185Stack `
             -Because 'no row may book more than the licences on it cost'
         $row.'Savings Breakdown' | Should -Match 'SHARED_MAILBOX=524\.40'
         $row.'Savings Breakdown' | Should -Not -Match 'BUNDLE'
@@ -78313,8 +78313,8 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
         # Same shape as the shared-mailbox row above: on master the cap clamped the total
         # to 545.16 -- the whole stack -- against a route that achieves 503.16, while the
         # column-98 slices summed to 572.28. See the note there.
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e185GuestNetted
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $script:e185Stack `
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e185GuestNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $script:e185Stack `
             -Because 'no row may book more than the licences on it cost'
         $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=503\.16'
         $row.'Savings Breakdown' | Should -Not -Match 'BUNDLE'
@@ -78359,7 +78359,7 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
         @($recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 0 `
             -Because 'and 215s own stand-down must hold too, or removing one double book only swapped it for another'
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Shared Mailbox' -SkuInventoryData $script:e185Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e185SharedNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e185SharedNetted
         $row.'Savings Breakdown' | Should -Match 'SHARED_MAILBOX=524\.40'
         $row.'Savings Breakdown' | Should -Not -Match 'BUNDLE'
         $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
@@ -78382,7 +78382,7 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
         @($recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 0 `
             -Because 'and 215s own stand-down must hold too'
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e185Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e185GuestNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e185GuestNetted
         $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=503\.16'
         $row.'Savings Breakdown' | Should -Not -Match 'BUNDLE'
         $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
@@ -78411,8 +78411,8 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
         # added for. Office 365 E3 bundles ATP_ENTERPRISE and Exchange Online Plan 2 does
         # not, so the switch strips MDO P1 and the figure now carries its replacement. This
         # Its subject -- the stand-down -- is untouched; only 025 own figure moved.
-        $nhExpect = [math]::Round((($script:e185Packed + $script:e185Ems + $script:e185Win) - [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE') - [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2)
-        $nhExpect | Should -Be ([decimal]441.60) -Because 'non-vacuity: the figure is the catalogues own arithmetic'
+        $nhExpect = [math]::Round((($script:e185Packed + $script:e185Ems + $script:e185Win) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE')) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE'))) * 12, 2)
+        $nhExpect | Should -Be (441.6d) -Because 'non-vacuity: the figure is the catalogues own arithmetic'
         $n[0].Savings | Should -Be $nhExpect
         $b = @($recs | Where-Object { $_.Tag -eq 'BUNDLE' })
         $b.Count | Should -Be 1 -Because 'BF-116: a netting that drives the delta non-positive leaves a VISIBLE card, it does not vanish'
@@ -78502,7 +78502,7 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
             $ctx = New-BaseUserContext
             $ctx.SkuList = [string[]]$Skus
             [decimal]$m = 0
-            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $ctx.SkuList) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -78578,30 +78578,30 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
 
         # THE FIGURES, every one derived from the live price list with its arithmetic here.
-        $script:e215Packed = [decimal](Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK')
-        $script:e215Ems = [decimal](Get-SkuMonthlyPrice -Sku 'EMS')
-        $script:e215Win = [decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB')
+        $script:e215Packed = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK'))
+        $script:e215Ems = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EMS'))
+        $script:e215Win = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB'))
         $script:e215Stack = [math]::Round(($script:e215Packed + $script:e215Ems + $script:e215Win) * 12, 2)
         # 215's own figure: the held Windows licence at its catalogue price. 6.93 x 12.
         $script:e215WinCost = [math]::Round($script:e215Win * 12, 2)
         # 020's MDO-netted arm: the whole account minus a standalone MDO P1 (1.73/mo).
-        $script:e215SharedNetted = [math]::Round($script:e215Stack - [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE') * 12, 2), 2)
+        $script:e215SharedNetted = [math]::Round($script:e215Stack - [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2), 2)
         # 125's netted swap arm: the whole account minus Exchange Online Plan 1 (3.50/mo),
         # this guest's only priced dependency.
-        $script:e215GuestNetted = [math]::Round($script:e215Stack - [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2), 2)
+        $script:e215GuestNetted = [math]::Round($script:e215Stack - [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2), 2)
         # 025's figure: the whole account, minus Exchange Online Plan 2 (6.90/mo), minus the
         # MDO P1 replacement the switch strips from a mailbox in Defender for Office 365
         # scope (1.73/mo -- v0.9.223; the only seat this variable is used on is -Shared
         # -Mdo, and Office 365 E3 bundles ATP_ENTERPRISE while Plan 2 does not).
-        $script:e215NonHuman = [math]::Round((($script:e215Packed + $script:e215Ems + $script:e215Win) - [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE') - [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2)
+        $script:e215NonHuman = [math]::Round((($script:e215Packed + $script:e215Ems + $script:e215Win) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE')) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE'))) * 12, 2)
     }
 
     It 'NON-VACUITY: the figures are the price lists own arithmetic (545.16 stack / 83.16 Windows / 524.40 shared / 503.16 guest / 441.60 non-human)' {
-        $script:e215Stack | Should -Be ([decimal]545.16)
-        $script:e215WinCost | Should -Be ([decimal]83.16)
-        $script:e215SharedNetted | Should -Be ([decimal]524.40)
-        $script:e215GuestNetted | Should -Be ([decimal]503.16)
-        $script:e215NonHuman | Should -Be ([decimal]441.60)
+        $script:e215Stack | Should -Be (545.16d)
+        $script:e215WinCost | Should -Be (83.16d)
+        $script:e215SharedNetted | Should -Be (524.4d)
+        $script:e215GuestNetted | Should -Be (503.16d)
+        $script:e215NonHuman | Should -Be (441.6d)
         # The first two pairs really did sum past the stack, which is why this Describe
         # exists.
         ($script:e215SharedNetted + $script:e215WinCost) | Should -BeGreaterThan $script:e215Stack
@@ -78677,8 +78677,8 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         # 545.16, the whole cost of the stack, which reads as the entire account being
         # recoverable when the best this route achieves is 524.40. The uncapped slices in
         # column 98 summed to 607.56, above the row they belonged to.
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e215SharedNetted
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $script:e215Stack `
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e215SharedNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $script:e215Stack `
             -Because 'no row may book more than the licences on it cost -- MEASURED NON-DISCRIMINATING, the cap already enforces it'
         $row.'Savings Breakdown' | Should -Match 'SHARED_MAILBOX=524\.40'
         $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
@@ -78691,8 +78691,8 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e215Inv
         # Same shape as the shared-mailbox row above: the slices summed to 586.32 and the
         # row was clamped to 545.16 against a route that achieves 503.16.
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e215GuestNetted
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $script:e215Stack
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e215GuestNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $script:e215Stack
         $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=503\.16'
         $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
         $row.'All Tags' | Should -Not -Match 'WINDOWS_WASTE'
@@ -78768,11 +78768,11 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
             -Because 'and the Defender leg because this one does'
         (Get-SkuMailboxGrant -Sku 'ATP_ENTERPRISE' -SkuData $script:minimalSkuData) |
             Should -BeExactly 'Unknown' -Because 'and the mailbox leg survives because the catalogue cannot rule it out'
-        $e215AltAnnual = [math]::Round(([decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') +
-                                        [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE') +
-                                        [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2)
-        $e215AltAnnual | Should -Be ([decimal]139.68)
-        $ctx.AnnualCost | Should -Be ([decimal]136.68) -Because 'non-vacuity: Microsoft 365 F1 plus the Defender add-on plus the Windows licence, and nothing else'
+        $e215AltAnnual = [math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM')) +
+                                        (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) +
+                                        (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD'))) * 12, 2)
+        $e215AltAnnual | Should -Be (139.68d)
+        $ctx.AnnualCost | Should -Be (136.68d) -Because 'non-vacuity: Microsoft 365 F1 plus the Defender add-on plus the Windows licence, and nothing else'
         $e215AltAnnual | Should -BeGreaterThan $ctx.AnnualCost -Because 'this inequality IS the arm being reached -- derived from the price list, not asserted'
         $recs = @(Invoke-Scenarios -Scenarios @($script:e215s125, $script:e215s215) -Context $ctx -TenantContext (New-E215Tenant))
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
@@ -78784,7 +78784,7 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         $w[0].Savings | Should -Be $script:e215WinCost
         $w[0].Confidence | Should -BeExactly 'Medium'
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e215Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e215WinCost -Because 'and the row keeps the only figure either card booked'
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e215WinCost -Because 'and the row keeps the only figure either card booked'
     }
 
     It 'THE WINDOWS-ONLY SEAT (round-5 review): 125 books the whole 83.16, this card stands down, and the ROW is what master booked through it' {
@@ -78804,7 +78804,7 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         $g[0].Savings | Should -Be $script:e215WinCost
         @($recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 0 -Because 'the stand-down is savings-aware and 125 booked'
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e215Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e215WinCost
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e215WinCost
     }
 
     It 'THE PAIR, non-human premium: 025s whole-account downgrade already prices this licence and the Windows card is ABSENT' {
@@ -78822,7 +78822,7 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
             -Because 'its figure is the whole account, so it stamps every priced licence -- which is what makes the SKU-precise form work here'
         @($recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 0
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Non-Human Premium' -SkuInventoryData $script:e215Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e215NonHuman
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e215NonHuman
         $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
     }
 
@@ -78940,7 +78940,7 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
             $ctx = New-BaseUserContext
             $ctx.SkuList = [string[]]$Skus
             [decimal]$m = 0
-            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $ctx.SkuList) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -78992,13 +78992,13 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
 
         # THE FIGURES, every one derived from the live price list with its arithmetic here.
-        $script:e256Packed = [decimal](Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK')
-        $script:e256Ems    = [decimal](Get-SkuMonthlyPrice -Sku 'EMS')
-        $script:e256Win    = [decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB')
-        $script:e256Exo1   = [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')
-        $script:e256P1     = [decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM')
-        $script:e256E3     = [decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3')
-        $script:e256E1     = [decimal](Get-SkuMonthlyPrice -Sku 'STANDARDPACK')
+        $script:e256Packed = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK'))
+        $script:e256Ems    = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EMS'))
+        $script:e256Win    = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB'))
+        $script:e256Exo1   = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD'))
+        $script:e256P1     = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM'))
+        $script:e256E3     = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3'))
+        $script:e256E1     = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'STANDARDPACK'))
         $script:e256Exo1Yr = [math]::Round($script:e256Exo1 * 12, 2)
         $script:e256P1Yr   = [math]::Round($script:e256P1 * 12, 2)
         # The a-la-carte trio, 545.16/yr.
@@ -79028,21 +79028,21 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
     }
 
     It 'NON-VACUITY: the figures are the price lists own arithmetic (545.16 / 503.16 / 288.96 stack, 476.04 / 434.04 SPE_E3, 330.96 / 212.04 CA, 104.40 / 62.40 E1)' {
-        $script:e256Stack       | Should -Be ([decimal]545.16)
-        $script:e256GuestNetted | Should -Be ([decimal]503.16)
-        $script:e256TrioSwap    | Should -Be ([decimal]288.96)
-        $script:e256E3Stack     | Should -Be ([decimal]476.04)
+        $script:e256Stack       | Should -Be (545.16d)
+        $script:e256GuestNetted | Should -Be (503.16d)
+        $script:e256TrioSwap    | Should -Be (288.96d)
+        $script:e256E3Stack     | Should -Be (476.04d)
         # THE ARITHMETIC THE SPEC ASKED PINNED: 476.04 - 42.00 = 434.04, and 256's own swap
         # on the same suite lands on the identical figure.
-        $script:e256E3Netted    | Should -Be ([decimal]434.04)
+        $script:e256E3Netted    | Should -Be (434.04d)
         $script:e256E3Netted    | Should -Be ([math]::Round($script:e256E3Stack - $script:e256Exo1Yr, 2))
         $script:e256Exo1Yr      | Should -Be ([decimal]42.00)
-        $script:e256E3Swap      | Should -Be ([decimal]434.04)
-        $script:e256PackStack   | Should -Be ([decimal]330.96)
-        $script:e256P1Yr        | Should -Be ([decimal]76.92)
-        $script:e256PackNetted  | Should -Be ([decimal]212.04)
-        $script:e256E1Stack     | Should -Be ([decimal]104.40)
-        $script:e256E1Swap      | Should -Be ([decimal]62.40)
+        $script:e256E3Swap      | Should -Be (434.04d)
+        $script:e256PackStack   | Should -Be (330.96d)
+        $script:e256P1Yr        | Should -Be (76.92d)
+        $script:e256PackNetted  | Should -Be (212.04d)
+        $script:e256E1Stack     | Should -Be (104.4d)
+        $script:e256E1Swap      | Should -Be (62.4d)
         # And each pair really did sum past the stack, which is why this Describe exists.
         ($script:e256GuestNetted + $script:e256TrioSwap) | Should -BeGreaterThan $script:e256Stack
         ($script:e256E3Netted + $script:e256E3Swap)      | Should -BeGreaterThan $script:e256E3Stack
@@ -79086,8 +79086,8 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         # THE MEASURED DEFECT, stated exactly. The slices summed to 792.12 and the row was
         # CLAMPED to 545.16 -- the whole cost of the stack, which reads as the entire account
         # being recoverable when the best this route achieves is 503.16.
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e256GuestNetted
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $script:e256Stack `
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e256GuestNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $script:e256Stack `
             -Because 'no row may book more than the licences on it cost -- MEASURED NON-DISCRIMINATING, the cap already enforces it'
         $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=503\.16'
         $row.'Savings Breakdown' | Should -Not -Match 'EXO_ONLY_DOWNGRADE'
@@ -79099,8 +79099,8 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         $recs = @(Invoke-Scenarios -Scenarios @($script:e256s125, $script:e256s256) -Context $ctx -TenantContext (New-E256Tenant))
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e256Inv
         # 868.08 of slices on a 476.04 account before, clamped to 476.04.
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e256E3Netted
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessThan $script:e256E3Stack `
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e256E3Netted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessThan $script:e256E3Stack `
             -Because 'and it is now strictly below the stack cost rather than pinned to it'
         $row.'Savings Breakdown' | Should -Not -Match 'EXO_ONLY_DOWNGRADE'
     }
@@ -79126,7 +79126,7 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
             -Because 'the requirement is stated on the card instead, so the reader is not left to find it'
         @($recs | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e256Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([math]::Round($script:e256PackStack - $script:e256Exo1Yr, 2))
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([math]::Round($script:e256PackStack - $script:e256Exo1Yr, 2))
     }
 
     It 'THE PAIR, trio WITH CA in scope: the trios EMS carries the Entra ID P1 being handed back, so the leg IS priced and 125 books 426.24' {
@@ -79142,7 +79142,7 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         # bundle row read through the disabled-plan-aware EffectiveSkuSet as a second source.
         # A per-user disabled AAD_PREMIUM plan therefore does drop the leg, which is the
         # direction that lowers no figure it should not.
-        $script:e256GuestNetted | Should -Be ([decimal]503.16) `
+        $script:e256GuestNetted | Should -Be (503.16d) `
             -Because 'non-vacuity: the round-7 figure and this one really are 76.92 apart, so the assertion below can fail'
         (Merge-UserCapabilities -SkuList $script:e256Trio)['EntraIdTier'] | Should -BeExactly 'P1' -Because 'the trio carries P1 through EMS'
         (Merge-UserCapabilities -SkuList ([string[]]@('ENTERPRISEPACK')))['EntraIdTier'] | Should -BeExactly 'Free' `
@@ -79153,7 +79153,7 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         $g.Count | Should -Be 1
         $g[0].Tier | Should -Be 2
         $g[0].Savings | Should -Be ([math]::Round($script:e256GuestNetted - $script:e256P1Yr, 2))
-        $g[0].Savings | Should -Be ([decimal]426.24)
+        $g[0].Savings | Should -Be (426.24d)
         $g[0].Text | Should -Match 'Entra ID P1 \(' -Because 'the replacement stack names the leg it prices'
         # The context note still states the requirement as a FACT of the account, and still
         # drops the "(requires Entra ID P1)" qualifier because the account does hold one today.
@@ -79183,12 +79183,12 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         $g.Count | Should -Be 1
         $g[0].Tier | Should -Be 2
         $g[0].Savings | Should -Be ([math]::Round($script:e256E1Stack - $script:e256Exo1Yr, 2))
-        $g[0].Savings | Should -Be ([decimal]62.40)
+        $g[0].Savings | Should -Be (62.4d)
         $g[0].Text | Should -Match 'costed by the licensing-compliance assessment of this account'
         # AND THE OTHER LANE, on the same row: 110 prices the Entra ID P1 as a compliance cost.
         $c = @($recs | Where-Object { $_.ComplianceCost -gt 0 })
         $c.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the compliance half must really fire, or the split is asserted and not measured'
-        ($c | Measure-Object -Property ComplianceCost -Maximum).Maximum | Should -Be $script:e256P1Yr `
+        (ConvertTo-StableDecimal ($c | Measure-Object -Property ComplianceCost -Maximum).Maximum) | Should -Be $script:e256P1Yr `
             -Because 'that is the 76.92 this card no longer deducts, priced once, in the lane that owns it'
         @($recs | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 `
             -Because 'a booked guest review stands the Exchange-only swap down -- the disclosed cost of the fix'
@@ -79243,7 +79243,7 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
             @($recs | Where-Object { $_.Tag -eq $tag }).Count | Should -Be 0 -Because "$tag prices a licence the guest figure already replaces"
         }
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e256Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e256GuestNetted
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:e256GuestNetted
         # And the ordinary-member twin still gets its bundle consolidation, so none of the
         # three stand-downs is a blanket deletion.
         $member = New-E256Ctx -Skus $script:e256Trio -NoGuest
@@ -79316,7 +79316,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
             $ctx = New-BaseUserContext
             $ctx.SkuList = [string[]]$Skus
             [decimal]$m = 0
-            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $ctx.SkuList) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -79348,25 +79348,25 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
 
         # Every figure below is the live price list's own arithmetic.
-        $script:g255Win     = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB') * 12, 2)
-        $script:g255Exo     = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2)
-        $script:g255Packed  = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK') * 12, 2)
-        $script:g255NoTeams = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'O365_w/o_Teams_Bundle_E3') * 12, 2)
+        $script:g255Win     = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB')) * 12, 2)
+        $script:g255Exo     = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2)
+        $script:g255Packed  = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK')) * 12, 2)
+        $script:g255NoTeams = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'O365_w/o_Teams_Bundle_E3')) * 12, 2)
         $script:g255TuDelta = [math]::Round($script:g255Packed - $script:g255NoTeams, 2)
         $script:g255Synth   = 'LOA_R4_SYNTHETIC_UNKNOWN_SKU'
     }
 
     It 'NON-VACUITY: the figures are the price lists own arithmetic (83.16 Windows / 42.00 Exchange / 93.48 swap / 330.96 claimed)' {
-        $script:g255Win     | Should -Be ([decimal]83.16)
+        $script:g255Win     | Should -Be (83.16d)
         $script:g255Exo     | Should -Be ([decimal]42.00)
-        $script:g255TuDelta | Should -Be ([decimal]93.48)
-        $script:g255Packed  | Should -Be ([decimal]330.96)
+        $script:g255TuDelta | Should -Be (93.48d)
+        $script:g255Packed  | Should -Be (330.96d)
         # The defect figure the earlier fix removed, then the row that seat read before the
         # increment model, then the one it reads now -- all three from the same four prices.
-        [math]::Round($script:g255Win - $script:g255Exo, 2) | Should -Be ([decimal]41.16)
-        [math]::Round($script:g255TuDelta + $script:g255Win, 2) | Should -Be ([decimal]176.64) `
+        [math]::Round($script:g255Win - $script:g255Exo, 2) | Should -Be (41.16d)
+        [math]::Round($script:g255TuDelta + $script:g255Win, 2) | Should -Be (176.64d) `
             -Because 'the swap plus the Windows licence alone, which is what the row read before the increment'
-        [math]::Round($script:g255Packed + $script:g255Win - $script:g255Exo, 2) | Should -Be ([decimal]372.12) `
+        [math]::Round($script:g255Packed + $script:g255Win - $script:g255Exo, 2) | Should -Be (372.12d) `
             -Because 'and the whole-account route, which is what it reads now'
     }
 
@@ -79376,7 +79376,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         # whole-account route is 414.12 - 42.00 = 372.12 and this card books what 090s swap has
         # not already put forward. Before the model it booked the residual Windows licence alone.
         $ctx = New-G255Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'))
-        $ctx.AnnualCost | Should -Be ([decimal]414.12) -Because 'non-vacuity: the seat really is the suite plus the Windows licence'
+        $ctx.AnnualCost | Should -Be (414.12d) -Because 'non-vacuity: the seat really is the suite plus the Windows licence'
         $recs = @(Invoke-Scenarios -Scenarios @($script:g255s090, $script:g255s125) -Context $ctx -TenantContext (New-G255Tenant))
         $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
         $tu.Count | Should -Be 1 -Because 'non-vacuity: the chain only bites when 090 really claims the suite'
@@ -79385,7 +79385,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $g.Count | Should -Be 1 -Because 'the guest finding is independent and must never be deleted'
         $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:g255Exo - $tu[0].Savings, 2))
-        $g[0].Savings | Should -Be ([decimal]278.64)
+        $g[0].Savings | Should -Be (278.64d)
         $g[0].Tier | Should -Be 2 -Because 'an increment at Tier 1 would supersede the very swap it nets'
         $g[0].Text | Should -Match 'Removing every license on this account outright and replacing it with '
         $g[0].Text | Should -Match 'Exchange Online Plan 1' -Because 'the whole-account route names the plan it would buy'
@@ -79415,7 +79415,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         (Test-SkuGrantsMailbox -Sku 'STANDARDPACK' -SkuData $script:minimalSkuData) | Should -BeTrue `
             -Because 'the control only controls if the suite really grants a mailbox'
         $expected = [math]::Round($ctx.AnnualCost - $script:g255Exo, 2)
-        $expected | Should -Be ([decimal]145.56) -Because 'derived: the 187.56 stack minus the 42.00 replacement'
+        $expected | Should -Be (145.56d) -Because 'derived: the 187.56 stack minus the 42.00 replacement'
         $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
                Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $g[0].Savings | Should -Be $expected
@@ -79440,7 +79440,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
                Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:g255Exo, 2))
-        $g[0].Savings | Should -Be ([decimal]145.56)
+        $g[0].Savings | Should -Be (145.56d)
         $g[0].Text | Should -Match 'Exchange Online Plan 1'
         $g[0].Text | Should -Match 'costed by the licensing-compliance assessment of this account' `
             -Because 'the Entra ID P1 requirement is stated, in the lane that prices it'
@@ -79453,7 +79453,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
     It 'CONTROL, the a-la-carte trio: 503.16 is unchanged -- Office 365 E3 grants the mailbox the leg replaces' {
         $ctx = New-G255Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'))
         $expected = [math]::Round($ctx.AnnualCost - $script:g255Exo, 2)
-        $expected | Should -Be ([decimal]503.16) -Because 'derived: the 545.16 trio minus the 42.00 replacement'
+        $expected | Should -Be (503.16d) -Because 'derived: the 545.16 trio minus the 42.00 replacement'
         $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
                Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $g[0].Savings | Should -Be $expected
@@ -79492,8 +79492,8 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
                     -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:g255Inv
         # REBASELINED: 93.48 + 278.64 = 372.12, the value of removing both licences and buying the
         # mailbox plan. The old 176.64 was the swap plus the Windows licence alone.
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]372.12)
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([math]::Round($ctx.AnnualCost - $script:g255Exo, 2))
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (372.12d)
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([math]::Round($ctx.AnnualCost - $script:g255Exo, 2))
         $row.'Savings Breakdown' | Should -Match 'TEAMS_UNBUNDLING=93.48'
         $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=278.64'
         $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
@@ -79504,7 +79504,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         $recs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-G255Tenant))
         $row = Build-UserRow -Context $ctx -Recommendations $recs `
                     -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:g255Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:g255Win
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:g255Win
         $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=83.16'
         $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
     }
@@ -79522,10 +79522,10 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         $recs = @(Invoke-Scenarios -Scenarios @($script:g255s090, $script:g255s125) -Context $ctx -TenantContext (New-G255Tenant))
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $g.Count | Should -Be 1
-        $g[0].Savings | Should -Be ([decimal]278.64) -Because 'the whole-account route, less what the swap already puts forward'
+        $g[0].Savings | Should -Be (278.64d) -Because 'the whole-account route, less what the swap already puts forward'
         # The figure the ungated leg produced, derived rather than quoted.
-        [math]::Round($script:g255Win - [decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') * 12, 2) |
-            Should -Be ([decimal]6.24) -Because 'that is what charging Entra ID P1 against the residual used to book'
+        [math]::Round($script:g255Win - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM')) * 12, 2) |
+            Should -Be (6.24d) -Because 'that is what charging Entra ID P1 against the residual used to book'
         $g[0].Text | Should -Not -Match 'review whether replacing with' -Because 'this is the increment card, not the unclaimed swap'
         $g[0].Text | Should -Not -Match 'Entra ID P1 \(' -Because 'the PRICED leg is what goes'
         $g[0].Text | Should -Match 'requires Entra ID P1' -Because 'and the compliance FACT survives -- stated once by the dependency note instead of twice'
@@ -79544,10 +79544,10 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'STANDARDPACK'
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:g255Exo - $tu[0].Savings, 2))
-        $g[0].Savings | Should -Be ([decimal]111.72)
+        $g[0].Savings | Should -Be (111.72d)
         # Each leg's own effect on the residual, derived -- the two killing figures.
-        [math]::Round($script:g255Win - [decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') * 12, 2) | Should -Be ([decimal]6.24)
-        [math]::Round($script:g255Win - [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE') * 12, 2) | Should -Be ([decimal]62.40)
+        [math]::Round($script:g255Win - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM')) * 12, 2) | Should -Be (6.24d)
+        [math]::Round($script:g255Win - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2) | Should -Be (62.4d)
         $g[0].Text | Should -Not -Match 'review whether replacing with' -Because 'this is the increment card, not the unclaimed swap'
         $g[0].Text | Should -Not -Match 'Entra ID P1 \(' -Because 'the PRICED leg is what goes'
         $g[0].Text | Should -Match 'requires Entra ID P1' -Because 'and the compliance FACT survives -- stated once by the dependency note instead of twice'
@@ -79555,7 +79555,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         $g[0].Text | Should -Match 'requires MDO P1' -Because 'and this dependency is disclosed too'
         $row = Build-UserRow -Context $ctx -Recommendations $recs `
                     -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:g255Inv
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]145.56) `
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (145.56d) `
             -Because 'the swap plus the increment is the whole-account route: 187.56 less the 42.00 mailbox plan'
     }
 }
@@ -79591,7 +79591,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $ctx = New-BaseUserContext
             $ctx.SkuList = [string[]]$Skus
             [decimal]$m = 0
-            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $ctx.SkuList) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -79644,17 +79644,17 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
         }
         $script:r5Inv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
             CloudLicensingData = $null; UserDisabledPlansMap = @{} }
-        $script:r5Exo = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2)
-        $script:r5Win = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB') * 12, 2)
-        $script:r5P1  = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') * 12, 2)
-        $script:r5Mdo = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE') * 12, 2)
+        $script:r5Exo = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2)
+        $script:r5Win = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB')) * 12, 2)
+        $script:r5P1  = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM')) * 12, 2)
+        $script:r5Mdo = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2)
     }
 
     It 'NON-VACUITY: the three prices this Describe reasons with are the live list (42.00 Exchange / 83.16 Windows / 76.92 Entra ID P1)' {
         $script:r5Exo | Should -Be ([decimal]42.00)
-        $script:r5Win | Should -Be ([decimal]83.16)
-        $script:r5P1  | Should -Be ([decimal]76.92)
-        $script:r5Mdo | Should -Be ([decimal]20.76)
+        $script:r5Win | Should -Be (83.16d)
+        $script:r5P1  | Should -Be (76.92d)
+        $script:r5Mdo | Should -Be (20.76d)
     }
 
     Context 'R5-1 / R5-9 -- a catalogued but UNDETERMINED licence keeps the replacement leg' {
@@ -79701,7 +79701,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $ctx.AnnualCost | Should -Be $script:r5Win -Because 'the GOV spelling is unpriced, so it adds nothing to the recorded cost'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g[0].Savings | Should -Be ([math]::Round($script:r5Win - $script:r5Exo, 2))
-            $g[0].Savings | Should -Be ([decimal]41.16)
+            $g[0].Savings | Should -Be (41.16d)
             $g[0].Text | Should -Match 'Exchange Online Plan 1'
         }
 
@@ -79726,13 +79726,13 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # the WHOLE view prices the leg, and the residual view only sets the alternative route,
             # which is worth 100.00 here and loses.
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3'))
-            $ctx.AnnualCost | Should -Be ([decimal]476.04)
+            $ctx.AnnualCost | Should -Be (476.04d)
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'SPE_E3' 100), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - 100, 2))
-            $g[0].Savings | Should -Be ([decimal]334.04)
+            $g[0].Savings | Should -Be (334.04d)
             $g[0].Tier | Should -Be 2
             $g[0].Text | Should -Match 'Exchange Online Plan 1'
             $g[0].Text | Should -Match 'so this assessment books the remaining'
@@ -79765,7 +79765,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # MUTANT: drop `$guestFullyClaimedSupersede125` from the arm selector and the sibling
             # SPE_E3 It below books 0 instead of 476.04.
             $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]330.96)
+            $ctx.AnnualCost | Should -Be (330.96d)
             (Merge-UserCapabilities -SkuList ([string[]]@('ENTERPRISEPACK')))['EntraIdTier'] | Should -BeExactly 'Free' `
                 -Because 'non-vacuity: the suite supplies no Entra ID P1, so its requirement is the compliance lane and no leg is priced'
             $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
@@ -79776,13 +79776,13 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 1
-            $g[0].Savings | Should -Be ([decimal]330.96)
+            $g[0].Savings | Should -Be (330.96d)
             $g[0].Text | Should -Match 'are not supplied by the licenses held on it' `
                 -Because 'reading (1): nothing on the seat answers the policy, so the licensing is a separate purchase'
             $g[0].Text | Should -Match 'costed by the licensing-compliance assessment of this account'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]330.96) `
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (330.96d) `
                 -Because 'the Tier-1 figure REPLACES the Tier-2 sum, so 090s swap is absorbed rather than added'
         }
 
@@ -79799,7 +79799,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             #
             # MUTANT: drop the leg from the whole-account route and this books 437.16.
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]476.04)
+            $ctx.AnnualCost | Should -Be (476.04d)
             (Merge-UserCapabilities -SkuList ([string[]]@('SPE_E3')))['EntraIdTier'] | Should -BeIn @('P1', 'P2') `
                 -Because 'non-vacuity: the suite must really supply the capability, or no leg is priced'
             $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
@@ -79810,13 +79810,13 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2))
-            $g[0].Savings | Should -Be ([decimal]360.24)
+            $g[0].Savings | Should -Be (360.24d)
             $g[0].Text | Should -Match 'Entra ID P1 \(' -Because 'the route names the replacement it forces'
             $g[0].Text | Should -Match 'so this assessment books the remaining'
             $g[0].Text | Should -Not -Match 'would still have to carry' -Because 'the supersede sentence has no arm left to render on'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]399.12) `
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (399.12d) `
                 -Because 'the swap plus the increment is the routes own total, and nothing is served twice'
         }
 
@@ -79844,7 +79844,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $ctx = New-R5Ctx -Skus ([string[]]@('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB')) -Ca
             $ctx.AnnualCost | Should -Be $script:r5Win
             [math]::Round($script:r5Win - $script:r5P1, 2) |
-                Should -Be ([decimal]6.24) -Because 'derived: that is what charging Entra ID P1 against this licence used to book'
+                Should -Be (6.24d) -Because 'derived: that is what charging Entra ID P1 against this licence used to book'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 1
@@ -79876,7 +79876,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because '215 stands down on a booked guest review, and after this fix that costs the report nothing on THIS seat'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:r5Win
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:r5Win
             $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=83.16'
         }
 
@@ -79889,16 +79889,16 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # 110-ComplianceGaps priced the same Entra ID P1 on the same row as a compliance
             # cost. The full-set It in the 256 Describe measures both figures together.
             $ctx = New-R5Ctx -Skus ([string[]]@('STANDARDPACK')) -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]104.40)
+            $ctx.AnnualCost | Should -Be (104.4d)
             (Get-SkuMailboxGrant -Sku 'STANDARDPACK' -SkuData $script:minimalSkuData) | Should -BeExactly 'Yes' `
                 -Because 'non-vacuity: the mailbox leg is priced only because the suite really supplies one'
             (Merge-UserCapabilities -SkuList ([string[]]@('STANDARDPACK')))['EntraIdTier'] | Should -BeExactly 'Free' `
                 -Because 'and the Entra leg is dropped only because it really supplies none'
-            [math]::Round($script:r5P1 + $script:r5Exo, 2) | Should -Be ([decimal]118.92) `
+            [math]::Round($script:r5P1 + $script:r5Exo, 2) | Should -Be (118.92d) `
                 -Because 'non-vacuity: the round-7 pair of legs really did out-price the licence, which is why it booked 0'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo, 2))
-            $g[0].Savings | Should -Be ([decimal]62.40)
+            $g[0].Savings | Should -Be (62.4d)
             $g[0].Tier | Should -Be 2
             $g[0].Text | Should -Match 'Exchange Online Plan 1'
             $g[0].Text | Should -Match 'costed by the licensing-compliance assessment of this account'
@@ -79949,7 +79949,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'non-vacuity: the Tier-2 claim must really exist'
             $g = Get-R5Guest $recs
             $g[0].Tier | Should -Be 2
-            $g[0].Savings | Should -Be ([decimal]360.24) -Because 'the honest whole-account route, less what the swap puts forward'
+            $g[0].Savings | Should -Be (360.24d) -Because 'the honest whole-account route, less what the swap puts forward'
             $g[0].Text | Should -Not -Match 'existing entitlements' -Because 'that is the claim R5-11 found false on this shape'
             $g[0].Text | Should -Not -Match 'covered by the current license itself'
             # AND THE SENTENCE IS GONE FROM THE FILE, not merely off this card. It could only ever be
@@ -79982,7 +79982,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # replacement would still have to carry Entra ID P1 (76.92/yr): the whole-account
             # route is worth less than nothing, claimed or not.
             $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1')) -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]32.76) -Because 'non-vacuity: the inversion needs the F1 price below the P1 price'
+            $ctx.AnnualCost | Should -Be (32.76d) -Because 'non-vacuity: the inversion needs the F1 price below the P1 price'
             $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 })
             $tu.Count | Should -Be 1 -Because 'non-vacuity: the suite must really be claimed, or the seat never reaches the supersede'
@@ -80014,7 +80014,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # shape on which the boundary discriminates (an unclaimed seat renders the same 0
             # through the residual branch under either operator).
             $ctx = New-R5Ctx -Skus ([string[]]@('AAD_PREMIUM')) -Ca -NoMailbox
-            $ctx.AnnualCost | Should -Be ([decimal]76.92) -Because 'non-vacuity: the leg and the licence must be the same price'
+            $ctx.AnnualCost | Should -Be (76.92d) -Because 'non-vacuity: the leg and the licence must be the same price'
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'AAD_PREMIUM' 5), $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
@@ -80070,7 +80070,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 0
                 (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') | Should -Be 0 -Because 'non-vacuity: the whole route must really be unpriceable'
                 $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB')) -Ca -NoMailbox
-                $ctx.AnnualCost | Should -Be ([decimal]559.20)
+                $ctx.AnnualCost | Should -Be (559.2d)
                 $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
                 $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 })
                 $tu.Count | Should -Be 1 -Because 'non-vacuity: the suite must really be claimed'
@@ -80078,7 +80078,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 $g.Count | Should -Be 1
                 $g[0].Tier | Should -Be 2
                 $g[0].Savings | Should -Be $script:r5Win -Because 'the residual route: the Windows licence, handed back with no replacement to buy'
-                $g[0].Savings | Should -Be ([decimal]83.16)
+                $g[0].Savings | Should -Be (83.16d)
                 $g[0].Text | Should -Match 'Handing back ' -Because 'and the card names that route'
                 $g[0].Text | Should -Match 'could not be priced from the current price list' -Because 'while saying why the other one is not put forward'
                 $g[0].Text | Should -Not -Match 'would free .0[,.]00' -Because 'a route worth nothing is never quoted as a figure'
@@ -80099,7 +80099,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2))
-            $g[0].Savings | Should -Be ([decimal]20.52)
+            $g[0].Savings | Should -Be (20.52d)
             $g[0].Text | Should -Match 'so this assessment books the remaining'
             $g[0].Text | Should -Not -Match 'would still have to carry'
         }
@@ -80117,7 +80117,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $tu.Count | Should -Be 1 -Because 'non-vacuity: the suite must really be claimed for the increment card to render'
             $g = Get-R5Guest $recs
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - $tu[0].Savings, 2))
-            $g[0].Savings | Should -Be ([decimal]228.24)
+            $g[0].Savings | Should -Be (228.24d)
             $g[0].Text | Should -Match 'so this assessment books the remaining' -Because 'fixture guard: this IS the increment card'
             $g[0].Text | Should -Match 'IMPORTANT: this account holds OneDrive data \(4\.9 GB\)'
             $g[0].Text | Should -Not -Match 'IMPORTANT: this account has data' -Because 'the mailbox is kept by the Exchange leg, so the removal-shaped note would be false'
@@ -80175,7 +80175,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g[0].Text | Should -Match 'so this assessment books the remaining' -Because 'fixture guard: the increment card'
             $g[0].Text | Should -Match 'IMPORTANT: this account holds OneDrive data'
-            $g[0].Savings | Should -Be ([decimal]249.60) -Because 'the 462.00 stack less the 118.92 replacement, less the 93.48 the swap puts forward'
+            $g[0].Savings | Should -Be (249.6d) -Because 'the 462.00 stack less the 118.92 replacement, less the 93.48 the swap puts forward'
         }
 
         It 'R9-2 CONTROL: no OneDrive content, no warning on the swap fork' {
@@ -80216,7 +80216,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # gate is pinned in the Tier-1 stamping Describes). A Defender policy in scope gives the
             # whole-account route a leg, so the two routes can differ and the residual one can win.
             $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'ENTERPRISEPACK')) -NoMailbox -Ca -Mdo
-            $ctx.AnnualCost | Should -Be ([decimal]661.92) -Because 'non-vacuity: the duplicate really is counted twice'
+            $ctx.AnnualCost | Should -Be (661.92d) -Because 'non-vacuity: the duplicate really is counted twice'
             (Merge-UserCapabilities -SkuList ([string[]]@('ENTERPRISEPACK')))['EntraIdTier'] | Should -BeExactly 'Free' `
                 -Because 'non-vacuity: the suite supplies no Entra ID P1, so the Conditional Access need raises no leg'
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'ENTERPRISEPACK' 330.96), $script:r5s125) `
@@ -80226,7 +80226,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Tier | Should -Be 2
             $g[0].Text | Should -Not -Match 'Handing back  while'
             $g[0].Text | Should -Match 'Handing back the licenses left on this account while'
-            $g[0].Savings | Should -Be ([math]::Round(661.92 - 330.96, 2)) -Because 'the residual route: the unclaimed half, handed back with no replacement to buy'
+            $g[0].Savings | Should -Be ([math]::Round(661.92d - 330.96d, 2)) -Because 'the residual route: the unclaimed half, handed back with no replacement to buy'
         }
     }
     Context 'ROUND 6 -- the arm is selected from the WHOLE view, the prices from the residual' {
@@ -80258,7 +80258,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # MUTANT: revert the whole view's CA axis to `-not $_hasEntraP1Plus` and no leg is priced,
             # so this books 520.32.
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]559.20)
+            $ctx.AnnualCost | Should -Be (559.2d)
             (Merge-UserCapabilities -SkuList ([string[]]@('SPE_E3')))['EntraIdTier'] | Should -BeIn @('P1', 'P2') `
                 -Because 'non-vacuity: the suite really is the supplier, which is what prices the leg'
             (Merge-UserCapabilities -SkuList ([string[]]@('WIN10_PRO_ENT_SUB')))['EntraIdTier'] | Should -BeExactly 'Free' `
@@ -80271,14 +80271,14 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2))
-            $g[0].Savings | Should -Be ([decimal]443.40)
+            $g[0].Savings | Should -Be (443.4d)
             $g[0].Text | Should -Match 'so this assessment books the remaining' `
                 -Because 'the increment card: the route, what is already put forward, and the remainder'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([math]::Round($tu[0].Savings + $g[0].Savings, 2)) `
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([math]::Round($tu[0].Savings + $g[0].Savings, 2)) `
                 -Because 'the two Tier-2 figures sum, and together they are one route'
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]482.28)
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (482.28d)
         }
 
         It 'ROUTE A CONTROL: a MAILBOX guest with the same claim prices the mailbox plan, so the route is 372.12 and the increment 278.64' {
@@ -80291,7 +80291,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # MUTANT: read the mailbox axis from the REPLACED set instead of the whole paid stack and
             # no leg is priced, so this books 320.64.
             $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'))
-            $ctx.AnnualCost | Should -Be ([decimal]414.12)
+            $ctx.AnnualCost | Should -Be (414.12d)
             (Get-SkuMailboxGrant -Sku 'ENTERPRISEPACK' -SkuData $script:minimalSkuData) | Should -BeExactly 'Yes'
             (Get-SkuMailboxGrant -Sku 'WIN10_PRO_ENT_SUB' -SkuData $script:minimalSkuData) | Should -BeExactly 'No'
             $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
@@ -80300,11 +80300,11 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - $tu[0].Savings, 2))
-            $g[0].Savings | Should -Be ([decimal]278.64)
+            $g[0].Savings | Should -Be (278.64d)
             $g[0].Text | Should -Match 'Exchange Online Plan 1' -Because 'the whole view carries the mailbox, so the route names its replacement'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]372.12)
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (372.12d)
         }
 
         It 'THE WHOLE-VIEW MAILBOX TERM: a claimed seat whose paid stack cannot license the mailbox owes no replacement' {
@@ -80322,7 +80322,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # MUTANT: drop the $wholeStackMayGrantMailbox125 term from the Exchange leg and this
             # books nothing (272 seats move on the adversarial sweep).
             $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1'))
-            $ctx.AnnualCost | Should -Be ([decimal]32.76)
+            $ctx.AnnualCost | Should -Be (32.76d)
             (Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:minimalSkuData) | Should -BeExactly 'No' `
                 -Because 'non-vacuity: the whole paid stack really is a determined no'
             $ctx.MailboxType | Should -BeExactly 'UserMailbox' -Because 'and the account really does have a mailbox'
@@ -80333,12 +80333,12 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 1
-            $g[0].Savings | Should -Be ([decimal]32.76)
+            $g[0].Savings | Should -Be (32.76d)
             $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
             $g[0].Text | Should -Match 'The dependencies detected on this account \(a mailbox\) are not supplied by the licenses held on it'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]32.76)
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (32.76d)
         }
 
         It 'R6-3: an UNPRICED unclassifiable suite beside a determined Windows licence takes the shortcut, and 215 loses nothing' {
@@ -80370,7 +80370,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because '215 stands down on a booked guest review, and here that costs the report nothing'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:r5Win `
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:r5Win `
                 -Because 'the row is back at the figure master booked through 215'
         }
 
@@ -80396,7 +80396,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($script:r5Win - $script:r5Exo, 2))
-            $g[0].Savings | Should -Be ([decimal]41.16)
+            $g[0].Savings | Should -Be (41.16d)
             $g[0].Text | Should -Match 'Exchange Online Plan 1'
             $g[0].Text | Should -Not -Match 'Entra ID P1 \('
         }
@@ -80442,7 +80442,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 1
-            $g[0].Savings | Should -Be ([decimal]414.12)
+            $g[0].Savings | Should -Be (414.12d)
             $g[0].Text | Should -Match 'are not supplied by the licenses held on it'
             $g[0].Text | Should -Match 'separate purchase rather than a replacement'
             $g[0].Text | Should -Match 'costed by the licensing-compliance assessment'
@@ -80510,7 +80510,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2 -Because 'a priced leg makes the seat a swap, never the whole-account arm'
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - 5, 2))
-            $g[0].Savings | Should -Be ([decimal]49.12)
+            $g[0].Savings | Should -Be (49.12d)
             $g[0].Text | Should -Match 'Entra ID P1 \('
             $g[0].Text | Should -Not -Match 'would still have to carry Entra ID P1' `
                 -Because 'the sentence has no arm left to render on'
@@ -80566,7 +80566,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             @($script:minimalSkuData.SuiteIncludes['M365_SECURITY_COMPLIANCE_FOR_FLW']) | Should -Contain 'ATP_ENTERPRISE' `
                 -Because 'and about a bundle row that answers the question the profile cannot'
             $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW')) -NoMailbox -Mdo
-            $ctx.AnnualCost | Should -Be ([decimal]212.76)
+            $ctx.AnnualCost | Should -Be (212.76d)
             (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true)) | Should -BeFalse `
                 -Because 'non-vacuity: the capability read really is the one that used to decide this'
             $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeTrue `
@@ -80630,7 +80630,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             @($script:minimalSkuData.SuiteIncludes['Microsoft_Teams_Rooms_Pro']) | Should -Contain 'AAD_PREMIUM'
             (Get-SkuMonthlyPrice -Sku 'Microsoft_Teams_Rooms_Pro') | Should -BeGreaterThan 0
             $ctx = New-R5Ctx -Skus ([string[]]@('Microsoft_Teams_Rooms_Pro')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]416.40)
+            $ctx.AnnualCost | Should -Be (416.4d)
             ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
                 -Because 'non-vacuity: the profile really cannot answer for this spelling'
             $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue `
@@ -80640,7 +80640,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Tier | Should -Be 1
             $g[0].Savings | Should -BeOfType ([decimal])
             $g[0].Savings | Should -Be $ctx.AnnualCost
-            $g[0].Savings | Should -Be ([decimal]416.40)
+            $g[0].Savings | Should -Be (416.4d)
             $g[0].Text | Should -Match 'are not supplied by the licenses held on it'
             $g[0].Text | Should -Not -Match 'review whether replacing with'
         }
@@ -80670,7 +80670,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -BeOfType ([decimal])
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1, 2))
-            $g[0].Savings | Should -Be ([decimal]103.08)
+            $g[0].Savings | Should -Be (103.08d)
             $g[0].Text | Should -Not -Match 'are not supplied by the licenses held on it'
         }
 
@@ -80689,7 +80689,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             (Get-SkuMailboxGrant -Sku 'EXCHANGEDESKLESS' -SkuData $script:minimalSkuData) | Should -BeExactly 'Yes' `
                 -Because 'non-vacuity: it is the DETERMINED YES that used to veto'
             $ctx = New-R5Ctx -Skus ([string[]]@('EXCHANGEDESKLESS', 'WIN10_PRO_ENT_SUB')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]103.92)
+            $ctx.AnnualCost | Should -Be (103.92d)
             $recs = @(Invoke-Scenarios -Scenarios @($script:r5s125, $script:r5s215) -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
@@ -80700,7 +80700,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because '215 stands down on a booked guest review, and here that costs the report nothing'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]103.92) `
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (103.92d) `
                 -Because 'the row is the whole account, above the 83.16 the Windows reclaim alone would have found'
         }
 
@@ -80719,18 +80719,18 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # archive is replaced at Kiosk), so the route is 103.92 - 20.76 = 83.16 -- the same
             # figure as the Windows reclaim it replaces, and the card says why.
             $ctx = New-R5Ctx -Skus ([string[]]@('EXCHANGEDESKLESS', 'WIN10_PRO_ENT_SUB')) -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]103.92)
+            $ctx.AnnualCost | Should -Be (103.92d)
             (Get-SkuMailboxGrant -Sku 'EXCHANGEDESKLESS' -SkuData $script:minimalSkuData) | Should -BeExactly 'Yes'
             (Merge-UserCapabilities -SkuList ([string[]]@('EXCHANGEDESKLESS', 'WIN10_PRO_ENT_SUB')))['EntraIdTier'] |
                 Should -BeExactly 'Free' -Because 'non-vacuity: nothing here supplies the Entra ID P1, so no leg is priced for it'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
-            $r5Kiosk = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEDESKLESS') * 12, 2)
-            $r5Kiosk | Should -Be ([decimal]20.76) -Because 'non-vacuity: the Kiosk price the leg now reads'
+            $r5Kiosk = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'EXCHANGEDESKLESS')) * 12, 2)
+            $r5Kiosk | Should -Be (20.76d) -Because 'non-vacuity: the Kiosk price the leg now reads'
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $r5Kiosk, 2))
-            $g[0].Savings | Should -Be ([decimal]83.16)
-            [math]::Round($ctx.AnnualCost - $script:r5Exo, 2) | Should -Be ([decimal]61.92) -Because 'derivation control: the Plan 1 leg is what used to book here'
+            $g[0].Savings | Should -Be (83.16d)
+            [math]::Round($ctx.AnnualCost - $script:r5Exo, 2) | Should -Be (61.92d) -Because 'derivation control: the Plan 1 leg is what used to book here'
             $g[0].Text | Should -Match 'Exchange Online Kiosk \('
             $g[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier'
             $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
@@ -80780,13 +80780,13 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - $script:r5P1 - $tu[0].Savings, 2))
-            $g[0].Savings | Should -Be ([decimal]249.60)
+            $g[0].Savings | Should -Be (249.6d)
             $g[0].Text | Should -Match 'Entra ID P1 \('
             $g[0].Text | Should -Not -Match 'None of the dependencies detected on this account are supplied by' `
                 -Because 'that sentence was the false claim'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]343.08)
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (343.08d)
         }
 
         It 'R7-5 CONTROL: a residual that supplies nothing still gets no leg, so the round-6 Windows seat is unchanged' {
@@ -80799,7 +80799,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 1
-            $g[0].Savings | Should -Be ([decimal]414.12)
+            $g[0].Savings | Should -Be (414.12d)
             $g[0].Text | Should -Not -Match 'Entra ID P1 \('
         }
 
@@ -80811,7 +80811,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # MUTANT: drop the MDO leg from the whole-account route and this books 94.76.
             (Get-PlanCapabilities 'DEFENDER_SUITE_FLW')['MdoP1'] | Should -BeTrue
             $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1', 'DEFENDER_SUITE_FLW')) -NoMailbox -Mdo
-            $ctx.AnnualCost | Should -Be ([decimal]104.76) -Because 'non-vacuity: 32.76 of F1 plus 72.00 of the add-on'
+            $ctx.AnnualCost | Should -Be (104.76d) -Because 'non-vacuity: 32.76 of F1 plus 72.00 of the add-on'
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'M365_F1' 10), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
@@ -80841,10 +80841,10 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2 -Because 'something was priced, so the seat is a swap'
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2))
-            $g[0].Savings | Should -Be ([decimal]291.60)
+            $g[0].Savings | Should -Be (291.6d)
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]385.08) `
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be (385.08d) `
                 -Because 'that is the whole-account route, expressed as the swap plus the increment'
         }
 
@@ -80860,7 +80860,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # DORMANT card booking the same 32.76.
             (Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:minimalSkuData) | Should -BeExactly 'No'
             $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1'))
-            $ctx.AnnualCost | Should -Be ([decimal]32.76)
+            $ctx.AnnualCost | Should -Be (32.76d)
             $recs = @(Invoke-Scenarios -Scenarios @((New-R5Removal 'DORMANT' 'M365_F1' $ctx.AnnualCost), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
@@ -80876,7 +80876,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 1
-            $g[0].Savings | Should -Be ([decimal]32.76)
+            $g[0].Savings | Should -Be (32.76d)
         }
 
         It 'R7-6: 125 stands down on a BOOKED shared-mailbox removal, and only on a booked one' {
@@ -80893,7 +80893,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $retained = Get-R5Guest (Invoke-Scenarios -Scenarios @((New-B3wTagStub -Tag 'SHARED_MAILBOX' -Savings 0), $script:r5s125) -Context $ctx -TenantContext $tenant)
             $booked | Should -BeNullOrEmpty
             $retained.Count | Should -Be 1
-            $retained[0].Savings | Should -Be ([decimal]32.76)
+            $retained[0].Savings | Should -Be (32.76d)
         }
     }
 
@@ -80923,14 +80923,14 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # MUTANT: make the positive-supply test always false and this books 476.04 at
             # Tier 1 again, with the same contradiction printed on it.
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]476.04)
+            $ctx.AnnualCost | Should -Be (476.04d)
             (Merge-UserCapabilities -SkuList ([string[]]@('SPE_E3')))['EntraIdTier'] | Should -BeIn @('P1', 'P2') `
                 -Because 'non-vacuity: the leg is priced only because the suite really supplies the capability'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2 -Because 'something is bought in exchange, so this is a swap and not a removal'
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1, 2))
-            $g[0].Savings | Should -Be ([decimal]399.12)
+            $g[0].Savings | Should -Be (399.12d)
             $g[0].Text | Should -Match 'Entra ID P1 \('
             $g[0].Text | Should -Not -Match 'would still have to carry Entra ID P1' `
                 -Because 'the card no longer says a replacement is needed while booking as though it were not'
@@ -80964,20 +80964,20 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # Master booked 89.04 and 82.80 on these seats -- it deducted the EXCHANGE leg its
             # own catalogue says neither licence supplies, and deducted neither compliance leg.
             $ems = New-R5Ctx -Skus ([string[]]@('EMS')) -Ca
-            $ems.AnnualCost | Should -Be ([decimal]131.04)
+            $ems.AnnualCost | Should -Be (131.04d)
             (Get-SkuMailboxGrant -Sku 'EMS' -SkuData $script:minimalSkuData) | Should -BeExactly 'No' `
                 -Because 'non-vacuity: no Exchange leg is owed, which is what master got wrong here'
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ems -TenantContext (New-R5Tenant))
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($ems.AnnualCost - $script:r5P1, 2))
-            $g[0].Savings | Should -Be ([decimal]54.12)
+            $g[0].Savings | Should -Be (54.12d)
 
             $itp = New-R5Ctx -Skus ([string[]]@('IDENTITY_THREAT_PROTECTION')) -Ca -Mdo
-            $itp.AnnualCost | Should -Be ([decimal]124.80)
+            $itp.AnnualCost | Should -Be (124.8d)
             $g2 = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $itp -TenantContext (New-R5Tenant))
             $g2[0].Tier | Should -Be 2
             $g2[0].Savings | Should -Be ([math]::Round($itp.AnnualCost - ($script:r5P1 + $script:r5Mdo), 2))
-            $g2[0].Savings | Should -Be ([decimal]27.12)
+            $g2[0].Savings | Should -Be (27.12d)
             $g2[0].Text | Should -Match 'Entra ID P1 \('
             $g2[0].Text | Should -Match 'MDO P1 \('
         }
@@ -80994,7 +80994,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # MUTANT: restore the Entra ID P1 "buy" leg and this books 6.24 while 215 stays
             # silent, which is the defect in one line.
             $ctx = New-R5Ctx -Skus ([string[]]@('EXCHANGESTANDARD', 'WIN10_PRO_ENT_SUB')) -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]125.16)
+            $ctx.AnnualCost | Should -Be (125.16d)
             (Get-SkuMailboxGrant -Sku 'EXCHANGESTANDARD' -SkuData $script:minimalSkuData) | Should -BeExactly 'Yes'
             (Merge-UserCapabilities -SkuList ([string[]]@('EXCHANGESTANDARD', 'WIN10_PRO_ENT_SUB')))['EntraIdTier'] |
                 Should -BeExactly 'Free' -Because 'non-vacuity: nothing here supplies the Entra ID P1, so no leg is owed for it'
@@ -81008,7 +81008,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because '215 stands down on a booked guest review, and here that costs the report nothing'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:r5Win
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $script:r5Win
         }
 
         It 'THE NO-DEPENDENCY ARM CARRIES THE REMOVAL GUARD TOO: a Tier-1 prior on the same stack leaves no second whole-stack slice' {
@@ -81024,12 +81024,12 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             #
             # MUTANT: drop the guard and the pair books 88.80 twice on one 88.80 account.
             $ctx = New-R5Ctx -Skus ([string[]]@('Microsoft_Teams_EEA_New')) -NoMailbox
-            $ctx.AnnualCost | Should -Be ([decimal]88.80)
-            $recs = @(Invoke-Scenarios -Scenarios @((New-R5Removal 'DORMANT' 'Microsoft_Teams_EEA_New' 88.80), $script:r5s125) `
+            $ctx.AnnualCost | Should -Be (88.8d)
+            $recs = @(Invoke-Scenarios -Scenarios @((New-R5Removal 'DORMANT' 'Microsoft_Teams_EEA_New' 88.8d), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $prior = @($recs | Where-Object { $_.Tag -eq 'DORMANT' })
             $prior.Count | Should -Be 1 -Because 'non-vacuity: the Tier-1 removal must really exist'
-            $prior[0].Tier | Should -Be 1; $prior[0].Savings | Should -Be ([decimal]88.80)
+            $prior[0].Tier | Should -Be 1; $prior[0].Savings | Should -Be (88.8d)
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1 -Because 'the card stays visible and says why it books nothing'
             $g[0].Tier | Should -Be 2
@@ -81040,7 +81040,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $gAlone = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $gAlone.Count | Should -Be 1
             $gAlone[0].Tier | Should -Be 1
-            $gAlone[0].Savings | Should -Be ([decimal]88.80)
+            $gAlone[0].Savings | Should -Be (88.8d)
         }
 
         It 'THE PER-NEED SHORTCUT IS GONE, and its machinery with it -- a stack that supplies no need raises no leg by construction' {
@@ -81095,9 +81095,9 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - 100, 2))
-            $g[0].Savings | Should -Be ([decimal]299.12)
+            $g[0].Savings | Should -Be (299.12d)
             # The mutant's own arithmetic, derived: the list price consumes the whole route.
-            ([math]::Round($ctx.AnnualCost - $script:r5P1 - ([decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3') * 12), 2)) |
+            ([math]::Round($ctx.AnnualCost - $script:r5P1 - ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3')) * 12), 2)) |
                 Should -BeLessThan 0 -Because 'pricing the claimed SKU instead would floor the figure at 0'
             $g[0].Text | Should -Match 'so this assessment books the remaining'
             $g[0].Text | Should -Match 'The figure above excludes the .100[,.]00/yr already put forward for '
@@ -81105,7 +81105,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
 
         It 'TWO PRIORS ON ONE STACK SUM (mutant: read only the first and this books 455.12)' {
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'VISIOCLIENT')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]632.04) -Because 'non-vacuity: both licences are really on the seat'
+            $ctx.AnnualCost | Should -Be (632.04d) -Because 'non-vacuity: both licences are really on the seat'
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'SPE_E3' 100),
                                                     (New-B2wClaim 'INACTIVE_ADDON' 'VISIOCLIENT' 50), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
@@ -81113,8 +81113,8 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'non-vacuity: both claims must really fire'
             $g = Get-R5Guest $recs
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - 150, 2))
-            $g[0].Savings | Should -Be ([decimal]405.12)
-            ([math]::Round($ctx.AnnualCost - $script:r5P1 - 100, 2)) | Should -Be ([decimal]455.12) `
+            $g[0].Savings | Should -Be (405.12d)
+            ([math]::Round($ctx.AnnualCost - $script:r5P1 - 100, 2)) | Should -Be (455.12d) `
                 -Because 'that is what reading one prior would book, derived rather than quoted'
         }
 
@@ -81129,7 +81129,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1, 2))
-            $g[0].Savings | Should -Be ([decimal]399.12)
+            $g[0].Savings | Should -Be (399.12d)
             $g[0].Text | Should -Match 'review whether replacing with' -Because 'the unclaimed swap card, unchanged'
             $g[0].Text | Should -Not -Match 'The figure above excludes'
         }
@@ -81167,7 +81167,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # is the only shape on which the missing gate is visible at all: on a real seat the
             # removal's stamp empties the residual and the arithmetic reaches 0 by itself.
             $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'ENTERPRISEPACK')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]661.92)
+            $ctx.AnnualCost | Should -Be (661.92d)
             $recs = @(Invoke-Scenarios -Scenarios @((New-R5Removal 'DORMANT' 'ENTERPRISEPACK' 100), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $d = @($recs | Where-Object { $_.Tag -eq 'DORMANT' })
@@ -81178,7 +81178,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Tier | Should -Be 2
             $g[0].Text | Should -Match 'already covered by separate assessments'
             $g[0].Text | Should -Not -Match 'Potential savings'
-            ([math]::Round($ctx.AnnualCost - 100, 2)) | Should -Be ([decimal]561.92) `
+            ([math]::Round($ctx.AnnualCost - 100, 2)) | Should -Be (561.92d) `
                 -Because 'that is what the increment would book without the gate, derived rather than quoted'
         }
 
@@ -81188,7 +81188,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # was supplying, which leaves 39.00; handing back the Windows licence alone forces
             # nothing and is worth 83.16 beside the swap. The card books the better one.
             $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1', 'WIN10_PRO_ENT_SUB')) -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]115.92)
+            $ctx.AnnualCost | Should -Be (115.92d)
             (Merge-UserCapabilities -SkuList ([string[]]@('M365_F1')))['EntraIdTier'] | Should -BeIn @('P1', 'P2') `
                 -Because 'non-vacuity: the swapped licence really is the Entra ID P1 supplier'
             (Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:minimalSkuData) | Should -BeExactly 'No' `
@@ -81200,7 +81200,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be $script:r5Win
-            ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2)) | Should -Be ([decimal]33.48) `
+            ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2)) | Should -Be (33.48d) `
                 -Because 'that is the whole-account route as an increment, derived: the route itself is 39.00'
             $g[0].Text | Should -Match 'Handing back ' -Because 'the card names the route it books'
             $g[0].Text | Should -Match 'less than that' -Because 'and says the whole-account route is worth less'
@@ -81219,8 +81219,8 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
-            $g[0].Savings | Should -Be ([decimal]54.12)
-            ([math]::Round([decimal]131.04 - $script:r5P1, 2)) | Should -Be ([decimal]54.12) `
+            $g[0].Savings | Should -Be (54.12d)
+            ([math]::Round(131.04d - $script:r5P1, 2)) | Should -Be (54.12d) `
                 -Because 'the residual less the replacement its removal forces, derived from the price list'
             $g[0].Text | Should -Match 'Handing back '
         }
@@ -81230,10 +81230,10 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # different leg set: no mailbox with a Conditional Access leg; the same beside a Windows
             # licence; a mailbox leg alone; both legs on one seat.
             $cases = @(
-                @{ Skus = [string[]]@('SPE_E3');                          NoMbx = $true;  Ca = $true;  Row = [decimal]399.12 }
-                @{ Skus = [string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB');      NoMbx = $true;  Ca = $true;  Row = [decimal]482.28 }
-                @{ Skus = [string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'); NoMbx = $false; Ca = $false; Row = [decimal]372.12 }
-                @{ Skus = [string[]]@('SPE_E3');                          NoMbx = $false; Ca = $true;  Row = [decimal]357.12 }
+                @{ Skus = [string[]]@('SPE_E3');                          NoMbx = $true;  Ca = $true;  Row = 399.12d }
+                @{ Skus = [string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB');      NoMbx = $true;  Ca = $true;  Row = 482.28d }
+                @{ Skus = [string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'); NoMbx = $false; Ca = $false; Row = 372.12d }
+                @{ Skus = [string[]]@('SPE_E3');                          NoMbx = $false; Ca = $true;  Row = 357.12d }
             )
             foreach ($c in $cases) {
                 $ctxArgs = @{ Skus = $c.Skus }
@@ -81249,10 +81249,10 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 $g[0].Savings | Should -BeGreaterThan 0
                 $row = Build-UserRow -Context $ctx -Recommendations $recs `
                             -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-                [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $c.Row `
+                (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be $c.Row `
                     -Because "the winning routes total on $($c.Skus -join '+')"
-                [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([math]::Round($tu[0].Savings + $g[0].Savings, 2))
-                [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $ctx.AnnualCost
+                (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([math]::Round($tu[0].Savings + $g[0].Savings, 2))
+                (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $ctx.AnnualCost
             }
         }
 
@@ -81261,9 +81261,9 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # stack the residual view and the whole view are the same view, so every figure this file
             # quoted before the model is unchanged.
             $cases = @(
-                @{ Skus = [string[]]@('SPE_E3');        NoMbx = $true;  Ca = $true;  Sav = [decimal]399.12 }
-                @{ Skus = [string[]]@('STANDARDPACK'); NoMbx = $false; Ca = $true;  Sav = [decimal]62.40 }
-                @{ Skus = [string[]]@('SPE_E3');        NoMbx = $false; Ca = $false; Sav = [decimal]434.04 }
+                @{ Skus = [string[]]@('SPE_E3');        NoMbx = $true;  Ca = $true;  Sav = 399.12d }
+                @{ Skus = [string[]]@('STANDARDPACK'); NoMbx = $false; Ca = $true;  Sav = 62.4d }
+                @{ Skus = [string[]]@('SPE_E3');        NoMbx = $false; Ca = $false; Sav = 434.04d }
             )
             foreach ($c in $cases) {
                 $ctxArgs = @{ Skus = $c.Skus }
@@ -81299,19 +81299,19 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # The claim is a stub at 080-FrontlinePipeline's own figure (the E3 less the F3 it downgrades
             # to, from the price list) rather than the scenario itself: the real chain is pinned in the
             # same-seat Describe's composition It, and here the point is the sentence.
-            $frontlineDelta = [math]::Round(([decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3') - [decimal](Get-SkuMonthlyPrice -Sku 'SPE_F1')) * 12, 2)
-            $frontlineDelta | Should -Be ([decimal]366.96) -Because 'derived: the downgrade 080 books on this stack'
+            $frontlineDelta = [math]::Round(((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_E3')) - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku 'SPE_F1'))) * 12, 2)
+            $frontlineDelta | Should -Be (366.96d) -Because 'derived: the downgrade 080 books on this stack'
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB')) -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]559.20)
+            $ctx.AnnualCost | Should -Be (559.2d)
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'FRONTLINE' 'SPE_E3' $frontlineDelta), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Savings | Should -Be $script:r5Win
             $whole = [math]::Round($ctx.AnnualCost - $script:r5Exo - $script:r5P1, 2)
-            $whole | Should -Be ([decimal]440.28) -Because 'derived: the stack less the two legs the route forces'
+            $whole | Should -Be (440.28d) -Because 'derived: the stack less the two legs the route forces'
             $residualTotal = [math]::Round($frontlineDelta + $script:r5Win, 2)
-            $residualTotal | Should -Be ([decimal]450.12) -Because 'derived: the downgrade plus the licence this card hands back'
+            $residualTotal | Should -Be (450.12d) -Because 'derived: the downgrade plus the licence this card hands back'
             $residualTotal | Should -BeGreaterThan $whole -Because 'non-vacuity: the residual route must really be the winner here'
             $whole | Should -BeGreaterThan $g[0].Savings -Because 'and the whole routes TOTAL must exceed the increment, or the old sentence read correctly by luck'
             # BOTH totals, and the increment, each printed once.
@@ -81338,7 +81338,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $script:minimalSkuData.FreeSkuSet.Contains('Teams_Premium_for_Faculty') | Should -BeFalse `
                 -Because 'and it must really be PAID, or the prior sum would not see it at all'
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'Teams_Premium_for_Faculty'))
-            $ctx.AnnualCost | Should -Be ([decimal]476.04) -Because 'the unpriced licence adds nothing to the account cost'
+            $ctx.AnnualCost | Should -Be (476.04d) -Because 'the unpriced licence adds nothing to the account cost'
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'INACTIVE_ADDON' 'Teams_Premium_for_Faculty' 100), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
@@ -81378,7 +81378,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - 100, 2))
-            $g[0].Savings | Should -Be ([decimal]334.04)
+            $g[0].Savings | Should -Be (334.04d)
             $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E3'))) -Because 'and the stripped spelling is what gets named'
             $g[0].Text | Should -Match 'The figure above excludes'
         }
@@ -81476,7 +81476,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             $ctx = New-BaseUserContext
             $ctx.SkuList = [string[]]$Skus
             [decimal]$m = 0
-            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $ctx.SkuList) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = [math]::Round($m, 2); $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -81515,7 +81515,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         function script:Invoke-Q5 { param($Ctx, $Tenant = $null) if ($null -eq $Tenant) { $Tenant = New-Q5Tenant }; return , @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $Ctx -TenantContext $Tenant) }
         function script:Get-Q5Guest { param($Recs) return , @($Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }) }
         function script:Get-Q5Row { param($Ctx, $Recs) return (Build-UserRow -Context $Ctx -Recommendations $Recs -PrimaryCategory (Get-PrimaryCategory -Results $Recs) -SkuInventoryData @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }) }
-        $script:q5Yr = { param([string]$Sku) [math]::Round([decimal](Get-SkuMonthlyPrice -Sku $Sku) * 12, 2) }
+        $script:q5Yr = { param([string]$Sku) [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $Sku)) * 12, 2) }
         $script:q5Kiosk = & $script:q5Yr 'EXCHANGEDESKLESS'
         $script:q5Plan1 = & $script:q5Yr 'EXCHANGESTANDARD'
         $script:q5Plan2 = & $script:q5Yr 'EXCHANGEENTERPRISE'
@@ -81537,19 +81537,19 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
     }
 
     It 'NON-VACUITY: the figures below are the price lists own arithmetic (20.76 Kiosk / 42.00 Plan 1 / 82.80 Plan 2 / 109.08 F3 / 11.64 and 38.88 swaps)' {
-        $script:q5Kiosk | Should -Be ([decimal]20.76)
+        $script:q5Kiosk | Should -Be (20.76d)
         $script:q5Plan1 | Should -Be ([decimal]42.00)
-        $script:q5Plan2 | Should -Be ([decimal]82.80)
-        $script:q5P1    | Should -Be ([decimal]76.92)
-        $script:q5F3    | Should -Be ([decimal]109.08)
-        $script:q5OF3   | Should -Be ([decimal]44.16)
-        $script:q5E1    | Should -Be ([decimal]104.40)
-        $script:q5E3    | Should -Be ([decimal]476.04)
-        $script:q5E5    | Should -Be ([decimal]732.48)
-        $script:q5TuF3  | Should -Be ([decimal]11.64)
-        $script:q5TuE3  | Should -Be ([decimal]38.88)
-        $script:q5TuE1  | Should -Be ([decimal]33.84)
-        $script:q5TuF1  | Should -Be ([decimal]5.52)
+        $script:q5Plan2 | Should -Be (82.8d)
+        $script:q5P1    | Should -Be (76.92d)
+        $script:q5F3    | Should -Be (109.08d)
+        $script:q5OF3   | Should -Be (44.16d)
+        $script:q5E1    | Should -Be (104.4d)
+        $script:q5E3    | Should -Be (476.04d)
+        $script:q5E5    | Should -Be (732.48d)
+        $script:q5TuF3  | Should -Be (11.64d)
+        $script:q5TuE3  | Should -Be (38.88d)
+        $script:q5TuE1  | Should -Be (33.84d)
+        $script:q5TuF1  | Should -Be (5.52d)
     }
 
     It 'KIOSK TIER: a guest on Microsoft 365 F3 with 090 swapping books 76.68, not 55.44 -- the Kiosk-tier mailbox is replaced at Kiosk, and the card says so' {
@@ -81561,8 +81561,8 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g.Count | Should -Be 1
         $g[0].Tier | Should -Be 2
         $g[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5Kiosk - $script:q5TuF3, 2))
-        $g[0].Savings | Should -Be ([decimal]76.68)
-        [math]::Round($script:q5F3 - $script:q5Plan1 - $script:q5TuF3, 2) | Should -Be ([decimal]55.44) -Because 'derivation control: the Plan 1 leg is what used to book (the disclosed 12-seat figure)'
+        $g[0].Savings | Should -Be (76.68d)
+        [math]::Round($script:q5F3 - $script:q5Plan1 - $script:q5TuF3, 2) | Should -Be (55.44d) -Because 'derivation control: the Plan 1 leg is what used to book (the disclosed 12-seat figure)'
         $g[0].Text | Should -Match 'replacing it with Exchange Online Kiosk \('
         $g[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 1500 MB with no archive'
         $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
@@ -81571,7 +81571,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $idx = [array]::IndexOf($sentences, "Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 1500 MB with no archive, within Kiosk's 2 GB cap.")
         $sentences[$idx - 1] | Should -Match 'so this assessment books the remaining' -Because 'spliced right after the route sentence'
         $sentences[$idx + 1] | Should -Match '^Potential savings:' -Because 'and before the money sentence, which the disclosure follows by design'
-        [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]88.32) -Because 'the row is the whole-account route: 109.08 - 20.76'
+        (ConvertTo-StableDecimal (Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be (88.32d) -Because 'the row is the whole-account route: 109.08 - 20.76'
     }
 
     It 'CONTROL: a Plan2-tier mailbox with no fact keeps Plan 1 and no fact sentence -- the unclaimed-seat card is byte-identical to before' {
@@ -81579,7 +81579,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g = Get-Q5Guest $recs
         $g.Count | Should -Be 1
         $g[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5Plan1 - $script:q5TuE3, 2))
-        $g[0].Savings | Should -Be ([decimal]395.16)
+        $g[0].Savings | Should -Be (395.16d)
         $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
         $g[0].Text | Should -Not -Match 'is priced because' -Because 'Plan 1 is the plan the card always named and needs no explanation'
     }
@@ -81588,13 +81588,13 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Hold))
         $g.Count | Should -Be 1
         $g[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5Expanded - $script:q5TuE3, 2))
-        $g[0].Savings | Should -Be ([decimal]363.96)
+        $g[0].Savings | Should -Be (363.96d)
         $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \+ Exchange Online Archiving \('
         $g[0].Text | Should -Match 'Expanded archive rights are priced because the mailbox is on litigation hold'
         # The same hold on a Kiosk-tier mailbox compares the same two eligible expanded targets.
         $gk = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Hold))
         $gk[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5Expanded - $script:q5TuF3, 2))
-        $gk[0].Savings | Should -Be ([decimal]24.24)
+        $gk[0].Savings | Should -Be (24.24d)
         $gk[0].Text | Should -Match 'is on litigation hold'
     }
 
@@ -81602,35 +81602,35 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('STANDARDPACK') -SizeMB 60000))
         $g.Count | Should -Be 1
         $g[0].Savings | Should -Be ([decimal]0)
-        [math]::Round($script:q5E1 - $script:q5Plan2, 2) | Should -Be ([decimal]21.60) -Because 'the whole route with a Plan 2 leg'
+        [math]::Round($script:q5E1 - $script:q5Plan2, 2) | Should -Be (21.6d) -Because 'the whole route with a Plan 2 leg'
         $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 2 \(.*would free .21[.,]60/yr in total, and the separate assessment of Office 365 E1 already put forward .33[.,]84/yr, so nothing further is booked here\.'
         $c = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('STANDARDPACK')))
         $c[0].Savings | Should -Be ([math]::Round($script:q5E1 - $script:q5Plan1 - $script:q5TuE1, 2))
-        $c[0].Savings | Should -Be ([decimal]28.56)
+        $c[0].Savings | Should -Be (28.56d)
     }
 
     It 'THE 45 GB BAND: 48000 MB approaches, 60000 MB exceeds, both price Plan 2 on Microsoft 365 E3' {
         $a = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -SizeMB 48000))
-        $a[0].Savings | Should -Be ([decimal]354.36)
+        $a[0].Savings | Should -Be (354.36d)
         $a[0].Text | Should -Match 'Exchange Online Plan 2 is priced because the mailbox \(46\.9 GB\) approaches Plan 1.s 50 GB quota\.'
         $e = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -SizeMB 60000))
-        $e[0].Savings | Should -Be ([decimal]354.36)
+        $e[0].Savings | Should -Be (354.36d)
         $e[0].Text | Should -Match '\(58\.6 GB\) exceeds Plan 1'
     }
 
     It 'UNMEASURED SIZE: null with the MailboxUsage token prices Plan 2 and says so; null without the token prices Kiosk on a Kiosk-tier mailbox (mutant: the token test removed)' {
         $u = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -SizeMB $null -Missing @('MailboxUsage')))
-        $u[0].Savings | Should -Be ([decimal]354.36)
+        $u[0].Savings | Should -Be (354.36d)
         $u[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox's size was not collected on this run, so a Plan 1 fit cannot be confirmed\."
         $k = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -SizeMB $null))
-        $k[0].Savings | Should -Be ([decimal]76.68)
+        $k[0].Savings | Should -Be (76.68d)
         $k[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 0 MB with no archive'
     }
 
     It 'MEASURED BOUNDED ARCHIVE: known zero and positive sizes below 50 GB price Plan 1, while an unknown active archive prices expanded rights' {
         foreach ($archiveMb in @([decimal]0, [decimal]100)) {
             $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive -ArchiveSizeMB $archiveMb))
-            $g[0].Savings | Should -Be ([decimal]55.44)
+            $g[0].Savings | Should -Be (55.44d)
             $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
             $g[0].Text | Should -Not -Match 'Kiosk'
             $g[0].Text | Should -Not -Match 'is priced because'
@@ -81638,17 +81638,17 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         }
         # ArchiveStatus alone (HasArchiveMailbox false) reads the same way.
         $ctx2 = New-Q5Ctx -Skus @('SPE_F1') -ArchiveSizeMB 100; $ctx2.ArchiveStatus = 'Active'
-        (Get-Q5Guest (Invoke-Q5 $ctx2))[0].Savings | Should -Be ([decimal]55.44)
+        (Get-Q5Guest (Invoke-Q5 $ctx2))[0].Savings | Should -Be (55.44d)
         $unknown = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive))
-        $unknown[0].Savings | Should -Be ([decimal]24.24)
+        $unknown[0].Savings | Should -Be (24.24d)
         $unknown[0].Text | Should -Match 'active archive size was not measured'
         # And 1900 MB on the same mailbox is over the Kiosk bar: Plan 1 too.
-        (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -SizeMB 1900)))[0].Savings | Should -Be ([decimal]55.44)
+        (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -SizeMB 1900)))[0].Savings | Should -Be (55.44d)
     }
 
     It 'AUTO-EXPANDING: an auto-expanding archive buys the cheaper eligible Plan 1 plus Archiving combination' {
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -AutoExp))
-        $g[0].Savings | Should -Be ([decimal]363.96)
+        $g[0].Savings | Should -Be (363.96d)
         $g[0].Text | Should -Match "Expanded archive rights are priced because the mailbox uses auto-expansion"
     }
 
@@ -81663,7 +81663,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g[0].Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 1 \+ Exchange Online Archiving at .6[.,]10/mo \(.73[.,]20/yr\) -- costs more than the license itself, so no saving is put forward\.'
         $c = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('DESKLESSPACK')))
         $c[0].Savings | Should -Be ([math]::Round($script:q5OF3 - $script:q5Kiosk, 2))
-        $c[0].Savings | Should -Be ([decimal]23.40)
+        $c[0].Savings | Should -Be (23.4d)
         $c[0].Text | Should -Match 'review whether replacing with: Exchange Online Kiosk \('
     }
 
@@ -81673,12 +81673,12 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $nhp = @($recs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
         $nhp.Count | Should -Be 1
         $nhp[0].Savings | Should -Be ([math]::Round($script:q5E5 - $script:q5Plan2, 2))
-        $nhp[0].Savings | Should -Be ([decimal]649.68)
+        $nhp[0].Savings | Should -Be (649.68d)
         $g = Get-Q5Guest $recs
         $g.Count | Should -Be 1
         $g[0].Savings | Should -Be ([decimal]0) -Because 'both routes subtract the same Plan 2 now; the 40.80 was the Plan 1 / Plan 2 gap'
         $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 2 \(.*would free .649[.,]68/yr in total, and the separate assessment of Microsoft 365 E5 already put forward .649[.,]68/yr, so nothing further is booked here\.'
-        [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]649.68)
+        (ConvertTo-StableDecimal (Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be (649.68d)
     }
 
     It 'ACTUAL PRODUCER: a duplicate-claimed EOA is not credited as surviving archive coverage in the residual guest plan' {
@@ -81700,7 +81700,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $producer[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
         $g = Get-Q5Guest $recs
         $g[0].Text | Should -Match 'Exchange Online Plan 1 \+ Exchange Online Archiving'
-        $g[0].Savings | Should -Be ([decimal]363.96)
+        $g[0].Savings | Should -Be (363.96d)
     }
 
     It 'credits an enabled free retained Plan 1 provider, but disabled-plan evidence withdraws that credit and every mutation is reverted' {
@@ -81785,10 +81785,10 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             $proof.ProviderSkus | Should -Be @('EXCHANGEENTERPRISE')
             @($recs | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW','EXO_RIGHTSIZE') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0 -Because 'the retained Plan 2 must not be claimed or purchased again'
             $guest.Count | Should -Be 1
-            $guest[0].Savings | Should -Be ([decimal]76.92)
+            $guest[0].Savings | Should -Be (76.92d)
             @($guest[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM')
             $guest[0].Text | Should -Not -Match 'replacing it with Exchange Online'
-            [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]76.92)
+            (ConvertTo-StableDecimal (Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be (76.92d)
         } finally {
             $script:minimalSkuData = Initialize-SkuData -ScriptRoot (Join-Path $PSScriptRoot '..')
         }
@@ -81802,7 +81802,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $recs = Invoke-Q5 $ctx
         $g = Get-Q5Guest $recs
         $g[0].Savings | Should -Be ([math]::Round($script:q5E3 + $script:q5Kiosk - $script:q5Plan1 - $script:q5TuE3, 2))
-        $g[0].Savings | Should -Be ([decimal]415.92)
+        $g[0].Savings | Should -Be (415.92d)
         $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
         # (c) a seat where the RESIDUAL route wins on money: Microsoft 365 F1 (CalendarOnly, no
         # mailbox grant, claimed by 090) beside Office 365 F3 in CA scope. The whole route is
@@ -81815,8 +81815,8 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $tu.Count | Should -Be 1; $tu[0].Savings | Should -Be $script:q5TuF1
         $cg = Get-Q5Guest $crecs
         $cg[0].Savings | Should -Be ([math]::Round($script:q5OF3 - $script:q5Kiosk, 2))
-        $cg[0].Savings | Should -Be ([decimal]23.40)
-        [math]::Round($script:q5OF3 - $script:q5Plan1, 2) | Should -Be ([decimal]2.16) -Because 'derivation control: the figure a Plan 1 residual leg would book'
+        $cg[0].Savings | Should -Be (23.4d)
+        [math]::Round($script:q5OF3 - $script:q5Plan1, 2) | Should -Be (2.16d) -Because 'derivation control: the figure a Plan 1 residual leg would book'
         $cg[0].Text | Should -Match 'Handing back Office 365 F3 while keeping'
         $cg[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Kiosk at' -Because 'the inverted whole route names its own legs'
         $cg[0].Text | Should -Match 'Exchange Online Kiosk is priced because' -Because 'the fact sentence follows the route that won -- the residual'
@@ -81830,19 +81830,19 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g.Count | Should -Be 1
         $g[0].Tier | Should -Be 1
         $g[0].Savings | Should -Be $ctx.AnnualCost
-        $g[0].Savings | Should -Be ([decimal]476.04)
+        $g[0].Savings | Should -Be (476.04d)
         $g[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions cannot be used by the guest\. Review whether the license can be removed\.'
         $g[0].Text | Should -Not -Match 'serves no one' -Because 'B2: Learn establishes only that the GUEST is never issued a token -- mail is still delivered and an internal delegate can hold Full Access, which is why the same card says to back the mailbox up'
         $g[0].Text | Should -Not -Match 'Exchange Online (Kiosk|Plan 1|Plan 2)'
         $g[0].Text | Should -Not -Match 'policy dependencies appear to be covered' -Because 'there are no policy dependencies on this seat for that sentence to call covered'
-        [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]476.04) -Because 'the Tier-1 figure replaces 090s swap on the row'
+        (ConvertTo-StableDecimal (Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be (476.04d) -Because 'the Tier-1 figure replaces 090s swap on the row'
         # In CA scope: the CA leg is priced, the mailbox leg is not (mutant: the B2B gate dropped
         # from the whole-view predicate books 318.24, the internal figure).
         $cctx = New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b
         $cg = Get-Q5Guest (Invoke-Q5 $cctx)
         $cg[0].Tier | Should -Be 2
         $cg[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2))
-        $cg[0].Savings | Should -Be ([decimal]360.24)
+        $cg[0].Savings | Should -Be (360.24d)
         $cg[0].Text | Should -Match 'replacing it with Entra ID P1 \(.6[.,]41/mo\) would free'
         $cg[0].Text | Should -Not -Match 'Exchange Online (Kiosk|Plan 1|Plan 2)'
         $cg[0].Text | Should -Match 'so this assessment books the remaining .360[.,]24/yr\. A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions cannot be used by the guest\. Potential savings:'
@@ -81850,7 +81850,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # CONTROL: the same seat as an internal guest keeps the Plan 1 leg.
         $ig = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca))
         $ig[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2))
-        $ig[0].Savings | Should -Be ([decimal]318.24)
+        $ig[0].Savings | Should -Be (318.24d)
         $ig[0].Text | Should -Match 'Entra ID P1 \(.*\) \+ Exchange Online Plan 1 \('
         $ig[0].Text | Should -Not -Match 'invited from another organisation'
         # The sentence exists only where a leg WOULD have been priced: a B2B guest whose stack is
@@ -81858,7 +81858,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # no such sentence.
         $fg = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('M365_F1') -B2b))
         $fg[0].Tier | Should -Be 1
-        $fg[0].Savings | Should -Be ([decimal]32.76)
+        $fg[0].Savings | Should -Be (32.76d)
         $fg[0].Text | Should -Not -Match 'invited from another organisation'
         $fg[0].Text | Should -Match 'The dependencies detected on this account \(a mailbox\) are not supplied by the licenses held on it'
         # A B2B guest WITH a mailbox books what a mailbox-less guest on the same stack books:
@@ -81866,7 +81866,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # plan's A2 class, with no mailbox leg inside it.
         $ag = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Ca -B2b))
         $ag[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5P1 - $script:q5TuF3, 2))
-        $ag[0].Savings | Should -Be ([decimal]20.52)
+        $ag[0].Savings | Should -Be (20.52d)
         $ag[0].Text | Should -Match 'invited from another organisation'
         $ag[0].Text | Should -Not -Match 'Exchange Online (Kiosk|Plan 1|Plan 2)'
         # And the Savings-0 arm carries the sentence too: a B2B guest holding a standalone
@@ -81895,7 +81895,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # active -- the adversarial review pass proved it on this exact seat.
         $idleFig   = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2)
         $keptFig   = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2)
-        $idleFig | Should -Be ([decimal]360.24); $keptFig | Should -Be ([decimal]318.24)
+        $idleFig | Should -Be (360.24d); $keptFig | Should -Be (318.24d)
         [math]::Round($idleFig - $keptFig, 2) | Should -Be $script:q5Plan1 -Because 'non-vacuity: the whole difference between the two arms is the Plan 1 leg'
         # CONTROL: the idle invited guest keeps the no-leg figure this PR shipped.
         $idle = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b))
@@ -81926,7 +81926,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # row is present and reads zero, so what is missing is the rest of the activity data.
         $tNoAct = New-Q5Tenant; $tNoAct.AvailableData = @('SignInData', 'ActivationsData')
         $keptNoActFig = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1, 2)
-        $keptNoActFig | Should -Be ([decimal]357.12)
+        $keptNoActFig | Should -Be (357.12d)
         $un = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b) $tNoAct)
         $un[0].Savings | Should -Be $keptNoActFig
         $un[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run.s activity data is incomplete, so a replacement plan is priced for it\.'
@@ -81949,7 +81949,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # an idle invited guest, whose mailbox is priced no replacement plan at all.
         $ctx = New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -SizeMB 5000 -Od 2048
         $g = Get-Q5Guest (Invoke-Q5 $ctx)
-        $g[0].Savings | Should -Be ([decimal]360.24)
+        $g[0].Savings | Should -Be (360.24d)
         $g[0].Text | Should -Match 'IMPORTANT: this account has data \(mailbox: 4\.9 GB, OneDrive: 2 GB\) that none of the replacement plans would host'
         # ONE sentence per fact, and the money sentence still comes before it.
         $sent = @($g[0].Text -csplit $script:q5Split)
@@ -81995,7 +81995,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # one of them idle for free.
         $keptFig = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2)
         $idleFig = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2)
-        $keptFig | Should -Be ([decimal]318.24); $idleFig | Should -Be ([decimal]360.24)
+        $keptFig | Should -Be (318.24d); $idleFig | Should -Be (360.24d)
         # CONTROL: token present AND no marker -> genuinely idle -> the plan is dropped.
         $ctl = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b))
         $ctl[0].Savings | Should -Be $idleFig
@@ -82016,7 +82016,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $sh.MailboxType = 'SharedMailbox'
         $shg = Get-Q5Guest (Invoke-Q5 $sh)
         $shg[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan2 - $script:q5TuE3, 2))
-        $shg[0].Savings | Should -Be ([decimal]277.44)
+        $shg[0].Savings | Should -Be (277.44d)
         $shg[0].Text | Should -Match 'Exchange Online Plan 2 \('
         # THE TWO MARKERS ARE DIFFERENT AXES, and each keeps the plan for its own reason: this
         # It owns the ACTIVITY row, and the size row is round 3 A1 in the next It. The comment
@@ -82036,7 +82036,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # is Get-MailboxSizeReading's -- the same one the plan table reads for its row 4.
         $plan2Fig = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan2 - $script:q5TuE3, 2)
         $idleFig  = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2)
-        $plan2Fig | Should -Be ([decimal]277.44); $idleFig | Should -Be ([decimal]360.24)
+        $plan2Fig | Should -Be (277.44d); $idleFig | Should -Be (360.24d)
         [math]::Round($idleFig - $plan2Fig, 2) | Should -Be $script:q5Plan2 -Because 'non-vacuity: the difference between the arms is the Plan 2 leg the unmeasured size needs'
         # NOT COLLECTED: null WITH the MailboxUsage marker.
         $u = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -SizeMB $null -Missing @('MailboxUsage')))
@@ -82071,7 +82071,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # collected. Money is identical either way; the plan is kept on both arms.
         $t = New-Q5Tenant; $t.AvailableData = @('SignInData', 'ActivationsData')
         $kept = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1, 2)
-        $kept | Should -Be ([decimal]357.12)
+        $kept | Should -Be (357.12d)
         # ROW PRESENT, token withheld -> the run is incomplete.
         $inc = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b) $t)
         $inc[0].Savings | Should -Be $kept
@@ -82098,7 +82098,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # this card, so dropping the plan discarded it: the invited guest got a full-removal card
         # with the hold named nowhere while the internal twin got Plan 2 and the hold sentence.
         $hold2 = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Expanded - $script:q5TuE3, 2)
-        $hold2 | Should -Be ([decimal]287.04)
+        $hold2 | Should -Be (287.04d)
         # HOLD: kept, at the Plan 2 the hold needs, and identical to the internal twin.
         $h = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Hold))
         $h[0].Savings | Should -Be $hold2
@@ -82177,7 +82177,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Ca -Hold))
         $g.Count | Should -Be 1
         $g[0].Savings | Should -Be ([decimal]0)
-        [math]::Round($script:q5P1 + $script:q5Expanded, 2) | Should -Be ([decimal]150.12) -Because 'derivation: 150.12 against a 109.08 licence'
+        [math]::Round($script:q5P1 + $script:q5Expanded, 2) | Should -Be (150.12d) -Because 'derivation: 150.12 against a 109.08 licence'
         $g[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Plan 1 \+ Exchange Online Archiving at .12[.,]51/mo \(.150[.,]12/yr\) -- costs more than the license itself'
     }
 
@@ -82185,7 +82185,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $t = New-Q5Tenant; $t.ExoConnected = $false
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3')) $t)
         $g.Count | Should -Be 1
-        $g[0].Savings | Should -Be ([decimal]354.36)
+        $g[0].Savings | Should -Be (354.36d)
         $g[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox's hold state could not be verified on this run, so Plan 1 cannot be confirmed\."
     }
 
@@ -82199,7 +82199,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $i = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3')) $t)
         $b.Count | Should -Be 1
         $b[0].Tier | Should -Be 2
-        $b[0].Savings | Should -Be ([decimal]354.36) -Because 'the Plan 2 cell, not the 476.04 full-cost drop'
+        $b[0].Savings | Should -Be (354.36d) -Because 'the Plan 2 cell, not the 476.04 full-cost drop'
         $b[0].Savings | Should -Be $i[0].Savings -Because 'the invitation cannot make a mailbox idle when its facts were never read'
         $b[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox's hold state could not be verified on this run, so Plan 1 cannot be confirmed\."
         $b[0].Text | Should -Match "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run could not verify the mailbox's hold or archive state, so a replacement plan is priced for it\."
@@ -82209,7 +82209,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # whole account, so the new term withdraws nothing that was measured.
         $v = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -B2b))
         $v[0].Tier | Should -Be 1
-        $v[0].Savings | Should -Be ([decimal]476.04)
+        $v[0].Savings | Should -Be (476.04d)
         $v[0].Text | Should -Match 'so the mailbox this license provisions cannot be used by the guest'
         # And the unverified arm is named BEFORE the hold arm, so a run that could not read
         # holds never asserts one: the same seat with the hold flag set still says so.
@@ -82227,7 +82227,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # The filed '88 seats 83.16 -> 61.92' class: a standalone Kiosk plan beside a Windows
         # licence is replaced at Kiosk again, so the route reads the Windows reclaim it stands down.
         $w = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('EXCHANGEDESKLESS', 'WIN10_PRO_ENT_SUB')))
-        $w[0].Savings | Should -Be ([decimal]83.16)
+        $w[0].Savings | Should -Be (83.16d)
         $w[0].Text | Should -Match 'review whether replacing with: Exchange Online Kiosk \('
     }
 
@@ -82280,7 +82280,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $tenant = New-Q5Tenant
         $tenant.SkuData = $skuData
         $ctx = New-Q5Ctx -Skus @('SPE_E3','SPB') -Archive -ArchiveSizeMB 60000
-        $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $ctx.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3'))
         $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
 
         $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
@@ -82305,7 +82305,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $tenant = New-Q5Tenant
         $tenant.SkuData = $skuData
         $ctx = New-Q5Ctx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON','FLOW_FREE') -Archive -ArchiveSizeMB 51200
-        $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $ctx.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3'))
         $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
 
         $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
@@ -82335,7 +82335,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
                 New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -Archive -ArchiveSizeMB $archiveMb
             }
             $tenant.UserDisabledPlansMap[$ctx.UPN] = @('EXCHANGE_ARCHIVE')
-            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+            $ctx.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3'))
             $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
 
             $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
@@ -82356,7 +82356,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             $ctx = New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -SizeMB $badPrimary -Archive -ArchiveSizeMB 60000
             if ($null -eq $badPrimary) { $ctx.MissingDataSources = @('MailboxUsage') }
             $tenant.UserDisabledPlansMap[$ctx.UPN] = @('EXCHANGE_ARCHIVE')
-            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+            $ctx.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3'))
             $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
             $all = @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
             $g = Get-Q5Guest $all
@@ -82369,7 +82369,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $tenant.SkuData = $skuData
         $largePrimary = New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -SizeMB 46080
         $tenant.UserDisabledPlansMap[$largePrimary.UPN] = @('EXCHANGE_ARCHIVE')
-        $largePrimary.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $largePrimary.MonthlyCost = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3'))
         $largePrimary.AnnualCost = [math]::Round($largePrimary.MonthlyCost * 12, 2)
         (Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $largePrimary -TenantContext $tenant))[0].Savings |
             Should -Be $largePrimary.AnnualCost -Because 'the retained Plan 2 primary satisfies the 45 GB primary gate'
@@ -82505,8 +82505,8 @@ Describe '025-NonHumanPremium -- compliance netting' {
             $ctx.MailboxLocation = 'Cloud'
             $ctx.SkuList = [string[]]$Skus
             $m = [decimal]0
-            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
-            if ($null -ne $MonthlyOverride) { $m = [decimal]$MonthlyOverride }
+            foreach ($s in $Skus) { $m += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
+            if ($null -ne $MonthlyOverride) { $m = (ConvertTo-StableDecimal $MonthlyOverride) }
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost  = [math]::Round($m * 12, 2)
             $ctx.MailboxSizeMB = $SizeMB
@@ -83463,7 +83463,7 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $ctx = New-T1StampCtx -Trigger $Skus
             $ctx.SkuList = [string[]]$Skus
             $monthly = [decimal]0
-            foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            foreach ($s in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $s)) }
             $ctx.MonthlyCost = $monthly
             $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
@@ -84347,7 +84347,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             $rec = $list[0]
             $stamp = ''
             if ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus')) { $stamp = (@($rec.Metadata.FlaggedSkus) -join ',') }
-            return [ordered]@{ Count = $list.Count; Savings = [decimal]$rec.Savings; Confidence = [string]$rec.Confidence; Stamp = $stamp; Text = [string]$rec.Text }
+            return [ordered]@{ Count = $list.Count; Savings = (ConvertTo-StableDecimal $rec.Savings); Confidence = [string]$rec.Confidence; Stamp = $stamp; Text = [string]$rec.Text }
         }
 
         # The master-pinned NOT RUN seats: name -> scenario tag and a seat builder (no evidence key at all).
@@ -84449,7 +84449,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             UnknownReach    = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
-        function script:Get-LbPriceText { $script:lbEur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' }
+        function script:Get-LbPriceText { $script:lbEur + ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' }
         function script:Get-LbSentence {
             param([Parameter(Mandatory)][string]$Kind, [string]$Target = 'Microsoft 365 Business Standard', [string]$Price = '')
             if (-not $Price) { $Price = Get-LbPriceText }
@@ -84540,7 +84540,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             }
             try {
                 foreach ($key in $Prices.Keys) {
-                    if ($null -eq $Prices[$key]) { $script:minimalSkuData.MonthlyPrices.Remove($key) } else { $script:minimalSkuData.MonthlyPrices[$key] = [decimal]$Prices[$key] }
+                    if ($null -eq $Prices[$key]) { $script:minimalSkuData.MonthlyPrices.Remove($key) } else { $script:minimalSkuData.MonthlyPrices[$key] = (ConvertTo-StableDecimal $Prices[$key]) }
                 }
                 & $Body
             } finally {
@@ -84638,7 +84638,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
     Context '260 -- Business Premium to Business Standard: the base card reads the evidence (the Defender and Purview Suite cards beside it do not)' {
         BeforeAll {
             $script:lbGross260 = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
-            $script:lbPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $script:lbPrice = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             function script:Get-Lb260Card {
                 param([Parameter(Mandatory)]$Seat, [object[]]$Stubs = @())
                 $recs = Invoke-LbScenario -Tag 'BIZ_PREMIUM_WASTE' -Seat $Seat -Stubs $Stubs
@@ -84651,7 +84651,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             $script:lbPrice | Should -BeGreaterThan 0
             $monthly | Should -BeLessThan $script:lbPrice -Because 'no shipped Business Premium to Business Standard pair outprices Intune Plan 1'
             foreach ($pair in @(@('SPB', 'O365_BUSINESS_PREMIUM'), @('SPB', 'M365_BUSINESS_STANDARD'), @('Microsoft_365_Business_Premium_(no_Teams)', 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'), @('Office_365_w/o_Teams_Bundle_Business_Premium', 'Office_365_w/o_Teams_Bundle_Business_Standard'))) {
-                $source = [decimal](Get-SkuMonthlyPrice $pair[0]); $target = [decimal](Get-SkuMonthlyPrice $pair[1])
+                $source = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $pair[0])); $target = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $pair[1]))
                 if ($source -gt 0 -and $target -gt 0) { ($source - $target) | Should -BeLessThan $script:lbPrice -Because "$($pair[0]) -> $($pair[1])" }
             }
         }
@@ -84700,14 +84700,14 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 $card = @(Get-Lb260Card (New-LbSeat260 -Evidence 'Covered'))
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
-                $card[0].Savings | Should -Be 37.20
+                $card[0].Savings | Should -Be 37.20d
                 $card[0].Confidence | Should -BeExactly 'Review'
                 # master's card on this list, with the Netted sentence where the scenario puts it and the quoted figure the net
                 $template = (Get-LbPin 'p260-base').Template.Replace('{n:19.10}', '{n:22.74}').Replace('{n:76.32}', '{n:37.20}')
                 $anchor = ' If the security and device management features are not planned,'
                 $template = $template.Replace($anchor, (Get-LbSentence 'Netted').Replace($script:lbEur, '<EUR>') + $anchor)
                 $card[0].Text | Should -BeExactly (Expand-LbText $template)
-                (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + ([decimal]37.20).ToString('N2', [cultureinfo]::InvariantCulture))
+                (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + (37.2d).ToString('N2', [cultureinfo]::InvariantCulture))
             }
         }
 
@@ -84716,7 +84716,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 $card = @(Get-Lb260Card (New-LbSeat260 -Mdo -Evidence 'Covered'))
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
-                $card[0].Savings | Should -Be ([math]::Round((10.00 - [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE') - 6.90) * 12, 2))
+                $card[0].Savings | Should -Be ([math]::Round((10.00 - (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) - 6.90) * 12, 2))
                 $card[0].Savings | Should -BeGreaterThan 0
                 $card[0].Confidence | Should -BeExactly 'Review'
                 $card[0].Text | Should -BeLike '*Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1*the replacement add-on cost (*/mo) has been netted out of the savings figure below.*'
@@ -84867,7 +84867,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
                 $card[0].Savings | Should -Be 0
-                $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + ([decimal]37.20).ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.')
+                $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + (37.2d).ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.')
                 $card[0].Text | Should -BeLike '*Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1*'
             }
         }
@@ -84883,7 +84883,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                     $card[0].Savings | Should -Be 0
                     $card[0].Confidence | Should -BeExactly 'Review'
                     $card[0].Text | Should -BeLike '*The archive size was not measured this run*' -Because 'non-vacuity: the archive hedge is the arm in play'
-                    $card[0].Text | Should -BeLike ('*Once the archive is confirmed to fit, this downgrade would be worth about ' + $script:lbEur + ([decimal]$case.Figure).ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.') -Because "evidence $($case.Evidence)"
+                    $card[0].Text | Should -BeLike ('*Once the archive is confirmed to fit, this downgrade would be worth about ' + $script:lbEur + ((ConvertTo-StableDecimal $case.Figure)).ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.') -Because "evidence $($case.Evidence)"
                     (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
                 }
             }
@@ -84916,7 +84916,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             $script:lbGross255 | Should -BeGreaterThan 0
             $script:lbNet255 | Should -BeGreaterThan 0
             $script:lbNet255 | Should -BeLessThan $script:lbGross255
-            $script:lbNet255 | Should -Be ([math]::Round($script:lbGross255 - ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')) * 12, 2))
+            $script:lbNet255 | Should -Be ([math]::Round($script:lbGross255 - ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))) * 12, 2))
         }
 
         It '<Name>: the figure, confidence and claim stamp are the card''s own, and only master''s Intune sentence is replaced' -ForEach @(
@@ -85454,7 +85454,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $list = @($Recs)
             if ($list.Count -eq 0) { return [ordered]@{ Count = 0; Savings = $null; Confidence = ''; Stamp = ''; Text = '' } }
             $rec = $list[0]
-            return [ordered]@{ Count = $list.Count; Savings = [decimal]$rec.Savings; Confidence = [string]$rec.Confidence; Stamp = (Get-R2Stamp $rec); Text = [string]$rec.Text }
+            return [ordered]@{ Count = $list.Count; Savings = (ConvertTo-StableDecimal $rec.Savings); Confidence = [string]$rec.Confidence; Stamp = (Get-R2Stamp $rec); Text = [string]$rec.Text }
         }
         # The cards of the chain by tag: tag -> [Recommendation[]]
         function script:Get-R2ChainCard { param($Recs, [string]$Tag) return @(@($Recs) | Where-Object { $_.Tag -eq $Tag }) }
@@ -85557,7 +85557,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             }
             try {
                 foreach ($key in $Prices.Keys) {
-                    if ($null -eq $Prices[$key]) { $script:minimalSkuData.MonthlyPrices.Remove($key) } else { $script:minimalSkuData.MonthlyPrices[$key] = [decimal]$Prices[$key] }
+                    if ($null -eq $Prices[$key]) { $script:minimalSkuData.MonthlyPrices.Remove($key) } else { $script:minimalSkuData.MonthlyPrices[$key] = (ConvertTo-StableDecimal $Prices[$key]) }
                 }
                 & $Body
             } finally {
@@ -85598,7 +85598,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             UnknownReach     = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor  = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
-        function script:Get-R2Price { $script:r2Eur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' }
+        function script:Get-R2Price { $script:r2Eur + ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' }
         function script:Get-R2Sentence {
             param([Parameter(Mandatory)][string]$Kind, [string]$Target = 'Exchange Online (Plan 1)', [string]$Price = '')
             if (-not $Price) { $Price = Get-R2Price }
@@ -85772,9 +85772,9 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
         It 'a 256 seat with no evidence key reads NOT RUN, and the Intune price and the pairs it nets are what the pins assume' {
             $seat = New-R2Seat256
             (Get-IntuneAppProtectionState -Ctx $seat.Ctx -Tenant $seat.Tenant).State | Should -BeExactly 'NotRun'
-            ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')) | Should -Be 6.90
-            ([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) | Should -Be 3.50
-            ([decimal](Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) | Should -Be 6.90
+            ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))) | Should -Be 6.90d
+            ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD'))) | Should -Be 3.50
+            ((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'))) | Should -Be 6.90d
             (Get-R2Pin 'p256-e3').Savings | Should -BeOfType ([decimal])
             (Get-R2Pin 'p256-e3').Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) -Because 'non-vacuity: the pin is the shipped price pair'
             (Get-R2Pin 'p256-spb').Savings | Should -BeOfType ([decimal])
@@ -86008,7 +86008,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $card.Count | Should -Be 1
             $card[0].Text | Should -BeLike '*compliance add-on cost (*/mo) has been netted out of the savings figure below.*'
             if ($Money -eq 'figure') {
-                $net = (Get-R2Pin 'p255-scoped').Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+                $net = (Get-R2Pin 'p255-scoped').Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
                 $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $net.ToString('N2', [cultureinfo]::InvariantCulture) + '.')
             } else {
                 $card[0].Text | Should -BeExactly (Get-R2Expected255 -Pin 'p255-scoped' -Replace $script:r2Z255 -With (Get-R2DevicesNone $Kind) -Money $Money)
@@ -86036,7 +86036,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
     Context '256 -- an Intune-bearing suite swapped for a standalone Exchange plan: the same rule as 255 and 260, in every state of the evidence' {
         It '<Src> / <State>: the figure, the confidence, the claim stamp and the badge are the owner''s, and the evidence sentence stands where the scenario puts it' -ForEach $r2Rows256 {
             $pinned = Get-R2Pin $Pin
-            $price = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $price = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus $Skus -Evidence $Evidence))
             $card.Count | Should -Be 1
             $card[0].Savings | Should -BeOfType ([decimal])
@@ -86117,7 +86117,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
 
         It 'counts a survivor only from the pool the earlier cards leave: an EMS an earlier card claims for removal keeps nothing, so the deduction is made' {
             $pinned = Get-R2Pin 'p256-e3-mdo'
-            $net = $pinned.Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $net = $pinned.Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered') -Stubs @(New-R2Claim -Sku 'EMS'))
             $card.Count | Should -Be 1
             $card[0].Savings | Should -BeOfType ([decimal])
@@ -86133,7 +86133,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
 
         It 'reads the switched-off plans per licence: an EMS whose Intune plan is off for this account keeps nothing, and the same plan off on the suite leaves the live EMS copy as the survivor' {
             $pinned = Get-R2Pin 'p256-e3-mdo'
-            $net = $pinned.Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $net = $pinned.Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $offMap = { param($sku) @{ 'testuser@contoso.com' = @{ $sku = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) } } }
             $emsOff = New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered'
             $emsOff.Tenant.UserLicenseOffTokensMap = & $offMap 'EMS'
@@ -86152,7 +86152,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
 
         It 'reads the flat switched-off set when the inventory has no per-licence map: an EMS whose Intune plan is off for this account keeps nothing' {
             $pinned = Get-R2Pin 'p256-e3-mdo'
-            $net = $pinned.Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $net = $pinned.Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $seat = New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered'
             $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
             $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
@@ -86170,7 +86170,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             @{ Name = 'a mailbox whose size could not be measured'; Pin = 'p256-e3-sizeunk'; Hold = $false; Archive = $false; Big = $false; SizeUnknown = $true }
         ) {
             $pinned = Get-R2Pin $Pin
-            $price = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $price = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $planTwo = 'Exchange Online (Plan 2)'
             # COVERED: the Plan 2 saving less Intune Plan 1, booked at Review
             $net = $pinned.Savings - 12 * $price
@@ -86203,7 +86203,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             @{ Name = 'Microsoft 365 Business Premium'; Pin = 'p256-spb-exounv'; Skus = @('SPB'); Mdo = $false }
         ) {
             $pinned = Get-R2Pin $Pin
-            $price = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $price = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $both = [regex]::Match($pinned.Template, 'annual saving approximately <EUR>\{n:([\d.]+)\} rather than <EUR>\{n:([\d.]+)\}')
             $both.Success | Should -BeTrue -Because 'non-vacuity: master''s card quotes both figures'
             $planTwoMaster = [decimal]::Parse($both.Groups[1].Value, $script:r2Inv); $planOneMaster = [decimal]::Parse($both.Groups[2].Value, $script:r2Inv)
@@ -86221,7 +86221,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
         It 'a figure the deduction consumes is never quoted: when Intune Plan 1 outprices the Plan 2 saving but not the Plan 1 saving, the comparison says Plan 2 may not be worthwhile and quotes no Plan 2 figure (a SYNTHETIC price)' {
             $pinned = Get-R2Pin 'p256-spb-exounv'
             Use-R2Prices -Prices @{ INTUNE_A = 12.00 } -Body {
-                $planOneNet = [decimal]22.44     # (19.10 - 3.50 - 1.73 - 12.00) a month, a year
+                $planOneNet = 22.44d     # (19.10 - 3.50 - 1.73 - 12.00) a month, a year
                 $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPB') -ExoUnverified -Evidence 'Covered'))
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
@@ -86229,7 +86229,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $planOneNet.ToString('N2', [cultureinfo]::InvariantCulture) + ' NOTE: *')
                 $card[0].Text | Should -BeLike '*downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.'
                 $card[0].Text | Should -Not -BeLike '*annual saving approximately*' -Because 'the Plan 2 figure the deduction consumed is not quoted'
-                $card[0].Text | Should -Not -BeLike ('*' + ([decimal]125.64).ToString('N2', [cultureinfo]::InvariantCulture) + '*') -Because 'nor is the Plan 2 figure before the deduction'
+                $card[0].Text | Should -Not -BeLike ('*' + (125.64d).ToString('N2', [cultureinfo]::InvariantCulture) + '*') -Because 'nor is the Plan 2 figure before the deduction'
                 $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-spb-exounv' -Mam (Get-R2Sentence 'Netted' -Price ($script:r2Eur + ([decimal]12).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Mode figure -Figures @{ '166.44' = '22.44' } -Wording @{ ' could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) --' = ' could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference --' })
             }
         }
@@ -86459,7 +86459,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $netted = @(Get-R2ChainCard $covered 'EXO_ONLY_DOWNGRADE')
             $netted.Count | Should -Be 1
             $netted[0].Savings | Should -BeOfType ([decimal])
-            $netted[0].Savings | Should -Be ((Get-R2Pin 'p256-e5').Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A'))
+            $netted[0].Savings | Should -Be ((Get-R2Pin 'p256-e5').Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A')))
             $netted[0].Confidence | Should -BeExactly 'Review'
         }
 
@@ -86468,7 +86468,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $net255 = @(Get-R2ChainCard $recs 'E3_TO_E1')
             $net255.Count | Should -Be 1
             $net255[0].Savings | Should -BeOfType ([decimal])
-            $net255[0].Savings | Should -Be ((Get-R2Pin 'p255-plain').Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A'))
+            $net255[0].Savings | Should -Be ((Get-R2Pin 'p255-plain').Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A')))
             (Get-R2Stamp $net255[0]) | Should -BeExactly 'SPE_E3'
             (Get-R2ChainCard $recs 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0 -Because '255 booked this suite and stamped it: 256 defers SKU-precisely'
         }
@@ -86753,7 +86753,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             @{ Name = 'UNKNOWN (read failure)'; Evidence = 'UnknownOther'; Mam = 'UnknownOther'; Figure = 'keep' }
         ) {
             $pinned = Get-R2Pin 'p256-cpc'
-            $net = (Get-R2CpcFigure) - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+            $net = (Get-R2CpcFigure) - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence $Evidence))
             $card.Count | Should -Be 1
             $card[0].Savings | Should -BeOfType ([decimal])

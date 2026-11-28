@@ -50,7 +50,7 @@ BeforeAll {
         $ctx.SkuList = [string[]]$Skus
         $ctx.HasCpcEnterprise = @($Skus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0
         $monthly = [decimal]0
-        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        foreach ($s in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
         $ctx.LicenseFriendly = ($Skus -join '+')
         $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:glSkuData.SuiteIncludes -DisabledPlans $null
@@ -72,10 +72,10 @@ BeforeAll {
         $s = New-GlSeat -Shape $Shape -Skus $Skus
         $recs = @(Invoke-Scenarios -Scenarios $script:glScenarios -Context $s.Ctx -TenantContext $s.Tenant)
         $row = Build-UserRow -Context $s.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)
-        return @{ Recs = $recs; Row = $row; Annual = [decimal]$s.Ctx.AnnualCost }
+        return @{ Recs = $recs; Row = $row; Annual = (ConvertTo-StableDecimal $s.Ctx.AnnualCost) }
     }
     function script:Get-GlRecs { param($Recs, [string]$Tag) return @($Recs | Where-Object { $_.Tag -eq $Tag }) }
-    function script:Get-GlRowSavings { param($Row) return [decimal]$Row.'Estimated Annual Savings (EUR)' }
+    function script:Get-GlRowSavings { param($Row) return (ConvertTo-StableDecimal $Row.'Estimated Annual Savings (EUR)') }
     # 130 alone on a grid seat, with the earlier cards the caller hands it.
     function script:Invoke-Gl130 {
         param([string]$Shape, [string[]]$Skus, [hashtable]$Prior = @{})
@@ -99,12 +99,12 @@ Describe '130 beside a booked guest review -- grid seats through every scenario 
         $guest = @(Get-GlRecs $r.Recs 'GUEST_REVIEW')
         $legacy = @(Get-GlRecs $r.Recs 'LEGACY_SERVICE')
         $guest.Count | Should -Be 1
-        $guest[0].Savings | Should -Be ([decimal]288.96)
+        $guest[0].Savings | Should -Be (288.96d)
         $guest[0].Tier | Should -Be 2 -Because 'the increment arm is the unstamped one the claim netting cannot see'
         $legacy.Count | Should -Be 1 -Because 'the card stays on the row; only its money stands down'
         $legacy[0].Savings | Should -Be ([decimal]0)
         $legacy[0].Confidence | Should -Be 'Review'
-        (Get-GlRowSavings $r.Row) | Should -Be ([decimal]288.96) -Because 'the row counted 288.96 twice, capped at the 330.96 licence, before the stand-down'
+        (Get-GlRowSavings $r.Row) | Should -Be (288.96d) -Because 'the row counted 288.96 twice, capped at the 330.96 licence, before the stand-down'
         [string]$r.Row.'Savings Breakdown' | Should -Be 'GUEST_REVIEW=288.96'
     }
 
@@ -122,8 +122,8 @@ Describe '130 beside a booked guest review -- grid seats through every scenario 
         $legacy = @(Get-GlRecs $r.Recs 'LEGACY_SERVICE')[0]
         $legacy.Savings | Should -Be ([decimal]0)
         [string]$legacy.Text | Should -BeLike "*$(Get-GlVoice -Plan 'Plan 2' -Value 248.16)*"
-        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be ([decimal]257.76)
-        (Get-GlRowSavings $r.Row) | Should -Be ([decimal]257.76)
+        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be (257.76d)
+        (Get-GlRowSavings $r.Row) | Should -Be (257.76d)
     }
 
     It 'an arm that quotes no figure of its own gets the guest review as a FACT, never as a second cause' {
@@ -153,7 +153,7 @@ Describe '130 beside a booked guest review -- grid seats through every scenario 
         $text | Should -BeLike "*A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there.*"
         $text | Should -Not -BeLike '*the two describe one change*' -Because 'that sentence gives a cause for the zero, and the guest review is the cause here'
         $text | Should -Not -BeLike '*so that move is not counted twice*'
-        @(Get-GlRecs $r.Recs 'EXO_RIGHTSIZE')[0].Savings | Should -Be ([decimal]40.80)
+        @(Get-GlRecs $r.Recs 'EXO_RIGHTSIZE')[0].Savings | Should -Be (40.8d)
         (Get-GlRowSavings $r.Row) | Should -Be ([decimal]72.00) -Because '120 (40.80) and the guest review (31.20) are the replacement route once; 130 added 31.20 more before'
     }
 
@@ -176,11 +176,11 @@ Describe '130 beside a booked guest review -- grid seats through every scenario 
         # mailbox tier it cannot place; 130 prices Plan 1. The row follows the guest review, as every
         # later card that stands down beside it does -- disclosed, not hidden.
         $r = Invoke-GlSeat -Shape 'gLegacy' -Skus @('MEETING_ROOM', 'EXCHANGEARCHIVE_ADDON')
-        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be ([decimal]290.40)
+        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be (290.4d)
         $legacy = @(Get-GlRecs $r.Recs 'LEGACY_SERVICE')[0]
         $legacy.Savings | Should -Be ([decimal]0)
         [string]$legacy.Text | Should -BeLike "*$(Get-GlVoice -Plan 'Plan 1' -Value 331.20)*"
-        (Get-GlRowSavings $r.Row) | Should -Be ([decimal]290.40)
+        (Get-GlRowSavings $r.Row) | Should -Be (290.4d)
     }
 }
 
@@ -188,7 +188,7 @@ Describe '130''s guest-review reading -- the real Evaluate with hand-built earli
     It 'with no earlier card the legacy card books its own figure, as before' {
         $recs = Invoke-Gl130 -Shape 'gLegacy' -Skus @('ENTERPRISEPACK')
         $recs.Count | Should -Be 1
-        $recs[0].Savings | Should -Be ([decimal]288.96)
+        $recs[0].Savings | Should -Be (288.96d)
         [string]$recs[0].Text | Should -BeLike "*Potential savings: $(Get-GlEur 288.96)/yr.*"
         [string]$recs[0].Text | Should -Not -BeLike "*$($script:glGuestPhrase)*"
     }
@@ -196,7 +196,7 @@ Describe '130''s guest-review reading -- the real Evaluate with hand-built earli
     It 'a guest review that books nothing claims nothing: the legacy card books its own figure' {
         $prior = @{ 'GUEST_REVIEW' = @(New-GlPrior -Tag 'GUEST_REVIEW' -Savings 0) }
         $recs = Invoke-Gl130 -Shape 'gLegacy' -Skus @('ENTERPRISEPACK') -Prior $prior
-        $recs[0].Savings | Should -Be ([decimal]288.96)
+        $recs[0].Savings | Should -Be (288.96d)
         $recs[0].Confidence | Should -Be 'Medium'
         [string]$recs[0].Text | Should -Not -BeLike "*$($script:glGuestPhrase)*"
     }
@@ -263,9 +263,9 @@ Describe 'The cards 130 released on guest seats stand down beside the booked gue
         @{ Tag = 'FRANKENSTEIN_BUNDLE';   Shape = 'gActive'; Stack = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Guest = 173.04 }
     ) {
         $r = Invoke-GlSeat -Shape $Shape -Skus $Stack
-        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be ([decimal]$Guest)
+        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be ((ConvertTo-StableDecimal $Guest))
         @(Get-GlRecs $r.Recs $Tag).Count | Should -Be 0
-        (Get-GlRowSavings $r.Row) | Should -Be ([decimal]$Guest) -Because 'the guest review''s route, once'
+        (Get-GlRowSavings $r.Row) | Should -Be ((ConvertTo-StableDecimal $Guest)) -Because 'the guest review''s route, once'
     }
 
     It '140: the Defender consolidation books nothing beside a booked guest review, with or without POP3 (<Shape>)' -ForEach @(
@@ -273,9 +273,9 @@ Describe 'The cards 130 released on guest seats stand down beside the booked gue
         @{ Shape = 'gActive' }
     ) {
         $r = Invoke-GlSeat -Shape $Shape -Skus @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
-        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be ([decimal]631.44)
+        @(Get-GlRecs $r.Recs 'GUEST_REVIEW')[0].Savings | Should -Be (631.44d)
         @(Get-GlRecs $r.Recs 'DEFENDER_REVIEW' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
-        (Get-GlRowSavings $r.Row) | Should -Be ([decimal]631.44)
+        (Get-GlRowSavings $r.Row) | Should -Be (631.44d)
     }
 
     It '140: the security-gap card keeps saying its options apply only if the licence is retained, beside a booked guest review (<Shape>)' -ForEach @(
@@ -297,7 +297,7 @@ Describe 'The cards 130 released on guest seats stand down beside the booked gue
         $s = New-GlSeat -Shape 'gActive' -Skus $Stack
         foreach ($prior in @(@{}, @{ 'GUEST_REVIEW' = @(New-GlPrior -Tag 'GUEST_REVIEW' -Savings 0) })) {
             $recs = @(& $def.Evaluate $s.Ctx $prior $s.Tenant | Where-Object { $_ })
-            @($recs | Where-Object { $_.Tag -eq $Tag })[0].Savings | Should -Be ([decimal]$Fig)
+            @($recs | Where-Object { $_.Tag -eq $Tag })[0].Savings | Should -Be ((ConvertTo-StableDecimal $Fig))
         }
         $booked = @{ 'GUEST_REVIEW' = @(New-GlPrior -Tag 'GUEST_REVIEW' -Savings 1.00) }
         $recs = @(& $def.Evaluate $s.Ctx $booked $s.Tenant | Where-Object { $_ })

@@ -53,7 +53,7 @@ BeforeAll {
             breakdown = ($bd -join ';'); allTags = ($tags -join ';'); primary = $Primary; tier = $Tier
             recs = $recs
         }
-        if ($null -ne $UnassessedClaimed) { $seat['unassessedClaimed'] = [decimal]$UnassessedClaimed }
+        if ($null -ne $UnassessedClaimed) { $seat['unassessedClaimed'] = (ConvertTo-StableDecimal $UnassessedClaimed) }
         return [PSCustomObject]$seat
     }
     function script:New-SwRun {
@@ -198,19 +198,19 @@ Describe 'Compare-SeatSweepRuns -- row moves' {
         $h = @($script:d1.rows.higher | Where-Object { $_.seat -eq 'Enterprise/pstn=True/gMbx/SPE_E3' })[0]
         $h.baseline | Should -Be 93.48
         $h.candidate | Should -Be 150
-        [math]::Round([decimal]$h.delta, 2) | Should -Be 56.52
-        [math]::Round([decimal]$script:d1.rows.higherTotal, 2) | Should -Be 113.04
+        [math]::Round((ConvertTo-StableDecimal $h.delta), 2) | Should -Be 56.52d
+        [math]::Round((ConvertTo-StableDecimal $script:d1.rows.higherTotal), 2) | Should -Be 113.04d
     }
     It 'lists the lower rows the same way' {
         @($script:d1.rows.lower).Count | Should -Be 1
         $script:d1.rows.lower[0].seat | Should -Be 'Enterprise/pstn=True/gDormant/ENTERPRISEPACK'
-        [math]::Round([decimal]$script:d1.rows.lowerTotal, 2) | Should -Be -400
+        [math]::Round((ConvertTo-StableDecimal $script:d1.rows.lowerTotal), 2) | Should -Be -400
     }
     It 'groups moves into (shape, stack, from, to) classes with a seat count' {
         @($script:d1.rows.higherClasses).Count | Should -Be 1 -Because 'both higher seats are the same shape+stack moving 93.48 -> 150.00'
         $c = $script:d1.rows.higherClasses[0]
         $c.shape | Should -Be 'gMbx'; $c.stack | Should -Be 'SPE_E3'; $c.count | Should -Be 2
-        $c.baseline | Should -Be 93.48; $c.candidate | Should -Be 150
+        $c.baseline | Should -Be 93.48d; $c.candidate | Should -Be 150
     }
     It 'records tier and primary-category changes per seat' {
         @($script:d1.rows.tierChanged).Count | Should -Be 1
@@ -851,7 +851,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     It 'carries f1Fit and odSyncOnly, and builds every audit-log shape from a base seat plus the one trait its name ends in (2026-10-22)' {
         $f1 = $script:grid.Traits['f1Fit']
         foreach ($k in @('EmailTotal', 'EmailRead', 'ODTotal', 'SPTotal')) { [int]$f1[$k] | Should -Be 0 -Because "f1Fit: $k is the zero the F1 gate of 080, 081 and 265 reads" }
-        [decimal]$f1.MailboxSizeMB | Should -BeLessThan 5 -Because 'the F1 gate wants a mailbox under 5 MB'
+        (ConvertTo-StableDecimal $f1.MailboxSizeMB) | Should -BeLessThan 5 -Because 'the F1 gate wants a mailbox under 5 MB'
         $f1.UsesWeb | Should -BeTrue
         $f1.HasAnyActivity | Should -BeTrue -Because 'it keeps 050 from claiming the seat'
         $f1.Email | Should -Not -BeNullOrEmpty -Because '080 and 081 want the Exchange report row to exist'
@@ -1063,7 +1063,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             @($script:grid.Shapes[$s]) | Should -Contain 'b2bInvited' -Because "$s is an invited guest"
             @($script:grid.Shapes[$s]).Count | Should -Be 4 -Because "$s carries the invitation plus exactly one fact"
         }
-        [decimal]$script:grid.Traits.bigMbx.MailboxSizeMB | Should -BeGreaterThan 46080 -Because 'the oversized trait must clear the 45 GB gate it exists to exercise'
+        (ConvertTo-StableDecimal $script:grid.Traits.bigMbx.MailboxSizeMB) | Should -BeGreaterThan 46080 -Because 'the oversized trait must clear the 45 GB gate it exists to exercise'
         $script:grid.Traits.sizeUnmeasured.ContainsKey('MailboxSizeMB') | Should -BeTrue
         $null -eq $script:grid.Traits.sizeUnmeasured.MailboxSizeMB | Should -BeTrue -Because 'unmeasured is a NULL size'
         @($script:grid.Traits.sizeUnmeasured.MissingDataSources) | Should -Contain 'MailboxUsage' -Because 'null WITH the token is the RC2 unmeasured state; null without it is measured-absent'
@@ -1515,7 +1515,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         # 0.00 row: it is free by its row now (below), and its stack sweeps the free-only licence.
         $sd.FriendlyNames['SMB_APPS'] | Should -Match '(?i)free' -Because 'Business Apps (free) is in the grid because its display name says free'
         $sd.MonthlyPrices.ContainsKey('SMB_APPS') | Should -BeTrue -Because 'the owner gave it an explicit 0.00 row on 2026-10-11'
-        [decimal]$sd.MonthlyPrices['SMB_APPS'] | Should -Be 0
+        (ConvertTo-StableDecimal $sd.MonthlyPrices['SMB_APPS']) | Should -Be 0
         $sd.FreeSkuSet.Contains('SMB_APPS') | Should -BeTrue -Because 'the explicit row is what puts it in the free set'
         $sd.SuiteIncludes.ContainsKey('SMB_APPS') | Should -BeFalse -Because 'SMB_APPS must stay without a bundle row'
         $sd.PlanCapabilities.ContainsKey('SMB_APPS') | Should -BeFalse -Because 'SMB_APPS must stay without a capability profile'
@@ -1541,7 +1541,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         foreach ($sku in @('WIN10_VDA_E3', 'OFFICESUBSCRIPTION', 'EXCHANGEDESKLESS')) {
             $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named"
             $sd.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku is the priced control of its stack"
-            [decimal]$sd.MonthlyPrices[$sku] | Should -BeGreaterThan 0
+            (ConvertTo-StableDecimal $sd.MonthlyPrices[$sku]) | Should -BeGreaterThan 0
             $script:skAllowedUnknown | Should -Not -Contain $sku
         }
         $sd.MonthlyPrices.ContainsKey('TEAMS_COMMERCIAL_TRIAL') | Should -BeFalse -Because 'the trial beside the priced licence must stay unpriced'
@@ -1564,7 +1564,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
             Test-SkuKnown $sku | Should -BeTrue -Because "$sku is a catalogue part number"
             $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named"
             $sd.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku is priced"
-            [decimal]$sd.MonthlyPrices[$sku] | Should -BeGreaterThan 0 -Because "$sku is a paid licence"
+            (ConvertTo-StableDecimal $sd.MonthlyPrices[$sku]) | Should -BeGreaterThan 0 -Because "$sku is a paid licence"
             $script:skAllowedUnknown | Should -Not -Contain $sku
         }
         $sd.FriendlyNames['POWERAPPS_PER_APP'] | Should -Not -BeExactly $sd.FriendlyNames['POWERAPPS_PER_USER'] -Because 'two different plans, so the control is a different licence from the one the card reads'
@@ -1607,7 +1607,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
             $script:skAllowedUnknown | Should -Not -Contain $sku
         }
         foreach ($sku in @('Microsoft_Teams_Rooms_Pro', 'MEETING_ROOM', 'VISIOCLIENT', 'SPE_E5')) {
-            [decimal]$sd.MonthlyPrices[$sku] | Should -BeGreaterThan 0 -Because "$sku is a paid licence"
+            (ConvertTo-StableDecimal $sd.MonthlyPrices[$sku]) | Should -BeGreaterThan 0 -Because "$sku is a paid licence"
         }
         $sd.MonthlyPrices.ContainsKey('SPE_E5_CALLINGMINUTES') | Should -BeFalse -Because 'the second stack is the unpriced-provider seat; the day the suite is priced it stops being one, and a stack with another unpriced suite replaces it'
     }
@@ -2074,7 +2074,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
             $twinDup = @($twin.recs | Where-Object { $_.tag -eq 'DUPLICATE' })
             $offDup.Count | Should -Be $twinDup.Count -Because "$($pair.Shape) on $($pair.Stack)"
             for ($i = 0; $i -lt $offDup.Count; $i++) {
-                [decimal]$offDup[$i].savings | Should -Be ([decimal]$twinDup[$i].savings) -Because "$($pair.Shape) on $($pair.Stack): the same money"
+                (ConvertTo-StableDecimal $offDup[$i].savings) | Should -Be ((ConvertTo-StableDecimal $twinDup[$i].savings)) -Because "$($pair.Shape) on $($pair.Stack): the same money"
                 $expectConf = if ($pair.Shape -eq 'nonGuestActiveDisBpArchive') { 'Review' } else { $twinDup[$i].confidence }
                 $offDup[$i].confidence | Should -Be $expectConf -Because "$($pair.Shape) on $($pair.Stack)"
             }
@@ -2082,7 +2082,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
         @((Get-DpSeat $script:dpRun 'nonGuestActive' 'SPB+EXCHANGEARCHIVE_ADDON').recs | Where-Object { $_.tag -eq 'DUPLICATE' }).Count | Should -Be 1 -Because 'CONTROL: with every plan on, the add-on is Business Premium''s duplicate'
         $redundant = @((Get-DpSeat $script:dpRun 'nonGuestActiveDisServerArchive' 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE').recs | Where-Object { $_.tag -eq 'REDUNDANT_ARCHIVE' })
         $redundant.Count | Should -Be 1
-        [decimal]$redundant[0].savings | Should -BeGreaterThan 0 -Because 'the switched-off Exchange Server archive add-on is still redundant beside Plan 2 (non-vacuity of the equality above)'
+        (ConvertTo-StableDecimal $redundant[0].savings) | Should -BeGreaterThan 0 -Because 'the switched-off Exchange Server archive add-on is still redundant beside Plan 2 (non-vacuity of the equality above)'
     }
     It 'reaches the scenarios: Business Premium''s switched-off archive takes the inactive-mailbox card to Review' {
         $twin = @((Get-DpSeat $script:dpRun 'disabledHold' 'SPB').recs | Where-Object { $_.tag -eq 'INACTIVE_HOLD' })
@@ -2177,7 +2177,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
         $live = @((& $seat 'nonGuestActiveDisBpExchange').recs | Where-Object { $_.tag -eq 'DUPLICATE' })
         $live.Count | Should -Be 1
         $live[0].confidence | Should -Be 'Review' -Because 'the live standalone is the mailbox''s only live plan until Business Premium''s is back on'
-        [decimal]$live[0].savings | Should -Be ([decimal]@((& $seat 'nonGuestActive').recs | Where-Object { $_.tag -eq 'DUPLICATE' })[0].savings)
+        (ConvertTo-StableDecimal $live[0].savings) | Should -Be ((ConvertTo-StableDecimal @((& $seat 'nonGuestActive').recs | Where-Object { $_.tag -eq 'DUPLICATE' })[0].savings))
         $dead = @((& $seat 'nonGuestActiveDisStandaloneP1').recs | Where-Object { $_.tag -eq 'DUPLICATE' })
         $dead.Count | Should -Be 1 -Because 'the switched-off standalone provides nothing Business Premium does not provide live'
         $dead[0].confidence | Should -Be 'High'
@@ -2200,7 +2200,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
         $off = @((& $seat 'nonGuestActiveDisE3Exchange').recs | Where-Object { $_.tag -eq 'DUPLICATE' })
         $off.Count | Should -Be 1
         $off[0].confidence | Should -Be 'Review' -Because 'the live standalone is the mailbox''s only live Exchange plan until E3''s is back on'
-        [decimal]$off[0].savings | Should -Be ([decimal]$on[0].savings)
+        (ConvertTo-StableDecimal $off[0].savings) | Should -Be ((ConvertTo-StableDecimal $on[0].savings))
         $off[0].textHash | Should -Not -Be $on[0].textHash
     }
     It 'carries the per-licence reading through the worker in every new direction, the seat where both licences have the plan off included (review, PR #326)' {
@@ -2226,7 +2226,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
             $card = & $dup $case.Shape $case.Stack
             $card.Count | Should -Be 1 -Because "$($case.Shape) on $($case.Stack)"
             $card[0].confidence | Should -Be $case.Confidence -Because $case.Why
-            [decimal]$card[0].savings | Should -Be ([decimal]$control[0].savings) -Because "$($case.Shape) on $($case.Stack): the same money"
+            (ConvertTo-StableDecimal $card[0].savings) | Should -Be ((ConvertTo-StableDecimal $control[0].savings)) -Because "$($case.Shape) on $($case.Stack): the same money"
         }
         (& $seatOf 'nonGuestActiveDisP1Both' 'SPB+EXCHANGESTANDARD').disabledPlans | Should -BeExactly 'EXCHANGESTANDARD;EXCHANGE_S_STANDARD'
         # Same confidence and money as Business Premium's Exchange plan off alone (the switch-on path),
@@ -2357,15 +2357,15 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             $run = $runs[$name]
             [int]$run.scenarioErrors | Should -Be 0 -Because "no scenario threw on the $name tree"
             $shared = Get-UskSeat $run 'disabledShared' 'ZZ_TOTALLY_UNKNOWN_SUITE'
-            [decimal]$shared.annual | Should -Be 0 -Because 'non-vacuity: the price, not the cost, has to decide this seat'
+            (ConvertTo-StableDecimal $shared.annual) | Should -Be 0 -Because 'non-vacuity: the price, not the cost, has to decide this seat'
             @($shared.recs).Count | Should -Be 1 -Because "the $name tree"
             @($shared.recs)[0].tag | Should -BeExactly 'DISABLED_SHARED_MAILBOX' -Because "the $name tree"
             @($shared.recs)[0].tier | Should -Be 1
-            [decimal]@($shared.recs)[0].savings | Should -Be 0 -Because 'an unpriced-only account still books 0'
+            (ConvertTo-StableDecimal @($shared.recs)[0].savings) | Should -Be 0 -Because 'an unpriced-only account still books 0'
             $plain = Get-UskSeat $run 'disabledPlain' 'ZZ_TOTALLY_UNKNOWN_SUITE'
             @($plain.recs).Count | Should -Be 1 -Because "the $name tree"
             @($plain.recs)[0].tag | Should -BeExactly 'DISABLED_ACCOUNT' -Because "the $name tree"
-            [decimal]@($plain.recs)[0].savings | Should -Be 0
+            (ConvertTo-StableDecimal @($plain.recs)[0].savings) | Should -Be 0
             $plainHash[$name] = @($plain.recs)[0].textHash
             $trial = Get-UskSeat $run 'disabledPlain' 'TEAMS_COMMERCIAL_TRIAL'
             @($trial.recs).Count | Should -Be 1 -Because "the $name tree"
@@ -2392,7 +2392,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             $fed.Count | Should -Be 1
             $fed[0].tag | Should -BeExactly 'DUPLICATE_REVIEW' -Because "the worker set the flag on the $($run.label) tree"
             $fed[0].confidence | Should -Be 'Review'
-            [decimal]$fed[0].savings | Should -Be ([decimal]$control[0].savings)
+            (ConvertTo-StableDecimal $fed[0].savings) | Should -Be ((ConvertTo-StableDecimal $control[0].savings))
         }
     }
     It 'reads a named but unpriced licence as unknown only through the helpers that read data: the known tree keeps the plain duplicate' {
@@ -2432,7 +2432,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             $dup.Count | Should -Be 1 -Because "the $($case.Label) tree"
             $dup[0].tag | Should -BeExactly $case.Tag -Because "the $($case.Label) tree"
             $dup[0].flaggedSkus | Should -BeExactly 'EMS'
-            [decimal]$dup[0].savings | Should -Be ([decimal]$control[0].savings) -Because "the hedge moves no money ($($case.Label) tree)"
+            (ConvertTo-StableDecimal $dup[0].savings) | Should -Be ((ConvertTo-StableDecimal $control[0].savings)) -Because "the hedge moves no money ($($case.Label) tree)"
         }
         (@(& $dupOf $script:uskCand $trialStack))[0].confidence | Should -Be 'High' -Because 'unhedged'
         (@(& $dupOf $script:uskUndRun $trialStack))[0].confidence | Should -Be 'Review'
@@ -2446,7 +2446,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         $dup = @($seat.recs | Where-Object { $_.tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
         $dup.Count | Should -Be 1
         $dup[0].flaggedSkus | Should -BeExactly 'EMS'
-        [decimal]$dup[0].savings | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $dup[0].savings) | Should -BeGreaterThan 0
     }
     It 'a duplicate beside a PRICED Dynamics licence is a plain DUPLICATE at High with the same money; the unpriced Premium licence beside the same pair keeps the hedge (2026-10-12, tenant spend)' {
         # A Dynamics 365 app licence the owner has priced is a licence the catalogue UNDERSTANDS (Test-SkuUnderstood reads the price row), so
@@ -2464,8 +2464,8 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             $dup[0].tag | Should -BeExactly 'DUPLICATE' -Because "$priced holds a priced, understood Dynamics licence"
             $dup[0].confidence | Should -Be 'High'
             $dup[0].flaggedSkus | Should -BeExactly 'EMS'
-            [decimal]$dup[0].savings | Should -Be ([decimal]$control[0].savings) -Because 'the hedge moves no money'
-            [decimal](Get-UskSeat $script:uskCand 'nonGuestActive' $priced).annual | Should -Be ([decimal]$controlSeat.annual) -Because 'the Dynamics price is not in the seat''s cost'
+            (ConvertTo-StableDecimal $dup[0].savings) | Should -Be ((ConvertTo-StableDecimal $control[0].savings)) -Because 'the hedge moves no money'
+            (ConvertTo-StableDecimal (Get-UskSeat $script:uskCand 'nonGuestActive' $priced).annual) | Should -Be ((ConvertTo-StableDecimal $controlSeat.annual)) -Because 'the Dynamics price is not in the seat''s cost'
         }
     }
 }
@@ -2492,18 +2492,18 @@ Describe 'SeatSweep.Grid.psd1 -- the 2026-10-12 tenant-spend stacks, and the lic
     }
     It 'each stack sweeps the class it was added for: a PRICED Dynamics app licence, a PRICED tenant-level part number, and a duplicate beside a priced Dynamics licence' {
         # The stacks stop sweeping their class the day the catalogue changes under them, so the facts they rest on are pinned.
-        [decimal]$script:tsSku.MonthlyPrices['DYN365_ENTERPRISE_SALES'] | Should -Be 91.00
+        (ConvertTo-StableDecimal $script:tsSku.MonthlyPrices['DYN365_ENTERPRISE_SALES']) | Should -Be 91.00
         Test-SkuIsUnassessedApp -Sku 'DYN365_ENTERPRISE_SALES' -SkuData $script:tsSku | Should -BeTrue
         Test-SkuIsTenantLevel -Sku 'DYN365_ENTERPRISE_SALES' -SkuData $script:tsSku | Should -BeFalse
         Test-SkuUnderstood -Sku 'DYN365_ENTERPRISE_SALES' -SkuData $script:tsSku | Should -BeTrue -Because 'a priced Dynamics licence is understood, which is what releases 070''s hedge'
-        [decimal]$script:tsSku.MonthlyPrices['SHAREPOINTSTORAGE'] | Should -Be 0.18
+        (ConvertTo-StableDecimal $script:tsSku.MonthlyPrices['SHAREPOINTSTORAGE']) | Should -Be 0.18d
         Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SkuData $script:tsSku | Should -BeTrue
-        [decimal]$script:tsSku.MonthlyPrices['DYN365_CUSTOMER_INSIGHTS_BASE'] | Should -Be 1473.00
+        (ConvertTo-StableDecimal $script:tsSku.MonthlyPrices['DYN365_CUSTOMER_INSIGHTS_BASE']) | Should -Be 1473.00
         Test-SkuIsTenantLevel -Sku 'DYN365_CUSTOMER_INSIGHTS_BASE' -SkuData $script:tsSku | Should -BeTrue
         Test-SkuIsUnassessedApp -Sku 'DYN365_CUSTOMER_INSIGHTS_BASE' -SkuData $script:tsSku | Should -BeFalse -Because 'the tenant-level test wins over the Dynamics pattern'
     }
     It 'Dynamics 365 Business Central Team Members is priced now, so the four stacks that held it as the named-but-unpriced licence hold Business Central Premium instead' {
-        [decimal]$script:tsSku.MonthlyPrices['DYN365_BUSCENTRAL_TEAM_MEMBER'] | Should -Be 6.90
+        (ConvertTo-StableDecimal $script:tsSku.MonthlyPrices['DYN365_BUSCENTRAL_TEAM_MEMBER']) | Should -Be 6.90d
         $script:tsKeys | Should -Not -Contain 'DYN365_BUSCENTRAL_TEAM_MEMBER' -Because 'it left the unknown-licence class when it was priced'
         foreach ($k in @('DYN365_BUSCENTRAL_PREMIUM', 'SPE_E3+DYN365_BUSCENTRAL_PREMIUM', 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM', 'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_PREMIUM')) {
             $script:tsKeys | Should -Contain $k
@@ -2561,19 +2561,19 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dy
         $script:csCand.grid.seats | Should -Be 10 -Because 'non-vacuity: two shapes over five stacks, every seat swept'
     }
     It 'on the current tree every seat costs the Microsoft 365 E3 figure: the Dynamics app price, the extra-storage price and the tenant plan price stay out of AnnualCost' {
-        $e3 = [decimal](Get-CsSeat $script:csCand 'nonGuestActive' 'SPE_E3').annual
-        $e3 | Should -Be 476.04 -Because 'non-vacuity: the figure every stack must stay at'
+        $e3 = (ConvertTo-StableDecimal (Get-CsSeat $script:csCand 'nonGuestActive' 'SPE_E3').annual)
+        $e3 | Should -Be 476.04d -Because 'non-vacuity: the figure every stack must stay at'
         foreach ($stack in $script:csStacks) {
-            [decimal](Get-CsSeat $script:csCand 'nonGuestActive' $stack).annual | Should -Be $e3 -Because "stack $stack"
+            (ConvertTo-StableDecimal (Get-CsSeat $script:csCand 'nonGuestActive' $stack).annual) | Should -Be $e3 -Because "stack $stack"
         }
     }
     It 'CONTROL: on the copy without the split the same prices land in the seat''s cost, the tenant plan''s as the 18,152.04 the #356 review measured' {
-        $base = { param($Stack) [decimal](Get-CsSeat $script:csBase 'nonGuestActive' $Stack).annual }
-        (& $base 'SPE_E3') | Should -Be 476.04
-        (& $base 'SPE_E3+DYN365_ENTERPRISE_SALES') | Should -Be 1568.04 -Because '476.04 + 91.00 x 12'
-        (& $base 'SPE_E3+SHAREPOINTSTORAGE') | Should -Be 478.20 -Because '476.04 + 0.18 x 12'
-        (& $base 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE') | Should -Be 18152.04 -Because '476.04 + 1,473.00 x 12'
-        (& $base 'SPE_E3+DYN365_BUSCENTRAL_PREMIUM') | Should -Be 476.04 -Because 'unpriced, so it adds nothing on either tree'
+        $base = { param($Stack) (ConvertTo-StableDecimal (Get-CsSeat $script:csBase 'nonGuestActive' $Stack).annual) }
+        (& $base 'SPE_E3') | Should -Be 476.04d
+        (& $base 'SPE_E3+DYN365_ENTERPRISE_SALES') | Should -Be 1568.04d -Because '476.04 + 91.00 x 12'
+        (& $base 'SPE_E3+SHAREPOINTSTORAGE') | Should -Be 478.2d -Because '476.04 + 0.18 x 12'
+        (& $base 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE') | Should -Be 18152.04d -Because '476.04 + 1,473.00 x 12'
+        (& $base 'SPE_E3+DYN365_BUSCENTRAL_PREMIUM') | Should -Be 476.04d -Because 'unpriced, so it adds nothing on either tree'
     }
     It 'the whole-account card books the E3 figure on the current tree and the inflated figure on the copy: 010 on a disabled account holding the tenant plan' {
         $cardOf = { param($Run) @((Get-CsSeat $Run 'disabledPlain' 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE').recs | Where-Object { $_.tag -eq 'DISABLED_ACCOUNT' }) }
@@ -2581,8 +2581,8 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dy
         $base = @(& $cardOf $script:csBase)
         $cand.Count | Should -Be 1
         $base.Count | Should -Be 1
-        [decimal]$cand[0].savings | Should -Be 476.04
-        [decimal]$base[0].savings | Should -Be 18152.04 -Because 'what the card booked when the tenant plan was in the per-user cost'
+        (ConvertTo-StableDecimal $cand[0].savings) | Should -Be 476.04d
+        (ConvertTo-StableDecimal $base[0].savings) | Should -Be 18152.04d -Because 'what the card booked when the tenant plan was in the per-user cost'
     }
 }
 
@@ -2620,13 +2620,13 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
         # card's figure gain Amount and its stamp gains Sku.
         function script:Get-TwMoney {
             param($Seat, $Claim = $null)
-            $m = { param($v) ([decimal]$v).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture) }
-            $rowSav = [decimal]$Seat.rowSav
-            if ($null -ne $Claim) { $rowSav += [decimal]$Claim.Amount }
+            $m = { param($v) ((ConvertTo-StableDecimal $v)).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture) }
+            $rowSav = (ConvertTo-StableDecimal $Seat.rowSav)
+            if ($null -ne $Claim) { $rowSav += (ConvertTo-StableDecimal $Claim.Amount) }
             $recs = @($Seat.recs | ForEach-Object {
-                $savings = [decimal]$_.savings
+                $savings = (ConvertTo-StableDecimal $_.savings)
                 $stamp = @($_.flaggedSkus -split ',' | Where-Object { $_ })
-                if ($null -ne $Claim -and $_.tag -ceq $Claim.Tag) { $savings += [decimal]$Claim.Amount; $stamp += $Claim.Sku }
+                if ($null -ne $Claim -and $_.tag -ceq $Claim.Tag) { $savings += (ConvertTo-StableDecimal $Claim.Amount); $stamp += $Claim.Sku }
                 '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}' -f $_.tag, $_.tier, (& $m $savings), $_.confidence, $_.priority, (($stamp | Sort-Object) -join ','), $_.hatch, (& $m $_.complianceCost)
             })
             return @("annual=$(& $m $Seat.annual)", "rowSav=$(& $m $rowSav)") + $recs
@@ -2648,7 +2648,7 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
             foreach ($shape in $script:twShapes) {
                 $withSeat = Get-TwSeat $shape $pair.With
                 $withoutSeat = Get-TwSeat $shape $pair.Without
-                $dynamics = [decimal]$withSeat.unassessedClaimed
+                $dynamics = (ConvertTo-StableDecimal $withSeat.unassessedClaimed)
                 $claim = $null
                 if ($script:twClaims.ContainsKey($shape) -and $pair.With -like '*DYN365_ENTERPRISE_SALES*') {
                     $dynamics | Should -Be 1092.00 -Because "non-vacuity: ${shape} : $($pair.With) records the claim"
@@ -2667,30 +2667,30 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
         $claimed | Should -Be 9 -Because 'three claiming shapes x the three pairs that hold a Dynamics app licence'
     }
     It 'the pairs book real money, so the equality is not between two zeros (050''s right-size, 135''s reclaim, 010''s removal)' {
-        [decimal](Get-TwSeat 'nonGuestNoAct' 'SPE_E3').rowSav | Should -Be 371.64
-        [decimal](Get-TwSeat 'nonGuestNoAct' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav | Should -Be 371.64 -Because '050 subtracted the 91.00 from a cost it was never in and booked 0 here (then 135 booked the whole licence)'
-        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3').rowSav | Should -Be 476.04
-        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav | Should -Be 1568.04 -Because '010 books the suite AND claims the licence of a disabled account: 476.04 + 91.00 x 12'
-        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+SHAREPOINTSTORAGE').rowSav | Should -Be 476.04 -Because 'a tenant-level part number is never claimed'
-        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE').rowSav | Should -Be 476.04 -Because 'the Customer Insights plan belongs to the tenant: counted in the spend, never claimed'
-        @((Get-TwSeat 'exForwardNoRow' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and [decimal]$_.savings -gt 0 }).Count | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal (Get-TwSeat 'nonGuestNoAct' 'SPE_E3').rowSav) | Should -Be 371.64d
+        (ConvertTo-StableDecimal (Get-TwSeat 'nonGuestNoAct' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav) | Should -Be 371.64d -Because '050 subtracted the 91.00 from a cost it was never in and booked 0 here (then 135 booked the whole licence)'
+        (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3').rowSav) | Should -Be 476.04d
+        (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav) | Should -Be 1568.04d -Because '010 books the suite AND claims the licence of a disabled account: 476.04 + 91.00 x 12'
+        (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+SHAREPOINTSTORAGE').rowSav) | Should -Be 476.04d -Because 'a tenant-level part number is never claimed'
+        (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE').rowSav) | Should -Be 476.04d -Because 'the Customer Insights plan belongs to the tenant: counted in the spend, never claimed'
+        @((Get-TwSeat 'exForwardNoRow' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and (ConvertTo-StableDecimal $_.savings) -gt 0 }).Count | Should -BeGreaterThan 0
     }
     It 'a Dynamics 365 licence ALONE costs nothing; it books nothing on a shape whose cards rest on activity, and books its own price where the account is dead on every channel' {
         foreach ($shape in $script:twShapes) {
             $seat = Get-TwSeat $shape 'DYN365_ENTERPRISE_SALES'
-            [decimal]$seat.annual | Should -Be 0 -Because $shape
+            (ConvertTo-StableDecimal $seat.annual) | Should -Be 0 -Because $shape
             if ($script:twClaims.ContainsKey($shape)) {
-                [decimal]$seat.rowSav | Should -Be 1092.00 -Because "$shape : the account shows no sign-in, so its card claims the licence it holds"
-                [decimal]$seat.unassessedClaimed | Should -Be 1092.00
+                (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 1092.00 -Because "$shape : the account shows no sign-in, so its card claims the licence it holds"
+                (ConvertTo-StableDecimal $seat.unassessedClaimed) | Should -Be 1092.00
             } else {
-                [decimal]$seat.rowSav | Should -Be 0 -Because "$shape : the audit does not assess it, so no card that rests on activity books it"
-                [decimal]$seat.unassessedClaimed | Should -Be 0
+                (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because "$shape : the audit does not assess it, so no card that rests on activity books it"
+                (ConvertTo-StableDecimal $seat.unassessedClaimed) | Should -Be 0
             }
         }
     }
     It 'CONTROL: an ordinary add-on beside the suite DOES change the cost on the same shapes, so the comparison can fail' {
         foreach ($shape in $script:twShapes) {
-            [decimal](Get-TwSeat $shape 'SPE_E3+POWER_BI_PRO').annual | Should -Not -Be ([decimal](Get-TwSeat $shape 'SPE_E3').annual) -Because $shape
+            (ConvertTo-StableDecimal (Get-TwSeat $shape 'SPE_E3+POWER_BI_PRO').annual) | Should -Not -Be ((ConvertTo-StableDecimal (Get-TwSeat $shape 'SPE_E3').annual)) -Because $shape
         }
     }
 }
@@ -3064,7 +3064,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid books Cloud PC usage and the 
         Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
         $null = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
         $script:tgAnnual = @{}
-        foreach ($sku in @('CPC_E_2C_8GB_128GB', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')) { $script:tgAnnual[$sku] = [math]::Round([decimal](Get-SkuMonthlyPrice $sku) * 12, 2) }
+        foreach ($sku in @('CPC_E_2C_8GB_128GB', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')) { $script:tgAnnual[$sku] = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice $sku)) * 12, 2) }
         $script:tgOut = Join-Path $TestDrive 'tenant-data-grid'
         $script:tgDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false `
@@ -3084,11 +3084,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid books Cloud PC usage and the 
     It 'books an idle Cloud PC whole and a low-use one at its step down, where the twin without usage data books neither' {
         $idle = Get-TgRecs 'nonGuestActiveCpcIdle' 'SPE_E3+CPC_E_2C_8GB_128GB' 'CPC_DORMANT'
         $idle.Count | Should -Be 1
-        [decimal]$idle[0].savings | Should -Be $script:tgAnnual['CPC_E_2C_8GB_128GB']
+        (ConvertTo-StableDecimal $idle[0].savings) | Should -Be $script:tgAnnual['CPC_E_2C_8GB_128GB']
         $low = Get-TgRecs 'nonGuestActiveCpcLowUse' 'SPE_E3+CPC_E_2C_8GB_128GB' 'CPC_LOW_USAGE'
         $low.Count | Should -Be 1
-        [decimal]$low[0].savings | Should -BeGreaterThan 0
-        [decimal]$low[0].savings | Should -BeLessThan $script:tgAnnual['CPC_E_2C_8GB_128GB'] -Because 'low but real use books the step down to the smallest Enterprise configuration, not the whole Cloud PC'
+        (ConvertTo-StableDecimal $low[0].savings) | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $low[0].savings) | Should -BeLessThan $script:tgAnnual['CPC_E_2C_8GB_128GB'] -Because 'low but real use books the step down to the smallest Enterprise configuration, not the whole Cloud PC'
         foreach ($tag in @('CPC_DORMANT', 'CPC_LOW_USAGE')) { (Get-TgRecs 'nonGuestActive' 'SPE_E3+CPC_E_2C_8GB_128GB' $tag).Count | Should -Be 0 -Because "CONTROL: $tag" }
         (Get-TgRecs 'nonGuestActive' 'SPE_E3+CPC_E_2C_8GB_128GB' 'DATA_GAP').Count | Should -Be 1 -Because 'CONTROL: without usage data 150 says it could not assess the Cloud PC'
         (Get-TgRecs 'nonGuestActiveCpcIdle' 'SPE_E3+CPC_E_2C_8GB_128GB' 'CPC_PREREQUISITE').Count | Should -Be 0 -Because 'Microsoft 365 E3 carries every Cloud PC Enterprise prerequisite'
@@ -3096,11 +3096,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid books Cloud PC usage and the 
     It 'books a Power BI licence with no events on a complete log, and both licences once where they are held together' {
         $pro = $script:tgAnnual['POWER_BI_PRO']; $ppu = $script:tgAnnual['PBI_PREMIUM_PER_USER']
         $shelf = Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO' 'PBI_SHELFWARE'
-        $shelf.Count | Should -Be 1; [decimal]$shelf[0].savings | Should -Be $pro
+        $shelf.Count | Should -Be 1; (ConvertTo-StableDecimal $shelf[0].savings) | Should -Be $pro
         $ppuShelf = Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+PBI_PREMIUM_PER_USER' 'PBI_PPU_SHELFWARE'
-        $ppuShelf.Count | Should -Be 1; [decimal]$ppuShelf[0].savings | Should -Be $ppu
+        $ppuShelf.Count | Should -Be 1; (ConvertTo-StableDecimal $ppuShelf[0].savings) | Should -Be $ppu
         $both = Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_PPU_SHELFWARE'
-        $both.Count | Should -Be 1; [decimal]$both[0].savings | Should -Be ($pro + $ppu)
+        $both.Count | Should -Be 1; (ConvertTo-StableDecimal $both[0].savings) | Should -Be ($pro + $ppu)
         (Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_OVERLAP').Count | Should -Be 0 -Because '175 Path 3 stands down on a zero-event complete log, so 178 prices both licences once'
         (Get-TgRecs 'nonGuestActive' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_OVERLAP').Count | Should -Be 1 -Because 'CONTROL: without the log 175 keeps the SKU overlap'
         foreach ($stack in @('SPE_E3+POWER_BI_PRO', 'SPE_E3+PBI_PREMIUM_PER_USER')) {
@@ -3110,14 +3110,14 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid books Cloud PC usage and the 
     It 'books a view-only account''s free move, its Premium Per User step down and the Pro overlap' {
         $pro = $script:tgAnnual['POWER_BI_PRO']; $ppu = $script:tgAnnual['PBI_PREMIUM_PER_USER']
         $free = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO' 'PBI_VIEWER_FREE'
-        $free.Count | Should -Be 1; [decimal]$free[0].savings | Should -Be $pro
+        $free.Count | Should -Be 1; (ConvertTo-StableDecimal $free[0].savings) | Should -Be $pro
         $free[0].confidence | Should -Be 'High' -Because 'every viewed model resolved to qualifying capacity over a complete inventory'
         $toPro = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+PBI_PREMIUM_PER_USER' 'PBI_PPU_TO_PRO'
-        $toPro.Count | Should -Be 1; [decimal]$toPro[0].savings | Should -Be ($ppu - $pro)
+        $toPro.Count | Should -Be 1; (ConvertTo-StableDecimal $toPro[0].savings) | Should -Be ($ppu - $pro)
         $overlap = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_OVERLAP'
-        $overlap.Count | Should -Be 1; [decimal]$overlap[0].savings | Should -Be $pro
+        $overlap.Count | Should -Be 1; (ConvertTo-StableDecimal $overlap[0].savings) | Should -Be $pro
         $step = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_PPU_TO_PRO'
-        $step.Count | Should -Be 1; [decimal]$step[0].savings | Should -Be ($ppu - $pro)
+        $step.Count | Should -Be 1; (ConvertTo-StableDecimal $step[0].savings) | Should -Be ($ppu - $pro)
         @($script:tgRun.seats | ForEach-Object { $_.recs } | Where-Object { $_.tag -eq 'PBI_UNLICENSED_CONSUMER' }).Count | Should -Be 0 -Because 'the viewed content is on qualifying capacity, so 177 has nothing to accuse'
     }
     It 'leaves every seat whose stack holds no licence the data is about exactly as its twin' {
@@ -3146,7 +3146,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid puts a licensed guest with a 
     BeforeAll {
         Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
         $null = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
-        $script:gsPro = [math]::Round([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+        $script:gsPro = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'POWER_BI_PRO')) * 12, 2)
         $script:gsOut = Join-Path $TestDrive 'guest-pbi-grid'
         $script:gsDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false `
@@ -3172,23 +3172,23 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid puts a licensed guest with a 
         $guestRecs = @(Get-GsRecs $Shape 'SPE_E3+POWER_BI_PRO' 'GUEST_REVIEW')
         $guestRecs.Count | Should -Be 1
         $guestRecs[0].tier | Should -Be $Tier
-        [decimal]$guestRecs[0].savings | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $guestRecs[0].savings) | Should -BeGreaterThan 0
         (Get-GsPbiCards $Shape 'SPE_E3+POWER_BI_PRO').Count | Should -Be 0 -Because '176 stands down beside a booked guest review'
         [string]$seat.breakdown | Should -Not -BeLike '*PBI_*'
-        if ($Tier -eq 1) { [decimal]$guestRecs[0].savings | Should -Be ([decimal]$seat.annual) -Because 'the whole-account arm books the account' }
-        else { [decimal]$seat.rowSav | Should -Be ([decimal]$guestRecs[0].savings) -Because 'the row is the guest review''s own route, not that route plus the Pro' }
-        [decimal]$seat.rowSav | Should -BeLessOrEqual ([decimal]$seat.annual)
+        if ($Tier -eq 1) { (ConvertTo-StableDecimal $guestRecs[0].savings) | Should -Be ((ConvertTo-StableDecimal $seat.annual)) -Because 'the whole-account arm books the account' }
+        else { (ConvertTo-StableDecimal $seat.rowSav) | Should -Be ((ConvertTo-StableDecimal $guestRecs[0].savings)) -Because 'the row is the guest review''s own route, not that route plus the Pro' }
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -BeLessOrEqual ((ConvertTo-StableDecimal $seat.annual))
     }
     It 'CONTROL (the member twins): with no guest review the same logs book the Pro reclaim whole' {
         $viewer = @(Get-GsRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO' 'PBI_VIEWER_FREE')
         $viewer.Count | Should -Be 1
-        [decimal]$viewer[0].savings | Should -Be $script:gsPro
+        (ConvertTo-StableDecimal $viewer[0].savings) | Should -Be $script:gsPro
         $idle = @(Get-GsRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO' 'PBI_SHELFWARE')
         $idle.Count | Should -Be 1
-        [decimal]$idle[0].savings | Should -Be $script:gsPro
+        (ConvertTo-StableDecimal $idle[0].savings) | Should -Be $script:gsPro
         foreach ($shape in @('nonGuestActivePbiViewer', 'nonGuestActivePbiNoEvents')) {
             (Get-GsRecs $shape 'SPE_E3+POWER_BI_PRO' 'GUEST_REVIEW').Count | Should -Be 0
-            [decimal](Get-GsSeat $shape 'SPE_E3+POWER_BI_PRO').rowSav | Should -Be $script:gsPro
+            (ConvertTo-StableDecimal (Get-GsSeat $shape 'SPE_E3+POWER_BI_PRO').rowSav) | Should -Be $script:gsPro
         }
     }
     It 'CONTROL (an author): 176 gives an author no card, so the guest review is the whole row' {
@@ -3196,16 +3196,16 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid puts a licensed guest with a 
         (Get-GsPbiCards 'nonGuestActivePbiAuthor' 'SPE_E3+POWER_BI_PRO').Count | Should -Be 0
         $guestRecs = @(Get-GsRecs 'gActivePbiAuthor' 'SPE_E3+POWER_BI_PRO' 'GUEST_REVIEW')
         $guestRecs.Count | Should -Be 1
-        [decimal](Get-GsSeat 'gActivePbiAuthor' 'SPE_E3+POWER_BI_PRO').rowSav | Should -Be ([decimal]$guestRecs[0].savings)
+        (ConvertTo-StableDecimal (Get-GsSeat 'gActivePbiAuthor' 'SPE_E3+POWER_BI_PRO').rowSav) | Should -Be ((ConvertTo-StableDecimal $guestRecs[0].savings))
     }
     It '177 is outside a guest: the member author with no Power BI licence is accused at the Pro price, the guest twin beside its guest review is not' {
         $member = @(Get-GsRecs 'nonGuestActivePbiAuthor' 'SPE_E3' 'PBI_UNLICENSED_CONSUMER')
         $member.Count | Should -Be 1
         $member[0].tier | Should -Be 3
-        [decimal]$member[0].complianceCost | Should -Be $script:gsPro
-        (Get-GsRecs 'gActivePbiAuthor' 'SPE_E3' 'GUEST_REVIEW' | Where-Object { [decimal]$_.savings -gt 0 }).Count | Should -Be 1 -Because 'non-vacuity: the guest seat carries a booked guest review'
+        (ConvertTo-StableDecimal $member[0].complianceCost) | Should -Be $script:gsPro
+        (Get-GsRecs 'gActivePbiAuthor' 'SPE_E3' 'GUEST_REVIEW' | Where-Object { (ConvertTo-StableDecimal $_.savings) -gt 0 }).Count | Should -Be 1 -Because 'non-vacuity: the guest seat carries a booked guest review'
         (Get-GsRecs 'gActivePbiAuthor' 'SPE_E3' 'PBI_UNLICENSED_CONSUMER').Count | Should -Be 0
-        [decimal](Get-GsSeat 'gActivePbiAuthor' 'SPE_E3').rowComp | Should -Be ([decimal]0)
+        (ConvertTo-StableDecimal (Get-GsSeat 'gActivePbiAuthor' 'SPE_E3').rowComp) | Should -Be ([decimal]0)
     }
     It 'leaves every guest seat whose stack holds no Power BI licence exactly as its guest twin' {
         $twin = Get-GsSeat 'gActive' 'SPE_E3'
@@ -3271,9 +3271,9 @@ Describe 'Invoke-SeatSweep.ps1 -- a mutated tree is reported as exactly that' {
     It 'moves rows up where the baseline booked below the AnnualCost, and never down' {
         @($script:mutDiff.rows.higher).Count | Should -BeGreaterThan 0
         @($script:mutDiff.rows.lower).Count | Should -Be 0
-        [decimal]$script:mutDiff.rows.higherTotal | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $script:mutDiff.rows.higherTotal) | Should -BeGreaterThan 0
         # the row builder caps a row at the AnnualCost, so a seat already booked at cost stays
-        foreach ($h in @($script:mutDiff.rows.higher)) { [decimal]$h.candidate | Should -Be ([decimal]$h.annual) }
+        foreach ($h in @($script:mutDiff.rows.higher)) { (ConvertTo-StableDecimal $h.candidate) | Should -Be ((ConvertTo-StableDecimal $h.annual)) }
     }
     It 'flags the over-summed breakdown as new on every seat while the capped row stays within cost' {
         @($script:mutDiff.invariants.breakdownAboveAnnualCost.newOnCandidate).Count | Should -Be 8
@@ -3625,8 +3625,8 @@ Describe 'Compare-SeatSweepRuns -- a Tier-1 figure zeroed without the hatch is t
         $zero = New-SwRec -Tag 'GUEST_REVIEW' -Tier 1 -Savings 0 -Priority 125 -HasHatch $false
         $cases = @(
             @{ Annual = [decimal]0;     Censused = 0; Verdict = 'PASS' }
-            @{ Annual = [decimal]0.005; Censused = 0; Verdict = 'PASS' }
-            @{ Annual = [decimal]0.01;  Censused = 1; Verdict = 'FAIL' }
+            @{ Annual = 0.005d; Censused = 0; Verdict = 'PASS' }
+            @{ Annual = 0.01d;  Censused = 1; Verdict = 'FAIL' }
             @{ Annual = [decimal]462;   Censused = 1; Verdict = 'FAIL' }
         )
         foreach ($c in $cases) {
@@ -3709,8 +3709,8 @@ Describe 'Compare-SeatSweepRuns -- a changed AnnualCost is a difference even whe
         @($d.rows.annualChanged).Count | Should -Be 1
         $d.rows.annualChanged[0].baseline | Should -Be 462
         $d.rows.annualChanged[0].candidate | Should -Be 600
-        [math]::Round([decimal]$d.rows.annualBaselineTotal, 2) | Should -Be 462
-        [math]::Round([decimal]$d.rows.annualCandidateTotal, 2) | Should -Be 600
+        [math]::Round((ConvertTo-StableDecimal $d.rows.annualBaselineTotal), 2) | Should -Be 462
+        [math]::Round((ConvertTo-StableDecimal $d.rows.annualCandidateTotal), 2) | Should -Be 600
         $md = Format-SeatSweepMarkdown -Diff $d
         $md | Should -Match 'AnnualCost changed on 1 seat'
         $md | Should -Not -Match '1 identical'
@@ -4033,8 +4033,8 @@ Describe 'Invoke-SeatSweep.ps1 -- a candidate copy with the catalogue in data/ i
         $candSeat = @($script:bhCand.seats)[0]
         $baseSeat.seat | Should -Be 'Enterprise/pstn=False/gMbx/SPE_E3'
         $candSeat.seat | Should -Be $baseSeat.seat
-        [decimal]$candSeat.annual | Should -BeGreaterThan 0 -Because 'the candidate copy loaded its prices from data/'
-        [decimal]$candSeat.annual | Should -Be ([decimal]$baseSeat.annual)
+        (ConvertTo-StableDecimal $candSeat.annual) | Should -BeGreaterThan 0 -Because 'the candidate copy loaded its prices from data/'
+        (ConvertTo-StableDecimal $candSeat.annual) | Should -Be ((ConvertTo-StableDecimal $baseSeat.annual))
     }
     It 'records the two catalogue files under their bare names on both sides, hashed from data/, and no other file outside scenarios/ and modules/' {
         $script:bhBase | Should -Not -BeNullOrEmpty -Because $script:bhError
@@ -4131,12 +4131,12 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker records the Dynamics 365 cost a Tie
     It 'a suite beside the Dynamics licence: the claiming card books AnnualCost + 1,092.00, the seat records the claim, the row books it, and the rec names it' {
         foreach ($shape in $script:clmShapes) {
             $seat = Get-ClmSeat $shape 'SPE_E3+DYN365_ENTERPRISE_SALES'
-            [decimal]$seat.annual | Should -Be 476.04 -Because "$shape : the assessable cost"
-            [decimal]$seat.unassessedClaimed | Should -Be 1092.00 -Because "$shape : the seat records the claim, mirrored from the recs"
-            [decimal]$seat.rowSav | Should -Be 1568.04 -Because "$shape : the row books the cost plus the claimed licence"
+            (ConvertTo-StableDecimal $seat.annual) | Should -Be 476.04d -Because "$shape : the assessable cost"
+            (ConvertTo-StableDecimal $seat.unassessedClaimed) | Should -Be 1092.00 -Because "$shape : the seat records the claim, mirrored from the recs"
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 1568.04d -Because "$shape : the row books the cost plus the claimed licence"
             $card = @($seat.recs | Where-Object { $_.tag -eq $script:clmTags[$shape] })
             $card.Count | Should -Be 1 -Because "$shape : non-vacuity, the seat reached its claiming card"
-            [decimal]$card[0].savings | Should -Be 1568.04
+            (ConvertTo-StableDecimal $card[0].savings) | Should -Be 1568.04d
             $card[0].claimsUnassessed | Should -BeExactly '1092.00' -Because 'the rec diff shows the marker'
             $card[0].flaggedSkus | Should -BeExactly 'DYN365_ENTERPRISE_SALES,SPE_E3' -Because 'the stamp names the licence beside the whole paid stack'
         }
@@ -4144,9 +4144,9 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker records the Dynamics 365 cost a Tie
     It 'a Dynamics-only account: AnnualCost 0, and the claiming card books the licence alone' {
         foreach ($shape in $script:clmShapes) {
             $seat = Get-ClmSeat $shape 'DYN365_ENTERPRISE_SALES'
-            [decimal]$seat.annual | Should -Be 0
-            [decimal]$seat.unassessedClaimed | Should -Be 1092.00
-            [decimal]$seat.rowSav | Should -Be 1092.00 -Because "$shape : the cap moved from 0 to the claimed amount"
+            (ConvertTo-StableDecimal $seat.annual) | Should -Be 0
+            (ConvertTo-StableDecimal $seat.unassessedClaimed) | Should -Be 1092.00
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 1092.00 -Because "$shape : the cap moved from 0 to the claimed amount"
             $card = @($seat.recs | Where-Object { $_.tag -eq $script:clmTags[$shape] })
             $card.Count | Should -Be 1
             $card[0].claimsUnassessed | Should -BeExactly '1092.00'
@@ -4155,8 +4155,8 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker records the Dynamics 365 cost a Tie
     It 'CONTROL: a tenant-level part number is never claimed -- the seat books the suite alone and records no claim' {
         foreach ($shape in $script:clmShapes) {
             $seat = Get-ClmSeat $shape 'SPE_E3+SHAREPOINTSTORAGE'
-            [decimal]$seat.unassessedClaimed | Should -Be 0
-            [decimal]$seat.rowSav | Should -Be 476.04 -Because "$shape : the suite alone"
+            (ConvertTo-StableDecimal $seat.unassessedClaimed) | Should -Be 0
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 476.04d -Because "$shape : the suite alone"
             foreach ($rec in @($seat.recs)) { $rec.claimsUnassessed | Should -BeExactly '' -Because "$shape : $($rec.tag) claims nothing" }
         }
     }
@@ -4207,7 +4207,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker records the Dynamics 365 cost a Tie
             @{ Name = 'a negative marker claims nothing'; Recs = @((New-MirrorRec -Claim ([decimal]-5))); Want = 0 }
         )
         foreach ($case in $cases) {
-            [decimal](Get-SweepUnassessedClaimed -Recs $case.Recs) | Should -Be ([decimal]$case.Want) -Because $case.Name
+            (ConvertTo-StableDecimal (Get-SweepUnassessedClaimed -Recs $case.Recs)) | Should -Be ((ConvertTo-StableDecimal $case.Want)) -Because $case.Name
         }
         $cases.Count | Should -Be 12 -Because 'the table is the evidence; a case dropped silently is a rule unpinned'
     }
@@ -4558,9 +4558,9 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches 050''s Tier-1 BACKGRO
         $rec = @($seat.recs | Where-Object { $_.tag -eq 'BACKGROUND_SYNC' })
         $rec.Count | Should -Be 1
         $rec[0].tier | Should -Be 1
-        [decimal]$seat.annual | Should -BeGreaterThan 0
-        [decimal]$rec[0].savings | Should -Be ([decimal]$seat.annual) -Because 'the arm books the whole AnnualCost'
-        [decimal]$seat.rowSav | Should -Be ([decimal]$seat.annual) -Because 'the row is that claim'
+        (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $rec[0].savings) | Should -Be ((ConvertTo-StableDecimal $seat.annual)) -Because 'the arm books the whole AnnualCost'
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be ((ConvertTo-StableDecimal $seat.annual)) -Because 'the row is that claim'
         $rec[0].flaggedSkus | Should -BeExactly $Stack -Because 'a Tier-1 whole-licence claim stamps the paid stack it removes'
     }
     It 'CONTROL: the same seat with a sign-in 10 days ago stays on the Review arm (Tier 2, Savings 0): <Stack>' -ForEach @(
@@ -4572,7 +4572,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches 050''s Tier-1 BACKGRO
         $rec = @((Get-BsSeat 'nonGuestOdSync' $Stack).recs | Where-Object { $_.tag -eq 'BACKGROUND_SYNC' })
         $rec.Count | Should -Be 1
         $rec[0].tier | Should -Be 2
-        [decimal]$rec[0].savings | Should -Be 0
+        (ConvertTo-StableDecimal $rec[0].savings) | Should -Be 0
         $rec[0].confidence | Should -Be 'Review'
     }
     It 'sweeps the unconfirmed audit-log twin exactly as the plain stale seat: stamping a launch no family is confirmed for moves no card (strict D1)' {
@@ -4786,7 +4786,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         $withCard = 0
         $uncovered = [System.Collections.Generic.List[string]]::new()
         foreach ($st in $script:pvStacks) {
-            $cards = @((Get-PvSeat 'nonGuestF1Fit' $st.Key).recs | Where-Object { $_.tag -in $f1Tags -and [decimal]$_.savings -gt 0 })
+            $cards = @((Get-PvSeat 'nonGuestF1Fit' $st.Key).recs | Where-Object { $_.tag -in $f1Tags -and (ConvertTo-StableDecimal $_.savings) -gt 0 })
             if ($cards.Count -eq 0) { continue }
             $withCard++
             $control = Get-PvProbe (Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' $st.Key)

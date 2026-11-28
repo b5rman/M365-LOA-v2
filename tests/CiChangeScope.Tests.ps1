@@ -753,7 +753,7 @@ Describe 'The workflows use the scope step' {
         $script:gate = "if: steps.scope.outputs.docs_only != 'true'"
     }
 
-    It 'has the scope step right after the checkout, running the script with the event fields' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
+    It 'has the scope step right after the checkout, running the script with the event fields' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }, @{ File = 'pester-pwsh77.yml' }) {
         $steps = @(Get-WorkflowStep -Name $File)
         $steps[0] | Should -BeLike '*actions/checkout@*'
         $steps[1] | Should -BeLike '*id: scope*'
@@ -764,7 +764,7 @@ Describe 'The workflows use the scope step' {
         $steps[1] | Should -Not -BeLike "*$($script:gate)*" -Because 'the scope step itself must always run'
     }
 
-    It 'gives the scope step, and only that step, the token, and the workflow the permission to read check runs' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
+    It 'gives the scope step, and only that step, the token, and the workflow the permission to read check runs' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }, @{ File = 'pester-pwsh77.yml' }) {
         $code = Get-WorkflowCode -Name $File
         $code | Should -BeLike '*permissions:*contents: read*checks: read*' -Because 'the previous run is read through the checks API'
         $steps = @(Get-WorkflowStep -Name $File)
@@ -773,13 +773,13 @@ Describe 'The workflows use the scope step' {
         $code | Should -Not -BeLike '*secrets.*'
     }
 
-    It 'leaves the job unnamed, because the check run to look up is named after the job id' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
+    It 'leaves the job unnamed, because the check run to look up is named after the job id' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }, @{ File = 'pester-pwsh77.yml' }) {
         $jobLines = @((Get-WorkflowCode -Name $File) -split "`n" | Where-Object { $_ -match '^    [A-Za-z_-]+:' })
         $jobLines.Count | Should -BeGreaterThan 3
         @($jobLines | Where-Object { $_ -match '^    name:' }).Count | Should -Be 0 -Because 'a job name would no longer match GITHUB_JOB, and the lookup would find nothing'
     }
 
-    It 'gates every later step on the scope output, and keeps the upload running after a failure' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
+    It 'gates every later step on the scope output, and keeps the upload running after a failure' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }, @{ File = 'pester-pwsh77.yml' }) {
         $steps = @(Get-WorkflowStep -Name $File)
         $steps.Count | Should -BeGreaterThan 3
         $upload = @($steps | Where-Object { $_ -like '*actions/upload-artifact@*' })
@@ -790,7 +790,7 @@ Describe 'The workflows use the scope step' {
         }
     }
 
-    It 'checks out the full history in both workflows, because the diff needs the commits an event moved between' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
+    It 'checks out the full history in both workflows, because the diff needs the commits an event moved between' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }, @{ File = 'pester-pwsh77.yml' }) {
         $steps = @(Get-WorkflowStep -Name $File)
         $steps[0] | Should -BeLike '*fetch-depth: 0*'
     }
@@ -806,6 +806,36 @@ Describe 'The workflows use the scope step' {
         }
         $upload = @(Get-WorkflowStep -Name 'pester.yml' | Where-Object { $_ -like '*actions/upload-artifact@*' })
         $upload[0] | Should -BeLike '*path: output/test-shards/*'
+    }
+    It 'runs the PowerShell 7.7 lane on exactly the pins, docx and shard command of the Pester workflow, on a verified 7.7.0' {
+        # The 7.7 lane is pester.yml's suite on another runtime. A pin, the docx version or the shard command moved in one file
+        # and not the other would compare two different builds, so the three are read from both files and must be equal.
+        $main = Get-WorkflowCode -Name 'pester.yml'
+        $lane = Get-WorkflowCode -Name 'pester-pwsh77.yml'
+        $installPins = { param($code) @([regex]::Matches($code, "Install-PinnedModule -Name ([A-Za-z.]+) -Version (\d+\.\d+\.\d+)") | ForEach-Object { $_.Groups[1].Value + '=' + $_.Groups[2].Value }) -join ';' }
+        $importPins = { param($code) @([regex]::Matches($code, "'([A-Za-z.]+)'\s*=\s*'(\d+\.\d+\.\d+)'") | ForEach-Object { $_.Groups[1].Value + '=' + $_.Groups[2].Value }) -join ';' }
+        $suite = { param($code) [regex]::Match($code, '\./tools/Invoke-LoaSuite\.ps1[^\n]*').Value }
+        $docx = { param($code) [regex]::Match($code, 'npm install [^\n]*docx@\S+').Value }
+        (& $installPins $lane) | Should -BeExactly (& $installPins $main)
+        (& $installPins $main) | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the install step names its pins'
+        (& $importPins $lane) | Should -BeExactly (& $importPins $main)
+        (& $suite $lane) | Should -BeExactly (& $suite $main)
+        (& $suite $main) | Should -BeLike './tools/Invoke-LoaSuite.ps1 -Shards 3*'
+        (& $docx $lane) | Should -BeExactly (& $docx $main)
+        # The lane provisions 7.7.0 itself, checked, and puts it first on PATH so the shards and every child pwsh run on it.
+        $steps = @(Get-WorkflowStep -Name 'pester-pwsh77.yml')
+        $provision = @($steps | Where-Object { $_ -like '*name: Provision PowerShell 7.7.0 side by side*' })
+        $provision.Count | Should -Be 1
+        foreach ($needle in "`$version = '7.7.0'", 'Get-FileHash -Algorithm SHA256', 'hashes.sha256', 'Get-AuthenticodeSignature', 'O=Microsoft Corporation', 'GITHUB_PATH') {
+            $provision[0] | Should -BeLike "*$needle*" -Because $needle
+        }
+        $run = @($steps | Where-Object { $_ -like '*name: Run Pester Tests*' })
+        $run.Count | Should -Be 1
+        # Contains, not -BeLike: the brackets would be a wildcard character class.
+        $run[0].Contains("[version]'7.7.0'") | Should -BeTrue -Because 'the run step refuses to start on another version'
+        $run[0].Contains('[System.Environment]::ProcessPath') | Should -BeTrue -Because 'and refuses when pwsh on PATH is not the process itself'
+        $upload = @($steps | Where-Object { $_ -like '*actions/upload-artifact@*' })
+        $upload[0] | Should -BeLike '*name: test-results-pwsh77*' -Because 'the two workflows upload under different names'
     }
 }
 

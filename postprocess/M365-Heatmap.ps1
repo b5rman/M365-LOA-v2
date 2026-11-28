@@ -1274,8 +1274,8 @@ if ($kpiTotalSpend -eq 0) {
     # assess come from their own column, property-guarded because an older CSV has none. The tenant-level
     # subscriptions (storage, capacity, one plan) sit in NO user row: this fallback cannot see them, so a KPI built
     # from the rows alone reads short by that term. The executive summary row is the only source of it.
-    $kpiTotalSpend = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum)
-    $kpiFallbackDynamics = [decimal](($rows | ForEach-Object {
+    $kpiTotalSpend = ConvertTo-StableDecimal (($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum)
+    $kpiFallbackDynamics = ConvertTo-StableDecimal (($rows | ForEach-Object {
         if ($_.PSObject.Properties['Unassessed Licence Cost (EUR)']) { Parse-Decimal $_.'Unassessed Licence Cost (EUR)' } else { [decimal]0 }
     } | Measure-Object -Sum).Sum)
     $kpiTotalSpend += $kpiFallbackDynamics
@@ -1285,7 +1285,7 @@ if ($kpiTotalSpend -eq 0) {
     if (-not $spendDynamicsRow) { $spendDynamics = $kpiFallbackDynamics }
     # ... and the booked part of it, from column 108 (property-guarded: an older CSV has none), so the tooltip does not call a Dynamics amount that a
     # removal books "not assessed" on a folder without an executive summary either.
-    $kpiFallbackClaimed = [decimal](($rows | ForEach-Object {
+    $kpiFallbackClaimed = ConvertTo-StableDecimal (($rows | ForEach-Object {
         if ($_.PSObject.Properties['Unassessed Licence Claimed (EUR)']) { Parse-Decimal $_.'Unassessed Licence Claimed (EUR)' } else { [decimal]0 }
     } | Measure-Object -Sum).Sum)
     if (-not $spendDynamicsClaimedRow) { $spendDynamicsClaimed = $kpiFallbackClaimed }
@@ -1304,11 +1304,11 @@ if ($kpiTotalSpend -eq 0) {
 # in two tiles), inflating the figure. For the same reason the Rooms term is $roomsSavings (the exec
 # summary's total row), never the Rooms tile: the exec summary, the remediation plan and this KPI must
 # all agree on the headline, and the plan's Totals.SavingsEUR carries the same Rooms package.
-$kpiSavingsPot = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Annual Savings (EUR)' } | Measure-Object -Sum).Sum) + $unassignedWaste + $roomsSavings
+$kpiSavingsPot = (ConvertTo-StableDecimal (($rows | ForEach-Object { Parse-Decimal $_.'Estimated Annual Savings (EUR)' } | Measure-Object -Sum).Sum)) + $unassignedWaste + $roomsSavings
 # Exec summary Total Annual M365 Spend already includes unassigned pool waste - use as-is
 $kpiTotalSpendWithPool = $kpiTotalSpend
 $kpiSavingsPct = if ($kpiTotalSpendWithPool -gt 0) { [math]::Round($kpiSavingsPot / $kpiTotalSpendWithPool * 100, 1) } else { 0 }
-$kpiCompCost  = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } | Measure-Object -Sum).Sum)
+$kpiCompCost  = ConvertTo-StableDecimal (($rows | ForEach-Object { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } | Measure-Object -Sum).Sum)
 $kpiCompUsers = @($rows | Where-Object { (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0 }).Count
 
 # The "Potential Annual Savings" breakdown prints two rounded parts (per-user savings +
@@ -1637,7 +1637,9 @@ $copilotPrices = @{}
 if (Test-Path "$repoRoot\data\M365SkuPricing.csv") {
     foreach ($priceRow in Import-Csv "$repoRoot\data\M365SkuPricing.csv") {
         if ($priceRow.SkuPartNumber -in $copilotPriceSkus) {
-            $copilotPrices[$priceRow.SkuPartNumber] = [decimal]$priceRow.MonthlyPriceEUR
+            # A CSV cell is a string: PowerShell's [decimal] cast parses '30.00' through a double, so on .NET 11 it keeps the
+            # double's binary error. ConvertTo-StableDecimal (Helpers.psm1) converts it as .NET 10 did.
+            $copilotPrices[$priceRow.SkuPartNumber] = ConvertTo-StableDecimal $priceRow.MonthlyPriceEUR
         }
     }
 }

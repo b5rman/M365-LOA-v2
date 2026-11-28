@@ -791,7 +791,7 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         $row = {
             param($Upn, $Dyn)
             [PSCustomObject]@{
-                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]476.04
+                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = 476.04d
                 'Unassessed Licence Cost (EUR)' = [decimal]$Dyn
                 'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'SPE_E3'; 'Assessment' = ''
                 'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
@@ -864,7 +864,7 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         $row = {
             param($Upn, $Claimed)
             [PSCustomObject]@{
-                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]476.04
+                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = 476.04d
                 'Unassessed Licence Cost (EUR)' = [decimal]1092; 'Unassessed Licence Claimed (EUR)' = [decimal]$Claimed
                 'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'SPE_E3'; 'Assessment' = ''
                 'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
@@ -937,7 +937,7 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         $row = {
             param($Upn, $Claimed)
             [PSCustomObject]@{
-                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]476.04
+                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = 476.04d
                 'Unassessed Licence Cost (EUR)' = [decimal]1092; 'Unassessed Licence Claimed (EUR)' = [decimal]$Claimed
                 'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'SPE_E3'; 'Assessment' = ''
                 'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
@@ -978,7 +978,7 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
                 PrepaidUnits = [PSCustomObject]@{ Enabled = $Enabled; Warning = 0; Suspended = 0 } }
         }
         $row = [PSCustomObject]@{
-            'User Principal Name' = 'a@contoso.com'; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]476.04
+            'User Principal Name' = 'a@contoso.com'; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = 476.04d
             'Unassessed Licence Cost (EUR)' = [decimal]0; 'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'SPE_E3'; 'Assessment' = ''
             'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
             'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = ''

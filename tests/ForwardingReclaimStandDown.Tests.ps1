@@ -75,7 +75,7 @@ BeforeAll {
         $ctx.SkuList = [string[]]$Skus
         $ctx.HasCpcEnterprise = @($Skus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0
         $monthly = [decimal]0
-        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        foreach ($s in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
         $ctx.LicenseFriendly = ($Skus -join '+')
         $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:frSkuData.SuiteIncludes -DisabledPlans $null
@@ -104,10 +104,10 @@ BeforeAll {
         $s = New-FrSeat -Shape $Shape -Skus $Skus -Override $Override -Family $Family -Pstn:$Pstn
         $recs = @(Invoke-Scenarios -Scenarios $script:frScenarios -Context $s.Ctx -TenantContext $s.Tenant)
         $row = Build-UserRow -Context $s.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)
-        return @{ Recs = $recs; Row = $row; Annual = [decimal]$s.Ctx.AnnualCost }
+        return @{ Recs = $recs; Row = $row; Annual = (ConvertTo-StableDecimal $s.Ctx.AnnualCost) }
     }
     function script:Get-FrRecs { param($Recs, [string]$Tag) return @($Recs | Where-Object { $_.Tag -eq $Tag }) }
-    function script:Get-FrRowSavings { param($Row) return [decimal]$Row.'Estimated Annual Savings (EUR)' }
+    function script:Get-FrRowSavings { param($Row) return (ConvertTo-StableDecimal $Row.'Estimated Annual Savings (EUR)') }
     # The Savings Breakdown's slices summed: the row may be capped at the cost, the slices are not.
     function script:Get-FrSliceSum {
         param($Row)
@@ -145,7 +145,7 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
     It 'with nothing booked before, it books the whole licence and says nothing about other assessments' {
         $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3')
         $recs.Count | Should -Be 1
-        $recs[0].Savings | Should -Be ([decimal]476.04)
+        $recs[0].Savings | Should -Be (476.04d)
         $recs[0].Confidence | Should -Be 'Medium'
         [string]$recs[0].Text | Should -BeLike '*Converting to a free Mail Contact is an option.*'
         [string]$recs[0].Text | Should -Not -BeLike '*before this one*'
@@ -153,29 +153,29 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
 
     It 'beside ONE booked earlier card it books only the rest of the licence, at its own confidence, and says so' {
         # A card at 0 beside it counts for nothing: the sentence stays singular.
-        $prior = @{ 'FRONTLINE' = @(New-FrPrior -Tag 'FRONTLINE' -Savings 302.76 -Flagged @('SPE_E3'))
+        $prior = @{ 'FRONTLINE' = @(New-FrPrior -Tag 'FRONTLINE' -Savings 302.76d -Flagged @('SPE_E3'))
                     'FRONTLINE_BLOCKED' = @(New-FrPrior -Tag 'FRONTLINE_BLOCKED' -Savings 0) }
         $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior $prior
-        $recs[0].Savings | Should -Be ([decimal]173.28)
+        $recs[0].Savings | Should -Be (173.28d)
         $recs[0].Confidence | Should -Be 'Medium' -Because 'the netting is arithmetic, not a second doubt about the conversion'
-        [string]$recs[0].Text | Should -BeLike "*Converting to a free Mail Contact is an option. $(Get-FrAddUp -Prior 302.76 -Increment 173.28 -Whole 476.04)*"
+        [string]$recs[0].Text | Should -BeLike "*Converting to a free Mail Contact is an option. $(Get-FrAddUp -Prior 302.76d -Increment 173.28d -Whole 476.04d)*"
     }
 
     It 'beside SEVERAL booked earlier cards it nets their sum and speaks in the plural' {
         $prior = @{
-            'DUPLICATE'      = @(New-FrPrior -Tag 'DUPLICATE' -Savings 82.80 -Flagged @('EXCHANGEENTERPRISE'))
+            'DUPLICATE'      = @(New-FrPrior -Tag 'DUPLICATE' -Savings 82.8d -Flagged @('EXCHANGEENTERPRISE'))
             'INACTIVE_ADDON' = @(New-FrPrior -Tag 'INACTIVE_ADDON' -Savings 50.00 -Flagged @('VISIOCLIENT'))
         }
         $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior $prior
-        $recs[0].Savings | Should -Be ([decimal]343.24)
-        [string]$recs[0].Text | Should -BeLike "*$(Get-FrAddUp -Prior 132.80 -Increment 343.24 -Whole 476.04 -Plural)*"
+        $recs[0].Savings | Should -Be (343.24d)
+        [string]$recs[0].Text | Should -BeLike "*$(Get-FrAddUp -Prior 132.8d -Increment 343.24d -Whole 476.04d -Plural)*"
     }
 
     It 'reads only cards that BOOK at Tier 2 or better: a Savings-0 card and a Tier-3 compliance card are not netted' {
         $zero = New-FrPrior -Tag 'FRONTLINE_BLOCKED' -Savings 0
         $comp = New-FrPrior -Tag 'CA_COMPLIANCE' -Savings 75.00 -Tier 3
         $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior @{ 'FRONTLINE_BLOCKED' = @($zero); 'CA_COMPLIANCE' = @($comp) }
-        $recs[0].Savings | Should -Be ([decimal]476.04)
+        $recs[0].Savings | Should -Be (476.04d)
         [string]$recs[0].Text | Should -Not -BeLike '*before this one*'
     }
 
@@ -205,12 +205,12 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
     }
 
     It 'CONTROL (the legacy fork): beside a fired legacy-protocol card the legacy wording carries the netting, not the plain one' {
-        $legacy = New-FrPrior -Tag 'LEGACY_SERVICE' -Savings 434.04
+        $legacy = New-FrPrior -Tag 'LEGACY_SERVICE' -Savings 434.04d
         $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior @{ 'LEGACY_SERVICE' = @($legacy) }
         $recs[0].Savings | Should -Be ([decimal]42.00)
         $recs[0].Confidence | Should -Be 'Review'
         [string]$recs[0].Text | Should -BeLike '*is an option only if this account no longer needs to sign in through a legacy protocol.*'
-        [string]$recs[0].Text | Should -BeLike "*$(Get-FrAddUp -Prior 434.04 -Increment 42.00 -Whole 476.04)*"
+        [string]$recs[0].Text | Should -BeLike "*$(Get-FrAddUp -Prior 434.04d -Increment 42.00 -Whole 476.04d)*"
         [string]$recs[0].Text | Should -Not -BeLike '*Converting to a free Mail Contact is an option. The two routes*'
     }
 }
@@ -274,7 +274,7 @@ Describe 'The cards that run after 135 stand down beside its booked conversion -
         $ov['ForwardingIsExternal'] = $false; $ov['ForwardingTarget'] = 'colleague@contoso.com'
         $r = Invoke-FrSeat -Shape $Shape -Skus $Stack -Family $Family -Pstn:$Pstn -Override $ov
         @(Get-FrRecs $r.Recs 'FORWARDING_MAILBOX')[0].Savings | Should -Be ([decimal]0)
-        @(Get-FrRecs $r.Recs $Tag | Where-Object { $_.Savings -gt 0 })[0].Savings | Should -Be ([decimal]$Fig)
+        @(Get-FrRecs $r.Recs $Tag | Where-Object { $_.Savings -gt 0 })[0].Savings | Should -Be ((ConvertTo-StableDecimal $Fig))
     }
 
     It 'the stand-down is savings-aware: <Tag> books with no forwarding card and beside one at 0, and nothing beside a booked one' -ForEach $script:frConsumers {

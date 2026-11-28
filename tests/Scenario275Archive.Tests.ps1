@@ -51,7 +51,7 @@ BeforeAll {
 
 Describe 'Scenario 275 active archive retention books no removal savings' {
     It 'ACTIVE ARCHIVE POLICY: <ExchangeSku> books zero now and states only the conditional <Annual> annual removal amount' -ForEach @(
-        @{ ExchangeSku = 'EXCHANGEENTERPRISE'; Annual = [decimal]82.80 }
+        @{ ExchangeSku = 'EXCHANGEENTERPRISE'; Annual = 82.8d }
         @{ ExchangeSku = 'EXCHANGESTANDARD';   Annual = [decimal]42.00 }
     ) {
         $ctx = New-ArCtx -ArchiveEvidence Status -ExchangeSku $ExchangeSku
@@ -110,14 +110,14 @@ Describe 'Scenario 275 active archive retention books no removal savings' {
         $archiveShelf[0].Savings | Should -Be 0
         ($null -eq $archiveShelf[0].Metadata -or -not $archiveShelf[0].Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
         $archiveBundle.Count | Should -Be 1
-        $archiveBundle[0].Savings | Should -Be ([decimal]27.72)
+        $archiveBundle[0].Savings | Should -Be (27.72d)
         $archiveBundle[0].Tier | Should -Be 2
         $archiveBundle[0].Confidence | Should -Be 'High'
         $archiveBundle[0].Text | Should -Match 'M365 Business Standard'
         $archiveBundle[0].Text | Should -Match '\bsaves\b'
         $archiveBundle[0].Text | Should -Not -Match 'EXCHANGEARCHIVE_ADDON|remove.*archive'
         @($script:arSkuData.SuiteIncludes['M365_BUSINESS_STANDARD']) | Should -Contain 'EXCHANGESTANDARD'
-        [decimal](Get-ArRow $archive $archiveRecs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]27.72)
+        [decimal](Get-ArRow $archive $archiveRecs).'Estimated Annual Savings (EUR)' | Should -Be (27.72d)
     }
 
     It 'CHAIN CONTROL: a no-archive removal claim keeps scenario 278 deferred and retains its explicit Plan 1 claim' {
@@ -154,7 +154,7 @@ Describe 'Scenario 275 active archive retention books no removal savings' {
         $recs = @(Invoke-Scenarios -Scenarios @($script:ar275, $script:ar278) -Context $ctx -TenantContext (New-ArTenant))
         $bundle = @($recs | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' })
         $bundle.Count | Should -Be 1
-        $expected = if ($Path -eq 'Plan 1') { [decimal]27.72 } else { [decimal]6.48 }
+        $expected = if ($Path -eq 'Plan 1') { 27.72d } else { 6.48d }
         $bundle[0].Savings | Should -Be $expected
         $bundle[0].Tier | Should -Be 2
         $bundle[0].Confidence | Should -Be 'High'
@@ -226,7 +226,7 @@ Describe 'Scenario 275 active archive retention books no removal savings' {
         }
 
         $bundle.Count | Should -Be 1
-        $expected = if ($Path -eq 'Plan 1') { [decimal]27.72 } else { [decimal]6.48 }
+        $expected = if ($Path -eq 'Plan 1') { 27.72d } else { 6.48d }
         $bundle[0].Savings | Should -Be $expected
         $bundle[0].Tier | Should -Be 2
         $bundle[0].Confidence | Should -Be 'High'

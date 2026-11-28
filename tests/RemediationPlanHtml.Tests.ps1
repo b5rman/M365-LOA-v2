@@ -770,7 +770,7 @@ Describe 'M365-RemediationPlan.ps1 -- per-user drill-down' {
         $u = $plan.Phases[0].Packages | ForEach-Object { $_.Users } | Where-Object { $_.UPN -eq 'a@contoso.com' } | Select-Object -First 1
         $u.Licenses | Should -Be 'Microsoft 365 E3'
         $u.Rec | Should -BeLike '*sign-in is blocked*'
-        [decimal]$u.AnnualCostEUR | Should -Be 500
+        (ConvertTo-StableDecimal $u.AnnualCostEUR) | Should -Be 500
     }
     It 'Hides the assessment text in demo mode (may contain real identifiers)' {
         $script:html4 | Should -BeLike '*Hidden in demo mode*'
@@ -4285,8 +4285,8 @@ Describe 'M365-RemediationPlan.ps1 -- Teams Rooms Pro to Basic tenant package (2
             return $Folder
         }
         # (3 x 34.70 + 2 x 28.50) = 161.10 a month over five rooms, all five movable: 161.10 x 12 = 1933.20 a year.
-        $script:rmRoomsAmount = [decimal]1933.20
-        $script:rmPoolAmount  = [decimal](5 * 33.10 * 12)
+        $script:rmRoomsAmount = 1933.2d
+        $script:rmPoolAmount  = (ConvertTo-StableDecimal (5 * 33.10 * 12))
         $script:rmRun = Invoke-RendererDemo -Folder (New-RmFixtureRun -Folder (Join-Path $TestDrive 'rooms-pkg'))
         function script:Get-RmPlanFromHtml {
             param([string]$Html)
@@ -4298,10 +4298,10 @@ Describe 'M365-RemediationPlan.ps1 -- Teams Rooms Pro to Basic tenant package (2
         $plan = Get-RmPlanFromHtml $script:rmRun.Real
         $pkg = @($plan.Phases[1].Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })
         $pkg.Count | Should -Be 1 -Because 'Phase 2 is the right-sizing phase'
-        [decimal]$pkg[0].SavingsEUR | Should -Be $script:rmRoomsAmount
+        (ConvertTo-StableDecimal $pkg[0].SavingsEUR) | Should -Be $script:rmRoomsAmount
         $pkg[0].UserCount | Should -Be 2 -Because 'two Pro spellings, not five rooms and not people'
         @($pkg[0].Users | ForEach-Object { $_.UPN } | Sort-Object) | Should -Be @('MEETING_ROOM', 'Microsoft_Teams_Rooms_Pro')
-        [decimal]$plan.Totals.SavingsEUR | Should -Be (500 + $script:rmPoolAmount + $script:rmRoomsAmount)
+        (ConvertTo-StableDecimal $plan.Totals.SavingsEUR) | Should -Be (500 + $script:rmPoolAmount + $script:rmRoomsAmount)
         $plan.Totals.UserCount | Should -Be 1
     }
 

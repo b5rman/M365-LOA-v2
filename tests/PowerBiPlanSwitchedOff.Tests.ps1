@@ -301,7 +301,7 @@ Describe 'Downstream -- EffectiveSkuSet no longer counts a switched-off suite Po
         $offCard[0].Text | Should -Match ([regex]::Escape("If Power BI is still used occasionally, a Power BI Pro license ($($script:pbEur)$($script:pbProMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo) covers content on shared capacity."))
         $offCard[0].Text | Should -Not -Match 'already holds'
         foreach ($s in @($on, $off)) {
-            [decimal](@($s.Recs | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum | Should -Be $script:pbPpuAnnual -Because 'the row counts the Premium Per User licence once either way'
+            [decimal](ConvertTo-StableDecimal (@($s.Recs | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum) | Should -Be $script:pbPpuAnnual -Because 'the row counts the Premium Per User licence once either way'
         }
     }
     It '178 on a complete log with view-only events books the step down to Power BI Pro and offers the move instead of the release' {

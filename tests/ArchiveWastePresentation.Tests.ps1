@@ -91,11 +91,11 @@ Describe 'Issue 277 rendered archive add-on assessments' {
     It 'carries a real measured-empty archive reclaim through engine, CSV row, and emitted tagged card' -Skip:(-not $script:awrHasNode) {
         $run = Invoke-AwrRow -Context (New-AwrContext) -Tenant (New-AwrTenant)
         $rec = @($run.Results | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
-        $rec.Savings | Should -Be ([decimal]31.20); $rec.Confidence | Should -BeExactly 'High'
+        $rec.Savings | Should -Be (31.2d); $rec.Confidence | Should -BeExactly 'High'
         $run.Row.'All Tags' | Should -BeExactly 'OVER_LICENSED_ARCHIVE'
         $run.Row.'Assessment Category' | Should -BeExactly 'Archive Waste'
         $run.Row.'Assessment Confidence' | Should -BeExactly 'High'
-        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]31.20)
+        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be (31.2d)
         $rendered = Invoke-AwrFormat $run.Row; $card = $rendered.card
         $card | Should -Match '<ul'; $card | Should -Match 'Over-Licensed Archive'; $card | Should -Match 'measured at 0 MB'; $card | Should -Match 'retained Exchange Plan 1 entitlement'
         $rendered.confidenceChip | Should -Match 'conf-high'
@@ -106,11 +106,11 @@ Describe 'Issue 277 rendered archive add-on assessments' {
         $run = Invoke-AwrRow -Context (New-AwrContext -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -ArchiveSizeMB 51200 -Legacy) -Tenant (New-AwrTenant)
         $legacy = @($run.Results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
         $archive = @($run.Results | Where-Object Tag -eq 'REDUNDANT_ARCHIVE')[0]
-        $legacy.Savings | Should -Be ([decimal]31.20)
+        $legacy.Savings | Should -Be (31.2d)
         $archive.Savings | Should -Be 0; $archive.Confidence | Should -BeExactly 'Review'
         $archive.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $run.Row.'All Tags' | Should -BeExactly 'EXO_RIGHTSIZE; LEGACY_SERVICE; REDUNDANT_ARCHIVE'
-        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]31.20)
+        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be (31.2d)
         $run.Row.'Savings Breakdown' | Should -BeExactly 'LEGACY_SERVICE=31.20'
         $rendered = Invoke-AwrFormat $run.Row; $card = $rendered.card
         $card | Should -Match 'Redundant Archive'; $card | Should -Match 'whole-stack legacy-service assessment'

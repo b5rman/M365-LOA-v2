@@ -58,7 +58,7 @@ BeforeAll {
     # of the two licence costs; the compliance cost is split over both so the total is a sum, never one row's figure.
     function script:New-WmRows {
         param([decimal]$Spend, [decimal]$Savings, [decimal]$Compliance)
-        $second = [decimal]45.21
+        $second = 45.21d
         $part = [math]::Floor($Compliance * 100 / 3) / 100
         @(
             (New-WmRow 'd1@example.invalid' 'Dormant' '1' ($Spend - $second) $Savings $part 'DORMANT')
@@ -167,21 +167,21 @@ BeforeAll {
         $null -ne $property.Value | Should -BeTrue -Because "$Name is measured"
         ($property.Value -is [double] -or $property.Value -is [decimal] -or $property.Value -is [long] -or $property.Value -is [int]) |
             Should -BeTrue -Because "$Name is a number, not text ($($property.Value))"
-        [decimal]$property.Value | Should -Be $Expected
+        (ConvertTo-StableDecimal $property.Value) | Should -Be $Expected
     }
 }
 
 Describe 'The executive summary publishes the compliance total once' {
     BeforeAll {
-        $script:wmSum = New-WmRun -Name 'wm-sum' -Culture 'de-DE' -Spend 123456.78 -Savings 98765.43 -Compliance 4567.89
-        $script:wmZeroSum = New-WmRun -Name 'wm-sum-zero' -Culture 'de-DE' -Spend 543.21 -Savings 0 -Compliance 0
+        $script:wmSum = New-WmRun -Name 'wm-sum' -Culture 'de-DE' -Spend 123456.78d -Savings 98765.43d -Compliance 4567.89d
+        $script:wmZeroSum = New-WmRun -Name 'wm-sum-zero' -Culture 'de-DE' -Spend 543.21d -Savings 0 -Compliance 0
     }
 
     It 'adds one Overview row holding the sum of the per-account compliance cost and the number of accounts that carry one' {
         $row = @($script:wmSum.Summary | Where-Object { $_.Tier -eq 'Overview' -and $_.Category -eq 'Estimated Annual Compliance Cost' })
         $row.Count | Should -Be 1
         $row[0].'Annual Amount (EUR)' | Should -BeOfType [decimal]
-        $row[0].'Annual Amount (EUR)' | Should -Be 4567.89
+        $row[0].'Annual Amount (EUR)' | Should -Be 4567.89d
         $row[0].Users | Should -Be 2
         $row[0].'Pct of Spend' | Should -Be '' -Because 'the compliance cost is no part of the spend and no saving'
     }
@@ -203,9 +203,9 @@ Describe 'The executive summary publishes the compliance total once' {
 
     It 'leaves the spend, the potential and the tier subtotals unchanged by the new row' {
         $get = { param($category) @($script:wmSum.Summary | Where-Object { $_.Category -eq $category })[0].'Annual Amount (EUR)' }
-        (& $get 'Total Annual M365 Spend') | Should -Be 123456.78
-        (& $get 'Estimated Optimization Potential') | Should -Be 98765.43
-        (& $get 'TIER 1 SUBTOTAL') | Should -Be 98765.43
+        (& $get 'Total Annual M365 Spend') | Should -Be 123456.78d
+        (& $get 'Estimated Optimization Potential') | Should -Be 98765.43d
+        (& $get 'TIER 1 SUBTOTAL') | Should -Be 98765.43d
         (& $get 'TIER 2 SUBTOTAL') | Should -Be 0
     }
 
@@ -231,7 +231,7 @@ Describe 'Word money from the same run: written under <Producer>, read under <Re
     @{ Producer = 'en-US'; Reader = 'de-CH' }
 ) {
     BeforeAll {
-        $script:run = New-WmRun -Name "wm-$Producer" -Culture $Producer -Spend 123456.78 -Savings 98765.43 -Compliance 4567.89
+        $script:run = New-WmRun -Name "wm-$Producer" -Culture $Producer -Spend 123456.78d -Savings 98765.43d -Compliance 4567.89d
         $script:doc = Invoke-WmDoc -Folder $script:run.Dir -Summary $script:run.Txt -Culture $Reader
     }
 
@@ -259,18 +259,18 @@ Describe 'Word money from the same run: written under <Producer>, read under <Re
 
 Describe 'Word money: cents and zero' -Skip:(-not $script:wmCanRender) {
     It 'keeps cents-only amounts exact in the payload and rounds them in the document' {
-        $run = New-WmRun -Name 'wm-cents' -Culture 'fr-BE' -Spend 543.21 -Savings 0.67 -Compliance 0.37
+        $run = New-WmRun -Name 'wm-cents' -Culture 'fr-BE' -Spend 543.21d -Savings 0.67d -Compliance 0.37d
         $doc = Invoke-WmDoc -Folder $run.Dir -Summary $run.Txt -Culture 'en-US'
-        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 543.21
-        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 0.67
-        Assert-WmAmount $doc.Payload 'complianceCostAmount' 0.37
+        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 543.21d
+        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 0.67d
+        Assert-WmAmount $doc.Payload 'complianceCostAmount' 0.37d
         $doc.Runs | Should -Contain "$($script:wmEuro)543"
         $doc.Runs | Should -Contain "$($script:wmEuro)1"
         $doc.Runs | Should -Contain "$($script:wmEuro)0/yr"
     }
 
     It 'prints a measured zero potential and a measured zero compliance cost' {
-        $run = New-WmRun -Name 'wm-zero' -Culture 'de-CH' -Spend 543.21 -Savings 0 -Compliance 0
+        $run = New-WmRun -Name 'wm-zero' -Culture 'de-CH' -Spend 543.21d -Savings 0 -Compliance 0
         $doc = Invoke-WmDoc -Folder $run.Dir -Summary $run.Txt -Culture 'fr-BE'
         Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 0
         Assert-WmAmount $doc.Payload 'complianceCostAmount' 0
@@ -284,7 +284,7 @@ Describe 'Word money: cents and zero' -Skip:(-not $script:wmCanRender) {
 
 Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanRender) {
     BeforeAll {
-        $script:base = New-WmRun -Name 'wm-base' -Culture 'fr-BE' -Spend 123456.78 -Savings 98765.43 -Compliance 4567.89
+        $script:base = New-WmRun -Name 'wm-base' -Culture 'fr-BE' -Spend 123456.78d -Savings 98765.43d -Compliance 4567.89d
         # A summary text as an earlier version wrote it: no compliance line.
         $script:dropCompliance = { if ($_ -notmatch 'Estimated Annual Compliance Cost') { $_ } }
     }
@@ -292,27 +292,27 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
     It 'text only: reads each complete amount from the summary text' {
         $only = Copy-WmRun -Run $script:base -Name 'wm-text' -Parts @()
         $doc = Invoke-WmDoc -Folder $only.Dir -Summary $only.Txt -Culture 'en-US'
-        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78
-        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43
-        Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89
+        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78d
+        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43d
+        Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89d
         ($doc.Payload.optimizationPotentialExact -replace '[^\d]', '') | Should -Be '9876543'
         $doc.Runs | Should -Contain "$($script:wmEuro)123.457"
         $doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
     }
 
     It 'text only, written under de-CH: reads the apostrophe-grouped amounts whole' {
-        $swiss = New-WmRun -Name 'wm-swiss' -Culture 'de-CH' -Spend 123456.78 -Savings 98765.43 -Compliance 4567.89
+        $swiss = New-WmRun -Name 'wm-swiss' -Culture 'de-CH' -Spend 123456.78d -Savings 98765.43d -Compliance 4567.89d
         $only = Copy-WmRun -Run $swiss -Name 'wm-swiss-text' -Parts @()
         $doc = Invoke-WmDoc -Folder $only.Dir -Summary $only.Txt -Culture 'de-DE'
-        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78
-        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43
+        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78d
+        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43d
         $doc.Runs | Should -Contain "$($script:wmEuro)98.765"
     }
 
     It 'earlier run with its account report: the compliance total is the sum of that report' {
         $old = Copy-WmRun -Run $script:base -Name 'wm-legacy-users' -Parts @('Heatmap', 'UserCsv') -EditText $script:dropCompliance
         $doc = Invoke-WmDoc -Folder $old.Dir -Summary $old.Txt -Culture 'en-US'
-        Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89
+        Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89d
         $doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
     }
 
@@ -344,14 +344,14 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
             else { $_ }
         }
         $doc = Invoke-WmDoc -Folder $mixed.Dir -Summary $mixed.Txt -Culture 'en-US'
-        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78
-        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43
-        Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89
+        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78d
+        Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43d
+        Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89d
     }
 
     It 'a summary text lists the same section rows, none of them zero, whatever culture wrote it' {
         $sets = foreach ($culture in @('de-DE', 'en-US', 'de-CH')) {
-            $run = New-WmRun -Name "wm-zero-rows-$culture" -Culture $culture -Spend 123456.78 -Savings 98765.43 -Compliance 4567.89
+            $run = New-WmRun -Name "wm-zero-rows-$culture" -Culture $culture -Spend 123456.78d -Savings 98765.43d -Compliance 4567.89d
             $only = Copy-WmRun -Run $run -Name "wm-zero-rows-$culture-text" -Parts @()
             $payload = (Invoke-WmDoc -Folder $only.Dir -Summary $only.Txt -Culture 'en-US').Payload
             $items = @($payload.tier1.items) + @($payload.tier2.items)
@@ -392,7 +392,7 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
             if ($_ -match 'Total Annual M365 Spend\s*:') { "$_/yr" } else { $_ }
         }
         $doc = Invoke-WmDoc -Folder $unit.Dir -Summary $unit.Txt -Culture 'en-US'
-        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78
+        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78d
     }
 
     It 'an unreadable account report leaves the compliance total unavailable rather than partial' {
@@ -408,12 +408,12 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
 
     It 'another run''s files in the same folder lend no figure' {
         $old = Copy-WmRun -Run $script:base -Name 'wm-foreign' -Parts @() -EditText $script:dropCompliance
-        $foreign = New-WmRun -Name 'wm-foreign-source' -Culture 'en-US' -Spend 999999.99 -Savings 888888.88 -Compliance 777777.77
+        $foreign = New-WmRun -Name 'wm-foreign-source' -Culture 'en-US' -Spend 999999.99d -Savings 888888.88d -Compliance 777777.77d
         foreach ($file in @($foreign.SummaryCsv, $foreign.UserCsv)) {
             Copy-Item -LiteralPath $file -Destination (Join-Path $old.Dir ((Split-Path $file -Leaf) -replace $script:wmStamp, '20991231_000000'))
         }
         $doc = Invoke-WmDoc -Folder $old.Dir -Summary $old.Txt -Culture 'en-US'
-        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78
+        Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78d
         $doc.Payload.complianceCostAmount | Should -BeNullOrEmpty
     }
 }
@@ -426,8 +426,8 @@ Describe 'Word money: the section tables of a summary text written under <Produc
     BeforeAll {
         # Tenant-level amounts and the pool are .txt-only figures on the text path: each must arrive whole.
         $script:euro = [string][char]0x20AC
-        $run = New-WmRun -Name "wm-tables-$Producer" -Culture $Producer -Spend 123456.78 -Savings 98765.43 -Compliance 4567.89
-        $amount = Invoke-WmInCulture $Producer { ([decimal]12345.67).ToString('N2') }
+        $run = New-WmRun -Name "wm-tables-$Producer" -Culture $Producer -Spend 123456.78d -Savings 98765.43d -Compliance 4567.89d
+        $amount = Invoke-WmInCulture $Producer { (12345.67d).ToString('N2') }
         $block = @(
             '  TENANT POOL (unassigned seats):'
             "    Alpha Suite: 3/10 unassigned (30%) -- $($script:euro)$amount/yr"
@@ -480,7 +480,7 @@ Describe 'Word money: every number format .NET can write is read whole' {
         . ([scriptblock]::Create($source))
         $script:wmPattern = '^(?:' + $loaAmount + ')$'
         $script:wmCultures = @([System.Globalization.CultureInfo]::GetCultures([System.Globalization.CultureTypes]::AllCultures) | Where-Object { $_.Name })
-        $script:wmValues = @([decimal]0, [decimal]0.5, [decimal]999, [decimal]1234.5, [decimal]45678.09, [decimal]123456.78, [decimal]12345678.5)
+        $script:wmValues = @([decimal]0, [decimal]0.5, [decimal]999, [decimal]1234.5, 45678.09d, 123456.78d, [decimal]12345678.5)
         $script:wmWordReader = ${function:ConvertTo-LoaWordAmount}
         $script:wmCsvReader = ${function:ConvertFrom-LoaCsvAmount}
     }
@@ -540,15 +540,15 @@ Describe 'Word money: a summary text written under <Producer>, read alone' -Skip
     @{ Producer = 'ar-SA' }
 ) {
     BeforeAll {
-        $run = New-WmRun -Name "wm-alone-$Producer" -Culture $Producer -Spend 1234567.89 -Savings 987654.32 -Compliance 456789.12
+        $run = New-WmRun -Name "wm-alone-$Producer" -Culture $Producer -Spend 1234567.89d -Savings 987654.32d -Compliance 456789.12d
         $only = Copy-WmRun -Run $run -Name "wm-alone-$Producer-text" -Parts @()
         $script:alone = Invoke-WmDoc -Folder $only.Dir -Summary $only.Txt -Culture 'en-US'
     }
 
     It 'puts the three exact amounts in the payload and prints them' {
-        Assert-WmAmount $script:alone.Payload 'totalAnnualSpendAmount' 1234567.89
-        Assert-WmAmount $script:alone.Payload 'optimizationPotentialAmount' 987654.32
-        Assert-WmAmount $script:alone.Payload 'complianceCostAmount' 456789.12
+        Assert-WmAmount $script:alone.Payload 'totalAnnualSpendAmount' 1234567.89d
+        Assert-WmAmount $script:alone.Payload 'optimizationPotentialAmount' 987654.32d
+        Assert-WmAmount $script:alone.Payload 'complianceCostAmount' 456789.12d
         $script:alone.Runs | Should -Contain "$($script:wmEuro)1.234.568"
     }
 
@@ -564,8 +564,8 @@ Describe 'Word money: what the generator prints for a payload' -Skip:(-not $scri
 
     It 'prints the number, not the text field, when the payload has both' {
         $doc = Invoke-WmRender @{
-            totalAnnualSpend = "$($script:e)1"; totalAnnualSpendAmount = 123456.78
-            optimizationPotential = "$($script:e)2"; optimizationPotentialAmount = 98765.43
+            totalAnnualSpend = "$($script:e)1"; totalAnnualSpendAmount = 123456.78d
+            optimizationPotential = "$($script:e)2"; optimizationPotentialAmount = 98765.43d
             optimizationPotentialExact = "$($script:e)3,00"; otherSavings = "$($script:e)4,00"
         }
         $doc.Runs | Should -Contain "$($script:e)123.457"

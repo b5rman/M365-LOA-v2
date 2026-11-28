@@ -417,10 +417,10 @@ Describe 'Scenario 260 on a person holding Business Premium beside a Teams Rooms
     # (Entra ID P1) exceeds the whole saving, so the card was withdrawn. The twin books it.
 
     It 'Business Premium''s own Entra ID P1 plan switched off beside <Rooms>: the card is the twin''s (<Where>, <Amount> at <Confidence>)' -ForEach @(
-        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Where = 'Conditional Access tenant-wide and a Defender policy in scope'; Shape = 'nonGuestActiveCaWideMdo'; Extra = @(); Amount = [decimal]55.56; Confidence = 'Review' }
-        @{ Rooms = 'MTR_PREM'; Where = 'Conditional Access tenant-wide and a Defender policy in scope'; Shape = 'nonGuestActiveCaWideMdo'; Extra = @(); Amount = [decimal]55.56; Confidence = 'Review' }
-        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Where = 'Conditional Access tenant-wide alone'; Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Amount = [decimal]76.32; Confidence = 'Medium' }
-        @{ Rooms = 'MTR_PREM'; Where = 'Conditional Access tenant-wide alone'; Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Amount = [decimal]76.32; Confidence = 'Medium' }
+        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Where = 'Conditional Access tenant-wide and a Defender policy in scope'; Shape = 'nonGuestActiveCaWideMdo'; Extra = @(); Amount = 55.56d; Confidence = 'Review' }
+        @{ Rooms = 'MTR_PREM'; Where = 'Conditional Access tenant-wide and a Defender policy in scope'; Shape = 'nonGuestActiveCaWideMdo'; Extra = @(); Amount = 55.56d; Confidence = 'Review' }
+        @{ Rooms = 'Microsoft_Teams_Rooms_Pro'; Where = 'Conditional Access tenant-wide alone'; Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Amount = 76.32d; Confidence = 'Medium' }
+        @{ Rooms = 'MTR_PREM'; Where = 'Conditional Access tenant-wide alone'; Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Amount = 76.32d; Confidence = 'Medium' }
     ) {
         $off = @{ 'SPB' = @('AAD_PREMIUM') }
         $label = "SPB (own Entra ID P1 off) + $Rooms, $Where"
@@ -451,14 +451,14 @@ Describe 'Scenario 260 on a person holding Business Premium beside a Teams Rooms
         Assert-RwaRow -Run $run -Amount ([decimal]0) -Where $label
         # non-vacuity: the silence is the Entra ID P1 netting -- the same seat with its own plan switched off books
         $offTwin = Get-RwaRun -Skus @('SPB') -Shape 'nonGuestActiveCaWideMdo' -Off @{ 'SPB' = @('AAD_PREMIUM') }
-        $offCard = Assert-RwaCard -Run $offTwin -Tag 'BIZ_PREMIUM_WASTE' -Amount ([decimal]55.56) -Confidence 'Review' -Where "$label with its own P1 off (twin)"
+        $offCard = Assert-RwaCard -Run $offTwin -Tag 'BIZ_PREMIUM_WASTE' -Amount (55.56d) -Confidence 'Review' -Where "$label with its own P1 off (twin)"
         $offCard.Savings | Should -BeGreaterThan 0
     }
 
     It 'Teams Rooms Standard carries no Entra ID P1 in its row, so its seat reads as the twin with the plan off or on (control)' {
         foreach ($state in @(
-                @{ Shape = 'nonGuestActiveCaWideMdo'; Extra = @(); Amount = [decimal]55.56; Confidence = 'Review' }
-                @{ Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Amount = [decimal]76.32; Confidence = 'Medium' }
+                @{ Shape = 'nonGuestActiveCaWideMdo'; Extra = @(); Amount = 55.56d; Confidence = 'Review' }
+                @{ Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Amount = 76.32d; Confidence = 'Medium' }
             )) {
             $off = @{ 'SPB' = @('AAD_PREMIUM') }
             $label = "SPB (own Entra ID P1 off) + MEETING_ROOM, $($state.Shape) $($state.Extra -join ',')"
@@ -472,12 +472,12 @@ Describe 'Scenario 260 on a person holding Business Premium beside a Teams Rooms
     }
 
     It 'the Defender leg: Business Premium''s own Defender plan <State> beside <Rooms> reads as the twin, because no Rooms row carries Defender for Office 365 (<Amount> at <Confidence>)' -ForEach @(
-        @{ State = 'on'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = $null; Amount = [decimal]55.56; Confidence = 'Review' }
-        @{ State = 'on'; Rooms = 'MTR_PREM'; Off = $null; Amount = [decimal]55.56; Confidence = 'Review' }
-        @{ State = 'on'; Rooms = 'MEETING_ROOM'; Off = $null; Amount = [decimal]55.56; Confidence = 'Review' }
-        @{ State = 'switched off'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = @{ 'SPB' = @('ATP_ENTERPRISE') }; Amount = [decimal]76.32; Confidence = 'Medium' }
-        @{ State = 'switched off'; Rooms = 'MTR_PREM'; Off = @{ 'SPB' = @('ATP_ENTERPRISE') }; Amount = [decimal]76.32; Confidence = 'Medium' }
-        @{ State = 'switched off'; Rooms = 'MEETING_ROOM'; Off = @{ 'SPB' = @('ATP_ENTERPRISE') }; Amount = [decimal]76.32; Confidence = 'Medium' }
+        @{ State = 'on'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = $null; Amount = 55.56d; Confidence = 'Review' }
+        @{ State = 'on'; Rooms = 'MTR_PREM'; Off = $null; Amount = 55.56d; Confidence = 'Review' }
+        @{ State = 'on'; Rooms = 'MEETING_ROOM'; Off = $null; Amount = 55.56d; Confidence = 'Review' }
+        @{ State = 'switched off'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = @{ 'SPB' = @('ATP_ENTERPRISE') }; Amount = 76.32d; Confidence = 'Medium' }
+        @{ State = 'switched off'; Rooms = 'MTR_PREM'; Off = @{ 'SPB' = @('ATP_ENTERPRISE') }; Amount = 76.32d; Confidence = 'Medium' }
+        @{ State = 'switched off'; Rooms = 'MEETING_ROOM'; Off = @{ 'SPB' = @('ATP_ENTERPRISE') }; Amount = 76.32d; Confidence = 'Medium' }
     ) {
         # a Defender policy in scope and no Conditional Access policy, so the Defender replacement alone decides the figure
         $label = "SPB (own Defender $State) + $Rooms, a Defender policy in scope"
@@ -497,12 +497,12 @@ Describe 'Scenario 260 on a person holding Business Premium beside a Teams Rooms
         $off = @{ 'SPB' = @('AAD_PREMIUM') }
         $label = "SPB (own Entra ID P1 off) + EMS + $Rooms"
         $twin = Get-RwaRun -Skus @('SPB', 'EMS') -Shape 'nonGuestActiveCaWideMdo' -Off $off
-        $twinCard = Assert-RwaCard -Run $twin -Tag 'BIZ_PREMIUM_WASTE' -Amount ([decimal]55.56) -Confidence 'Review' -Where "$label (twin: SPB + EMS)"
+        $twinCard = Assert-RwaCard -Run $twin -Tag 'BIZ_PREMIUM_WASTE' -Amount (55.56d) -Confidence 'Review' -Where "$label (twin: SPB + EMS)"
         $twinCard.Text | Should -Match ([regex]::Escape($script:rwaEntraSurvivorSentence)) -Because 'the live wording the Rooms regressions deny: EMS is a user licence that stays'
         $run = Get-RwaRun -Skus @('SPB', 'EMS', $Rooms) -Shape 'nonGuestActiveCaWideMdo' -Off $off
-        $null = Assert-RwaCard -Run $run -Tag 'BIZ_PREMIUM_WASTE' -Amount ([decimal]55.56) -Confidence 'Review' -Where $label
+        $null = Assert-RwaCard -Run $run -Tag 'BIZ_PREMIUM_WASTE' -Amount (55.56d) -Confidence 'Review' -Where $label
         Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('BIZ_PREMIUM_WASTE') -Where $label
-        Assert-RwaRow -Run $run -Amount ([decimal]55.56) -Where $label
+        Assert-RwaRow -Run $run -Amount (55.56d) -Where $label
     }
 }
 
@@ -514,9 +514,9 @@ Describe 'Scenario 025 on a shared mailbox holding a premium suite beside a Team
     # outside the card's claim and stays on the account; the priced Pro is inside the figure.
 
     It 'a suite that supplies no Entra ID P1 (<Why>) beside the unpriced <Rooms>: the figure and the card are the twin''s (<Base>, <Amount>)' -ForEach @(
-        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Off = @{ 'SPE_E3' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; Amount = [decimal]372.48 }
-        @{ Base = 'SPE_E5'; Rooms = 'MTR_PREM'; Off = @{ 'SPE_E5' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; Amount = [decimal]628.92 }
-        @{ Base = 'ENTERPRISEPACK'; Rooms = 'MTR_PREM'; Off = $null; Why = 'its row names none, Office 365 E3'; Amount = [decimal]227.40 }
+        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Off = @{ 'SPE_E3' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; Amount = 372.48d }
+        @{ Base = 'SPE_E5'; Rooms = 'MTR_PREM'; Off = @{ 'SPE_E5' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; Amount = 628.92d }
+        @{ Base = 'ENTERPRISEPACK'; Rooms = 'MTR_PREM'; Off = $null; Why = 'its row names none, Office 365 E3'; Amount = 227.4d }
     ) {
         $label = "$Base ($Why) + $Rooms, shared mailbox, a Conditional Access policy in scope"
         $run = Get-RwaRun -Skus @($Base, $Rooms) -Shape 'nonGuestSharedMbxBigCaMdo' -Off $Off
@@ -535,13 +535,13 @@ Describe 'Scenario 025 on a shared mailbox holding a premium suite beside a Team
     }
 
     It 'a suite that supplies no Entra ID P1 (<Why>) beside the priced <Rooms>: the card books the twin''s figure plus the Rooms licence''s own price, and nets no P1 (<Base>)' -ForEach @(
-        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = @{ 'SPE_E3' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; TwinAmount = [decimal]372.48 }
-        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = @{ 'SPE_E5' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; TwinAmount = [decimal]628.92 }
-        @{ Base = 'ENTERPRISEPACK'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = $null; Why = 'its row names none, Office 365 E3'; TwinAmount = [decimal]227.40 }
+        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = @{ 'SPE_E3' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; TwinAmount = 372.48d }
+        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = @{ 'SPE_E5' = @('AAD_PREMIUM') }; Why = 'its own plan switched off'; TwinAmount = 628.92d }
+        @{ Base = 'ENTERPRISEPACK'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Off = $null; Why = 'its row names none, Office 365 E3'; TwinAmount = 227.4d }
     ) {
         $label = "$Base ($Why) + $Rooms, shared mailbox, a Conditional Access policy in scope"
         $roomsAnnual = Get-RwaRoomsAnnual -Rooms $Rooms
-        $roomsAnnual | Should -Be ([decimal]416.40) -Because 'non-vacuity: Teams Rooms Pro is priced (34.70 a month), so it is inside the whole-account figure the card books'
+        $roomsAnnual | Should -Be (416.4d) -Because 'non-vacuity: Teams Rooms Pro is priced (34.70 a month), so it is inside the whole-account figure the card books'
         $run = Get-RwaRun -Skus @($Base, $Rooms) -Shape 'nonGuestSharedMbxBigCaMdo' -Off $Off
         $twin = Get-RwaRun -Skus @($Base) -Shape 'nonGuestSharedMbxBigCaMdo' -Off $Off
         Assert-RwaRoomsOnlyP1 -Run $run -Twin $twin -Where $label
@@ -563,19 +563,19 @@ Describe 'Scenario 025 on a shared mailbox holding a premium suite beside a Team
         $run = Get-RwaRun -Skus @('SPE_E3', 'MEETING_ROOM') -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
         $twin = Get-RwaRun -Skus @('SPE_E3') -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
         $run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because "$label : non-vacuity, Standard supplies no P1"
-        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]372.48 + $roomsAnnual) -Confidence 'High' -Where $label
+        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount (372.48d + $roomsAnnual) -Confidence 'High' -Where $label
         $card.Text | Should -Not -Match $script:rwaNettedP1Needle
-        Assert-RwaRow -Run $run -Amount ([decimal]372.48 + $roomsAnnual) -Where $label
-        (Get-RwaCards -Recs $twin.Recs -Tags @('NON_HUMAN_PREMIUM'))[0].Savings | Should -Be ([decimal]372.48)
+        Assert-RwaRow -Run $run -Amount (372.48d + $roomsAnnual) -Where $label
+        (Get-RwaCards -Recs $twin.Recs -Tags @('NON_HUMAN_PREMIUM'))[0].Savings | Should -Be (372.48d)
     }
 
     It 'THE SETTLED CONTROLS: <Base> beside the unpriced Teams Rooms Premium nets the Entra ID P1 replacement with a Conditional Access policy in scope (<WithCa>) and none with Conditional Access collected and the mailbox outside it (<WithoutCa>) (control)' -ForEach @(
-        @{ Base = 'SPE_E3'; WithCa = [decimal]295.56; WithoutCa = [decimal]372.48 }
-        @{ Base = 'SPE_E5'; WithCa = [decimal]552.00; WithoutCa = [decimal]628.92 }
+        @{ Base = 'SPE_E3'; WithCa = 295.56d; WithoutCa = 372.48d }
+        @{ Base = 'SPE_E5'; WithCa = [decimal]552.00; WithoutCa = 628.92d }
     ) {
         $rooms = 'MTR_PREM'
         $p1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12, 2)
-        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, from the live price map'
+        $p1Annual | Should -Be (76.92d) -Because '6.41 x 12, from the live price map'
         foreach ($state in @(
                 @{ Shape = 'nonGuestSharedMbxBigCaMdo'; Amount = $WithCa; InScope = $true }
                 @{ Shape = 'nonGuestSharedMbxBigMdo'; Amount = $WithoutCa; InScope = $false }
@@ -621,10 +621,10 @@ Describe 'Scenario 025 on a shared mailbox holding a premium suite beside a Team
         $twin = Get-RwaRun -Skus @('SPE_E3') -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
         $twin.Ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeFalse -Because "$label : non-vacuity, the twin's own Defender plan is off"
         $run.Ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeFalse -Because "$label : the Rooms licence supplies no Defender for Office 365"
-        $twinCard = Assert-RwaCard -Run $twin -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]316.32) -Confidence 'High' -Where "$label (twin)"
-        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]316.32 + $roomsAnnual) -Confidence 'High' -Where $label
+        $twinCard = Assert-RwaCard -Run $twin -Tag 'NON_HUMAN_PREMIUM' -Amount (316.32d) -Confidence 'High' -Where "$label (twin)"
+        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount (316.32d + $roomsAnnual) -Confidence 'High' -Where $label
         $card.Text | Should -Not -Match 'Defender for Office 365 \(MDO P1\)' -Because "$label : no Defender replacement is netted on the twin, so none on the seat -- $($card.Text)"
-        Assert-RwaRow -Run $run -Amount ([decimal]316.32 + $roomsAnnual) -Where $label
+        Assert-RwaRow -Run $run -Amount (316.32d + $roomsAnnual) -Where $label
     }
 }
 
@@ -657,15 +657,15 @@ Describe 'Owner ruling 2026-11-22 on scenario 025''s priced Teams Rooms Pro -- t
         ($bearers -join ',') | Should -BeExactly $rooms -Because "$label : the only held licence that effectively supplies Entra ID P1 is the Rooms licence"
         # so removing the Rooms licence removes no valid P1 coverage: nothing is netted for P1, in the figure or in the text
         $roomsAnnual = Get-RwaRoomsAnnual -Rooms $rooms
-        $roomsAnnual | Should -Be ([decimal]416.40) -Because 'non-vacuity: Teams Rooms Pro is priced (34.70 a month), so it counts toward the spend removed'
-        $twinCard = Assert-RwaCard -Run $twin -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]372.48) -Confidence 'High' -Where "$label (twin)"
-        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]788.88) -Confidence 'High' -Where $label
+        $roomsAnnual | Should -Be (416.4d) -Because 'non-vacuity: Teams Rooms Pro is priced (34.70 a month), so it counts toward the spend removed'
+        $twinCard = Assert-RwaCard -Run $twin -Tag 'NON_HUMAN_PREMIUM' -Amount (372.48d) -Confidence 'High' -Where "$label (twin)"
+        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount (788.88d) -Confidence 'High' -Where $label
         ([decimal]$card.Savings - [decimal]$twinCard.Savings) | Should -Be $roomsAnnual -Because "$label : the whole difference from the twin is the Rooms licence's own price, so no P1 replacement is deducted"
         $card.Text | Should -Not -Match $script:rwaNettedP1Needle -Because "$label : no Conditional Access (Entra ID P1) replacement is named -- $($card.Text)"
         $card.Text | Should -Match 'does not include Defender for Office 365 coverage \(MDO P1\)' -Because "$label : the netting sentence names Defender alone -- $($card.Text)"
         $card.Text | Should -Match 'Microsoft Teams Rooms Pro' -Because "$label : the card names the priced Rooms licence among the licences the figure assumes removed"
         (Get-RwaFlagged $card) | Should -BeExactly "SPE_E3,$rooms" -Because "$label : the stamp claims the Rooms licence"
-        Assert-RwaRow -Run $run -Amount ([decimal]788.88) -Where $label
+        Assert-RwaRow -Run $run -Amount (788.88d) -Where $label
     }
 
     It 'the positive control (ii), SPE_E3 with its own Entra ID P1 plan ON beside the unpriced Teams Rooms Premium: the suite''s P1 is valid coverage, so the switch removes it -- 295.56, the replacement (76.92) is deducted and the card names it (control)' {
@@ -674,19 +674,19 @@ Describe 'Owner ruling 2026-11-22 on scenario 025''s priced Teams Rooms Pro -- t
         $run = Get-RwaRun -Skus @('SPE_E3', $rooms) -Shape 'nonGuestSharedMbxBigCaMdo'
         $outside = Get-RwaRun -Skus @('SPE_E3', $rooms) -Shape 'nonGuestSharedMbxBigMdo'
         $p1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12, 2)
-        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, from the live price map'
+        $p1Annual | Should -Be (76.92d) -Because '6.41 x 12, from the live price map'
         $run.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because "$label : a policy is in scope"
         $outside.Ctx.CaPolicies | Should -BeNullOrEmpty -Because "$label : the twin seat has the mailbox outside Conditional Access"
         # valid coverage: the suite's own plan is on, so a USER licence supplies Entra ID P1 to the mailbox; the Rooms licence's P1 is the device's
         $bearers = Get-RwaEffectiveP1Bearers -Run $run
         (@($bearers | Where-Object { -not (Test-SkuIsTeamsRoomsLicense -Sku $_) }) -join ',') | Should -BeExactly 'SPE_E3' -Because "$label : the suite is the user licence that supplies Entra ID P1"
         (Get-LoaPersonalEffectiveSkuSet -Ctx $run.Ctx -Tenant $run.Seat.Tenant).Contains('AAD_PREMIUM') | Should -BeTrue -Because "$label : the licences that cover the mailbox hold Entra ID P1"
-        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]295.56) -Confidence 'High' -Where $label
-        $outsideCard = Assert-RwaCard -Run $outside -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]372.48) -Confidence 'High' -Where "$label, the mailbox outside Conditional Access"
+        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount (295.56d) -Confidence 'High' -Where $label
+        $outsideCard = Assert-RwaCard -Run $outside -Tag 'NON_HUMAN_PREMIUM' -Amount (372.48d) -Confidence 'High' -Where "$label, the mailbox outside Conditional Access"
         ([decimal]$outsideCard.Savings - [decimal]$card.Savings) | Should -Be $p1Annual -Because "$label : the whole difference between the two seats is the Entra ID P1 replacement"
         $card.Text | Should -Match 'does not include Conditional Access \(Entra ID P1\) and Defender for Office 365 coverage \(MDO P1\)' -Because "$label : the replacement is named -- $($card.Text)"
         $outsideCard.Text | Should -Not -Match $script:rwaNettedP1Needle -Because "$label : no Conditional Access dependency is owed outside its scope"
-        Assert-RwaRow -Run $run -Amount ([decimal]295.56) -Where $label
+        Assert-RwaRow -Run $run -Amount (295.56d) -Where $label
     }
 
     It 'the mailbox''s own Conditional Access licensing gap is priced on a card of its own, apart from the savings: the fixture books the gap as its twin does (CA_COMPLIANCE at High, the P1 priced) beside 025''s card, which is unchanged at 788.88' {
@@ -697,14 +697,14 @@ Describe 'Owner ruling 2026-11-22 on scenario 025''s priced Teams Rooms Pro -- t
         $twin = Get-RwaRun -Skus @('SPE_E3') -Shape 'nonGuestSharedMbxBigCaMdo' -Off $off
         Assert-RwaRoomsOnlyP1 -Run $run -Twin $twin -Where 'the ruling fixture'
         # 025: its figure, stamp and text do not move
-        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount ([decimal]788.88) -Confidence 'High' -Where 'the ruling fixture'
+        $card = Assert-RwaCard -Run $run -Tag 'NON_HUMAN_PREMIUM' -Amount (788.88d) -Confidence 'High' -Where 'the ruling fixture'
         (Get-RwaFlagged $card) | Should -BeExactly "SPE_E3,$rooms" -Because 'the stamp claims the Rooms licence'
         $card.Text | Should -Not -Match $script:rwaNettedP1Needle -Because 'no P1 replacement is netted in 025''s card'
         ([decimal]$card.Savings - [decimal](Get-RwaCards -Recs $twin.Recs -Tags @('NON_HUMAN_PREMIUM'))[0].Savings) | Should -Be (Get-RwaRoomsAnnual -Rooms $rooms) -Because '788.88 is the twin''s 372.48 plus the Rooms licence''s own price: the gap''s P1 is deducted nowhere'
         # the gap: the twin's card plus the Rooms sentence, priced from the price map
         $null = Assert-RwaGapLikeTwin -Run $run -Twin $twin -Tag 'CA_COMPLIANCE' -Rooms $rooms -Cost $p1Annual -Where 'the ruling fixture'
         # the row: the savings column is 025's figure alone and the compliance column the gap's, each in its own field
-        Assert-RwaRow -Run $run -Amount ([decimal]788.88) -Where 'the ruling fixture'
+        Assert-RwaRow -Run $run -Amount (788.88d) -Where 'the ruling fixture'
         $run.Row.'Estimated Compliance Cost (EUR)' | Should -BeOfType ([decimal])
         $run.Row.'Estimated Compliance Cost (EUR)' | Should -Be $p1Annual -Because 'the P1 is the compliance cost of the account''s own gap'
         $run.Row.'Savings Breakdown' | Should -Match '^NON_HUMAN_PREMIUM=' -Because 'the savings breakdown lists the card that books'
@@ -731,9 +731,9 @@ Describe 'Scenario 110 prices the Conditional Access gap of an account whose onl
     }
 
     It 'the premises: the three annual figures are the price map''s (Entra ID P1 76.92, Defender for Office 365 Plan 1 20.76, Entra ID P2 109.68), and only Rooms Pro and the legacy Premium carry P1' {
-        $script:rwaP1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, from the live price map'
-        $script:rwaMdoAnnual | Should -Be ([decimal]20.76) -Because '1.73 x 12, from the live price map'
-        $script:rwaP2Annual | Should -Be ([decimal]109.68) -Because '9.14 x 12, from the live price map'
+        $script:rwaP1Annual | Should -Be (76.92d) -Because '6.41 x 12, from the live price map'
+        $script:rwaMdoAnnual | Should -Be (20.76d) -Because '1.73 x 12, from the live price map'
+        $script:rwaP2Annual | Should -Be (109.68d) -Because '9.14 x 12, from the live price map'
         foreach ($rooms in @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM')) { @($script:rwaSku.SuiteIncludes[$rooms]) | Should -Contain 'AAD_PREMIUM' }
         @($script:rwaSku.SuiteIncludes['MEETING_ROOM']) | Should -Not -Contain 'AAD_PREMIUM'
     }
@@ -1016,8 +1016,8 @@ Describe 'Scenario 110 prices the Conditional Access gap of an account whose onl
     }
 
     It 'the gap does not move 260 or 080 (<Seat>): their cards and the row''s savings are unchanged, the compliance column is the twin''s, and the gap card is the twin''s plus the Rooms sentence' -ForEach @(
-        @{ Seat = '260: Business Premium with its own P1 off, Conditional Access tenant-wide'; Base = 'SPB'; Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Tag = 'BIZ_PREMIUM_WASTE'; Amount = [decimal]76.32; Confidence = 'Medium' }
-        @{ Seat = '080: Microsoft 365 E3 with its own P1 off, the archive rescue'; Base = 'SPE_E3'; Shape = 'exMeasuredArchiveWebCaMdo'; Extra = @(); Tag = 'FRONTLINE_RESCUE'; Amount = [decimal]319.68; Confidence = 'Medium' }
+        @{ Seat = '260: Business Premium with its own P1 off, Conditional Access tenant-wide'; Base = 'SPB'; Shape = 'nonGuestActive'; Extra = @('caTenantWide'); Tag = 'BIZ_PREMIUM_WASTE'; Amount = 76.32d; Confidence = 'Medium' }
+        @{ Seat = '080: Microsoft 365 E3 with its own P1 off, the archive rescue'; Base = 'SPE_E3'; Shape = 'exMeasuredArchiveWebCaMdo'; Extra = @(); Tag = 'FRONTLINE_RESCUE'; Amount = 319.68d; Confidence = 'Medium' }
     ) {
         $rooms = 'Microsoft_Teams_Rooms_Pro'
         $off = @{ $Base = @('AAD_PREMIUM') }
@@ -1039,9 +1039,9 @@ Describe 'Scenario 080 on a person who uses the web and mobile apps only, holdin
     # off, the set half was satisfied by the P1 of a Rooms licence, and the target was priced with a P1 the downgrade does not take away. The standard path (the F3 target) nets Defender only.
 
     It 'the suite''s own Entra ID P1 plan switched off beside <Rooms>: the archive rescue books the twin''s figure (<Base>, <Amount>)' -ForEach @(
-        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = [decimal]319.68 }
-        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Amount = [decimal]319.68 }
-        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = [decimal]576.12 }
+        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = 319.68d }
+        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Amount = 319.68d }
+        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = 576.12d }
     ) {
         $off = @{ $Base = @('AAD_PREMIUM') }
         $label = "$Base (own Entra ID P1 off) + $Rooms, archive rescue, Conditional Access and a Defender policy in scope"
@@ -1057,10 +1057,10 @@ Describe 'Scenario 080 on a person who uses the web and mobile apps only, holdin
     }
 
     It 'the suite''s own plan ON beside <Rooms>: the Entra ID P1 stays priced into the rescue target, as on the twin (<Base>, <Amount>) (control)' -ForEach @(
-        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = [decimal]242.76 }
-        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Amount = [decimal]242.76 }
-        @{ Base = 'SPE_E3'; Rooms = 'MEETING_ROOM'; Amount = [decimal]242.76 }
-        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = [decimal]499.20 }
+        @{ Base = 'SPE_E3'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = 242.76d }
+        @{ Base = 'SPE_E3'; Rooms = 'MTR_PREM'; Amount = 242.76d }
+        @{ Base = 'SPE_E3'; Rooms = 'MEETING_ROOM'; Amount = 242.76d }
+        @{ Base = 'SPE_E5'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Amount = 499.2d }
     ) {
         $label = "$Base + $Rooms, archive rescue, Conditional Access and a Defender policy in scope"
         $run = Get-RwaRun -Skus @($Base, $Rooms) -Shape 'exMeasuredArchiveWebCaMdo'
@@ -1077,9 +1077,9 @@ Describe 'Scenario 080 on a person who uses the web and mobile apps only, holdin
         $run = Get-RwaRun -Skus @('SPE_E3', 'MEETING_ROOM') -Shape 'exMeasuredArchiveWebCaMdo' -Off $off
         $twin = Get-RwaRun -Skus @('SPE_E3') -Shape 'exMeasuredArchiveWebCaMdo' -Off $off
         $run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because "$label : non-vacuity, Standard supplies no P1"
-        $null = Assert-RwaCard -Run $run -Tag 'FRONTLINE_RESCUE' -Amount ([decimal]319.68) -Confidence 'Medium' -Where $label
+        $null = Assert-RwaCard -Run $run -Tag 'FRONTLINE_RESCUE' -Amount (319.68d) -Confidence 'Medium' -Where $label
         Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('FRONTLINE_RESCUE') -Where $label
-        Assert-RwaRow -Run $run -Amount ([decimal]319.68) -Where $label
+        Assert-RwaRow -Run $run -Amount (319.68d) -Where $label
     }
 
     It 'the removed suite''s own row is the other half of the term: Office 365 E3 names no Entra ID P1, so no Entra ID P1 is priced into the rescue beside a Rooms licence either (control)' {
@@ -1093,15 +1093,15 @@ Describe 'Scenario 080 on a person who uses the web and mobile apps only, holdin
     }
 
     It 'the Defender leg, rescue and standard path: the suite''s own Defender plan <State> beside <Rooms> reads as the twin, because no Rooms row carries Defender for Office 365 (<Tag>, <Amount>)' -ForEach @(
-        @{ State = 'on'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'rescue'; Off = $null; Tag = 'FRONTLINE_RESCUE'; Amount = [decimal]242.76 }
-        @{ State = 'switched off'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'rescue'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE_RESCUE'; Amount = [decimal]263.52 }
-        @{ State = 'switched off'; Rooms = 'MTR_PREM'; Path = 'rescue'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE_RESCUE'; Amount = [decimal]263.52 }
-        @{ State = 'switched off'; Rooms = 'MEETING_ROOM'; Path = 'rescue'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE_RESCUE'; Amount = [decimal]263.52 }
-        @{ State = 'on'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'standard'; Off = $null; Tag = 'FRONTLINE'; Amount = [decimal]346.20 }
-        @{ State = 'on'; Rooms = 'MTR_PREM'; Path = 'standard'; Off = $null; Tag = 'FRONTLINE'; Amount = [decimal]346.20 }
-        @{ State = 'switched off'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'standard'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE'; Amount = [decimal]366.96 }
-        @{ State = 'switched off'; Rooms = 'MTR_PREM'; Path = 'standard'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE'; Amount = [decimal]366.96 }
-        @{ State = 'switched off'; Rooms = 'MEETING_ROOM'; Path = 'standard'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE'; Amount = [decimal]366.96 }
+        @{ State = 'on'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'rescue'; Off = $null; Tag = 'FRONTLINE_RESCUE'; Amount = 242.76d }
+        @{ State = 'switched off'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'rescue'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE_RESCUE'; Amount = 263.52d }
+        @{ State = 'switched off'; Rooms = 'MTR_PREM'; Path = 'rescue'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE_RESCUE'; Amount = 263.52d }
+        @{ State = 'switched off'; Rooms = 'MEETING_ROOM'; Path = 'rescue'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE_RESCUE'; Amount = 263.52d }
+        @{ State = 'on'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'standard'; Off = $null; Tag = 'FRONTLINE'; Amount = 346.2d }
+        @{ State = 'on'; Rooms = 'MTR_PREM'; Path = 'standard'; Off = $null; Tag = 'FRONTLINE'; Amount = 346.2d }
+        @{ State = 'switched off'; Rooms = 'Microsoft_Teams_Rooms_Pro'; Path = 'standard'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE'; Amount = 366.96d }
+        @{ State = 'switched off'; Rooms = 'MTR_PREM'; Path = 'standard'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE'; Amount = 366.96d }
+        @{ State = 'switched off'; Rooms = 'MEETING_ROOM'; Path = 'standard'; Off = @{ 'SPE_E3' = @('ATP_ENTERPRISE') }; Tag = 'FRONTLINE'; Amount = 366.96d }
     ) {
         # the standard path needs the archive question ANSWERED (the grid's own trait that clears the missing-data tokens Build-UserContext leaves), else the seat takes the archive branch.
         # Statement form: an if-EXPRESSION that yields @() would enumerate it into $null.
@@ -1172,10 +1172,10 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
     }
 
     It 'the premises: the figures are the price map''s (Rooms Pro 416.40, Plan 1 42.00, Plan 2 82.80, Entra ID P1 76.92); Teams Rooms Pro has no capability profile, so its P1 reaches the census through the token leg; the donation spelling of Business Premium is a row-only P1 bearer that is no Rooms licence' {
-        $script:rwa125RoomsAnnual | Should -Be ([decimal]416.40)
+        $script:rwa125RoomsAnnual | Should -Be (416.4d)
         $script:rwa125Plan1 | Should -Be ([decimal]42.00)
-        $script:rwa125Plan2 | Should -Be ([decimal]82.80)
-        $script:rwa125P1 | Should -Be ([decimal]76.92)
+        $script:rwa125Plan2 | Should -Be (82.8d)
+        $script:rwa125P1 | Should -Be (76.92d)
         @($script:rwaSku.SuiteIncludes[$script:rwa125Rooms]) | Should -Contain 'AAD_PREMIUM'
         (Merge-UserCapabilities -SkuList ([string[]]@($script:rwa125Rooms)))['EntraIdTier'] | Should -Not -BeIn @('P1', 'P2') -Because 'no profile: the census sees the Rooms P1 only through its row token'
         @($script:rwaSku.SuiteIncludes[$script:rwa125Donation]) | Should -Contain 'AAD_PREMIUM'
@@ -1184,8 +1184,8 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
     }
 
     It 'a guest holding Teams Rooms Pro beside Exchange Online Plan 1 (<Where>): the card books the account less the mailbox plan it needs and no Entra ID P1, and the P1 is priced once -- in the compliance column' -ForEach @(
-        @{ Where = 'a user mailbox, a Conditional Access policy in scope'; Shape = 'gActiveCa'; Extra = @(); Plan = 'Exchange Online Plan 1'; Expected = [decimal]416.40; Retained = $false }
-        @{ Where = 'a retained guest SHARED mailbox of 58 GB -- the Plan 2 leg --, a Conditional Access policy in scope'; Shape = 'gSharedMbxBig'; Extra = @('ca'); Plan = 'Exchange Online Plan 2'; Expected = [decimal]375.60; Retained = $true }
+        @{ Where = 'a user mailbox, a Conditional Access policy in scope'; Shape = 'gActiveCa'; Extra = @(); Plan = 'Exchange Online Plan 1'; Expected = 416.4d; Retained = $false }
+        @{ Where = 'a retained guest SHARED mailbox of 58 GB -- the Plan 2 leg --, a Conditional Access policy in scope'; Shape = 'gSharedMbxBig'; Extra = @('ca'); Plan = 'Exchange Online Plan 2'; Expected = 375.6d; Retained = $true }
     ) {
         $rooms = 'Microsoft_Teams_Rooms_Pro'
         $label = "Plan 1 + Rooms Pro, guest, $Where"
@@ -1264,7 +1264,7 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         if ($Ca) { $run.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because "$Case : non-vacuity, a policy is in scope and it is the rule that takes the question away" }
         else { ([string]$run.Ctx.CaPolicies) | Should -BeNullOrEmpty -Because "$Case : no policy is in scope" }
         $card = Get-Rwa125Card -Run $run -Where $Case
-        $card.Savings | Should -Be ([decimal]416.40) -Because "$Case : $($card.Text)"
+        $card.Savings | Should -Be (416.4d) -Because "$Case : $($card.Text)"
         (Get-Rwa125ReplacementText $card.Text) | Should -Not -Match 'Entra ID P1' -Because "$Case : $($card.Text)"
         $card.Text | Should -Not -Match ([regex]::Escape($script:rwa125Lane)) -Because "$Case : no P1 is required, so no sentence names who prices it"
     }
@@ -1288,7 +1288,7 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $twin = Get-RwaRun -Skus @('INTUNE_A') -Shape 'gNoMbxCa'
         $run.Ctx.MailboxLocation | Should -BeExactly 'None' -Because "$label : non-vacuity"
         $run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because "$label : non-vacuity, the account's own set holds the Rooms P1"
-        [decimal]$run.Ctx.AnnualCost | Should -Be ([decimal]416.40) -Because "$label : non-vacuity, this is what a Tier-1 re-inflation would book"
+        [decimal]$run.Ctx.AnnualCost | Should -Be (416.4d) -Because "$label : non-vacuity, this is what a Tier-1 re-inflation would book"
         (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_REVIEW')).Count | Should -Be 0 -Because "$label : the Rooms licence is not reclaimed on guest status alone -- $(Get-RwaTexts $run.Recs)"
         $review = Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')
         $review.Count | Should -Be 1 -Because (Get-RwaTexts $run.Recs)
@@ -1316,7 +1316,7 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $run = Get-RwaRun -Skus @('EXCHANGESTANDARD', $rooms) -Shape 'gActiveCa' -NoExchange
         $twin = Get-RwaRun -Skus @('EXCHANGESTANDARD') -Shape 'gActiveCa' -NoExchange
         $run.Ctx.MailboxType | Should -BeExactly '' -Because 'non-vacuity: no mailbox type was read'
-        [decimal]$run.Ctx.AnnualCost | Should -Be ([decimal]458.40) -Because 'non-vacuity: the account holds the Rooms licence the guest card used to book'
+        [decimal]$run.Ctx.AnnualCost | Should -Be (458.4d) -Because 'non-vacuity: the account holds the Rooms licence the guest card used to book'
         $card = Get-Rwa125Card -Run $run -Where 'Plan 1 + Rooms Pro, guest, no Exchange'
         $twinCard = Get-Rwa125Card -Run $twin -Where 'Plan 1, guest, no Exchange'
         $twinCard.Savings | Should -Be ([decimal]$twin.Ctx.AnnualCost)
@@ -1342,12 +1342,12 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $twin = Get-RwaRun -Skus @('M365_F1') -Shape 'gNoMbxCa'
         $prior = Get-RwaCards -Recs $run.Recs -Tags @('TEAMS_UNBUNDLING')
         $prior.Count | Should -Be 1 -Because "$label : non-vacuity, 090's swap of the F1 stands -- $(Get-RwaTexts $run.Recs)"
-        $prior[0].Savings | Should -Be ([decimal]5.52)
+        $prior[0].Savings | Should -Be (5.52d)
         (Get-RwaCards -Recs $run.Recs -Tags @('GUEST_ROOM_REVIEW')).Count | Should -Be 1 -Because "$label : $(Get-RwaTexts $run.Recs)"
         Assert-RwaEqualsTwin -Run $run -Twin $twin -Tags @('GUEST_REVIEW', 'TEAMS_UNBUNDLING') -Where $label
         (Get-Rwa125Card -Run $run -Where $label).Savings | Should -Be ([decimal]0) -Because "$label : the F1 alone books nothing here, as its twin does"
-        Assert-RwaRow -Run $run -Amount ([decimal]5.52) -Where $label
-        Assert-RwaRow -Run $twin -Amount ([decimal]5.52) -Where "$label (twin)"
+        Assert-RwaRow -Run $run -Amount (5.52d) -Where $label
+        Assert-RwaRow -Run $twin -Amount (5.52d) -Where "$label (twin)"
     }
 
     It 'the residual route reads the same list (<Seat>): a guest on Microsoft 365 F1 beside the Teams Rooms licence(s) on a mailbox the audit read, the F1 swap already put forward by 090, books the Rooms licence in full and names no replacement P1 for it' -ForEach @(
@@ -1363,20 +1363,20 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $prior = Get-RwaCards -Recs $run.Recs -Tags @('TEAMS_UNBUNDLING')
         $prior.Count | Should -Be 1 -Because "$label : non-vacuity, 090's swap of the F1 is the earlier card the guest card nets -- $(Get-RwaTexts $run.Recs)"
         $prior[0].Savings | Should -BeOfType ([decimal])
-        $prior[0].Savings | Should -Be ([decimal]5.52)
+        $prior[0].Savings | Should -Be (5.52d)
         $card = Get-Rwa125Card -Run $run -Where $label
         $card.Savings | Should -Be $script:rwa125RoomsAnnual -Because "$label : the Rooms licence handed back owes no P1 -- the F1 keeps its own through 090's swap -- so the increment is its whole price: $($card.Text)"
         $card.Text | Should -Match 'Handing back [^.]*Microsoft Teams Rooms Pro[^.]* while keeping what a separate assessment of Microsoft 365 F1 already puts forward' -Because $card.Text
         $card.Text | Should -Not -Match 'replacing with: Entra ID P1' -Because $card.Text
-        Assert-RwaRow -Run $run -Amount ([decimal]421.92) -Where $label
+        Assert-RwaRow -Run $run -Amount (421.92d) -Where $label
         # the twin: the F1's own swap is all there is, and the inverted whole route books nothing
         (Get-Rwa125Card -Run $twin -Where "$label (twin)").Savings | Should -Be ([decimal]0)
-        Assert-RwaRow -Run $twin -Amount ([decimal]5.52) -Where "$label (twin)"
+        Assert-RwaRow -Run $twin -Amount (5.52d) -Where "$label (twin)"
     }
 
     It 'a licence whose row names Entra ID P1 and that has no profile is a supplier through its OWN plan alone (<State>): <Why>' -ForEach @(
-        @{ State = 'its own P1 switched off'; Off = @{ 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)' = @('AAD_PREMIUM') }; Expected = [decimal]374.40; Leg = $false; Why = 'the only live P1 is the Rooms licence''s, so no replacement is owed (the account''s set holds the token, the person''s set does not)' }
-        @{ State = 'its own P1 on'; Off = $null; Expected = [decimal]297.48; Leg = $true; Why = 'the licence handed back supplies the P1 itself, so the replacement is priced (control)' }
+        @{ State = 'its own P1 switched off'; Off = @{ 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)' = @('AAD_PREMIUM') }; Expected = 374.4d; Leg = $false; Why = 'the only live P1 is the Rooms licence''s, so no replacement is owed (the account''s set holds the token, the person''s set does not)' }
+        @{ State = 'its own P1 on'; Off = $null; Expected = 297.48d; Leg = $true; Why = 'the licence handed back supplies the P1 itself, so the replacement is priced (control)' }
     ) {
         $donation = 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'
         $rooms = 'Microsoft_Teams_Rooms_Pro'
@@ -1426,7 +1426,7 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
 
     It 'the netting of a guest on a shared mailbox holding Teams Rooms Pro, Plan 1 and Teams Phone does not depend on a policy in scope: <Seat> books <Expected> with and without one' -ForEach @(
         @{ Seat = 'a mailbox of 58 GB'; Shape = 'gSharedMbxBig'; Expected = [decimal]480.00 }
-        @{ Seat = 'a mailbox on litigation hold'; Shape = 'gSharedMbxHold'; Expected = [decimal]489.60 }
+        @{ Seat = 'a mailbox on litigation hold'; Shape = 'gSharedMbxHold'; Expected = 489.6d }
     ) {
         foreach ($scoped in @($false, $true)) {
             $extra = @()
@@ -1440,10 +1440,10 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
             $swap = @(Get-RwaCards -Recs $run.Recs -Tags @('TEAMS_PHONE_RIGHTSIZE'))
             $swap.Count | Should -Be 1 -Because "$label : the Teams Phone swap books beside the guest card"
             $swap[0].Savings | Should -BeOfType ([decimal])
-            $swap[0].Savings | Should -Be ([decimal]74.40) -Because "$label : (8.70 - 2.50) x 12"
+            $swap[0].Savings | Should -Be (74.4d) -Because "$label : (8.70 - 2.50) x 12"
             $card = Get-Rwa125Card -Run $run -Where $label
             $card.Savings | Should -BeOfType ([decimal])
-            $card.Savings | Should -Be ($Expected - [decimal]74.40) -Because "$label : $($card.Text)"
+            $card.Savings | Should -Be ($Expected - 74.4d) -Because "$label : $($card.Text)"
             Assert-RwaRow -Run $run -Amount $Expected -Where $label
         }
     }

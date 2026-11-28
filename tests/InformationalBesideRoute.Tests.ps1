@@ -501,7 +501,7 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
         $w[0].Tier | Should -Be 2
         $w[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'the caveat claims nothing: the removal books the money'
         (Get-IbRowSavings $r.Row) | Should -Be $r.Annual -Because 'the Tier-1 removal replaces the row sum: the licence stack once'
-        (Get-IbRowSavings $r.Row) | Should -Be ([decimal]657.48)
+        (Get-IbRowSavings $r.Row) | Should -Be (657.48d)
         $c = Invoke-IbSeat -Traits @('dormant', 'mac') -Skus $script:ibVdaSkus
         @(Get-IbRecs $c.Recs 'WINDOWS_WASTE').Count | Should -Be 0 -Because 'the control: without the hold the unstamped removal stands the card down whole'
         (Get-IbRowSavings $c.Row) | Should -Be (Get-IbRowSavings $r.Row) -Because 'no row total moves'

@@ -373,7 +373,7 @@ Describe 'Assessments pivot blanks money for non-savings-route categories (PR A 
         $recStale.Tag = 'STALE_SIGNIN'
         $recStale.Text = 'STALE_SIGNIN - sign-in record is stale'
         $recStale.Category = 'Stale Sign-In'
-        $recStale.Savings = 414.12
+        $recStale.Savings = 414.12d
         $recStale.Tier = 2
         $recStale.Priority = 45
         $recStale.Confidence = 'Review'
@@ -384,7 +384,7 @@ Describe 'Assessments pivot blanks money for non-savings-route categories (PR A 
         $recDormant.Tag = 'DORMANT'
         $recDormant.Text = 'DORMANT - no sign-in beyond threshold'
         $recDormant.Category = 'Dormant'
-        $recDormant.Savings = 104.40
+        $recDormant.Savings = 104.4d
         $recDormant.Tier = 1
         $recDormant.Priority = 40
         $recDormant.Confidence = 'High'
@@ -466,7 +466,7 @@ Describe 'Assessments pivot blanks money for non-savings-route categories (PR A 
         $recSavings.Tag = 'SUITE_INVERSION'
         $recSavings.Text = 'SUITE_INVERSION - E3 + qualifying add-ons exceed E5 cost'
         $recSavings.Category = 'Suite Inversion'
-        $recSavings.Savings = 86.40
+        $recSavings.Savings = 86.4d
         $recSavings.Tier = 2
         $recSavings.Priority = 85
         $recSavings.Confidence = 'High'
@@ -509,7 +509,7 @@ Describe 'Assessments pivot blanks money for non-savings-route categories (PR A 
         $recSavings.Tag = 'SUITE_INVERSION'
         $recSavings.Text = 'SUITE_INVERSION - E3 + qualifying add-ons exceed E5 cost'
         $recSavings.Category = 'Suite Inversion'
-        $recSavings.Savings = 86.40
+        $recSavings.Savings = 86.4d
         $recSavings.Tier = 2
         $recSavings.Priority = 85
         $recSavings.Confidence = 'High'
@@ -653,7 +653,7 @@ Describe 'Savings Breakdown column excluded from the customer workbook (FIX 1, w
         $recDormant.Tag = 'DORMANT'
         $recDormant.Text = 'DORMANT - no sign-in beyond threshold'
         $recDormant.Category = 'Dormant'
-        $recDormant.Savings = 104.40
+        $recDormant.Savings = 104.4d
         $recDormant.Tier = 1
         $recDormant.Priority = 40
         $recDormant.Confidence = 'High'
@@ -662,7 +662,7 @@ Describe 'Savings Breakdown column excluded from the customer workbook (FIX 1, w
         $recAddon.Tag = 'INACTIVE_ADDON'
         $recAddon.Text = 'INACTIVE_ADDON - Visio unused'
         $recAddon.Category = 'Shelfware'
-        $recAddon.Savings = 27.72
+        $recAddon.Savings = 27.72d
         $recAddon.Tier = 2
         $recAddon.Priority = 95
         $recAddon.Confidence = 'High'
@@ -686,7 +686,7 @@ Describe 'Savings Breakdown column excluded from the customer workbook (FIX 1, w
     It 'The per-user CSV row (Build-UserRow''s own output) still carries the raw, non-reconciling breakdown' {
         $script:userRow.PSObject.Properties.Name | Should -Contain 'Savings Breakdown'
         $script:userRow.'Savings Breakdown' | Should -Be 'DORMANT=104.40;INACTIVE_ADDON=27.72'
-        $script:userRow.'Estimated Annual Savings (EUR)' | Should -Be 104.40 -Because 'Tier-1 supersede -- the displayed figure does not sum the breakdown (132.12)'
+        $script:userRow.'Estimated Annual Savings (EUR)' | Should -Be 104.4d -Because 'Tier-1 supersede -- the displayed figure does not sum the breakdown (132.12)'
     }
 
     It 'Is absent from the User Report sheet, without disturbing any other column' {
@@ -837,7 +837,7 @@ Describe 'Assessments pivot credits savings the row''s PRIMARY finding earned (c
         $recDup = [Recommendation]::new()
         $recDup.Tag = 'DUPLICATE'; $recDup.Category = 'Duplicate Coverage'
         $recDup.Text = 'Standalone Universal Print is already included in Microsoft 365 E3.'
-        $recDup.Savings = 271.80; $recDup.Tier = 2; $recDup.Priority = 70; $recDup.Confidence = 'High'
+        $recDup.Savings = 271.8d; $recDup.Tier = 2; $recDup.Priority = 70; $recDup.Confidence = 'High'
         # Emission order is scenario file order: 030 before 070.
         $onbRow = Build-UserRow -Context $ctxOnb -Recommendations @($recWatch, $recDup) -PrimaryCategory 'Duplicate Coverage' -SkuInventoryData (New-MinimalSkuInventoryData)
 
@@ -851,7 +851,7 @@ Describe 'Assessments pivot credits savings the row''s PRIMARY finding earned (c
         $recAddon = [Recommendation]::new()
         $recAddon.Tag = 'INACTIVE_ADDON'; $recAddon.Category = 'Shelfware'
         $recAddon.Text = 'Audio Conferencing add-on shows no dial-in activity.'
-        $recAddon.Savings = 27.72; $recAddon.Tier = 2; $recAddon.Priority = 95; $recAddon.Confidence = 'Medium'
+        $recAddon.Savings = 27.72d; $recAddon.Tier = 2; $recAddon.Priority = 95; $recAddon.Confidence = 'Medium'
         $staleRow = Build-UserRow -Context $ctxSt -Recommendations @($recSt, $recAddon) -PrimaryCategory 'Stale Sign-In' -SkuInventoryData (New-MinimalSkuInventoryData)
 
         # Control -- a lone ONBOARDING_WATCH row is genuinely an Onboarding Watch row.
@@ -958,7 +958,7 @@ Describe 'Export-LicenseOptimizationXlsx Executive Summary -- the headline cell 
         $userSavings | Should -BeGreaterThan 0 -Because 'non-vacuity: the user row books money, so the cell is a sum of two terms'
         $cell = Get-RmHeadlineCell -SubscribedSkus @($script:rmRoomsSku) -Folder (Join-Path $TestDrive 'xlsx-rooms-with')
         $cell.Label | Should -Be 'Estimated Optimization Potential'
-        $cell.Value | Should -Be ($userSavings + [decimal]1249.20)
+        $cell.Value | Should -Be ($userSavings + 1249.2d)
     }
 
     It 'CONTROL: the same user row with no Rooms subscription leaves B6 at the user savings alone' {
@@ -975,7 +975,7 @@ Describe 'Export-LicenseOptimizationXlsx -- the Spend tier and the Unassessed Li
         $ctx = New-MinimalUserContext
         $ctx.AssignedSkus = 'SPE_E3; DYN365_ENTERPRISE_SALES'
         $ctx.SkuList = @('SPE_E3', 'DYN365_ENTERPRISE_SALES')
-        $ctx.AnnualCost = [decimal]476.04
+        $ctx.AnnualCost = 476.04d
         $ctx.UnassessedAnnualCost = [decimal]1092.00
         $rec = [Recommendation]::new()
         $rec.Tag = 'DORMANT'; $rec.Text = 'DORMANT - no sign-in beyond threshold'; $rec.Category = 'Dormant'
@@ -1099,7 +1099,7 @@ Describe 'Assessments pivot: the primary is resolved against the row''s own cate
         ))
         $pbi = @($pivot | Where-Object { $_.'Assessment Category' -eq 'Power BI Activity Review' })
         $pbi.Count | Should -Be 1
-        $pbi[0].'Estimated Annual Savings (EUR)' | Should -Be ([decimal]113.40) -Because 'PBI_SHELFWARE, the row''s own category''s tag, routes savings'
+        $pbi[0].'Estimated Annual Savings (EUR)' | Should -Be (113.4d) -Because 'PBI_SHELFWARE, the row''s own category''s tag, routes savings'
     }
 
     It 'CONTROL: a Data Gap row led by DATA_GAP still classifies under its own info route (blank)' {

@@ -127,11 +127,11 @@ BeforeAll {
 Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
     It 'discloses multi-device desktop Office evidence on every positive E1 archive rescue while preserving money and one-device behavior' {
         foreach ($case in @(
-            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]51199; Windows=2; Mac=0; Saving=[decimal]371.64; Target='STANDARDPACK'; Capacity='MeasuredNative50'; Warn=$true; RequiresEoa=$false },
-            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]60000; Windows=1; Mac=1; Saving=[decimal]340.44; Target='STANDARDPACK'; Capacity='PurchasedModernEoa'; Warn=$true; RequiresEoa=$true },
-            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]51199; Windows=1; Mac=0; Saving=[decimal]371.64; Target='STANDARDPACK'; Capacity='MeasuredNative50'; Warn=$false; RequiresEoa=$false },
-            @{ Skus=@('SPB'); Family='Business'; Mb=[decimal]51199; Windows=2; Mac=0; Saving=[decimal]152.76; Target='O365_BUSINESS_ESSENTIALS'; Capacity='MeasuredNative50'; Warn=$true; RequiresEoa=$false },
-            @{ Skus=@('SPB'); Family='Business'; Mb=[decimal]60000; Windows=2; Mac=0; Saving=[decimal]121.56; Target='O365_BUSINESS_ESSENTIALS'; Capacity='PurchasedModernEoa'; Warn=$true; RequiresEoa=$true }
+            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]51199; Windows=2; Mac=0; Saving=371.64d; Target='STANDARDPACK'; Capacity='MeasuredNative50'; Warn=$true; RequiresEoa=$false },
+            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]60000; Windows=1; Mac=1; Saving=340.44d; Target='STANDARDPACK'; Capacity='PurchasedModernEoa'; Warn=$true; RequiresEoa=$true },
+            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]51199; Windows=1; Mac=0; Saving=371.64d; Target='STANDARDPACK'; Capacity='MeasuredNative50'; Warn=$false; RequiresEoa=$false },
+            @{ Skus=@('SPB'); Family='Business'; Mb=[decimal]51199; Windows=2; Mac=0; Saving=152.76d; Target='O365_BUSINESS_ESSENTIALS'; Capacity='MeasuredNative50'; Warn=$true; RequiresEoa=$false },
+            @{ Skus=@('SPB'); Family='Business'; Mb=[decimal]60000; Windows=2; Mac=0; Saving=121.56d; Target='O365_BUSINESS_ESSENTIALS'; Capacity='PurchasedModernEoa'; Warn=$true; RequiresEoa=$true }
         )) {
             $ctx = New-FkaCtx -Skus $case.Skus -ArchiveSizeMB $case.Mb
             $tenant = New-FkaTenant
@@ -200,20 +200,20 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
     }
 
     It 'formats archive measurements to two decimal places without changing the stored reading or capacity gate' {
-        $ctx = New-FkaCtx -ArchiveSizeMB ([decimal]1234.5678)
+        $ctx = New-FkaCtx -ArchiveSizeMB (1234.5678d)
         $rec = Get-Fka080 $ctx
 
         $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
         $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'MeasuredNative50'
         $rec.Text | Should -Match '1234\.57 MB'
         $rec.Text | Should -Not -Match '1234\.5678 MB'
-        $ctx.ArchiveSizeMB | Should -Be ([decimal]1234.5678)
+        $ctx.ArchiveSizeMB | Should -Be (1234.5678d)
     }
 
     It 'keeps tiny positive, exact zero, and near-boundary archive displays truthful' {
-        $tinyCtx = New-FkaCtx -ArchiveSizeMB ([decimal]0.004)
+        $tinyCtx = New-FkaCtx -ArchiveSizeMB (0.004d)
         $zeroCtx = New-FkaCtx -ArchiveSizeMB ([decimal]0)
-        $nearCtx = New-FkaCtx -ArchiveSizeMB ([decimal]51199.999)
+        $nearCtx = New-FkaCtx -ArchiveSizeMB (51199.999d)
 
         $tiny = Get-Fka080 $tinyCtx
         $zero = Get-Fka080 $zeroCtx
@@ -227,7 +227,7 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         $near.Metadata.ArchiveCapacityBasis | Should -BeExactly 'MeasuredNative50'
         $near.Text | Should -Match 'measured at <51200 MB'
         $near.Text | Should -Not -Match 'measured at 51200 MB'
-        $nearCtx.ArchiveSizeMB | Should -Be ([decimal]51199.999)
+        $nearCtx.ArchiveSizeMB | Should -Be (51199.999d)
     }
 
     It 'keeps explicit E1 and Business Basic mailbox quotas on native archive rescues' {
@@ -257,7 +257,7 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         $ctx = New-FkaCtx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 60000
         $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka080) -Context $ctx -TenantContext (New-FkaTenant))
         $dup = @($all | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' })[0]
-        $dup.Savings | Should -Be ([decimal]31.20)
+        $dup.Savings | Should -Be (31.2d)
         $rec = @($all | Where-Object Tag -eq 'FRONTLINE_RESCUE')[0]
         $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON')) * 12, 2))
         ($dup.Savings + $rec.Savings) | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
@@ -566,7 +566,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $rec = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
                 Where-Object Tag -eq 'EXO_KIOSK')[0]
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Savings | Should -Be ([decimal]21.24)
+            $rec.Savings | Should -Be (21.24d)
             $rec.Text | Should -Match $case.Needle
             $rec.Text | Should -Match 'Exchange Online Archiving'
             $rec.Metadata.FlaggedSkus | Should -Be @('EXCHANGESTANDARD')
@@ -586,14 +586,14 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $ctx = New-Fka205Ctx -ArchiveSizeMB 100
             $zero = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
                 Where-Object Tag -eq 'EXO_KIOSK')[0]
-            $zero.Savings | Should -Be ([decimal]21.24)
+            $zero.Savings | Should -Be (21.24d)
             $zero.Text | Should -Match "Exchange Kiosk costs $([char]0x20AC)1[.,]73/mo as the replacement license"
             $zero.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)0[.,]00/mo"
 
             [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
             $unpriced = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
                 Where-Object Tag -eq 'EXO_KIOSK')[0]
-            $unpriced.Savings | Should -Be ([decimal]21.24)
+            $unpriced.Savings | Should -Be (21.24d)
             $unpriced.Text | Should -Match 'retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable'
             $unpriced.Text | Should -Not -Match "retained Exchange Online Archiving.*$([char]0x20AC)0[.,]00"
 
@@ -655,7 +655,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $freeCtx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100
             $free = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $freeCtx -TenantContext (New-Fka205Tenant)) |
                 Where-Object Tag -eq 'EXO_KIOSK')[0]
-            $free.Savings | Should -Be ([decimal]21.24)
+            $free.Savings | Should -Be (21.24d)
             $free.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa }
     }
@@ -688,7 +688,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $retainedCtx.MissingDataSources = @('ArchiveSize')
         $retained = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $retainedCtx -TenantContext (New-Fka205Tenant)) |
             Where-Object Tag -eq 'EXO_KIOSK')[0]
-        $retained.Savings | Should -Be ([decimal]21.24)
+        $retained.Savings | Should -Be (21.24d)
         $retained.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
         $retained.Text | Should -Match 'presence and size could not be measured'
 
@@ -707,7 +707,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $malformedCtx.MissingDataSources = @()
             $malformed = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $malformedCtx -TenantContext (New-Fka205Tenant)) |
                 Where-Object Tag -eq 'EXO_KIOSK')[0]
-            $malformed.Savings | Should -Be ([decimal]21.24)
+            $malformed.Savings | Should -Be (21.24d)
             $malformed.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
             $malformed.Text | Should -Match 'presence and size could not be measured'
         }
@@ -725,9 +725,9 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
 
     It 'defers Kiosk when a positive legacy-service whole-stack route already removes Plan 1 and EOA' {
         foreach ($case in @(
-            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); Mb=[decimal]0; Expected=[decimal]31.20 },
-            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); Mb=[decimal]100; Expected=[decimal]31.20 },
-            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM'); Mb=[decimal]51200; Expected=[decimal]67.32 }
+            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); Mb=[decimal]0; Expected=31.2d },
+            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); Mb=[decimal]100; Expected=31.2d },
+            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM'); Mb=[decimal]51200; Expected=67.32d }
         )) {
             $ctx = New-Fka205Ctx -Skus $case.Skus -ArchiveSizeMB $case.Mb
             $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App'='True'; 'IMAP4 App'=$false; 'SMTP App'=$false }
@@ -742,7 +742,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $legacy.Metadata.WholeStackRemovedSkus | Should -Contain 'EXCHANGESTANDARD'
             $legacy.Metadata.WholeStackRemovedSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
             @($all | Where-Object Tag -eq 'EXO_KIOSK').Count | Should -Be 0
-            (@($all | Measure-Object Savings -Sum).Sum) | Should -Be $case.Expected
+            ((ConvertTo-StableDecimal @($all | Measure-Object Savings -Sum).Sum)) | Should -Be $case.Expected
         }
     }
 
@@ -760,7 +760,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $legacy.Text | Should -Not -Match 'activity beyond email' -Because 'the zero must come from the archive reading this test is about'
             $legacy.Metadata.ContainsKey('WholeStackRemovedSkus') | Should -BeFalse
             $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
-            $kiosk.Savings | Should -Be ([decimal]21.24)
+            $kiosk.Savings | Should -Be (21.24d)
             $kiosk.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
         }
     }
@@ -775,12 +775,12 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             -Context $ctx -TenantContext (New-Fka205Tenant))
         $legacy = @($all | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
         $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
-        $legacy.Savings | Should -Be ([decimal]31.20)
-        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $legacy.Savings | Should -Be (31.2d)
+        $kiosk.Savings | Should -Be (21.24d)
         $kiosk.Metadata.ContainsKey('RequiredArchiveSkus') | Should -BeFalse
         $kiosk.Text | Should -Not -Match 'retained Exchange Online Archiving add-on remains separately licensed'
         @($all | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0
-        (@($all | Measure-Object Savings -Sum).Sum) | Should -Be ([decimal]52.44)
+        ((ConvertTo-StableDecimal @($all | Measure-Object Savings -Sum).Sum)) | Should -Be (52.44d)
     }
 
     It 'does not assert OWA-only usage on a non-positive archive bundle when client evidence is unavailable' {
@@ -799,7 +799,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             -ArchiveSizeMB 0 -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
         $all = @(Invoke-Scenarios -Scenarios @($script:fka205,$script:fka210,$script:fka278) -Context $ctx -TenantContext (New-Fka205Tenant))
         $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
-        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $kiosk.Savings | Should -Be (21.24d)
         $kiosk.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
         @($all | Where-Object Tag -in @('OVER_LICENSED_ARCHIVE','REDUNDANT_ARCHIVE')).Count | Should -Be 0
         @($all | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY').Count | Should -Be 0
@@ -810,11 +810,11 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $all = @(Invoke-Scenarios -Scenarios @($script:fka205,$script:fka210) -Context $ctx -TenantContext (New-Fka205Tenant))
         $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
         $archive = @($all | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
-        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $kiosk.Savings | Should -Be (21.24d)
         $kiosk.Metadata.ContainsKey('RequiredArchiveSkus') | Should -BeFalse
         $kiosk.Text | Should -Match 'Exchange Kiosk without the Exchange Online Archiving add-on'
-        $archive.Savings | Should -Be ([decimal]31.20)
-        ($kiosk.Savings + $archive.Savings) | Should -Be ([decimal]52.44)
+        $archive.Savings | Should -Be (31.2d)
+        ($kiosk.Savings + $archive.Savings) | Should -Be (52.44d)
     }
 
     It 'releases 210 and 278 when client provenance makes 205 Review-only' {
@@ -828,8 +828,8 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $bundle = @($all | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY')[0]
         $kiosk.Savings | Should -Be 0
         $kiosk.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
-        $archive.Savings | Should -Be ([decimal]31.20)
-        $bundle.Savings | Should -Be ([decimal]27.72)
-        ($archive.Savings + $bundle.Savings) | Should -Be ([decimal]58.92)
+        $archive.Savings | Should -Be (31.2d)
+        $bundle.Savings | Should -Be (27.72d)
+        ($archive.Savings + $bundle.Savings) | Should -Be (58.92d)
     }
 }

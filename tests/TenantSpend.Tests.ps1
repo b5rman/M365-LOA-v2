@@ -126,9 +126,9 @@ BeforeAll {
         $claimTags = @('NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN', 'DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'INACTIVE_HOLD')
         $inv = [System.Globalization.CultureInfo]::InvariantCulture
         foreach ($row in $Rows) {
-            $claimed = [decimal]$row.'Unassessed Licence Claimed (EUR)'
+            $claimed = (ConvertTo-StableDecimal $row.'Unassessed Licence Claimed (EUR)')
             $copy = $row | Select-Object -Property * -ExcludeProperty 'Unassessed Licence Claimed (EUR)'
-            $copy.'Estimated Annual Savings (EUR)' = [decimal]$row.'Estimated Annual Savings (EUR)' - $claimed
+            $copy.'Estimated Annual Savings (EUR)' = (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') - $claimed
             $left = $claimed
             $slices = [System.Collections.Generic.List[string]]::new()
             foreach ($pair in @(([string]$row.'Savings Breakdown') -split ';' | Where-Object { $_ })) {
@@ -145,20 +145,20 @@ BeforeAll {
 
     # Independent arithmetic from the price list (never from the code under test).
     $script:tsP = $script:tsSkuData.MonthlyPrices
-    $script:tsE3 = [math]::Round([decimal]$script:tsP['SPE_E3'] * 12, 2)
-    $script:tsPbi = [math]::Round([decimal]$script:tsP['POWER_BI_PRO'] * 12, 2)
-    $script:tsDynSales = [math]::Round([decimal]$script:tsP['DYN365_ENTERPRISE_SALES'] * 12, 2)
-    $script:tsDynEss = [math]::Round([decimal]$script:tsP['DYN365_BUSCENTRAL_ESSENTIAL'] * 12, 2)
+    $script:tsE3 = [math]::Round((ConvertTo-StableDecimal $script:tsP['SPE_E3']) * 12, 2)
+    $script:tsPbi = [math]::Round((ConvertTo-StableDecimal $script:tsP['POWER_BI_PRO']) * 12, 2)
+    $script:tsDynSales = [math]::Round((ConvertTo-StableDecimal $script:tsP['DYN365_ENTERPRISE_SALES']) * 12, 2)
+    $script:tsDynEss = [math]::Round((ConvertTo-StableDecimal $script:tsP['DYN365_BUSCENTRAL_ESSENTIAL']) * 12, 2)
 }
 
 Describe 'TenantSpend -- one tenant through every surface' {
 
     Context 'the per-user path: Build-UserContext -> scenarios -> the CSV row' {
         It 'the price list holds the figures the rest of this file recomputes from (non-vacuity)' {
-            $script:tsE3 | Should -Be 476.04
-            $script:tsPbi | Should -Be 145.20
+            $script:tsE3 | Should -Be 476.04d
+            $script:tsPbi | Should -Be 145.20d
             $script:tsDynSales | Should -Be 1092.00
-            $script:tsDynEss | Should -Be 831.60
+            $script:tsDynEss | Should -Be 831.6d
         }
 
         It 'every account''s Annual License Cost is the ASSESSABLE cost, and the Dynamics price is in the new column, beside it' {
@@ -188,9 +188,9 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $dyn.Count | Should -Be 1 -Because 'non-vacuity: 010 books a Tier 1 card on the Dynamics holder'
             $dyn[0].Tag | Should -Be 'DISABLED_ACCOUNT_REVIEW'
             $dyn[0].Savings | Should -Be ($script:tsE3 + $script:tsDynSales) -Because '476.04 + 1,092.00 = 1,568.04: the licence is claimed into the card'
-            $dyn[0].Savings | Should -Be 1568.04
+            $dyn[0].Savings | Should -Be 1568.04d
             @($dyn[0].Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', 'DYN365_ENTERPRISE_SALES') -Because 'the claim stamp is the whole paid stack plus the licence'
-            (Get-TsRow 'disdyn@contoso.com').'Estimated Annual Savings (EUR)' | Should -Be 1568.04
+            (Get-TsRow 'disdyn@contoso.com').'Estimated Annual Savings (EUR)' | Should -Be 1568.04d
             (Get-TsRow 'disdyn@contoso.com').'Unassessed Licence Claimed (EUR)' | Should -Be $script:tsDynSales
             # CONTROL: the card on the account with an ordinary add-on books the add-on too, so the exclusion of the tenant plan is the cost split's doing.
             $control = @($script:tsRecs['dispbi@contoso.com'] | Where-Object { $_.Tier -eq 1 -and $_.Savings -gt 0 })
@@ -202,9 +202,9 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $claimers = @{ 'disdyn@contoso.com' = $script:tsDynSales; 'dyn2@contoso.com' = $script:tsDynSales; 'dynonly@contoso.com' = $script:tsDynEss }
             foreach ($upn in $claimers.Keys) {
                 $row = Get-TsRow $upn
-                [decimal]$row.'Unassessed Licence Claimed (EUR)' | Should -Be $claimers[$upn] -Because "$upn claims the whole of its Dynamics cost"
-                [decimal]$row.'Unassessed Licence Claimed (EUR)' | Should -Be ([decimal]$row.'Unassessed Licence Cost (EUR)') -Because 'column 108 is the part of column 107 the row books'
-                [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$row.'Annual License Cost (EUR)' + $claimers[$upn]) -Because "$upn : the assessable cost plus the claimed licence"
+                (ConvertTo-StableDecimal $row.'Unassessed Licence Claimed (EUR)') | Should -Be $claimers[$upn] -Because "$upn claims the whole of its Dynamics cost"
+                (ConvertTo-StableDecimal $row.'Unassessed Licence Claimed (EUR)') | Should -Be ((ConvertTo-StableDecimal $row.'Unassessed Licence Cost (EUR)')) -Because 'column 108 is the part of column 107 the row books'
+                (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $row.'Annual License Cost (EUR)') + $claimers[$upn]) -Because "$upn : the assessable cost plus the claimed licence"
             }
             (Get-TsRow 'dyn2@contoso.com').'All Tags' | Should -Be 'NEVER_SIGNED_IN'
             (Get-TsRow 'dynonly@contoso.com').'All Tags' | Should -Be 'NEVER_SIGNED_IN'
@@ -216,10 +216,10 @@ Describe 'TenantSpend -- one tenant through every surface' {
 
         It 'a row books at most its assessable cost plus the Dynamics cost it claims (column 108), and a row that claims nothing books at most its assessable cost' {
             foreach ($row in $script:tsRows) {
-                $ceiling = [decimal]$row.'Annual License Cost (EUR)' + [decimal]$row.'Unassessed Licence Claimed (EUR)'
-                [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $ceiling -Because $row.'User Principal Name'
-                if ([decimal]$row.'Unassessed Licence Claimed (EUR)' -eq 0) {
-                    [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual ([decimal]$row.'Annual License Cost (EUR)') -Because "$($row.'User Principal Name') claims nothing, so the old cap stands"
+                $ceiling = (ConvertTo-StableDecimal $row.'Annual License Cost (EUR)') + (ConvertTo-StableDecimal $row.'Unassessed Licence Claimed (EUR)')
+                (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual $ceiling -Because $row.'User Principal Name'
+                if ((ConvertTo-StableDecimal $row.'Unassessed Licence Claimed (EUR)') -eq 0) {
+                    (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual ((ConvertTo-StableDecimal $row.'Annual License Cost (EUR)')) -Because "$($row.'User Principal Name') claims nothing, so the old cap stands"
                 }
             }
         }
@@ -251,14 +251,14 @@ Describe 'TenantSpend -- one tenant through every surface' {
                     -OutputFolder $script:tsFolder -Timestamp $script:tsStamp -SkuInventoryData $script:tsInv
             } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
             $script:tsTxt = @(Get-Content -LiteralPath $script:tsTxtPath -Encoding UTF8)
-            function script:Get-TsAmount { param([string]$Tier, [string]$Category) [decimal](@($script:tsSummary | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category })[0].'Annual Amount (EUR)') }
-            $script:tsStorage = [math]::Round([decimal]$script:tsP['SHAREPOINTSTORAGE'] * 12 * 1000, 2)
-            $script:tsPlan = [math]::Round([decimal]$script:tsP['DYN365_CUSTOMER_INSIGHTS_BASE'] * 12 * 1, 2)
+            function script:Get-TsAmount { param([string]$Tier, [string]$Category) (ConvertTo-StableDecimal (@($script:tsSummary | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category })[0].'Annual Amount (EUR)')) }
+            $script:tsStorage = [math]::Round((ConvertTo-StableDecimal $script:tsP['SHAREPOINTSTORAGE']) * 12 * 1000, 2)
+            $script:tsPlan = [math]::Round((ConvertTo-StableDecimal $script:tsP['DYN365_CUSTOMER_INSIGHTS_BASE']) * 12 * 1, 2)
             $script:tsTenantLevel = $script:tsStorage + $script:tsPlan
             $script:tsUnassessed = 2 * $script:tsDynSales + $script:tsDynEss
             # The assessable cost of every account, the Dynamics licence's unassigned seats (3 x 91.00 x 12) and E3's three spare seats (8 bought less the 5 held) are the pool.
             $script:tsAssessable = 5 * $script:tsE3 + $script:tsPbi
-            $script:tsPool = [math]::Round(3 * [decimal]$script:tsP['DYN365_ENTERPRISE_SALES'] * 12 + 3 * [decimal]$script:tsP['SPE_E3'] * 12, 2)
+            $script:tsPool = [math]::Round(3 * (ConvertTo-StableDecimal $script:tsP['DYN365_ENTERPRISE_SALES']) * 12 + 3 * (ConvertTo-StableDecimal $script:tsP['SPE_E3']) * 12, 2)
             $script:tsTotal = $script:tsAssessable + $script:tsUnassessed + $script:tsTenantLevel + $script:tsPool
         }
 
@@ -277,11 +277,11 @@ Describe 'TenantSpend -- one tenant through every surface' {
             # (2 x 1,092.00 + 831.60) + the tenant-level subscriptions 19,836.00 (1,000 GB at 2.16 + the plan at 17,676.00) + the pool
             # 4,704.12 (3 spare Dynamics seats at 1,092.00 + 3 spare E3 seats at 476.04: 8 bought, 5 held). Sum: 2,525.40 + 3,015.60 +
             # 19,836.00 + 4,704.12 = 30,081.12.
-            $script:tsTotal | Should -Be 30081.12 -Because 'non-vacuity: the independent sum, from the price list'
+            $script:tsTotal | Should -Be 30081.12d -Because 'non-vacuity: the independent sum, from the price list'
             Get-TsAmount 'Overview' 'Total Annual M365 Spend' | Should -Be $script:tsTotal
             # UNCHANGED by the claims (the second decision of 2026-10-12): the Dynamics cost was already in the spend through column 107, and a claim moves
             # the SAVINGS, not the bill. The three claimers add 3,015.60 to the rows' savings and nothing to the 30,081.12.
-            Get-TsAmount 'Overview' 'Total Annual M365 Spend' | Should -Be 30081.12 -Because 'the bill is the same bill'
+            Get-TsAmount 'Overview' 'Total Annual M365 Spend' | Should -Be 30081.12d -Because 'the bill is the same bill'
         }
 
         It 'the Dynamics licence''s spare seats are in the pool; the tenant-level subscriptions are not (they are counted once, in the Spend rows)' {
@@ -298,7 +298,7 @@ Describe 'TenantSpend -- one tenant through every surface' {
 
         It 'the headline is the user savings + the pool and nothing else: the Spend rows are not savings, and the reconciliation holds with them present' {
             $headline = Get-TsAmount 'Overview' 'Estimated Optimization Potential'
-            $userSavings = [decimal]($script:tsRowArray | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+            $userSavings = (ConvertTo-StableDecimal ($script:tsRowArray | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum)
             $headline | Should -Be ($userSavings + $script:tsPool)
             # BY HAND (the second decision of 2026-10-12). The six rows book: ok@ 476.04 + disdyn@ 1,568.04 (476.04 + 1,092.00) + dispbi@ 621.24 (476.04 + 145.20)
             # + discis@ 476.04 + dynonly@ 831.60 (0 + 831.60) + dyn2@ 1,568.04 (476.04 + 1,092.00) = 5,541.00. Before the claims it was 2,525.40, so the
@@ -306,12 +306,12 @@ Describe 'TenantSpend -- one tenant through every surface' {
             # headline is 10,245.12; and Tier 1 holds every row (all six primaries are Tier 1), so the TIER 1 SUBTOTAL is 5,541.00.
             $userSavings | Should -Be 5541.00
             ($script:tsAssessable + $script:tsUnassessed) | Should -Be 5541.00 -Because 'the independent sum: 2,525.40 assessable + 3,015.60 claimed'
-            $headline | Should -Be 10245.12
+            $headline | Should -Be 10245.12d
             Get-TsAmount 'Tier 1' 'TIER 1 SUBTOTAL' | Should -Be 5541.00
             $tier1 = Get-TsAmount 'Tier 1' 'TIER 1 SUBTOTAL'
             $tier2 = Get-TsAmount 'Tier 2' 'TIER 2 SUBTOTAL'
             $otherRow = @($script:tsSummary | Where-Object { $_.Category -like 'OTHER SAVINGS*' })
-            $other = 0; if ($otherRow.Count -gt 0) { $other = [decimal]$otherRow[0].'Annual Amount (EUR)' }
+            $other = 0; if ($otherRow.Count -gt 0) { $other = (ConvertTo-StableDecimal $otherRow[0].'Annual Amount (EUR)') }
             ($tier1 + $tier2 + $other + (Get-TsAmount 'Pool' 'POOL WASTE TOTAL')) | Should -Be $headline
             @($script:tsSummary | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the Spend rows are in the summary being reconciled'
         }
@@ -338,14 +338,14 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $row.Count | Should -Be 1
             $row[0].Category | Should -Be 'Dynamics 365 app licences booked for removal: 3 account(s)'
             $row[0].Users | Should -Be 3
-            [decimal]$row[0].'Annual Amount (EUR)' | Should -Be $script:tsUnassessed -Because 'the three holders claim, so the whole counted Dynamics spend is booked'
+            (ConvertTo-StableDecimal $row[0].'Annual Amount (EUR)') | Should -Be $script:tsUnassessed -Because 'the three holders claim, so the whole counted Dynamics spend is booked'
             $row[0].'Pct of Spend' | Should -Be ([math]::Round($script:tsUnassessed / $script:tsTotal * 100, 1).ToString($en) + '%') -Because 'the spend percentage, like its neighbours'
             # it stands directly after the counted row, in the Spend tier, and the counted row keeps its amount
             $spend = @($script:tsSummary | Where-Object { $_.Tier -eq 'Spend' })
             $countedAt = [array]::IndexOf(@($spend | ForEach-Object { $_.Category }), @($spend | Where-Object { $_.Category -like 'Unassessed app licences (Dynamics 365):*' })[0].Category)
             $countedAt | Should -BeGreaterOrEqual 0
             $spend[$countedAt + 1].Category | Should -Be $row[0].Category
-            [decimal]$spend[$countedAt].'Annual Amount (EUR)' | Should -Be $script:tsUnassessed
+            (ConvertTo-StableDecimal $spend[$countedAt].'Annual Amount (EUR)') | Should -Be $script:tsUnassessed
             # the .txt: one line, directly after the counted line
             $line = '    Dynamics 365 user licences booked for removal: 3 account(s) -- ' + $e + $script:tsUnassessed.ToString('N2', $en) + '/yr (disabled, dormant or never signed in)'
             @($script:tsTxt | Where-Object { $_ -ceq $line }).Count | Should -Be 1
@@ -354,7 +354,7 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $script:tsTxt[$countedLine + 1] | Should -BeExactly $line
             # NOT a saving of its own and NOT spend: the bill and the reconciliation are the ones the neighbouring pins hold
             Get-TsAmount 'Overview' 'Total Annual M365 Spend' | Should -Be $script:tsTotal
-            (Get-TsAmount 'Overview' 'Estimated Optimization Potential') | Should -Be 10245.12
+            (Get-TsAmount 'Overview' 'Estimated Optimization Potential') | Should -Be 10245.12d
         }
 
         It 'a tenant where no sign-in route booked any of it (a CSV from a run before the claim existed: no column 108, every row at the savings its card booked without the licence) has neither the row nor the line, the spend is the same bill, and the headline is the current one less the claimed total (the second fix round)' {
@@ -368,9 +368,9 @@ Describe 'TenantSpend -- one tenant through every surface' {
             @($legacyRows | Where-Object { $_.PSObject.Properties['Unassessed Licence Claimed (EUR)'] }).Count | Should -Be 0 -Because 'the older CSV has no column 108'
             foreach ($row in $script:tsRowArray) {
                 $legacy = @($legacyRows | Where-Object { $_.'User Principal Name' -eq $row.'User Principal Name' })[0]
-                [decimal]$legacy.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$row.'Estimated Annual Savings (EUR)' - [decimal]$row.'Unassessed Licence Claimed (EUR)') -Because "$($row.'User Principal Name') : its savings are the claim-free figure"
+                (ConvertTo-StableDecimal $legacy.'Estimated Annual Savings (EUR)') | Should -Be ((ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') - (ConvertTo-StableDecimal $row.'Unassessed Licence Claimed (EUR)')) -Because "$($row.'User Principal Name') : its savings are the claim-free figure"
             }
-            ([decimal]($legacyRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum) | Should -Be $script:tsAssessable -Because 'by hand: 2,525.40, the assessable cost the six accounts book with nothing claimed'
+            ((ConvertTo-StableDecimal (ConvertTo-StableDecimal ($legacyRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum))) | Should -Be $script:tsAssessable -Because 'by hand: 2,525.40, the assessable cost the six accounts book with nothing claimed'
             (@($legacyRows | Where-Object { $_.'User Principal Name' -eq 'disdyn@contoso.com' })[0]).'Savings Breakdown' | Should -Be 'DISABLED_ACCOUNT_REVIEW=476.04' -Because 'the claiming slice lost the claim'
             (@($legacyRows | Where-Object { $_.'User Principal Name' -eq 'dynonly@contoso.com' })[0]).'Savings Breakdown' | Should -Be '' -Because 'the Dynamics-only account booked nothing before the claim existed'
             (@($legacyRows | Where-Object { $_.'User Principal Name' -eq 'ok@contoso.com' })[0]).'Savings Breakdown' | Should -Be (Get-TsRow 'ok@contoso.com').'Savings Breakdown' -Because 'a row that claims nothing is untouched'
@@ -382,7 +382,7 @@ Describe 'TenantSpend -- one tenant through every surface' {
                 $txtPath = Export-OptimizationSummaryText -UserRows $legacyRows -SummaryRows $summary -SubscribedSkus $script:tsSubscribed -OutputFolder $folder -Timestamp '20261012_000002' -SkuInventoryData $script:tsInv
             } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
             $txt = @(Get-Content -LiteralPath $txtPath -Encoding UTF8)
-            $amount = { param($Tier, $Category) [decimal](@($summary | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category })[0].'Annual Amount (EUR)') }
+            $amount = { param($Tier, $Category) (ConvertTo-StableDecimal (@($summary | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category })[0].'Annual Amount (EUR)')) }
             @($summary | Where-Object { $_.Category -like 'Dynamics 365 app licences booked for removal:*' }).Count | Should -Be 0
             @($txt | Where-Object { $_ -like '*booked for removal*' }).Count | Should -Be 0
             $dyn = @($summary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Unassessed app licences (Dynamics 365):*' })
@@ -395,11 +395,11 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $headlineCurrent = Get-TsAmount 'Overview' 'Estimated Optimization Potential'
             $headlineLegacy = & $amount 'Overview' 'Estimated Optimization Potential'
             $headlineLegacy | Should -Be ($headlineCurrent - $claimedTotal) -Because 'headline(legacy) == headline(current) - claimed total'
-            $headlineLegacy | Should -Be 7229.52 -Because 'by hand: 2,525.40 of rows + the pool 4,704.12'
+            $headlineLegacy | Should -Be 7229.52d -Because 'by hand: 2,525.40 of rows + the pool 4,704.12'
             (& $amount 'Tier 1' 'TIER 1 SUBTOTAL') | Should -Be ((Get-TsAmount 'Tier 1' 'TIER 1 SUBTOTAL') - $claimedTotal)
-            (& $amount 'Tier 1' 'TIER 1 SUBTOTAL') | Should -Be 2525.40
+            (& $amount 'Tier 1' 'TIER 1 SUBTOTAL') | Should -Be 2525.4d
             $otherRow = @($summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' })
-            $other = 0; if ($otherRow.Count -gt 0) { $other = [decimal]$otherRow[0].'Annual Amount (EUR)' }
+            $other = 0; if ($otherRow.Count -gt 0) { $other = (ConvertTo-StableDecimal $otherRow[0].'Annual Amount (EUR)') }
             ((& $amount 'Tier 1' 'TIER 1 SUBTOTAL') + (& $amount 'Tier 2' 'TIER 2 SUBTOTAL') + $other + (& $amount 'Pool' 'POOL WASTE TOTAL')) | Should -Be $headlineLegacy -Because 'the reconciliation holds on the older CSV too'
         }
 
@@ -410,8 +410,8 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $active.UPN = 'active@contoso.com'; $active.DisplayName = 'Active'; $active.Department = 'IT'; $active.UserType = 'Member'
             $active.IsAccountEnabled = $true; $active.IsLicensed = $true; $active.AssignedSkus = 'SPE_E3; DYN365_ENTERPRISE_SALES'
             $active.SkuList = [string[]]@('SPE_E3', 'DYN365_ENTERPRISE_SALES'); $active.LicenseFriendly = 'Microsoft 365 E3; Dynamics 365 Sales Enterprise'
-            $active.AnnualCost = [decimal]$script:tsE3; $active.MonthlyCost = [math]::Round([decimal]$script:tsE3 / 12, 2)
-            $active.UnassessedAnnualCost = [decimal]$script:tsDynSales; $active.UnassessedSkus = [string[]]@('DYN365_ENTERPRISE_SALES')
+            $active.AnnualCost = (ConvertTo-StableDecimal $script:tsE3); $active.MonthlyCost = [math]::Round((ConvertTo-StableDecimal $script:tsE3) / 12, 2)
+            $active.UnassessedAnnualCost = (ConvertTo-StableDecimal $script:tsDynSales); $active.UnassessedSkus = [string[]]@('DYN365_ENTERPRISE_SALES')
             $active.DesktopApps = @(); $active.WebApps = @(); $active.MobileApps = @()
             $activeRow = Build-UserRow -Context $active -Recommendations @() -PrimaryCategory '' -SkuInventoryData @{}
             $activeRow.'Unassessed Licence Cost (EUR)' | Should -Be $script:tsDynSales -Because 'non-vacuity: the holder is in the counted spend'
@@ -430,7 +430,7 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $dynRow = @($summary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Unassessed app licences (Dynamics 365):*' })
             $dynRow.Count | Should -Be 1
             $dynRow[0].Category | Should -Be ('Unassessed app licences (Dynamics 365): 4 account(s), of which ' + $script:tsEuro + $claimed.ToString('N2', $en) + '/yr on 3 disabled, dormant or never-signed-in account(s) is booked for removal')
-            [decimal]$dynRow[0].'Annual Amount (EUR)' | Should -Be $counted -Because 'the row keeps the COUNTED spend as its amount'
+            (ConvertTo-StableDecimal $dynRow[0].'Annual Amount (EUR)') | Should -Be $counted -Because 'the row keeps the COUNTED spend as its amount'
             $dynRow[0].Users | Should -Be 4
             $txt = @(Get-Content -LiteralPath $txtPath -Encoding UTF8)
             $e = $script:tsEuro
@@ -441,18 +441,18 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $bookedRow.Count | Should -Be 1
             $bookedRow[0].Category | Should -Be 'Dynamics 365 app licences booked for removal: 3 account(s)'
             $bookedRow[0].Users | Should -Be 3
-            [decimal]$bookedRow[0].'Annual Amount (EUR)' | Should -Be $claimed -Because 'the three claiming holders, not the four holders the counted spend covers'
+            (ConvertTo-StableDecimal $bookedRow[0].'Annual Amount (EUR)') | Should -Be $claimed -Because 'the three claiming holders, not the four holders the counted spend covers'
             @($txt | Where-Object { $_ -ceq ('    Dynamics 365 user licences booked for removal: 3 account(s) -- ' + $e + $claimed.ToString('N2', $en) + '/yr (disabled, dormant or never signed in)') }).Count | Should -Be 1
             # the reconciliation still holds: the claim is inside the rows, the unclaimed holder adds nothing to the savings
-            $headline = [decimal](@($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)')
-            $headline | Should -Be 10245.12 -Because 'the active holder books nothing'
-            $tier1 = [decimal](@($summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'TIER 1 SUBTOTAL' })[0].'Annual Amount (EUR)')
+            $headline = (ConvertTo-StableDecimal (@($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)'))
+            $headline | Should -Be 10245.12d -Because 'the active holder books nothing'
+            $tier1 = (ConvertTo-StableDecimal (@($summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'TIER 1 SUBTOTAL' })[0].'Annual Amount (EUR)'))
             $tier1 | Should -Be 5541.00
             # CONTROL: the same rows without the claimed column (an older CSV) read 0 claimed, so the label is the old one and the line the old one.
             $legacyRows = @(ConvertTo-TsLegacyRows $rows)
             $legacy = Build-ExecutiveSummary -UserRows $legacyRows -SkuInventoryData $script:tsInv -SubscribedSkus $script:tsSubscribed
             @($legacy | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -eq 'Unassessed app licences (Dynamics 365): 4 account(s)' }).Count | Should -Be 1
-            [decimal](@($legacy | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)') | Should -Be ($headline - $claimed) -Because 'the older CSV books what the run before the claim booked: the headline less the claimed 3,015.60 (the active holder claims nothing)'
+            (ConvertTo-StableDecimal (@($legacy | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)')) | Should -Be ($headline - $claimed) -Because 'the older CSV books what the run before the claim booked: the headline less the claimed 3,015.60 (the active holder claims nothing)'
         }
 
         It 'the remediation plan books the same euros as the headline, claims included: Totals.SavingsEUR = the user rows (claims inside them) + the pool (child process, Set-StrictMode -Version Latest)' {
@@ -514,7 +514,7 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $ad -Co
             $m.Groups[1].Value | Should -Be ('&euro;' + [string]::Format('{0:N0}', $script:tsTotal) + '/yr')
             $s = [regex]::Match($text, '(?s)<div class="label">Potential Annual Savings</div>\s*<div class="value">([^<]*)</div>')
             $s.Success | Should -BeTrue
-            $headline = [decimal](@($script:tsSummary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)')
+            $headline = (ConvertTo-StableDecimal (@($script:tsSummary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)'))
             $s.Groups[1].Value | Should -Be ('&euro;' + [string]::Format('{0:N0}', $headline) + '/yr')
         }
     }

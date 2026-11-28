@@ -247,7 +247,7 @@
             $archiveReference170 = & $resolveArchiveReference170 $archiveEntitlement170
 
             if ($null -ne $archiveReference170) {
-                $archiveThreshold170 = [decimal]($archiveReference170 * 0.9)
+                $archiveThreshold170 = [decimal]($archiveReference170 * 0.9d)
                 if ($archiveReading170.Mb -ge $archiveThreshold170) {
                     $archiveDisplay170 = if ($archiveReading170.Mb -ge 1024) { "$([math]::Round($archiveReading170.Mb / 1024, 1)) GB" } else { "$($archiveReading170.Mb) MB" }
                     $atReference170 = $archiveReading170.Mb -ge $archiveReference170
@@ -314,7 +314,7 @@
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 }
-            } elseif ($providerRemoval170 -and $null -ne $currentReference170 -and $archiveReading170.Mb -ge ([decimal]($currentReference170 * 0.9))) {
+            } elseif ($providerRemoval170 -and $null -ne $currentReference170 -and $archiveReading170.Mb -ge ([decimal]($currentReference170 * 0.9d))) {
                 $archiveDisplay170 = if ($archiveReading170.Mb -ge 1024) { "$([math]::Round($archiveReading170.Mb / 1024, 1)) GB" } else { "$($archiveReading170.Mb) MB" }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'ARCHIVE_STORAGE'; $rec.Category = 'Archive Storage Warning'
