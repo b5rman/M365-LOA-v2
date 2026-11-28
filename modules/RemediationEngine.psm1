@@ -23,8 +23,9 @@ if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
 }
 # Same guard for the per-server licence check the true-down package shares with SummaryEngine, for the
 # Teams Rooms Pro -> Basic reading (Get-TeamsRoomsBasicOpportunity) the tenant package shares with it, and for the
-# tenant-level test (Test-SkuIsTenantLevel) the pool shares with it.
+# tenant-level test (Test-SkuIsTenantLevel) and the paid-seat reader (Get-LoaPaidPool) the pool shares with it.
 if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue) -or
+    -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or
     -not (Get-Command Get-TeamsRoomsBasicOpportunity -ErrorAction SilentlyContinue) -or
     -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or
     -not (Get-Command ConvertTo-StableDecimal -ErrorAction SilentlyContinue)) {
@@ -546,7 +547,10 @@ function Build-RemediationPlan {
         [decimal]$poolSavings = 0
         $poolDeadline = $null; $poolDeadlineDt = [datetime]::MaxValue
         foreach ($s in $SkuRows) {
-            $avail = 0; [void][int]::TryParse(("$($s.'Available')" -replace '[^-\d]', ''), [ref]$avail)
+            if ($null -eq $s) { continue }
+            # Only the unassigned seats shown to be paid: a trial seat has nothing to true down.
+            $paidPool = Get-LoaPaidPool -InventoryRow $s
+            $avail = $paidPool.PaidAvailable
             $price = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
             if ($avail -le 0 -or $price -le 0) { continue }
             # A tenant-level subscription is bought, not assigned: never a seat to true down (SummaryEngine's pool skips
@@ -565,13 +569,16 @@ function Build-RemediationPlan {
             $skuSave = [decimal]($avail * $price * 12)
             $poolSavings += $skuSave
             # "unassigned" lives on the modal's column header now, not every row (2026-07-13, Bruno ask)
-            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = "$avail seat(s)"; SavingsEUR = $skuSave })
-            if ("$($s.'Subscription Status')" -eq 'Enabled' -and "$($s.'Next Lifecycle Date')") {
+            # A licence with seats left out says how many are unassigned in all, so the paid count is not read as every one.
+            $seatText = if ($paidPool.NotCounted -gt 0) { "$avail paid of $($paidPool.Available) seat(s)" } else { "$avail seat(s)" }
+            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = $seatText; SavingsEUR = $skuSave })
+            # The paid renewal date: the end of a trial is no deadline for a true-down.
+            if ("$($s.'Subscription Status')" -eq 'Enabled' -and $paidPool.PaidRenewal) {
                 $dt = [datetime]::MinValue
-                if ([datetime]::TryParseExact("$($s.'Next Lifecycle Date')", 'dd/MM/yyyy',
+                if ([datetime]::TryParseExact($paidPool.PaidRenewal, 'dd/MM/yyyy',
                     [System.Globalization.CultureInfo]::InvariantCulture,
                     [System.Globalization.DateTimeStyles]::None, [ref]$dt) -and $dt -lt $poolDeadlineDt) {
-                    $poolDeadlineDt = $dt; $poolDeadline = "$($s.'Next Lifecycle Date')"
+                    $poolDeadlineDt = $dt; $poolDeadline = $paidPool.PaidRenewal
                 }
             }
         }

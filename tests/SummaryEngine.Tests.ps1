@@ -103,6 +103,18 @@ BeforeAll {
             AppliesTo        = $AppliesTo
         }
     }
+
+    # The inventory as the collector writes it for licences whose every seat is paid. The unassigned pool counts only the
+    # seats the subscriptions show to be paid, so a fixture that expects pool money hands these over.
+    function New-PaidInventory {
+        param($Skus)
+        $map = @{}
+        foreach ($sku in @($Skus)) {
+            $seats = [int]($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning)
+            $map[$sku.SkuPartNumber] = @{ Status = 'Enabled'; IsTrial = $false; TotalLicenses = $seats; TrialLicenses = 0; PaidLicenses = $seats; UnclassifiedSubscriptions = 0; ListComplete = $true }
+        }
+        @{ LkpSubscription = $map }
+    }
 }
 
 # ════════════════════════════════════════════════════════════════
@@ -161,7 +173,7 @@ Describe 'Build-ExecutiveSummary' {
             (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings')
         )
         $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80
-        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku)
 
         # SPE_E3 has 20 unassigned; price looked up via Get-SkuMonthlyPrice
         $price = Get-SkuMonthlyPrice 'SPE_E3'
@@ -180,7 +192,7 @@ Describe 'Build-ExecutiveSummary' {
             (New-MockUserRow -UPN 'frontline@c.com' -AnnualCost 400 -Savings 200 -Category 'Frontline Right-Sizing')
         )
         $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 50 -Consumed 48
-        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku)
 
         $price = Get-SkuMonthlyPrice 'SPE_E3'
         $poolWaste = [math]::Round($price * 12 * 2, 2)
@@ -202,7 +214,7 @@ Describe 'Build-ExecutiveSummary' {
         # 260 instead of 360 and the test fails, which is the point.
         $sku1 = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 260 -Consumed 200
         $sku2 = New-MockSubscribedSku -SkuPartNumber 'Microsoft_365_Business_Standard_EEA_(no_Teams)' -Enabled 100 -Consumed 60
-        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku1, $sku2)
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($sku1, $sku2)) -SubscribedSkus @($sku1, $sku2)
         $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
         $warnRow | Should -Not -BeNullOrEmpty
         $warnRow.Users | Should -Be 360
@@ -222,7 +234,7 @@ Describe 'Build-ExecutiveSummary' {
             # Enabled IS the boundary now. Consumed is far below it on purpose: a revert to
             # the assignment basis reads 10 and does not fire at all.
             $sku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 255 -Consumed 10
-            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku)
             $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
             $warnRow | Should -Not -BeNullOrEmpty
             $warnRow.Users | Should -Be 255
@@ -247,7 +259,7 @@ Describe 'Build-ExecutiveSummary' {
             # leaked into the trio count this reads 350 and fires, which is mutant M1.
             $trio = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 250 -Consumed 250
             $apps = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS' -Enabled 100 -Consumed 60
-            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trio, $apps)
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($trio, $apps)) -SubscribedSkus @($trio, $apps)
             $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
             $warnRow | Should -BeNullOrEmpty
         }
@@ -264,7 +276,7 @@ Describe 'Build-ExecutiveSummary' {
             $warnRow.Category | Should -Match 'At least one of these subscriptions is a trial; its seats lapse when the trial expires unless it is converted to a paid subscription'
 
             # Absence control: same seats, no trial flag anywhere -> no trial clause.
-            $resultNoTrial = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trialSku, $paidSku)
+            $resultNoTrial = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($trialSku, $paidSku)) -SubscribedSkus @($trialSku, $paidSku)
             $warnRowNoTrial = $resultNoTrial | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
             $warnRowNoTrial | Should -Not -BeNullOrEmpty
             $warnRowNoTrial.Category | Should -Not -Match 'is a trial'
@@ -299,7 +311,7 @@ Describe 'Build-ExecutiveSummary' {
             # The Apps CLAUSE still quotes assigned seats -- Apps has its own separate cap
             # and its basis was not in scope for this change (filed).
             $apps = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS' -Enabled 100 -Consumed 40
-            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trio, $apps)
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($trio, $apps)) -SubscribedSkus @($trio, $apps)
             $warnRows = @($result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' })
             $warnRows.Count | Should -Be 1 -Because 'the Apps-for-Business per-SKU cap is commerce-blocked -- an unfireable separate check is banned dead code (F10)'
             $warnRows[0].Users | Should -Be 260 -Because 'Apps seats must not inflate the trio Users figure'
@@ -427,7 +439,7 @@ Describe 'Build-ExecutiveSummary' {
             (New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 280 -Consumed 260)          # paid Business Premium
         )
         $rows = @( (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings') )
-        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         $unassigned = $result | Where-Object { $_.Category -match '^Unassigned Licenses:' }
         ($unassigned | Where-Object { $_.Category -match 'STREAM|Stream' }) | Should -BeNullOrEmpty
         ($unassigned | Where-Object { $_.Category -match 'Business Premium|SPB' }) | Should -Not -BeNullOrEmpty
@@ -577,12 +589,12 @@ Describe 'Export-OptimizationSummaryText' {
             (New-MockUserRow -UPN 'frontline@c.com' -AnnualCost 500 -Savings 200 -Category 'Frontline Right-Sizing')
         )
         $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 2 -Consumed 1
-        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku)
         $overview = $summary | Where-Object Category -eq 'Total Annual M365 Spend'
         $overview.'Annual Amount (EUR)' | Should -Be (1476.04d)
 
         $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
-            -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'POOLDENOM1'
+            -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'POOLDENOM1'
         $content = Get-Content $path -Raw
 
         $content | Should -Match 'Tier 1 Subtotal\s+:.*100[.,]00/yr\s+\(6[.,]8%\)'
@@ -607,7 +619,7 @@ Describe 'Export-OptimizationSummaryText' {
         )
 
         $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
-            -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp $Stamp
+            -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp $Stamp
         $content = Get-Content $path -Raw
 
         $content | Should -Match 'Tier 1 Subtotal\s+:.*100[.,]00/yr\s+\(0%\)'
@@ -1688,7 +1700,7 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
             (New-MockUserRow -UPN 'other2@c.com' -AnnualCost 150 -Savings 150 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP;RISK_CA_COMPLIANCE')
         )
         $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80
-        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku)
 
         $csvOtherRow = $summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' }
         $csvOtherRow | Should -Not -BeNullOrEmpty
@@ -1700,7 +1712,7 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
         $poolRow | Should -Not -BeNullOrEmpty
         $poolRow.'Annual Amount (EUR)' | Should -BeGreaterThan 0 -Because 'SPE_E3 has 20 unassigned seats at a real list price'
 
-        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV03'
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV03'
         $content = Get-Content $outPath -Raw
         if ($content -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
             $txtOther = (ConvertTo-StableDecimal "$($Matches[1]).$($Matches[2])")
@@ -1718,10 +1730,10 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
         # SummaryRows genuinely carries real pool waste (built WITH the fixture) -- this is
         # what an actual audit run's SummaryRows looks like regardless of what the .txt call
         # below receives.
-        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku)
 
         # Correct production call: -SubscribedSkus passed identically to both generators.
-        $outPathWith = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV04A'
+        $outPathWith = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SkuInventoryData (New-PaidInventory @($sku)) -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV04A'
         $contentWith = Get-Content $outPathWith -Raw
         if ($contentWith -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
             $txtOtherWith = (ConvertTo-StableDecimal "$($Matches[1]).$($Matches[2])")
@@ -2283,7 +2295,7 @@ Describe 'Advisory tone in .txt narrative (rename-PR2)' {
     }
 
     It 'Carries the advisory TENANT POOL note replacement (split across its two AppendLine calls, matching the original layout)' {
-        $script:summaryEngineSource | Should -Match ([regex]::Escape('Note: Unassigned licenses are paid but unused. Consider whether to reduce'))
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('Note: The seats counted above are paid but unused. Consider whether to reduce'))
         $script:summaryEngineSource | Should -Match ([regex]::Escape('the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.'))
     }
 
@@ -3301,7 +3313,7 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
     Context 'EX-15 workload-protection notice' {
 
         It 'Renders with the discriminator fragment when loaded + enabled + count > 0 -- Tenant tier, count in Users, empty Amount' {
-            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData (New-PaidInventory (New-ExMdoFixtureSkus)) `
                 -SubscribedSkus (New-ExMdoFixtureSkus) `
                 -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3
 
@@ -3322,7 +3334,7 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
             # reclaim (Dormant / No Activity), so the row must not read as "buy N licences"
             # while the same report recommends removing those very seats. F9 forbids
             # activity SHRINKING the count, not disclosing the overlap.
-            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData (New-PaidInventory (New-ExMdoFixtureSkus)) `
                 -SubscribedSkus (New-ExMdoFixtureSkus) `
                 -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3
 
@@ -3366,7 +3378,7 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
     Context 'EX-01 shared-mailbox notice' {
 
         It 'Renders when the scoped-shared count > 0 -- names the count, the missing-entitlement qualifier and the AVAILABLE supply, empty Amount' {
-            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData (New-PaidInventory (New-ExMdoFixtureSkus)) `
                 -SubscribedSkus (New-ExMdoFixtureSkus) `
                 -MdoScopedSharedCount 2 -MdoUnassignedUnits 8
 
@@ -3424,7 +3436,7 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
     Context 'Back-compat and reconciliation invariance' {
 
         It 'A call without any of the new parameters renders neither notice row (back-compat defaults)' {
-            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData (New-PaidInventory (New-ExMdoFixtureSkus)) `
                 -SubscribedSkus (New-ExMdoFixtureSkus)
             @($result | Where-Object { $_.Category -like 'MDO *NOTICE:*' }).Count | Should -Be 0
         }
@@ -3432,10 +3444,10 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
         It 'RECONCILIATION INVARIANCE: every non-notice row is byte-identical with and without the two notice rows (M2 discriminator)' {
             $rows = New-ExMdoFixtureRows
             $skus = New-ExMdoFixtureSkus
-            $with = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus `
+            $with = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus `
                 -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3 `
                 -MdoScopedSharedCount 2 -MdoUnassignedUnits 8
-            $without = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+            $without = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
 
             $serialize = { param($r) @($r | ForEach-Object {
                 "$($_.Tier)|$($_.Category)|$($_.Users)|$($_.'Annual Amount (EUR)')|$($_.'Pct of Spend')"
@@ -5263,7 +5275,7 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
     }
 
     It 'the exec pool rows and total count the user licence and never the server licence' {
-        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $script:psSkus
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData (New-PaidInventory $script:psSkus) -SubscribedSkus $script:psSkus
         $pool = @($summary | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' })
         $pool.Count | Should -Be 1
         $pool[0].Category | Should -Match '^Microsoft 365 Business Premium \(3/47 unassigned\)$'
@@ -5281,14 +5293,14 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
 
     It 'CONTROL -- a per-user licence in the same shape (8 seats, none assigned) is still booked' {
         $skus = @( (New-MockSubscribedSku -SkuPartNumber 'MDATP_XPLAT' -Enabled 8 -Consumed 0) )
-        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         @($summary | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' }).Count | Should -Be 1
         @($summary | Where-Object { $_.Category -eq 'POOL WASTE TOTAL' })[0].'Annual Amount (EUR)' | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MDATP_XPLAT') * 12 * 8, 2))
     }
 
     It 'the narrative summary keeps the server licence out of the pool and names it on its own line' {
-        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $script:psSkus
-        $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'PERSRV1' -SubscribedSkus $script:psSkus
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData (New-PaidInventory $script:psSkus) -SubscribedSkus $script:psSkus
+        $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'PERSRV1' -SkuInventoryData (New-PaidInventory $script:psSkus) -SubscribedSkus $script:psSkus
         $t = Get-Content $p -Raw
         $t | Should -Match 'Microsoft 365 Business Premium: 3/47 unassigned'
         $t | Should -Not -Match 'Defender for Endpoint Server: \d+/\d+ unassigned'
@@ -5310,8 +5322,8 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
                 (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -CapabilityStatus 'Suspended')
                 (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -AppliesTo 'Company'))) {
             $skus = @($s, (New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 47 -Consumed 44))
-            $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
-            $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp "PERSRV3$($s.CapabilityStatus)$($s.PrepaidUnits.Enabled)" -SubscribedSkus $skus
+            $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
+            $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp "PERSRV3$($s.CapabilityStatus)$($s.PrepaidUnits.Enabled)" -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
             $t = Get-Content $p -Raw
             $t | Should -Not -Match 'SERVER LICENSES' -Because "status $($s.CapabilityStatus), applies to $($s.AppliesTo), $($s.PrepaidUnits.Enabled) enabled seat(s)"
             $t | Should -Match 'Microsoft 365 Business Premium: 3/47 unassigned' -Because 'non-vacuity: the pool block still prints'
@@ -5320,9 +5332,9 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
 
     It 'a tenant whose only idle seats are server licences prints no pool block, only the server line' {
         $skus = @( (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0) )
-        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         @($summary | Where-Object { $_.Tier -eq 'Pool' }).Count | Should -Be 0
-        $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'PERSRV2' -SubscribedSkus $skus
+        $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'PERSRV2' -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         $t = Get-Content $p -Raw
         $t | Should -Not -Match 'TENANT POOL'
         $t | Should -Match 'Microsoft Defender for Endpoint Server: 8 license\(s\)'
@@ -5373,8 +5385,8 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         $script:rmUser   = (ConvertTo-StableDecimal (420 + 100 + 60))
         $script:rmPool   = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3')) * 12 * 20, 2)
         $script:rmRooms  = (ConvertTo-StableDecimal (3 * 34.70 * 12))
-        $script:rmWith   = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus)
-        $script:rmWithout = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 0)
+        $script:rmWith   = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory (New-RmSkus)) -SubscribedSkus (New-RmSkus)
+        $script:rmWithout = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory (New-RmSkus -Pro 0)) -SubscribedSkus (New-RmSkus -Pro 0)
     }
 
     It 'the headline is user rows + unassigned pool + the Rooms amount (CONTROL: without the Rooms SKUs it is the first two)' {
@@ -5430,7 +5442,7 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) +
                 @(New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Pro' -Enabled 3 -Consumed 3) +
                 @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
-        $sum = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus $skus
+        $sum = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         $lead = 'Teams Rooms: 5 of 5 Pro can use free Basic (0/25 Basic slots used) -- 2 room(s) on a retired Rooms licence with no list price are counted in the rooms but not in the amount'
         $row = Get-RmRow $sum 'Tenant' $lead
         $row | Should -Not -BeNullOrEmpty -Because 'the lead counts all five rooms and the suffix names the two with no price'
@@ -5445,7 +5457,7 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
     It 'a tenant whose Pro rooms are all unpriced prints the row count-only (blank amount) and books nothing' {
         $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) +
                 @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
-        $sum = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus $skus
+        $sum = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         $row = @($sum | Where-Object { $_.Category -like 'Teams Rooms:*' }) | Select-Object -First 1
         $row | Should -Not -BeNullOrEmpty -Because 'the rooms are still counted'
         $row.Users | Should -Be 2
@@ -5455,20 +5467,20 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
     }
 
     It 'no Pro room, or no free Basic slot, prints neither Rooms row and adds nothing to the headline' {
-        $noPro = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 0 -Basic 5)
-        $full  = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 3 -Basic 25)
+        $noPro = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory (New-RmSkus -Pro 0 -Basic 5)) -SubscribedSkus (New-RmSkus -Pro 0 -Basic 5)
+        $full  = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory (New-RmSkus -Pro 3 -Basic 25)) -SubscribedSkus (New-RmSkus -Pro 3 -Basic 25)
         foreach ($sum in @($noPro, $full)) {
             @($sum | Where-Object { $_.Category -like 'Teams Rooms:*' -or $_.Category -eq 'TENANT RIGHT-SIZING TOTAL' }).Count | Should -Be 0
             Get-RmAmount $sum 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool)
         }
         # CONTROL: one free slot left puts the rooms back.
-        $one = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 3 -Basic 24)
+        $one = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory (New-RmSkus -Pro 3 -Basic 24)) -SubscribedSkus (New-RmSkus -Pro 3 -Basic 24)
         Get-RmAmount $one 'Tenant' 'TENANT RIGHT-SIZING TOTAL' | Should -Be ((ConvertTo-StableDecimal (1 * 34.70d * 12)))
     }
 
     It 'no other Tenant row joins the reconciliation: the Tenant Teams Unbundling twin carries money and stays outside it' {
         $rows = @(New-RmRows) + @(New-MockUserRow -UPN 'tu@contoso.com' -AnnualCost 500 -Savings 150 -Category 'Teams Unbundling' -Tags 'TEAMS_UNBUNDLING')
-        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus (New-RmSkus)
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory (New-RmSkus)) -SubscribedSkus (New-RmSkus)
         $twin = Get-RmRow $sum 'Tenant' 'Inactive Teams Entitlement (Without Teams SKU)'
         (ConvertTo-StableDecimal $twin.'Annual Amount (EUR)') | Should -Be 150 -Because 'non-vacuity: a Tenant row that prints money must not be summed into the reconciliation'
         $tier1 = Get-RmAmount $sum 'Tier 1' 'TIER 1 SUBTOTAL'
@@ -5481,7 +5493,7 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
     }
 
     It 'the MDO notices still change nothing but themselves on a tenant with a Rooms amount (the total row stays in both)' {
-        $with = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus) `
+        $with = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData (New-PaidInventory (New-RmSkus)) -SubscribedSkus (New-RmSkus) `
             -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3 -MdoScopedSharedCount 2 -MdoUnassignedUnits 8
         $without = $script:rmWith
         $serialize = { param($r) @($r | ForEach-Object { "$($_.Tier)|$($_.Category)|$($_.Users)|$($_.'Annual Amount (EUR)')|$($_.'Pct of Spend')" }) }
@@ -5530,11 +5542,11 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
             param([int]$Pro = 3, [int]$Basic = 0, [string]$Stamp, [switch]$OmitSkus)
             $rows = New-RmTxtRows
             $skus = New-RmTxtSkus -Pro $Pro -Basic $Basic
-            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
             $path = if ($OmitSkus) {
                 Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $Stamp
             } else {
-                Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp $Stamp
+                Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp $Stamp
             }
             @{ Summary = $sum; Text = (Get-Content $path -Raw) }
         }
@@ -5584,8 +5596,8 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         (Get-RmTxt -Pro 3 -Basic 25 -Stamp 'RMTXT03').Text | Should -Not -Match 'TENANT RIGHT-SIZING'
         $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) + @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
         $rows = New-RmTxtRows
-        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
-        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'RMTXT04'
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'RMTXT04'
         (Get-Content $path -Raw) | Should -Not -Match 'TENANT RIGHT-SIZING'
     }
 
@@ -5603,8 +5615,8 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
                 @(New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Pro' -Enabled 3 -Consumed 3) +
                 @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
         $rows = New-RmTxtRows
-        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
-        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'RMTXT06'
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'RMTXT06'
         $t = Get-Content $path -Raw
         $t | Should -Match '(?m)^    Teams Rooms Pro to Basic: 5 of 5 rooms -- .[\d.,]+/yr \(0/25 free Basic slots used\)\r?$'
         $t | Should -Match '(?m)^    Note: 2 room\(s\) on a retired Rooms licence with no list price are counted in the rooms but not in the amount\.\r?$'
@@ -5669,7 +5681,7 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
         $script:spTenant     = $script:spStorage + $script:spDataverse
         $script:spPool       = [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'SPE_E3')) * 12 * 20, 2)
         $script:spUser       = (ConvertTo-StableDecimal (420 + 100 + 60))
-        $script:spWith       = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus)
+        $script:spWith       = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData (New-PaidInventory (New-SpSkus)) -SubscribedSkus (New-SpSkus)
     }
 
     It 'the fixture amounts are what the price list says (non-vacuity for every figure below)' {
@@ -5686,16 +5698,16 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
 
     It 'CONTROL: each term moves the total by exactly its own amount (the column, the tenant-level SKUs, both, neither)' {
         $base = $script:spAssessable + $script:spPool
-        $noTenant = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
-        $noColumn = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus)
-        $neither  = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        $noTenant = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData (New-PaidInventory (New-SpSkus -NoTenantLevel)) -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        $noColumn = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory (New-SpSkus)) -SubscribedSkus (New-SpSkus)
+        $neither  = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory (New-SpSkus -NoTenantLevel)) -SubscribedSkus (New-SpSkus -NoTenantLevel)
         Get-SpAmount $noTenant 'Overview' 'Total Annual M365 Spend' | Should -Be ($base + $script:spUnassessed)
         Get-SpAmount $noColumn 'Overview' 'Total Annual M365 Spend' | Should -Be ($base + $script:spTenant) -Because 'an older CSV without the column reads 0 for it'
         Get-SpAmount $neither 'Overview' 'Total Annual M365 Spend' | Should -Be $base -Because 'this is the figure the audit printed before the change'
     }
 
     It 'the headline does NOT move: nothing here is a saving (Estimated Optimization Potential is the user rows + the pool, with and without the two terms)' {
-        $neither = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        $neither = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory (New-SpSkus -NoTenantLevel)) -SubscribedSkus (New-SpSkus -NoTenantLevel)
         Get-SpAmount $script:spWith 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:spUser + $script:spPool)
         Get-SpAmount $neither 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:spUser + $script:spPool)
         # Only its percentage has the larger spend underneath it.
@@ -5740,22 +5752,22 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
         $pool | Should -Be $script:spPool
         ($tier1 + $tier2 + $other + $pool) | Should -Be (Get-SpAmount $script:spWith 'Overview' 'Estimated Optimization Potential')
         # No Spend amount leaks into a subtotal or the pool: both subtotals and the pool are what they are without the terms.
-        $neither = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        $neither = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory (New-SpSkus -NoTenantLevel)) -SubscribedSkus (New-SpSkus -NoTenantLevel)
         foreach ($c in @(@('Tier 1', 'TIER 1 SUBTOTAL'), @('Tier 2', 'TIER 2 SUBTOTAL'), @('Pool', 'POOL WASTE TOTAL'))) {
             Get-SpAmount $script:spWith $c[0] $c[1] | Should -Be (Get-SpAmount $neither $c[0] $c[1]) -Because $c[1]
         }
     }
 
     It 'the block appears only when one of the two terms is above zero: an older CSV on a tenant with no tenant-level subscription, or only an UNPRICED one, has no Spend row' {
-        $none = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        $none = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory (New-SpSkus -NoTenantLevel)) -SubscribedSkus (New-SpSkus -NoTenantLevel)
         @($none | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -Be 0
         $noTenantSkus = New-SpSkus -NoTenantLevel
         $unpricedOnly = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (@($noTenantSkus) + @(New-MockSubscribedSku -SkuPartNumber 'CDS_LOG_CAPACITY' -Enabled 5 -Consumed 0 -AppliesTo 'Company'))
         @($unpricedOnly | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -Be 0 -Because 'a count-only row alone is not a spend block'
         # CONTROL: the Dynamics term alone, and the tenant term alone, each produce their own rows and not the other's.
-        $dynOnly = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        $dynOnly = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData (New-PaidInventory (New-SpSkus -NoTenantLevel)) -SubscribedSkus (New-SpSkus -NoTenantLevel)
         @($dynOnly | Where-Object { $_.Tier -eq 'Spend' } | ForEach-Object { $_.Category }) | Should -Be @('Unassessed app licences (Dynamics 365): 2 account(s)')
-        $tenantOnly = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus)
+        $tenantOnly = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory (New-SpSkus)) -SubscribedSkus (New-SpSkus)
         @($tenantOnly | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Unassessed*' }).Count | Should -Be 0
         @($tenantOnly | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -eq 'TENANT-LEVEL SUBSCRIPTIONS TOTAL' }).Count | Should -Be 1
     }
@@ -5765,7 +5777,7 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
                 @(New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company' -CapabilityStatus 'Suspended') +
                 @(New-MockSubscribedSku -SkuPartNumber 'CDS_DB_CAPACITY' -Enabled 0 -Consumed 0 -AppliesTo 'Company') +
                 @(New-MockSubscribedSku -SkuPartNumber 'WINDOWS_STORE' -Enabled 10000 -Consumed 40 -AppliesTo 'Company')
-        $r = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus $skus
+        $r = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         @($r | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -Be 0
         # CONTROL: the same subscription Enabled is counted.
         $on = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus @(New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company')
@@ -5779,7 +5791,7 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
             (New-MockSubscribedSku -SkuPartNumber 'Windows_365_S_2vCPU_4GB_64GB' -Enabled 10 -Consumed 0 -AppliesTo 'User')
             (New-MockSubscribedSku -SkuPartNumber 'POWER_BI_PRO' -Enabled 10 -Consumed 0 -AppliesTo 'User')
         )
-        $r = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus $skus
+        $r = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
         $pool = @($r | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' } | ForEach-Object { $_.Category })
         $pool | Should -Contain 'Dynamics 365 for Sales Enterprise Edition (3/5 unassigned)' -Because 'a priced Dynamics user licence is a paid user licence the tenant owns and nobody holds'
         $pool | Should -Contain 'Power BI Pro (10/10 unassigned)' -Because 'CONTROL: an ordinary user-level licence enters it'
@@ -5802,8 +5814,8 @@ Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 
             (New-MockSubscribedSku -SkuPartNumber 'POWER_BI_PRO' -Enabled 10 -Consumed 0 -AppliesTo 'User')
         )
         $rows = New-SpRows -NoColumn
-        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
-        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'TSPOOL01'
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SkuInventoryData (New-PaidInventory $skus) -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'TSPOOL01'
         $text = Get-Content -LiteralPath $path -Raw
         $text | Should -Match '(?m)^    Power BI Pro: 10/10 unassigned' -Because 'CONTROL: an ordinary user-level licence is a line'
         $text | Should -Not -Match '(?m)^    Office 365 Extra File Storage: \d+/\d+ unassigned'
@@ -5825,8 +5837,8 @@ Describe 'Export-OptimizationSummaryText -- the SPEND COUNTED, NOT ASSESSED bloc
             $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
             try {
                 [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
-                $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{} -SubscribedSkus $Skus
-                $path = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -SubscribedSkus $Skus -OutputFolder $TestDrive -Timestamp $Stamp
+                $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData (New-PaidInventory $Skus) -SubscribedSkus $Skus
+                $path = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -SkuInventoryData (New-PaidInventory $Skus) -SubscribedSkus $Skus -OutputFolder $TestDrive -Timestamp $Stamp
             } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
             [pscustomobject]@{ Summary = $sum; Lines = @(Get-Content -LiteralPath $path -Encoding UTF8) }
         }

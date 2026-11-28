@@ -1371,12 +1371,18 @@ $skuJs = @($skuData | ForEach-Object {
     }
 })
 
+# The seat suffix of a pool row. A row that counts only the seats shown to be paid also says how many are unassigned in
+# all; that number travels as inAll, so the page can say "3 paid of 8" (a row counting every seat carries no inAll).
+$poolSuffix = '\s*\(\d+/\d+\s+unassigned(?:\s+paid,\s+(\d+)\s+unassigned\s+in\s+all)?\)\s*$'
 $poolSkuRows = @($summaryRows | Where-Object { $_.'Tier' -eq 'Pool' -and $_.'Category' -notmatch 'TOTAL' } | ForEach-Object {
-    [PSCustomObject]@{
-        sku        = ($_.'Category' -replace '\s*\(\d+/\d+\s+unassigned\)\s*$','').Trim()
+    $suffix = [regex]::Match("$($_.'Category')", $poolSuffix)
+    $poolRow = [ordered]@{
+        sku        = ($_.'Category' -replace $poolSuffix, '').Trim()
         unassigned = [int](($_.'Users' -replace '\D','') -replace '^$','0')
         waste      = [math]::Round((Parse-Decimal $_.'Annual Amount (EUR)'), 2)
     }
+    if ($suffix.Success -and $suffix.Groups[1].Success) { $poolRow.inAll = [int]$suffix.Groups[1].Value }
+    [PSCustomObject]$poolRow
 })
 
 # Pre-compute per-SKU: total group members and overlaps (for direct-only calculation)
@@ -2324,7 +2330,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="value">$kpiWithRec</div>
       <div class="sub">$([math]::Round($kpiWithRec / [math]::Max($kpiTotalUsers,1) * 100, 0))% of users</div>
     </div>
-    <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
+    <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats shown to be paid, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
       <div class="label">Total Annual Spend</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>
@@ -4140,6 +4146,11 @@ function showTileUserDetail(idx) {
   showUserDetail(u);
 }
 
+// The seat count of a pool row: "3 paid of 8" when only part of the licence's unassigned seats is shown to be paid.
+function poolSeats(s) {
+  return s.inAll ? s.unassigned.toLocaleString() + ' paid of ' + s.inAll.toLocaleString() : s.unassigned.toLocaleString();
+}
+
 function showPoolModal() {
   clearBackState();
   const rows = POOL_SKUS.filter(s => s.waste > 0);
@@ -4147,7 +4158,7 @@ function showPoolModal() {
   const tableRows = rows.map(s =>
     `<tr style="border-bottom:1px solid var(--overlay-row)">
       <td style="padding:10px 12px;font-weight:500">${escHtml(s.sku)}</td>
-      <td style="padding:10px 12px;text-align:right;color:var(--text-secondary)">${s.unassigned.toLocaleString()}</td>
+      <td data-sort="${s.unassigned}" style="padding:10px 12px;text-align:right;color:var(--text-secondary)">${poolSeats(s)}</td>
       <td style="padding:10px 12px;text-align:right;font-weight:600;color:#ef6ea7">${fmtEur(s.waste)}/yr</td>
     </tr>`
   ).join('');
@@ -4494,8 +4505,8 @@ function showSkuCatModal(skuIdx, segIdx) {
       const p = poolMatch[0];
       document.getElementById('modal-content').innerHTML = `
         <h3 style="margin-bottom:4px">${escHtml(skuName)} \u2014 Unassigned Seats</h3>
-        <p style="color:var(--text-dim);margin-bottom:16px">${p.unassigned} unassigned seat(s) \u2022 Annual waste: ${fmtEur(p.waste)}/yr</p>
-        <p style="font-size:13px;color:var(--text-secondary)">These are paid license seats in the tenant pool that are not assigned to any user. Consider reducing the subscription quantity at renewal or assigning them to users who need them.</p>`;
+        <p style="color:var(--text-dim);margin-bottom:16px">${poolSeats(p)} unassigned seat(s) \u2022 Annual waste: ${fmtEur(p.waste)}/yr</p>
+        <p style="font-size:13px;color:var(--text-secondary)">The paid seats counted here are in the tenant pool and not assigned to any user. Consider reducing the subscription quantity at renewal or assigning them to users who need them.</p>`;
     } else {
       document.getElementById('modal-content').innerHTML = `
         <h3 style="margin-bottom:4px">${escHtml(skuName)} \u2014 Unassigned Seats</h3>
@@ -4801,7 +4812,7 @@ function showTileGuide() {
     3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'
   };
   const actionMap = {
-    'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so note the renewal date in the Subscription Alerts panel. Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.',
+    'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so check the renewal date of the paid subscription on the Your products page of the Microsoft 365 admin center: the Subscription Alerts panel shows the earliest date of all active subscriptions, which can be a trial\u0027s. Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.',
     'Suite Inversion':'The user\'s E3 base plus standalone add-ons costs more than a single E5. Verify the add-ons are genuinely in use, then consider consolidating to E5 -- one SKU also simplifies assignment and removes duplicate-coverage risk. Confirm EA/CSP pricing before deciding; list-price deltas may not match your agreement.',
     'Dormant Accounts':'Review whether the license is still needed. Full annual cost may be reclaimable.',
     'Disabled Accounts':'If no litigation hold is in place, the license can typically be removed to reduce costs. Warning: User mailboxes on litigation hold do NOT auto-convert to free Inactive Mailboxes when unlicensed. Shared mailboxes on litigation hold require an active Exchange Plan 2 (or Plan 1 + Archive add-on) license.',

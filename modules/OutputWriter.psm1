@@ -18,9 +18,10 @@ using module .\Classes.psm1
 # The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138),
 # Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12), Get-SkuRetiredDate
 # (Export-SkuInventoryCsv writes the Retired column, 2026-10-13) and Test-HoldsCopilotLicence (Build-UserRow blanks the Copilot
-# audit-log columns of an account that holds no Copilot licence, 2026-10-19). A session that holds a Helpers from before any one of
-# them has the others, and a guard that names fewer would let it through to a call that does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue)) {
+# audit-log columns of an account that holds no Copilot licence, 2026-10-19) and Get-LoaPaidPool (Export-SkuInventoryCsv writes the
+# paid/trial split). A session that holds a Helpers from before any one of them has the others, and a guard that names fewer would
+# let it through to a call that does not exist.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
@@ -636,6 +637,13 @@ function Export-SkuInventoryCsv {
         # user-level subscription keeps price x consumed, the seats actually assigned.
         $costUnits = if (Test-SkuIsTenantLevel -Sku $partNum -SubscribedSkus @($sku)) { $total } else { $consumed }
         $subInfo = if ($SkuInventoryData.LkpSubscription -and $SkuInventoryData.LkpSubscription.ContainsKey($partNum)) { $SkuInventoryData.LkpSubscription[$partNum] } else { $null }
+        # The paid/trial split the unassigned pool needs, as Get-LoaPaidPool reads it back from this file. Blank unless it is shown.
+        $seatSplit = Get-LoaPaidPool -Total $total -Consumed $consumed -Subscription $subInfo
+        $isSplit = $seatSplit.Split -eq 'Verified'
+        $paidRenewal = ''
+        if ($isSplit -and $seatSplit.PaidRenewal) {
+            try { $paidRenewal = ([datetime]$seatSplit.PaidRenewal).ToString('dd/MM/yyyy', [System.Globalization.CultureInfo]::InvariantCulture) } catch { $paidRenewal = '' }
+        }
 
         [PSCustomObject]@{
             'SkuPartNumber'          = $partNum
@@ -657,11 +665,15 @@ function Export-SkuInventoryCsv {
             'Cloud State'            = if ($subInfo -and $subInfo.CloudState) { $subInfo.CloudState } else { "" }
             'Capacity Utilization %' = if ($total -gt 0) { [math]::Round(($consumed / $total) * 100, 1) } else { "" }
             'Pricing Known'          = ($price -gt 0)
-            # LAST column and UNCONDITIONAL (the header is taken from the first row, so a column written only on a retired row
-            # would vanish from the whole file; an append also keeps every positional reader as it was -- the readers in this
-            # repo ask for columns by name): the date Microsoft stopped selling the licence as yyyy-MM-dd, blank when the
+            # UNCONDITIONAL, as every column from here on (the header is taken from the first row, so a column written only on a
+            # retired row would vanish from the whole file; an append also keeps every positional reader as it was -- the readers
+            # in this repo ask for columns by name): the date Microsoft stopped selling the licence as yyyy-MM-dd, blank when the
             # catalogue does not name it. The heatmap turns the cell into its Retired chip; nothing here prices on it.
             'Retired'                = if ($null -ne $retiredOn) { $retiredOn.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) } else { '' }
+            'Paid Seats'             = if ($isSplit) { $seatSplit.PaidSeats } else { '' }
+            'Trial Seats'            = if ($isSplit) { $seatSplit.TrialSeats } else { '' }
+            'Seat Split'             = if ($isSplit) { 'Verified' } else { 'Unverified' }
+            'Paid Next Lifecycle Date' = $paidRenewal
         }
     }
 

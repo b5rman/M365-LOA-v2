@@ -472,11 +472,12 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 $currentSection = 'EXEC'
                 continue
             }
-            if ($trimmed -match ('^(.+?):\s*(\d+/\d+)\s+unassigned.*?\u20AC(' + $loaAmount + ')/yr')) {
+            if ($trimmed -match ('^(?<sku>.+?):\s*(?<paid>\d+)/(?<total>\d+)\s+unassigned(?:\s+paid,\s+(?<inAll>\d+)\s+unassigned\s+in\s+all)?.*?\u20AC(?<amount>' + $loaAmount + ')/yr')) {
+                # A line that counts only the seats shown to be paid reads "3 paid of 8 / 25".
                 $result.poolWaste.items += @{
-                    sku   = $Matches[1].Trim()
-                    seats = $Matches[2]
-                    amount = '€' + $Matches[3]
+                    sku   = $Matches['sku'].Trim()
+                    seats = if ($Matches.ContainsKey('inAll')) { "$($Matches['paid']) paid of $($Matches['inAll']) / $($Matches['total'])" } else { "$($Matches['paid'])/$($Matches['total'])" }
+                    amount = '€' + $Matches['amount']
                 }
             }
         }
@@ -820,7 +821,8 @@ if ($heatmapHtml) {
                 foreach ($p in $poolSkus) {
                     $poolItems += @{
                         sku    = $p.sku
-                        seats  = [string]$p.unassigned
+                        # inAll is set on a row that counts only the seats shown to be paid.
+                        seats  = if ($p.PSObject.Properties['inAll']) { "$($p.unassigned) paid of $($p.inAll)" } else { [string]$p.unassigned }
                         amount = '€' + (ConvertTo-StableDecimal $p.waste).ToString('N2', $deDE)
                     }
                     $poolTotal += ConvertTo-StableDecimal $p.waste

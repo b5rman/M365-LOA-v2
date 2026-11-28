@@ -2195,10 +2195,10 @@ function renderPackageModal(p, isCompliance) {
       h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>' + seatsHead + '</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
-        // The seat cell reads "N seat(s)" -- a number with its unit beside it, which no numeric
-        // parser can take. data-sort carries the bare count so the column sorts by value while the
-        // cell keeps the wording; both come from the same u.Dept, so they cannot disagree.
-        var seatSort = String(u.Dept == null ? '' : u.Dept).replace(/[^0-9-]/g, '');
+        // The seat cell reads "N seat(s)", or "N paid of M seat(s)" -- numbers with words beside them, which no
+        // numeric parser can take. data-sort carries the cell's first number (the seats the row books) so the column
+        // sorts by value while the cell keeps the wording; both come from the same u.Dept, so they cannot disagree.
+        var seatSort = (String(u.Dept == null ? '' : u.Dept).match(/-?[0-9]+/) || [''])[0];
         h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td data-sort="' + escHtml(seatSort) + '">' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {

@@ -1207,14 +1207,14 @@ Describe 'Export-SkuInventoryCsv' {
         }
     }
 
-    It 'Output has 20 columns' {
-        # 19 -> 20 on 2026-10-13: the last column, Retired.
+    It 'Output has 24 columns' {
+        # 19 -> 20 on 2026-10-13: Retired. 20 -> 24: Paid Seats, Trial Seats, Seat Split, Paid Next Lifecycle Date.
         $outFolder = Join-Path $TestDrive 'sku-cols-test'
         New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
         $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20260329_130000'
         $csv = Import-Csv $path
         $colCount = ($csv[0].PSObject.Properties | Measure-Object).Count
-        $colCount | Should -Be 20
+        $colCount | Should -Be 24
     }
 
     It 'CSV starts with a UTF-8 BOM so Windows Excel keeps the euro sign' {
@@ -1289,7 +1289,7 @@ Describe 'Export-SkuInventoryCsv' {
         $csv[0].'Pricing Known' | Should -Be 'True' -Because 'the licence is priced now, so the heatmap''s Free & unpriced section no longer lists it'
     }
 
-    It 'Retired is the LAST column: the catalogue date as yyyy-MM-dd on a retired licence, empty on a live one (2026-10-13)' {
+    It 'Retired follows Pricing Known: the catalogue date as yyyy-MM-dd on a retired licence, empty on a live one (2026-10-13)' {
         # M365SkuData.json retiredSkus names three licences Microsoft no longer sells; the date is the catalogue's, so the heatmap chip and
         # the executive summary agree with this file. The first row is the LIVE suite, so a column written only on a retired row is lost.
         $marketing = [PSCustomObject]@{ SkuPartNumber = 'D365_MARKETING_USER'; SkuId = 'sku-id-mkt'; AppliesTo = 'User'; CapabilityStatus = 'Enabled'
@@ -1304,9 +1304,9 @@ Describe 'Export-SkuInventoryCsv' {
         ($csv | Where-Object { $_.SkuPartNumber -eq 'MEETING_ROOM' }).Retired | Should -BeExactly '2022-09-06'
         $live = $csv | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' }
         $live.Retired | Should -BeExactly '' -Because 'the catalogue does not name Microsoft 365 E3 as retired'
-        @($csv[0].PSObject.Properties.Name)[-1] | Should -BeExactly 'Retired'
-        @($csv[0].PSObject.Properties.Name)[-2] | Should -BeExactly 'Pricing Known' -Because 'an append: every column before it keeps its place'
-        (Get-Content -LiteralPath $path -TotalCount 1) | Should -BeLike '*,"Pricing Known","Retired"' -Because 'the header line itself ends with the new column'
+        @($csv[0].PSObject.Properties.Name)[19] | Should -BeExactly 'Retired'
+        @($csv[0].PSObject.Properties.Name)[18] | Should -BeExactly 'Pricing Known' -Because 'an append: every column before it keeps its place'
+        (Get-Content -LiteralPath $path -TotalCount 1) | Should -BeLike '*,"Pricing Known","Retired",*' -Because 'the later columns are appended after it'
     }
 
     It 'the Retired column is present, and empty, when NO row is retired (one SPE_E3 row alone): the header never depends on the licences held' {
@@ -1315,9 +1315,9 @@ Describe 'Export-SkuInventoryCsv' {
         $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261013_130001'
         $csv = Import-Csv $path
         @($csv[0].PSObject.Properties.Name) | Should -Contain 'Retired'
-        @($csv[0].PSObject.Properties.Name)[-1] | Should -BeExactly 'Retired'
+        @($csv[0].PSObject.Properties.Name)[19] | Should -BeExactly 'Retired'
         $csv[0].Retired | Should -BeExactly ''
-        (Get-Content -LiteralPath $path -TotalCount 1) | Should -BeLike '*,"Pricing Known","Retired"'
+        (Get-Content -LiteralPath $path -TotalCount 1) | Should -BeLike '*,"Pricing Known","Retired",*'
     }
 
     It 'the Retired date is written in the invariant culture: under fa-IR (the Persian calendar) a retired licence still reads 2023-09-01' {

@@ -1,8 +1,22 @@
 # SkuInventory.psm1 - SKU inventory, CPC, Cloud Licensing, license maps
 # Extracted from M365-LOA.ps1 Section 5 (lines 1511-2318)
 
+# Internal helper -- the earlier of two nextLifecycleDateTime values, keeping the current one when the candidate cannot
+# be read. TryParse (InvariantCulture/RoundtripKind) -- a malformed or sentinel value must not throw and silently kill
+# all lifecycle data for the run.
+function Select-LoaEarlierLifecycle {
+    param($Current, $Candidate)
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $roundtrip = [System.Globalization.DateTimeStyles]::RoundtripKind
+    $newDate = [datetime]::MinValue
+    if (-not [datetime]::TryParse($Candidate, $invariant, $roundtrip, [ref]$newDate)) { return $Current }
+    $oldDate = [datetime]::MinValue
+    if ($Current -and [datetime]::TryParse($Current, $invariant, $roundtrip, [ref]$oldDate) -and $newDate -ge $oldDate) { return $Current }
+    return $Candidate
+}
+
 # Internal helper -- aggregates a single subscription record into the lifecycle map.
-# Used by Get-TenantSkuInventory's subscription loop. Exposed for InModuleScope tests.
+# Used by Read-LoaSubscriptionLifecycle. Exposed for InModuleScope tests.
 # Status filter rationale: NextLifecycle should reflect the next renewal of *active*
 # coverage, not the expiry date of a disabled sub the customer no longer uses. A tenant
 # that retains a Suspended Monthly sub alongside a live Annual sub of the same SKU
@@ -21,43 +35,65 @@ function Add-SubscriptionToLifecycleMap {
     # companySubscription.isTrial (Graph v1.0): only active-status subscriptions
     # contribute -- a lapsed trial next to a live paid sub must not flag the SKU
     $subIsTrial     = ($isActiveStatus -and $Subscription['isTrial'] -eq $true)
-    if ($Map.ContainsKey($sku)) {
-        $existing = $Map[$sku]
-        $stateRank = @{ 'Enabled' = 0; 'Active' = 0; 'Warning' = 1; 'Suspended' = 2; 'LockedOut' = 3; 'Expired' = 4 }
-        $newRank = if ($stateRank.ContainsKey($subStatus))      { $stateRank[$subStatus] }      else { 99 }
-        $curRank = if ($stateRank.ContainsKey($existing.Status)) { $stateRank[$existing.Status] } else { 99 }
-        if ($newRank -lt $curRank) { $existing.Status = $subStatus }
-        if ($subLifecycle -and $isActiveStatus) {
-            # TryParse (InvariantCulture/RoundtripKind) -- a malformed or sentinel
-            # nextLifecycleDateTime must not throw and silently kill all lifecycle data for
-            # the run. Compare as parsed datetimes; on parse failure keep the existing value.
-            $_newDt = [datetime]::MinValue
-            if ([datetime]::TryParse($subLifecycle, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_newDt)) {
-                $_curDt = [datetime]::MinValue
-                $_haveCur = $existing.NextLifecycle -and [datetime]::TryParse($existing.NextLifecycle, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_curDt)
-                if (-not $_haveCur -or ($_newDt -lt $_curDt)) {
-                    $existing.NextLifecycle = $subLifecycle
-                }
-            }
-        }
-        $existing.TotalLicenses += [int]($Subscription['totalLicenses'])
-        # EX-22 CLOSED: trial seats accumulated SEPARATELY. The blocker was never the API --
-        # /directory/subscriptions carries totalLicenses and isTrial per SUBSCRIPTION, and this
-        # aggregator merged every subscription of a partnumber into one TotalLicenses with a
-        # sticky IsTrial. subscribedSkus cannot separate them (one aggregate row per SKU); this
-        # map can, and the 300-cap row needs the split to state a trial figure at all.
-        if ($subIsTrial) { $existing.TrialLicenses += [int]($Subscription['totalLicenses']) }
-        if ($subIsTrial) { $existing.IsTrial = $true }
-    } else {
+    # The paid/trial split the unassigned pool reads (Get-LoaPaidPool): a seat is PAID only on an active subscription
+    # whose isTrial is the boolean false. An active subscription with no such flag, or no seat count, is neither --
+    # it is counted in UnclassifiedSubscriptions and the licence's split reads as not established.
+    $flag    = $Subscription['isTrial']
+    $isSized = $null -ne $Subscription['totalLicenses']
+    $isPaid  = ($isActiveStatus -and $isSized -and $flag -is [bool] -and -not $flag)
+    $isUnclassified = ($isActiveStatus -and (-not $isSized -or $flag -isnot [bool]))
+    if (-not $Map.ContainsKey($sku)) {
         $Map[$sku] = @{
             Status         = $subStatus
             NextLifecycle  = if ($isActiveStatus) { $subLifecycle } else { $null }
-            TotalLicenses  = [int]($Subscription['totalLicenses'])
-            TrialLicenses  = if ($subIsTrial) { [int]($Subscription['totalLicenses']) } else { 0 }
+            TotalLicenses  = 0
+            TrialLicenses  = 0
             SubscriptionId = $Subscription['id']
-            IsTrial        = $subIsTrial
+            IsTrial        = $false
+            PaidLicenses   = 0
+            PaidNextLifecycle         = $null
+            UnclassifiedSubscriptions = 0
+            # Set by Read-LoaSubscriptionLifecycle once the last page was read.
+            ListComplete   = $false
         }
     }
+    $existing = $Map[$sku]
+    $stateRank = @{ 'Enabled' = 0; 'Active' = 0; 'Warning' = 1; 'Suspended' = 2; 'LockedOut' = 3; 'Expired' = 4 }
+    $newRank = if ($stateRank.ContainsKey($subStatus))      { $stateRank[$subStatus] }      else { 99 }
+    $curRank = if ($stateRank.ContainsKey($existing.Status)) { $stateRank[$existing.Status] } else { 99 }
+    if ($newRank -lt $curRank) { $existing.Status = $subStatus }
+    if ($subLifecycle -and $isActiveStatus) {
+        $existing.NextLifecycle = Select-LoaEarlierLifecycle -Current $existing.NextLifecycle -Candidate $subLifecycle
+    }
+    $existing.TotalLicenses += [int]($Subscription['totalLicenses'])
+    # EX-22 CLOSED: trial seats accumulated SEPARATELY. The blocker was never the API --
+    # /directory/subscriptions carries totalLicenses and isTrial per SUBSCRIPTION, and this
+    # aggregator merged every subscription of a partnumber into one TotalLicenses with a
+    # sticky IsTrial. subscribedSkus cannot separate them (one aggregate row per SKU); this
+    # map can, and the 300-cap row needs the split to state a trial figure at all.
+    if ($subIsTrial) { $existing.TrialLicenses += [int]($Subscription['totalLicenses']) }
+    if ($subIsTrial) { $existing.IsTrial = $true }
+    if ($isPaid) {
+        $existing.PaidLicenses += [int]($Subscription['totalLicenses'])
+        # A trial's end is no paid renewal date, so the paid one is kept apart.
+        if ($subLifecycle) { $existing.PaidNextLifecycle = Select-LoaEarlierLifecycle -Current $existing.PaidNextLifecycle -Candidate $subLifecycle }
+    }
+    if ($isUnclassified) { $existing.UnclassifiedSubscriptions++ }
+}
+
+# Internal helper -- reads every page of /directory/subscriptions into the lifecycle map. A failed page throws to the
+# caller and leaves every entry ListComplete = $false: a partial list cannot show how many seats are paid.
+function Read-LoaSubscriptionLifecycle {
+    param([Parameter(Mandatory)][hashtable]$Map)
+    $subUri = "https://graph.microsoft.com/v1.0/directory/subscriptions"
+    while ($subUri) {
+        $subResp = Invoke-GraphWithRetry -Method GET -Uri $subUri
+        foreach ($sub in $subResp['value']) {
+            Add-SubscriptionToLifecycleMap -Map $Map -Subscription $sub
+        }
+        $subUri = $subResp['@odata.nextLink']
+    }
+    foreach ($entry in $Map.Values) { $entry.ListComplete = $true }
 }
 
 # Internal helper -- the ServicePlanName -> suiteIncludes token map. Not exported; reached from
@@ -1304,14 +1340,7 @@ function Get-TenantSkuInventory {
     # -- Subscription lifecycle --
     $lkpSubscription = @{}
     try {
-        $subUri = "https://graph.microsoft.com/v1.0/directory/subscriptions"
-        while ($subUri) {
-            $subResp = Invoke-GraphWithRetry -Method GET -Uri $subUri
-            foreach ($sub in $subResp['value']) {
-                Add-SubscriptionToLifecycleMap -Map $lkpSubscription -Subscription $sub
-            }
-            $subUri = $subResp['@odata.nextLink']
-        }
+        Read-LoaSubscriptionLifecycle -Map $lkpSubscription
         if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
             Write-Verbose -Message "  $($subscribedSkus.Count) SKU(s), $($lkpSubscription.Count) subscription(s)."
         } else {
