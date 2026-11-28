@@ -546,6 +546,16 @@ Describe 'Compare-SeatSweepRuns -- the licence ledger (report only)' {
         # The row builder overrides on any Tier 1 card, so the Tier 2 money beside one at 0 never reaches the row (Codex, #429).
         @($script:ld.ledger.candidate.overClaims + $script:ld.ledger.candidate.shared | Where-Object { $_.seat -like '*/tier1zero/*' }).Count | Should -Be 0
     }
+    It 'returns every pattern list as an array, empty or of one, in memory and in seat-sweep.json (Bugbot, #429)' {
+        foreach ($name in @('newOverClaimPatterns', 'newSharedPatterns', 'candidateOverClaimPatterns', 'candidateSharedPatterns')) {
+            ($script:ld.ledger.$name -is [array]) | Should -BeTrue -Because "$name is a list, whatever it holds"
+        }
+        $script:ld.ledger.newOverClaimPatterns.Count | Should -Be 1 -Because 'non-vacuity: a list of one'
+        $script:ld.ledger.newSharedPatterns.Count | Should -Be 0 -Because 'non-vacuity: an empty list'
+        $json = $script:ld.ledger | ConvertTo-Json -Depth 12
+        $json | Should -Match '"newSharedPatterns":\s*\[\s*\]'
+        $json | Should -Match '"newOverClaimPatterns":\s*\[\s*\{'
+    }
     It 'counts the money of a card without FlaggedSkus as unattributed, and the share of booked money it can see' {
         $c = $script:ld.ledger.candidate
         $c.unattributed | Should -Be 50d

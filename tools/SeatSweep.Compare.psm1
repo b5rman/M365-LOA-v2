@@ -747,7 +747,9 @@ function Get-SweepLedgerPatterns {
     param([object[]]$Items)
     $counts = @{}
     foreach ($i in @($Items)) { if (-not $counts.ContainsKey($i.pattern)) { $counts[$i.pattern] = 0 }; $counts[$i.pattern]++ }
-    return @($counts.Keys | Sort-Object -Property @{ Expression = { $counts[$_] }; Descending = $true }, @{ Expression = { $_ } } |
+    # The unary comma keeps the array (the module's contract, top of file): a bare @() return would unroll an empty list
+    # to $null and a list of one to the object itself, and seat-sweep.json would carry null or an object in its place.
+    return , @($counts.Keys | Sort-Object -Property @{ Expression = { $counts[$_] }; Descending = $true }, @{ Expression = { $_ } } |
         ForEach-Object { [PSCustomObject]@{ pattern = $_; count = $counts[$_] } })
 }
 
