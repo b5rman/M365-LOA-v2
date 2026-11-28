@@ -30,13 +30,13 @@ BeforeAll {
         $c.MailboxSizeMB=500; $c.HasArchiveMailbox=$false; $c.AutoExpandingArchive=$false; $c.IsLitigationHold=$false
         $c.IsSharedMailbox=$false; $c.IsRoomOrEquipment=$false; $c.IsDormant=$false; $c.IsAdmin=$false
         if($Kind -eq '120') {
-            $c.SkuList=@('EXCHANGEENTERPRISE'); $c.MonthlyCost=[decimal](Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'); $c.AnnualCost=[math]::Round($c.MonthlyCost*12,2)
+            $c.SkuList=@('EXCHANGEENTERPRISE'); $c.MonthlyCost=(ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')); $c.AnnualCost=[math]::Round($c.MonthlyCost*12,2)
             $c.Mailbox=[pscustomobject]@{x=1}; $c.Email=[pscustomobject]@{x=1}; $c.EmailIntensity='Low'
             $c.EmailTotal=12; $c.EmailSend=5; $c.EmailReceive=7
         } else {
             $c.SkuList=if($WithApps){@('EXCHANGESTANDARD','OFFICESUBSCRIPTION')}else{@('EXCHANGESTANDARD')}
-            $c.MonthlyCost=[decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')
-            if($WithApps){$c.MonthlyCost += [decimal](Get-SkuMonthlyPrice 'OFFICESUBSCRIPTION')}
+            $c.MonthlyCost=(ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD'))
+            if($WithApps){$c.MonthlyCost += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'OFFICESUBSCRIPTION'))}
             $c.AnnualCost=[math]::Round($c.MonthlyCost*12,2)
             $c.UsesOutlookDesktop=$false; $c.EmailClientsStr='OWA'; $c.EmailRead=12; $c.EmailTotal=12
             $c.EmailApp=[pscustomobject]@{'User Principal Name'=$c.UPN}
@@ -54,7 +54,7 @@ BeforeAll {
     function New-EtpLegacyBundleCtx([ValidateSet('EXCHANGESTANDARD','EXCHANGEDESKLESS')][string]$ExchangeSku, [switch]$Contradicted) {
         $c=New-EtpCtx 205
         $c.SkuList=@($ExchangeSku,'O365_BUSINESS')
-        $c.MonthlyCost=[decimal](Get-SkuMonthlyPrice $ExchangeSku)+[decimal](Get-SkuMonthlyPrice 'O365_BUSINESS')
+        $c.MonthlyCost=(ConvertTo-StableDecimal (Get-SkuMonthlyPrice $ExchangeSku))+(ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'O365_BUSINESS'))
         $c.AnnualCost=[math]::Round($c.MonthlyCost*12,2)
         $c.EmailApp=[pscustomobject]@{'User Principal Name'=$c.UPN;'POP3 App'='True'}
         $c.EmailTotal=12; $c.EmailRead=12; $c.EmailSend=0; $c.EmailReceive=0
@@ -82,24 +82,24 @@ Describe 'Exchange downgrade target prices' {
             $r[0].Text|Should -Match 'Plan 1'; $r[0].Text|Should -Match 'not in the current price list'
             $r[0].Text|Should -Not -Match '0[.,]00/mo|82[.,]80|potential savings|would free approximately'
             $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
-            [decimal](Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)'|Should -Be 0
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)')|Should -Be 0
         } finally { Restore-EtpPriceState 'EXCHANGESTANDARD' $state }
     }
     It '120 authored-zero Plan 1 is known and preserves the full delta and claim' {
         $p=$script:sku.MonthlyPrices; $state=Save-EtpPriceState 'EXCHANGESTANDARD'
         try { $p['EXCHANGESTANDARD']=[decimal]0; $r=@(Invoke-Scenarios @($script:s120) (New-EtpCtx 120) (New-EtpTenant)|Where-Object Tag -eq 'EXO_RIGHTSIZE')
-            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 82.80; $r[0].Confidence|Should -Be Medium
+            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 82.80d; $r[0].Confidence|Should -Be Medium
             @($r[0].Metadata.FlaggedSkus)|Should -Contain 'EXCHANGEENTERPRISE'
         } finally { Restore-EtpPriceState 'EXCHANGESTANDARD' $state }
     }
     It '120 normal prices preserve the 40.80 annual delta and claim' {
         $r=@(Invoke-Scenarios @($script:s120) (New-EtpCtx 120) (New-EtpTenant)|Where-Object Tag -eq 'EXO_RIGHTSIZE')
-        $r.Count|Should -Be 1; $r[0].Savings|Should -Be 40.80; $r[0].Confidence|Should -Be Medium
+        $r.Count|Should -Be 1; $r[0].Savings|Should -Be 40.80d; $r[0].Confidence|Should -Be Medium
         @($r[0].Metadata.FlaggedSkus)|Should -Contain 'EXCHANGEENTERPRISE'
     }
     It '120 suppresses a known <Case> Plan 2 to Plan 1 delta before any savings card is emitted' -ForEach @(
         @{ Case='equal-price'; Source=[decimal]3.50; Target=[decimal]3.50 }
-        @{ Case='inverted-price'; Source=[decimal]3.49; Target=[decimal]3.50 }
+        @{ Case='inverted-price'; Source=3.49d; Target=[decimal]3.50 }
         @{ Case='authored-zero-source'; Source=[decimal]0; Target=[decimal]3.50 }
     ) {
         $p=$script:sku.MonthlyPrices
@@ -122,9 +122,9 @@ Describe 'Exchange downgrade target prices' {
             $r[0].Text|Should -Match 'held Plan 2'; $r[0].Text|Should -Match 'not in the current price list'
             $r[0].Text|Should -Not -Match '-\d|0[.,]00/mo|potential savings|would free approximately'
             $row=Get-EtpRow $ctx $recs
-            [decimal]$row.'Estimated Annual Savings (EUR)'|Should -Be 0
+            (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)')|Should -Be 0
             $summary=Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{}
-            @($summary|Where-Object {[decimal]$_.'Annual Amount (EUR)' -lt 0}).Count|Should -Be 0
+            @($summary|Where-Object {(ConvertTo-StableDecimal $_.'Annual Amount (EUR)') -lt 0}).Count|Should -Be 0
         } finally { Restore-EtpPriceState 'EXCHANGEENTERPRISE' $state }
     }
     It '120 missing price retains the EXO-unverified hold/archive disclosure without a conditional euro claim' {
@@ -146,13 +146,13 @@ Describe 'Exchange downgrade target prices' {
         $ctx.EmailTotal=0; $ctx.EmailSend=0; $ctx.EmailReceive=0; $ctx.EmailRead=0
         try { [void]$p.Remove('EXCHANGESTANDARD'); $x=@(Invoke-Scenarios @($script:s120,$script:s275) $ctx (New-EtpTenant))
             $a=@($x|Where-Object Tag -eq 'EXO_RIGHTSIZE'); $b=@($x|Where-Object Tag -eq 'EXO_SHELFWARE')
-            $a.Count|Should -Be 1; $a[0].Savings|Should -Be 0; $b.Count|Should -Be 1; $b[0].Savings|Should -Be 82.80
-            [decimal](Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)'|Should -Be 82.80
+            $a.Count|Should -Be 1; $a[0].Savings|Should -Be 0; $b.Count|Should -Be 1; $b[0].Savings|Should -Be 82.80d
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)')|Should -Be 82.80d
         } finally { Restore-EtpPriceState 'EXCHANGESTANDARD' $state }
         $x=@(Invoke-Scenarios @($script:s120,$script:s275) $ctx (New-EtpTenant))
-        $a=@($x|Where-Object Tag -eq 'EXO_RIGHTSIZE'); $a.Count|Should -Be 1; $a[0].Savings|Should -Be 40.80
+        $a=@($x|Where-Object Tag -eq 'EXO_RIGHTSIZE'); $a.Count|Should -Be 1; $a[0].Savings|Should -Be 40.8d
         @($x|Where-Object Tag -eq 'EXO_SHELFWARE').Count|Should -Be 0
-        [decimal](Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)'|Should -Be 40.80
+        (ConvertTo-StableDecimal (Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)')|Should -Be 40.8d
     }
     It 'real 120 to 130 chain cannot transfer a missing Plan 1 price into a full-source legacy-service claim' {
         $p=$script:sku.MonthlyPrices; $state=Save-EtpPriceState 'EXCHANGESTANDARD'
@@ -164,36 +164,36 @@ Describe 'Exchange downgrade target prices' {
             $r130[0].Text|Should -Match 'POP3'; $r130[0].Text|Should -Match 'OAuth'
             $r130[0].Text|Should -Not -Match '0[.,]00/mo|82[.,]80|Potential savings|would free approximately'
             $r130[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
-            [decimal](Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)'|Should -Be 0
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)')|Should -Be 0
         } finally { Restore-EtpPriceState 'EXCHANGESTANDARD' $state }
     }
     It 'real 120 to 130 normal-price chain keeps the 40.80 claim solely on 120' {
         $ctx=New-Etp130Ctx; $x=@(Invoke-Scenarios @($script:s120,$script:s130) $ctx (New-EtpTenant))
         $a=@($x|Where-Object Tag -eq 'EXO_RIGHTSIZE'); $b=@($x|Where-Object Tag -eq 'LEGACY_SERVICE')
-        $a.Count|Should -Be 1; $a[0].Savings|Should -Be 40.80
+        $a.Count|Should -Be 1; $a[0].Savings|Should -Be 40.80d
         $b.Count|Should -Be 1; $b[0].Savings|Should -Be 0; $b[0].Confidence|Should -Be Review
-        [decimal](Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)'|Should -Be 40.80
+        (ConvertTo-StableDecimal (Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)')|Should -Be 40.80d
     }
     It 'real 120 to 130 authored-zero Plan 1 chain keeps the 82.80 known-price claim solely on 120' {
         $p=$script:sku.MonthlyPrices; $state=Save-EtpPriceState 'EXCHANGESTANDARD'
         try { $p['EXCHANGESTANDARD']=[decimal]0; $ctx=New-Etp130Ctx
             $x=@(Invoke-Scenarios @($script:s120,$script:s130) $ctx (New-EtpTenant)); $a=@($x|Where-Object Tag -eq 'EXO_RIGHTSIZE'); $b=@($x|Where-Object Tag -eq 'LEGACY_SERVICE')
-            $a.Count|Should -Be 1; $a[0].Savings|Should -Be 82.80
+            $a.Count|Should -Be 1; $a[0].Savings|Should -Be 82.80d
             $b.Count|Should -Be 1; $b[0].Savings|Should -Be 0; $b[0].Confidence|Should -Be Review
-            [decimal](Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)'|Should -Be 82.80
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)')|Should -Be 82.80d
         } finally { Restore-EtpPriceState 'EXCHANGESTANDARD' $state }
     }
     It '130 keeps known Plan 1 savings while disclosing that an optional Kiosk quote is unavailable' {
         $p=$script:sku.MonthlyPrices; $state=Save-EtpPriceState 'EXCHANGEDESKLESS'
         try { [void]$p.Remove('EXCHANGEDESKLESS'); $ctx=New-Etp130Ctx
             $r=@(Invoke-Scenarios @($script:s130) $ctx (New-EtpTenant)|Where-Object Tag -eq 'LEGACY_SERVICE')
-            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 40.80
+            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 40.80d
             $r[0].Text|Should -Match 'Exchange Kiosk'; $r[0].Text|Should -Match 'not in the current price list'
             $r[0].Text|Should -Not -Match 'Kiosk[^.]*0[.,]00'
         } finally { Restore-EtpPriceState 'EXCHANGEDESKLESS' $state }
     }
     It '130 missing Plan 1 price retains its independently eligible <Case> Kiosk alternative' -ForEach @(
-        @{Case='known-price'; KioskPrice=[decimal]1.73}
+        @{Case='known-price'; KioskPrice=1.73d}
         @{Case='authored-zero'; KioskPrice=[decimal]0}
     ) {
         $p=$script:sku.MonthlyPrices
@@ -206,7 +206,7 @@ Describe 'Exchange downgrade target prices' {
             $r[0].Text|Should -Match 'Plan 1 may be a suitable target, but its price is not in the current price list'
             $r[0].Text|Should -Not -Match 'Kiosk[^.]*price is not|0[.,]00/mo|Potential savings|would free approximately'
             $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
-            [decimal](Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)'|Should -Be 0
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)')|Should -Be 0
         } finally {
             Restore-EtpPriceState 'EXCHANGESTANDARD' $plan1State
             Restore-EtpPriceState 'EXCHANGEDESKLESS' $kioskState
@@ -232,7 +232,7 @@ Describe 'Exchange downgrade target prices' {
         $p=$script:sku.MonthlyPrices
         $plan1State=Save-EtpPriceState 'EXCHANGESTANDARD'; $kioskState=Save-EtpPriceState 'EXCHANGEDESKLESS'
         try {
-            [void]$p.Remove('EXCHANGESTANDARD'); $p['EXCHANGEDESKLESS']=[decimal]1.73; $ctx=New-Etp130Ctx
+            [void]$p.Remove('EXCHANGESTANDARD'); $p['EXCHANGEDESKLESS']=1.73d; $ctx=New-Etp130Ctx
             $ctx.EmailApp=[pscustomobject]@{'IMAP4 App'='True'}
             $r=@(Invoke-Scenarios @($script:s130) $ctx (New-EtpTenant)|Where-Object Tag -eq 'LEGACY_SERVICE')
             $r.Count|Should -Be 1; $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
@@ -251,7 +251,7 @@ Describe 'Exchange downgrade target prices' {
         $p=$script:sku.MonthlyPrices; $state=Save-EtpPriceState 'EXCHANGEENTERPRISE'
         try {
             [void]$p.Remove('EXCHANGEENTERPRISE'); $ctx=New-Etp130Ctx
-            $ctx.SkuList=@('OFFICESUBSCRIPTION'); $ctx.MonthlyCost=[decimal](Get-SkuMonthlyPrice 'OFFICESUBSCRIPTION'); $ctx.AnnualCost=[math]::Round($ctx.MonthlyCost*12,2)
+            $ctx.SkuList=@('OFFICESUBSCRIPTION'); $ctx.MonthlyCost=(ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'OFFICESUBSCRIPTION')); $ctx.AnnualCost=[math]::Round($ctx.MonthlyCost*12,2)
             if($Blocker -eq 'hold'){$ctx.IsLitigationHold=$true}
             elseif($Blocker -eq 'auto-expanding archive'){$ctx.AutoExpandingArchive=$true}
             else{$ctx.MailboxSizeMB=46080}
@@ -263,7 +263,7 @@ Describe 'Exchange downgrade target prices' {
             else{$r[0].Text|Should -Match '45 GB.*approaches Exchange Plan 1'}
             $r[0].Text|Should -Match 'POP3'; $r[0].Text|Should -Match 'OAuth'
             $r[0].Text|Should -Not -Match 'Plan 2 \([^)]*0[.,]00|Potential savings:|No savings available'
-            [decimal](Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)'|Should -Be 0
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)')|Should -Be 0
         } finally { Restore-EtpPriceState 'EXCHANGEENTERPRISE' $state }
     }
     It '205 missing Kiosk price emits an unclaimed zero Review and row savings zero' {
@@ -274,7 +274,7 @@ Describe 'Exchange downgrade target prices' {
             $r[0].Text|Should -Match 'Exchange Kiosk'; $r[0].Text|Should -Match 'not in the current price list'
             $r[0].Text|Should -Not -Match '0[.,]00/mo|42[.,]00|Savings:|would free approximately'
             $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
-            [decimal](Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)'|Should -Be 0
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)')|Should -Be 0
         } finally { Restore-EtpPriceState 'EXCHANGEDESKLESS' $state }
     }
     It '205 authored-zero Kiosk is known and preserves the full delta and claim' {
@@ -286,12 +286,12 @@ Describe 'Exchange downgrade target prices' {
     }
     It '205 normal prices preserve the 21.24 annual delta and claim' {
         $r=@(Invoke-Scenarios @($script:s205) (New-EtpCtx 205) (New-EtpTenant)|Where-Object Tag -eq 'EXO_KIOSK')
-        $r.Count|Should -Be 1; $r[0].Savings|Should -Be 21.24; $r[0].Confidence|Should -Be Medium
+        $r.Count|Should -Be 1; $r[0].Savings|Should -Be 21.24d; $r[0].Confidence|Should -Be Medium
         @($r[0].Metadata.FlaggedSkus)|Should -Contain 'EXCHANGESTANDARD'
     }
     It '205 suppresses a positive-source known <Case> delta through the both-known non-positive guard' -ForEach @(
         @{Case='equal-price'; Source=[decimal]3.50; Target=[decimal]3.50}
-        @{Case='inverted-price'; Source=[decimal]3.49; Target=[decimal]3.50}
+        @{Case='inverted-price'; Source=3.49d; Target=[decimal]3.50}
     ) {
         $p=$script:sku.MonthlyPrices
         $sourceState=Save-EtpPriceState 'EXCHANGESTANDARD'; $targetState=Save-EtpPriceState 'EXCHANGEDESKLESS'
@@ -358,19 +358,19 @@ Describe 'Exchange downgrade target prices' {
         $t=New-EtpTenant; $t.TenantFamily='SMB'; $t.BusinessFamilyConsumed=0
         try { [void]$p.Remove('EXCHANGEDESKLESS'); $x=@(Invoke-Scenarios @($script:s205,$script:s278) $ctx $t)
             $a=@($x|Where-Object Tag -eq 'EXO_KIOSK'); $b=@($x|Where-Object Tag -eq 'BUNDLE_OPPORTUNITY')
-            $a.Count|Should -Be 1; $a[0].Savings|Should -Be 0; $b.Count|Should -Be 1; $b[0].Savings|Should -Be 83.16
-            [decimal](Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)'|Should -Be 83.16
+            $a.Count|Should -Be 1; $a[0].Savings|Should -Be 0; $b.Count|Should -Be 1; $b[0].Savings|Should -Be 83.16d
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)')|Should -Be 83.16d
         } finally { Restore-EtpPriceState 'EXCHANGEDESKLESS' $state }
         $x=@(Invoke-Scenarios @($script:s205,$script:s278) $ctx $t)
-        $a=@($x|Where-Object Tag -eq 'EXO_KIOSK'); $a.Count|Should -Be 1; $a[0].Savings|Should -Be 21.24
+        $a=@($x|Where-Object Tag -eq 'EXO_KIOSK'); $a.Count|Should -Be 1; $a[0].Savings|Should -Be 21.24d
         @($x|Where-Object Tag -eq 'BUNDLE_OPPORTUNITY').Count|Should -Be 0
-        [decimal](Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)'|Should -Be 21.24
+        (ConvertTo-StableDecimal (Get-EtpRow $ctx $x).'Estimated Annual Savings (EUR)')|Should -Be 21.24d
     }
     It 'real legacy chain gives 278 to the surviving positive owner for <ExchangeSku>, contradicted=<Contradicted>' -ForEach @(
-        @{ ExchangeSku='EXCHANGESTANDARD'; Contradicted=$false; Expected130=[decimal]138.60; Expected278=[decimal]27.72 }
-        @{ ExchangeSku='EXCHANGESTANDARD'; Contradicted=$true;  Expected130=[decimal]0;      Expected278=[decimal]27.72 }
-        @{ ExchangeSku='EXCHANGEDESKLESS'; Contradicted=$false; Expected130=[decimal]117.36; Expected278=[decimal]6.48 }
-        @{ ExchangeSku='EXCHANGEDESKLESS'; Contradicted=$true;  Expected130=[decimal]0;      Expected278=[decimal]6.48 }
+        @{ ExchangeSku='EXCHANGESTANDARD'; Contradicted=$false; Expected130=138.6d; Expected278=27.72d }
+        @{ ExchangeSku='EXCHANGESTANDARD'; Contradicted=$true;  Expected130=[decimal]0;      Expected278=27.72d }
+        @{ ExchangeSku='EXCHANGEDESKLESS'; Contradicted=$false; Expected130=117.36d; Expected278=6.48d }
+        @{ ExchangeSku='EXCHANGEDESKLESS'; Contradicted=$true;  Expected130=[decimal]0;      Expected278=6.48d }
     ) {
         $ctx=New-EtpLegacyBundleCtx $ExchangeSku -Contradicted:$Contradicted
         $tenant=New-EtpTenant; $tenant.TenantFamily='SMB'; $tenant.BusinessFamilyConsumed=0
@@ -385,10 +385,10 @@ Describe 'Exchange downgrade target prices' {
         $legacy.Count|Should -Be 1; $legacy[0].Savings|Should -Be $Expected130
         if($Contradicted) {
             $bundle.Count|Should -Be 1; $bundle[0].Savings|Should -Be $Expected278
-            [decimal](Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)'|Should -Be $Expected278
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)')|Should -Be $Expected278
         } else {
             $bundle.Count|Should -Be 0
-            [decimal](Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)'|Should -Be $Expected130
+            (ConvertTo-StableDecimal (Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)')|Should -Be $Expected130
         }
     }
 }

@@ -635,7 +635,7 @@ Describe 'Archive switched off -- 205 keeps the held archiving add-on in the Kio
     }
     It 'CONTROL: with the add-on on, Kiosk plus the retained add-on books the Plan 1 to Kiosk saving' {
         $script:so205On.Count | Should -Be 1
-        $script:so205On[0].Savings | Should -Be ([decimal]21.24)
+        $script:so205On[0].Savings | Should -Be (21.24d)
         $script:so205On[0].Text | Should -Match 'The retained Exchange Online Archiving add-on remains separately licensed'
         $script:so205On[0].Text | Should -Not -Match 'switched off'
     }

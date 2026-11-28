@@ -234,7 +234,7 @@ Describe 'Frontline compliance archive -- 070 puts the archiving add-on forward 
             $r = $script:fc070[$s]
             $r.Count | Should -Be 1 -Because $s
             @($r[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON') -Because "$s is kept"
-            $r[0].Savings | Should -Be ([decimal]31.20) -Because 'the add-on at 2.60 a month'
+            $r[0].Savings | Should -Be (31.2d) -Because 'the add-on at 2.60 a month'
             $r[0].Confidence | Should -Be 'High'
             $r[0].Text | Should -Match ([regex]::Escape("Exchange Online Archiving for Exchange Online (included in $(Resolve-SkuFriendlyName $s))"))
         }
@@ -245,7 +245,7 @@ Describe 'Frontline compliance archive -- 070 puts the archiving add-on forward 
     It 'the archiving add-on switched off beside a live F5 Compliance archive is still the one put forward' {
         $script:fc070AddonOff.Count | Should -Be 1
         @($script:fc070AddonOff[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON')
-        $script:fc070AddonOff[0].Savings | Should -Be ([decimal]31.20)
+        $script:fc070AddonOff[0].Savings | Should -Be (31.2d)
     }
     It 'the mirror: the add-on''s own archive plan switched off beside a live archiving add-on -- put forward at review, that plan to be switched back on first' {
         foreach ($s in $script:fcAddOns) {
@@ -253,7 +253,7 @@ Describe 'Frontline compliance archive -- 070 puts the archiving add-on forward 
             $r.Count | Should -Be 1 -Because $s
             @($r[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON') -Because $s
             $r[0].Confidence | Should -Be 'Review' -Because "the archiving add-on is the only live archive until $s's plan is back on"
-            $r[0].Savings | Should -Be ([decimal]31.20)
+            $r[0].Savings | Should -Be (31.2d)
             $r[0].Text | Should -Match ([regex]::Escape("included in $(Resolve-SkuFriendlyName $s), whose Exchange Online Archiving plan is switched off for this user)"))
             $r[0].Text | Should -Match 'Switch that plan back on before removing Exchange Online Archiving for Exchange Online, which provides the service until then\.'
         }
@@ -504,7 +504,7 @@ Describe 'Frontline compliance archive -- 070 claims nothing between F5 Complian
         $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_SECCOMP', 'SPE_F5_COMP') -Traits $script:fcActive) 'DUPLICATE'
         $r.Count | Should -Be 1
         @($r[0].Metadata.FlaggedSkus) | Should -Be @('SPE_F5_COMP')
-        $r[0].Savings | Should -Be ([decimal]88.80)
+        $r[0].Savings | Should -Be (88.8d)
         $r[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName 'SPE_F5_COMP') (included in $(Resolve-SkuFriendlyName 'SPE_F5_SECCOMP'))"))
     }
 }
@@ -576,15 +576,15 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
         $script:fc125Hold[0].Text | Should -Not -Match $script:fcHandBackF5 -Because '070 already put the archiving add-on forward, so F5 Compliance carries the only archive left'
         $script:fc125Hold[0].Text | Should -Match $script:fcWholeRoute
         $script:fc125Hold[0].Text | Should -Match 'the mailbox is on litigation hold, so a replacement plan is priced for it'
-        $script:fc125Hold[0].Savings | Should -Be ([decimal]36.12) -Because 'the whole route (78.96) less the 42.84 that 070 and 090 already put forward'
+        $script:fc125Hold[0].Savings | Should -Be (36.12d) -Because 'the whole route (78.96) less the 42.84 that 070 and 090 already put forward'
     }
     It 'on hold without the archiving add-on, and on the Security and Compliance add-on for frontline workers: the same rule' {
         $script:fc125HoldNoAddon.Count | Should -Be 1
         $script:fc125HoldNoAddon[0].Text | Should -Not -Match $script:fcHandBackF5
-        $script:fc125HoldNoAddon[0].Savings | Should -Be ([decimal]36.12) -Because 'the whole route (47.76) less the 11.64 that 090 already put forward'
+        $script:fc125HoldNoAddon[0].Savings | Should -Be (36.12d) -Because 'the whole route (47.76) less the 11.64 that 090 already put forward'
         $script:fc125FlwHold.Count | Should -Be 1
         $script:fc125FlwHold[0].Text | Should -Not -Match 'Handing back Microsoft 365 Security and Compliance for Firstline Workers while keeping'
-        $script:fc125FlwHold[0].Savings | Should -Be ([decimal]127.32) -Because 'the whole route (138.96) less the 11.64 that 090 already put forward'
+        $script:fc125FlwHold[0].Savings | Should -Be (127.32d) -Because 'the whole route (138.96) less the 11.64 that 090 already put forward'
     }
     It 'with an archive, an auto-expanding archive, a measured archive or unverified Exchange data: the same rule' {
         $script:fc125Archive[0].Text | Should -Match 'the mailbox has an archive mailbox attached, so a replacement plan is priced for it'
@@ -629,7 +629,7 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
     It 'F5 Compliance with its archive plan switched off still carries the archive the hold relies on (PR #323: held, not missing)' {
         $script:fc125HoldOff.Count | Should -Be 1
         $script:fc125HoldOff[0].Text | Should -Not -Match $script:fcHandBackF5
-        $script:fc125HoldOff[0].Savings | Should -Be ([decimal]36.12)
+        $script:fc125HoldOff[0].Savings | Should -Be (36.12d)
     }
     It 'CONTROL: no archive needed -- F5 Compliance is still handed back with nothing priced' {
         $script:fc125IntPlain.Count | Should -Be 1
@@ -661,6 +661,6 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
         }
         $script:fc125F1B2bHold.Count | Should -Be 1
         $script:fc125F1B2bHold[0].Text | Should -Match 'Handing back Microsoft 365 F5 Compliance Add-on while keeping what a separate assessment of Microsoft 365 F1 already puts forward'
-        $script:fc125F1B2bHold[0].Savings | Should -Be ([decimal]88.80) -Because 'master''s figure: F1 carries no mailbox for the archive to attach to'
+        $script:fc125F1B2bHold[0].Savings | Should -Be (88.8d) -Because 'master''s figure: F1 carries no mailbox for the archive to attach to'
     }
 }

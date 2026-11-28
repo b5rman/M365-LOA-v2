@@ -412,7 +412,7 @@ Describe 'The removal that waits on a confirmed litigation hold books at Review 
     It '135''s low-mail arm alone books the whole licence and stamps; an internal forward books 0 and does not' {
         $alone = @(Invoke-Hb135 -Shape 'exForwardEmailOnlyHold' -Skus @('SPE_E3'))
         $alone.Count | Should -Be 1
-        $alone[0].Savings | Should -Be ([decimal]476.04)
+        $alone[0].Savings | Should -Be (476.04d)
         (Test-HbStamped $alone[0]) | Should -BeTrue
         $internal = @(Invoke-Hb135 -Shape 'exForwardEmailOnlyHold' -Skus @('SPE_E3') -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' })
         $internal.Count | Should -Be 1
@@ -452,7 +452,7 @@ Describe 'The cards that stay actionable under the hold book beside the stamped 
         (Test-HbStamped $removal[0]) | Should -BeTrue
         $card = @(Get-HbBooked $hold.Recs 'REDUNDANT_ARCHIVE')
         $card.Count | Should -Be 1
-        $card[0].Savings | Should -Be ([decimal]31.20)
+        $card[0].Savings | Should -Be (31.2d)
         $card[0].Confidence | Should -Be 'High'
         (Get-HbRowSavings $hold.Row) | Should -Be $hold.Annual -Because 'the Tier-1 removal replaces the row sum: the licence once'
     }
@@ -614,7 +614,7 @@ Describe 'Every card that opted in reads the stamp -- the real Evaluate with han
         $free = Invoke-HbSeat -Traits (Remove-HbHold $traits) -Skus $skus -Override $absent
         $booked = @(Get-HbBooked $free.Recs 'OVER_LICENSED_ARCHIVE')
         $booked.Count | Should -Be 1 -Because 'without the hold the same facts book the add-on'
-        $booked[0].Savings | Should -Be ([decimal]31.20)
+        $booked[0].Savings | Should -Be (31.2d)
     }
 
     # FIX ROUND 2. 195 opted in for its two Business-family branches (BIZ_PREMIUM_INVERSION, FRANKENSTEIN_BUNDLE), which keep the Exchange plan.

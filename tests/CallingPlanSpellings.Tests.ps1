@@ -151,7 +151,7 @@ Describe 'CallingPlanSpellings catalogue -- the calling-plan set holds the six s
         foreach ($s in $script:cpNewSix) {
             (Resolve-SkuFriendlyName $s) | Should -Not -Be $s -Because "$s has a catalogue name"
         }
-        [decimal](Get-SkuMonthlyPrice $script:cpPayg) | Should -Be ([decimal]1.73)
+        [decimal](Get-SkuMonthlyPrice $script:cpPayg) | Should -Be (1.73d)
         # The owner's worklist: four of the six have no price row yet. When one is priced, its shelfware case below
         # moves from the no-figure arm to the booked arm -- this assertion is the reminder, not a rule.
         foreach ($s in @('MCOPSTN_6', 'MCOPSTN5_US', 'MCOPSTNEAU2', $script:cpPaygUs)) {
@@ -265,7 +265,7 @@ Describe 'CallingPlanSpellings 105 route -- a pay-as-you-go plan without Communi
 Describe 'CallingPlanSpellings 105 shelfware -- fixed fees book, the consumption pair never prices, an unpriced plan is reported without a figure' {
     It 'books the pay-as-you-go fee at its annual price on authoritative zero PSTN calls, High, stamped on the plan' {
         $annual = [math]::Round([decimal](Get-SkuMonthlyPrice $script:cpPayg) * 12, 2)
-        $annual | Should -Be ([decimal]20.76)
+        $annual | Should -Be (20.76d)
         $cards = Get-CpPhoneCards -Skus @('SPE_E3', 'MCOEV', $script:cpPayg) -Pstn
         $cards.Shelfware.Count | Should -Be 1
         $s = $cards.Shelfware[0]
@@ -327,12 +327,12 @@ Describe 'CallingPlanSpellings 105 shelfware -- fixed fees book, the consumption
     It 'CONTROL: the priced 120-minute plan books 62.40 at High exactly as before, and an old member beside a new one gives two cards' {
         $cards = Get-CpPhoneCards -Skus @('SPE_E5', 'MCOEV', 'MCOPSTN_5') -Pstn
         $cards.Shelfware.Count | Should -Be 1
-        $cards.Shelfware[0].Savings | Should -Be ([decimal]62.40)
+        $cards.Shelfware[0].Savings | Should -Be (62.4d)
         $cards.Shelfware[0].Confidence | Should -Be 'High'
         $two = Get-CpPhoneCards -Skus @('SPE_E3', 'MCOEV', 'MCOPSTN_5', $script:cpPayg) -Pstn
         $two.Shelfware.Count | Should -Be 2
         @($two.Shelfware | ForEach-Object { @(Get-CpFlagged $_)[0] } | Sort-Object) | Should -Be @(@('MCOPSTN_5', $script:cpPayg) | Sort-Object)
-        ($two.Shelfware | Measure-Object -Property Savings -Sum).Sum | Should -Be ([decimal]83.16)
+        (ConvertTo-StableDecimal ($two.Shelfware | Measure-Object -Property Savings -Sum).Sum) | Should -Be (83.16d)
     }
 }
 

@@ -183,7 +183,7 @@ Describe 'Purview Suite coverage 2026-10-13 -- 070 through its real Evaluate' {
         $r[0].Tag | Should -Be 'DUPLICATE'
         $r[0].Confidence | Should -Be 'High'
         @($r[0].Metadata.FlaggedSkus) | Should -Be @($Child)
-        $r[0].Savings | Should -Be ([decimal]$Figure)
+        $r[0].Savings | Should -Be ((ConvertTo-StableDecimal $Figure))
         $r[0].Savings | Should -Be (Get-PscAnnual $Child) -Because 'the figure is the child''s own annual price, read off the shipped price list'
         $r[0].Text | Should -Match $Phrase
     }
@@ -191,7 +191,7 @@ Describe 'Purview Suite coverage 2026-10-13 -- 070 through its real Evaluate' {
         (Invoke-Psc070 -Skus @('SPE_F1', 'SPE_F5_COMP', 'INFORMATION_PROTECTION_COMPLIANCE')).Count | Should -Be 0
         $twin = Invoke-Psc070 -Skus @('SPE_F1', 'SPE_E5', 'INFORMATION_PROTECTION_COMPLIANCE')
         $twin.Count | Should -Be 1
-        $twin[0].Savings | Should -Be ([decimal]124.80)
+        $twin[0].Savings | Should -Be (124.8d)
     }
 }
 
@@ -200,8 +200,8 @@ Describe 'Purview Suite FLW 2026-10-14 -- F5 Compliance renamed: priced as its p
         # The catalogue's PURVIEW_SUITE_FLW part number has no price row (it is on no Microsoft page), and
         # 070 never puts an unpriced licence forward. Priced here at F5 Compliance's figure, in the module
         # scope Get-SkuMonthlyPrice reads, to prove the coverage reads; the catalogue is reloaded after.
-        & (Get-Module Helpers) { $script:SkuData.MonthlyPrices['PURVIEW_SUITE_FLW'] = [decimal]7.40 }
-        $script:pscFlwAnnual = [math]::Round([decimal]7.40 * 12, 2)
+        & (Get-Module Helpers) { $script:SkuData.MonthlyPrices['PURVIEW_SUITE_FLW'] = 7.4d }
+        $script:pscFlwAnnual = [math]::Round(7.4d * 12, 2)
     }
     AfterAll {
         $script:pscSkuData = Initialize-SkuData -ScriptRoot $script:pscRoot
@@ -209,7 +209,7 @@ Describe 'Purview Suite FLW 2026-10-14 -- F5 Compliance renamed: priced as its p
     }
     It 'non-vacuity: the row is F5 Compliance''s and the price is injected' {
         @($script:pscJson.suiteIncludes.PURVIEW_SUITE_FLW | Sort-Object) | Should -Be @($script:pscJson.suiteIncludes.SPE_F5_COMP | Sort-Object)
-        (Get-SkuMonthlyPrice 'PURVIEW_SUITE_FLW') | Should -Be ([decimal]7.40)
+        (Get-SkuMonthlyPrice 'PURVIEW_SUITE_FLW') | Should -Be (7.4d)
     }
     It 'beside Microsoft 365 E5 it is put forward as included (the coverage alias to the Purview Suite, which E5 names), at its price' {
         $r = Invoke-Psc070 -Skus @('SPE_E5', 'PURVIEW_SUITE_FLW')
@@ -246,13 +246,13 @@ Describe 'Purview Suite coverage 2026-10-13 -- the key decides, an older catalog
     It 'with the key emptied, EMS E5 is read as fully covering the Purview Suite again -- the subset test over the partial row is what the key switches off' {
         $r = Invoke-Psc070 -Skus @('EMSPREMIUM', 'INFORMATION_PROTECTION_COMPLIANCE') -SkuData $script:pscEmptied
         $r.Count | Should -Be 1
-        $r[0].Savings | Should -Be ([decimal]124.80)
+        $r[0].Savings | Should -Be (124.8d)
         $r[0].Text | Should -Match 'fully covered by Enterprise Mobility \+ Security E5'
     }
     It 'with the key absent from SkuData, 070 still runs (an empty set, never $null): E5 covers the suite through pass 1 and EMS E5 through the old subset test' {
         $e5 = Invoke-Psc070 -Skus @('SPE_E5', 'INFORMATION_PROTECTION_COMPLIANCE') -SkuData $script:pscAbsent
         $e5.Count | Should -Be 1
-        $e5[0].Savings | Should -Be ([decimal]124.80)
+        $e5[0].Savings | Should -Be (124.8d)
         $ems = Invoke-Psc070 -Skus @('EMSPREMIUM', 'INFORMATION_PROTECTION_COMPLIANCE') -SkuData $script:pscAbsent
         $ems.Count | Should -Be 1 -Because 'an older catalogue reads as before; the row fix alone cannot close the subset test'
     }

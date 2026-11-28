@@ -473,7 +473,7 @@ Describe 'Scenario 070 -- a Teams Rooms licence provides nothing to a person -- 
 
     It 'A3: THE PAIR -- the same SKUs, a different beneficiary: Teams Rooms Pro + Entra ID P1 books 76.92 naming Teams Rooms Pro on a room, and nothing on a person' {
         $p1Annual = Get-Rf70Annual 'AAD_PREMIUM'
-        $p1Annual | Should -Be ([decimal]76.92) -Because '6.41 x 12, derived from the live price map'
+        $p1Annual | Should -Be (76.92d) -Because '6.41 x 12, derived from the live price map'
         $skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'AAD_PREMIUM')
         $room = Invoke-Rf70Set (New-Rf70Seat -Skus $skus -Mailbox RoomMailbox)
         $person = Invoke-Rf70Set (New-Rf70Seat -Skus $skus -Mailbox UserMailbox)
@@ -504,14 +504,14 @@ Describe 'Scenario 070 -- a Teams Rooms licence provides nothing to a person -- 
 
     It 'A4: a user suite on the account still triggers the normal detection and names itself -- E3 beside Rooms Pro and a standalone Entra ID P1; EMS beside Rooms Pro and a standalone Intune, both orders (control)' {
         $cases = @(
-            @{ Skus = @('SPE_E3', 'Microsoft_Teams_Rooms_Pro', 'AAD_PREMIUM'); Addon = 'AAD_PREMIUM'; Suite = 'SPE_E3'; Annual = [decimal]76.92 }
-            @{ Skus = @('AAD_PREMIUM', 'Microsoft_Teams_Rooms_Pro', 'SPE_E3'); Addon = 'AAD_PREMIUM'; Suite = 'SPE_E3'; Annual = [decimal]76.92 }
-            @{ Skus = @('EMS', 'Microsoft_Teams_Rooms_Pro', 'INTUNE_A', 'EXCHANGESTANDARD'); Addon = 'INTUNE_A'; Suite = 'EMS'; Annual = [decimal]82.80 }
-            @{ Skus = @('INTUNE_A', 'EXCHANGESTANDARD', 'Microsoft_Teams_Rooms_Pro', 'EMS'); Addon = 'INTUNE_A'; Suite = 'EMS'; Annual = [decimal]82.80 }
+            @{ Skus = @('SPE_E3', 'Microsoft_Teams_Rooms_Pro', 'AAD_PREMIUM'); Addon = 'AAD_PREMIUM'; Suite = 'SPE_E3'; Annual = 76.92d }
+            @{ Skus = @('AAD_PREMIUM', 'Microsoft_Teams_Rooms_Pro', 'SPE_E3'); Addon = 'AAD_PREMIUM'; Suite = 'SPE_E3'; Annual = 76.92d }
+            @{ Skus = @('EMS', 'Microsoft_Teams_Rooms_Pro', 'INTUNE_A', 'EXCHANGESTANDARD'); Addon = 'INTUNE_A'; Suite = 'EMS'; Annual = 82.8d }
+            @{ Skus = @('INTUNE_A', 'EXCHANGESTANDARD', 'Microsoft_Teams_Rooms_Pro', 'EMS'); Addon = 'INTUNE_A'; Suite = 'EMS'; Annual = 82.8d }
         )
         # AAD_PREMIUM 6.41 and INTUNE_A 6.90 a month in the price list, times 12
-        (Get-Rf70Annual 'AAD_PREMIUM') | Should -Be ([decimal]76.92)
-        (Get-Rf70Annual 'INTUNE_A') | Should -Be ([decimal]82.80)
+        (Get-Rf70Annual 'AAD_PREMIUM') | Should -Be (76.92d)
+        (Get-Rf70Annual 'INTUNE_A') | Should -Be (82.8d)
         @($script:rf70Sku.SuiteIncludes['EMS']) | Should -Contain 'INTUNE_A' -Because 'non-vacuity: the Enterprise Mobility + Security row carries Intune'
         foreach ($case in $cases) {
             $where = "person holding $($case.Skus -join ' + ')"
@@ -719,7 +719,7 @@ Describe 'Scenario 070 -- the legacy Teams Rooms Premium beside a current Teams 
 
     It 'B2: a room holding the legacy Premium, Teams Rooms Pro and Microsoft 365 E5 books the E5 alone (732.48, it was 1,148.88) -- the note is there and does not win the primary slot' {
         $e5Annual = Get-Rf70Annual 'SPE_E5'
-        $e5Annual | Should -Be ([decimal]732.48) -Because '61.04 x 12, derived from the live price map'
+        $e5Annual | Should -Be (732.48d) -Because '61.04 x 12, derived from the live price map'
         foreach ($skus in @(@('MTR_PREM', 'Microsoft_Teams_Rooms_Pro', 'SPE_E5'), @('Microsoft_Teams_Rooms_Pro', 'SPE_E5', 'MTR_PREM'))) {
             $where = "room holding $($skus -join ' + ')"
             $run = Invoke-Rf70Set (New-Rf70Seat -Skus $skus -Mailbox RoomMailbox)

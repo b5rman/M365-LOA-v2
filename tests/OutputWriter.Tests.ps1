@@ -136,12 +136,12 @@ Describe 'Build-UserRow' {
             [array]::IndexOf($row.PSObject.Properties.Name, 'Unassessed Licence Claimed (EUR)') | Should -Be ([array]::IndexOf($row.PSObject.Properties.Name, 'Unassessed Licence Cost (EUR)') + 1) -Because 'column 108 follows column 107 directly: nothing is wedged between them'
             # CONTROL: the same builder, a context that holds a Dynamics 365 app licence.
             $held = New-MinimalUserContext
-            $held.AnnualCost = [decimal]476.04
+            $held.AnnualCost = 476.04d
             $held.UnassessedAnnualCost = [decimal]1092.00
             $heldRow = Build-UserRow -Context $held -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $heldRow.'Unassessed Licence Cost (EUR)' | Should -BeOfType ([decimal])
             $heldRow.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00
-            $heldRow.'Annual License Cost (EUR)' | Should -Be 476.04 -Because 'the assessable cost is its own figure, not the sum of the two'
+            $heldRow.'Annual License Cost (EUR)' | Should -Be 476.04d -Because 'the assessable cost is its own figure, not the sum of the two'
         }
 
         It 'Emits Unassessed Licence Claimed (EUR) as column 108: unconditionally, 0 on a row that claims nothing, with the audit-log columns appended after it (2026-10-12, the second owner decision)' {
@@ -487,12 +487,12 @@ Describe 'Build-UserRow' {
             $rec = [Recommendation]::new()
             $rec.Tag = 'GUEST_REVIEW'
             $rec.Text = 'Guest alt-stack swap -- Potential savings: 253.60/yr.'
-            $rec.Savings = 253.60
+            $rec.Savings = 253.6d
             $rec.Tier = 2
             $rec.Priority = 125
             $rec.Confidence = 'Review'
             $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Guest Account Review' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Estimated Annual Savings (EUR)' | Should -Be 253.60
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 253.60d
         }
 
         It 'Tier 1 with NoActRightsizeSave uses right-size amount instead of full cost' {
@@ -1261,7 +1261,7 @@ Describe 'Export-SkuInventoryCsv' {
         [decimal]::Parse(($csv | Where-Object { $_.SkuPartNumber -eq 'SHAREPOINTSTORAGE' }).'Annual Total Cost (EUR)', $inv) | Should -Be 2160.00 -Because '0.18 x 12 x 1000 GB'
         [decimal]::Parse(($csv | Where-Object { $_.SkuPartNumber -eq 'DYN365_CUSTOMER_INSIGHTS_BASE' }).'Annual Total Cost (EUR)', $inv) | Should -Be 17676.00 -Because '1,473.00 x 12 x 1 plan'
         # CONTROL: the user-level licence in the same file keeps price x consumed (39.67 x 12 x 60), not price x total (80).
-        [decimal]::Parse(($csv | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' }).'Annual Total Cost (EUR)', $inv) | Should -Be 28562.40
+        [decimal]::Parse(($csv | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' }).'Annual Total Cost (EUR)', $inv) | Should -Be 28562.40d
     }
 
     It 'AppliesTo Company makes an unlisted part number tenant-level too; the same part number applied to users keeps price x consumed' {
@@ -1276,7 +1276,7 @@ Describe 'Export-SkuInventoryCsv' {
         $companyCsv = Import-Csv (Export-SkuInventoryCsv -SubscribedSkus @($company) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261012_130001')
         [decimal]::Parse($companyCsv[0].'Annual Total Cost (EUR)', $inv) | Should -Be 1452.00 -Because '12.10 x 12 x 10 units held'
         $userCsv = Import-Csv (Export-SkuInventoryCsv -SubscribedSkus @($user) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261012_130002')
-        [decimal]::Parse($userCsv[0].'Annual Total Cost (EUR)', $inv) | Should -Be 580.80 -Because '12.10 x 12 x 4 assigned'
+        [decimal]::Parse($userCsv[0].'Annual Total Cost (EUR)', $inv) | Should -Be 580.80d -Because '12.10 x 12 x 4 assigned'
     }
 
     It 'a Dynamics 365 app licence stays a user-level subscription here: its annual cost is price x consumed' {
@@ -1393,7 +1393,7 @@ Describe 'Build-UserRow Savings Breakdown column' {
         # Arrange: two recs, one with savings, one hygiene-0
         $ctx = New-MinimalUserContext
         $r1 = [Recommendation]::new(); $r1.Tag = 'STALE_SIGNIN';   $r1.Savings = 0;     $r1.Tier = 2; $r1.Category = 'Stale Sign-In'; $r1.Priority = 45
-        $r2 = [Recommendation]::new(); $r2.Tag = 'INACTIVE_ADDON'; $r2.Savings = 27.72; $r2.Tier = 2; $r2.Category = 'Shelfware';     $r2.Priority = 95
+        $r2 = [Recommendation]::new(); $r2.Tag = 'INACTIVE_ADDON'; $r2.Savings = 27.72d; $r2.Tier = 2; $r2.Category = 'Shelfware';     $r2.Priority = 95
         $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2) -PrimaryCategory 'Shelfware' -SkuInventoryData (New-MinimalSkuInventoryData)
         $row.'Savings Breakdown' | Should -Be 'INACTIVE_ADDON=27.72'
     }
@@ -1404,8 +1404,8 @@ Describe 'Build-UserRow Savings Breakdown column' {
         # (it only ever supplied one savings-bearing rec).
         $ctx = New-MinimalUserContext
         $r1 = [Recommendation]::new(); $r1.Tag = 'STALE_SIGNIN';    $r1.Savings = 0;     $r1.Tier = 2; $r1.Category = 'Stale Sign-In'; $r1.Priority = 45
-        $r2 = [Recommendation]::new(); $r2.Tag = 'INACTIVE_ADDON';  $r2.Savings = 27.72; $r2.Tier = 2; $r2.Category = 'Shelfware';     $r2.Priority = 95
-        $r3 = [Recommendation]::new(); $r3.Tag = 'TEAMS_PHONE';     $r3.Savings = 55.44; $r3.Tier = 2; $r3.Category = 'Teams Phone';   $r3.Priority = 105
+        $r2 = [Recommendation]::new(); $r2.Tag = 'INACTIVE_ADDON';  $r2.Savings = 27.72d; $r2.Tier = 2; $r2.Category = 'Shelfware';     $r2.Priority = 95
+        $r3 = [Recommendation]::new(); $r3.Tag = 'TEAMS_PHONE';     $r3.Savings = 55.44d; $r3.Tier = 2; $r3.Category = 'Teams Phone';   $r3.Priority = 105
         $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2, $r3) -PrimaryCategory 'Shelfware' -SkuInventoryData (New-MinimalSkuInventoryData)
         $row.'Savings Breakdown' | Should -Be 'INACTIVE_ADDON=27.72;TEAMS_PHONE=55.44'
     }
@@ -1419,7 +1419,7 @@ Describe 'Build-UserRow Savings Breakdown column' {
 
     It 'uses InvariantCulture decimals (dot separator)' {
         $ctx = New-MinimalUserContext
-        $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Savings = 104.4; $r.Tier = 1; $r.Category = 'Dormant'; $r.Priority = 40
+        $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Savings = 104.4d; $r.Tier = 1; $r.Category = 'Dormant'; $r.Priority = 40
         $row = Build-UserRow -Context $ctx -Recommendations @($r) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
         $row.'Savings Breakdown' | Should -Be 'DORMANT=104.40'
     }
@@ -1590,11 +1590,11 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
         $booked = New-R2ReleasedRec
         $booked.Tier = 1; $booked.Priority = 50
         $booked.Metadata.Remove('CpcSeatReleased')
-        $booked.Metadata['NoActRightsizeSave'] = [decimal]123.45
-        $booked.Savings = [decimal]123.45
+        $booked.Metadata['NoActRightsizeSave'] = 123.45d
+        $booked.Savings = 123.45d
         $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @($booked, (New-R2CpcRec)) `
             -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
-        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]123.45) `
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be (123.45d) `
             -Because 'a Tier-1 carrier arms the hatch exactly as before the review-round filter'
     }
 
@@ -1755,33 +1755,33 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
         $claim = New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00)
         $delta = New-ClaimTestRec -Savings 200.00 -Tier 2 -Tag 'TEAMS_UNBUNDLING' -Priority 90
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @($claim, $delta)
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04 -Because 'the Tier-1 MAX replaces the Tier-2 sum, and 1,568.04 is exactly the ceiling'
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04d -Because 'the Tier-1 MAX replaces the Tier-2 sum, and 1,568.04 is exactly the ceiling'
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 1092.00
         $row.'Annual License Cost (EUR)' | Should -Be 476.04
     }
 
     It 'CONTROL: the same two recs without the marker are capped at the assessable cost, as before' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @((New-ClaimTestRec -Savings 1568.04), (New-ClaimTestRec -Savings 200.00 -Tier 2 -Tag 'TEAMS_UNBUNDLING' -Priority 90))
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04d
         $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
 
     It 'the ceiling is AnnualCost plus the marker and not a cent more: 1,568.05 on 476.04 + 1,092.00 is capped at 1,568.04' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.05 -Claim ([decimal]1092.00))
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04d
     }
 
     It 'a claim that is smaller than the Dynamics cost on the row lifts the ceiling by its own amount only' {
         # A partial claim (the marker names what the card added, not what the account holds): the ceiling follows the marker.
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1000.00 -Claim ([decimal]500.00))
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 976.04 -Because 'the figure 1,000.00 is capped at 476.04 + 500.00'
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 976.04d -Because 'the figure 1,000.00 is capped at 476.04 + 500.00'
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 500.00
     }
 
     It 'the marker is read from Tier-1 recs only: a Tier-2 rec that carries one lifts nothing and column 108 stays 0' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Tier 2 -Claim ([decimal]1092.00))
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04d
         $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
@@ -1789,7 +1789,7 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
     It 'the marker is the MAX over the Tier-1 recs' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @((New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00)), (New-ClaimTestRec -Savings 1000.00 -Claim ([decimal]100.00) -Tag 'NEVER_SIGNED_IN' -Priority 30))
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 1092.00
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04d
     }
 
     It 'a claim is not in a figure the right-size hatch decided: the row books the hatch figure and column 108 is 0' {
@@ -1804,14 +1804,14 @@ Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lif
 
     It 'a marker that is not a number claims nothing' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim 'not-a-number')
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04d
         $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
 
     It 'a negative marker claims nothing' {
         $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]-5))
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04d
         $row.'Unassessed Licence Claimed (EUR)' | Should -BeOfType ([decimal])
         $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
     }
@@ -2277,7 +2277,7 @@ Describe 'Build-UserRow -- the row of a card a licence''s per-window grace holds
         $user = $script:gwUser['gwProjectTp']
         $row = $user.Row
         $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
-        $row.'Estimated Annual Savings (EUR)' | Should -Be 104.40
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 104.40d
         $row.'Savings Breakdown' | Should -BeExactly 'INACTIVE_ADDON=104.40'
         $projectCard = @($user.Recs | Where-Object { @($_.Metadata['FlaggedSkus']) -contains 'PROJECTPROFESSIONAL' })
         $projectCard.Count | Should -Be 1

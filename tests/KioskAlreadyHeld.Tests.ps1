@@ -127,7 +127,7 @@ BeforeAll {
         foreach ($k in $Override.Keys) { $ctx.$k = $Override[$k] }
         $ctx.SkuList = [string[]]$Skus
         $monthly = [decimal]0
-        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        foreach ($s in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
         $ctx.LicenseFriendly = ($Skus -join '+')
         # UserContext.psm1's build: per licence, as the audit hands it the user's entry only when a plan is off.
@@ -312,7 +312,7 @@ BeforeAll {
         $prices = $script:khSkuData.MonthlyPrices
         $had = $prices.ContainsKey($Sku); $saved = if ($had) { $prices[$Sku] } else { $null }
         try {
-            if ($null -eq $Value) { [void]$prices.Remove($Sku) } else { $prices[$Sku] = [decimal]$Value }
+            if ($null -eq $Value) { [void]$prices.Remove($Sku) } else { $prices[$Sku] = (ConvertTo-StableDecimal $Value) }
             return (& $Run)
         } finally {
             if ($had) { $prices[$Sku] = $saved } else { [void]$prices.Remove($Sku) }
@@ -335,7 +335,7 @@ BeforeAll {
         $p = $Row.PSObject.Properties[$Column]
         if ($null -eq $p) { throw "the row has no column '$Column'" }
         if ($p.Value -isnot [decimal]) { throw "the row's '$Column' is not a [decimal]: '$($p.Value)' ($($p.Value.GetType().Name))" }
-        return [decimal]$p.Value
+        return (ConvertTo-StableDecimal $p.Value)
     }
 
     # -- the real dashboard chain (the way tests/CardWordingRender.Tests.ps1 runs it) --
@@ -679,12 +679,12 @@ Describe 'Kiosk already held -- 205 removes the Plan 1 where a surviving held li
         $text | Should -Not -Match ([regex]::Escape((Get-KhEur 1.73))) -Because 'the price of a Kiosk the account does not buy is not in the card'
         $row = Get-KhRow $seat $recs
         (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]42.00)
-        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual ([decimal]$seat.Ctx.AnnualCost) -Because 'the row never books more than the seat costs'
+        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -BeLessOrEqual ((ConvertTo-StableDecimal $seat.Ctx.AnnualCost)) -Because 'the row never books more than the seat costs'
     }
 
     It 'Microsoft 365 F3 + Plan 1 costs 151.08 a year, and the row books 42.00 of it' {
         $seat = New-KhOwaSeat -Skus $script:khF3P1
-        $seat.Ctx.AnnualCost | Should -Be ([decimal]151.08) -Because 'non-vacuity: (9.09 + 3.50) x 12, the catalogue''s prices'
+        $seat.Ctx.AnnualCost | Should -Be (151.08d) -Because 'non-vacuity: (9.09 + 3.50) x 12, the catalogue''s prices'
         $recs = Invoke-KhSet -Seat $seat
         $row = Get-KhRow $seat $recs
         (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]42.00)
@@ -705,11 +705,11 @@ Describe 'Kiosk already held -- 205 removes the Plan 1 where a surviving held li
             $recs = Invoke-KhSet -Seat $seat
             $kiosk = Get-KhRec $recs 'EXO_KIOSK'
             $kiosk.Count | Should -Be 1
-            $kiosk[0].Savings | Should -Be ([decimal]21.24)
+            $kiosk[0].Savings | Should -Be (21.24d)
             $kiosk[0].Confidence | Should -BeExactly 'Medium'
             [string]$kiosk[0].Text | Should -BeExactly (Expand-KhEur $script:khMasterText['booked-owa']) -Because "the text before this change, captured: $($skus -join ' + ')"
             @($recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag }) | Should -Be @('EXO_KIOSK')
-            (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]21.24)
+            (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -Be (21.24d)
         }
     }
 
@@ -721,13 +721,13 @@ Describe 'Kiosk already held -- 205 removes the Plan 1 where a surviving held li
         $alone = Invoke-KhControl -Case $_ -Skus @('EXCHANGESTANDARD')
         $alone | Should -Not -BeNullOrEmpty
         [string]$alone.Text | Should -BeExactly $expected
-        $alone.Savings | Should -Be ([decimal]$Savings)
+        $alone.Savings | Should -Be ((ConvertTo-StableDecimal $Savings))
         $alone.Confidence | Should -BeExactly $Confidence
         $alone.Tier | Should -Be 2
         $beside = Invoke-KhControl -Case $_ -Skus $script:khF1P1
         $beside | Should -Not -BeNullOrEmpty
         [string]$beside.Text | Should -BeExactly $expectedF1
-        $beside.Savings | Should -Be ([decimal]$Savings)
+        $beside.Savings | Should -Be ((ConvertTo-StableDecimal $Savings))
     }
 }
 
@@ -735,7 +735,7 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
     It 'an earlier card that books removing F3 takes its Kiosk away: a Kiosk is bought again, 21.24, and F3 is not named' {
         $claim = New-KhPrior -Tag 'DUPLICATE' -Savings 109.08 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1') }
         $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($claim)
-        $rec.Savings | Should -Be ([decimal]21.24)
+        $rec.Savings | Should -Be (21.24d)
         $rec.Text | Should -Not -Match 'already has Exchange Kiosk'
         $rec.Text | Should -Match 'Exchange Kiosk without the Exchange Online Archiving add-on costs'
     }
@@ -748,7 +748,7 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
     It 'a booked whole-stack replacement (130) that removes F3 takes its Kiosk away; one booking nothing does not' {
         $booked = New-KhPrior -Tag 'LEGACY_SERVICE' -Savings 109.08 -Metadata @{ WholeStackRemovedSkus = [string[]]$script:khF3P1; ExchangeTargetSkus = [string[]]@('EXCHANGESTANDARD') }
         $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($booked)
-        $rec.Savings | Should -Be ([decimal]21.24)
+        $rec.Savings | Should -Be (21.24d)
         $rec.Text | Should -Not -Match 'already has Exchange Kiosk'
         $zero = New-KhPrior -Tag 'LEGACY_SERVICE' -Savings 0 -Metadata @{ WholeStackRemovedSkus = [string[]]$script:khF3P1 }
         (Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($zero)).Savings | Should -Be ([decimal]42.00)
@@ -770,7 +770,7 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $other.Savings | Should -Be ([decimal]42.00)
         $other.Text | Should -Match 'through its Microsoft 365 F3 license:'
         $both = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $skus) -Prior @($f3Claim, $kioskClaim)
-        $both.Savings | Should -Be ([decimal]21.24)
+        $both.Savings | Should -Be (21.24d)
         $both.Text | Should -Not -Match 'already has Exchange Kiosk'
     }
 
@@ -779,15 +779,15 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $recs = Invoke-KhSet -Seat $seat
         $legacy = Get-KhRec $recs 'LEGACY_SERVICE'
         $legacy.Count | Should -Be 1 -Because 'non-vacuity: 130 books its whole-stack replacement on this seat'
-        $legacy[0].Savings | Should -Be ([decimal]109.08)
+        $legacy[0].Savings | Should -Be (109.08d)
         @($legacy[0].Metadata.WholeStackRemovedSkus) | Should -Contain 'SPE_F1'
         $kiosk = Get-KhRec $recs 'EXO_KIOSK'
         $kiosk.Count | Should -Be 1
-        $kiosk[0].Savings | Should -Be ([decimal]21.24)
+        $kiosk[0].Savings | Should -Be (21.24d)
         $kiosk[0].Text | Should -Not -Match 'already has Exchange Kiosk'
         $row = Get-KhRow $seat $recs
-        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]130.32) -Because 'F3 removed and the Plan 1 swapped for a Kiosk leave the Kiosk alone (20.76 of 151.08)'
-        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
+        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be (130.32d) -Because 'F3 removed and the Plan 1 swapped for a Kiosk leave the Kiosk alone (20.76 of 151.08)'
+        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -BeLessThan ((ConvertTo-StableDecimal $seat.Ctx.AnnualCost))
     }
 
     It 'CONTROL: the real 130 on the same stack with web use books nothing, so F3''s Kiosk stays the target' {
@@ -809,7 +809,7 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $recs = Invoke-KhSet -Seat $seat
         $unbundling = Get-KhRec $recs 'TEAMS_UNBUNDLING'
         $unbundling.Count | Should -Be 1 -Because 'non-vacuity: 090 books its swap of F3 for its no-Teams twin, which still provides a Kiosk'
-        $unbundling[0].Savings | Should -Be ([decimal]11.64) -Because 'derived: (9.09 - 8.12) x 12, the swap delta 090 books on its own licence'
+        $unbundling[0].Savings | Should -Be (11.64d) -Because 'derived: (9.09 - 8.12) x 12, the swap delta 090 books on its own licence'
         @($unbundling[0].Metadata.FlaggedSkus) | Should -Be @('SPE_F1')
         $unbundling[0].Metadata.ContainsKey('SwapTargetSku') | Should -BeTrue -Because '090 stamps the replacement it proposes; 205 reads it'
         $unbundling[0].Metadata.SwapTargetSku | Should -Be $script:khSwapTarget
@@ -824,8 +824,8 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         @($kiosk[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGESTANDARD')
         @($kiosk[0].Metadata.ExchangeTargetSkus) | Should -Be @('EXCHANGEDESKLESS')
         $row = Get-KhRow $seat $recs
-        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]53.64) -Because 'two cards on two licences: the swap delta (11.64) and the whole Plan 1 (42.00)'
-        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
+        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -Be (53.64d) -Because 'two cards on two licences: the swap delta (11.64) and the whole Plan 1 (42.00)'
+        (Get-KhRowMoney $row 'Estimated Annual Savings (EUR)') | Should -BeLessThan ((ConvertTo-StableDecimal $seat.Ctx.AnnualCost))
     }
 
     It 'CONTROL: a booked 090 swap to a replacement without the Kiosk claims the provider as before (21.24): <Why>' -ForEach @(
@@ -835,7 +835,7 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
     ) {
         $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $Target }
         $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap)
-        $rec.Savings | Should -Be ([decimal]21.24) -Because $Why
+        $rec.Savings | Should -Be (21.24d) -Because $Why
         $rec.Text | Should -Not -Match 'Exchange Kiosk through'
         $rec.Text | Should -Match 'Exchange Kiosk without the Exchange Online Archiving add-on costs'
     }
@@ -849,7 +849,7 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         )) {
             $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata $meta
             $rec = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap)
-            $rec.Savings | Should -Be ([decimal]21.24) -Because "keys: $(@($meta.Keys | Sort-Object) -join ',')"
+            $rec.Savings | Should -Be (21.24d) -Because "keys: $(@($meta.Keys | Sort-Object) -join ',')"
             $rec.Text | Should -Not -Match 'Exchange Kiosk through'
         }
     }
@@ -858,7 +858,7 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $swap = New-KhPrior -Tag 'TEAMS_UNBUNDLING' -Savings 11.64 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1'); SwapTargetSku = $script:khSwapTarget }
         $claim = New-KhPrior -Tag 'DUPLICATE' -Savings 109.08 -Metadata @{ FlaggedSkus = [string[]]@('SPE_F1') }
         $both = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap, $claim)
-        $both.Savings | Should -Be ([decimal]21.24)
+        $both.Savings | Should -Be (21.24d)
         $both.Text | Should -Not -Match 'Exchange Kiosk through'
         $alone = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1) -Prior @($swap)
         $alone.Savings | Should -Be ([decimal]42.00)
@@ -928,14 +928,14 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $dup = Get-KhRec $recs 'DUPLICATE'
         $dup.Count | Should -Be 1 -Because 'non-vacuity: 070 claims the standalone Kiosk'
         @($dup[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEDESKLESS')
-        $dup[0].Savings | Should -Be ([decimal]20.76)
+        $dup[0].Savings | Should -Be (20.76d)
         $kiosk = Get-KhRec $recs 'EXO_KIOSK'
         $kiosk.Count | Should -Be 1
         $kiosk[0].Savings | Should -Be ([decimal]42.00)
         $kiosk[0].Text | Should -Match 'through its Microsoft 365 F3 license:'
         $kiosk[0].Text | Should -Match 'Its Exchange Kiosk plan is switched off for this account'
-        ([decimal]$dup[0].Savings + [decimal]$kiosk[0].Savings) | Should -Be ([decimal]62.76) -Because 'F3 kept with its Kiosk plan on: the standalone Kiosk (20.76) and the Plan 1 (42.00) go'
-        (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -Be ([decimal]62.76)
+        ((ConvertTo-StableDecimal $dup[0].Savings) + (ConvertTo-StableDecimal $kiosk[0].Savings)) | Should -Be (62.76d) -Because 'F3 kept with its Kiosk plan on: the standalone Kiosk (20.76) and the Plan 1 (42.00) go'
+        (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -Be (62.76d)
     }
 }
 
@@ -981,9 +981,9 @@ Describe 'Kiosk already held -- Get-KioskKeepingSwapTarget reads the replacement
 
     It 'FAILS CLOSED on the rec: no Metadata, no FlaggedSkus, no key, a null, blank, array or numeric value' {
         $swapTarget = $script:khSwapTarget
-        $bare = @{ TEAMS_UNBUNDLING = @([PSCustomObject]@{ Savings = [decimal]11.64 }) }
+        $bare = @{ TEAMS_UNBUNDLING = @([PSCustomObject]@{ Savings = 11.64d }) }
         Get-KioskKeepingSwapTarget -PriorResults $bare -Sku 'SPE_F1' -SkuData $script:khSkuData | Should -BeNullOrEmpty
-        $nullMeta = @{ TEAMS_UNBUNDLING = @([PSCustomObject]@{ Savings = [decimal]11.64; Metadata = $null }) }
+        $nullMeta = @{ TEAMS_UNBUNDLING = @([PSCustomObject]@{ Savings = 11.64d; Metadata = $null }) }
         Get-KioskKeepingSwapTarget -PriorResults $nullMeta -Sku 'SPE_F1' -SkuData $script:khSkuData | Should -BeNullOrEmpty
         foreach ($meta in @(
             @{ SwapTargetSku = $swapTarget },
@@ -1049,7 +1049,7 @@ Describe 'Kiosk already held -- the archive rules stay: bare Kiosk has none' {
     It 'an archive with no archive licence held: an archiving add-on is priced beside F3''s Kiosk, 3.50 - 2.60 = 0.90 a month = 10.80 a year' {
         $seat = New-KhOwaSeat -Skus $script:khF3P1 -Shape 'exMeasuredArchiveWeb' -Override $script:khArchive
         $kiosk = Invoke-KhKiosk -Seat $seat
-        $kiosk.Savings | Should -Be ([decimal]10.80)
+        $kiosk.Savings | Should -Be (10.8d)
         $kiosk.Confidence | Should -BeExactly 'Medium'
         $kiosk.Text | Should -Match ('The archive is provisioned and measured at 1536 MB\. This account already has Exchange Kiosk through its Microsoft 365 F3 license: moving the mailbox onto it with Exchange Online Archiving at ' + [regex]::Escape((Get-KhEur 2.60)) + '/mo and removing Exchange Plan 1 may be a better fit\. Savings: ' + [regex]::Escape((Get-KhEur 0.90)) + '/mo \(' + [regex]::Escape((Get-KhEur 10.80)) + '/yr\)\.$')
         @($kiosk.Metadata.RequiredArchiveSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON')
@@ -1120,7 +1120,7 @@ Describe 'Kiosk already held -- every text arm says what the action is, and read
     ) {
         $twin = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF1P1)
         $held = Invoke-KhKiosk -Seat (New-KhOwaSeat -Skus $script:khF3P1 -Off $Off)
-        $twin.Savings | Should -Be ([decimal]21.24)
+        $twin.Savings | Should -Be (21.24d)
         $held.Savings | Should -Be ([decimal]42.00)
         Get-KhPlanKind $held.Text | Should -BeExactly $Kind
         $expected = Convert-KhTwin $twin.Text @(, @($script:khPurchaseBooked, "$($script:khMove) may be a better fit.$($script:khPlan[$Kind]) $($script:khHeldSavings)"))
@@ -1426,13 +1426,13 @@ Describe 'Kiosk already held -- the cards that read 205''s claim' {
         $bundle = @($bundles | Where-Object { $_.Savings -gt 0 })
         $bundle.Count | Should -Be 1 -Because 'non-vacuity: the Kiosk + Apps consolidation books beside the Plan 1 removal'
         $bundle[0].Text | Should -Match '^Exchange Kiosk '
-        $stackMonthly = [decimal](Get-SkuMonthlyPrice 'EXCHANGEDESKLESS') + [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + [decimal](Get-SkuMonthlyPrice 'O365_BUSINESS')
-        $businessStandard = [decimal](Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')
+        $stackMonthly = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGEDESKLESS')) + (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) + (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'O365_BUSINESS'))
+        $businessStandard = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'))
         $expected = [math]::Round(($stackMonthly - $businessStandard) * 12, 2)
-        $expected | Should -Be ([decimal]48.48) -Because 'non-vacuity: (1.73 + 3.50 + 11.55 - 12.74) x 12'
-        ([decimal]$kiosk[0].Savings + [decimal]$bundle[0].Savings) | Should -Be $expected
+        $expected | Should -Be (48.48d) -Because 'non-vacuity: (1.73 + 3.50 + 11.55 - 12.74) x 12'
+        ((ConvertTo-StableDecimal $kiosk[0].Savings) + (ConvertTo-StableDecimal $bundle[0].Savings)) | Should -Be $expected
         (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -Be $expected
-        $expected | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
+        $expected | Should -BeLessThan ((ConvertTo-StableDecimal $seat.Ctx.AnnualCost))
     }
 
     It '275 owns the zero-email F3 + Plan 1 mailbox: 205 stays silent, the Plan 1 is booked once by 275 beside the F3 to F1 card, and the row stays below the seat''s cost' {
@@ -1446,7 +1446,7 @@ Describe 'Kiosk already held -- the cards that read 205''s claim' {
         @($shelf[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGESTANDARD')
         $bookedTags = @($recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag } | Sort-Object -Unique) -join ','
         $bookedTags | Should -BeExactly 'EXO_SHELFWARE,F3_TO_F1' -Because '275 books the Plan 1 and 265 books the F3 to F1 move, each on its own license; a third booked card, 205 above all, would count the Plan 1 again'
-        (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -BeLessThan ([decimal]$seat.Ctx.AnnualCost)
+        (Get-KhRowMoney (Get-KhRow $seat $recs) 'Estimated Annual Savings (EUR)') | Should -BeLessThan ((ConvertTo-StableDecimal $seat.Ctx.AnnualCost))
     }
 
     It '265 never fires beside 205: where the mailbox shows mail activity (sent, received or only read) 205 books and the F3 to F1 card is silent' -ForEach @(

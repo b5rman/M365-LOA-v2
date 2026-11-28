@@ -150,7 +150,7 @@ BeforeAll {
             'Is Trial'                 = $IsTrial
             'Cloud State'              = ''
             'Capacity Utilization %'   = if ($Total -gt 0) { [math]::Round(($Consumed / $Total) * 100, 1) } else { '' }
-            'Pricing Known'            = ([decimal]($Price -replace ',', '.') -gt 0)
+            'Pricing Known'            = ((ConvertTo-StableDecimal ($Price -replace ',', '.')) -gt 0)
             'Retired'                  = $Retired
         }
     }
@@ -245,7 +245,7 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
         $cpTile | Should -Not -BeNullOrEmpty -Because 'Copilot-Active rows must still surface as a tile'
         $cpTile.users | Should -Be 1 -Because 'the user is still counted, only the tile-level money badge is suppressed'
-        [decimal]$cpTile.savings | Should -Be 0 -Because 'COPILOT_ACTIVE routes info in RouteMap -- this money belongs to the co-fired DEFENDER_OVERLAP finding, not to Copilot Active'
+        (ConvertTo-StableDecimal $cpTile.savings) | Should -Be 0 -Because 'COPILOT_ACTIVE routes info in RouteMap -- this money belongs to the co-fired DEFENDER_OVERLAP finding, not to Copilot Active'
         $cpTile.countOnly | Should -Be $true
 
         $um = [regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')
@@ -253,7 +253,7 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         $users = $um.Groups[1].Value | ConvertFrom-Json
         $bob = $users | Where-Object { $_.UPN -eq 'b@c.com' } | Select-Object -First 1
         $bob | Should -Not -BeNullOrEmpty
-        [decimal]$bob.Savings | Should -Be 234 -Because 'traceability is preserved at the per-user drill-down level even though the tile badge no longer shows it'
+        (ConvertTo-StableDecimal $bob.Savings) | Should -Be 234 -Because 'traceability is preserved at the per-user drill-down level even though the tile badge no longer shows it'
     }
 
     Context 'Copilot-Active presentation move (2026-07-28): pure rows live on the Copilot tab only' {
@@ -466,9 +466,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $roi = $m.Groups[1].Value | ConvertFrom-Json
         $roi.total | Should -Be 2
         $priceRow = Import-Csv "$PSScriptRoot\..\data\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot' }
-        [decimal]$priceRow.MonthlyPriceEUR | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
-        $expected = ([math]::Round([decimal]$priceRow.MonthlyPriceEUR * 12, 2)) * 2
-        [decimal]$roi.annualInvestment | Should -Be $expected -Because 'must equal real per-seat price x 12 x holder count, computed from the CSV, not hardcoded'
+        (ConvertTo-StableDecimal $priceRow.MonthlyPriceEUR) | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
+        $expected = ([math]::Round((ConvertTo-StableDecimal $priceRow.MonthlyPriceEUR) * 12, 2)) * 2
+        (ConvertTo-StableDecimal $roi.annualInvestment) | Should -Be $expected -Because 'must equal real per-seat price x 12 x holder count, computed from the CSV, not hardcoded'
     }
 
     It 'Prices a Copilot Business holder as Business tier, not double-counted via the Enterprise-tier substring' {
@@ -481,8 +481,8 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
         $roi = $m.Groups[1].Value | ConvertFrom-Json
         $bizPriceRow = Import-Csv "$PSScriptRoot\..\data\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot_Business' }
-        $expected = [math]::Round([decimal]$bizPriceRow.MonthlyPriceEUR * 12, 2)
-        [decimal]$roi.annualInvestment | Should -Be $expected -Because 'one holder, one Copilot SKU price -- not summed across both the Business SKU and its Enterprise-tier substring'
+        $expected = [math]::Round((ConvertTo-StableDecimal $bizPriceRow.MonthlyPriceEUR) * 12, 2)
+        (ConvertTo-StableDecimal $roi.annualInvestment) | Should -Be $expected -Because 'one holder, one Copilot SKU price -- not summed across both the Business SKU and its Enterprise-tier substring'
     }
 
     It 'Prices a holder of the tenant spelling MICROSOFT_365_COPILOT_FOR_BUSINESS at its CSV row and shows the Copilot tab (2026-10-01)' {
@@ -495,9 +495,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $roi = $m.Groups[1].Value | ConvertFrom-Json
         $csvLine = (Get-Content (Join-Path (Split-Path (Split-Path $script:scriptPath)) 'data\M365SkuPricing.csv')) | Where-Object { $_ -like 'MICROSOFT_365_COPILOT_FOR_BUSINESS,*' } | Select-Object -First 1
         $csvLine | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the row must exist'
-        $monthly = [decimal](($csvLine -split ',')[1])
+        $monthly = (ConvertTo-StableDecimal (($csvLine -split ',')[1]))
         $monthly | Should -BeGreaterThan 0
-        [decimal]$roi.annualInvestment | Should -Be ([math]::Round($monthly * 12, 2))
+        (ConvertTo-StableDecimal $roi.annualInvestment) | Should -Be ([math]::Round($monthly * 12, 2))
         $html | Should -Match 'id="copilot-tab-btn"' -Because 'the licence-derived tab gate reads the same spelling list'
     }
 
@@ -521,7 +521,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
         $roi = $m.Groups[1].Value | ConvertFrom-Json
         $roi.total | Should -Be 1 -Because 'the loose holder filter still counts it (contains "Copilot")'
-        [decimal]$roi.annualInvestment | Should -Be 0 -Because 'the junk token is not an exact match for any canonical Copilot SKU'
+        (ConvertTo-StableDecimal $roi.annualInvestment) | Should -Be 0 -Because 'the junk token is not an exact match for any canonical Copilot SKU'
     }
 
     It 'Prices a holder of the M365_Copilot spelling at the CSV row (27.30 x 12) -- the positive path of the guard (v0.9.137; Optibot PR #177)' {
@@ -534,9 +534,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $roi.total | Should -Be 1
         $csvLine = (Get-Content (Join-Path (Split-Path (Split-Path $script:scriptPath)) 'data\M365SkuPricing.csv')) | Where-Object { $_ -like 'M365_Copilot,*' } | Select-Object -First 1
         $csvLine | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the row must exist'
-        $monthly = [decimal](($csvLine -split ',')[1])
+        $monthly = (ConvertTo-StableDecimal (($csvLine -split ',')[1]))
         $monthly | Should -BeGreaterThan 0
-        [decimal]$roi.annualInvestment | Should -Be ([math]::Round($monthly * 12, 2)) -Because 'the exact-token lookup must price the second String ID exactly like the first'
+        (ConvertTo-StableDecimal $roi.annualInvestment) | Should -Be ([math]::Round($monthly * 12, 2)) -Because 'the exact-token lookup must price the second String ID exactly like the first'
     }
 
     It 'Skips a listed Copilot SKU with no CSV price row instead of treating $0 as a real price (source pin -- every listed spelling is priced since v0.9.137, so the branch is not reachable with the real CSV)' {
@@ -554,7 +554,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         foreach ($sku in @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')) {
             $line = (Get-Content (Join-Path (Split-Path (Split-Path $script:scriptPath)) 'data\M365SkuPricing.csv')) | Where-Object { $_ -like "$sku,*" } | Select-Object -First 1
             $line | Should -Not -BeNullOrEmpty -Because "$sku must have a CSV row"
-            [decimal]($line -split ',')[1] | Should -BeGreaterThan 0
+            (ConvertTo-StableDecimal ($line -split ',')[1]) | Should -BeGreaterThan 0
         }
     }
 }
@@ -1434,9 +1434,9 @@ Describe 'M365-Heatmap.ps1 -- tag-based tile membership' {
         $tiles = Get-Tiles $html
         $guestTile = $tiles | Where-Object { $_.label -eq 'Guest w/ Paid Licenses' }
         $guestTile.users | Should -Be 1
-        [decimal]$guestTile.savings | Should -Be 0 -Because 'the euros are booked once, under the Dormant primary tile'
+        (ConvertTo-StableDecimal $guestTile.savings) | Should -Be 0 -Because 'the euros are booked once, under the Dormant primary tile'
         $dormantTile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
-        [decimal]$dormantTile.savings | Should -Be 104
+        (ConvertTo-StableDecimal $dormantTile.savings) | Should -Be 104
     }
 
     It 'Creates a tag tile for a finding class that never wins the primary slot (40-user Business Downgrade class)' {
@@ -1451,7 +1451,7 @@ Describe 'M365-Heatmap.ps1 -- tag-based tile membership' {
         $bdTile = $tiles | Where-Object { $_.label -eq 'Business Downgrade' }
         $bdTile | Should -Not -BeNullOrEmpty -Because 'a demoted-only finding class must not vanish from the grid'
         $bdTile.users | Should -Be 2
-        [decimal]$bdTile.savings | Should -Be 0
+        (ConvertTo-StableDecimal $bdTile.savings) | Should -Be 0
     }
 
     It 'A demoted tag attaches to an existing tile via its TagDisplay label instead of duplicating it' {
@@ -2536,7 +2536,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         foreach ($u in $primary) {
             $firstTag = [string]$u.Primary
             $route = if ($firstTag -and $RouteMap.ContainsKey($firstTag)) { $RouteMap[$firstTag] } else { 'savings' }
-            if ($route -ne 'info') { $tileAmount += [decimal]$u.Savings }
+            if ($route -ne 'info') { $tileAmount += (ConvertTo-StableDecimal $u.Savings) }
         }
         return $tileAmount
     }
@@ -2568,13 +2568,13 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile = $tiles | Where-Object { $_.label -eq 'Stale Sign-In' }
         $tile | Should -Not -BeNullOrEmpty
         $tile.users | Should -Be 1 -Because 'the user is still counted, only the money is suppressed'
-        [decimal]$tile.savings | Should -Be 0
+        (ConvertTo-StableDecimal $tile.savings) | Should -Be 0
         $tile.countOnly | Should -Be $true
         # Display rows PR 2: the money is not dropped -- it is the Tier 2 residual tile's, counted there once.
-        [decimal]$tile.residual | Should -Be 414
+        (ConvertTo-StableDecimal $tile.residual) | Should -Be 414
         $res = @($tiles | Where-Object { $_.kind -eq 'residual' -and $_.tier -eq 2 })
         $res.Count | Should -Be 1
-        [decimal]$res[0].savingsExact | Should -Be 414
+        (ConvertTo-StableDecimal $res[0].savingsExact) | Should -Be 414
     }
 
     It 'cubic PR #114 P1: a row led by ONBOARDING_WATCH still books the money its real primary finding earned' {
@@ -2592,7 +2592,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile = $tiles | Where-Object { $_.label -eq 'Duplicate Coverage' }
         $tile | Should -Not -BeNullOrEmpty
         $tile.users | Should -Be 1
-        [decimal]$tile.savings | Should -Be 272 -Because 'DUPLICATE is the row''s primary finding and genuinely earned this money (tile savings round to whole euros)'
+        (ConvertTo-StableDecimal $tile.savings) | Should -Be 272 -Because 'DUPLICATE is the row''s primary finding and genuinely earned this money (tile savings round to whole euros)'
         $tile.countOnly | Should -Be $false -Because 'nothing was route-suppressed on this row'
     }
 
@@ -2608,7 +2608,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile = $tiles | Where-Object { $_.label -eq 'Onboarding Watch' }
         $tile | Should -Not -BeNullOrEmpty
         $tile.users | Should -Be 1
-        [decimal]$tile.savings | Should -Be 0
+        (ConvertTo-StableDecimal $tile.savings) | Should -Be 0
         $tile.countOnly | Should -Be $true
     }
 
@@ -2625,9 +2625,9 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile | Should -Not -BeNullOrEmpty
         $tile.users | Should -Be 1
         [int]$tile.tier | Should -Be 3
-        [decimal]$tile.complianceSavings | Should -Be 200
-        [decimal]$tile.savingsExact | Should -Be 0
-        [decimal]$tile.savings | Should -Be 200 -Because 'the display figure is the visible category money'
+        (ConvertTo-StableDecimal $tile.complianceSavings) | Should -Be 200
+        (ConvertTo-StableDecimal $tile.savingsExact) | Should -Be 0
+        (ConvertTo-StableDecimal $tile.savings) | Should -Be 200 -Because 'the display figure is the visible category money'
         $tile.countOnly | Should -Be $false
         @($tiles | Where-Object { $_.kind -eq 'residual' }).Count | Should -Be 0 -Because 'compliance money is category money, not residual money'
     }
@@ -2640,8 +2640,8 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tiles = Get-TilesA3 $html
         $tile = $tiles | Where-Object { $_.label -eq 'Licensing Compliance' }
         $tile | Should -Not -BeNullOrEmpty
-        [decimal]$tile.complianceSavings | Should -Be 300
-        [decimal]$tile.savingsExact | Should -Be 0
+        (ConvertTo-StableDecimal $tile.complianceSavings) | Should -Be 300
+        (ConvertTo-StableDecimal $tile.savingsExact) | Should -Be 0
         $tile.countOnly | Should -Be $false
     }
 
@@ -2787,11 +2787,11 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tiles = Get-TilesA3 $html
         $tile = $tiles | Where-Object { $_.label -eq 'Copilot At Risk' }
         $tile | Should -Not -BeNullOrEmpty
-        [decimal]$tile.savings | Should -Be 0
+        (ConvertTo-StableDecimal $tile.savings) | Should -Be 0
         $tile.countOnly | Should -Be $true
         $tile.PSObject.Properties['advisory'] | Should -BeNullOrEmpty -Because 'no advisory money bucket exists'
         $tile.desc | Should -Be 'Copilot adoption to review, active in M365' -Because 'the review wording survives'
-        [decimal](@($tiles | Where-Object { $_.kind -eq 'residual' -and $_.tier -eq 2 })[0].savingsExact) | Should -Be 150
+        (ConvertTo-StableDecimal (@($tiles | Where-Object { $_.kind -eq 'residual' -and $_.tier -eq 2 })[0].savingsExact)) | Should -Be 150
     }
 
     It 'A Dormant primary row is unaffected -- a savings-route tag keeps its full money, neither flag set' {
@@ -2802,8 +2802,8 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tiles = Get-TilesA3 $html
         $tile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
         $tile | Should -Not -BeNullOrEmpty
-        [decimal]$tile.savings | Should -Be 500
-        [decimal]$tile.savingsExact | Should -Be 500
+        (ConvertTo-StableDecimal $tile.savings) | Should -Be 500
+        (ConvertTo-StableDecimal $tile.savingsExact) | Should -Be 500
         $tile.PSObject.Properties['advisory'] | Should -BeNullOrEmpty
         $tile.countOnly | Should -Be $false
     }
@@ -2832,7 +2832,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $bdTile.countOnly | Should -Be $false
         $bdTile.kind | Should -Be 'category'
         $bdTile.home | Should -Be $true -Because 'a tile of carriers only is its own home split, at its definition''s tier'
-        [decimal]$bdTile.savingsExact | Should -Be 0 -Because 'carriers add no money'
+        (ConvertTo-StableDecimal $bdTile.savingsExact) | Should -Be 0 -Because 'carriers add no money'
     }
 
     It 'Fix wave 1: a genuinely-zero savings-route tile (Frontline Downgrade netting to 0 this run) stays countOnly=false, not mislabeled as a route-suppressed tile' {
@@ -2851,9 +2851,9 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile = $tiles | Where-Object { $_.label -eq 'Frontline Downgrade' }
         $tile | Should -Not -BeNullOrEmpty
         $tile.users | Should -Be 1
-        [decimal]$tile.savings | Should -Be 0
+        (ConvertTo-StableDecimal $tile.savings) | Should -Be 0
         $tile.countOnly | Should -Be $false -Because 'FRONTLINE_DOWNGRADE routes savings -- this is a genuinely-zero tile, not a route-gated one'
-        [decimal]$tile.residual | Should -Be 0
+        (ConvertTo-StableDecimal $tile.residual) | Should -Be 0
     }
 
     It 'Source: the route gate binds the RouteMap next to the existing DisplayMap binding, ahead of the tile-build loop (not the later $_td binding)' {
@@ -3043,10 +3043,10 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tileClean | Should -Not -BeNullOrEmpty
         $tileStray | Should -Not -BeNullOrEmpty
 
-        [decimal]$tileStray.savings | Should -Be ([decimal]$tileClean.savings) -Because 'a stray leading empty tag segment must not change the route-gate outcome'
+        (ConvertTo-StableDecimal $tileStray.savings) | Should -Be ((ConvertTo-StableDecimal $tileClean.savings)) -Because 'a stray leading empty tag segment must not change the route-gate outcome'
         $tileStray.countOnly | Should -Be $tileClean.countOnly
         $tileStray.users | Should -Be $tileClean.users
-        [decimal]$tileStray.savings | Should -Be 0 -Because 'STALE_SIGNIN routes info -- both rows must suppress the money'
+        (ConvertTo-StableDecimal $tileStray.savings) | Should -Be 0 -Because 'STALE_SIGNIN routes info -- both rows must suppress the money'
         $tileStray.countOnly | Should -Be $true
     }
 
@@ -3308,8 +3308,8 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricin
 
     It 'Computes the worked-example Exchange Online Plan 1 annual figure live from M365SkuPricing.csv' {
         $exoRow = Get-PricingCsvRow 'EXCHANGESTANDARD'
-        [decimal]$exoRow.MonthlyPriceEUR | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
-        $expectedAnnual = [int][math]::Round([decimal]$exoRow.MonthlyPriceEUR * 12, 0)
+        (ConvertTo-StableDecimal $exoRow.MonthlyPriceEUR) | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
+        $expectedAnnual = [int][math]::Round((ConvertTo-StableDecimal $exoRow.MonthlyPriceEUR) * 12, 0)
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-price-exo')
         $html | Should -Match ([regex]::Escape("Exchange Online Plan 1 (&euro;$expectedAnnual/yr)"))
@@ -3319,12 +3319,12 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricin
     It 'Computes the worked-example Entra ID P1 / MDO P1 figures live, not the stale hardcoded 5.40/1.80/86' {
         $entraRow = Get-PricingCsvRow 'AAD_PREMIUM'
         $mdoRow   = Get-PricingCsvRow 'ATP_ENTERPRISE'
-        [decimal]$entraRow.MonthlyPriceEUR | Should -BeGreaterThan 0
-        [decimal]$mdoRow.MonthlyPriceEUR | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $entraRow.MonthlyPriceEUR) | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $mdoRow.MonthlyPriceEUR) | Should -BeGreaterThan 0
         $ic = [System.Globalization.CultureInfo]::InvariantCulture
-        $expectedEntraMonthly = ([decimal]$entraRow.MonthlyPriceEUR).ToString('0.00', $ic)
-        $expectedMdoMonthly   = ([decimal]$mdoRow.MonthlyPriceEUR).ToString('0.00', $ic)
-        $expectedAddAnnual    = [int][math]::Round(([decimal]$entraRow.MonthlyPriceEUR + [decimal]$mdoRow.MonthlyPriceEUR) * 12, 0)
+        $expectedEntraMonthly = ((ConvertTo-StableDecimal $entraRow.MonthlyPriceEUR)).ToString('0.00', $ic)
+        $expectedMdoMonthly   = ((ConvertTo-StableDecimal $mdoRow.MonthlyPriceEUR)).ToString('0.00', $ic)
+        $expectedAddAnnual    = [int][math]::Round(((ConvertTo-StableDecimal $entraRow.MonthlyPriceEUR) + (ConvertTo-StableDecimal $mdoRow.MonthlyPriceEUR)) * 12, 0)
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-price-addon')
         $html | Should -Match ([regex]::Escape("Add Entra ID P1 (&euro;$expectedEntraMonthly/mo) for CA"))
@@ -3385,7 +3385,7 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (Task B1: numbered manual-steps re
 
     It 'Still renders the live worked-example price (never a false EUR 0.00, no leaked $welcome... literal)' {
         $exoRow = Import-Csv "$PSScriptRoot\..\data\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'EXCHANGESTANDARD' } | Select-Object -First 1
-        $expectedAnnual = [int][math]::Round([decimal]$exoRow.MonthlyPriceEUR * 12, 0)
+        $expectedAnnual = [int][math]::Round((ConvertTo-StableDecimal $exoRow.MonthlyPriceEUR) * 12, 0)
         $script:htmlB1 | Should -Match ([regex]::Escape("Exchange Online Plan 1 (&euro;$expectedAnnual/yr)"))
         $script:htmlB1 | Should -Not -Match '\$welcome[A-Za-z]+' -Because 'an unexpanded PowerShell variable must never leak into rendered HTML'
     }
@@ -4256,7 +4256,7 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
         $esoTile | Should -Not -BeNullOrEmpty -Because 'the money-bearing finding must still have its own tile'
         @($esoTile.tags) | Should -Not -Contain 'ONBOARDING_WATCH' -Because 'ONBOARDING_WATCH is provably never the primary tag while a peer remains -- Get-LoaPrimaryTag skips it'
         $esoTile.users | Should -Be 1 -Because 'only Alice belongs to this tile; Bob must not be dragged in by a leaked TagKey'
-        [decimal]$esoTile.savings | Should -Be 120
+        (ConvertTo-StableDecimal $esoTile.savings) | Should -Be 120
 
         $owTile = $tiles | Where-Object { $_.label -eq 'Onboarding Watch' } | Select-Object -First 1
         $owTile | Should -Not -BeNullOrEmpty
@@ -4293,12 +4293,12 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
         @($tiles | Where-Object { $_.label -eq 'Dormant Cloud PC' }).Count | Should -Be 1 -Because 'the predefined tile must OWN the category -- a missing CatKey spawns a second, duplicate auto-tile carrying the same label'
         $dormTile = $tiles | Where-Object { $_.label -eq 'Dormant Cloud PC' } | Select-Object -First 1
         $dormTile.users | Should -Be 1
-        [decimal]$dormTile.savings | Should -Be 300 -Because 'the dormant Cloud PC reclaim belongs to the dormancy lens'
+        (ConvertTo-StableDecimal $dormTile.savings) | Should -Be 300 -Because 'the dormant Cloud PC reclaim belongs to the dormancy lens'
 
         $revTile = $tiles | Where-Object { $_.label -eq 'Cloud PC Review' } | Select-Object -First 1
         $revTile | Should -Not -BeNullOrEmpty
         $revTile.users | Should -Be 1 -Because 'only the genuine under-10-hours row belongs to the low-usage lens'
-        [decimal]$revTile.savings | Should -Be 60 -Because 'Under 10 connected hours recorded must never carry a 0-hour dormant reclaim'
+        (ConvertTo-StableDecimal $revTile.savings) | Should -Be 60 -Because 'Under 10 connected hours recorded must never carry a 0-hour dormant reclaim'
     }
 
     It 'Background-sync euros land on the Background Sync Only tile, not on Zero M365 Usage' {
@@ -4312,12 +4312,12 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
         @($tiles | Where-Object { $_.label -eq 'Background Sync Only' }).Count | Should -Be 1 -Because 'the predefined tile must OWN the category, not sit beside a duplicate auto-tile'
         $bgTile = $tiles | Where-Object { $_.label -eq 'Background Sync Only' } | Select-Object -First 1
         $bgTile.users | Should -Be 1
-        [decimal]$bgTile.savings | Should -Be 200
+        (ConvertTo-StableDecimal $bgTile.savings) | Should -Be 200
 
         $zeroTile = $tiles | Where-Object { $_.label -eq 'Zero M365 Usage' } | Select-Object -First 1
         $zeroTile | Should -Not -BeNullOrEmpty
         $zeroTile.users | Should -Be 1
-        [decimal]$zeroTile.savings | Should -Be 150 -Because 'the abandoned-device reclaim has its own lens and must not inflate no app activity in period'
+        (ConvertTo-StableDecimal $zeroTile.savings) | Should -Be 150 -Because 'the abandoned-device reclaim has its own lens and must not inflate no app activity in period'
     }
 
     It 'Both newly-emitted categories resolve to a real CAT_COLORS entry, not the muted default' {
@@ -5371,8 +5371,8 @@ console.log(JSON.stringify({ calls: calls, active: activeTileIdx }));
         $total = @($real | Where-Object { $_.Tier -eq 'Tenant' -and $_.Category -eq 'TENANT RIGHT-SIZING TOTAL' })
         $total.Count | Should -Be 1 -Because 'non-vacuity: the real summary carries the total row this dashboard reads'
         $roomsAmount = [decimal]::Parse($total[0].'Annual Amount (EUR)', $inv)
-        $roomsAmount | Should -Be ([decimal]1249.20)
-        $poolAmount = [decimal](@($real | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' } | ForEach-Object { [decimal]::Parse($_.'Annual Amount (EUR)', $inv) } | Measure-Object -Sum).Sum)
+        $roomsAmount | Should -Be (1249.2d)
+        $poolAmount = (ConvertTo-StableDecimal (@($real | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' } | ForEach-Object { [decimal]::Parse($_.'Annual Amount (EUR)', $inv) } | Measure-Object -Sum).Sum))
         $poolAmount | Should -BeGreaterThan 0 -Because 'non-vacuity: the real summary has a pool'
         $userRows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '400' -Cost '500')
         $html = Invoke-Heatmap -Rows $userRows -Folder (Join-Path $TestDrive 'rm-real') -SummaryRows $real
@@ -6525,7 +6525,7 @@ $out.mxUsage = @(New-CaRealRow -Upn 'mxusage1@contoso.com' -Active $true -WithCo
             @($veto.'All Tags' -split ';\s*') | Should -Contain 'COPILOT_ACTIVE'
             @($veto.'All Tags' -split ';\s*') | Should -Contain 'INACTIVE_ADDON' -Because 'the real 095 finding is what gives the row money'
             $veto.'Copilot Active Apps' | Should -BeExactly '' -Because 'the veto alone made the holder active: the usage report listed no app'
-            ([decimal]$veto.'Estimated Annual Savings (EUR)') | Should -BeGreaterThan 0
+            ((ConvertTo-StableDecimal $veto.'Estimated Annual Savings (EUR)')) | Should -BeGreaterThan 0
             $veto.'Assessment Category' | Should -Not -BeExactly 'Copilot Active' -Because 'the primary is the money-bearing finding, so the row is no pure Copilot Active row and is in the matrix'
             $veto.Assessment | Should -BeLike '*M365 Copilot license assigned. The usage report showed no Copilot activity. The audit log shows 12 Copilot interactions*5 prompts.*'
             $watch = @($script:caReal.mxWatch)[0]
@@ -6647,7 +6647,7 @@ Describe 'M365-Heatmap.ps1 -- tiles follow each account''s own tier and primary 
         function script:Get-Pr2CategoryExact {
             param([array]$Tiles, [int]$Tier)
             [decimal]$sum = 0
-            foreach ($t in $Tiles) { if ($t.PSObject.Properties['kind'] -and $t.kind -eq 'category' -and [int]$t.tier -eq $Tier) { $sum += [decimal]$t.savingsExact + [decimal]$t.complianceSavings } }
+            foreach ($t in $Tiles) { if ($t.PSObject.Properties['kind'] -and $t.kind -eq 'category' -and [int]$t.tier -eq $Tier) { $sum += (ConvertTo-StableDecimal $t.savingsExact) + (ConvertTo-StableDecimal $t.complianceSavings) } }
             return $sum
         }
         function script:Get-Pr2Residual {
@@ -6738,8 +6738,8 @@ var navigator = { clipboard: { writeText() {} } };
         $t2.base | Should -Be 'Dormant Accounts'
         [int]$t1.tier | Should -Be 1
         [int]$t2.tier | Should -Be 2
-        [decimal]$t1.savingsExact | Should -Be 300.10
-        [decimal]$t2.savingsExact | Should -Be 40.25
+        (ConvertTo-StableDecimal $t1.savingsExact) | Should -Be 300.1d
+        (ConvertTo-StableDecimal $t2.savingsExact) | Should -Be 40.25
         @($script:pr2Tiles | Where-Object { $_.label -eq 'Dormant Accounts' }).Count | Should -Be 0 -Because 'a split category has no unsuffixed tile'
     }
 
@@ -6747,7 +6747,7 @@ var navigator = { clipboard: { writeText() {} } };
         $t = Get-Pr2Tile $script:pr2Tiles 'Unused Add-Ons'
         [int]$t.tier | Should -Be 2
         $t.kind | Should -Be 'category'
-        [decimal]$t.savingsExact | Should -Be 60
+        (ConvertTo-StableDecimal $t.savingsExact) | Should -Be 60
     }
 
     It 'a truly empty predefined tile keeps its definition''s tier and ordinary label' {
@@ -6760,16 +6760,16 @@ var navigator = { clipboard: { writeText() {} } };
     It 'one category and tier holding savings-, compliance- and info-route primaries: each account''s money follows its OWN route (no group-wide shortcut)' {
         $t = Get-Pr2Tile $script:pr2Tiles 'Shared Mailbox'
         [int]$t.tier | Should -Be 1
-        [decimal]$t.savingsExact | Should -Be 100 -Because 'SHARED_MAILBOX books its own money'
-        [decimal]$t.complianceSavings | Should -Be 7.50 -Because 'the compliance-route primary books on its category row'
-        [decimal]$t.residual | Should -Be 30 -Because 'the retained mailbox is a review-only primary: its co-fired money is the residual''s'
+        (ConvertTo-StableDecimal $t.savingsExact) | Should -Be 100 -Because 'SHARED_MAILBOX books its own money'
+        (ConvertTo-StableDecimal $t.complianceSavings) | Should -Be 7.50 -Because 'the compliance-route primary books on its category row'
+        (ConvertTo-StableDecimal $t.residual) | Should -Be 30 -Because 'the retained mailbox is a review-only primary: its co-fired money is the residual''s'
         $t.countOnly | Should -BeFalse
         [int]$t.users | Should -Be 3
     }
 
     It 'the primary is resolved against the row''s own category: a leading DATA_GAP does not turn the Power BI saving into residual money' {
         $t = Get-Pr2Tile $script:pr2Tiles 'Power BI Activity Review'
-        [decimal]$t.savingsExact | Should -Be 120
+        (ConvertTo-StableDecimal $t.savingsExact) | Should -Be 120
         $u = @($script:pr2Users | Where-Object { $_.UPN -eq 'p1@c.com' })[0]
         $u.Primary | Should -Be 'PBI_SHELFWARE'
         "$($u.Tier)" | Should -Be '2'
@@ -6783,14 +6783,14 @@ var navigator = { clipboard: { writeText() {} } };
 
     It 'Copilot At Risk has no monetary exception: its tile is count-only and its account''s EUR 0.23 is the Tier 2 residual''s' {
         $t = Get-Pr2Tile $script:pr2Tiles 'Copilot At Risk'
-        [decimal]$t.savingsExact | Should -Be 0
-        [decimal]$t.complianceSavings | Should -Be 0
-        [decimal]$t.residual | Should -Be 0.23
+        (ConvertTo-StableDecimal $t.savingsExact) | Should -Be 0
+        (ConvertTo-StableDecimal $t.complianceSavings) | Should -Be 0
+        (ConvertTo-StableDecimal $t.residual) | Should -Be 0.23d
         $t.countOnly | Should -BeTrue
         $t.PSObject.Properties['advisory'] | Should -BeNullOrEmpty -Because 'no advisory money bucket exists any more'
         $r = @(Get-Pr2Residual $script:pr2Tiles 2)
         $r.Count | Should -Be 1
-        [decimal]$r[0].savingsExact | Should -Be 0.23
+        (ConvertTo-StableDecimal $r[0].savingsExact) | Should -Be 0.23d
     }
 
     It 'a zero-money review stays visible: Admin Review is a count-only tile with its account, and a zero residual does not hide it' {
@@ -6798,21 +6798,21 @@ var navigator = { clipboard: { writeText() {} } };
         [int]$t.users | Should -Be 1
         [int]$t.tier | Should -Be 2
         $t.countOnly | Should -BeTrue
-        [decimal]$t.savingsExact | Should -Be 0
+        (ConvertTo-StableDecimal $t.savingsExact) | Should -Be 0
     }
 
     It 'the plan''s cents fixture at Tier 3: category exact EUR 2.56 (0.37 savings route + 2.19 compliance route), residual EUR 1.43, EUR 3.99 in all, each once' {
-        (Get-Pr2CategoryExact $script:pr2Tiles 3) | Should -Be 2.56
+        (Get-Pr2CategoryExact $script:pr2Tiles 3) | Should -Be 2.56d
         $w = Get-Pr2Tile $script:pr2Tiles 'Windows License Review'
-        [decimal]$w.savingsExact | Should -Be 0.37
+        (ConvertTo-StableDecimal $w.savingsExact) | Should -Be 0.37d
         [int]$w.savings | Should -Be 0 -Because 'the display figure rounds to whole euros; the exact field carries the cents'
         $k = Get-Pr2Tile $script:pr2Tiles 'Licensing Compliance'
-        [decimal]$k.complianceSavings | Should -Be 2.19
-        [decimal]$k.savingsExact | Should -Be 0
+        (ConvertTo-StableDecimal $k.complianceSavings) | Should -Be 2.19d
+        (ConvertTo-StableDecimal $k.savingsExact) | Should -Be 0
         $r = @(Get-Pr2Residual $script:pr2Tiles 3)
         $r.Count | Should -Be 1
-        [decimal]$r[0].savingsExact | Should -Be 1.43
-        ((Get-Pr2CategoryExact $script:pr2Tiles 3) + [decimal]$r[0].savingsExact) | Should -Be 3.99
+        (ConvertTo-StableDecimal $r[0].savingsExact) | Should -Be 1.43d
+        ((Get-Pr2CategoryExact $script:pr2Tiles 3) + (ConvertTo-StableDecimal $r[0].savingsExact)) | Should -Be 3.99d
     }
 
     It 'each tier''s category exact money plus its residual tile equals the sum of that tier''s per-account savings, to the cent' {
@@ -6820,7 +6820,7 @@ var navigator = { clipboard: { writeText() {} } };
             [decimal]$want = 0
             foreach ($row in $script:pr2Rows) { if ("$($row.'Assessment Tier')" -eq "$tier") { $want += [decimal]::Parse($row.'Estimated Annual Savings (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) } }
             [decimal]$res = 0
-            foreach ($r in (Get-Pr2Residual $script:pr2Tiles $tier)) { $res += [decimal]$r.savingsExact }
+            foreach ($r in (Get-Pr2Residual $script:pr2Tiles $tier)) { $res += (ConvertTo-StableDecimal $r.savingsExact) }
             ((Get-Pr2CategoryExact $script:pr2Tiles $tier) + $res) | Should -Be $want -Because "tier $tier"
         }
     }
@@ -6829,9 +6829,9 @@ var navigator = { clipboard: { writeText() {} } };
         $r1 = @(Get-Pr2Residual $script:pr2Tiles 1)[0]
         $r1.label | Should -Be 'Savings from other findings on review-only accounts (Tier 1)'
         $r1.base | Should -Be 'Savings from other findings on review-only accounts'
-        [decimal]$r1.savingsExact | Should -Be 30
-        [decimal]$r1.complianceSavings | Should -Be 0
-        [decimal]$r1.residual | Should -Be 0
+        (ConvertTo-StableDecimal $r1.savingsExact) | Should -Be 30
+        (ConvertTo-StableDecimal $r1.complianceSavings) | Should -Be 0
+        (ConvertTo-StableDecimal $r1.residual) | Should -Be 0
         [int]$r1.users | Should -Be 1
         $r1.key | Should -Be ''
         @($r1.tags).Count | Should -Be 0
@@ -6882,7 +6882,7 @@ var navigator = { clipboard: { writeText() {} } };
         $t2.home | Should -BeFalse
         [int]$t1.users | Should -Be 2 -Because 'its Tier 1 primary and the carrier'
         [int]$t2.users | Should -Be 1 -Because 'its Tier 2 primary only'
-        [decimal]$t1.savingsExact | Should -Be 300.10 -Because 'the carrier''s money is booked on Never Signed In'
+        (ConvertTo-StableDecimal $t1.savingsExact) | Should -Be 300.1d -Because 'the carrier''s money is booked on Never Signed In'
     }
 
     It 'the tier suffix cannot create a duplicate tag tile: every tag is claimed through the base definition, one tile per tier' {

@@ -438,7 +438,7 @@ Describe 'OPT-001 -- per-user RESULT summary logs at DEBUG, not INFO' {
                 param($ctx, $prior, $tenant)
                 $r = [Recommendation]::new()
                 $r.Tag = 'FIRES'; $r.Category = 'Fires'; $r.Text = 'fixture finding'
-                $r.Tier = 2; $r.Confidence = 'High'; $r.Priority = 10; $r.Savings = 12.34
+                $r.Tier = 2; $r.Confidence = 'High'; $r.Priority = 10; $r.Savings = 12.34d
                 return $r
             }
         }

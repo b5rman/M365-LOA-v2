@@ -4,15 +4,15 @@ using module ..\modules\Classes.psm1
 BeforeDiscovery {
     $script:archiveDisplayCases = @(
         @{ Mb = [decimal]0;         Expect = '0 MB';           Native = $true },
-        @{ Mb = [decimal]0.001;     Expect = '<0.01 MB';       Native = $true },
-        @{ Mb = [decimal]0.01;      Expect = '0.01 MB';        Native = $true },
+        @{ Mb = 0.001d;     Expect = '<0.01 MB';       Native = $true },
+        @{ Mb = 0.01d;      Expect = '0.01 MB';        Native = $true },
         @{ Mb = [decimal]100;       Expect = '100 MB';         Native = $true },
-        @{ Mb = [decimal]51199.4;   Expect = 'below 51200 MB'; Native = $true },
+        @{ Mb = 51199.4d;   Expect = 'below 51200 MB'; Native = $true },
         @{ Mb = [decimal]51199.5;   Expect = 'below 51200 MB'; Native = $true },
-        @{ Mb = [decimal]51199.6;   Expect = 'below 51200 MB'; Native = $true },
-        @{ Mb = [decimal]51199.999; Expect = 'below 51200 MB'; Native = $true },
+        @{ Mb = 51199.6d;   Expect = 'below 51200 MB'; Native = $true },
+        @{ Mb = 51199.999d; Expect = 'below 51200 MB'; Native = $true },
         @{ Mb = [decimal]51200;     Expect = '50 GB';          Native = $false },
-        @{ Mb = [decimal]51200.001; Expect = 'above 51200 MB'; Native = $false }
+        @{ Mb = 51200.001d; Expect = 'above 51200 MB'; Native = $false }
     )
 }
 
@@ -35,7 +35,7 @@ BeforeAll {
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
         $ctx.SkuList = @('EXCHANGEENTERPRISE')
         $ctx.LicenseFriendly = 'Exchange Online Plan 2'
-        $ctx.MonthlyCost = [decimal]33.33; $ctx.AnnualCost = [decimal]400
+        $ctx.MonthlyCost = 33.33d; $ctx.AnnualCost = [decimal]400
         $ctx.Mailbox = $true; $ctx.Email = $true; $ctx.MailboxType = 'UserMailbox'
         $ctx.MailboxSizeMB = $MailboxSizeMB; $ctx.EmailIntensity = 'Low'
         $ctx.EmailTotal = 50; $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }
@@ -104,21 +104,21 @@ Describe 'Archive capacity display boundary (#292)' {
     }
 
     It 'preserves every exact archive reading in Build-UserRow and the representative CSV' {
-        $values = @([decimal]0, [decimal]0.001, [decimal]0.01, [decimal]100, [decimal]51199.4, [decimal]51199.5, [decimal]51199.6, [decimal]51199.999, [decimal]51200, [decimal]51200.001)
+        $values = @([decimal]0, 0.001d, 0.01d, [decimal]100, 51199.4d, [decimal]51199.5, 51199.6d, 51199.999d, [decimal]51200, 51200.001d)
         $contexts = @($values | ForEach-Object { New-ArchiveDisplayContext '120' $_ })
         $rows = @($contexts | ForEach-Object { Build-UserRow -Context $_ -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-ArchiveDisplayInventory) })
         for ($index = 0; $index -lt $values.Count; $index++) { $rows[$index].'Archive Size (MB)' | Should -Be $values[$index] }
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $TestDrive -Timestamp '20260911_292'
         $csv = @(Import-Csv $path)
-        for ($index = 0; $index -lt $values.Count; $index++) { [decimal]$csv[$index].'Archive Size (MB)' | Should -Be $values[$index] }
+        for ($index = 0; $index -lt $values.Count; $index++) { (ConvertTo-StableDecimal $csv[$index].'Archive Size (MB)') | Should -Be $values[$index] }
     }
 
     It 'never prints the 45 GB limit as the mailbox size on a card that calls it under 45 GB' {
         # Round(x/1024,1) reaches 45.0 from 46028.8 while the gate admits up to 46079.999,
         # so the figure read as the very limit the same clause says the mailbox is under.
         foreach ($case in @(
-            @{ Mb = [decimal]46028.8; Expect = 'below 46080 MB' },
-            @{ Mb = [decimal]46079.9; Expect = 'below 46080 MB' },
+            @{ Mb = 46028.8d; Expect = 'below 46080 MB' },
+            @{ Mb = 46079.9d; Expect = 'below 46080 MB' },
             @{ Mb = [decimal]46000;   Expect = '44.9 GB' })) {
             $ctx = New-ArchiveDisplayContext '120' ([decimal]100) $case.Mb
             $rec = @(Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext (New-ArchiveDisplayTenant) | Where-Object Tag -eq 'EXO_RIGHTSIZE')
@@ -132,9 +132,9 @@ Describe 'Archive capacity display boundary (#292)' {
     It 'never prints the 50 GB quota as the mailbox size in the legacy-service blocker' {
         # Both sides of the exceeds/approaches split round to 50.0 GB near the boundary.
         foreach ($case in @(
-            @{ Mb = [decimal]51199.9; Expect = 'below 51200 MB'; Verb = 'approaches' },
-            @{ Mb = [decimal]51251.2; Expect = 'above 51200 MB'; Verb = 'exceeds' },
-            @{ Mb = [decimal]51148.7; Expect = '49.9 GB';        Verb = 'approaches' })) {
+            @{ Mb = 51199.9d; Expect = 'below 51200 MB'; Verb = 'approaches' },
+            @{ Mb = 51251.2d; Expect = 'above 51200 MB'; Verb = 'exceeds' },
+            @{ Mb = 51148.7d; Expect = '49.9 GB';        Verb = 'approaches' })) {
             $ctx = New-ArchiveDisplayContext '130' ([decimal]100) $case.Mb
             $rec = @(Invoke-Scenarios -Scenarios @($script:scenario130) -Context $ctx -TenantContext (New-ArchiveDisplayTenant) | Where-Object Tag -eq 'LEGACY_SERVICE')
             $rec.Count | Should -Be 1 -Because 'the fixture must reach the real 130 assessment'

@@ -1533,7 +1533,7 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         # is the unread case, tested on its own. Each It adds the rows it needs.
         function script:New-PcPrices {
             param([hashtable]$Rows = @{})
-            $p = @{ SPB = [decimal]19.10 }
+            $p = @{ SPB = 19.1d }
             foreach ($k in $Rows.Keys) { $p[$k] = $Rows[$k] }
             $p
         }
@@ -1828,7 +1828,7 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         $unpriced.Gaps.Count | Should -Be 0 -Because 'a tenant subscription is not a per-user pricing gap; it has its own line'
         # CONTROL: the same SKU applied to users is a gap, and a Company SKU with a price is on no list.
         ((Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'User') -Prices (New-PcPrices)).Gaps -join '; ') | Should -Be 'TEST_CAPACITY_ADDON (0 assigned)'
-        (Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'Company') -Prices (New-PcPrices @{ TEST_CAPACITY_ADDON = [decimal]0.18 })).TenantLevelUnpriced.Count | Should -Be 0
+        (Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'Company') -Prices (New-PcPrices @{ TEST_CAPACITY_ADDON = 0.18d })).TenantLevelUnpriced.Count | Should -Be 0
         # A trial-looking tenant subscription, one with no units at all, and a known-free one (WINDOWS_STORE) stay silent.
         $silent = Invoke-PcCoverage -Skus @(
             (New-PcSku -Part 'TEST_CAPACITY_TRIAL' -Consumed 0 -Prepaid 40 -AppliesTo 'Company')
@@ -1849,7 +1849,7 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         $plain.TenantLevelUnpriced.Count | Should -Be 0
         ($plain.Gaps -join '; ') | Should -Be 'TEST_UNLISTED_ADDON (3 assigned)'
         # And a priced listed part number is on neither list.
-        $priced = Invoke-PcCoverage -Skus @(New-PcSku -Part 'SHAREPOINTSTORAGE' -Consumed 0 -Prepaid 40 -AppliesTo 'User') -Prices (New-PcPrices @{ SHAREPOINTSTORAGE = [decimal]0.18 })
+        $priced = Invoke-PcCoverage -Skus @(New-PcSku -Part 'SHAREPOINTSTORAGE' -Consumed 0 -Prepaid 40 -AppliesTo 'User') -Prices (New-PcPrices @{ SHAREPOINTSTORAGE = 0.18d })
         $priced.TenantLevelUnpriced.Count | Should -Be 0
         $priced.Gaps.Count | Should -Be 0
     }

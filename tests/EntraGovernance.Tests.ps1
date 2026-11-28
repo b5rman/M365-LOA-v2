@@ -730,7 +730,7 @@ Describe 'The 200 -> 232 chain, the two ordering rules, the user row and the exe
     }
     It 'the primary-category rule: the Unknown card''s Priority 282 is what keeps it from heading a booked card that runs after 200 (control: at 200 it would win)' {
         $unknown = (Invoke-Eg200 -Ctx (New-EgCtx -Skus @('AAD_PREMIUM_P2')) -Tenant (New-EgTenant -Governance (New-EgEvidence -Reasons @{ Approvers = 'Error' } -AllExcept @(@{ Feature = 'Approvers'; Except = @() }))))[0]
-        $later = [Recommendation]::new(); $later.Tag = 'E3_TO_E1'; $later.Savings = 226.56; $later.Tier = 2; $later.Confidence = 'Medium'; $later.Priority = 255
+        $later = [Recommendation]::new(); $later.Tag = 'E3_TO_E1'; $later.Savings = 226.56d; $later.Tier = 2; $later.Confidence = 'Medium'; $later.Priority = 255
         (Get-WinningRecommendation -Recommendations @($unknown, $later)).Tag | Should -Be 'E3_TO_E1'
         $unknown.Priority = 200
         (Get-WinningRecommendation -Recommendations @($unknown, $later)).Tag | Should -Be 'ENTRA_P2_DOWNGRADE' -Because 'control: the scenario''s own Priority would let the zero card head the row'

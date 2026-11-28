@@ -8,7 +8,7 @@ Describe 'ConvertTo-CsvLine culture-invariant decimals (audit crit gap 3)' {
         $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
         try {
             [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('nl-NL')
-            $row = [PSCustomObject]@{ Cost = [decimal]1234.56; Name = 'Test,User' }
+            $row = [PSCustomObject]@{ Cost = 1234.56d; Name = 'Test,User' }
             $line = ConvertTo-CsvLine -Row $row -Columns @('Cost', 'Name')
             $line | Should -BeLike '1234.56*'      # InvariantCulture period, NOT '1234,56'
             $line | Should -Not -BeLike '*1234,56*'
@@ -176,7 +176,7 @@ Describe 'Initialize-SkuData pricing CSV robustness' {
         $repoRoot = Split-Path $PSScriptRoot -Parent
         $sku = $null
         { $script:sku = Initialize-SkuData -ScriptRoot $repoRoot -PricingCsvPath $tmpCsv -WarningAction SilentlyContinue } | Should -Not -Throw
-        $script:sku.MonthlyPrices['GOOD_SKU'] | Should -Be ([decimal]8.70)
+        $script:sku.MonthlyPrices['GOOD_SKU'] | Should -Be (8.7d)
         $script:sku.MonthlyPrices.ContainsKey('BAD_SKU')   | Should -BeFalse
         $script:sku.MonthlyPrices.ContainsKey('EMPTY_SKU') | Should -BeFalse
     }
@@ -2972,7 +2972,7 @@ Describe 'Test-FullCostRemovalClaimed' {
         It 'the switch is scoped to the four tags: a booked shared-mailbox conversion stays a claim with it' {
             # 030/040 emit the conversion only off a hold, so the helper keeps asking Test-SharedMbxConversionClaimed
             # unchanged; a stamp on that tag is not read.
-            $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{ HoldBlocked = $true } }) }
+            $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = 229.2d; Metadata = @{ HoldBlocked = $true } }) }
             Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeTrue
         }
     }
@@ -2992,7 +2992,7 @@ Describe 'Test-AnyFullRemovalClaimed' {
         }
     }
     It 'Returns true for 050''s FLAT-removal NO_ACTIVITY (Savings -gt 0, no NoActRightsizeSave stamp)' {
-        $prior = @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{} }) }
+        $prior = @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = 430.2d; Metadata = @{} }) }
         Test-AnyFullRemovalClaimed $prior | Should -BeTrue
     }
     It 'Returns FALSE for 050''s RIGHT-SIZE NO_ACTIVITY (Savings -gt 0 WITH NoActRightsizeSave) -- the account keeps a cheaper licence that still needs the entitlement' {
@@ -3039,20 +3039,20 @@ Describe 'Test-AnyFullRemovalClaimed' {
         }
         It 'applies it to the flat NO_ACTIVITY and BACKGROUND_SYNC removals too (a synthetic stamped rec)' {
             foreach ($t in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
-                $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{ HoldBlocked = $true } }) }
+                $prior = @{ $t = @([PSCustomObject]@{ Savings = 430.2d; Metadata = @{ HoldBlocked = $true } }) }
                 Test-AnyFullRemovalClaimed $prior -HoldSafe | Should -BeFalse -Because "$t stamped as hold-blocked is no claim against a hold-safe card"
                 Test-AnyFullRemovalClaimed $prior | Should -BeTrue -Because "and without the switch it is a flat removal like any other"
             }
         }
         It 'a flat NO_ACTIVITY with a stamp of $false, no stamp, or no Metadata property is still a claim with the switch' {
-            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{ HoldBlocked = $false } }) } -HoldSafe | Should -BeTrue
-            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{} }) } -HoldSafe | Should -BeTrue
-            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20 }) } -HoldSafe | Should -BeTrue
+            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = 430.2d; Metadata = @{ HoldBlocked = $false } }) } -HoldSafe | Should -BeTrue
+            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = 430.2d; Metadata = @{} }) } -HoldSafe | Should -BeTrue
+            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = 430.2d }) } -HoldSafe | Should -BeTrue
         }
         It 'two NO_ACTIVITY recs, one stamped and one not, are a claim with the switch' {
             $prior = @{ 'NO_ACTIVITY' = @(
-                [PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{ HoldBlocked = $true } },
-                [PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{} }
+                [PSCustomObject]@{ Savings = 430.2d; Metadata = @{ HoldBlocked = $true } },
+                [PSCustomObject]@{ Savings = 430.2d; Metadata = @{} }
             ) }
             Test-AnyFullRemovalClaimed $prior -HoldSafe | Should -BeTrue
         }
@@ -3202,11 +3202,11 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
     }
 
     It 'Enterprise suites carry the real CSP List Price' {
-        $script:prices['ENTERPRISEPACK']               | Should -Be ([decimal]27.58)
-        $script:prices['ENTERPRISEPREMIUM']            | Should -Be ([decimal]43.49)
-        $script:prices['ENTERPRISEPREMIUM_NOPSTNCONF'] | Should -Be ([decimal]43.49)
-        $script:prices['SPE_E3']                       | Should -Be ([decimal]39.67)
-        $script:prices['SPE_E5']                       | Should -Be ([decimal]61.04)
+        $script:prices['ENTERPRISEPACK']               | Should -Be (27.58d)
+        $script:prices['ENTERPRISEPREMIUM']            | Should -Be (43.49d)
+        $script:prices['ENTERPRISEPREMIUM_NOPSTNCONF'] | Should -Be (43.49d)
+        $script:prices['SPE_E3']                       | Should -Be (39.67d)
+        $script:prices['SPE_E5']                       | Should -Be (61.04d)
     }
 
     It 'Enterprise alias rows stay in lockstep with their canonical rows' {
@@ -3215,11 +3215,11 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
     }
 
     It 'WIN_ENT_E5 carries the Bruno-confirmed CSP price (2026-07-21 -- closes the PR #101/D3 gap that kept 215 silent for its holders)' {
-        $script:prices['WIN_ENT_E5'] | Should -Be ([decimal]14.59)
+        $script:prices['WIN_ENT_E5'] | Should -Be (14.59d)
     }
 
     It 'No-Teams enterprise variants carry the real CSP List Price' {
-        $script:prices['O365_w/o_Teams_Bundle_E3'] | Should -Be ([decimal]19.79)
+        $script:prices['O365_w/o_Teams_Bundle_E3'] | Should -Be (19.79d)
         # BF-159: the 'O365_w/o_Teams_Bundle_E5' row was DELETED. Unlike its E3 sibling
         # above, that spelling exists in no Microsoft catalogue and in no part of
         # M365SkuData.json -- it was a typo whose only effect was to price a partnumber
@@ -3247,14 +3247,14 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         # and surfaces in the pricing-gap warning. Pricing each spelling moves it from 0 to its
         # real rate (an INCREASE, e.g. Office_365_E3_(no_Teams) -> 19.79). Values are the
         # Bruno/CSP-confirmed 2026-07-21 CSP List Prices.
-        $script:prices['Office_365_w/o_Teams_Bundle_E1']                 | Should -Be ([decimal]5.88)
-        $script:prices['Office_365_w/o_Teams_Bundle_Business_Standard']  | Should -Be ([decimal]10.83)
-        $script:prices['Office_365_w/o_Teams_Bundle_E5']                 | Should -Be ([decimal]35.71)
-        $script:prices['Microsoft_365_Business_Standard_EEA_(no_Teams)'] | Should -Be ([decimal]10.83)
-        $script:prices['Office_365_E3_(no_Teams)']                       | Should -Be ([decimal]19.79)
+        $script:prices['Office_365_w/o_Teams_Bundle_E1']                 | Should -Be (5.88d)
+        $script:prices['Office_365_w/o_Teams_Bundle_Business_Standard']  | Should -Be (10.83d)
+        $script:prices['Office_365_w/o_Teams_Bundle_E5']                 | Should -Be (35.71d)
+        $script:prices['Microsoft_365_Business_Standard_EEA_(no_Teams)'] | Should -Be (10.83d)
+        $script:prices['Office_365_E3_(no_Teams)']                       | Should -Be (19.79d)
         # Note the literal SPACE (not underscore) in this legacy Business Basic spelling --
         # it is a real planCapabilityAliases key (in M365SkuData.json) and must be priced verbatim.
-        $script:prices['Microsoft_365_Business_Basic_(no Teams)']        | Should -Be ([decimal]4.90)
+        $script:prices['Microsoft_365_Business_Basic_(no Teams)']        | Should -Be (4.9d)
         # Distinct-rate guard: each held no-Teams row is priced at its OWN rate, distinct from
         # its with-Teams sibling -- a data-entry sanity check (a copy-paste of the with-Teams
         # price would be wrong; the no-Teams variant is genuinely cheaper).
@@ -3281,22 +3281,22 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
     }
 
     It 'Frontline suites carry the real CSP List Price' {
-        $script:prices['M365_F1']                          | Should -Be ([decimal]2.73)
-        $script:prices['SPE_F1']                           | Should -Be ([decimal]9.09)
-        $script:prices['Microsoft_365_F1_EEA_(no_Teams)']  | Should -Be ([decimal]2.27)
-        $script:prices['Microsoft_365_F3_EEA_(no_Teams)']  | Should -Be ([decimal]8.12)
+        $script:prices['M365_F1']                          | Should -Be (2.73d)
+        $script:prices['SPE_F1']                           | Should -Be (9.09d)
+        $script:prices['Microsoft_365_F1_EEA_(no_Teams)']  | Should -Be (2.27d)
+        $script:prices['Microsoft_365_F3_EEA_(no_Teams)']  | Should -Be (8.12d)
         # M365_F1_COMM is the same product on a different channel partnumber
         # (planCapabilityAliases maps it to M365_F1) -- same List Price as M365_F1.
-        $script:prices['M365_F1_COMM']                     | Should -Be ([decimal]2.73)
+        $script:prices['M365_F1_COMM']                     | Should -Be (2.73d)
     }
 
     It 'Business suites carry the real CSP List Price (Premium/SPB untouched -- not part of the July 2026 announcement)' {
-        $script:prices['M365_BUSINESS_BASIC']    | Should -Be ([decimal]6.37)
-        $script:prices['M365_BUSINESS_STANDARD'] | Should -Be ([decimal]12.74)
-        $script:prices['SPB']                    | Should -Be ([decimal]19.10)
-        $script:prices['Microsoft_365_Business_Basic_EEA_(no_Teams)']  | Should -Be ([decimal]4.90)
+        $script:prices['M365_BUSINESS_BASIC']    | Should -Be (6.37d)
+        $script:prices['M365_BUSINESS_STANDARD'] | Should -Be (12.74d)
+        $script:prices['SPB']                    | Should -Be (19.1d)
+        $script:prices['Microsoft_365_Business_Basic_EEA_(no_Teams)']  | Should -Be (4.9d)
         # Untouched by this reconciliation -- not one of the SKUs PR #21 originally priced.
-        $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']     | Should -Be ([decimal]10.83)
+        $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']     | Should -Be (10.83d)
     }
 
     It 'Business legacy alias rows stay in lockstep with their modern rows' {
@@ -3309,21 +3309,21 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         # matching Corporate/1-Year/per-Month offer of its own (prepaid-legacy uses a
         # different billing structure) -- deliberately left aliased to Business
         # Standard's price, unchanged by this reconciliation.
-        $script:prices['SMB_BUSINESS_PREMIUM'] | Should -Be ([decimal]12.10)
+        $script:prices['SMB_BUSINESS_PREMIUM'] | Should -Be (12.1d)
     }
 
     It 'Apps SKUs carry the real CSP List Price' {
-        $script:prices['O365_BUSINESS']      | Should -Be ([decimal]11.55)
-        $script:prices['SMB_BUSINESS']       | Should -Be ([decimal]11.55)
-        $script:prices['OFFICESUBSCRIPTION'] | Should -Be ([decimal]16.17)
+        $script:prices['O365_BUSINESS']      | Should -Be (11.55d)
+        $script:prices['SMB_BUSINESS']       | Should -Be (11.55d)
+        $script:prices['OFFICESUBSCRIPTION'] | Should -Be (16.17d)
     }
 
     It 'Security and identity standalones carry the real CSP List Price' {
-        $script:prices['EMS']               | Should -Be ([decimal]10.92)
-        $script:prices['EMSPREMIUM']        | Should -Be ([decimal]16.38)
-        $script:prices['AAD_PREMIUM']       | Should -Be ([decimal]6.41)
-        $script:prices['AAD_PREMIUM_P2']    | Should -Be ([decimal]9.14)
-        $script:prices['WIN10_PRO_ENT_SUB'] | Should -Be ([decimal]6.93)
+        $script:prices['EMS']               | Should -Be (10.92d)
+        $script:prices['EMSPREMIUM']        | Should -Be (16.38d)
+        $script:prices['AAD_PREMIUM']       | Should -Be (6.41d)
+        $script:prices['AAD_PREMIUM_P2']    | Should -Be (9.14d)
+        $script:prices['WIN10_PRO_ENT_SUB'] | Should -Be (6.93d)
     }
 
     It 'WIN10_VDA_E3 uses its OWN distinct CSP offer, not the per-user WIN10_PRO_ENT_SUB price' {
@@ -3333,8 +3333,8 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         # ("Windows 10/11 Enterprise E3 VDA", List 15.12) distinct from the per-user
         # "Windows 10/11 Enterprise E3" (List 6.93) -- confirms these were never meant
         # to track together.
-        $script:prices['WIN10_VDA_E3'] | Should -Be ([decimal]15.12)
-        $script:prices['WIN10_VDA_E5'] | Should -Be ([decimal]13.55)
+        $script:prices['WIN10_VDA_E3'] | Should -Be (15.12d)
+        $script:prices['WIN10_VDA_E5'] | Should -Be (13.55d)
         $script:prices['WIN10_VDA_E3'] | Should -Not -Be $script:prices['WIN10_PRO_ENT_SUB']
     }
 
@@ -3344,7 +3344,7 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         # standalone, non-EEA "Microsoft 365 E5 without Audio Conferencing" catalog
         # offer. Bruno confirmed 54.60/mo is correct as-is (2026-07-13) even though no
         # CSP row backs it, so this stays a direct confirmation, not a CSP cross-check.
-        $script:prices['SPE_E5_NOPSTNCONF'] | Should -Be ([decimal]54.60)
+        $script:prices['SPE_E5_NOPSTNCONF'] | Should -Be (54.6d)
     }
 
     It 'Microsoft 365 E3/E5 (no Teams), non-EEA -- Bruno-confirmed prices (2026-07-13)' {
@@ -3356,19 +3356,19 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         # accepted as authoritative since it's a direct confirmation, not re-derived).
         # Microsoft_365_E5_(no_Teams) = same as its EEA sibling
         # (O365_w/o_Teams_Bundle_M5, 53.25) -- Bruno confirmed the two price identically.
-        $script:prices['Microsoft_365_E3_(no_Teams)'] | Should -Be ([decimal]36.43)
+        $script:prices['Microsoft_365_E3_(no_Teams)'] | Should -Be (36.43d)
         $script:prices['Microsoft_365_E5_(no_Teams)']  | Should -Be ([decimal]53.25)
         $script:prices['Microsoft_365_E5_(no_Teams)']  | Should -Be $script:prices['O365_w/o_Teams_Bundle_M5']
     }
 
     It 'SKUs outside the announcement are unchanged (guards against fat-fingering neighbors)' {
-        $script:prices['STANDARDPACK']  | Should -Be ([decimal]8.70)   # O365 E1: announced "no change"
-        $script:prices['DESKLESSPACK']  | Should -Be ([decimal]3.68)   # O365 F3: not in the announcement
-        $script:prices['ATP_ENTERPRISE'] | Should -Be ([decimal]1.73)
+        $script:prices['STANDARDPACK']  | Should -Be (8.7d)   # O365 E1: announced "no change"
+        $script:prices['DESKLESSPACK']  | Should -Be (3.68d)   # O365 F3: not in the announcement
+        $script:prices['ATP_ENTERPRISE'] | Should -Be (1.73d)
         # Purview Suite / Defender Suite are RENAMES of these SKUs with no derivable
         # percentage ("new pricing", no prior listed) -- EUR rows deliberately kept.
-        $script:prices['IDENTITY_THREAT_PROTECTION']        | Should -Be ([decimal]10.40)
-        $script:prices['INFORMATION_PROTECTION_COMPLIANCE'] | Should -Be ([decimal]10.40)
+        $script:prices['IDENTITY_THREAT_PROTECTION']        | Should -Be (10.4d)
+        $script:prices['INFORMATION_PROTECTION_COMPLIANCE'] | Should -Be (10.4d)
     }
 }
 
@@ -3794,11 +3794,11 @@ Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
     }
 
     It 'Returns the Business family floor for a CPC_B SKU (never crosses into the Enterprise ladder)' {
-        Get-CpcFamilyFloorPrice -Sku 'CPC_B_4C_16RAM_128GB' | Should -Be ([decimal]29.90)
+        Get-CpcFamilyFloorPrice -Sku 'CPC_B_4C_16RAM_128GB' | Should -Be (29.9d)
     }
 
     It 'Returns the Frontline/Shared family floor for a Windows_365_S SKU' {
-        Get-CpcFamilyFloorPrice -Sku 'Windows_365_S_4vCPU_16GB_256GB' | Should -Be ([decimal]49.80)
+        Get-CpcFamilyFloorPrice -Sku 'Windows_365_S_4vCPU_16GB_256GB' | Should -Be (49.8d)
     }
 
     It 'Returns $null for a SKU outside the known Cloud PC families' {
@@ -8899,8 +8899,8 @@ Describe 'PR C (C3) -- the two Fabric F64 capacity price rows are priced, never 
         # Europe, EUR, read 2026-09-03: a price change is a DELIBERATE catalogue edit that
         # updates these two literals in the same commit. An exact -Be on a literal is
         # mutation-sensitive by construction -- any other value in the CSV row fails it.
-        (Get-SkuMonthlyPrice 'FABRIC_F64')          | Should -Be ([decimal]8825.69)
-        (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -Be ([decimal]5248.15)
+        (Get-SkuMonthlyPrice 'FABRIC_F64')          | Should -Be (8825.69d)
+        (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -Be (5248.15d)
     }
 }
 
@@ -9032,7 +9032,7 @@ Describe 'cubic PR #167 r1 -- BF-111 spelling class: every catalogue spelling of
         # NO pricing row is never in it. Rebuilt here exactly that way rather than asserted.
         $freeLikeInventory = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($k in $script:c1SkuData.MonthlyPrices.Keys) {
-            if ([decimal]$script:c1SkuData.MonthlyPrices[$k] -eq 0) { [void]$freeLikeInventory.Add($k) }
+            if ((ConvertTo-StableDecimal $script:c1SkuData.MonthlyPrices[$k]) -eq 0) { [void]$freeLikeInventory.Add($k) }
         }
         $freeLikeInventory.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: a set built from nothing would pass trivially'
         foreach ($sku in $script:c1Added) {
@@ -9050,11 +9050,11 @@ Describe 'cubic PR #167 r1 -- BF-111 spelling class: every catalogue spelling of
         # and a P2 + Step-Up seat would read as holding a workload licence unless it is listed.
         $stepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
         $script:c1SkuData.FriendlyNames.ContainsKey($stepUp) | Should -BeTrue -Because 'non-vacuity: the spelling must exist'
-        [decimal](Get-SkuMonthlyPrice $stepUp) | Should -Be ([decimal]7.80)
+        (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $stepUp)) | Should -Be (7.8d)
         # The free set rebuilt the way SkuInventory builds it (rows whose value is 0), as the LIVE-GAP PIN above does.
         $freeLikeInventory = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($k in $script:c1SkuData.MonthlyPrices.Keys) {
-            if ([decimal]$script:c1SkuData.MonthlyPrices[$k] -eq 0) { [void]$freeLikeInventory.Add($k) }
+            if ((ConvertTo-StableDecimal $script:c1SkuData.MonthlyPrices[$k]) -eq 0) { [void]$freeLikeInventory.Add($k) }
         }
         $freeLikeInventory.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: a set built from nothing would pass trivially'
         $freeLikeInventory.Contains($stepUp) | Should -BeFalse -Because 'priced above zero, so it reaches the identity test as a paid SKU'
@@ -10307,7 +10307,7 @@ Describe 'Test-SharedMbxConversionClaimed' {
         Test-SharedMbxConversionClaimed @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) } -IncludeHedged | Should -BeFalse
     }
     It 'A BOOKED candidate is a claim under BOTH readings' {
-        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) }
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = 229.2d; Metadata = @{} }) }
         Test-SharedMbxConversionClaimed $prior | Should -BeTrue
         Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue
     }
@@ -10330,19 +10330,19 @@ Describe 'Test-SharedMbxConversionClaimed' {
         Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeFalse
     }
     It 'A stamp present but $false does not exclude -- only $true does' {
-        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{ ConversionBlocked = $false } }) }
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = 229.2d; Metadata = @{ ConversionBlocked = $false } }) }
         Test-SharedMbxConversionClaimed $prior | Should -BeTrue
         Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue
     }
     It 'A prior carrying NO Metadata property at all is property-guarded, and still reads by figure' {
-        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20 }) } | Should -BeTrue
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = 229.2d }) } | Should -BeTrue
         Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
         Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } -IncludeHedged | Should -BeTrue
     }
     It 'Returns true when only ONE of several candidate recs qualifies' {
         $prior = @{ 'SHARED_MBX_CANDIDATE' = @(
             [PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } },
-            [PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }
+            [PSCustomObject]@{ Savings = 229.2d; Metadata = @{} }
         ) }
         Test-SharedMbxConversionClaimed $prior | Should -BeTrue
     }
@@ -10414,7 +10414,7 @@ Describe 'Test-LegacyServiceReplacementBooked (2026-10-02, the opposite-Exchange
         (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-LegacyServiceReplacementBooked') | Should -BeTrue
     }
     It 'A booked LEGACY_SERVICE card is a claim' {
-        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = [decimal]365.88 }) } | Should -BeTrue
+        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = 365.88d }) } | Should -BeTrue
     }
     It 'A LEGACY_SERVICE card that books nothing is NOT a claim -- the hedged arms keep the stack' {
         Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
@@ -10422,11 +10422,11 @@ Describe 'Test-LegacyServiceReplacementBooked (2026-10-02, the opposite-Exchange
     It 'Returns true when only ONE of several LEGACY_SERVICE recs books' {
         Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @(
             [PSCustomObject]@{ Savings = [decimal]0 },
-            [PSCustomObject]@{ Savings = [decimal]40.80 }
+            [PSCustomObject]@{ Savings = 40.8d }
         ) } | Should -BeTrue
     }
     It 'Another tag that books is not this claim' {
-        Test-LegacyServiceReplacementBooked @{ 'DUPLICATE' = @([PSCustomObject]@{ Savings = [decimal]82.80 }) } | Should -BeFalse
+        Test-LegacyServiceReplacementBooked @{ 'DUPLICATE' = @([PSCustomObject]@{ Savings = 82.8d }) } | Should -BeFalse
     }
     It 'Returns false for null, empty, an empty list or a null entry under the key, and a prior with no Savings property' {
         Test-LegacyServiceReplacementBooked $null | Should -BeFalse
@@ -10445,7 +10445,7 @@ Describe 'Test-ForwardingReclaimBooked (2026-10-05, the downgrades beside the fo
         (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-ForwardingReclaimBooked') | Should -BeTrue
     }
     It 'A booked FORWARDING_MAILBOX card is a claim' {
-        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04 }) } | Should -BeTrue
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = 476.04d }) } | Should -BeTrue
     }
     It 'A FORWARDING_MAILBOX card that books nothing is NOT a claim' {
         Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
@@ -10457,8 +10457,8 @@ Describe 'Test-ForwardingReclaimBooked (2026-10-05, the downgrades beside the fo
         ) } | Should -BeTrue
     }
     It 'Another tag that books is not this claim -- the legacy replacement included' {
-        Test-ForwardingReclaimBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = [decimal]365.88 }) } | Should -BeFalse
-        Test-ForwardingReclaimBooked @{ 'DUPLICATE' = @([PSCustomObject]@{ Savings = [decimal]82.80 }) } | Should -BeFalse
+        Test-ForwardingReclaimBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = 365.88d }) } | Should -BeFalse
+        Test-ForwardingReclaimBooked @{ 'DUPLICATE' = @([PSCustomObject]@{ Savings = 82.8d }) } | Should -BeFalse
     }
     It 'Returns false for null, empty, an empty list or a null entry under the key, and a prior with no Savings property' {
         Test-ForwardingReclaimBooked $null | Should -BeFalse
@@ -10472,18 +10472,18 @@ Describe 'Test-ForwardingReclaimBooked (2026-10-05, the downgrades beside the fo
     # the mailbox is on a confirmed litigation hold. A card passing -HoldSafe keeps the Exchange plan and archive, so a
     # stamped card is no claim against it; the default is unchanged.
     It '-HoldSafe: a stamped booked card is NOT a claim with the switch and IS one without it' {
-        $prior = @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{ HoldBlocked = $true } }) }
+        $prior = @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = 476.04d; Metadata = @{ HoldBlocked = $true } }) }
         Test-ForwardingReclaimBooked $prior -HoldSafe | Should -BeFalse
         Test-ForwardingReclaimBooked $prior | Should -BeTrue
     }
     It '-HoldSafe: a stamp of $false, no stamp, and no Metadata property at all are each still a claim with the switch' {
-        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{ HoldBlocked = $false } }) } -HoldSafe | Should -BeTrue
-        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{} }) } -HoldSafe | Should -BeTrue
-        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04 }) } -HoldSafe | Should -BeTrue
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = 476.04d; Metadata = @{ HoldBlocked = $false } }) } -HoldSafe | Should -BeTrue
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = 476.04d; Metadata = @{} }) } -HoldSafe | Should -BeTrue
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = 476.04d }) } -HoldSafe | Should -BeTrue
     }
     It '-HoldSafe: two cards, one stamped and one not, are a claim with the switch' {
         Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @(
-            [PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{ HoldBlocked = $true } },
+            [PSCustomObject]@{ Savings = 476.04d; Metadata = @{ HoldBlocked = $true } },
             [PSCustomObject]@{ Savings = [decimal]42.00; Metadata = @{} }
         ) } -HoldSafe | Should -BeTrue
     }
@@ -10701,7 +10701,7 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
     # delegates with the SAVINGS-AWARE default, so it keeps this helper's "Savings ALONE"
     # rule instead of carving an exception into it.
     It 'Returns true for a BOOKED candidate' {
-        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) } | Should -BeTrue
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = 229.2d; Metadata = @{} }) } | Should -BeTrue
     }
     It 'Returns FALSE for a HEDGED candidate -- the delegated term obeys the savings rule like every other tag' {
         Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeFalse
@@ -10710,7 +10710,7 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
         Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
     }
     It 'Test-AnyFullRemovalClaimed inherits it, all three states' {
-        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) } | Should -BeTrue
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = 229.2d; Metadata = @{} }) } | Should -BeTrue
         Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeFalse
         Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
     }
@@ -10837,7 +10837,7 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
             # Test-SkuRecognisedFree, whose load gate recognises nothing as free without a price
             # list. So the fixture carries the rows: every free SKU at 0.00, plus one positive row.
             # (The one fixture changed for the owner's ruling of 2026-10-09; no assertion changed.)
-            $prices = @{ SPE_E3 = [decimal]39.67 }
+            $prices = @{ SPE_E3 = 39.67d }
             foreach ($s in $Free) { $prices[$s] = [decimal]0 }
             @{ SkuData = @{ FreeSkuSet = $set; MonthlyPrices = $prices } }
         }
@@ -11084,7 +11084,7 @@ Describe 'Test-SkuUnderstood -- a name is a label, never knowledge' {
     It 'fails closed on a catalogue that is not a dictionary, and tolerates a catalogue missing sections' {
         Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData 'nonsense' | Should -BeFalse
         Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData @{} | Should -BeFalse
-        Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData @{ MonthlyPrices = @{ POWER_BI_PRO = [decimal]12.10 } } | Should -BeTrue
+        Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData @{ MonthlyPrices = @{ POWER_BI_PRO = 12.1d } } | Should -BeTrue
     }
 }
 
@@ -11191,14 +11191,14 @@ Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a pric
         $named = @($script:nfReal.FriendlyNames.Keys | Where-Object { "$($script:nfReal.FriendlyNames[$_])" -match '(?i)\btrial\b|\bfree\b|\bviral\b' })
         $named.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the catalogue has names with those words'
         foreach ($s in @($named | Where-Object { $script:nfReal.MonthlyPrices.ContainsKey($_) })) {
-            [decimal]$script:nfReal.MonthlyPrices[$s] | Should -Be 0 -Because "$s is priced, so its name may only agree with a 0.00 row"
+            (ConvertTo-StableDecimal $script:nfReal.MonthlyPrices[$s]) | Should -Be 0 -Because "$s is priced, so its name may only agree with a 0.00 row"
         }
         # MICROSOFT_BUSINESS_CENTER is free but its name says neither word: it read as paid until the
         # price list gave it a 0.00 row (the documented gap), which it did on 2026-10-11 along with
         # RMSBASIC and the without-Audio-Conferencing Basic Teams Rooms spelling.
         $script:nfReal.FriendlyNames.ContainsKey('MICROSOFT_BUSINESS_CENTER') | Should -BeTrue
         $script:nfReal.MonthlyPrices.ContainsKey('MICROSOFT_BUSINESS_CENTER') | Should -BeTrue
-        [decimal]$script:nfReal.MonthlyPrices['MICROSOFT_BUSINESS_CENTER'] | Should -Be 0
+        (ConvertTo-StableDecimal $script:nfReal.MonthlyPrices['MICROSOFT_BUSINESS_CENTER']) | Should -Be 0
         Test-SkuRecognisedFree -Sku 'MICROSOFT_BUSINESS_CENTER' -SkuData $script:nfReal | Should -BeTrue
         # CONTROL: the gap is a property of a missing row, not of the name. A licence like it with no row still reads as paid.
         $script:nfReal.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeFalse -Because 'non-vacuity: the control has no row'
@@ -11451,7 +11451,7 @@ Describe 'Get-LoaUnpricedPaidSkus -- the held licences that are paid at an unkno
 
     It 'an explicit 0.00 row, a trial-named licence and a licence whose product name says Trial are free, so they are not returned' {
         foreach ($s in @('TEAMS_EXPLORATORY', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')) {
-            [decimal](Get-SkuMonthlyPrice $s) | Should -Be 0 -Because "non-vacuity: $s adds nothing to AnnualCost"
+            (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) | Should -Be 0 -Because "non-vacuity: $s adds nothing to AnnualCost"
             Test-SkuRecognisedFree -Sku $s -SkuData $script:upReal | Should -BeTrue -Because "non-vacuity: $s is recognised free"
         }
         @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_EXPLORATORY', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW') -SkuData $script:upReal).Count | Should -Be 0
@@ -11572,13 +11572,13 @@ Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the p
                 ArchiveSizeMB = $ArchiveSizeMB
             }
         }
-        $script:mrpAnnual = { param([string]$Sku) [math]::Round([decimal](Get-SkuMonthlyPrice -Sku $Sku) * 12, 2) }
+        $script:mrpAnnual = { param([string]$Sku) [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $Sku)) * 12, 2) }
     }
 
     It 'NON-VACUITY: the three plans price 20.76 / 42.00 / 82.80 a year from the live list, and the tiers the table reads are in the catalogue' {
-        (& $script:mrpAnnual 'EXCHANGEDESKLESS')   | Should -Be ([decimal]20.76)
+        (& $script:mrpAnnual 'EXCHANGEDESKLESS')   | Should -Be (20.76d)
         (& $script:mrpAnnual 'EXCHANGESTANDARD')   | Should -Be ([decimal]42.00)
-        (& $script:mrpAnnual 'EXCHANGEENTERPRISE') | Should -Be ([decimal]82.80)
+        (& $script:mrpAnnual 'EXCHANGEENTERPRISE') | Should -Be (82.8d)
         (Get-PlanCapabilities 'SPE_F1')['ExchangeTier']       | Should -BeExactly 'Kiosk'
         (Get-PlanCapabilities 'DESKLESSPACK')['ExchangeTier'] | Should -BeExactly 'Kiosk'
         (Get-PlanCapabilities 'STANDARDPACK')['ExchangeTier'] | Should -BeExactly 'Plan1'
@@ -11956,15 +11956,15 @@ Describe 'Get-TeamsRoomsBasicOpportunity -- the Pro rooms that can move to the f
     }
 
     It 'values every Pro room at its price: three Pro rooms and no Basic room are 3 x 34.70 x 12 a year' {
-        (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro') | Should -Be 34.70 -Because 'non-vacuity: the figure below rests on this list price'
+        (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro') | Should -Be 34.70d -Because 'non-vacuity: the figure below rests on this list price'
         $r = Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro' 3)
         $r.ProConsumed | Should -Be 3
         $r.BasicConsumed | Should -Be 0
         $r.EligibleDowngrades | Should -Be 3
         $r.PricedEligibleDowngrades | Should -Be 3
         $r.PricedProConsumed | Should -Be 3
-        $r.ProPerUnitMonthly | Should -Be ([decimal]34.70)
-        $r.AnnualSavings | Should -Be ([decimal]1249.20)
+        $r.ProPerUnitMonthly | Should -Be (34.7d)
+        $r.AnnualSavings | Should -Be (1249.2d)
         @($r.UnpricedProSpellings).Count | Should -Be 0
         @($r.ProSpellings) | Should -Be @('Microsoft_Teams_Rooms_Pro')
         @($r.BasicSpellings).Count | Should -Be 0
@@ -11976,16 +11976,16 @@ Describe 'Get-TeamsRoomsBasicOpportunity -- the Pro rooms that can move to the f
         $r.ProConsumed | Should -Be 30
         $r.EligibleDowngrades | Should -Be 25 -Because 'only 25 Basic slots are free'
         $r.PricedEligibleDowngrades | Should -Be 25
-        [math]::Round($r.ProPerUnitMonthly, 4) | Should -Be 32.6333 -Because '(10 x 28.50 + 20 x 34.70) / 30'
+        [math]::Round($r.ProPerUnitMonthly, 4) | Should -Be 32.6333d -Because '(10 x 28.50 + 20 x 34.70) / 30'
         $r.AnnualSavings | Should -Be ([decimal]9790.00) -Because '25 rooms at the blended 32.6333 a month, a year'
         $r.AnnualSavings | Should -Not -Be ([decimal]9666.00) -Because 'valuing the first 10 rooms at 28.50 and the next 15 at 34.70 is a different, order-dependent figure'
     }
 
     It 'a Pro room without Audio Conferencing is a Pro room at the same price' {
-        (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing') | Should -Be 34.70 -Because 'non-vacuity'
+        (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing') | Should -Be 34.70d -Because 'non-vacuity'
         $r = Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing' 2)
         $r.ProConsumed | Should -Be 2
-        $r.AnnualSavings | Should -Be ([decimal]832.80)
+        $r.AnnualSavings | Should -Be (832.8d)
         @($r.ProSpellings) | Should -Be @('Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing')
     }
 
@@ -11999,7 +11999,7 @@ Describe 'Get-TeamsRoomsBasicOpportunity -- the Pro rooms that can move to the f
         $one = Get-TeamsRoomsBasicOpportunity -Skus @($pro, (New-TrSku 'Microsoft_Teams_Rooms_Basic' 15), (New-TrSku 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' 9))
         $one.BasicConsumed | Should -Be 24
         $one.EligibleDowngrades | Should -Be 1 -Because 'non-vacuity: with a slot left one Pro room can move'
-        $one.AnnualSavings | Should -Be ([decimal]416.40)
+        $one.AnnualSavings | Should -Be (416.4d)
     }
 
     It 'a Pro spelling with no price leaves the average: it counts in the rooms, never in the amount (second cubic finding)' {
@@ -12009,15 +12009,15 @@ Describe 'Get-TeamsRoomsBasicOpportunity -- the Pro rooms that can move to the f
         $r.EligibleDowngrades | Should -Be 5
         $r.PricedProConsumed | Should -Be 3
         $r.PricedEligibleDowngrades | Should -Be 3
-        $r.ProPerUnitMonthly | Should -Be ([decimal]34.70) -Because 'the unpriced rooms leave numerator and denominator alike; counting them at 0 would give 20.82'
-        $r.AnnualSavings | Should -Be ([decimal]1249.20) -Because 'only the three priced rooms are valued'
+        $r.ProPerUnitMonthly | Should -Be (34.7d) -Because 'the unpriced rooms leave numerator and denominator alike; counting them at 0 would give 20.82'
+        $r.AnnualSavings | Should -Be (1249.2d) -Because 'only the three priced rooms are valued'
         $r.AnnualSavings | Should -Not -Be ([decimal]2082.00) -Because 'five rooms at 34.70 would value two rooms that have no list price'
         @($r.UnpricedProSpellings) | Should -Be @('MTR_PREM')
         # CONTROL: the same tenant with the second spelling PRICED is valued in full -- the treatment follows the price, not the name.
-        $priced = Get-TeamsRoomsBasicOpportunity -Skus @((New-TrSku 'Microsoft_Teams_Rooms_Pro' 3), (New-TrSku 'MTR_PREM' 2)) -PriceOf { param($sku) if ($sku -eq 'MTR_PREM') { [decimal]30 } else { [decimal]34.70 } }
+        $priced = Get-TeamsRoomsBasicOpportunity -Skus @((New-TrSku 'Microsoft_Teams_Rooms_Pro' 3), (New-TrSku 'MTR_PREM' 2)) -PriceOf { param($sku) if ($sku -eq 'MTR_PREM') { [decimal]30 } else { 34.7d } }
         $priced.PricedProConsumed | Should -Be 5
         @($priced.UnpricedProSpellings).Count | Should -Be 0
-        $priced.AnnualSavings | Should -Be ([decimal]1969.20) -Because '(3 x 34.70 + 2 x 30) / 5 = 32.82 a month, five rooms, a year'
+        $priced.AnnualSavings | Should -Be (1969.2d) -Because '(3 x 34.70 + 2 x 30) / 5 = 32.82 a month, five rooms, a year'
     }
 
     It 'a tenant whose Pro rooms are all unpriced has rooms that can move and no amount' {
@@ -12046,7 +12046,7 @@ Describe 'Get-TeamsRoomsBasicOpportunity -- the Pro rooms that can move to the f
         $viaCsv = Get-TeamsRoomsBasicOpportunity -Skus @($csv) -PriceOf { param($sku) [decimal]40 }
         $viaCsv.ProConsumed | Should -Be 3 -Because 'the CSV cell is the string "3"'
         $viaCsv.AnnualSavings | Should -Be ([decimal]1440.00) -Because '3 x 40.00 x 12, the price the CSV carries'
-        (Get-TeamsRoomsBasicOpportunity -Skus @($csv)).AnnualSavings | Should -Be ([decimal]1249.20) -Because 'CONTROL: without -PriceOf the catalogue prices it'
+        (Get-TeamsRoomsBasicOpportunity -Skus @($csv)).AnnualSavings | Should -Be (1249.2d) -Because 'CONTROL: without -PriceOf the catalogue prices it'
     }
 
     It 'returns every key on an empty, null or non-Rooms input, and never throws' {
@@ -13162,7 +13162,7 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
     BeforeAll {
         $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
         $script:b2lSku = & (Get-Module Helpers) { $script:SkuData }
-        $script:b2lPrice = [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
+        $script:b2lPrice = (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
         function script:New-B2lEvidence {
             param([Parameter(Mandatory)][string]$Shape)
             $ci = [StringComparer]::OrdinalIgnoreCase
@@ -13200,7 +13200,7 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
             $splat = @{ Ctx = [pscustomobject]@{ UPN = 'testuser@contoso.com' }; Tenant = $t; RemovedSku = $Removed; TargetSku = $Target; SurvivorPool = [string[]]$Pool }
             if ($null -ne $LicenseOff) { $splat.LicenseOffTokens = $LicenseOff }
             if ($null -ne $Disabled) { $splat.DisabledPlans = $Disabled }
-            if ($null -ne $Monthly) { $splat.MonthlyBefore = [decimal]$Monthly }
+            if ($null -ne $Monthly) { $splat.MonthlyBefore = (ConvertTo-StableDecimal $Monthly) }
             return (Get-IntuneAppProtectionLeg @splat)
         }
     }
@@ -13476,7 +13476,7 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
         $leg.NetAnnual | Should -Be ([math]::Round((10 - $script:b2lPrice) * 12, 2))
         # the contract's own example, on a price list that prices Intune Plan 1 at 6.90: 120.00 a year becomes 37.20
         $script:b2lPrice | Should -BeGreaterThan 0
-        if ($script:b2lPrice -eq [decimal]6.90) { $leg.NetAnnual | Should -Be ([decimal]37.20) }
+        if ($script:b2lPrice -eq 6.9d) { $leg.NetAnnual | Should -Be (37.2d) }
     }
 
     It 'books nothing, and says so, when the deduction takes the whole saving (a net of zero is not a saving): <Monthly> a month' -ForEach @(
@@ -13545,9 +13545,9 @@ Describe 'Get-IntuneAppProtectionLeg -- what a downgrade takes away from this ac
 Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the audit knows about Intune app protection' {
     BeforeAll {
         $script:b2sEur = [string][char]0x20AC
-        $script:b2sP = $script:b2sEur + ([decimal]6.90).ToString('N2') + '/mo'
+        $script:b2sP = $script:b2sEur + (6.9d).ToString('N2') + '/mo'
         # A leg, as Get-IntuneAppProtectionLeg returns it, by its wording kind.
-        function script:New-B2sLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = [decimal]6.90 } }
+        function script:New-B2sLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = 6.9d } }
         function script:Get-B2sWords { param([string]$Text) @($Text -split '\s+' | Where-Object { $_ }).Count }
         function script:Get-B2sSentences { param([string]$Text) @($Text.Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])') }
         $script:b2sKinds = @('Absent', 'NotCovered', 'Possible', 'PossibleSurvivor', 'Survivor', 'Netted', 'Zero', 'NeedsPlan1', 'NoPrice', 'UnknownScope', 'UnknownOther', 'UnknownSurvivor')
@@ -13632,7 +13632,7 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
             }
         }
         $unknown = New-B2sLeg 'UnknownScope' 'Unknown'
-        (Get-IntuneAppProtectionSentence -Leg $unknown -Form Conditional -Annual ([decimal]371.64) -NoFigure) | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $unknown -Form Conditional -Annual ([decimal]371.64))
+        (Get-IntuneAppProtectionSentence -Leg $unknown -Form Conditional -Annual (371.64d) -NoFigure) | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $unknown -Form Conditional -Annual (371.64d))
     }
 
     It 'wording class guard: only the netted kind says "netted out of the savings figure" (and never with -NoFigure), only the zero kind sets the cost of Intune Plan 1 against what the downgrade would be worth' {
@@ -13652,15 +13652,15 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
     }
 
     It 'words the figure of a card that books nothing as a comparison, with no label the euro badge matches' {
-        $text = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown') -Form Conditional -Annual ([decimal]371.64)
-        $text | Should -BeExactly (' Once app-protection requirements are checked and none applies, this downgrade would be worth about ' + $script:b2sEur + ([decimal]371.64).ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+        $text = Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown') -Form Conditional -Annual (371.64d)
+        $text | Should -BeExactly (' Once app-protection requirements are checked and none applies, this downgrade would be worth about ' + $script:b2sEur + (371.64d).ToString('N2') + '/yr -- shown for comparison only, not booked here.')
         $text | Should -Not -Match '(?i)potential annual savings|savings:|\bsaves\b'
         (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownScope' 'Unknown') -Form Conditional) | Should -BeExactly '' -Because 'no figure, no sentence'
         # only a saving that is withheld has a comparison figure: every other kind says what it says on its own, whatever figure is handed in
         foreach ($other in @($script:b2sKinds | Where-Object { $_ -notin @('UnknownScope', 'UnknownOther') })) {
-            (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $other) -Form Conditional -Annual ([decimal]371.64)) | Should -BeExactly '' -Because "$other has no comparison figure"
+            (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg $other) -Form Conditional -Annual (371.64d)) | Should -BeExactly '' -Because "$other has no comparison figure"
         }
-        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownOther' 'Unknown') -Form Conditional -Annual ([decimal]371.64)) | Should -BeLike ' Once app-protection requirements are checked and none applies, this downgrade would be worth about */yr -- shown for comparison only, not booked here.'
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'UnknownOther' 'Unknown') -Form Conditional -Annual (371.64d)) | Should -BeLike ' Once app-protection requirements are checked and none applies, this downgrade would be worth about */yr -- shown for comparison only, not booked here.'
     }
 
     It 'words 225''s note by the state of the evidence, and keeps today''s text for NOT RUN' -ForEach @(
@@ -13715,7 +13715,7 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
         @{ Kind = 'Absent' }, @{ Kind = 'Possible' }, @{ Kind = 'PossibleSurvivor' }, @{ Kind = 'Netted' }, @{ Kind = 'Zero' }, @{ Kind = 'NeedsPlan1' }, @{ Kind = 'UnknownScope' }, @{ Kind = 'UnknownOther' }, @{ Kind = 'UnknownSurvivor' }
     ) {
         $typedLeg = [System.Collections.Generic.Dictionary[string, object]]::new()
-        $typedLeg['State'] = 'Present'; $typedLeg['Kind'] = $Kind; $typedLeg['MonthlyPrice'] = [decimal]6.90
+        $typedLeg['State'] = 'Present'; $typedLeg['Kind'] = $Kind; $typedLeg['MonthlyPrice'] = 6.9d
         $plainLeg = New-B2sLeg $Kind
         (Get-IntuneAppProtectionSentence -Leg $plainLeg -TargetName 'Contoso Standard') | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the hashtable leg has a sentence'
         foreach ($form in @('Standalone', 'DevicesNone', 'DevicesFound')) {
@@ -13724,8 +13724,8 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
             $script:typedAnswer | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $plainLeg -Form $form -TargetName 'Contoso Standard') -Because "$Kind in the $form form"
         }
         $script:typedAnswer = $null
-        { $script:typedAnswer = Get-IntuneAppProtectionSentence -Leg $typedLeg -Form Conditional -Annual ([decimal]371.64) } | Should -Not -Throw
-        $script:typedAnswer | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $plainLeg -Form Conditional -Annual ([decimal]371.64))
+        { $script:typedAnswer = Get-IntuneAppProtectionSentence -Leg $typedLeg -Form Conditional -Annual (371.64d) } | Should -Not -Throw
+        $script:typedAnswer | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg $plainLeg -Form Conditional -Annual (371.64d))
         $typedState = [System.Collections.Generic.Dictionary[string, object]]::new()
         $typedState['State'] = 'Absent'
         (Get-IntuneAppProtectionSentence -Leg $typedState -Form Shelfware) | Should -BeExactly (Get-IntuneAppProtectionSentence -Leg @{ State = 'Absent' } -Form Shelfware)
@@ -13744,11 +13744,11 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
             }
             $text | Should -Not -Match '(?i)potential annual savings|saves|frees?|/yr|;' -Because 'a card that books nothing carries no booking voice'
         }
-        $conditional = Get-IntuneAppProtectionSentence -Leg $leg -Form Conditional -Annual ([decimal]371.64)
+        $conditional = Get-IntuneAppProtectionSentence -Leg $leg -Form Conditional -Annual (371.64d)
         $conditional | Should -Match 'would be worth about .371[.,]64/yr -- shown for comparison only, not booked here\.$' -Because 'the figure of a withheld card is a comparison'
         $conditional | Should -Not -Match '(?i)potential annual savings'
         # Control: a kind that books keeps the Conditional form empty.
-        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Possible') -Form Conditional -Annual ([decimal]371.64)) | Should -BeExactly ''
+        (Get-IntuneAppProtectionSentence -Leg (New-B2sLeg 'Possible') -Form Conditional -Annual (371.64d)) | Should -BeExactly ''
     }
 
     It 'is exported by Helpers, and no scenario carries a second copy of its wording' {
@@ -13765,8 +13765,8 @@ Describe 'Get-IntuneAppProtectionSentence -- the one wording source for what the
 Describe 'Get-IntuneDependencyFinding -- the Intune sentence of the E3 to E1 card, with the app-protection state folded in once the collector ran' {
     BeforeAll {
         $script:b2fEur = [string][char]0x20AC
-        $script:b2fP = $script:b2fEur + ([decimal]6.90).ToString('N2') + '/mo'
-        function script:New-B2fLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = [decimal]6.90 } }
+        $script:b2fP = $script:b2fEur + (6.9d).ToString('N2') + '/mo'
+        function script:New-B2fLeg { param([string]$Kind, [string]$State = 'Present') @{ State = $State; Kind = $Kind; MonthlyPrice = 6.9d } }
         $script:b2fZero = ' No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed.'
         $script:b2fPositive = ' Office 365 E1 includes no Intune: 3 Intune-enrolled devices were found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
         $script:b2fOne = ' Office 365 E1 includes no Intune: 1 Intune-enrolled device was found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade.'
@@ -13872,7 +13872,7 @@ Describe 'Get-IntuneDependencyFinding -- the Intune sentence of the E3 to E1 car
         $cases = 0
         foreach ($state in $states) {
             foreach ($kind in $kinds) {
-                $leg = @{ State = $state; Kind = $kind; MonthlyPrice = [decimal]6.90 }
+                $leg = @{ State = $state; Kind = $kind; MonthlyPrice = 6.9d }
                 foreach ($tenant in @(@{ ManagedDevicesLoaded = $true }, @{}, @{ ManagedDevicesLoaded = $false })) {
                     foreach ($account in @($script:b2fCtx0, $script:b2fCtx1, $script:b2fCtx3)) {
                         $cases++
@@ -13899,7 +13899,7 @@ Describe 'Get-IntuneDependencyFinding -- the Intune sentence of the E3 to E1 car
     It 'reads a leg that is a typed Dictionary[string,object] the way it reads a hashtable (a member call on a cast variable throws for one)' {
         foreach ($kind in @('Netted', 'Possible', 'PossibleSurvivor', 'UnknownScope')) {
             $typedLeg = [System.Collections.Generic.Dictionary[string, object]]::new()
-            $typedLeg['State'] = 'Present'; $typedLeg['Kind'] = $kind; $typedLeg['MonthlyPrice'] = [decimal]6.90
+            $typedLeg['State'] = 'Present'; $typedLeg['Kind'] = $kind; $typedLeg['MonthlyPrice'] = 6.9d
             $plainLeg = New-B2fLeg $kind
             foreach ($account in @($script:b2fCtx0, $script:b2fCtx3)) {
                 $script:typedFinding = $null
@@ -14503,7 +14503,7 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
         @{ Held = 89; Remaining = 1; Cost = 0 }
         @{ Held = 89; Remaining = 1; Cost = 1234567.89 }
     ) {
-        $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision $Held $Remaining) -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$Cost)
+        $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision $Held $Remaining) -WindowPhrase $script:lgtPhrase -AnnualCost ((ConvertTo-StableDecimal $Cost))
         $text.StartsWith(' ') | Should -BeTrue -Because 'the text is spliced after a full stop, so it brings its own space'
         $text.StartsWith('  ') | Should -BeFalse
         $text.EndsWith('.') | Should -BeTrue
@@ -14559,8 +14559,8 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
     ) {
         $decision = New-LgtDecision 5 85
         foreach ($cost in @(0, 1234.5)) {
-            $absent = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$cost)
-            $blank = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$cost) -LicenseName $Name
+            $absent = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost ((ConvertTo-StableDecimal $cost))
+            $blank = Get-LicenseGraceDeferralText -Grace $decision -WindowPhrase $script:lgtPhrase -AnnualCost ((ConvertTo-StableDecimal $cost)) -LicenseName $Name
             ($blank -is [string]) | Should -BeTrue
             $blank | Should -BeExactly $absent
             # non-vacuity: the text both share is the nameless one
@@ -14576,7 +14576,7 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
         $bookingVoice = 'saves|Potential|Annual cost:|savings:'
         # Names that are not add-ons: the plural and a name that only STARTS with the word keep the license wording (the add-on form has its own It).
         foreach ($name in @('Power BI Premium Per User', '  Power BI Pro  ', 'Premium Per User add-ons', 'Add-on Pack')) {
-            $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 0 90) -WindowPhrase 'the whole 90-day activity log window this check reads' -AnnualCost ([decimal]$Cost) -LicenseName $name
+            $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 0 90) -WindowPhrase 'the whole 90-day activity log window this check reads' -AnnualCost ((ConvertTo-StableDecimal $Cost)) -LicenseName $name
             $text | Should -Match ("^ The " + [regex]::Escape($name.Trim()) + " license's assignment state last changed less than a day ago, so it may not yet have been held for ")
             $text.StartsWith('  ') | Should -BeFalse
             $text | Should -Not -Match '  '
@@ -14706,7 +14706,7 @@ Describe 'Get-LicenseGraceDeferralText -- three capitalised sentences, no bookin
         @{ Cost = 1234.5 }
     ) {
         $bookingVoice = 'saves|Potential|Annual cost:|savings:'
-        $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase $script:lgtPhrase -AnnualCost ([decimal]$Cost)
+        $text = Get-LicenseGraceDeferralText -Grace (New-LgtDecision 5 85) -WindowPhrase $script:lgtPhrase -AnnualCost ((ConvertTo-StableDecimal $Cost))
         $text | Should -Not -Match $bookingVoice
         # CONTROL: the pattern does match a booking sentence.
         "Potential savings: $([char]0x20AC)10.00/mo ($([char]0x20AC)120.00/yr). Annual cost: $([char]0x20AC)120.00. It saves 120." | Should -Match $bookingVoice
@@ -15026,8 +15026,8 @@ Describe 'Initialize-SkuData -- a catalogue JSON price that overrides a CSV list
         @($read.Overrides | Where-Object { $_.Level -ne 'WARN' }).Count | Should -Be 0
         $read.Prices['SKU_A'] | Should -Be ([decimal]12.5)
         $read.Prices['SKU_B'] | Should -Be ([decimal]5)
-        $read.Prices['SKU_C'] | Should -Be ([decimal]9.99)
+        $read.Prices['SKU_C'] | Should -Be (9.99d)
         $read.Prices['SKU_D'] | Should -Be ([decimal]3)
-        $read.Prices['SKU_E'] | Should -Be ([decimal]2.10)
+        $read.Prices['SKU_E'] | Should -Be (2.1d)
     }
 }

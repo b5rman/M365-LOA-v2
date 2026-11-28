@@ -347,7 +347,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $build = {
                 $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM')
                 $ctx.IsGuest = $true; $ctx.IsGuestWithLicense = $true; $ctx.UserType = 'Guest'
-                $ctx.MonthlyCost = [decimal]6.41; $ctx.AnnualCost = [decimal]76.92
+                $ctx.MonthlyCost = 6.41d; $ctx.AnnualCost = 76.92d
                 $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 52428800000 }
                 $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
                 $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
@@ -358,7 +358,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
 
             $guest | Should -HaveCount 1
-            $guest[0].Savings | Should -Be ([decimal]76.92)
+            $guest[0].Savings | Should -Be (76.92d)
             $guest[0].Metadata.FlaggedSkus | Should -Be @('AAD_PREMIUM')
             $archive | Should -HaveCount 0 -Because 'a booked guest review removes the stack this warning advises on (2026-10-09 route ruling)'
 
@@ -398,7 +398,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $retain | Should -HaveCount 1
             $retain[0].Savings | Should -Be ([decimal]0)
             $premium | Should -HaveCount 1
-            $premium[0].Savings | Should -Be ([decimal]146.40)
+            $premium[0].Savings | Should -Be (146.4d)
             $premium[0].Metadata.FlaggedSkus | Should -Be @('SPB')
             $archive | Should -HaveCount 0 -Because 'a booked non-human removal takes the stack this warning advises on (2026-10-09 route ruling)'
 
@@ -423,7 +423,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $script:aswSkuData.MonthlyPrices['EXCHANGESTANDARD'] = [decimal]0
             [void]$script:aswSkuData.FreeSkuSet.Add('EXCHANGESTANDARD')
             $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','EXCHANGESTANDARD') -ArchiveSizeMB 46080
-            $ctx.MonthlyCost = [decimal]6.90; $ctx.AnnualCost = [decimal]82.80; $ctx.MailboxSizeMB = [decimal]100
+            $ctx.MonthlyCost = 6.9d; $ctx.AnnualCost = 82.8d; $ctx.MailboxSizeMB = [decimal]100
             $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 104857600 }
             $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
             $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
@@ -432,7 +432,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
 
             $rightsize | Should -HaveCount 1
-            $rightsize[0].Savings | Should -Be ([decimal]82.80)
+            $rightsize[0].Savings | Should -Be (82.8d)
             $rightsize[0].Metadata.FlaggedSkus | Should -Be @('EXCHANGEENTERPRISE')
             $archive | Should -HaveCount 1
             $archive[0].Text | Should -Match '50 GB native archive reference that applies once the license changes other assessments propose are made\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\.'
@@ -449,7 +449,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $script:aswSkuData.MonthlyPrices = $prices.Clone()
             $script:aswSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
             $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 92160
-            $ctx.MonthlyCost = [decimal]6.90; $ctx.AnnualCost = [decimal]82.80; $ctx.MailboxSizeMB = [decimal]100
+            $ctx.MonthlyCost = 6.9d; $ctx.AnnualCost = 82.8d; $ctx.MailboxSizeMB = [decimal]100
             $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 104857600 }
             $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
             $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
@@ -459,7 +459,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
 
             @($positive | Where-Object Tag -eq 'DUPLICATE') | Should -BeNullOrEmpty
             $rightsize | Should -HaveCount 1
-            $rightsize[0].Savings | Should -Be ([decimal]40.80)
+            $rightsize[0].Savings | Should -Be (40.8d)
             $rightsize[0].Metadata.FlaggedSkus | Should -Be @('EXCHANGEENTERPRISE')
             $archive | Should -HaveCount 1
             $archive[0].Text | Should -Match 'Another assessment proposes changing a license that supplies its archive entitlement'
@@ -542,10 +542,10 @@ Describe 'Archive storage warning presentation priority' {
 
         $archive | Should -HaveCount 1
         $entra | Should -HaveCount 1
-        $entra[0].Savings | Should -Be ([decimal]32.76)
+        $entra[0].Savings | Should -Be (32.76d)
         $primary | Should -Be 'Entra P2 Downgrade'
         $row.'Assessment Category' | Should -Be 'Entra P2 Downgrade'
-        $row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]32.76)
+        $row.'Estimated Annual Savings (EUR)' | Should -Be (32.76d)
         $row.'All Tags' | Should -Be 'ARCHIVE_STORAGE; ENTRA_P2_DOWNGRADE'
         $archiveTile | Should -HaveCount 1
         $archiveTile[0].users | Should -Be 1
