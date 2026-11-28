@@ -1151,6 +1151,17 @@ function Build-ExecutiveSummary {
     if ($TenantDisplayName) { & $addRow "Overview" "Tenant" $TenantDisplayName "" "" }
     & $addRow "Overview" "Total Annual M365 Spend" $totalUsers $totalAnnualSpendWithPool "100.0%"
     & $addRow "Overview" "Estimated Optimization Potential" "" $totalMoneyOnTable "$wastePercentage%"
+    # The annual compliance cost, summed once from the account rows (what the dashboard's compliance tile shows), so a
+    # reader of the summaries need not add it up again. It is an investment ask: no part of the spend, no saving and no
+    # term of the reconciliation below. A measured zero is written as 0; rows without the column write no row, because an
+    # unmeasured total is not zero.
+    $complianceRows = @($UserRows | Where-Object { $_.PSObject.Properties['Estimated Compliance Cost (EUR)'] })
+    if ($complianceRows.Count -gt 0) {
+        $complianceTotal = ($complianceRows | Measure-Object -Property 'Estimated Compliance Cost (EUR)' -Sum).Sum
+        if (-not $complianceTotal) { $complianceTotal = 0 }
+        $complianceAccounts = @($complianceRows | Where-Object { $_.'Estimated Compliance Cost (EUR)' -gt 0 }).Count
+        & $addRow "Overview" "Estimated Annual Compliance Cost" $complianceAccounts ([decimal]$complianceTotal) ""
+    }
 
     # -- Tier 1 / Tier 2 / Other: the display rows follow each row's own tier (owner decision 2026-11-09) --
     # ONE builder for both generators, Get-LoaTierDisplayTable (the partition note above it has the rule): the fixed
@@ -1906,6 +1917,8 @@ function Export-OptimizationSummaryText {
     # unassigned-seat pool: the TENANT POOL and TENANT RIGHT-SIZING blocks below narrate those two terms when
     # -SubscribedSkus is passed (the orchestrator passes it to both generators), exactly as the pool does.
     $totalMoneyOnTable = if ($overviewOpt) { [decimal]$overviewOpt.'Annual Amount (EUR)' } else { 0 }
+    # Absent from summary rows that carry no compliance total: no line is written then (unmeasured is not zero).
+    $overviewCompliance = ($SummaryRows | Where-Object { $_.Category -eq 'Estimated Annual Compliance Cost' } | Select-Object -First 1)
     $wastePercentage = if ($overviewOpt) { $overviewOpt.'Pct of Spend' -replace '%$','' } else { "0" }
     $totalMonthlySpend = [math]::Round($totalAnnualSpend / 12, 2)
 
@@ -2392,6 +2405,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("EXECUTIVE FINANCIAL SUMMARY")
     [void]$sb.AppendLine("  Total Annual M365 Spend      : $E$($totalAnnualSpend.ToString('N2'))")
     [void]$sb.AppendLine("  Estimated Optimization Potential   : $E$($totalMoneyOnTable.ToString('N2'))  ($wastePercentage% of annual spend)")
+    if ($overviewCompliance) {
+        [void]$sb.AppendLine("  Estimated Annual Compliance Cost   : $E$(([decimal]$overviewCompliance.'Annual Amount (EUR)').ToString('N2'))  (not a saving; not part of the figures above)")
+    }
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  NOTE: Users may appear in multiple categories below (e.g. a dormant account")
     [void]$sb.AppendLine("  can also have a compliance gap). The `"Assessment Distribution`" section")

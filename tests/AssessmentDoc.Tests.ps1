@@ -201,7 +201,7 @@ Describe 'generate-report.js -- tier tables render countOnly/advisory + the reco
     It 'The Other-savings line and the reconciliation line render after the Tier 2 subtotal, gated on d.otherSavings being non-empty' {
         $script:jsSrc.Contains('if (d.otherSavings) {') | Should -BeTrue
         $script:jsSrc.Contains('Other savings (secondary findings on compliance-primary users): ') | Should -BeTrue -Because 'since 2026-11-08 only a Tier-3 card''s row lands in Other savings (the subtotals follow each account''s own tier), so the label names compliance-primary users only'
-        $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotential') | Should -BeTrue
+        $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${equationTotal}') | Should -BeTrue
     }
 
     It 'REBASELINE (Fix wave 1, FIX 3): the reconciliation block now sits OUTSIDE the Tier 2 items gate, so it still renders for a tenant with Other savings but zero Tier 2 tile rows. This deliberately replaces the prior "sits inside the Tier 2 items section" pin -- that was the defect being fixed (a real tenant with countOnly/advisory-only Tier 2 rows could lose the reconciliation line entirely).' {
@@ -270,14 +270,6 @@ Describe 'M365-AssessmentDoc.ps1 -- optimizationPotentialExact stays exact, deco
         $script:docSrc.Contains('$result.optimizationPotentialExact = $Matches[1]') | Should -BeTrue
     }
 
-    It 'Behavior: the exact shipped EXEC regex captures the same cents-precise value for both fields from a real reference-run-shaped line' {
-        $regex = [regex]'Estimated Optimization Potential\s*:\s*(€[\d.,]+)\s*\((.+?)\)'
-        $sampleLine = '  Estimated Optimization Potential   : €107.660,16  (45.0% of annual spend)'
-        $m = $regex.Match($sampleLine)
-        $m.Success | Should -BeTrue
-        $m.Groups[1].Value | Should -Be '€107.660,16'
-    }
-
     It 'The heatmap KPI override block (whole-euro figure) never touches optimizationPotentialExact -- it stays the .txt-parsed exact value' {
         $kpiStart = $script:docSrc.IndexOf('# ── KPI hero numbers')
         $kpiEnd   = $script:docSrc.IndexOf('# ── TILES')
@@ -291,23 +283,7 @@ Describe 'M365-AssessmentDoc.ps1 -- optimizationPotentialExact stays exact, deco
     }
 }
 
-Describe 'generate-report.js -- reconciliation RHS prefers the exact figure, falls back to the KPI figure (Fix wave 1, FIX 1)' {
-    It 'The reconciliation line reads optimizationPotentialExact first, falling back to optimizationPotential then the em-dash placeholder' {
-        $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotentialExact || d.optimizationPotential || ') | Should -BeTrue
-    }
-
-    It 'The old bare optimizationPotential-only reconciliation RHS is gone (16-cent mismatch class)' {
-        $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotential || ') | Should -BeFalse
-    }
-
-    It 'The headline KPI box (Estimated Optimization Potential callout) is untouched -- still the whole-euro heatmap figure, not the exact one' {
-        # [char]0x2014 (em-dash), not a literal glyph, per this task's ASCII-only-in-PowerShell-
-        # strings constraint -- generate-report.js legitimately uses the literal glyph, this
-        # PowerShell test file does not.
-        $emDash = [char]0x2014
-        $script:jsSrc.Contains("txt(d.optimizationPotential || '$emDash', { bold: true, color: PURPLE, size: 36 })") | Should -BeTrue
-    }
-}
+# Which figure the headline box and the reconciliation line print is checked on the rendered document: WordMoney.Tests.ps1.
 
 Describe 'generate-report.js -- Other savings amount carries the /yr unit like its Tier subtotal siblings (Fix wave 1, FIX 2)' {
     It 'The old bare (unit-less) render of d.otherSavings is gone' {

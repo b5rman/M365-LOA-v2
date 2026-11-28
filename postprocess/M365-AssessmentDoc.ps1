@@ -134,6 +134,11 @@ function ConvertTo-LoaWordAmount([string]$Text) {
     return $null
 }
 
+# One complete amount as any producer culture writes it: digits, grouped with '.', ',', an apostrophe or a (narrow)
+# no-break space or not grouped at all, and at most two decimals. A reader matches the whole token or nothing: a pattern
+# that stops at the first separator it does not know turns a six-figure amount into its first three digits.
+$loaAmount = '-?(?:\d{1,3}(?:[.,''\u2019\u00A0\u202F]\d{3})+|\d+)(?:[.,]\d{1,2})?'
+
 # ── Reconciliation of the three tier tables (display rows PR 2) ──────────────
 # Owner decision 2026-11-09 and the PR 2 plan: "Category savings and savings from other findings on review-only
 # accounts add up to each section's subtotal." Each section's item amounts (count-only rows aside; the residual item
@@ -184,6 +189,12 @@ $result = @{
     optimizationPotentialExact = ''
     optimizationPct      = ''
     complianceCost       = ''
+    # The headline amounts as numbers, filled from this run's own files after the dashboard read below: $null = no
+    # source states the figure exactly, 0 = a measured zero.
+    totalAnnualSpendAmount      = $null
+    optimizationPotentialAmount = $null
+    complianceCostAmount        = $null
+    complianceCostUnavailable   = $false
     tier1                = @{ items = @(); subtotal = '' }
     tier2                = @{ items = @(); subtotal = '' }
     # Display rows PR 2: the Tier 3 rows and their residual, with OTHER SAVINGS as the subtotal (never an item);
@@ -273,10 +284,13 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 
     switch ($currentSection) {
         'EXEC' {
-            if ($trimmed -match 'Total Annual M365 Spend\s*:\s*(.+)') {
-                $result.totalAnnualSpend = $Matches[1].Trim()
+            if ($trimmed -match ('Total Annual M365 Spend\s*:\s*(\u20AC' + $loaAmount + ')(?:/yr)?\s*(?:\(.*)?$')) {
+                $result.totalAnnualSpend = $Matches[1]
             }
-            if ($trimmed -match 'Estimated Optimization Potential\s*:\s*(€[\d.,]+)\s*\((.+?)\)') {
+            if ($trimmed -match ('^Estimated Annual Compliance Cost\s*:\s*(\u20AC' + $loaAmount + ')(?:/yr)?\s*(?:\(.*)?$')) {
+                $result.complianceCost = $Matches[1] + '/yr'
+            }
+            if ($trimmed -match ('Estimated Optimization Potential\s*:\s*(\u20AC' + $loaAmount + ')\s*\((.+?)\)')) {
                 $result.optimizationPotential = $Matches[1]
                 # Fix wave 1 (FIX 1): seed the exact-cents twin from the same capture, before
                 # the heatmap KPI override (below) can overwrite optimizationPotential with a
@@ -297,24 +311,24 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # Pool-waste-total handler (or the Tier 2 subtotal, with no pool) has already flipped the section back to
             # 'EXEC' by this line; 'EXEC' has no ':\s*€' catch-all to swallow it as a bogus Tier row, and the
             # block's Note line is skipped at the top of the loop by its "Note:" prefix.
-            if ($trimmed -match '^Teams Rooms Pro to Basic:\s*(\d+) of (\d+) rooms -- €([\d.,]+)/yr') {
+            if ($trimmed -match ('^Teams Rooms Pro to Basic:\s*(\d+) of (\d+) rooms -- \u20AC(' + $loaAmount + ')/yr')) {
                 $result.tenantRightSizing = @{ rooms = $Matches[1]; proRooms = $Matches[2]; amount = '€' + $Matches[3] }
             }
             # Spend counted, not assessed: the block follows the Rooms block (or the pool block, or the Tier 2 lines)
             # in the EXEC section. Three line shapes, each matched on the whole trimmed line and each ending the
             # iteration so a subscription's own NAME can never reach the section switches below; the block's header
             # and its Note line carry no amount and are skipped (the Note by the top-of-loop "Note:" rule).
-            if ($trimmed -match '^(.+?):\s*(\d+) unit\(s\) -- €([\d.,]+)/yr') {
+            if ($trimmed -match ('^(.+?):\s*(\d+) unit\(s\) -- \u20AC(' + $loaAmount + ')/yr')) {
                 if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
                 $result.spendNotAssessed.items += @{ name = $Matches[1].Trim(); units = $Matches[2]; amount = '€' + $Matches[3] }
                 continue
             }
-            if ($trimmed -match '^Tenant-level subscriptions total\s*:\s*€([\d.,]+)/yr') {
+            if ($trimmed -match ('^Tenant-level subscriptions total\s*:\s*\u20AC(' + $loaAmount + ')/yr')) {
                 if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
                 $result.spendNotAssessed.total = '€' + $Matches[1]
                 continue
             }
-            if ($trimmed -match '^Dynamics 365 user licences:\s*(\d+) account\(s\) -- €([\d.,]+)/yr') {
+            if ($trimmed -match ('^Dynamics 365 user licences:\s*(\d+) account\(s\) -- \u20AC(' + $loaAmount + ')/yr')) {
                 if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
                 $result.spendNotAssessed.dynamics = @{ accounts = $Matches[1]; amount = '€' + $Matches[2] }
                 continue
@@ -323,7 +337,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # own anchored pattern, so the line above keeps parsing the COUNTED amount and no pattern ever reads a wording tail. "licences booked for
             # removal:" can never match the pattern above, which needs the colon right after "licences". Absent when nothing is booked: the key
             # stays $null and the report renders the section as it always did.
-            if ($trimmed -match '^Dynamics 365 user licences booked for removal:\s*(\d+) account\(s\) -- \u20AC([\d.,]+)/yr') {
+            if ($trimmed -match ('^Dynamics 365 user licences booked for removal:\s*(\d+) account\(s\) -- \u20AC(' + $loaAmount + ')/yr')) {
                 if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
                 $result.spendNotAssessed.dynamicsClaimed = @{ accounts = $Matches[1]; amount = ([string][char]0x20AC) + $Matches[2] }
                 continue
@@ -365,7 +379,8 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                     $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') { $Matches[1] } else { '' }
                     $cnt = Get-Count $parts[1]
                 }
-                if ($amt -ne '€0,00') {
+                # A zero row is dropped whatever culture wrote it ('0,00' and '0.00' alike).
+                if ((ConvertTo-LoaWordAmount $amt) -ne 0) {
                     $result.tier1.items += @{ category = $cat; amount = $amt; count = $cnt }
                 }
             }
@@ -404,7 +419,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                     $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') { $Matches[1] } else { '' }
                     $cnt = Get-Count $parts[1]
                 }
-                if ($amt -ne '€0,00') {
+                if ((ConvertTo-LoaWordAmount $amt) -ne 0) {
                     $result.tier2.items += @{ category = $cat; amount = $amt; count = $cnt }
                 }
             }
@@ -448,7 +463,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 $currentSection = 'EXEC'
                 continue
             }
-            if ($trimmed -match '^(.+?):\s*(\d+/\d+)\s+unassigned.*?€([\d.,]+)/yr') {
+            if ($trimmed -match ('^(.+?):\s*(\d+/\d+)\s+unassigned.*?\u20AC(' + $loaAmount + ')/yr')) {
                 $result.poolWaste.items += @{
                     sku   = $Matches[1].Trim()
                     seats = $Matches[2]
@@ -463,7 +478,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             }
         }
         'DEPARTMENTS' {
-            if ($trimmed -match '^(.+?):\s*(\d+)\s+users?,\s*€([\d.,]+)/yr') {
+            if ($trimmed -match ('^(.+?):\s*(\d+)\s+users?,\s*\u20AC(' + $loaAmount + ')/yr')) {
                 $result.departments += @{
                     name  = $Matches[1].Trim()
                     users = $Matches[2]
@@ -619,6 +634,10 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
     }
 }
 
+# The summary text's own headline figures, kept before the dashboard's whole-euro ones replace the text fields.
+$txtSpend = $result.totalAnnualSpend
+$txtCompliance = $result.complianceCost
+
 # ── Override financial data from HTML heatmap (single source of truth) ────────
 # The HTML dashboard computes savings per-user with primary-category attribution.
 # The Word report must show identical numbers. Text summary is kept only for
@@ -632,20 +651,29 @@ if ($heatmapHtml) {
         $deDE = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
 
         # ── KPI hero numbers ─────────────────────────────────────────────────
+        # One KPI value, whole: the tile's text without markup, euro sign and '/yr'. A text that is not one complete
+        # amount gives nothing (the summary text's figure stays), never its leading digits.
+        $kpiAmount = {
+            param([string]$Inner)
+            $t = (($Inner -replace '&euro;', [string][char]0x20AC -replace '<[^>]+>', '').Trim() -replace '/yr$', '').Trim()
+            if ($t -match ('^\u20AC?(' + $loaAmount + ')$')) { return $Matches[1] }
+            Write-Host "[WARN] A dashboard headline figure is not a complete amount and is not used" -ForegroundColor Yellow
+            return $null
+        }
         if ($htmlContent -match '(?s)Total Annual Spend</div>\s*<div[^>]*>(.*?)</div>') {
-            $raw = $Matches[1] -replace '&euro;', '€' -replace '<[^>]+>', ''
-            if ($raw -match '€?([\d.,]+)') { $result.totalAnnualSpend = '€' + $Matches[1] }
+            $kpi = & $kpiAmount $Matches[1]
+            if ($kpi) { $result.totalAnnualSpend = '€' + $kpi }
         }
         if ($htmlContent -match '(?s)Potential Annual Savings</div>\s*<div[^>]*>(.*?)</div>') {
-            $raw = $Matches[1] -replace '&euro;', '€' -replace '<[^>]+>', ''
-            if ($raw -match '€?([\d.,]+)') { $result.optimizationPotential = '€' + $Matches[1] }
+            $kpi = & $kpiAmount $Matches[1]
+            if ($kpi) { $result.optimizationPotential = '€' + $kpi }
         }
         if ($htmlContent -match '(?s)Potential Annual Savings</div>[\s\S]*?<div class="sub">(.*?)</div>') {
             $result.optimizationPct = $Matches[1] -replace '<[^>]+>', ''
         }
         if ($htmlContent -match '(?s)Potential Compliance Costs</div>\s*<div[^>]*>(.*?)</div>') {
-            $raw = $Matches[1] -replace '&euro;', '€' -replace '<[^>]+>', ''
-            if ($raw -match '€?([\d.,]+)') { $result.complianceCost = '€' + $Matches[1] + '/yr' }
+            $kpi = & $kpiAmount $Matches[1]
+            if ($kpi) { $result.complianceCost = '€' + $kpi + '/yr' }
         }
         Write-Host "  KPIs from heatmap — Spend: $($result.totalAnnualSpend), Savings: $($result.optimizationPotential) ($($result.optimizationPct)), Compliance: $($result.complianceCost)" -ForegroundColor DarkGray
 
@@ -865,6 +893,52 @@ if ($heatmapHtml) {
 } else {
     Write-Host "[WARN] No heatmap HTML found — Word report will use text summary data only" -ForegroundColor Yellow
 }
+
+# ── Exact money for the headline figures ─────────────────────────────────────
+# Numbers, from the chosen run only: the executive summary's Overview rows first, then the summary text's labelled
+# figures, and for the compliance total also the sum of the account report (a run whose summaries predate that total).
+# A figure that no source states exactly stays $null: the report then prints the text field, or says the total is not
+# available. A measured zero is 0.
+function ConvertFrom-LoaCsvAmount([string]$Text) {
+    # A number as Export-Csv writes it: no grouping, the writer's culture's decimal separator.
+    if ($Text -notmatch '^\s*-?\d+(?:[.,]\d+)?\s*$') { return $null }
+    return [decimal]::Parse($Text.Trim().Replace(',', '.'), [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+$overviewAmounts = @{}
+$summaryCsvPath = Resolve-LoaRunCompanion -AnchorPath $SummaryFile -Prefix 'M365_ExecutiveSummary' -Extension 'csv'
+if ($summaryCsvPath) {
+    foreach ($row in @(Import-Csv -LiteralPath $summaryCsvPath)) {
+        if (-not ($row.PSObject.Properties['Tier'] -and $row.PSObject.Properties['Category'] -and $row.PSObject.Properties['Annual Amount (EUR)'])) { continue }
+        if ($row.Tier -ne 'Overview') { continue }
+        $amount = ConvertFrom-LoaCsvAmount $row.'Annual Amount (EUR)'
+        if ($null -ne $amount) { $overviewAmounts[$row.Category] = $amount }
+    }
+}
+
+$result.totalAnnualSpendAmount = if ($overviewAmounts.ContainsKey('Total Annual M365 Spend')) { $overviewAmounts['Total Annual M365 Spend'] }
+                                 else { ConvertTo-LoaWordAmount $txtSpend }
+$result.optimizationPotentialAmount = if ($overviewAmounts.ContainsKey('Estimated Optimization Potential')) { $overviewAmounts['Estimated Optimization Potential'] }
+                                      else { ConvertTo-LoaWordAmount $result.optimizationPotentialExact }
+$complianceAmount = if ($overviewAmounts.ContainsKey('Estimated Annual Compliance Cost')) { $overviewAmounts['Estimated Annual Compliance Cost'] }
+                    else { ConvertTo-LoaWordAmount $txtCompliance }
+if ($null -eq $complianceAmount) {
+    $accountCsvPath = Resolve-LoaRunCompanion -AnchorPath $SummaryFile -Prefix 'M365_LicenseOptimization' -Extension 'csv'
+    if ($accountCsvPath) {
+        $accounts = @(Import-Csv -LiteralPath $accountCsvPath)
+        $stated = @($accounts | ForEach-Object {
+            if ($_.PSObject.Properties['Estimated Compliance Cost (EUR)']) { ConvertFrom-LoaCsvAmount $_.'Estimated Compliance Cost (EUR)' }
+        } | Where-Object { $null -ne $_ })
+        # Every account row must state its figure: a sum over the readable ones would be a smaller number printed as the total.
+        if ($accounts.Count -gt 0 -and $stated.Count -eq $accounts.Count) {
+            $sum = [decimal]0
+            foreach ($value in $stated) { $sum += $value }
+            $complianceAmount = [math]::Round($sum, 2)
+        }
+    }
+}
+$result.complianceCostAmount = $complianceAmount
+$result.complianceCostUnavailable = ($null -eq $complianceAmount -and -not $result.complianceCost)
 
 # ── Reconciliation gate (display rows PR 2) ──────────────────────────────────
 # Deliberately OUTSIDE the heatmap try/catch above, which downgrades any error to a warning: a malformed modern
