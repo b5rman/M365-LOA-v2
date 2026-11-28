@@ -1,0 +1,104 @@
+name: Seat Sweep
+
+# The differential seat sweep (tools/Invoke-SeatSweep.ps1) on every pull request that can move a euro figure: the
+# pull request's tree against its base branch, over the whole grid. The check fails on what must be fixed before the
+# merge -- an invariant failure, a new licence over-claim, a card newly naming a licence the seat does not hold -- and
+# annotates what must be fixed or explained in the pull request (review items, advisories, new shared claims, rows
+# moved); tools/Invoke-SeatSweepGate.ps1 applies those rules (Get-SeatSweepGate in tools/SeatSweep.Compare.psm1).
+# The text is written for whoever implements the pull request, a coding session included: the errors and warnings
+# are its to fix, and the log ends with the command that reproduces the sweep.
+on:
+  # No base-branch filter, as in pester.yml: a stacked pull request targets the branch below it, and is swept against it.
+  pull_request:
+    # Only what the sweep reads: the scenarios, the modules and the catalogue files they price from, and the sweep's
+    # own code. A pull request that touches none of them cannot change a seat, and gets no sweep.
+    paths:
+      - 'scenarios/**'
+      - 'modules/**'
+      - 'data/**'
+      - 'tools/Invoke-SeatSweep.ps1'
+      - 'tools/Invoke-SeatSweepGate.ps1'
+      - 'tools/SeatSweep.*'
+      - 'tests/ScenarioTagScanner.psm1'
+      - '.github/workflows/seat-sweep.yml'
+
+permissions:
+  contents: read
+
+# One sweep per pull request: a newer push cancels the sweep still running for it, so a superseded push does not hold
+# a runner for the length of a sweep.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sweep:
+    # Never a pull request from a fork on the owner's machine (as in pester.yml).
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    # The owner's own Windows machine, as every job of this repository (see pester.yml). The sweep starts one worker per
+    # logical processor but one, at below-normal priority (Invoke-SeatSweep -WorkerPriority, its default), so the test
+    # jobs on the other runner and the owner's own work get the processor first. The comparison after the workers holds
+    # the most memory: about 7 GB per half grid in one process, so roughly 16 GB for the whole grid.
+    runs-on: [self-hosted, Windows, X64]
+    # The whole grid is about 435,000 seats per tree. The cap leaves room for a slow machine and stops a hang from holding
+    # a runner for the 360-minute default; each worker has its own timeout inside it (-TimeoutSeconds).
+    timeout-minutes: 150
+    steps:
+      # Full history: the baseline is exported from the base branch with `git archive`, which needs it in the clone.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Sweep the pull request against its base branch
+        id: sweep
+        shell: pwsh
+        env:
+          LOA_BASE_REF: ${{ github.base_ref }}
+          LOA_PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'seat-sweep'
+          if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+          $workers = [Math]::Max(1, [Math]::Floor(([Environment]::ProcessorCount - 1) / 2))
+          Write-Host "Sweeping PR #$env:LOA_PR_NUMBER against origin/$env:LOA_BASE_REF with $workers worker(s) per tree on $([Environment]::ProcessorCount) logical processors"
+          # The sweep exits 0 on PASS, 2 on FAIL (the report is written first) and 1 when it could not run. The gate step
+          # below reads the report and decides the check, so a FAIL does not stop this step's job here.
+          ./tools/Invoke-SeatSweep.ps1 -BaselineRef "origin/$env:LOA_BASE_REF" -BaselineLabel $env:LOA_BASE_REF -CandidateLabel "PR #$env:LOA_PR_NUMBER" `
+              -OutputDirectory $out -WorkersPerTree $workers -TimeoutSeconds 7200
+          Write-Host "Invoke-SeatSweep exited $LASTEXITCODE"
+          exit 0
+
+      - name: Hold the pull request to the sweep
+        if: always() && steps.sweep.conclusion != 'skipped'
+        shell: pwsh
+        env:
+          LOA_BASE_REF: ${{ github.base_ref }}
+        run: |
+          $reproduce = "./tools/Invoke-SeatSweep.ps1 -BaselineRef origin/$env:LOA_BASE_REF -WorkersPerTree ([Math]::Max(1, [Math]::Floor(([Environment]::ProcessorCount - 1) / 2)))"
+          ./tools/Invoke-SeatSweepGate.ps1 -ReportDirectory (Join-Path $env:RUNNER_TEMP 'seat-sweep') -Reproduce $reproduce
+          exit $LASTEXITCODE
+
+      # The full report below the gate in the job summary; GitHub refuses a step summary above 1 MiB, so a longer one is cut.
+      - name: Add the report to the job summary
+        if: always() && steps.sweep.conclusion != 'skipped'
+        shell: pwsh
+        run: |
+          $md = Join-Path (Join-Path $env:RUNNER_TEMP 'seat-sweep') 'seat-sweep.md'
+          if (-not (Test-Path -LiteralPath $md)) { exit 0 }
+          $text = [System.IO.File]::ReadAllText($md)
+          if ($text.Length -gt 900000) { $text = $text.Substring(0, 900000) + "`n`n... cut here: the whole report is in the seat-sweep artifact.`n" }
+          [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "`n$text`n", [System.Text.UTF8Encoding]::new($false))
+
+      # The report and the logs. The two runs (run-*.json, several hundred MB each on the whole grid) stay on the runner.
+      - name: Upload the sweep report
+        if: always() && steps.sweep.conclusion != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seat-sweep
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/seat-sweep/seat-sweep.md
+            ${{ runner.temp }}/seat-sweep/seat-sweep.json
+            ${{ runner.temp }}/seat-sweep/worker-*.log

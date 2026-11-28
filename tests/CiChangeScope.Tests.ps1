@@ -839,6 +839,62 @@ Describe 'The workflows use the scope step' {
     }
 }
 
+Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
+    BeforeAll {
+        # Comment lines dropped, as in the scope-step Describe, so a comment can neither satisfy nor break a check.
+        $script:ssText = Get-Content -LiteralPath (Join-Path $script:workflowDir 'seat-sweep.yml') -Raw
+        $script:ssCode = (@($script:ssText -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
+        $inSteps = $script:ssCode.Substring($script:ssCode.IndexOf("`n    steps:") + 1)
+        $script:ssSteps = @([regex]::Split($inSteps, '(?m)^      - ') | Select-Object -Skip 1 | ForEach-Object { '      - ' + $_ })
+        $pesterText = Get-Content -LiteralPath (Join-Path $script:workflowDir 'pester.yml') -Raw
+        $script:checkoutPin = [regex]::Match($pesterText, 'actions/checkout@[0-9a-f]{40}').Value
+        $script:uploadPin = [regex]::Match($pesterText, 'actions/upload-artifact@[0-9a-f]{40}').Value
+    }
+    It 'runs on a pull request that touches what the sweep reads: <Path>' -ForEach @(
+        @{ Path = 'scenarios/**' }, @{ Path = 'modules/**' }, @{ Path = 'data/**' }, @{ Path = 'tools/Invoke-SeatSweep.ps1' },
+        @{ Path = 'tools/Invoke-SeatSweepGate.ps1' }, @{ Path = 'tools/SeatSweep.*' }, @{ Path = 'tests/ScenarioTagScanner.psm1' }, @{ Path = '.github/workflows/seat-sweep.yml' }
+    ) {
+        $script:ssCode | Should -Match '(?m)^  pull_request:'
+        $script:ssCode.Contains("      - '$Path'") | Should -BeTrue -Because "$Path changes what a seat books or how it is compared"
+    }
+    It 'checks out the full history with the pinned checkout of the Pester workflow, and never a fork''s pull request' {
+        $script:checkoutPin | Should -Not -BeNullOrEmpty -Because 'non-vacuity: pester.yml pins its checkout'
+        $script:ssSteps[0].Contains($script:checkoutPin) | Should -BeTrue
+        $script:ssSteps[0] | Should -BeLike '*fetch-depth: 0*' -Because 'the baseline is exported from the base branch with git archive'
+        $script:ssSteps[0] | Should -BeLike '*persist-credentials: false*'
+        $script:ssCode | Should -BeLike '*if: github.event.pull_request.head.repo.full_name == github.repository*'
+        $script:ssCode | Should -BeLike '*runs-on: `[self-hosted, Windows, X64`]*'
+    }
+    It 'reads nothing but the contents, and no token or secret' {
+        $script:ssCode | Should -Match '(?ms)^permissions:\s*\n  contents: read\s*\n(?!  \S)'
+        $script:ssCode | Should -Not -BeLike '*github.token*'
+        $script:ssCode | Should -Not -BeLike '*secrets.*'
+    }
+    It 'sweeps against the base branch on every processor but one, and leaves the decision to the gate step, which runs after a failure too' {
+        $sweep = @($script:ssSteps | Where-Object { $_ -like '*id: sweep*' })
+        $sweep.Count | Should -Be 1
+        $sweep[0].Contains('./tools/Invoke-SeatSweep.ps1 -BaselineRef "origin/$env:LOA_BASE_REF"') | Should -BeTrue
+        $sweep[0] | Should -BeLike '*LOA_BASE_REF: ${{ github.base_ref }}*'
+        $sweep[0].Contains('-WorkersPerTree $workers') | Should -BeTrue
+        $sweep[0].Contains('[Environment]::ProcessorCount - 1') | Should -BeTrue
+        $sweep[0] | Should -Not -BeLike '*-WorkerPriority*' -Because 'the tool''s default, below normal, keeps the owner''s machine usable'
+        $gate = @($script:ssSteps | Where-Object { $_ -like '*./tools/Invoke-SeatSweepGate.ps1*' })
+        $gate.Count | Should -Be 1
+        $gate[0] | Should -BeLike "*if: always() && steps.sweep.conclusion != 'skipped'*"
+        $gate[0] | Should -BeLike '*exit $LASTEXITCODE*' -Because 'the gate''s exit code is the check'
+    }
+    It 'uploads the report and the logs, not the two runs of several hundred MB each' {
+        $upload = @($script:ssSteps | Where-Object { $_ -like '*actions/upload-artifact@*' })
+        $upload.Count | Should -Be 1
+        $upload[0].Contains($script:uploadPin) | Should -BeTrue
+        foreach ($f in 'seat-sweep.md', 'seat-sweep.json', 'worker-*.log') { $upload[0] | Should -BeLike "*/seat-sweep/$f*" }
+        $upload[0] | Should -Not -BeLike '*run-*'
+    }
+    It 'is plain ASCII, as the other workflows' {
+        [regex]::IsMatch($script:ssText, '[^\x00-\x7F]') | Should -BeFalse
+    }
+}
+
 Describe 'The Markdown-only skip rests on no code reading a tracked Markdown file' {
     It 'finds no code that names a tracked .md file or globs *.md, outside the fixtures of this file' {
         # A Markdown-only change skips the suite, which is only sound while nothing the suite runs reads a Markdown file
