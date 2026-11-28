@@ -576,7 +576,7 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
 Describe 'Scenario 200 -- the Entra ID P2 -> P1 downgrade in each governance evidence state' {
     BeforeAll {
         $script:egP = Get-EgPrices
-        $script:egNoPimText = "Has standalone Entra ID P2 ($([char]0x20AC)$($script:egP.P2.ToString('N2'))/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($script:egP.P1.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$(($script:egP.P2 - $script:egP.P1).ToString('N2'))/mo ($([char]0x20AC)$($script:egP.Annual.ToString('N2'))/yr)."
+        $script:egNoPimText = "Has standalone Entra ID P2 ($([char]0x20AC)$($script:egP.P2.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($script:egP.P1.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering. Savings: $([char]0x20AC)$(($script:egP.P2 - $script:egP.P1).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($script:egP.Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
         $script:egUnknownEv = New-EgEvidence -Reasons @{ AccessReviews = 'MissingScope' } -AllExcept @(@{ Feature = 'AccessReviews'; Except = @() })
     }
     It 'the fixture really prices the downgrade (non-vacuity)' {
@@ -625,7 +625,7 @@ Describe 'Scenario 200 -- the Entra ID P2 -> P1 downgrade in each governance evi
         $recs[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $recs[0].Metadata['GovernanceUnresolved'] | Should -BeTrue
         $recs[0].Text | Should -Match 'Whether this account depends on access reviews could not be assessed because the app registration has no consent to read access reviews\.'
-        $recs[0].Text | Should -Match ([regex]::Escape("would otherwise save about $([char]0x20AC)$($script:egP.Annual.ToString('N2'))/yr, and it is not counted until this can be assessed."))
+        $recs[0].Text | Should -Match ([regex]::Escape("would otherwise save about $([char]0x20AC)$($script:egP.Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr, and it is not counted until this can be assessed."))
         $recs[0].Text | Should -Not -Match 'Savings:'
         ([regex]::Matches($recs[0].Text, [regex]::Escape($script:egAzure))).Count | Should -Be 1
         $recs[0].Text.IndexOf($script:egAzure) | Should -BeGreaterThan $recs[0].Text.IndexOf('could not be assessed') -Because 'under Unknown the Azure sentence is never the only disclosure'

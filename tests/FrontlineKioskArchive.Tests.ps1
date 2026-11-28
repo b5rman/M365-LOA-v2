@@ -336,8 +336,8 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
             $ctx = New-FkaCtx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 60000
             $paid = Get-Fka080 $ctx
             $paid.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
-            $paid.Text | Should -Match "replacement license purchases cost $([char]0x20AC)$((Get-SkuMonthlyPrice 'STANDARDPACK').ToString('N2'))/mo"
-            $paid.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($saved.ToString('N2'))/mo"
+            $paid.Text | Should -Match "replacement license purchases cost $([char]0x20AC)$((Get-SkuMonthlyPrice 'STANDARDPACK').ToString('N2', [cultureinfo]::InvariantCulture))/mo"
+            $paid.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($saved.ToString('N2', [cultureinfo]::InvariantCulture))/mo"
             $paid.Text | Should -Not -Match 'complete target costs'
 
             [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
@@ -572,8 +572,8 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $rec.Metadata.FlaggedSkus | Should -Be @('EXCHANGESTANDARD')
             $rec.Metadata.ExchangeTargetSkus | Should -Be @('EXCHANGEDESKLESS')
             $rec.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
-            $rec.Text | Should -Match "Exchange Kiosk costs $([char]0x20AC)$((Get-SkuMonthlyPrice 'EXCHANGEDESKLESS').ToString('N2'))/mo as the replacement license"
-            $rec.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON').ToString('N2'))/mo"
+            $rec.Text | Should -Match "Exchange Kiosk costs $([char]0x20AC)$((Get-SkuMonthlyPrice 'EXCHANGEDESKLESS').ToString('N2', [cultureinfo]::InvariantCulture))/mo as the replacement license"
+            $rec.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON').ToString('N2', [cultureinfo]::InvariantCulture))/mo"
         }
     }
 

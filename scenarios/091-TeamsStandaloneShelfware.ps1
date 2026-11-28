@@ -185,8 +185,8 @@
             # caveat, the SharePoint attribution note and the DR-001 co-held disclosure all
             # landed after it. The notes now precede it, and $moneyLine091 is appended once,
             # after the co-held branch below. Label, figure and Savings are untouched.
-            $moneyLine091 = " Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))."
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering.$tsDeviceCaveat$spAttributionNote"
+            $moneyLine091 = " Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering.$tsDeviceCaveat$spAttributionNote"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
             # BF-146 producer stamp (batch-B class (b)). Inside the reclaim branch, which is
             # the only arm that books euros -- $tsAnnual is guaranteed positive here by the
@@ -229,7 +229,7 @@
             }
             # PR S6 -- MONEY SENTENCE LAST (same class as the reclaim arm above): the device
             # caveat trailed the per-SKU "Annual cost:" sentence and cost this card its chip.
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, $bundledClause091$tsDeviceCaveat Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2'))."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, $bundledClause091$tsDeviceCaveat Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec

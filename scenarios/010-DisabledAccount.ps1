@@ -511,7 +511,7 @@
                         # holder; naming a product would be a guess about which one bundled them.
                         "This account's licensing includes Exchange Online Plan 1 with Exchange Online Archiving, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     }
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($holdMonthly010.ToString('N2'))/mo) due to $holdOn010. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains $holdRetains010 for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($holdMonthly010.ToString('N2', [cultureinfo]::InvariantCulture))/mo) due to $holdOn010. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains $holdRetains010 for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($holdFigure010.ToString('N2', [cultureinfo]::InvariantCulture))$holdFold010."
                 } else {
                     # EX-03: ONE non-qualifying branch for every base without a hold-capable
                     # entitlement (F-series, Business Basic/Standard, O365 E1, standalone
@@ -552,7 +552,7 @@
                     # same practical guidance without claiming the agreement has been read --
                     # and the closing "Confirm reassignment terms with the licensing reseller"
                     # is where the reader is sent, so no second verify instruction is added.
-                    $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                    $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2', [cultureinfo]::InvariantCulture))$holdFold010."
                     # 2026-10-01: Exchange Online Archiving HELD but switched off. SkuInventory adds
                     # the EXCHANGE_ARCHIVE token only while no held license still provides the
                     # archive live, so a Plan-1-tier account whose archive license has it switched
@@ -570,10 +570,10 @@
                         $offMbxOne010 = $offMailbox010.Count -eq 1
                         $offMbxProvides010 = if ($offMbxOne010) { 'That plan provides' } else { 'Those plans provide' }
                         $offMbxPlans010 = if ($offMbxOne010) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on $holdOn010. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                        $rec.Text = "Account is disabled and on $holdOn010. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2', [cultureinfo]::InvariantCulture))$holdFold010."
                     } elseif ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
                         $offPlans010 = if ($offArchive010.Count -eq 1) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on $holdOn010. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                        $rec.Text = "Account is disabled and on $holdOn010. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2', [cultureinfo]::InvariantCulture))$holdFold010."
                     }
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
@@ -966,12 +966,12 @@
                     ($_ -eq 'EXCHANGEARCHIVE_ADDON') -and -not (Test-LicenseArchivePlanOff -Ctx $ctx -Tenant $tenant -Sku $_)
                 })
                 $arcPlan1Label010 = if ($arcHeldEoa010.Count -gt 0) {
-                    "Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName $arcHeldEoa010[0]) it already holds ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)"
+                    "Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName $arcHeldEoa010[0]) it already holds ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)"
                 } else {
-                    "Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)"
+                    "Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)"
                 }
                 $arcOptions010 = @(
-                    if ($exo2Price -gt 0) { @{ Cost = [decimal]$exo2Price; Label = "an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo)" } }
+                    if ($exo2Price -gt 0) { @{ Cost = [decimal]$exo2Price; Label = "an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } }
                     if ($exo1Price -gt 0 -and $eoaPrice -gt 0) { @{ Cost = [decimal]$exo1PlusEoa; Label = $arcPlan1Label010 } }
                 )
                 $arcCheapest010 = $arcOptions010 | Sort-Object { $_.Cost } | Select-Object -First 1
@@ -987,7 +987,7 @@
                         $arcCompareNames010 = @($arcCompareSkus010 | ForEach-Object { Resolve-SkuFriendlyName $_ })
                         ($arcCompareNames010[0..($arcCompareNames010.Count - 2)] -join ', ') + ' and ' + $arcCompareNames010[-1]
                     } elseif ($arcNames010.Count -eq 1) { 'license' } else { 'licenses' }
-                    " Consider $($arcCheapest010.Label), which would cost about $([char]0x20AC)$(([decimal]($arcHeldCost010 - $arcCheapest010.Cost)).ToString('N2'))/mo less than the $arcHeldWord010 it holds."
+                    " Consider $($arcCheapest010.Label), which would cost about $([char]0x20AC)$(([decimal]($arcHeldCost010 - $arcCheapest010.Cost)).ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the $arcHeldWord010 it holds."
                 } else { "" }
                 $rec.Text = "$arcLead010 $arcKeep010$arcSwitchedOff010$arcOption010"
             } else {
@@ -1004,7 +1004,7 @@
                     $arcUnknownPronoun010 = if ($arcUnknownSkus010.Count -eq 1) { 'it' } else { 'them' }
                     $arcRemoval010 = " The catalogue holds no plan data for $(Format-LicenseNameList -Skus $arcUnknownSkus010), so whether removing $arcUnknownPronoun010 would disable the archive could not be confirmed."
                 }
-                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010$arcRemoval010 To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined).$arcSwitchedOff010"
+                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010$arcRemoval010 To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined).$arcSwitchedOff010"
                 if ($arcHedged010 -and $arcUnmeasuredSkus010.Count -gt 0) {
                     $rec.Text += " Whether a held license already covers the archive could not be confirmed from the plan data collected."
                 }
@@ -1077,7 +1077,7 @@
             } elseif ($mdoHeldStandalone010) {
                 " The standalone Defender for Office 365 P1 it holds keeps that protection, and it is the only license on this account."
             } else {
-                " Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr)."
+                " Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             }
             $mdoOdNote010 = if ($mdoHeldStandalone010 -and $mdoOtherSkus010.Count -eq 0) { "" } else { $odOnlyBackupNote }
             $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection.$mdoSwap010$unpricedClause010$($ctx.MdoUpnNote)$mdoOdNote010"

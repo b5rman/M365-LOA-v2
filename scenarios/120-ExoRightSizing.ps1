@@ -275,7 +275,7 @@
                     $rec.Savings = 0; $exoConfidence = 'Review'
                 } else {
                     if (-not $archiveCapacityConfirmed120) {
-                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote. If archive capacity is later confirmed, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would be $([char]0x20AC)$($exoSavings.ToString('N2'))/mo cheaper ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr), but no savings are booked now.$dlpNote$($retentionInfo120.Note)"
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) $mbSizeLead120 $emailNote$archiveNote. If archive capacity is later confirmed, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, 50 GB mailbox) would be $([char]0x20AC)$($exoSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo cheaper ($([char]0x20AC)$($exoAnnualSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr), but no savings are booked now.$dlpNote$($retentionInfo120.Note)"
                         $rec.Savings = 0
                         $exoConfidence = 'Review'
                     } elseif ($exoDataVerified -or $holdAnswered120) {
@@ -287,7 +287,7 @@
                         # account the sweep says has no cloud mailbox, rendering it as a measured
                         # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
                         # is untouched -- the hedge branch below still needs it unconditionally.
-                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$dlpNote$($retentionInfo120.Note)"
                         $rec.Savings = $exoAnnualSavings
                     } else {
                         # RC2 (finding #43): litigation hold and auto-expanding archive state could
@@ -296,7 +296,7 @@
                         # Savings stays 0 rather than asserting the delta as a confirmed figure. The
                         # euro amount stays in prose as a conditional, matching the house pattern for
                         # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
-                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$dlpNote$($retentionInfo120.Note)"
                         $rec.Savings = 0
                         $exoConfidence = 'Review'
                     }

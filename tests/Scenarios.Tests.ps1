@@ -7267,7 +7267,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             # whole-text pin is deliberate: it is the state every pre-Task-L fixture in this
             # file lands on, so a regression that started emitting a bare or blank date would
             # fail right here. Money/Tier/Confidence above are untouched by design.
-            $expectedText = "Distribution-shape mailbox -- 0 sent / 250 received in 90d, $mbDisplay retained, and no interactive sign-in on record. The usage reports carry no activity row for this mailbox, so how recently anyone sent or read from it could not be determined. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+            $expectedText = "Distribution-shape mailbox -- 0 sent / 250 received in 90d, $mbDisplay retained, and no interactive sign-in on record. The usage reports carry no activity row for this mailbox, so how recently anyone sent or read from it could not be determined. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Text | Should -Be $expectedText
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
         }
@@ -13353,7 +13353,7 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
             $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
             $rec.Count | Should -Be 1 -Because 'the trigger is now held-OR-canonical, so every E1 spelling qualifies'
             $rec[0].Savings | Should -Be (Get-C3Annual -Source 'Office_365_E1_(no_Teams)' -Target 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
-            $rec[0].Text | Should -Match ([regex]::Escape($script:c3P['Office_365_E1_(no_Teams)'].ToString('N2'))) -Because 'the card must quote the price of the licence the user actually holds'
+            $rec[0].Text | Should -Match ([regex]::Escape($script:c3P['Office_365_E1_(no_Teams)'].ToString('N2', [cultureinfo]::InvariantCulture))) -Because 'the card must quote the price of the licence the user actually holds'
             $rec[0].Text | Should -Match 'no Teams' -Because 'the target named must follow the source Teams position'
         }
 
@@ -16620,7 +16620,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $expected205 = [math]::Round(((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') - (Get-SkuMonthlyPrice 'EXCHANGEDESKLESS')) * 12, 2)
         $expected205 | Should -BeGreaterThan 0 -Because 'non-vacuity: both price rows must resolve or this test proves nothing'
         $rec.Text | Should -BeLike "*would free approximately*"
-        $rec.Text | Should -BeLike "*$($expected205.ToString('N2'))/yr*"
+        $rec.Text | Should -BeLike "*$($expected205.ToString('N2', [cultureinfo]::InvariantCulture))/yr*"
         $rec.Text | Should -Not -BeLike '*Savings: *'
     }
 
@@ -17227,7 +17227,7 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         It 'Two-SKU user: both SkuList orders converge on the identical outcome, naming the pricier SKU (WIN10_VDA_E3, 15.12/mo)' {
             # Formatted with the same culture-sensitive 'N2' the scenario itself uses (some
             # locales render 15.12 as "15,12") so the text match is not locale-fragile.
-            $pricierPriceText = (Get-SkuMonthlyPrice 'WIN10_VDA_E3').ToString('N2')
+            $pricierPriceText = (Get-SkuMonthlyPrice 'WIN10_VDA_E3').ToString('N2', [cultureinfo]::InvariantCulture)
             $tenant = New-TestTenantContext
 
             $ctxOrderA = New-Windows215Ctx
@@ -17263,7 +17263,7 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
             # E3_VDA_only's price row missing (0.00), a naive pick could still land on it in
             # one SkuList order and silently produce nothing (the winCost -le 0 guard would
             # suppress the whole recommendation) while firing correctly in the other order.
-            $pricierPriceText = (Get-SkuMonthlyPrice 'WIN10_VDA_E3').ToString('N2')
+            $pricierPriceText = (Get-SkuMonthlyPrice 'WIN10_VDA_E3').ToString('N2', [cultureinfo]::InvariantCulture)
             $tenant = New-TestTenantContext
 
             $ctxOrderA = New-Windows215Ctx
@@ -18230,8 +18230,8 @@ Describe '220-VisioSeeded -- the SharePoint sentence words the three states of t
         $script:fcEur = [char]0x20AC
         $script:fcVisio = Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1'
         $script:fcAnnual = [math]::Round($script:fcVisio * 12, 2)
-        $script:fcHead = "Visio Plan 1 ($script:fcEur$($script:fcVisio.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app."
-        $script:fcTail = "Confirm via the Visio activity report in the admin center before acting. Annual savings: $script:fcEur$($script:fcAnnual.ToString('N2'))"
+        $script:fcHead = "Visio Plan 1 ($script:fcEur$($script:fcVisio.ToString('N2', [cultureinfo]::InvariantCulture))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app."
+        $script:fcTail = "Confirm via the Visio activity report in the admin center before acting. Annual savings: $script:fcEur$($script:fcAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
         $script:fcCover = { param([string]$Word) "Actual Visio usage is not measured by the reports this tool collects -- web diagrams can also save to OneDrive, which $Word SharePoint-only count does not cover." }
     }
 
@@ -18272,7 +18272,7 @@ Describe '220-VisioSeeded -- the SharePoint sentence words the three states of t
         $rec.Text | Should -Not -BeLike '*could not be measured*' -Because 'that is the unmeasured reading'
         $rec.Text | Should -Not -BeLike '*No SharePoint files were viewed*' -Because 'that is the measured-zero reading'
         $rec.Text | Should -BeLike '*which a SharePoint-only count does not cover*' -Because 'with no count in the lead the OneDrive sentence cannot say "this" count'
-        $rec.Text | Should -BeLike "*Annual savings: $script:fcEur$($script:fcAnnual.ToString('N2'))" -Because 'the money sentence stays LAST so the euro chip renders'
+        $rec.Text | Should -BeLike "*Annual savings: $script:fcEur$($script:fcAnnual.ToString('N2', [cultureinfo]::InvariantCulture))" -Because 'the money sentence stays LAST so the euro chip renders'
         $rec.Savings | Should -Be $script:fcAnnual
         $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 2
@@ -22114,9 +22114,9 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             # "4.30") -- compute the expected strings the same way the source does, don't
             # hardcode a period decimal separator.
             [decimal]$dgPriceExp = Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1'
-            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($dgPriceExp.ToString('N2'))/mo"))
-            $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((104.40).ToString('N2'))/yr"))
-            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((156.00).ToString('N2'))/yr"))
+            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($dgPriceExp.ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
+            $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((104.40).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
+            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((156.00).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
             # money-safety pin (text-only task -- these must be unchanged)
             $r[0].Savings | Should -Be 104.40
             $r[0].Tier | Should -Be 2
@@ -22148,9 +22148,9 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
                 # injected at 10.00/mo -> downgrade delta = (29.30-10.00)*12 = 231.60/yr.
                 # .ToString('N2') is culture-dependent (see the Visio test above) -- compute
                 # the expected strings the same way, don't hardcode a period separator.
-                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((10.00).ToString('N2'))/mo"))
-                $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((231.60).ToString('N2'))/yr"))
-                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((351.60).ToString('N2'))/yr"))
+                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((10.00).ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
+                $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((231.60).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
+                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((351.60).ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
                 # money-safety pin
                 $r[0].Savings | Should -Be 231.60
                 $r[0].Tier | Should -Be 2
@@ -23099,8 +23099,8 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             # which is what sets the amount -- is exactly what EXO would have verified. Both
             # figures therefore stay in prose while Savings books 0 until confirmed.
             $r[0].Savings | Should -Be 0
-            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan1Save.ToString('N2')) -replace '\\\.', '[.,]') -Because 'the Plan 1 figure must still render in the text even though nothing is booked'
-            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan2Save.ToString('N2')) -replace '\\\.', '[.,]')
+            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan1Save.ToString('N2', [cultureinfo]::InvariantCulture)) -replace '\\\.', '[.,]') -Because 'the Plan 1 figure must still render in the text even though nothing is booked'
+            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan2Save.ToString('N2', [cultureinfo]::InvariantCulture)) -replace '\\\.', '[.,]')
         }
 
         It 'Uses the not-worthwhile wording (no invented delta) when the Plan 2 alternative would be zero/negative, while unverified' {
@@ -25404,7 +25404,7 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $rec.Text | Should -Not -Match "mailbox's own license must be retained"
         $copilotName = Resolve-SkuFriendlyName 'Microsoft_365_Copilot'
         $expectedAnnual = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2)
-        $rec.Text | Should -Be "Shared mailbox is holding user-interactive add-on license(s) -- $copilotName -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($expectedAnnual.ToString('N2'))."
+        $rec.Text | Should -Be "Shared mailbox is holding user-interactive add-on license(s) -- $copilotName -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($expectedAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
     }
 
     It 'D3 (PR-5 task C1) chain: real 020 + 026 together -- a hold-bound shared mailbox with Copilot gets BOTH the 020 hold rec and the 026 add-on reclaim' {
@@ -30854,7 +30854,7 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Annual cost: '
             $expectedCpcAnnual = [math]::Round((Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB') * 12, 2)
-            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedCpcAnnual.ToString('N2'))"))
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedCpcAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"))
         }
 
         It '175-PowerBIReview Path 1 (:43) keeps Power BI Pro''s own annual cost, not the whole account total' {
@@ -30868,14 +30868,14 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Annual cost: '
             $expectedPbiAnnual = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
-            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedPbiAnnual.ToString('N2'))"))
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedPbiAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"))
             # Culture-independent: was a hardcoded European-format literal ("5.000,00"),
             # which is vacuously true under a period-decimal culture (en-US renders the
             # whole-account total as "5,000.00", never matching the hardcoded string, so
             # the assertion wouldn't catch the regression it exists to catch on CI). Build
             # the wrong-value string the same way the scenario would render it, under
             # whatever culture the process is actually running.
-            $rec.Text | Should -Not -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")) -Because 'must not accidentally render the whole-account 5000 total'
+            $rec.Text | Should -Not -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))")) -Because 'must not accidentally render the whole-account 5000 total'
             $rec.Savings | Should -Be 0
         }
     }
@@ -31121,7 +31121,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec | Should -Not -BeNullOrEmpty
             # Culture-independent: build the expected fragment from the same ToString('N2')
             # call the scenario itself uses, under whatever culture the process is running.
-            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")
+            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))")
             $rec.Text | Should -Match ($expectedCostFragment + '\.')
             $rec.Text | Should -Not -Match '\.\.'
         }
@@ -31144,7 +31144,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")
+            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))")
             $rec.Text | Should -Match ($expectedCostFragment + '\. Note: ')
             $rec.Text | Should -Not -Match '\.\.'
         }
@@ -31465,7 +31465,7 @@ Describe 'Task C5 -- 040-Dormant retention note drops the irrelevant April-2020 
             $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'unused license spend \('
-            $expectedAnnual = ([decimal]300).ToString('N2')
+            $expectedAnnual = ([decimal]300).ToString('N2', [cultureinfo]::InvariantCulture)
             $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$expectedAnnual/yr"))
             $rec.Text | Should -Match 'tighten access controls'
             $rec.Text | Should -Not -Match '\.\.'
@@ -31530,8 +31530,8 @@ Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prio
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
             $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
-            $e1Price = (Get-SkuMonthlyPrice 'STANDARDPACK').ToString('N2')
-            $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2')
+            $e1Price = (Get-SkuMonthlyPrice 'STANDARDPACK').ToString('N2', [cultureinfo]::InvariantCulture)
+            $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2', [cultureinfo]::InvariantCulture)
             $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$e1Price/mo"))
             $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$bbPrice/mo"))
             $rec.Text | Should -Not -Match 'candidate: E1 or Business Basic'
@@ -31565,7 +31565,7 @@ Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prio
                 $rec | Should -Not -BeNullOrEmpty
                 $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
                 $rec.Text | Should -Not -Match ([regex]::Escape("$($script:c7E1Name) ("))
-                $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2')
+                $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2', [cultureinfo]::InvariantCulture)
                 $rec.Text | Should -Match ([regex]::Escape("$($script:c7BasicName) ($([char]0x20AC)$bbPrice/mo)"))
                 $rec.Text | Should -Not -Match '\.\.'
                 $rec.Savings | Should -Be 0
@@ -36240,7 +36240,7 @@ Describe 'BF-023 -- 285 E5-to-E3 map targets the right product and family' {
         $rec.Text | Should -Not -Match 'Unattended'
         $expMonthly = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing') - (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'), 2)
         $expAnnual  = [math]::Round($expMonthly * 12, 2)
-        $rec.Text | Should -Match ([regex]::Escape($expAnnual.ToString('N2')))
+        $rec.Text | Should -Match ([regex]::Escape($expAnnual.ToString('N2', [cultureinfo]::InvariantCulture)))
     }
 
     It 'BF-023: the cross-family M5 error is corrected -- O365_w/o_Teams_Bundle_M5 is Microsoft 365 E5 and must target Microsoft 365 E3, halving an overstated delta' {
@@ -36252,8 +36252,8 @@ Describe 'BF-023 -- 285 E5-to-E3 map targets the right product and family' {
         $rec | Should -Not -BeNullOrEmpty
         $correct = [math]::Round([math]::Round((Get-SkuMonthlyPrice 'O365_w/o_Teams_Bundle_M5') - (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'), 2) * 12, 2)
         $wrong   = [math]::Round([math]::Round((Get-SkuMonthlyPrice 'O365_w/o_Teams_Bundle_M5') - (Get-SkuMonthlyPrice 'O365_w/o_Teams_Bundle_E3'), 2) * 12, 2)
-        $rec.Text | Should -Match ([regex]::Escape($correct.ToString('N2')))
-        $rec.Text | Should -Not -Match ([regex]::Escape($wrong.ToString('N2')))
+        $rec.Text | Should -Match ([regex]::Escape($correct.ToString('N2', [cultureinfo]::InvariantCulture)))
+        $rec.Text | Should -Not -Match ([regex]::Escape($wrong.ToString('N2', [cultureinfo]::InvariantCulture)))
     }
 
     It 'BF-023 regression: the genuinely Office-365 row two lines away is NOT repointed (it aliases to ENTERPRISEPREMIUM, so O365 -> O365 is correct there)' {
@@ -36264,7 +36264,7 @@ Describe 'BF-023 -- 285 E5-to-E3 map targets the right product and family' {
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
         $rec | Should -Not -BeNullOrEmpty
         $expected = [math]::Round([math]::Round((Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_E5') - (Get-SkuMonthlyPrice 'O365_w/o_Teams_Bundle_E3'), 2) * 12, 2)
-        $rec.Text | Should -Match ([regex]::Escape($expected.ToString('N2')))
+        $rec.Text | Should -Match ([regex]::Escape($expected.ToString('N2', [cultureinfo]::InvariantCulture)))
     }
 }
 
@@ -36537,7 +36537,7 @@ Describe 'cubic PR #154 -- a swap pick must not depend on SkuList order when sev
         $recA[0].Text | Should -Be $recB[0].Text
         # And the winner must be the SMALLEST-delta candidate, not merely a stable one.
         $expectedAnnual = [math]::Round([math]::Min($speDelta, $noTeamsDelta) * 12, 2)
-        $recA[0].Text | Should -Match ([regex]::Escape($expectedAnnual.ToString('N2'))) -Because 'the pick must under-commit: smallest available delta, which is what the code comment claims'
+        $recA[0].Text | Should -Match ([regex]::Escape($expectedAnnual.ToString('N2', [cultureinfo]::InvariantCulture))) -Because 'the pick must under-commit: smallest available delta, which is what the code comment claims'
     }
 }
 
@@ -36790,8 +36790,8 @@ Describe 'Batch A -- price guards and MDO policy counts' {
         $rec.Confidence | Should -Be 'High'
         $rec.Tier | Should -Be 2
         $rec.Text | Should -Not -Match 'No list price is on file'
-        $rec.Text | Should -Match ([regex]::Escape('Annual savings: ' + [char]0x20AC + $annual.ToString('N2')))
-        $rec.Text | Should -Match ([regex]::Escape([char]0x20AC + (Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM').ToString('N2') + '/mo'))
+        $rec.Text | Should -Match ([regex]::Escape('Annual savings: ' + [char]0x20AC + $annual.ToString('N2', [cultureinfo]::InvariantCulture)))
+        $rec.Text | Should -Match ([regex]::Escape([char]0x20AC + (Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM').ToString('N2', [cultureinfo]::InvariantCulture) + '/mo'))
     }
 
     It 'M365_TEAMS_PREMIUM next to Copilot with meetings organized fires AI_OVERLAP_REVIEW at Savings 0 (no AI_ADDON_OVERLAP), the figure shown for comparison and not booked' {
@@ -36807,7 +36807,7 @@ Describe 'Batch A -- price guards and MDO policy counts' {
         $monthly = Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM'
         $annual = [math]::Round($monthly * 12, 2)
         $rec.Text | Should -Not -Match 'No list price is on file'
-        $rec.Text | Should -Match ([regex]::Escape('would otherwise save about ' + [char]0x20AC + $monthly.ToString('N2') + '/mo (' + [char]0x20AC + $annual.ToString('N2') + '/yr)'))
+        $rec.Text | Should -Match ([regex]::Escape('would otherwise save about ' + [char]0x20AC + $monthly.ToString('N2', [cultureinfo]::InvariantCulture) + '/mo (' + [char]0x20AC + $annual.ToString('N2', [cultureinfo]::InvariantCulture) + '/yr)'))
         $rec.Text | Should -Match 'not booked'
         ($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }) | Should -BeNullOrEmpty
     }
@@ -36842,7 +36842,7 @@ Describe 'Batch A -- price guards and MDO policy counts' {
         $priced | Should -BeGreaterThan 0
         # The booked High branch quotes the pick's monthly figure as "(EUR N2/mo)" (100-CopilotAdoption's $tpMo),
         # so the pin is derived from the price data with the same idiom as the 58699 test, not a literal 8.70.
-        $tpMoPin = [regex]::Escape((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium').ToString('N2')) + '/mo'
+        $tpMoPin = [regex]::Escape((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium').ToString('N2', [cultureinfo]::InvariantCulture)) + '/mo'
         $orders = @(
             @('M365_TEAMS_PREMIUM', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot'),
             @('Microsoft_Teams_Premium', 'M365_TEAMS_PREMIUM', 'Microsoft_365_Copilot'),
@@ -36887,7 +36887,7 @@ Describe 'Batch A -- price guards and MDO policy counts' {
         $userAnnual   = [math]::Round((Get-SkuMonthlyPrice 'INTUNE_A') * 12, 2)
         $deviceAnnual = [math]::Round((Get-SkuMonthlyPrice 'INTUNE_A_D') * 12, 2)
         $deviceAnnual | Should -Not -Be $userAnnual -Because 'if these were equal the regression could not be observed'
-        $rec.Text | Should -Match ([regex]::Escape($deviceAnnual.ToString('N2')))
+        $rec.Text | Should -Match ([regex]::Escape($deviceAnnual.ToString('N2', [cultureinfo]::InvariantCulture)))
     }
 
     It 'BF-036 (227) source guard: the user-price fallback for the device SKU is gone' {
@@ -39946,8 +39946,8 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         $ctx.MdoCoverageNonBuiltIn = $true
         $r = Invoke-Bf107 $ctx $tenant
         $r.Count | Should -Be 1
-        $r[0].Text | Should -Match ([regex]::Escape($ownRowAddon.ToString('N2'))) -Because 'the netting must come from the row the tenant actually holds'
-        $r[0].Text | Should -Not -Match ([regex]::Escape($canonAddon.ToString('N2'))) -Because 'a canonical-first read nets an Entra ID P2 this spelling does not bundle'
+        $r[0].Text | Should -Match ([regex]::Escape($ownRowAddon.ToString('N2', [cultureinfo]::InvariantCulture))) -Because 'the netting must come from the row the tenant actually holds'
+        $r[0].Text | Should -Not -Match ([regex]::Escape($canonAddon.ToString('N2', [cultureinfo]::InvariantCulture))) -Because 'a canonical-first read nets an Entra ID P2 this spelling does not bundle'
         $r[0].Text | Should -Not -Match 'Conditional Access' -Because 'the own row carries no Entra SKU, so no CA dependency can be claimed for it'
 
         # Control: same fixture, same canonical, but NO row of its own -- proves the canonical
@@ -39957,7 +39957,7 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         $ctx2.MdoCoverageNonBuiltIn = $true
         $r2 = Invoke-Bf107 $ctx2 $tenant
         $r2.Count | Should -Be 1
-        $r2[0].Text | Should -Match ([regex]::Escape($canonAddon.ToString('N2')))
+        $r2[0].Text | Should -Match ([regex]::Escape($canonAddon.ToString('N2', [cultureinfo]::InvariantCulture)))
         $r2[0].Text | Should -Match 'Conditional Access'
     }
     It 'PART 3 (cubic P2): a PRICED suite whose bundle detail is unestablishable is routed to Review, never booked at the gross delta' {
@@ -40011,7 +40011,7 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
             $grossWouldBe = [math]::Round(($synthPrice - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)
             $grossWouldBe | Should -Not -Be ([math]::Round($synthPrice * 12, 2)) `
                 -Because 'the gross saving and the annual cost must differ, or the assertion below cannot tell them apart'
-            $r[0].Text | Should -Not -Match ([regex]::Escape($grossWouldBe.ToString('N2'))) `
+            $r[0].Text | Should -Not -Match ([regex]::Escape($grossWouldBe.ToString('N2', [cultureinfo]::InvariantCulture))) `
                 -Because 'the un-netted gross delta is exactly what an unestablishable bundle would have booked'
             $r[0].Text | Should -Not -Match 'Potential annual savings'
         } finally {
@@ -42364,8 +42364,8 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         $withClaim.Savings | Should -Be ($without.Savings - $targetAnnual) -Because 'the increment over the prior removal of the plan this route keeps'
         ($withClaim.Savings + $targetAnnual) | Should -Be $without.Savings -Because 'the two cards together come to this route, never to the whole stack'
         $withClaim.Text | Should -Match "A separate assessment puts forward removing the $([regex]::Escape((Resolve-SkuFriendlyName $Standalone))) this route keeps"
-        $withClaim.Text | Should -Match ([regex]::Escape("this route saves $([char]0x20AC)$($without.Savings.ToString('N2'))/yr on its own, so the figure above counts only the part beyond that removal."))
-        $withClaim.Text | Should -Match ([regex]::Escape("Potential savings: $([char]0x20AC)$($withClaim.Savings.ToString('N2'))/yr."))
+        $withClaim.Text | Should -Match ([regex]::Escape("this route saves $([char]0x20AC)$($without.Savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr on its own, so the figure above counts only the part beyond that removal."))
+        $withClaim.Text | Should -Match ([regex]::Escape("Potential savings: $([char]0x20AC)$($withClaim.Savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr."))
         $withClaim.Text | Should -Not -Match 'is already put forward by a separate assessment' -Because 'the target was never in the figure twice; that sentence is for the OTHER claims'
         $without.Text | Should -Not -Match 'this route keeps' -Because 'control: no claim on the target, no opposite-route sentence'
     }
@@ -42400,7 +42400,7 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         $r130 = @($res | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]
         $r130.Savings | Should -Be ($spbAnnual - $p1Annual)
         (Get-N130Tier2Sum $res) | Should -Be $spbAnnual -Because 'remove Business Premium, keep Plan 1 -- the route, never the whole stack'
-        $r130.Text | Should -Match ([regex]::Escape("this route saves $([char]0x20AC)$($spbAnnual.ToString('N2'))/yr on its own, so the figure above counts only the part beyond that removal."))
+        $r130.Text | Should -Match ([regex]::Escape("this route saves $([char]0x20AC)$($spbAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr on its own, so the figure above counts only the part beyond that removal."))
     }
 
     It 'THE OPPOSITE ROUTE on a HEDGED card -- <Case>: the ending follows the arithmetic, not the zero the hedge booked' -TestCases @(
@@ -42425,8 +42425,8 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         @($res | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -eq $p1Annual }).Count | Should -Be 1 -Because 'vacuity guard: the claim on the kept plan must exist'
         $r130 = @($res | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]
         $r130.Savings | Should -Be 0 -Because "non-vacuity: this case is the hedge arm ($Case)"
-        $r130.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$(($spbAnnual - $p1Annual).ToString('N2'))/yr")) -Because 'the hedge quotes the increment as conditional prose'
-        $r130.Text | Should -Match ([regex]::Escape("this route saves $([char]0x20AC)$($spbAnnual.ToString('N2'))/yr on its own, so the figure above counts only the part beyond that removal."))
+        $r130.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$(($spbAnnual - $p1Annual).ToString('N2', [cultureinfo]::InvariantCulture))/yr")) -Because 'the hedge quotes the increment as conditional prose'
+        $r130.Text | Should -Match ([regex]::Escape("this route saves $([char]0x20AC)$($spbAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr on its own, so the figure above counts only the part beyond that removal."))
         $r130.Text | Should -Not -Match 'saves at least as much' -Because 'the removal saves 42.00 and this route 229.20'
         $r130.Text | Should -Not -Match 'Potential savings' -Because 'no booking voice beside a zero booking'
     }
@@ -42462,7 +42462,7 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         }
         $r = & $script:n130S130.Evaluate $ctx $prior $script:n130Tenant
         $r.Savings | Should -Be 0
-        $r.Text | Should -Match ([regex]::Escape("that removal saves at least as much as this route's $([char]0x20AC)$($mdoAnnual.ToString('N2'))/yr, so no savings are counted here."))
+        $r.Text | Should -Match ([regex]::Escape("that removal saves at least as much as this route's $([char]0x20AC)$($mdoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr, so no savings are counted here."))
         $r.Text | Should -Not -Match 'Potential savings' -Because 'no booking voice beside a zero booking'
         $r.Text | Should -Not -Match 'the figure above counts only' -Because 'the booked ending must not appear on a card that books nothing'
     }
@@ -42513,7 +42513,7 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         # The whole sentence, byte for byte -- the amount, BOTH names, the order between them
         # and the ending. The hold keeps Plan 2, so the two claims are exactly the difference
         # and the card takes its "covers the whole difference" fork.
-        $expected = " The $([char]0x20AC)$($claimedAnnual.ToString('N2'))/yr for $firstName; $secondName is already put forward by a separate assessment and covers the whole difference, so no savings are counted here."
+        $expected = " The $([char]0x20AC)$($claimedAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr for $firstName; $secondName is already put forward by a separate assessment and covers the whole difference, so no savings are counted here."
         $r.Text | Should -Match ([regex]::Escape($expected))
         $r.Savings | Should -Be 0 -Because 'both claims are netted out, and the card still has to be shown'
     }
@@ -42596,7 +42596,7 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         $fork = if ($Diverges) { 'does not establish the same retained archive coverage or the same target' } else { 'contradicts the Exchange-only premise' }
         $r.Text | Should -Match $fork -Because 'vacuity guard: this seat must reach the fork the case is named for'
         $gross = [math]::Round(($ctx.MonthlyCost - $script:n130P1) * 12, 2)
-        $shown = "$([char]0x20AC)$($gross.ToString('N2'))/yr"
+        $shown = "$([char]0x20AC)$($gross.ToString('N2', [cultureinfo]::InvariantCulture))/yr"
         $r.Text | Should -BeLike "*$shown*" -Because 'the comparison figure is the whole-stack difference, with none of 120 taken out'
         $r.Savings | Should -Be 0 -Because 'both forks book nothing; only the rendered comparison figure is at stake here'
     }
@@ -45760,7 +45760,7 @@ Describe 'Wave 1 / BF-084a -- 185 threads the held Windows spelling (behaviour-n
                     $script:minimalSkuData.MonthlyPrices['WIN10_PRO_ENT_SUB']
         $expected = [math]::Round([math]::Round($alaCarte - $script:minimalSkuData.MonthlyPrices['SPE_E3'], 2) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Match ([regex]::Escape($alaCarte.ToString('N2')))
+        $rec.Text | Should -Match ([regex]::Escape($alaCarte.ToString('N2', [cultureinfo]::InvariantCulture)))
         # The stamp names the three licences whose euros this figure consumes -- the Windows
         # member must be the spelling the seat actually holds, not a constant.
         $stamped = @($rec.Metadata.FlaggedSkus) | Sort-Object
@@ -45778,7 +45778,7 @@ Describe 'Wave 1 / BF-084a -- 185 threads the held Windows spelling (behaviour-n
                     $script:minimalSkuData.MonthlyPrices['WIN10_VDA_E5']
         $expected = [math]::Round([math]::Round($alaCarte - $script:minimalSkuData.MonthlyPrices['SPE_E5'], 2) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Match ([regex]::Escape($alaCarte.ToString('N2')))
+        $rec.Text | Should -Match ([regex]::Escape($alaCarte.ToString('N2', [cultureinfo]::InvariantCulture)))
         $stamped = @($rec.Metadata.FlaggedSkus) | Sort-Object
         ($stamped -join ',') | Should -Be 'EMSPREMIUM,ENTERPRISEPREMIUM,WIN10_VDA_E5'
     }
@@ -47049,11 +47049,11 @@ Describe 'Wave 4 / BF-116 -- 185 nets 070 claims out of its own stack, and the c
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\185-BundleConsolidation.ps1" -Raw
         $src.Length | Should -BeGreaterThan 10000 -Because 'non-vacuity: 185 must actually have been read'
         # Four priced equations (E3 no-Teams / E3 / E5 no-Teams / E5) print the gross figure.
-        ([regex]::Matches($src, [regex]::Escape('= $([char]0x20AC)$($grossAlaCarte185.ToString(''N2''))/mo.'))).Count | Should -Be 4
+        ([regex]::Matches($src, [regex]::Escape('= $([char]0x20AC)$($grossAlaCarte185.ToString(''N2'', [cultureinfo]::InvariantCulture))/mo.'))).Count | Should -Be 4
         # No priced equation still prints the netted $alaCarte.
-        ([regex]::Matches($src, [regex]::Escape('= $([char]0x20AC)$($alaCarte.ToString(''N2''))/mo.'))).Count | Should -Be 0
+        ([regex]::Matches($src, [regex]::Escape('= $([char]0x20AC)$($alaCarte.ToString(''N2'', [cultureinfo]::InvariantCulture))/mo.'))).Count | Should -Be 0
         # The two zero cards still describe the netted remainder with the netted figure.
-        ([regex]::Matches($src, [regex]::Escape('What is left after that exclusion is $([char]0x20AC)$($alaCarte.ToString(''N2''))/mo'))).Count | Should -Be 2
+        ([regex]::Matches($src, [regex]::Escape('What is left after that exclusion is $([char]0x20AC)$($alaCarte.ToString(''N2'', [cultureinfo]::InvariantCulture))/mo'))).Count | Should -Be 2
         # The gross capture precedes each mutation (two sites), and the mutation count is unchanged.
         $captures = [regex]::Matches($src, '\$grossAlaCarte185 = \[decimal\]\$alaCarte')
         $mutations = [regex]::Matches($src, '\$alaCarte = \[math\]::Max\(\[decimal\]0, \[decimal\]\$alaCarte - \[decimal\]\$netting185\.Monthly\)')
@@ -47904,7 +47904,7 @@ Describe 'BF-132 -- 050 right-size deltas exclude the retained Cloud PC licence'
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'CPC_E_2C_4GB_128GB'))) `
             -Because 'the reader has to know WHICH licence the figure leaves on the account'
-        $rec.Text | Should -Match ([regex]::Escape("($([char]0x20AC)$($cpc.ToString('N2'))/mo) is excluded from the savings figure"))
+        $rec.Text | Should -Match ([regex]::Escape("($([char]0x20AC)$($cpc.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is excluded from the savings figure"))
         # The card already tells the reader the target "meets Cloud PC prerequisites" -- the
         # money must agree with that sentence, and the disclosure is what makes the pair legible.
         $rec.Text | Should -Match 'meets Cloud PC prerequisites'
@@ -47927,7 +47927,7 @@ Describe 'BF-132 -- 050 right-size deltas exclude the retained Cloud PC licence'
         $rec.Metadata['NoActRightsizeSave'] | Should -Be $expected
         # The inline per-month figure is rendered separately from the annual one, so it has to
         # move with it or the same sentence contradicts itself.
-        $rec.Text | Should -Match ([regex]::Escape("Potential savings: $([char]0x20AC)$(([math]::Round($suite - $e1, 2)).ToString('N2'))/mo"))
+        $rec.Text | Should -Match ([regex]::Escape("Potential savings: $([char]0x20AC)$(([math]::Round($suite - $e1, 2)).ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'CPC_B_2C_4RAM_128GB')))
         $rec.Text | Should -Match 'is excluded from the savings figure'
     }
@@ -50968,7 +50968,7 @@ Describe 'BF-153 -- 150 never quotes EUR 0.00 for a Cloud PC with no price row' 
         $monthly = Get-SkuMonthlyPrice $script:bf153Priced
         $annual  = [math]::Round($monthly * 12, 2)
         $eur = [char]0x20AC
-        $expected = "Windows 365 Enterprise 2 vCPU 8 GB 128 GB ($eur$($monthly.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity. Activity: last Entra sign-in 2025-03-01 (30 days ago). The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $eur$($annual.ToString('N2'))."
+        $expected = "Windows 365 Enterprise 2 vCPU 8 GB 128 GB ($eur$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity. Activity: last Entra sign-in 2025-03-01 (30 days ago). The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $eur$($annual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $rec.Text | Should -BeExactly $expected
         $rec.Confidence | Should -Be 'High'
         $rec.Savings | Should -Be $annual
@@ -50984,7 +50984,7 @@ Describe 'BF-153 -- 150 never quotes EUR 0.00 for a Cloud PC with no price row' 
         $rec.Confidence | Should -Be 'Review' -Because 'a partial figure cannot carry High confidence'
         $rec.Text | Should -Match 'not in the price catalogue' -Because 'the unpriced configuration must be disclosed beside the partial figure'
         $priced = Get-SkuMonthlyPrice $script:bf153Priced
-        $rec.Text | Should -Match ([regex]::Escape($priced.ToString('N2'))) -Because 'the /mo figure is the priced-only subtotal'
+        $rec.Text | Should -Match ([regex]::Escape($priced.ToString('N2', [cultureinfo]::InvariantCulture))) -Because 'the /mo figure is the priced-only subtotal'
     }
 
     It 'Priced Cloud PC control: the no-usage-row active card is byte-identical to the pre-BF-153 text' {
@@ -50992,7 +50992,7 @@ Describe 'BF-153 -- 150 never quotes EUR 0.00 for a Cloud PC with no price row' 
         $monthly = Get-SkuMonthlyPrice $script:bf153Priced
         $annual  = [math]::Round($monthly * 12, 2)
         $eur = [char]0x20AC
-        $expected = "Windows 365 Enterprise 2 vCPU 8 GB 128 GB ($eur$($monthly.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and no measured Exchange, Teams, or OneDrive activity was found either. Activity: last Entra sign-in 2025-03-01 (30 days ago). Consider whether the Cloud PC assignment is still needed. Annual cost: $eur$($annual.ToString('N2'))."
+        $expected = "Windows 365 Enterprise 2 vCPU 8 GB 128 GB ($eur$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is provisioned but no connection data was returned for this user, and no measured Exchange, Teams, or OneDrive activity was found either. Activity: last Entra sign-in 2025-03-01 (30 days ago). Consider whether the Cloud PC assignment is still needed. Annual cost: $eur$($annual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $rec.Text | Should -BeExactly $expected
         $rec.Confidence | Should -Be 'Medium'
         $rec.Savings | Should -Be $annual
@@ -51402,7 +51402,7 @@ Describe 'BF-150d -- 195 F-series base detection is held-OR-canonical' {
         $heldAddOnCost      = [math]::Round(40 - (Get-SkuMonthlyPrice $held), 2)
         $canonicalAddOnCost = [math]::Round(40 - (Get-SkuMonthlyPrice 'SPE_F1'), 2)
         $heldAddOnCost | Should -Not -Be $canonicalAddOnCost -Because 'the two prices must differ or this test cannot tell them apart'
-        $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($heldAddOnCost.ToString('N2'))/mo in add-ons"))
+        $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($heldAddOnCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo in add-ons"))
     }
 
     It 'BF-150d control: bare SPE_F1 is unchanged' {
@@ -53290,7 +53290,7 @@ Describe 'BF-161 -- the under-10-hours Cloud PC card never quotes a fabricated E
         $rec.Confidence | Should -Be 'Medium'
         $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') - (Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB')) * 12, 2)
         $rec.Savings | Should -Be $expectedDelta
-        $rec.Text | Should -Match ([regex]::Escape("($($script:b161Eur)$((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB').ToString('N2'))/mo)"))
+        $rec.Text | Should -Match ([regex]::Escape("($($script:b161Eur)$((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB').ToString('N2', [cultureinfo]::InvariantCulture))/mo)"))
         $rec.Text | Should -Match 'Downsizing to the smallest'
         $rec.Text | Should -Match 'reclaiming the Cloud PC entirely'
         $rec.Text | Should -Match ([regex]::Escape("Annual cost: $($script:b161Eur)"))
@@ -54173,7 +54173,7 @@ Describe 'FU-15 -- 050-NoActivity right-size arms on an unread Microsoft 365 App
             $rec.Text | Should -Match 'would free approximately'
             $rec.Text | Should -Not -Match 'Potential savings'
             # The figure itself is still shown, so the reader can act once the report is back.
-            $rec.Text | Should -Match ([regex]::Escape($healthy.Savings.ToString('N2')))
+            $rec.Text | Should -Match ([regex]::Escape($healthy.Savings.ToString('N2', [cultureinfo]::InvariantCulture)))
         }
 
         It 'D5 HATCH: the exact-zero NoActRightsizeSave is stamped, so OutputWriter cannot fall back to the full AnnualCost' {
@@ -54211,7 +54211,7 @@ Describe 'FU-15 -- 050-NoActivity right-size arms on an unread Microsoft 365 App
             $rec.Text | Should -Match 'the Microsoft 365 Apps usage report was not collected'
             $rec.Text | Should -Match 'would free approximately'
             $rec.Text | Should -Not -Match 'Potential savings'
-            $rec.Text | Should -Match ([regex]::Escape($healthy.Savings.ToString('N2')))
+            $rec.Text | Should -Match ([regex]::Escape($healthy.Savings.ToString('N2', [cultureinfo]::InvariantCulture)))
         }
 
         It 'D5 HATCH: the exact-zero NoActRightsizeSave is stamped' {
@@ -55890,7 +55890,7 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             # The euro figure itself, derived the way the scenario derives it (never a
             # hardcoded literal -- ToString('N2') follows the current culture).
             $full = [math]::Round((Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD') * 12, 2)
-            $t | Should -Match ([regex]::Escape($full.ToString('N2')))
+            $t | Should -Match ([regex]::Escape($full.ToString('N2', [cultureinfo]::InvariantCulture)))
         }
 
         It 'FACTS: the unclaimed co-held Basic disclosure keeps its practical-action wording' {
@@ -55968,7 +55968,7 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             # Rebaselined (cubic round 2 on PR #200): the digit-anchored capture leaves the
             # sentence period OUTSIDE the badge, so punctuated sites render the same badge
             # spelling as unpunctuated ones.
-            (& $script:s4Chip $rendered) | Should -Be "Potential annual savings: $([char]0x20AC)$($rec.Savings.ToString('N2'))"
+            (& $script:s4Chip $rendered) | Should -Be "Potential annual savings: $([char]0x20AC)$($rec.Savings.ToString('N2', [cultureinfo]::InvariantCulture))"
             # The position stays load-bearing: the very same sentence one note short of the
             # end is NOT chipped, which is why the S4 ordering fix had to come first.
             (& $script:s4Chip ($rendered + ' Verify the entitlement before acting.')) | Should -BeNullOrEmpty
@@ -57304,7 +57304,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             # not build; the ordering is the whole change.
             $src = Get-Content "$script:scenarioDir\150-CloudPcUtilization.ps1" -Raw
             $src | Should -Match ([regex]::Escape('"$cpcMixedNote Annual cost:')) -Because 'the disclosure precedes the figure'
-            $src | Should -Not -Match ([regex]::Escape("Annual cost: `$(\[char\]0x20AC)`$(`$cpcAnnualCost.ToString('N2')).`$cpcMixedNote"))
+            $src | Should -Not -Match ([regex]::Escape("Annual cost: `$(\[char\]0x20AC)`$(`$cpcAnnualCost.ToString('N2', [cultureinfo]::InvariantCulture)).`$cpcMixedNote"))
             # Non-vacuity: the tail really is the last thing every branch emits.
             ([regex]::Matches($src, '\$cpcCostTail"')).Count | Should -BeGreaterThan 4 -Because 'the cost tail closes each branch, so its internal order is what the renderer sees'
         }
@@ -57373,7 +57373,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
                 $rec.Tag | Should -Be 'FRONTLINE'
                 $rec.Tier | Should -Be 2
                 ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'SPE_E5'
-                $rec.Text | Should -Match ([regex]::Escape($expected.ToString('N2'))) `
+                $rec.Text | Should -Match ([regex]::Escape($expected.ToString('N2', [cultureinfo]::InvariantCulture))) `
                     -Because 'the annual figure is stated in prose on every shape, booked or not'
             }
         }
@@ -57831,9 +57831,9 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             # The two renderers escape the euro as \u20AC (JS); the PowerShell tool
             # interpolates $eur. Both spellings are ASCII in source -- the repo's own rule --
             # so the needles below are literal source text, not rendered output.
-            @{ File = 'M365-Heatmap.ps1';                 RelPath = 'postprocess\M365-Heatmap.ps1';         Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
-            @{ File = 'M365-RemediationPlan.ps1';         RelPath = 'postprocess\M365-RemediationPlan.ps1'; Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
-            @{ File = 'tools\Measure-AssessmentText.ps1'; RelPath = 'tools\Measure-AssessmentText.ps1';     Needle = '(Potential annual savings:\s*$eur[\d.,]*\d(?:/yr)?)' }
+            @{ File = 'M365-Heatmap.ps1';                 RelPath = 'postprocess\M365-Heatmap.ps1';         Needle = '(Potential annual savings:\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))*\d(?:\/yr)?)' }
+            @{ File = 'M365-RemediationPlan.ps1';         RelPath = 'postprocess\M365-RemediationPlan.ps1'; Needle = '(Potential annual savings:\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))*\d(?:\/yr)?)' }
+            @{ File = 'tools\Measure-AssessmentText.ps1'; RelPath = 'tools\Measure-AssessmentText.ps1';     Needle = '(Potential annual savings:\s*$eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))*\d(?:/yr)?)' }
         ) {
             $src = Get-Content -LiteralPath (Join-Path $script:pasRepo $RelPath) -Raw
             # -match on the boolean rather than Should -Match on the file: a failed
@@ -57860,7 +57860,7 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             $m.Chip | Should -Not -BeNullOrEmpty -Because "$Tag books money, so its figure must render as a badge"
             $m.Chip | Should -Match 'Potential annual savings:'
             # The badge carries the figure the card actually books (culture-aware N2).
-            $m.Chip | Should -Match ([regex]::Escape($rec.Savings.ToString('N2')))
+            $m.Chip | Should -Match ([regex]::Escape($rec.Savings.ToString('N2', [cultureinfo]::InvariantCulture)))
             $m.Body | Should -Not -Match 'Potential annual savings:' -Because 'the chipped sentence leaves the bullet list'
         }
     }
@@ -57990,7 +57990,7 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             $rec.Text | Should -Match 'Potential annual savings:'
             $m = & $script:pasAmount $rec.Text
             $m.Chip | Should -Not -BeNullOrEmpty
-            $m.Chip | Should -Match ([regex]::Escape((120).ToString('N2')))
+            $m.Chip | Should -Match ([regex]::Escape((120).ToString('N2', [cultureinfo]::InvariantCulture)))
         }
     }
 }
@@ -59589,7 +59589,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $chip = & $script:atxChip (& $script:atxRendered $rec.Text)
             $chip | Should -Not -BeNullOrEmpty -Because 'the whole point of the reorder is that the badge renders'
             $chip | Should -Match '^Potential savings: '
-            $chip | Should -Match ([regex]::Escape($rec.Savings.ToString('N2')))
+            $chip | Should -Match ([regex]::Escape($rec.Savings.ToString('N2', [cultureinfo]::InvariantCulture)))
         }
 
         It 'the corroborating-zero note also precedes the figure, and the badge still renders' {
@@ -59735,8 +59735,8 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             # amount in the /mo slot, which a whole-text pin did not catch.
             $cmp = ([regex]::Match($rec.Text, 'Removing Teams Premium would otherwise save about.*?legitimate Premium use\.')).Value
             $cmp | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the comparison sentence must be locatable'
-            $cmp | Should -Match ([regex]::Escape("$($tpMo.ToString('N2'))/mo"))
-            $cmp | Should -Match ([regex]::Escape("$($tpYr.ToString('N2'))/yr"))
+            $cmp | Should -Match ([regex]::Escape("$($tpMo.ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
+            $cmp | Should -Match ([regex]::Escape("$($tpYr.ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
         }
 
         It 'CONTROL (BF-050): the unpriced Teams Premium arm is untouched -- no figure, no badge' {
@@ -61684,7 +61684,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         # never that the protocols work only against a licensed mailbox.
         $fm[0].Text | Should -Match ([regex]::Escape('which needs a licensed account to sign in, and puts forward a single Exchange Online plan instead.'))
         $fm[0].Text | Should -Not -Match 'works only against a licensed mailbox'
-        $fm[0].Text | Should -Match ([regex]::Escape("The two routes add up: the assessment before this one already counts $eur$($prior.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur$(($annual - $prior).ToString('N2'))/yr of $eur$($annual.ToString('N2'))/yr) is counted here."))
+        $fm[0].Text | Should -Match ([regex]::Escape("The two routes add up: the assessment before this one already counts $eur$($prior.ToString('N2', [cultureinfo]::InvariantCulture))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur$(($annual - $prior).ToString('N2', [cultureinfo]::InvariantCulture))/yr of $eur$($annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) is counted here."))
         $fm[0].Text | Should -Match '(?<=[.!?])\s+The two routes add up' -Because 'bullet-splitter contract: the arithmetic is its own sentence'
         $fm[0].Text | Should -Not -Match 'shown for comparison only' -Because 'the remainder is booked now, so the comparison-only voice must not stay behind'
     }
@@ -61726,7 +61726,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r.Count | Should -Be 1 -Because 'the card stays, never a return'
         $r[0].Savings | Should -Be 0
         $r[0].Confidence | Should -Be 'Review'
-        $r[0].Text | Should -Match ([regex]::Escape("The assessment before this one already counts the whole licence cost the conversion would free ($([char]0x20AC)$(([decimal]$ctx.AnnualCost).ToString('N2'))/yr), so nothing further is counted here."))
+        $r[0].Text | Should -Match ([regex]::Escape("The assessment before this one already counts the whole licence cost the conversion would free ($([char]0x20AC)$(([decimal]$ctx.AnnualCost).ToString('N2', [cultureinfo]::InvariantCulture))/yr), so nothing further is counted here."))
         $r[0].Text | Should -Not -Match 'The two routes add up'
     }
 
@@ -61758,7 +61758,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $booked.Count | Should -Be 1 -Because 'non-vacuity: exactly one other earlier card books'
         $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fm.Count | Should -Be 1
-        $fm[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]$booked[0].Savings).ToString('N2'))/yr of the licence cost"))
+        $fm[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]$booked[0].Savings).ToString('N2', [cultureinfo]::InvariantCulture))/yr of the licence cost"))
         $fm[0].Text | Should -Not -Match 'the assessment before this one already counts'
     }
 
@@ -61783,7 +61783,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r = @(& $s135.Evaluate $ctx $priors (New-LrTenant -Data '') | Where-Object { $_ })
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be ([decimal]$ctx.AnnualCost - 130) -Because 'both booked Tier-2 cards are netted, and nothing else'
-        $r[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]130).ToString('N2'))/yr of the licence cost")) -Because 'two earlier cards read in the plural'
+        $r[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]130).ToString('N2', [cultureinfo]::InvariantCulture))/yr of the licence cost")) -Because 'two earlier cards read in the plural'
     }
 
     It '135''s dormant branch drops "appears to exist only to forward email" beside a booked replacement, and keeps it without one -- <Case>' -ForEach @(
@@ -62207,7 +62207,7 @@ Describe 'Opposite Exchange routes PR 1 -- 260 keeps Business Premium where Busi
         $base[0].Tier | Should -Be 2
         $base[0].Text | Should -Match ([regex]::Escape($script:hg260HoldLead))
         $base[0].Text | Should -Not -Match 'Potential annual savings:'
-        $base[0].Text | Should -Match ([regex]::Escape("Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($script:hg260Full.ToString('N2'))$($script:hg260NotBooked)"))
+        $base[0].Text | Should -Match ([regex]::Escape("Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($script:hg260Full.ToString('N2', [cultureinfo]::InvariantCulture))$($script:hg260NotBooked)"))
         (& $script:atxAmount $base[0].Text).Chip | Should -BeNullOrEmpty -Because 'a card that books nothing must not render a euro badge'
         $sentences = @(& $script:atxSentences $base[0].Text)
         @($sentences | Where-Object { $_.StartsWith($script:hg260HoldLead) }).Count | Should -Be 1 -Because 'the hedge is its own bullet'
@@ -62255,7 +62255,7 @@ Describe 'Opposite Exchange routes PR 1 -- 260 keeps Business Premium where Busi
         $base[0].Confidence | Should -Be 'Review'
         $base[0].Text | Should -Match ([regex]::Escape($script:hg260SizeLead))
         $base[0].Text | Should -Not -Match ([regex]::Escape($script:hg260HoldLead)) -Because 'the hold state was collected here; only the archive size is open'
-        $base[0].Text | Should -Match ([regex]::Escape("Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($script:hg260Full.ToString('N2'))$($script:hg260NotBooked)"))
+        $base[0].Text | Should -Match ([regex]::Escape("Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($script:hg260Full.ToString('N2', [cultureinfo]::InvariantCulture))$($script:hg260NotBooked)"))
         (& $script:atxAmount $base[0].Text).Chip | Should -BeNullOrEmpty
     }
 
@@ -62269,7 +62269,7 @@ Describe 'Opposite Exchange routes PR 1 -- 260 keeps Business Premium where Busi
         $netted = [math]::Round($script:hg260Full - ((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12), 2)
         $netted | Should -BeLessThan $script:hg260Full -Because 'non-vacuity: the precaution must move the figure'
         $base[0].Text | Should -Match 'as a precaution'
-        $base[0].Text | Should -Match ([regex]::Escape("worth about $([char]0x20AC)$($netted.ToString('N2'))$($script:hg260NotBooked)"))
+        $base[0].Text | Should -Match ([regex]::Escape("worth about $([char]0x20AC)$($netted.ToString('N2', [cultureinfo]::InvariantCulture))$($script:hg260NotBooked)"))
     }
 }
 
@@ -63611,7 +63611,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             # Zero-fork conditional voice, never the booking voice at 0 -- and the figure
             # in prose is the exact price-derived delta, not a hand-typed number.
             $delta = [math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
-            $r[0].Text | Should -Match ([regex]::Escape("The downgrade would otherwise save about $([char]0x20AC)$($delta.ToString('N2'))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."))
+            $r[0].Text | Should -Match ([regex]::Escape("The downgrade would otherwise save about $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."))
             $r[0].Text | Should -Not -Match 'Potential annual savings:'
             $r[0].Savings | Should -Be 0
         }
@@ -63921,7 +63921,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Match '50 Teams actions, 12 OneDrive actions'
             $r[0].Text | Should -Match 'no savings are booked here -- review what the account actually needs'
             $delta130 = [math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
-            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($delta130.ToString('N2'))/yr -- shown for comparison only and not booked here"))
+            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($delta130.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here"))
             $r[0].Text | Should -Not -Match 'Potential savings:'
             $r[0].Savings | Should -Be 0
         }
@@ -63934,7 +63934,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
             $delta130p2 = [math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2)
-            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($delta130p2.ToString('N2'))/yr -- shown for comparison only and not booked here"))
+            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($delta130p2.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here"))
             $r[0].Text | Should -Not -Match 'Potential savings:'
         }
 
@@ -67149,7 +67149,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Text | Should -Match 'The viewed workspace runs on Fabric F64 or higher'
         $rec.Text | Should -Not -Match 'All 1 viewed workspace'
         $rec.Text | Should -Not -Match 'workspace\(s\)'
-        $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+        $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."))
     }
 
     It 'Blocks the downgrade when one viewed workspace is not on qualifying capacity' {
@@ -67407,7 +67407,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # The money sentence is REPLACED, not merely unbooked: a savings line beside Savings=0
         # is the contradiction this fix exists to remove.
         $rec.Text | Should -Not -Match 'Potential annual savings'
-        $rec.Text | Should -Match ([regex]::Escape("Annual cost: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+        $rec.Text | Should -Match ([regex]::Escape("Annual cost: $script:pbiEur$($script:pbiProAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."))
     }
 
     It 'Control: the SAME viewer on a complete log still books the reclaim at Medium' {
@@ -68097,7 +68097,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Text | Should -Not -Match ([regex]::Escape($script:c2OldHedge)) -Because 'the "could move ... if" hedge is replaced once the condition is confirmed'
             $rec.Text | Should -Not -Match 'could not be traced'
             $rec.Text | Should -Not -Match 'worth confirming'
-            $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+            $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."))
         }
 
         It 'The lift needs a COMPLETE workspace inventory: $false keeps Medium and the hedge, and so does an ABSENT key' {
@@ -68139,7 +68139,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Text | Should -Match ([regex]::Escape($script:c2Confirmed)) -Because 'the model check itself was measured and is stated'
             $rec.Text | Should -Match ([regex]::Escape('The activity log for this run was truncated, so the view-only role and the workspace set could not be confirmed.'))
             $rec.Text | Should -Not -Match 'Potential annual savings'
-            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $script:pbiEur$($script:pbiProAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."))
             # Control: the same rows, map and inventory on a COMPLETE log lift to High -- the
             # truncation is the one thing holding this card at Review/0.
             $ctl = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ConfirmedTenant -Complete $true)
@@ -68196,7 +68196,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $expected = 'This account only viewed Power BI content in the last 28 days.' +
                 ' The viewed workspace runs on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro.' +
                 " $script:c2OldHedge" +
-                " Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."
+                " Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $shapes = @(
                 @{ Name = 'empty map (the fixture default)'; Tenant = (New-Pbi176FreeViewerTenant) }
             )
@@ -69643,7 +69643,7 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             $r.Savings | Should -Be $ctx.AnnualCost -Because 'the whole license is removed, so the figure is the stack cost and the savings cap cannot trim it'
             $r.Metadata.FlaggedSkus | Should -Be @('PBI_PREMIUM_PER_USER')
             $r.Text | Should -Match 'No Power BI activity was recorded for this account in the last 27 days\.'
-            $r.Text | Should -Match "Potential annual savings: $($script:eur178t)$([regex]::Escape($script:ppu178Annual.ToString('N2')))\.$"
+            $r.Text | Should -Match "Potential annual savings: $($script:eur178t)$([regex]::Escape($script:ppu178Annual.ToString('N2', [cultureinfo]::InvariantCulture)))\.$"
             # Both options (095's convention): the rung below is named, with its price.
             $r.Text | Should -Match 'a Power BI Pro license \('
             $r.Text | Should -Match 'covers content on shared capacity'
@@ -69800,7 +69800,7 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             $r.Text | Should -Match 'The one workspace this account used is not a Premium Per User workspace\.'
             $r.Text | Should -Match 'Premium Per User is only required to work in Premium Per User workspaces\.'
             $r.Text | Should -Match 'On shared capacity a Power BI Pro license is sufficient\.'
-            $r.Text | Should -Match "Potential annual savings: $($script:eur178t)$([regex]::Escape($script:delta178Annual.ToString('N2')))\.$"
+            $r.Text | Should -Match "Potential annual savings: $($script:eur178t)$([regex]::Escape($script:delta178Annual.ToString('N2', [cultureinfo]::InvariantCulture)))\.$"
         }
 
         It 'States the current-capacity-mode assumption on EVERY TO_PRO card' -ForEach @(
@@ -70507,7 +70507,7 @@ Describe 'Run 20260903_100239 B1 -- 080 FRONTLINE_RESCUE: a Business-family sour
             $tgtName = Resolve-SkuFriendlyName $Tgt; $tgtPrice = Get-SkuMonthlyPrice $Tgt
             $quota = Get-MailboxQuotaGB -SkuData $script:minimalSkuData -Skus @($Tgt)
             $net = [math]::Round(($srcPrice - $tgtPrice) * 12, 2)
-            return "Has $srcName ($([char]0x20AC)$($srcPrice.ToString('N2'))/mo) but only uses web/mobile apps. $tgtName supports ${quota} GB mailbox + 50 GB archive, and the active archive is measured at 100 MB, which is within the under-50-GB gate. The complete target costs $([char]0x20AC)$($tgtPrice.ToString('N2'))/mo. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($srcPrice - $tgtPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($net.ToString('N2'))/yr)."
+            return "Has $srcName ($([char]0x20AC)$($srcPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $tgtName supports ${quota} GB mailbox + 50 GB archive, and the active archive is measured at 100 MB, which is within the under-50-GB gate. The complete target costs $([char]0x20AC)$($tgtPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($srcPrice - $tgtPrice, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($net.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
         }
         function script:Get-B1Rescue {
             param($Ctx, $Tenant)
@@ -70652,11 +70652,11 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
         # control below must render it byte-identically.
         $script:b2MasterOptions = {
             $p2 = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'; $p1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'; $eoa = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
-            "Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($script:b2Eur$($p2.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2')) + $script:b2Eur$($eoa.ToString('N2')) = $script:b2Eur$(($p1 + $eoa).ToString('N2'))/mo combined)."
+            "Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($script:b2Eur$($p2.ToString('N2', [cultureinfo]::InvariantCulture))/mo) or Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2', [cultureinfo]::InvariantCulture)) + $script:b2Eur$($eoa.ToString('N2', [cultureinfo]::InvariantCulture)) = $script:b2Eur$(($p1 + $eoa).ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)."
         }
         $script:b2P1EoaLabel = {
             $p1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'; $eoa = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
-            "Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2')) + $script:b2Eur$($eoa.ToString('N2')) = $script:b2Eur$(($p1 + $eoa).ToString('N2'))/mo combined)"
+            "Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2', [cultureinfo]::InvariantCulture)) + $script:b2Eur$($eoa.ToString('N2', [cultureinfo]::InvariantCulture)) = $script:b2Eur$(($p1 + $eoa).ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)"
         }
     }
 
@@ -70712,7 +70712,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             $delta | Should -BeGreaterThan 0
             foreach ($mb in @(554.8, 53.9)) {
                 $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB') -Mb $mb -MdoScope -Disabled @('MCOSTANDARD')) (New-B2ArchiveTenant -Disabled @('MCOSTANDARD'))
-                $rec.Text | Should -BeExactly "$(& $script:b2Lead $mb) The $(Resolve-SkuFriendlyName 'SPB') it holds licenses that archive. Keeping that license keeps the archive. Consider $(& $script:b2P1EoaLabel), which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the license it holds."
+                $rec.Text | Should -BeExactly "$(& $script:b2Lead $mb) The $(Resolve-SkuFriendlyName 'SPB') it holds licenses that archive. Keeping that license keeps the archive. Consider $(& $script:b2P1EoaLabel), which would cost about $script:b2Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the license it holds."
                 $rec.Text | Should -Not -Match 'Plan 2 \('
                 $rec.Text | Should -Not -Match 'Removing the license'
             }
@@ -70727,7 +70727,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
                 $delta | Should -BeGreaterOrEqual 1 -Because 'the option renders only at or above the EUR 1.00/mo floor'
                 $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @($src)) (New-B2ArchiveTenant)
                 $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName $src) it holds licenses that archive. Keeping that license keeps the archive."))
-                $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the license it holds."))
+                $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the license it holds."))
             }
         }
         It 'Plan 1 + the Archiving add-on held together: both are named, plural wording, and NO option (the held pair IS the cheapest archive-capable stack)' {
@@ -70763,7 +70763,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             $delta = [decimal]((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON')) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
             $delta | Should -BeGreaterThan 0
             $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
-            $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the licenses it holds."))
+            $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the licenses it holds."))
         }
         It 'PRICE GUARD: with the archiving add-on unpriced the option falls back to the priced Plan 2; with both options unpriced there is no option at all' {
             $origEoa = $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE']
@@ -70772,7 +70772,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
                 $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE'] = 0
                 $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
                 $delta = [decimal](Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
-                $rec.Text | Should -Match ([regex]::Escape("Consider an Exchange Online Plan 2 ($script:b2Eur$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2'))/mo), which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less"))
+                $rec.Text | Should -Match ([regex]::Escape("Consider an Exchange Online Plan 2 ($script:b2Eur$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2', [cultureinfo]::InvariantCulture))/mo), which would cost about $script:b2Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less"))
                 $rec.Text | Should -Not -Match 'Archiving add-on'
                 $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
                 $rec2 = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
@@ -71059,7 +71059,7 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
             $card = (Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant))[0]
             # The smaller-step sentence is advisory (CodeRabbit PR #248): offered for
             # consideration, never stated as the step to take.
-            $expected = "No Power BI activity was recorded for this account in the last 27 days. Consider whether its Power BI Pro and Premium Per User licenses are still needed. Consider whether removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step. Potential annual savings: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2'))."
+            $expected = "No Power BI activity was recorded for this account in the last 27 days. Consider whether its Power BI Pro and Premium Per User licenses are still needed. Consider whether removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step. Potential annual savings: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $card.Text | Should -BeExactly $expected
             $card.Text | Should -Not -Match 'covers content'
             $card.Text | Should -Not -Match 'appears removable'
@@ -71099,10 +71099,10 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
             $overlap | Should -Not -BeNullOrEmpty
             $toPro | Should -Not -BeNullOrEmpty
             # Captured from the pre-B4 tree on this exact fixture and re-derived from prices.
-            $overlap.Text | Should -BeExactly "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $($script:b4Eur)$($script:b4ProAnnual.ToString('N2'))"
+            $overlap.Text | Should -BeExactly "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $($script:b4Eur)$($script:b4ProAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
             $overlap.Savings | Should -Be $script:b4ProAnnual
             $overlap.Metadata.FlaggedSkus | Should -Be @('POWER_BI_PRO')
-            $toPro.Text | Should -BeExactly "This account only viewed Power BI content in the last 27 days. The one workspace this account used is not a Premium Per User workspace. Premium Per User is only required to work in Premium Per User workspaces. On shared capacity a Power BI Pro license is sufficient. This reading uses each workspace's current capacity mode. Consider whether the Premium Per User license can be released, leaving the Power BI Pro license this account already holds. Potential annual savings: $($script:b4Eur)$($script:b4Delta.ToString('N2'))."
+            $toPro.Text | Should -BeExactly "This account only viewed Power BI content in the last 27 days. The one workspace this account used is not a Premium Per User workspace. Premium Per User is only required to work in Premium Per User workspaces. On shared capacity a Power BI Pro license is sufficient. This reading uses each workspace's current capacity mode. Consider whether the Premium Per User license can be released, leaving the Power BI Pro license this account already holds. Potential annual savings: $($script:b4Eur)$($script:b4Delta.ToString('N2', [cultureinfo]::InvariantCulture))."
             $toPro.Savings | Should -Be $script:b4Delta
             $toPro.Metadata.FlaggedSkus | Should -Be @('PBI_PREMIUM_PER_USER')
             # And the two figures are different euros that still sum to the stack minus one Pro.
@@ -71209,7 +71209,7 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
             $card.Tag | Should -Be 'PBI_PPU_SHELFWARE'
             $card.Savings | Should -Be 0 -Because 'a truncated log books nothing'
             ($null -eq $card.Metadata -or -not $card.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
-            $expected = "No Power BI activity was recorded for this account in the 12 days read before the collection was cut short. The activity log for this run was truncated, so absence of use cannot be confirmed. Consider verifying in the Power BI admin usage metrics before acting. The annual cost includes its Power BI Pro license. Annual cost: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2'))."
+            $expected = "No Power BI activity was recorded for this account in the 12 days read before the collection was cut short. The activity log for this run was truncated, so absence of use cannot be confirmed. Consider verifying in the Power BI admin usage metrics before acting. The annual cost includes its Power BI Pro license. Annual cost: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $card.Text | Should -BeExactly $expected
             (& $script:atxAmount $card.Text).Chip | Should -Match 'Annual cost' -Because 'the disclosure is its own sentence, so the cost note keeps its badge'
         }
@@ -71217,7 +71217,7 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
         It 'CONTROL: the PPU-only truncated card carries no Pro sentence and prices the PPU alone' {
             $card = & $script:b4s178.Evaluate (New-B4Ctx -SkuList @('PBI_PREMIUM_PER_USER')) @{} (New-B4Tenant -Complete $false)
             $card.Text | Should -Not -Match 'includes its Power BI Pro'
-            $card.Text | Should -Match ([regex]::Escape("Annual cost: $($script:b4Eur)$($script:b4PpuAnnual.ToString('N2')).") + '$')
+            $card.Text | Should -Match ([regex]::Escape("Annual cost: $($script:b4Eur)$($script:b4PpuAnnual.ToString('N2', [cultureinfo]::InvariantCulture)).") + '$')
         }
 
         It 'the add-on-only leg is byte-untouched: Pro + add-on with no events keeps its own wording' {
@@ -71506,7 +71506,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
         $script:t4MasterOutOfBand = {
             param([int]$Receive, [decimal]$Annual)
             $mdo = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE'); $mdoYr = [math]::Round($mdo * 12, 2); $net = [math]::Round($Annual - $mdoYr, 2)
-            "No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in. The receive-only profile (0 sent, $Receive received, no other workload activity) matches a mailbox used only to receive mail. Received mail alone does not set Exchange's last-activity date; only sending or reading does, so the date of last real use is unknown. Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $script:t4Eur$($Annual.ToString('N2'))/yr). Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($script:t4Eur$($mdo.ToString('N2'))/mo, $script:t4Eur$($mdoYr.ToString('N2'))/yr), netting approximately $script:t4Eur$($net.ToString('N2'))/yr. Workload activity (last 90d): 0 emails sent, $Receive received; Teams 0; OneDrive 0; SharePoint 0."
+            "No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in. The receive-only profile (0 sent, $Receive received, no other workload activity) matches a mailbox used only to receive mail. Received mail alone does not set Exchange's last-activity date; only sending or reading does, so the date of last real use is unknown. Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $script:t4Eur$($Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr). Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($script:t4Eur$($mdo.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $script:t4Eur$($mdoYr.ToString('N2', [cultureinfo]::InvariantCulture))/yr), netting approximately $script:t4Eur$($net.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Workload activity (last 90d): 0 emails sent, $Receive received; Teams 0; OneDrive 0; SharePoint 0."
         }
 
         # -- B7: 050's add-on-only arm (a support-account seat: M365_F1_COMM, signed in 8 days ago,
@@ -71612,7 +71612,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             $inb = Get-T4Band (New-T4BandCtx -Skus @('SPB') -Monthly 19.10 -Days 40 -Receive 3 -Mb 2)
             $inb.Text | Should -Match ('^' + [regex]::Escape((& $script:t4BandLead 40)) + 'No interactive sign-in on record')
             $inb.Text | Should -Not -Match 'free the license'
-            $inb.Text | Should -Not -Match ([regex]::Escape("$script:t4Eur$(([decimal]229.20).ToString('N2'))"))
+            $inb.Text | Should -Not -Match ([regex]::Escape("$script:t4Eur$(([decimal]229.20).ToString('N2', [cultureinfo]::InvariantCulture))"))
             $out = Get-T4Band (New-T4BandCtx -Skus @('SPB') -Monthly 19.10 -Days 400 -Receive 3 -Mb 2)
             $out.Text | Should -BeExactly (& $script:t4MasterOutOfBand -Receive 3 -Annual ([decimal]229.20))
         }
@@ -71758,7 +71758,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
         It 'CONTROL: a suite-only holder (MDO via the suite) keeps the pre-T4 replacement sentence and netting byte for byte' {
             $rec = Get-T4Mdo (New-T4MdoCtx @('SPE_E3') -Monthly 33.33 -Mb 5000)
             $mdo = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
-            $rec.Text | Should -BeExactly "$script:t4MdoLead Consider replacing with a standalone Defender for Office 365 P1 add-on ($script:t4Eur$($mdo.ToString('N2'))/mo, $script:t4Eur$($script:t4MdoAnnual.ToString('N2'))/yr)."
+            $rec.Text | Should -BeExactly "$script:t4MdoLead Consider replacing with a standalone Defender for Office 365 P1 add-on ($script:t4Eur$($mdo.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $script:t4Eur$($script:t4MdoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             $rec.Savings | Should -Be ([math]::Round([decimal]399.96 - $script:t4MdoAnnual, 2))
         }
         It 'the OneDrive removal warning follows the removal advice: kept beside "the other licenses", dropped when nothing is removed, kept on the replacement arm' {
@@ -71796,7 +71796,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
                 $delta = [decimal](Get-SkuMonthlyPrice $src) - $script:t4OptionCost
                 $delta | Should -BeGreaterOrEqual 1
                 $rec = Get-T4Archive (New-T4ArchiveCtx @($src))
-                $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:t4Eur$($delta.ToString('N2'))/mo less than the license it holds."))
+                $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:t4Eur$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the license it holds."))
             }
         }
         It 'SOURCE: the floor is one named decimal constant, read by the option gate' {
@@ -72489,8 +72489,8 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
         # touches ONLY the shape where a 020 retain card is present.
         $script:dtwoEuro  = [char]0x20AC
         $script:dtwoLead  = 'Shared Mailbox is holding a premium user suite (Microsoft 365 Business Premium). Non-human accounts typically do not require productivity suites.'
-        $script:dtwoMoney = " Potential savings: $($script:dtwoEuro)$($script:dtwoExpectedSavings.ToString('N2'))/yr."
-        $script:dtwoExo2  = "$($script:dtwoEuro)$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2'))"
+        $script:dtwoMoney = " Potential savings: $($script:dtwoEuro)$($script:dtwoExpectedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+        $script:dtwoExo2  = "$($script:dtwoEuro)$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2', [cultureinfo]::InvariantCulture))"
     }
 
     Context 'The archive cause -- 020 names a cheaper second license, so 025 may point at it' {
@@ -72540,7 +72540,7 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
             # ONE clause, NO second price: 020 carries both figures already, and a second
             # figure here is the restatement this fix removes.
             ([regex]::Matches($t, 'Plan 1 \+ Archiving')).Count | Should -Be 1
-            $t | Should -Not -Match ([regex]::Escape("$($script:dtwoEuro)$((Get-SkuMonthlyPrice 'EXCHANGESTANDARD').ToString('N2'))"))
+            $t | Should -Not -Match ([regex]::Escape("$($script:dtwoEuro)$((Get-SkuMonthlyPrice 'EXCHANGESTANDARD').ToString('N2', [cultureinfo]::InvariantCulture))"))
         }
 
         It 'PRICE-GUARDED: the cheaper-option claim is a real price comparison, not an assertion' {
@@ -82600,7 +82600,7 @@ Describe '025-NonHumanPremium -- compliance netting' {
         # own Its below) is the one that demotes, which is 260's BF-140 case.
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Match ([regex]::Escape('Exchange Online Plan 2 does not include Defender for Office 365 coverage (MDO P1), so replacing it costs'))
-        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$($script:mnMdo.ToString('N2'))/mo"))
+        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$($script:mnMdo.ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
         @([regex]::Matches($rec.Text, [regex]::Escape($script:mnMeasuredNeedle))).Count | Should -Be 1
         $rec.Text | Should -Not -Match 'Conditional Access' -Because 'this seat is in no CA scope'
         $rec.Text | Should -Not -Match 'precaution'
@@ -82626,7 +82626,7 @@ Describe '025-NonHumanPremium -- compliance netting' {
         $rec.Savings | Should -Be $script:mnNetCa
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Match ([regex]::Escape('Exchange Online Plan 2 does not include Conditional Access (Entra ID P1), so replacing it costs'))
-        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$($script:mnCa.ToString('N2'))/mo"))
+        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$($script:mnCa.ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
         $rec.Text | Should -Not -Match 'Defender for Office 365'
     }
 
@@ -82635,7 +82635,7 @@ Describe '025-NonHumanPremium -- compliance netting' {
         $rec.Savings | Should -Be $script:mnNetBoth
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Match ([regex]::Escape('does not include Conditional Access (Entra ID P1) and Defender for Office 365 coverage (MDO P1), so replacing them costs'))
-        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$(($script:mnCa + $script:mnMdo).ToString('N2'))/mo"))
+        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$(($script:mnCa + $script:mnMdo).ToString('N2', [cultureinfo]::InvariantCulture))/mo"))
         @([regex]::Matches($rec.Text, [regex]::Escape($script:mnMeasuredNeedle))).Count | Should -Be 1 -Because 'one sentence for both legs, not one each'
     }
 
@@ -83713,7 +83713,7 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $script:nuArcLead = 'Account is disabled and converted to a shared mailbox (1000 MB) with an active in-place archive. A provisioned archive was detected, but its used size was not measured.'
             $script:nuArcOptions = {
                 $p2 = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'; $p1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'; $eoa = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
-                "To maintain archive access, consider an Exchange Online Plan 2 ($script:nuEur$($p2.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($script:nuEur$($p1.ToString('N2')) + $script:nuEur$($eoa.ToString('N2')) = $script:nuEur$(($p1 + $eoa).ToString('N2'))/mo combined)."
+                "To maintain archive access, consider an Exchange Online Plan 2 ($script:nuEur$($p2.ToString('N2', [cultureinfo]::InvariantCulture))/mo) or Exchange Online Plan 1 + Archiving add-on ($script:nuEur$($p1.ToString('N2', [cultureinfo]::InvariantCulture)) + $script:nuEur$($eoa.ToString('N2', [cultureinfo]::InvariantCulture)) = $script:nuEur$(($p1 + $eoa).ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)."
             }
             $script:nuArcNoData = { param([string]$Names, [string]$Pronoun) "The catalogue holds no plan data for $Names, so whether removing $Pronoun would disable the archive could not be confirmed." }
         }
@@ -84128,7 +84128,7 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $sentences = @(& $script:atxSentences $rec.Text)
             $money = @($sentences | Where-Object { $_ -cmatch '^Annual savings if conversion proceeds:' })
             $money.Count | Should -Be 1 -Because 'the money line is one sentence'
-            $money[0] | Should -BeExactly "Annual savings if conversion proceeds: $eur$($script:nuE3Annual.ToString('N2')) (no list price is on file for $($script:nuDynName), so it is not counted in this figure)."
+            $money[0] | Should -BeExactly "Annual savings if conversion proceeds: $eur$($script:nuE3Annual.ToString('N2', [cultureinfo]::InvariantCulture)) (no list price is on file for $($script:nuDynName), so it is not counted in this figure)."
             @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because 'the full stop is what keeps the callout out of the money line'
             @($sentences | Where-Object { $_ -match 'list price' }).Count | Should -Be 1 -Because 'no sentence of its own carries the disclosure'
             $sentences.Count | Should -Be @(& $script:atxSentences $alone.Text).Count -Because 'the disclosure adds no sentence to the card'
@@ -84449,7 +84449,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             UnknownReach    = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
-        function script:Get-LbPriceText { $script:lbEur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2') + '/mo' }
+        function script:Get-LbPriceText { $script:lbEur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' }
         function script:Get-LbSentence {
             param([Parameter(Mandatory)][string]$Kind, [string]$Target = 'Microsoft 365 Business Standard', [string]$Price = '')
             if (-not $Price) { $Price = Get-LbPriceText }
@@ -84469,7 +84469,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
         function script:Expand-LbText {
             param([Parameter(Mandatory)][AllowEmptyString()][string]$Template)
             $t = $Template.Replace('<EUR>', $script:lbEur)
-            return [regex]::Replace($t, '\{n:(\d+(?:\.\d+)?)\}', { param($m) ([decimal]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)).ToString('N2') })
+            return [regex]::Replace($t, '\{n:(\d+(?:\.\d+)?)\}', { param($m) ([decimal]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)).ToString('N2', [cultureinfo]::InvariantCulture) })
         }
         function script:Get-LbPin {
             param([Parameter(Mandatory)][string]$Name)
@@ -84669,7 +84669,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             $card[0].Confidence | Should -BeExactly $Confidence
             $card[0].Tier | Should -Be 2
             $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-base' -Mam (Get-LbSentence $Kind))
-            (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + $script:lbGross260.ToString('N2')) -Because 'the booked figure still wears its badge'
+            (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + $script:lbGross260.ToString('N2', [cultureinfo]::InvariantCulture)) -Because 'the booked figure still wears its badge'
             $card[0].Text | Should -Not -Match '(?i)\bunused\b|every user'
         }
 
@@ -84707,7 +84707,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 $anchor = ' If the security and device management features are not planned,'
                 $template = $template.Replace($anchor, (Get-LbSentence 'Netted').Replace($script:lbEur, '<EUR>') + $anchor)
                 $card[0].Text | Should -BeExactly (Expand-LbText $template)
-                (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + ([decimal]37.20).ToString('N2'))
+                (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + ([decimal]37.20).ToString('N2', [cultureinfo]::InvariantCulture))
             }
         }
 
@@ -84800,7 +84800,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             $card[0].Confidence | Should -BeExactly 'Review'
             $card[0].Tier | Should -Be 2
             $card[0].Text | Should -BeExactly (Get-LbExpected260 -Pin 'p260-base' -Mam (Get-LbSentence $Kind) -Money 'conditional')
-            $card[0].Text | Should -BeLike ('*' + $script:lbEur + $script:lbGross260.ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+            $card[0].Text | Should -BeLike ('*' + $script:lbEur + $script:lbGross260.ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.')
             $card[0].Text | Should -Not -Match 'Potential annual savings'
             (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
             $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
@@ -84867,7 +84867,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
                 $card[0].Savings | Should -Be 0
-                $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + ([decimal]37.20).ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+                $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + ([decimal]37.20).ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.')
                 $card[0].Text | Should -BeLike '*Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1*'
             }
         }
@@ -84883,7 +84883,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                     $card[0].Savings | Should -Be 0
                     $card[0].Confidence | Should -BeExactly 'Review'
                     $card[0].Text | Should -BeLike '*The archive size was not measured this run*' -Because 'non-vacuity: the archive hedge is the arm in play'
-                    $card[0].Text | Should -BeLike ('*Once the archive is confirmed to fit, this downgrade would be worth about ' + $script:lbEur + ([decimal]$case.Figure).ToString('N2') + '/yr -- shown for comparison only, not booked here.') -Because "evidence $($case.Evidence)"
+                    $card[0].Text | Should -BeLike ('*Once the archive is confirmed to fit, this downgrade would be worth about ' + $script:lbEur + ([decimal]$case.Figure).ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.') -Because "evidence $($case.Evidence)"
                     (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
                 }
             }
@@ -84943,7 +84943,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             $card[0].Tier | Should -Be 2
             $card[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
             $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-plain' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Netted') -Money 'figure' -Figure $script:lbNet255)
-            (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + $script:lbNet255.ToString('N2'))
+            (Get-LbChip $card[0].Text) | Should -BeExactly ('Potential annual savings: ' + $script:lbEur + $script:lbNet255.ToString('N2', [cultureinfo]::InvariantCulture))
             # reached through an all-users policy too
             $viaAllUsers = @(Get-Lb255Card (New-LbSeat255 -Evidence 'AllUsers'))
             $viaAllUsers.Count | Should -Be 1
@@ -85071,7 +85071,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             $card[0].Tier | Should -Be 2
             $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
             $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-plain' -Replace $script:lbZ255 -With (Get-LbDevicesNone $Kind) -Money 'conditional')
-            $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + $script:lbGross255.ToString('N2') + '/yr -- shown for comparison only, not booked here.')
+            $card[0].Text | Should -BeLike ('*this downgrade would be worth about ' + $script:lbEur + $script:lbGross255.ToString('N2', [cultureinfo]::InvariantCulture) + '/yr -- shown for comparison only, not booked here.')
             $card[0].Text | Should -Not -Match 'Potential annual savings'
             (Get-LbChip $card[0].Text) | Should -BeNullOrEmpty
             $card[0].Text | Should -Not -Match '(?i)\bunused\b|every user'
@@ -85150,7 +85150,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
                 $card[0].Savings | Should -Be 0
-                $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-exo' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Zero' -Price ($script:lbEur + ([decimal]35.00).ToString('N2') + '/mo')) -Money 'drop')
+                $card[0].Text | Should -BeExactly (Get-LbExpected255 -Pin 'p255-exo' -Replace $script:lbZ255 -With (Get-LbDevicesNone 'Zero' -Price ($script:lbEur + ([decimal]35.00).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Money 'drop')
                 $card[0].Text | Should -Not -Match 'freeing|\bfrees?\b|Potential annual savings'
             }
         }
@@ -85538,7 +85538,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
         function script:Expand-R2Text {
             param([Parameter(Mandatory)][AllowEmptyString()][string]$Template)
             $t = $Template.Replace('<EUR>', $script:r2Eur)
-            return [regex]::Replace($t, '\{n:(\d+(?:\.\d+)?)\}', { param($m) ([decimal]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)).ToString('N2') })
+            return [regex]::Replace($t, '\{n:(\d+(?:\.\d+)?)\}', { param($m) ([decimal]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)).ToString('N2', [cultureinfo]::InvariantCulture) })
         }
         function script:Get-R2Pin {
             param([Parameter(Mandatory)][string]$Name)
@@ -85598,7 +85598,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             UnknownReach     = ' No Intune-enrolled devices were found for this account, and Intune app protection policies exist in this tenant, but whether one applies to this account could not be established because their assignments or group members were only partly read. Rerun before acting on this downgrade.'
             UnknownSurvivor  = ' No Intune-enrolled devices were found for this account, and Intune app protection policies could not be read this run, but another license on this account keeps providing Intune after this downgrade.'
         }
-        function script:Get-R2Price { $script:r2Eur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2') + '/mo' }
+        function script:Get-R2Price { $script:r2Eur + ([decimal](Get-SkuMonthlyPrice 'INTUNE_A')).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' }
         function script:Get-R2Sentence {
             param([Parameter(Mandatory)][string]$Kind, [string]$Target = 'Exchange Online (Plan 1)', [string]$Price = '')
             if (-not $Price) { $Price = Get-R2Price }
@@ -85987,7 +85987,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             @{ Name = 'Intune Plan 1 has no list price'; Prices = @{ INTUNE_A = $null }; Kind = 'NoPrice' }
         ) {
             Use-R2Prices -Prices $Prices -Body {
-                $price = if ($Kind -eq 'Zero') { $script:r2Eur + ([decimal]35.00).ToString('N2') + '/mo' } else { '' }
+                $price = if ($Kind -eq 'Zero') { $script:r2Eur + ([decimal]35.00).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' } else { '' }
                 $card = @(Invoke-R2One 'E3_TO_E1' (New-R2Seat255 -Ca -Mdo -Evidence 'Covered'))
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
@@ -86009,7 +86009,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $card[0].Text | Should -BeLike '*compliance add-on cost (*/mo) has been netted out of the savings figure below.*'
             if ($Money -eq 'figure') {
                 $net = (Get-R2Pin 'p255-scoped').Savings - 12 * [decimal](Get-SkuMonthlyPrice 'INTUNE_A')
-                $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $net.ToString('N2') + '.')
+                $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $net.ToString('N2', [cultureinfo]::InvariantCulture) + '.')
             } else {
                 $card[0].Text | Should -BeExactly (Get-R2Expected255 -Pin 'p255-scoped' -Replace $script:r2Z255 -With (Get-R2DevicesNone $Kind) -Money $Money)
             }
@@ -86048,7 +86048,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                     $card[0].Savings | Should -Be $pinned.Savings
                     $card[0].Confidence | Should -BeExactly $(if ($Conf -eq 'keep') { $pinned.Confidence } else { $Conf })
                     $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence $Kind) -Mode keep)
-                    $chip | Should -BeExactly ('Potential annual savings: ' + $script:r2Eur + $pinned.Savings.ToString('N2'))
+                    $chip | Should -BeExactly ('Potential annual savings: ' + $script:r2Eur + $pinned.Savings.ToString('N2', [cultureinfo]::InvariantCulture))
                     (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
                 }
                 'net' {
@@ -86057,7 +86057,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                     $card[0].Savings | Should -Be $net
                     $card[0].Confidence | Should -BeExactly 'Review'
                     $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Netted') -Mode figure -Figures @{ ($pinned.Savings.ToString('F2', $script:r2Inv)) = $net.ToString('F2', $script:r2Inv) })
-                    $chip | Should -BeExactly ('Potential annual savings: ' + $script:r2Eur + $net.ToString('N2'))
+                    $chip | Should -BeExactly ('Potential annual savings: ' + $script:r2Eur + $net.ToString('N2', [cultureinfo]::InvariantCulture))
                     (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp
                 }
                 'withhold' {
@@ -86226,11 +86226,11 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])
                 $card[0].Savings | Should -Be 0
-                $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $planOneNet.ToString('N2') + ' NOTE: *')
+                $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $planOneNet.ToString('N2', [cultureinfo]::InvariantCulture) + ' NOTE: *')
                 $card[0].Text | Should -BeLike '*downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.'
                 $card[0].Text | Should -Not -BeLike '*annual saving approximately*' -Because 'the Plan 2 figure the deduction consumed is not quoted'
-                $card[0].Text | Should -Not -BeLike ('*' + ([decimal]125.64).ToString('N2') + '*') -Because 'nor is the Plan 2 figure before the deduction'
-                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-spb-exounv' -Mam (Get-R2Sentence 'Netted' -Price ($script:r2Eur + ([decimal]12).ToString('N2') + '/mo')) -Mode figure -Figures @{ '166.44' = '22.44' } -Wording @{ ' could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) --' = ' could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference --' })
+                $card[0].Text | Should -Not -BeLike ('*' + ([decimal]125.64).ToString('N2', [cultureinfo]::InvariantCulture) + '*') -Because 'nor is the Plan 2 figure before the deduction'
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-spb-exounv' -Mam (Get-R2Sentence 'Netted' -Price ($script:r2Eur + ([decimal]12).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Mode figure -Figures @{ '166.44' = '22.44' } -Wording @{ ' could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) --' = ' could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference --' })
             }
         }
 
@@ -86282,7 +86282,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $card[0].Confidence | Should -BeExactly 'Review'
                 $card[0].Tier | Should -Be 2
                 $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card that books nothing reserves no licence'
-                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Zero' -Price ($script:r2Eur + ([decimal]100).ToString('N2') + '/mo')) -Mode review)
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin $Pin -Mam (Get-R2Sentence 'Zero' -Price ($script:r2Eur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Mode review)
                 $card[0].Text | Should -Not -Match 'Potential annual savings|(?i)\bsaves\b|\bfrees?\b|\bfreeing\b'
                 (Get-R2Chip $card[0].Text) | Should -BeNullOrEmpty -Because 'a card that books nothing and quotes no figure wears no euro badge (not a savings label, not the holder''s annual cost either)'
                 $card[0].Text | Should -Not -BeLike '*Annual cost*'
@@ -86310,7 +86310,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                     @{ Pin = 'p256-e3-noactdata'; Seat = { New-R2Seat256 -NoActivationsData -Evidence 'Covered' } }
                 )) {
                 foreach ($variant in @(
-                        @{ Kind = 'Zero'; Prices = @{ INTUNE_A = 100.00 }; Price = ($script:r2Eur + ([decimal]100).ToString('N2') + '/mo') }
+                        @{ Kind = 'Zero'; Prices = @{ INTUNE_A = 100.00 }; Price = ($script:r2Eur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo') }
                         @{ Kind = 'NoPrice'; Prices = @{ INTUNE_A = $null }; Price = '' }
                     )) {
                     Use-R2Prices -Prices $variant.Prices -Body {
@@ -86334,7 +86334,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $card[0].Savings | Should -BeOfType ([decimal])
                 $card[0].Savings | Should -Be 0
                 $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
-                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-exounv' -Mam (Get-R2Sentence 'Zero' -Price ($script:r2Eur + ([decimal]100).ToString('N2') + '/mo')) -Mode review `
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-exounv' -Mam (Get-R2Sentence 'Zero' -Price ($script:r2Eur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Mode review `
                     -Wording @{ 'so its replacement cost has been netted out of the figure as a precaution.' = 'so its replacement cost has been netted out of what this downgrade would be worth as a precaution.' } `
                     -Rest ' NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified.')
                 $card[0].Text | Should -Not -BeLike '*Annual cost*'
@@ -86551,7 +86551,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $priced[0].Text | Should -BeLike '*would cost at least as much as this downgrade would be worth.*' -Because 'non-vacuity: a measured saving the deduction consumes'
                 $unpriced = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('M365EDU_A3_FACULTY') -Evidence 'Covered'))
                 $unpriced[0].Text | Should -Not -BeLike '*would be worth*'
-                $unpriced[0].Text | Should -BeLike ('*keeping it after this downgrade would need Intune Plan 1 (' + $script:r2Eur + ([decimal]100).ToString('N2') + '/mo).')
+                $unpriced[0].Text | Should -BeLike ('*keeping it after this downgrade would need Intune Plan 1 (' + $script:r2Eur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo).')
             }
         }
 
@@ -86763,8 +86763,8 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             (Get-R2Stamp $card[0]) | Should -BeExactly $pinned.Stamp -Because 'the blocker keeps the stamp master gives it'
             $card[0].Text | Should -BeExactly (Get-R2ExpectedCpc -Mam (Get-R2Sentence $Mam) -Figure $Figure -Net $net.ToString('F2', $script:r2Inv))
             if ($Figure -eq 'net') {
-                $card[0].Text | Should -Not -BeLike ('*' + (Get-R2CpcFigure).ToString('N2') + '*') -Because 'a figure quoted for a COVERED account is the figure after the deduction'
-                $card[0].Text | Should -BeLike ('*could free approximately ' + $script:r2Eur + $net.ToString('N2') + '/yr.*')
+                $card[0].Text | Should -Not -BeLike ('*' + (Get-R2CpcFigure).ToString('N2', [cultureinfo]::InvariantCulture) + '*') -Because 'a figure quoted for a COVERED account is the figure after the deduction'
+                $card[0].Text | Should -BeLike ('*could free approximately ' + $script:r2Eur + $net.ToString('N2', [cultureinfo]::InvariantCulture) + '/yr.*')
             }
         }
 
@@ -86773,7 +86773,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             @{ Name = 'NoPrice'; Kind = 'NoPrice'; Prices = @{ INTUNE_A = $null } }
         ) {
             Use-R2Prices -Prices $Prices -Body {
-                $cost = if ($Kind -eq 'Zero') { $script:r2Eur + ([decimal]100).ToString('N2') + '/mo' } else { '' }
+                $cost = if ($Kind -eq 'Zero') { $script:r2Eur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo' } else { '' }
                 $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Skus @('SPE_E3', 'CPC_E_2C_8GB_128GB') -Cpc -Evidence 'Covered'))
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])

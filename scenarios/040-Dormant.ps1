@@ -795,7 +795,7 @@
             # The spend sentence quotes the card's figure, so once the claim has run it quotes the figure the row books: "included in this
             # figure" in the sentence that follows would otherwise point at an amount that does not hold the licence. On an admin whose only
             # licence is a Dynamics one it is the claimed price (a claimed card has a figure to name).
-            $admSpendClause = if ($rec2.Savings -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($rec2.Savings.ToString('N2'))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
+            $admSpendClause = if ($rec2.Savings -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($rec2.Savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
             # The Dynamics 365 sentence follows the spend sentence it qualifies (its own figure is inline there, never last and never
             # a badge): ahead of it, the spend sentence's "This" would point at the Dynamics license instead of the dormant account.
             $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$adminUnassessed040$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
@@ -900,17 +900,17 @@
                     # the excluded-from-scope figure. KEEP BYTE-TWINNED with the same clause
                     # in 030-NeverSignedIn.ps1 (a test pins the two substrings equal).
                     # Text-only -- Savings/Tier/Confidence unchanged.
-                    $reclaimOption = "if not, conversion frees about $([char]0x20AC)$($netB.ToString('N2'))/yr with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr) retaining MDO policy scope, or $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr if the mailbox leaves that scope"
+                    $reclaimOption = "if not, conversion frees about $([char]0x20AC)$($netB.ToString('N2', [cultureinfo]::InvariantCulture))/yr with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2', [cultureinfo]::InvariantCulture))/yr) retaining MDO policy scope, or $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr if the mailbox leaves that scope"
                 } else {
                     # PR S3 cubic round (twin of 030's fix): the add-on price IS known in
                     # this block ($mdoP1AnnualB -gt 0) -- the old "for either path" wording
                     # hid it and rendered 50 words. KEEP BYTE-TWINNED with 030.
-                    $reclaimOption = "if not, the options are a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr) or leaving MDO policy scope -- the held license is unpriced, so no savings figure is quoted"
+                    $reclaimOption = "if not, the options are a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2', [cultureinfo]::InvariantCulture))/yr) or leaving MDO policy scope -- the held license is unpriced, so no savings figure is quoted"
                 }
                 $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
             } else {
                 $reclaimOption = if ($hasPricedAnnualCostB) {
-                    "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr"
                 } else {
                     "if not, conversion would free the license, though current pricing data does not show an annual cost to quote"
                 }
@@ -986,18 +986,18 @@
                 # exactly 0 (reproduced), and an all-unpriced stack books 0 on both legs.
                 # KEEP BYTE-TWINNED with the sibling file.
                 $pathANet = if ($netSavings -gt 0) {
-                    "potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr"
+                    "potential net savings $([char]0x20AC)$($netSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr"
                 } else {
                     "the add-on costs at least as much as the license, so this path frees nothing"
                 }
                 $pathBNet = if ($ctx.AnnualCost -gt 0) {
-                    "potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    "potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr"
                 } else {
                     "current pricing data does not show an annual cost to quote"
                 }
                 # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
                 # money sentence, so the clause qualifies both and comes before the OneDrive callout. KEEP BYTE-TWINNED with 030.
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
                 # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure -- at
@@ -1016,7 +1016,7 @@
                 # figure instead (232:266 / 275:210 convention). Text-only; the priced shape
                 # is byte-identical. KEEP BYTE-TWINNED with 030.
                 $moneyLineB = if ($ctx.AnnualCost -gt 0) {
-                    " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                    " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))."
                 } else { "" }
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$unassessedClause040$moneyLineB"
                 $rec2.Savings    = $ctx.AnnualCost

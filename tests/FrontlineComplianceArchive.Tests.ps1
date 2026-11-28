@@ -418,7 +418,7 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $delta | Should -BeGreaterOrEqual ([decimal]1.00) -Because 'non-vacuity: the option clears the floor once the mailbox license is counted'
         $r = Get-FcRec (Invoke-FcSeat -Skus @($Base, $AddOn) -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
         $r.Count | Should -Be 1
-        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the $(Resolve-SkuFriendlyName $Base) and $(Resolve-SkuFriendlyName $AddOn) it holds."))
+        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the $(Resolve-SkuFriendlyName $Base) and $(Resolve-SkuFriendlyName $AddOn) it holds."))
         $r[0].Savings | Should -Be 0
     }
 
@@ -429,7 +429,7 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $delta = (& $p 'SPE_F1') + (& $p 'EXCHANGEARCHIVE_ADDON') - ($p1 + $eoa)
         $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGEARCHIVE_ADDON') -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
         $r.Count | Should -Be 1
-        $r[0].Text | Should -Match ([regex]::Escape("Consider Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it already holds ($([char]0x20AC)$($p1.ToString('N2')) + $([char]0x20AC)$($eoa.ToString('N2')) = $([char]0x20AC)$(($p1 + $eoa).ToString('N2'))/mo combined), which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the $(Resolve-SkuFriendlyName 'SPE_F1') and $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it holds."))
+        $r[0].Text | Should -Match ([regex]::Escape("Consider Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it already holds ($([char]0x20AC)$($p1.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoa.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$(($p1 + $eoa).ToString('N2', [cultureinfo]::InvariantCulture))/mo combined), which would cost about $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the $(Resolve-SkuFriendlyName 'SPE_F1') and $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it holds."))
         $r[0].Text | Should -Not -Match 'Plan 1 \+ Archiving add-on'
         $r[0].Savings | Should -Be 0
     }
@@ -469,7 +469,7 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $delta = (& $p 'EXCHANGESTANDARD') + (& $p 'SPE_F5_COMP') - $cheapest
         $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
         $r.Count | Should -Be 1
-        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the licenses it holds."))
+        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/mo less than the licenses it holds."))
     }
 
     It '010: Exchange Online (Plan 1) beside F5 Compliance supports Inactive Mailbox conversion, at High' {
@@ -599,7 +599,7 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
     It 'a measured archive under 50 GB: the whole route prices Exchange Online Plan 1, whose native archive holds it' {
         $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
         $whole = [math]::Round(((& $p 'SPE_F1') + (& $p 'SPE_F5_COMP') - (& $p 'AAD_PREMIUM') - (& $p 'EXCHANGESTANDARD')) * 12, 2)
-        $script:fc125Sized[0].Text | Should -Match ([regex]::Escape("+ Exchange Online Plan 1 ($([char]0x20AC)$((& $p 'EXCHANGESTANDARD').ToString('N2'))/mo) would free $([char]0x20AC)$($whole.ToString('N2'))/yr in total."))
+        $script:fc125Sized[0].Text | Should -Match ([regex]::Escape("+ Exchange Online Plan 1 ($([char]0x20AC)$((& $p 'EXCHANGESTANDARD').ToString('N2', [cultureinfo]::InvariantCulture))/mo) would free $([char]0x20AC)$($whole.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total."))
     }
     It 'a cloud archive for an on-premises mailbox: no cloud mailbox, so no Exchange Online plan is priced -- never Kiosk on a seat with an archive' {
         # The rule's cross-premises fact cannot move this card: its Exchange leg is gated on a cloud

@@ -62,7 +62,7 @@ Describe 'Scenario 275 active archive retention books no removal savings' {
         $rec[0].Tier | Should -Be 2
         $rec[0].Confidence | Should -Be 'Review'
         $rec[0].Savings | Should -Be ([decimal]0)
-        $rec[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($Annual.ToString('N2'))/yr"))
+        $rec[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr"))
         $rec[0].Text | Should -Match 'after the active archive is migrated'
         $rec[0].Text | Should -Match 'license is confirmed to be no longer required'
         $rec[0].Text | Should -Not -Match 'Potential annual savings:'

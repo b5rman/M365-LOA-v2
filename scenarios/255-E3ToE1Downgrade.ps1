@@ -432,7 +432,7 @@
             $hedgeMbxNote255 = if ($hedgeMbxUnknown255) {
                 " The mailbox size could not be measured this run, so the fit against $e1Name's quota is unverified."
             } else { "" }
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. ${staleXref255}${e5Xref255}If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. ${staleXref255}${e5Xref255}If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting).$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -517,7 +517,7 @@
             # fact and the consequence are separate facts and now read as separate bullets.
             # The hedged $cpcSupplyVerb and the conditional $cpcPrereqList are untouched --
             # both carry the RC2 fail-closed contract this card's comments above record.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$actNote255"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting).$actNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -717,7 +717,7 @@
                 default { ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1] }
             }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of $nettedOutOf255.$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of $nettedOutOf255.$intuneFinding$caUnknownNote$aipAsk"
             } else {
                 $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
@@ -729,7 +729,7 @@
             # the reason it could not be made) instead of asking the reader to check. It used
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
             # cubic PR #190 P2: the survivor release renders its OWN branch so the
             # explanation sits directly beside the loss fact ("which E1 does not... another
@@ -857,7 +857,7 @@
 
         # Lane B (B2): the two hedged arms below quote the figure as prose ("freeing approximately ..."), so they follow the Intune leg too: the net
         # after the deduction, and no figure at all where the deduction consumed it (UNKNOWN keeps the pre-leg figure: it is a comparison already).
-        $freeClause255 = if ($mamNoFigure255) { "" } else { ", freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr" }
+        $freeClause255 = if ($mamNoFigure255) { "" } else { ", freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr" }
 
         $rec = [Recommendation]::new()
         # PR S4: the booked branch below interpolates $actNote255 itself, ahead of its
@@ -877,9 +877,9 @@
             # Two shapes on purpose: the verified path folds its clause into the opening
             # sentence, the determined path appends a full sentence of its own.
             $lead = if ($holdAnswered255) {
-                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$($holdNote255)"
+                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$($holdNote255)"
             } else {
-                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use."
+                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use."
             }
             # PR S4 (assessment-text plan, Task 4). Two changes, both text-only:
             #
@@ -918,7 +918,7 @@
             # byte. An UNKNOWN read withholds the saving, so the figure is a comparison and carries no label the euro badge matches; a deduction that
             # takes the whole saving (or has no price to deduct) leaves no figure to quote, only the reason in $complianceNote. The splice of the E5
             # cross-reference stays ONE (the braced form the pin on "every arm" counts), whatever the last sentence is.
-            $moneyTail255 = "Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))."
+            $moneyTail255 = "Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))."
             if ($mamWithhold255) {
                 $moneyTail255 = (Get-IntuneAppProtectionSentence -Leg $mamLeg255 -Form Conditional -Annual $netBeforeMam255).TrimStart()
             } elseif ($mamNoFigure255) {
@@ -941,10 +941,10 @@
             # EXO-unverified branch below -- $mailboxSizeUnknown is ALSO true whenever EXO
             # itself is unverified (a null size with no verified data at all), and that
             # broader, genuinely-unmeasured case must keep the original wording.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote ${staleXref255}${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote ${staleXref255}${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         } else {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. ${staleXref255}${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. ${staleXref255}${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         }
         # FU-12: the twin of 190-Arbitrage's identical addition, byte-identical wording. This

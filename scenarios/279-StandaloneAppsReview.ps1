@@ -71,7 +71,7 @@
         # phrasing as 190 for customer-facing consistency across the two files.
         $rpDays279 = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "$appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) assigned but user only uses web/mobile versions (no desktop app usage detected in the last $rpDays279 days). A downgrade to $standaloneTarget may be worth exploring if no desktop dependency exists. Annual cost: $([char]0x20AC)$($appAnnual.ToString('N2'))."
+        $rec.Text = "$appName ($([char]0x20AC)$($appCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned but user only uses web/mobile versions (no desktop app usage detected in the last $rpDays279 days). A downgrade to $standaloneTarget may be worth exploring if no desktop dependency exists. Annual cost: $([char]0x20AC)$($appAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

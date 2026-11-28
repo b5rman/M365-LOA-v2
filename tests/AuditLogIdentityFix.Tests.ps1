@@ -417,7 +417,12 @@ BeforeAll {
         param([Parameter(Mandatory)] $Seat, [Parameter(Mandatory)] [hashtable]$Tenant, [hashtable]$Prior = @{})
         Set-AuditLogContextFields -Ctx $Seat -Upn $script:idfUpn -Tenant $Tenant
         $definition = Get-IdfMasterDefinition
-        $recs = @(& $definition['Evaluate'] $Seat $Prior $Tenant | Where-Object { $null -ne $_ })
+        # Master's scenario writes amounts in the host culture and this tree's writes them invariant (finding 05b), so the twin runs under the invariant culture.
+        $thread = [System.Threading.Thread]::CurrentThread; $saved = $thread.CurrentCulture
+        try {
+            $thread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+            $recs = @(& $definition['Evaluate'] $Seat $Prior $Tenant | Where-Object { $null -ne $_ })
+        } finally { $thread.CurrentCulture = $saved }
         return [pscustomobject]@{ Recs = $recs; Seat = $Seat; Tenant = $Tenant; Tags = @($recs | ForEach-Object { $_.Tag } | Sort-Object) }
     }
 
@@ -483,8 +488,8 @@ BeforeAll {
         $monthly = [decimal](Get-SkuMonthlyPrice $Sku)
         $annual = [math]::Round($monthly * 12, 2)
         return @{
-            Tag    = "($euro$($monthly.ToString('N2'))/mo)"
-            AtRisk = " At-risk spend: $euro$($monthly.ToString('N2'))/mo ($euro$($annual.ToString('N2'))/yr)."
+            Tag    = "($euro$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo)"
+            AtRisk = " At-risk spend: $euro$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($euro$($annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             Annual = $annual
         }
     }

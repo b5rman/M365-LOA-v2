@@ -62,9 +62,9 @@
             param([decimal]$Figure, [decimal]$PriorBooked, [decimal]$Increment, [string]$PriorWho)
             $eur135 = [char]0x20AC
             if ($Increment -le 0) {
-                "The $PriorWho the whole licence cost the conversion would free ($eur135$($Figure.ToString('N2'))/yr), so nothing further is counted here."
+                "The $PriorWho the whole licence cost the conversion would free ($eur135$($Figure.ToString('N2', [cultureinfo]::InvariantCulture))/yr), so nothing further is counted here."
             } elseif ($PriorBooked -gt 0) {
-                "The two routes add up: the $PriorWho $eur135$($PriorBooked.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur135$($Increment.ToString('N2'))/yr of $eur135$($Figure.ToString('N2'))/yr) is counted here."
+                "The two routes add up: the $PriorWho $eur135$($PriorBooked.ToString('N2', [cultureinfo]::InvariantCulture))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur135$($Increment.ToString('N2', [cultureinfo]::InvariantCulture))/yr of $eur135$($Figure.ToString('N2', [cultureinfo]::InvariantCulture))/yr) is counted here."
             } else {
                 ''
             }

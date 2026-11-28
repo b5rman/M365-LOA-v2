@@ -303,7 +303,7 @@ BeforeAll {
         return $found[0]
     }
     $script:lgDef = Get-LgDefinition 'INACTIVE_ADDON'
-    function script:Get-LgEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2'))" }
+    function script:Get-LgEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2', [cultureinfo]::InvariantCulture))" }
 
     # The evidence the audit keeps per held licence, built by the REAL builder from synthetic licenseAssignmentStates rows.
     # $Ages: part number -> how long before the run that licence's own state last changed -- a number of days (fractions

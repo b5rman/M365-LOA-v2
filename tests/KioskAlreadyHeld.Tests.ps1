@@ -85,7 +85,7 @@ BeforeAll {
         'SPE_F5_COMP'                     = @('EXCHANGE_S_ARCHIVE_ADDON')
     }
 
-    function script:Get-KhEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2'))" }
+    function script:Get-KhEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2', [cultureinfo]::InvariantCulture))" }
 
     # The user's disabled plans from SkuInventory's own helpers: the per-user set, or with -PerLicense the
     # per-licence map (part number -> that licence's own switched-off plan names and tokens, PR #326).

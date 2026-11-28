@@ -747,7 +747,7 @@
                 $mdoUnpricedMeasured = [bool]$ctx.MdoCoverageNonBuiltIn
             }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of any savings estimate."
+                $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of any savings estimate."
             }
         }
         # LANE B (B2, round 2) -- THE INTUNE APP-PROTECTION LEG. A standalone Exchange plan carries no Intune: where the suite does, this swap ends an account's app protection (MAM,
@@ -844,7 +844,7 @@
         # Price guard on the DISPLAYED holder price (250's cubic-P2-era convention): an
         # unpriced held SKU (e.g. the HUB-channel M3 spelling, no CSP row yet) must omit
         # the parenthetical, never render a factually false "(EUR 0.00/mo)".
-        $suitePriceLabel = if ($currentPrice -gt 0) { " ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo)" } else { "" }
+        $suitePriceLabel = if ($currentPrice -gt 0) { " ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
 
         # BF-020 (this scenario's site of the class fixed for 255/265 in a8f6d59): Windows 365
         # Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows 10/11 Enterprise
@@ -923,7 +923,7 @@
             if ($mamKind256 -eq 'Netted') { $cpcFigure256 = [decimal]$mamLeg256.NetAnnual }
             elseif ($mamNoFigure256) { $cpcFigure256 = [decimal]0 }
             $cpcFigureNote = if ($cpcFigure256 -gt 0) {
-                " If the Cloud PC dependency is ruled out, the change could free approximately $([char]0x20AC)$($cpcFigure256.ToString('N2'))/yr."
+                " If the Cloud PC dependency is ruled out, the change could free approximately $([char]0x20AC)$($cpcFigure256.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             } else { "" }
             $cpcMamNote = Get-IntuneAppProtectionSentence -Leg $mamLeg256 -TargetName (Resolve-SkuFriendlyName $targetSku)
             # PR #158 (cubic finding 5), twin of 255's wording block -- see it for the full
@@ -1003,14 +1003,14 @@
         if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown) {
             # Lane B (B2, round 2): an UNKNOWN read withholds the saving, so the figure is a comparison and carries no label the euro badge matches; the evidence sentence stands
             # before the closing sentence either way.
-            $moneyTail256 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $moneyTail256 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))"
             if ($mamWithhold256) { $moneyTail256 = Get-IntuneAppProtectionSentence -Leg $mamLeg256 -Form Conditional -Annual $netBeforeMam256 }
             # Same space contract as 255's ` ${e5Xref255}$moneyTail255`: a literal space before
             # the interpolation, and the money tail trimmed of its own leading space so a
             # gate-on card does not render "actions.  Potential". Gate-off stays a single
             # space before the money sentence (byte-identical to the pre-xref form once the
             # TrimStart undoes moneyTail256's baked-in leading space).
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$mamNote256$exoTeamsAddonNote ${e5Xref256}$($moneyTail256.TrimStart())"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$mamNote256$exoTeamsAddonNote ${e5Xref256}$($moneyTail256.TrimStart())"
             # a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone
             $rec.Savings = if ($mamWithhold256) { [decimal]0 } else { $netAnnualSave }; $rec.Confidence = if ($mamForcesReview256) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         } else {
@@ -1023,7 +1023,7 @@
             # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU. Lane B (B2, round 2): and none on a card the Intune leg zeroes with no figure (Zero / NoPrice):
             # its reason is in words, as on 255's and 260's, and a euro badge on it (the euro-badge extractor lifts this sentence) would put a figure where the owner's rule wants none. A card
             # master already writes at Savings 0 (this arm for a reason of its own: $wouldBook256 is false) keeps the sentence it always had.
-            $annualCostNote = if ($currentPrice -gt 0 -and -not ($wouldBook256 -and $mamNoFigure256)) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
+            $annualCostNote = if ($currentPrice -gt 0 -and -not ($wouldBook256 -and $mamNoFigure256)) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2', [cultureinfo]::InvariantCulture))." } else { "" }
             # BF-107 (cubic P2) -- the disclosure half of the carry above. Wording follows this
             # file's own $cpcUnknownNote: cause-neutral ("the licensing data available to this
             # audit"), since the spelling being absent from the catalogue is the observable
@@ -1125,7 +1125,7 @@
                     $plan2NetDelta = $plan2GrossDelta - $compAddon - $mamDeduction256
                     $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
                     $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                        " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2')))$bookingTail"
+                        " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture)) rather than $eur$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture)))$bookingTail"
                     } else {
                         " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference$bookingTail"
                     }

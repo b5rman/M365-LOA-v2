@@ -201,7 +201,7 @@
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps, which would otherwise suit a Frontline plan -- but this account has a litigation hold, and Frontline plans (F1/F3) provide no hold rights. A Frontline downgrade is not a safe target here; review whether the hold is still required before considering any change."
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps, which would otherwise suit a Frontline plan -- but this account has a litigation hold, and Frontline plans (F1/F3) provide no hold rights. A Frontline downgrade is not a safe target here; review whether the hold is still required before considering any change."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -259,7 +259,7 @@
             if ($sizeUnmeasured080) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. $archiveSizeSentence080, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps. $archiveSizeSentence080, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
@@ -349,7 +349,7 @@
                         # from the rescue's own no-bundle-detail arm below (256:743's idiom);
                         # the E3 figure stays as a conditional when it is priced.
                         $cpcG1CondFigure080 = if ($cpcE3Save080 -gt 0) {
-                            " If the dependency is confirmed, a move to $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) would free up to approximately $([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr."
+                            " If the dependency is confirmed, a move to $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would free up to approximately $([char]0x20AC)$($cpcE3Save080.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                         } else { "" }
                         $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
                         $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this license edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
@@ -358,7 +358,7 @@
                     }
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr)."
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                         $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
@@ -373,7 +373,7 @@
                         # Price guard (R9): a card, never a silent drop -- name the product.
                         $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license whose prerequisites rule out an E1/Business Basic rescue -- the target satisfying both constraints is $cpcE3Name080, which has no price in the current catalogue, so the saving could not be quantified. Review once current pricing for that edition is confirmed."
                     } else {
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites that an E1/Business Basic rescue would remove. No lower-cost target satisfies both the archive and the Cloud PC prerequisites at current pricing, so the current suite appears to be the fitting tier for this combination -- review whether the archive and the Cloud PC are both still required."
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites that an E1/Business Basic rescue would remove. No lower-cost target satisfies both the archive and the Cloud PC prerequisites at current pricing, so the current suite appears to be the fitting tier for this combination -- review whether the archive and the Cloud PC are both still required."
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
@@ -702,28 +702,28 @@
                     $complianceText080 += $caUnknownNote080
                     $retainedEoaCostDisclosure080 = if ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
                         if ($priceMap080.ContainsKey($eoaSku080) -and [decimal]$priceMap080[$eoaSku080] -ge 0) {
-                            " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$(([decimal]$priceMap080[$eoaSku080]).ToString('N2'))/mo."
+                            " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$(([decimal]$priceMap080[$eoaSku080]).ToString('N2', [cultureinfo]::InvariantCulture))/mo."
                         } else {
                             ' The retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable.'
                         }
                     } else { '' }
                     $targetCostSentence080 = if ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
-                        "The replacement license purchases cost $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo."
+                        "The replacement license purchases cost $([char]0x20AC)$($targetPrice080.ToString('N2', [cultureinfo]::InvariantCulture))/mo."
                     } else {
-                        "The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo."
+                        "The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2', [cultureinfo]::InvariantCulture))/mo."
                     }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080 A downgrade may be worth considering."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080 A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
                     }
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
-                        $rec.Text += " If no litigation hold applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr). Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+                        $rec.Text += " If no litigation hold applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2', [cultureinfo]::InvariantCulture))/yr). Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
                         $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                     } else {
-                        $rec.Text += " Potential savings: $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr)."
+                        $rec.Text += " Potential savings: $([char]0x20AC)$($monthlySaving080.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                         $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                         $rec.Metadata.ExchangeTargetSkus = [string[]]$selected080.PurchaseSkus
                         $rec.Metadata.ArchiveCapacityBasis = [string]$selected080.CapacityBasis
@@ -848,7 +848,7 @@
                 # prerequisites", and naming them a second time adds nothing the reader acts
                 # on. The prerequisite CLAIM, the Cloud PC licence name, the F3-vs-E3 trade
                 # and the money sentence are all unchanged.
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a $cpcEditionLabel080 license ($cpcSkuName). $f3FriendlyName technically meets Windows 365's licensing prerequisites, but $e3TargetName avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. User also has a $cpcEditionLabel080 license ($cpcSkuName). $f3FriendlyName technically meets Windows 365's licensing prerequisites, but $e3TargetName avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($e3Save.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                     $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
@@ -865,7 +865,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps, and also holds a $cpcEditionLabel080 license -- the right-sized alternative for a Cloud PC user is $e3TargetName, which has no price in the current catalogue, so the saving from a move could not be quantified. Review once current pricing for that edition is confirmed."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps, and also holds a $cpcEditionLabel080 license -- the right-sized alternative for a Cloud PC user is $e3TargetName, which has no price in the current catalogue, so the saving from a move could not be quantified. Review once current pricing for that edition is confirmed."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
@@ -898,7 +898,7 @@
             if ($odUnmeasured080) { [void]$unmeasuredParts.Add('OneDrive size') }
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps, but $($unmeasuredParts -join ' and ') could not be measured this run -- the 2 GB Frontline kiosk ceiling cannot be verified. Confirm before considering any change."
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps, but $($unmeasuredParts -join ' and ') could not be measured this run -- the 2 GB Frontline kiosk ceiling cannot be verified. Confirm before considering any change."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
             return $rec
@@ -969,7 +969,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. The matching Frontline edition for this license, $targetName, has no price in the current catalogue, so the saving from a downgrade could not be quantified. Review once current pricing for that edition is confirmed."
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. The matching Frontline edition for this license, $targetName, has no price in the current catalogue, so the saving from a downgrade could not be quantified. Review once current pricing for that edition is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -1092,7 +1092,7 @@
         # both dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
         $mdoPrecautionAmount080 = $mdoAddon - $mdoAddonMeasured080
         $mdoPrecautionNote080 = if ($mdoPrecautionAmount080 -gt 0) {
-            " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount080.ToString('N2'))/mo) has been netted out as a precaution rather than on confirmed coverage."
+            " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out as a precaution rather than on confirmed coverage."
         } else { "" }
 
         $savings = [math]::Round(($currentPrice - $targetPrice - $mdoAddon) * 12, 2)
@@ -1117,7 +1117,7 @@
                 # Same producer-stamp contract as every other exit from this scenario (cubic,
                 # PR #142): downstream same-seat defers need to know WHICH suite this is about.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would leave no saving once the Defender for Office 365 (MDO P1) replacement cost ($([char]0x20AC)$($mdoPrecautionAmount080.ToString('N2'))/mo) is allowed for. Defender for Office 365 policy coverage could not be evaluated this run, so that cost has been assumed as a precaution rather than confirmed. Review whether this account is genuinely in Defender for Office 365 policy scope -- if it is not, the downgrade would be worth about $([char]0x20AC)$($savingsWithoutPrecaution080.ToString('N2'))/yr."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would leave no saving once the Defender for Office 365 (MDO P1) replacement cost ($([char]0x20AC)$($mdoPrecautionAmount080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is allowed for. Defender for Office 365 policy coverage could not be evaluated this run, so that cost has been assumed as a precaution rather than confirmed. Review whether this account is genuinely in Defender for Office 365 policy scope -- if it is not, the downgrade would be worth about $([char]0x20AC)$($savingsWithoutPrecaution080.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
@@ -1247,7 +1247,7 @@
             # MONEY fact. 'has been netted out of the savings figure' is pinned at six sites
             # and is byte-identical here.
             $bodyNotes080.Add("$targetName does not include Defender for Office 365 (MDO P1) and this user appears to be in MDO scope.")
-            $bodyNotes080.Add("A standalone MDO P1 add-on ($([char]0x20AC)$($mdoAddonMeasured080.ToString('N2'))/mo) has been netted out of the savings figure -- review whether the coverage is still required.")
+            $bodyNotes080.Add("A standalone MDO P1 add-on ($([char]0x20AC)$($mdoAddonMeasured080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of the savings figure -- review whether the coverage is still required.")
         }
         # Each entry is already a complete, period-terminated sentence (see the block note
         # above), so they are joined with a SPACE -- never '; ', which cleanBody rewrites to a
@@ -1277,10 +1277,10 @@
             # is the REASON the downgrade warrants investigation), where the note above takes
             # 'so' (the activation is the CAUSE of the deactivation).
             $deactivationClause = if ($coHeldAppsSku) { '' } else { ' -- since F3 would deactivate Office on all PCs/Macs' }
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop activation') found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation$deactivationClause.$bodyNoteStr080$noteStr"
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with no desktop Office app usage in report period, but $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop activation') found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) warrants investigation$deactivationClause.$bodyNoteStr080$noteStr"
             $rec.Savings = 0  # Don't count review items as confirmed savings
         } else {
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$bodyNoteStr080$noteStr"
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$bodyNoteStr080$noteStr"
             # Review items (incl. unverifiable activation data) never count as confirmed savings
             $rec.Savings = if ($confidence -eq 'Review') { 0 } else { $savings }
         }
@@ -1303,9 +1303,9 @@
         # prose, unbadged, exactly the plan's conditional-money exception. A booked card
         # chips via pattern 1.
         $moneyLine080 = if ($rec.Savings -gt 0) {
-            " Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr)."
+            " Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
         } else {
-            " Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr)."
+            " Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
         }
         $rec.Text += $moneyLine080
         return $rec

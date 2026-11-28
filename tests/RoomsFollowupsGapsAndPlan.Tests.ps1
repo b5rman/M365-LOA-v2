@@ -59,7 +59,7 @@ BeforeAll {
     # The euro amount as the product writes it: the sign, then N2 of the figure in the current culture.
     function script:Format-RfcEuro {
         param([decimal]$Amount)
-        return "$($script:rfcEur)$($Amount.ToString('N2'))"
+        return "$($script:rfcEur)$($Amount.ToString('N2', [cultureinfo]::InvariantCulture))"
     }
 
     # The two switched-off maps a real run builds, from SkuInventory's OWN helpers. $Off maps a held part number to the plan tokens switched off on THAT licence (the plan names equal the

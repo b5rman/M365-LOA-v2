@@ -76,8 +76,8 @@
         # a 0.00 one) gets Helpers' unpriced clause instead, which carries its own leading space.
         [decimal]$price283 = Get-SkuMonthlyPrice -SkuPartNumber 'POWERAPPS_PER_USER'
         if ($price283 -gt 0) {
-            $monthlyText283 = ([math]::Round($price283, 2)).ToString('N2')
-            $annualText283 = ([math]::Round($price283 * 12, 2)).ToString('N2')
+            $monthlyText283 = ([math]::Round($price283, 2)).ToString('N2', [cultureinfo]::InvariantCulture)
+            $annualText283 = ([math]::Round($price283 * 12, 2)).ToString('N2', [cultureinfo]::InvariantCulture)
             $figureSentence283 = " Removing it would save about $([char]0x20AC)$monthlyText283/mo ($([char]0x20AC)$annualText283/yr) -- shown for comparison only and not booked, because this audit cannot see model-driven app use."
         } else {
             $figureSentence283 = Get-UnpricedLicenseClause -Skus @('POWERAPPS_PER_USER') -NothingPriced $true

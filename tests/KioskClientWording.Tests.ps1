@@ -21,7 +21,7 @@ BeforeAll {
     $script:kc205 = @($script:kcScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
     $script:kc130 = @($script:kcScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]
 
-    function script:Get-KcEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2'))" }
+    function script:Get-KcEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2', [cultureinfo]::InvariantCulture))" }
     $script:kcNoDesktop = '-- no Outlook desktop client observed in the report period.'
     $script:kcPopNote = 'Exchange Kiosk supports POP, though not IMAP.'
 

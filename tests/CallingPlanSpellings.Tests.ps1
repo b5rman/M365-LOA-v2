@@ -273,7 +273,7 @@ Describe 'CallingPlanSpellings 105 shelfware -- fixed fees book, the consumption
         $s.Confidence | Should -Be 'High'
         (Get-CpFlagged $s) | Should -Be @($script:cpPayg)
         $s.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName $script:cpPayg)))
-        $s.Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:cpEur + $annual.ToString('N2') + '.'))
+        $s.Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:cpEur + $annual.ToString('N2', [cultureinfo]::InvariantCulture) + '.'))
     }
 
     It 'beside Communications Credits the fee is still the shelfware, and the credits are never a card' {

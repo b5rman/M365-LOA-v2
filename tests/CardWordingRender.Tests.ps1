@@ -1780,14 +1780,14 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             @($bullets | Where-Object { $_ -match 'counts in spend' }).Count | Should -Be 0 -Because "$Case : a claiming card never also says the licence is not assessed"
             $money = @($bullets | Where-Object { $_ -match 'included in this figure because' -and $_ -match '^Annual savings (if conversion proceeds|once a reclaim path is established):' -and $_.EndsWith("$inline.", [StringComparison]::Ordinal) })
             $money.Count | Should -Be 1 -Because "$Case : and it is the money bullet, which ends with the parenthetical and its own full stop"
-            $money[0] | Should -BeLike "*: $($script:cwEur)$($total.ToString('N2')) (the account*" -Because "$Case : the money bullet quotes the claimed total, the card's own cost and the licence's yearly price together"
+            $money[0] | Should -BeLike "*: $($script:cwEur)$($total.ToString('N2', [cultureinfo]::InvariantCulture)) (the account*" -Because "$Case : the money bullet quotes the claimed total, the card's own cost and the licence's yearly price together"
             if ($Case -notlike '*generic*') {
                 # The qualifying text opens on the monthly amount of the figure the card books (the second fix round): the claimed total over 12, to the cent, never the
                 # account's Microsoft 365 cost alone. The legs without a hold entitlement quote no monthly amount.
                 $monthlyBullets = @($bullets | Where-Object { $_.StartsWith('Account is disabled but retains a paid license (', [StringComparison]::Ordinal) })
                 $monthlyBullets.Count | Should -Be 1 -Because "$Case : non-vacuity: the qualifying card opens on its monthly amount"
-                $monthlyBullets[0] | Should -BeLike "*($($script:cwEur)$(([math]::Round($total / 12, 2)).ToString('N2'))/mo) due to litigation hold.*" -Because "$Case : the monthly amount follows the annual figure the money bullet quotes"
-                $monthlyBullets[0] | Should -Not -BeLike "*($($script:cwEur)$(([decimal]$ctx.MonthlyCost).ToString('N2'))/mo)*" -Because "$Case : and is not the Microsoft 365 cost alone"
+                $monthlyBullets[0] | Should -BeLike "*($($script:cwEur)$(([math]::Round($total / 12, 2)).ToString('N2', [cultureinfo]::InvariantCulture))/mo) due to litigation hold.*" -Because "$Case : the monthly amount follows the annual figure the money bullet quotes"
+                $monthlyBullets[0] | Should -Not -BeLike "*($($script:cwEur)$(([decimal]$ctx.MonthlyCost).ToString('N2', [cultureinfo]::InvariantCulture))/mo)*" -Because "$Case : and is not the Microsoft 365 cost alone"
             }
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the conditional label never chips, and no figure is pulled out of the parenthetical"
             [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be $total -Because "$Case : the row books the claimed figure"
@@ -1860,7 +1860,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $known = @($Known)
             if ($Admin) {
                 $spendShown = if ($Claims) { $e3Annual + $dynAnnual } else { $e3Annual }
-                $known += "This represents both unused license spend ($($script:cwEur)$($spendShown.ToString('N2'))/yr) and an opportunity to tighten access controls."
+                $known += "This represents both unused license spend ($($script:cwEur)$($spendShown.ToString('N2', [cultureinfo]::InvariantCulture))/yr) and an opportunity to tighten access controls."
             }
             Assert-CwWholeBullets $Case -KnownIrregular $known
             $priors = if ($Booked) { $script:cwBookedPriors } else { $null }
@@ -1882,11 +1882,11 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             if ($Chip) {
                 $twinChips.Count | Should -Be 1 -Because "$Twin : non-vacuity, the money sentence chips"
                 $twinChips[0] | Should -BeLike "$Chip*"
-                $twinChips[0] | Should -BeLike "*$($script:cwEur)$($Savings.ToString('N2'))*" -Because 'the badge is the card''s own figure'
+                $twinChips[0] | Should -BeLike "*$($script:cwEur)$($Savings.ToString('N2', [cultureinfo]::InvariantCulture))*" -Because 'the badge is the card''s own figure'
             } else {
                 $twinChips.Count | Should -Be 0 -Because "$Twin : this card has no money sentence, so no badge"
             }
-            foreach ($chip in $chips) { $chip | Should -Not -BeLike "*$(([decimal]1092).ToString('N2'))*" -Because "$Case : the licence's 1,092.00 is never the card's figure" }
+            foreach ($chip in $chips) { $chip | Should -Not -BeLike "*$(([decimal]1092).ToString('N2', [cultureinfo]::InvariantCulture))*" -Because "$Case : the licence's 1,092.00 is never the card's figure" }
             # The row books the card's figure: the same with and without the licence, except on a card that CLAIMS it, where the claimed licence's price is
             # on top (and column 108 reports it).
             $booked = if ($Claims) { $Savings + $dynAnnual } else { $Savings }
@@ -1925,7 +1925,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             Assert-CwWholeBullets $Case
             @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Lead }).Count | Should -Be 1
             $annual = [math]::Round((Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1') * 12, 2)
-            @(Get-CwChips $script:cwCards[$Case]) | Should -Be @("Annual savings: $($script:cwEur)$($annual.ToString('N2'))")
+            @(Get-CwChips $script:cwCards[$Case]) | Should -Be @("Annual savings: $($script:cwEur)$($annual.ToString('N2', [cultureinfo]::InvariantCulture))")
         }
 
         It 'an absent row states the fact and claims neither reading, and the OneDrive sentence still reads' -Skip:(-not $script:cwHasNode) {
@@ -2375,7 +2375,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             Assert-CwWholeBullets $Case
             $figure = [math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
             $useBullet = "The audit log shows $Use, and F1 includes no Power Apps or Power Automate for Microsoft 365."
-            $figureBullet = "The downgrade would otherwise save about $($script:cwEur)$($figure.ToString('N2'))/yr, shown for comparison only and not booked here while the account's Power Platform activity stands."
+            $figureBullet = "The downgrade would otherwise save about $($script:cwEur)$($figure.ToString('N2', [cultureinfo]::InvariantCulture))/yr, shown for comparison only and not booked here while the account's Power Platform activity stands."
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
             $twinBullets = @(Get-CwBullets $script:cwCards['f3-265-unread'])
             @($bullets | Where-Object { $_ -ceq $useBullet }).Count | Should -Be 1 -Because "$Case : the use is one whole bullet"
@@ -3014,7 +3014,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         ) {
             Assert-CwWholeBullets $Case
             $figure = [math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
-            $money = "$($script:cwEur)$($figure.ToString('N2'))"
+            $money = "$($script:cwEur)$($figure.ToString('N2', [cultureinfo]::InvariantCulture))"
             # (the dashboard turns " -- " into ", " in cleanBody)
             $comparison = if ($Form -eq 'alone') { "The downgrade would otherwise save about $money/yr, shown for comparison only and not booked here while the account's agent authoring stands." }
             else { "The downgrade would otherwise save about $money/yr, shown for comparison only and not booked here while the account's Power Platform and agent authoring activity stands." }
@@ -3329,7 +3329,7 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
             param([string]$Template)
             $p2 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2'); $p1 = [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')
             $monthly = [math]::Round($p2 - $p1, 2); $annual = [math]::Round($monthly * 12, 2)
-            return $Template.Replace('{E}', [string]$script:cwEur).Replace('{P2}', $p2.ToString('N2')).Replace('{P1}', $p1.ToString('N2')).Replace('{D}', $monthly.ToString('N2')).Replace('{A}', $annual.ToString('N2'))
+            return $Template.Replace('{E}', [string]$script:cwEur).Replace('{P2}', $p2.ToString('N2', [cultureinfo]::InvariantCulture)).Replace('{P1}', $p1.ToString('N2', [cultureinfo]::InvariantCulture)).Replace('{D}', $monthly.ToString('N2', [cultureinfo]::InvariantCulture)).Replace('{A}', $annual.ToString('N2', [cultureinfo]::InvariantCulture))
         }
     }
 
@@ -3668,7 +3668,7 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
             param([AllowEmptyString()][string]$Text)
             $t = $Text
             if ($script:lbTokens.ContainsKey($t.Trim('{', '}'))) { $t = $script:lbTokens[$t.Trim('{', '}')] }
-            return $t.Replace('{E}', [string]$script:cwEur).Replace('{PRICE}', $script:lbPrice.ToString('N2')).Replace('{GROSS260}', $script:lbGross260.ToString('N2')).Replace('{GROSS255}', $script:lbGross255.ToString('N2')).Replace('{PRE255SCOPED}', $script:lbPre255Scoped.ToString('N2'))
+            return $t.Replace('{E}', [string]$script:cwEur).Replace('{PRICE}', $script:lbPrice.ToString('N2', [cultureinfo]::InvariantCulture)).Replace('{GROSS260}', $script:lbGross260.ToString('N2', [cultureinfo]::InvariantCulture)).Replace('{GROSS255}', $script:lbGross255.ToString('N2', [cultureinfo]::InvariantCulture)).Replace('{PRE255SCOPED}', $script:lbPre255Scoped.ToString('N2', [cultureinfo]::InvariantCulture))
         }
         # The twin's bullets with the evidence's put where the scenario puts them.
         function script:Get-LbExpectedBullets {
@@ -3711,7 +3711,7 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
                     if ($Case -like 'lb-255-scoped-*') { $pre = $script:lbPre255Scoped; $net = $script:lbNet255Scoped }
                     $cell | Should -Be $net
                     $chips.Count | Should -Be 1 -Because "$Case chips: $($chips -join ' | ')"
-                    $chips[0] | Should -BeExactly $twinChips[0].Replace($pre.ToString('N2'), $net.ToString('N2')) -Because 'the badge is the twin''s with the net figure'
+                    $chips[0] | Should -BeExactly $twinChips[0].Replace($pre.ToString('N2', [cultureinfo]::InvariantCulture), $net.ToString('N2', [cultureinfo]::InvariantCulture)) -Because 'the badge is the twin''s with the net figure'
                 }
                 'zero' { $cell | Should -Be 0; $chips.Count | Should -Be 0 -Because "$Case : a card that books nothing wears no euro badge" }
             }
@@ -3781,7 +3781,7 @@ Describe 'Lane B (B2, 2026-11-03) -- 260, 255 and 225 say what the audit knows a
             @(Get-CwBullets $script:cwCards['lb-260-synthetic-netted']) | Should -Contain (Expand-LbToken '{Netted255}')
             $chips = @(Get-CwChips $script:cwCards['lb-260-synthetic-netted'])
             $chips.Count | Should -Be 1
-            $chips[0] | Should -BeLike ('*' + ([decimal]37.20).ToString('N2') + '*')
+            $chips[0] | Should -BeLike ('*' + ([decimal]37.20).ToString('N2', [cultureinfo]::InvariantCulture) + '*')
             Assert-LbWholeBullets 'lb-260-synthetic-netted'
         }
     }
@@ -3993,7 +3993,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
             param([string]$Token, [string]$Fig)
             $t = $script:lcTokens[$Token.Trim('{', '}')]
             if ($null -eq $t) { throw "no sentence for $Token" }
-            return $t.Replace('{E}', $script:lcEur).Replace('{PRICE}', $script:lcIntune.ToString('N2')).Replace('{GROSS}', $script:lcFig[$Fig].Pre.ToString('N2'))
+            return $t.Replace('{E}', $script:lcEur).Replace('{PRICE}', $script:lcIntune.ToString('N2', [cultureinfo]::InvariantCulture)).Replace('{GROSS}', $script:lcFig[$Fig].Pre.ToString('N2', [cultureinfo]::InvariantCulture))
         }
         function script:Assert-LcWholeBullets {
             param([string]$Name)
@@ -4014,7 +4014,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
                 'plan2net' {
                     $want.Count | Should -Be 2
                     $one = $script:lcFig.long1; $two = $script:lcFig.long2
-                    $want[1] = $want[1].Replace($script:lcEur + $two.Pre.ToString('N2'), $script:lcEur + $two.Net.ToString('N2')).Replace($script:lcEur + $one.Pre.ToString('N2'), $script:lcEur + $one.Net.ToString('N2'))
+                    $want[1] = $want[1].Replace($script:lcEur + $two.Pre.ToString('N2', [cultureinfo]::InvariantCulture), $script:lcEur + $two.Net.ToString('N2', [cultureinfo]::InvariantCulture)).Replace($script:lcEur + $one.Pre.ToString('N2', [cultureinfo]::InvariantCulture), $script:lcEur + $one.Net.ToString('N2', [cultureinfo]::InvariantCulture))
                     $want[1] | Should -Not -BeExactly $TwinCallouts[1] -Because 'non-vacuity: both figures of the Plan 2 comparison move'
                 }
                 'free' {
@@ -4039,7 +4039,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
                     $twinRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
                     $twinRow.'Estimated Annual Savings (EUR)' | Should -Be $f.Pre -Because 'non-vacuity: the twin books the figure before the deduction'
                     $gotChips.Count | Should -Be 1 -Because "$Name chips: $($gotChips -join ' | ')"
-                    $gotChips[0] | Should -BeExactly $twinChips[0].Replace($f.Pre.ToString('N2'), $f.Net.ToString('N2')) -Because 'the badge is the twin''s with the net figure'
+                    $gotChips[0] | Should -BeExactly $twinChips[0].Replace($f.Pre.ToString('N2', [cultureinfo]::InvariantCulture), $f.Net.ToString('N2', [cultureinfo]::InvariantCulture)) -Because 'the badge is the twin''s with the net figure'
                 }
                 'zero' { $cell | Should -Be 0; $gotChips.Count | Should -Be 0 -Because "$Name : a card that books nothing wears no euro badge" }
             }
@@ -4137,7 +4137,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
         It 'the twin is master''s card: five bullets, the figure sentence fourth and "Review whether the Cloud PC is still required" last' -Skip:(-not $script:cwHasNode) {
             $twin = @(Get-CwBullets $script:cwCards['lc-256-cpc-none'])
             $twin.Count | Should -Be 5
-            $twin[3] | Should -BeExactly ('If the Cloud PC dependency is ruled out, the change could free approximately ' + $script:lcEur + $script:lcFig.e3.Pre.ToString('N2') + '/yr.')
+            $twin[3] | Should -BeExactly ('If the Cloud PC dependency is ruled out, the change could free approximately ' + $script:lcEur + $script:lcFig.e3.Pre.ToString('N2', [cultureinfo]::InvariantCulture) + '/yr.')
             $twin[4] | Should -BeLike 'Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.'
             @(Get-CwChips $script:cwCards['lc-256-cpc-none']).Count | Should -Be 0
         }
@@ -4149,8 +4149,8 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
                 'keep' { $twinBullets[3] }
                 'net' {
                     $f = $script:lcFig.e3
-                    $twinBullets[3] | Should -BeLike ('*' + $f.Pre.ToString('N2') + '/yr.') -Because 'non-vacuity: the twin quotes the figure before the deduction'
-                    $twinBullets[3].Replace($f.Pre.ToString('N2'), $f.Net.ToString('N2'))
+                    $twinBullets[3] | Should -BeLike ('*' + $f.Pre.ToString('N2', [cultureinfo]::InvariantCulture) + '/yr.') -Because 'non-vacuity: the twin quotes the figure before the deduction'
+                    $twinBullets[3].Replace($f.Pre.ToString('N2', [cultureinfo]::InvariantCulture), $f.Net.ToString('N2', [cultureinfo]::InvariantCulture))
                 }
             }
             $want = [System.Collections.Generic.List[string]]::new()
@@ -4166,7 +4166,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
             $got[-1] | Should -BeLike 'Review whether the Cloud PC is still required*' -Because 'the closing action stays last'
             Assert-LcWholeBullets $Case
             if ($Figure -eq 'net') {
-                $script:cwTexts[$Case] | Should -Not -BeLike ('*' + $script:lcFig.e3.Pre.ToString('N2') + '*') -Because 'a figure quoted for a COVERED account is the figure after the deduction'
+                $script:cwTexts[$Case] | Should -Not -BeLike ('*' + $script:lcFig.e3.Pre.ToString('N2', [cultureinfo]::InvariantCulture) + '*') -Because 'a figure quoted for a COVERED account is the figure after the deduction'
             }
         }
 
@@ -4188,8 +4188,8 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
 
     Context '256 -- the cards the shipped price list cannot reach (a synthetic list for Intune Plan 1)' {
         It 'the deduction takes the whole saving (Intune Plan 1 at 100.00): Savings 0 at Review, no stamp, no badge and no "Annual cost", no booking voice, the reason a bullet of its own' -Skip:(-not $script:cwHasNode) {
-            $holder = (Get-LcPrice 'SPE_E3').ToString('N2')
-            $reason = 'Intune app protection applies to this account, and keeping it through Intune Plan 1 (' + $script:lcEur + ([decimal]100).ToString('N2') + '/mo) would cost at least as much as this downgrade would be worth.'
+            $holder = (Get-LcPrice 'SPE_E3').ToString('N2', [cultureinfo]::InvariantCulture)
+            $reason = 'Intune app protection applies to this account, and keeping it through Intune Plan 1 (' + $script:lcEur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo) would cost at least as much as this downgrade would be worth.'
             $gotRow = $script:cwRows['lc-256-synthetic-zero']
             $gotRow.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
             $gotRow.'Estimated Annual Savings (EUR)' | Should -Be 0
@@ -4242,7 +4242,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
             $callouts.Count | Should -Be 2
             $callouts[1] | Should -BeLike '*downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference*'
             $callouts[1] | Should -Not -Match ([regex]::Escape($script:lcEur)) -Because 'the callout quotes no Plan 2 figure'
-            @(Get-CwBullets $script:cwCards['lc-256-synthetic-consumed']) | Should -Contain ('Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 (' + $script:lcEur + ([decimal]12).ToString('N2') + '/mo, netted out of the savings figure).')
+            @(Get-CwBullets $script:cwCards['lc-256-synthetic-consumed']) | Should -Contain ('Intune app protection applies to this account, so this comparison keeps it through Intune Plan 1 (' + $script:lcEur + ([decimal]12).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo, netted out of the savings figure).')
             $script:cwRows['lc-256-synthetic-consumed'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
             $script:cwRows['lc-256-synthetic-consumed'].'Estimated Annual Savings (EUR)' | Should -Be 0 -Because 'the unverified run books nothing, as on master'
             Assert-LcWholeBullets 'lc-256-synthetic-consumed'
@@ -4251,7 +4251,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
         It 'the Cloud PC card when the deduction takes the whole saving (Intune Plan 1 at 100.00): no figure sentence, the reason in its place, "Review whether ..." still last' -Skip:(-not $script:cwHasNode) {
             $twin = @(Get-CwBullets $script:cwCards['lc-256-cpc-none'])
             $got = @(Get-CwBullets $script:cwCards['lc-256-cpc-zero'])
-            $want = @($twin[0], $twin[1], $twin[2], ('Intune app protection applies to this account, and keeping it through Intune Plan 1 (' + $script:lcEur + ([decimal]100).ToString('N2') + '/mo) would cost at least as much as this downgrade would be worth.'), $twin[4])
+            $want = @($twin[0], $twin[1], $twin[2], ('Intune app protection applies to this account, and keeping it through Intune Plan 1 (' + $script:lcEur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo) would cost at least as much as this downgrade would be worth.'), $twin[4])
             $got.Count | Should -Be $want.Count -Because ($got -join ' | ')
             for ($i = 0; $i -lt $want.Count; $i++) { $got[$i] | Should -BeExactly $want[$i] -Because "bullet $($i + 1)" }
             $script:cwTexts['lc-256-cpc-zero'] | Should -Not -Match 'could free approximately|Potential annual savings|Annual cost'
@@ -4403,7 +4403,7 @@ Describe 'Lane D (2026-11-03) -- the cards a licence''s per-window grace holds b
             param([string]$Template, [string[]]$Parts)
             [decimal]$annual = 0
             foreach ($part in $Parts) { $annual += [math]::Round([decimal](Get-SkuMonthlyPrice $part) * 12, 2) }
-            return $Template.Replace('{E}', [string]$script:cwEur).Replace('{amt}', $annual.ToString('N2'))
+            return $Template.Replace('{E}', [string]$script:cwEur).Replace('{amt}', $annual.ToString('N2', [cultureinfo]::InvariantCulture))
         }
         function script:Get-GdAnnual { param([string[]]$Parts) [decimal]$sum = 0; foreach ($part in $Parts) { $sum += [math]::Round([decimal](Get-SkuMonthlyPrice $part) * 12, 2) }; return $sum }
         # Every bullet of one rendered card is a whole sentence: a capital or digit at the start, a full stop at the end, 40 words at most.
@@ -4508,7 +4508,7 @@ Describe 'Lane D (2026-11-03) -- the cards a licence''s per-window grace holds b
     }
 
     It '<Case>: the conditional figure is the price of what is held back -- "would free about" once, in prose, and nowhere a chip' -Skip:(-not $script:cwHasNode) -ForEach $gdRows {
-        $amount = (Get-GdAnnual $Parts).ToString('N2')
+        $amount = (Get-GdAnnual $Parts).ToString('N2', [cultureinfo]::InvariantCulture)
         $card = @(Get-CwBullets $script:cwCards[$Case])
         $figure = @($card | Where-Object { $_ -like '*would free about*' })
         $figure.Count | Should -Be 1 -Because "$Case : one conditional figure sentence"
@@ -4537,7 +4537,7 @@ Describe 'Lane D (2026-11-03) -- the cards a licence''s per-window grace holds b
         $row = $script:cwRows[$Case]
         $row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal]) -Because "$Case : the savings cell is present and typed"
         $row.'Estimated Annual Savings (EUR)' | Should -Be $bookedAnnual -Because "$Case : the row books the legs that remain, not the held-back ones"
-        @(Get-CwChips $script:cwCards[$Case]) | Should -Be @("Potential annual savings: $($script:cwEur)$($bookedAnnual.ToString('N2'))") -Because "$Case : the chip is the booked figure"
+        @(Get-CwChips $script:cwCards[$Case]) | Should -Be @("Potential annual savings: $($script:cwEur)$($bookedAnnual.ToString('N2', [cultureinfo]::InvariantCulture))") -Because "$Case : the chip is the booked figure"
         $rec = @($script:cwRecs[$Case])[0]
         $rec.Tag | Should -BeExactly 'PBI_PPU_SHELFWARE'
         $rec.Savings | Should -BeOfType ([decimal])

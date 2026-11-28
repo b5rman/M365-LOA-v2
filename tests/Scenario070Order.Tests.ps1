@@ -42,7 +42,7 @@ Describe 'Scenario 070 deterministic equivalent-provider selection' {
         $dup.Count | Should -Be 1
         @($dup[0].Metadata.FlaggedSkus) | Should -Be @($removed)
         @($dup[0].Metadata.FlaggedSkus) | Should -Not -Contain $retained
-        $expectedText = "Redundant with suite: $(Resolve-SkuFriendlyName $removed) (fully covered by $(Resolve-SkuFriendlyName $retained)). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($annual.ToString('N2'))."
+        $expectedText = "Redundant with suite: $(Resolve-SkuFriendlyName $removed) (fully covered by $(Resolve-SkuFriendlyName $retained)). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($annual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $dup[0].Text | Should -BeExactly $expectedText
         $dup[0].Savings | Should -Be $annual
 
@@ -342,7 +342,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
         $dups[0].Confidence | Should -BeExactly 'High'
         ((Get-O70rFlagged $dups) -join ',') | Should -BeExactly 'AAD_PREMIUM'
         $dups[0].Savings | Should -Be $p1Annual
-        $expected = "Redundant with suite: $(Resolve-SkuFriendlyName 'AAD_PREMIUM') (included in $(Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro')). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($p1Annual.ToString('N2'))."
+        $expected = "Redundant with suite: $(Resolve-SkuFriendlyName 'AAD_PREMIUM') (included in $(Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro')). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $dups[0].Text | Should -BeExactly $expected
         $dups[0].Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft Teams Rooms Pro\)'
     }
@@ -578,7 +578,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
         ((Get-O70rFlagged $dups) -join ',') | Should -BeExactly 'AAD_PREMIUM' -Because "the Rooms licence is not put forward beside it: $(Get-O70rTexts $run.Recs)"
         $dups[0].Savings | Should -Be $p1Annual
         $dups[0].Text | Should -Not -Match 'Teams Rooms'
-        $expected = "Redundant with suite: $(Resolve-SkuFriendlyName 'AAD_PREMIUM') (included in $(Resolve-SkuFriendlyName 'SPE_E5')). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($p1Annual.ToString('N2'))."
+        $expected = "Redundant with suite: $(Resolve-SkuFriendlyName 'AAD_PREMIUM') (included in $(Resolve-SkuFriendlyName 'SPE_E5')). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $dups[0].Text | Should -BeExactly $expected
     }
 

@@ -1630,8 +1630,8 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             return @{
                 Monthly = $monthly
                 Annual  = $annual
-                Tag     = "($($script:ci100Eur)$($monthly.ToString('N2'))/mo)"
-                AtRisk  = " At-risk spend: $($script:ci100Eur)$($monthly.ToString('N2'))/mo ($($script:ci100Eur)$($annual.ToString('N2'))/yr)."
+                Tag     = "($($script:ci100Eur)$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo)"
+                AtRisk  = " At-risk spend: $($script:ci100Eur)$($monthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($($script:ci100Eur)$($annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             }
         }
 
@@ -1704,7 +1704,12 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
         function script:Invoke-Ci100 {
             param([Parameter(Mandatory)] $Seat, [switch]$Master, [hashtable]$Prior = @{})
             $file = $(if ($Master) { $script:ci100MasterPath } else { '100-CopilotAdoption.ps1' })
-            return @(Invoke-CiScenario -ScenarioFile $file -Ctx $Seat.Ctx -Tenant $Seat.Tenant -PriorResults $Prior | Where-Object { $null -ne $_ })
+            # Master's scenario writes amounts in the host culture and this tree's writes them invariant (finding 05b), so the twin runs under the invariant culture.
+            $thread = [System.Threading.Thread]::CurrentThread; $saved = $thread.CurrentCulture
+            try {
+                if ($Master) { $thread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture }
+                return @(Invoke-CiScenario -ScenarioFile $file -Ctx $Seat.Ctx -Tenant $Seat.Tenant -PriorResults $Prior | Where-Object { $null -ne $_ })
+            } finally { $thread.CurrentCulture = $saved }
         }
         function script:Get-Ci100Card {
             param($Cards, [string]$Tag)
@@ -2828,7 +2833,7 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
         }
         function script:Format-T4FMoney {
             param([decimal]$Figure)
-            return "$([char]0x20AC)$($Figure.ToString('N2'))"
+            return "$([char]0x20AC)$($Figure.ToString('N2', [cultureinfo]::InvariantCulture))"
         }
         # The row Build-UserRow writes for the cards one scenario file writes on a seat (the downstream surface: the savings column the headline sums).
         function script:Get-T4FRow {

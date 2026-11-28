@@ -236,17 +236,17 @@
             $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting."
             $archiveNote = " An active archive mailbox requires continued licensed archive coverage -- do not remove this license outright while the archive depends on it."
             if ($exoPrice -gt 0) {
-                $archiveNote += " After the active archive is migrated, if this license is confirmed to be no longer required, its removal would reduce annual spend by about $eur$($exoAnnual.ToString('N2'))/yr; this conditional amount is not booked in this assessment."
+                $archiveNote += " After the active archive is migrated, if this license is confirmed to be no longer required, its removal would reduce annual spend by about $eur$($exoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr; this conditional amount is not booked in this assessment."
             }
         }
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $savingsLine = if ($exoPrice -gt 0 -and -not $archiveRetentionRequired) { " Potential annual savings: $eur$($exoAnnual.ToString('N2'))" } else { "" }
+        $savingsLine = if ($exoPrice -gt 0 -and -not $archiveRetentionRequired) { " Potential annual savings: $eur$($exoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))" } else { "" }
         # BF-046: the /mo parenthetical was unconditional, so an unpriced SKU opened the card
         # with a fabricated "(EUR 0.00/mo)" and then said, in the same sentence, that the SKU is
         # "not in the current price list" ($priceGuardNote). Omit the figure when there is none
         # -- 091:76's idiom, and the same convention $savingsLine above already follows.
-        $exoPriceParen = if ($exoPrice -gt 0) { " ($eur$($exoPrice.ToString('N2'))/mo)" } else { "" }
+        $exoPriceParen = if ($exoPrice -gt 0) { " ($eur$($exoPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
         $rec = [Recommendation]::new()
         # Single-claimant metadata (cubic PR #165): this scenario prices the FIRST standalone
         # Exchange plan in SkuList order, so a seat holding both Plan 1 and Plan 2 gets a card

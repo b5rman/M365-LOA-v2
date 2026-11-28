@@ -150,9 +150,9 @@
                             # no antecedent until "M365 E3" appeared later in the same clause.
                             # Minimal fix: name it "M365 E3" here too (matches the existing
                             # convention already used one clause later, no new naming introduced).
-                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2'))/mo, not included in M365 E3), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2'))/mo still meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate the E3-covered add-ons into 1 SKU with full desktop apps and 1 TB OneDrive is an option -- $uncoveredNames would remain as separate add-on cost on top of E3."
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, not included in M365 E3), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo still meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate the E3-covered add-ons into 1 SKU with full desktop apps and 1 TB OneDrive is an option -- $uncoveredNames would remain as separate add-on cost on top of E3."
                         } else {
-                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive is an option."
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive is an option."
                         }
                         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         $results.Add($rec)
@@ -177,9 +177,9 @@
                         $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
                         if ($uncoveredAddOns.Count -gt 0) {
                             $uncoveredNames = ($uncoveredAddOns | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
-                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2'))/mo, not included in Business Premium), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2'))/mo still exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering -- $uncoveredNames would remain as separate add-on cost on top of Business Premium. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, not included in Business Premium), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo still exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering -- $uncoveredNames would remain as separate add-on cost on top of Business Premium. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
                         } else {
-                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
                         }
                         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         $results.Add($rec)
@@ -322,16 +322,16 @@
                     $bizDowngradeClaimed = $priorResults.ContainsKey('BIZ_DOWNGRADE') -and
                         (@($priorResults['BIZ_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
                     $bpInvZeroFork = $bizDowngradeClaimed -or $teamsUnbundlingClaimed195
-                    $bpInvMonthlyDelta = ([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2')
+                    $bpInvMonthlyDelta = ([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2', [cultureinfo]::InvariantCulture)
                     $bpInvFigureSentence = if ($bpInvZeroFork) {
-                        " Consolidating would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr) -- shown for comparison only and not booked here while the other route is on the table."
+                        " Consolidating would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- shown for comparison only and not booked here while the other route is on the table."
                     } else {
-                        " Potential savings: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                        " Potential savings: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                     }
                     $bpInvCoveredFigureSentence = if ($bpInvZeroFork) {
-                        " Consolidating the covered portion would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr) -- shown for comparison only and not booked here while the other route is on the table."
+                        " Consolidating the covered portion would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- shown for comparison only and not booked here while the other route is on the table."
                     } else {
-                        " Potential savings on the covered portion: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                        " Potential savings on the covered portion: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                     }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BIZ_PREMIUM_INVERSION'
@@ -340,9 +340,9 @@
                         foreach ($u in $uncoveredBizAddons) { $uncoveredTotal += Get-SkuMonthlyPrice $u }
                         $uncoveredTotal = [math]::Round($uncoveredTotal, 2)
                         $uncoveredNames = ($uncoveredBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
-                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo of Business-Premium-covered licensing. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune and Entra ID P1 -- consolidating those may be worth considering. Note: the higher-tier E5-grade $uncoveredNames ($([char]0x20AC)$($uncoveredTotal.ToString('N2'))/mo) is a separate product NOT included in Business Premium and would remain as an add-on cost on top of it.$bpInvCoveredFigureSentence$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo of Business-Premium-covered licensing. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) natively includes Intune and Entra ID P1 -- consolidating those may be worth considering. Note: the higher-tier E5-grade $uncoveredNames ($([char]0x20AC)$($uncoveredTotal.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is a separate product NOT included in Business Premium and would remain as an add-on cost on top of it.$bpInvCoveredFigureSentence$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
                     } else {
-                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering.$bpInvFigureSentence$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering.$bpInvFigureSentence$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
                     }
                     # $downgradeForkNote (built above) already tells the reader this comparison
                     # is void if the separately-assessed Business Basic downgrade is taken --
@@ -524,13 +524,13 @@
                 # column does not carry (cubic + Optibot both read the old form as a
                 # contradiction, PR #168).
                 $savingsSentenceBI = if ($frontlineClaimed195) {
-                    " Consolidating would otherwise save about $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr."
+                    " Consolidating would otherwise save about $([char]0x20AC)$($annSavingsBI.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                 } else {
-                    " Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr."
+                    " Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                 }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRANKENSTEIN_BUNDLE'
-                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. $stdNameBI ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price.$savingsSentenceBI$teamsNoteBI Note: Business SKUs limited to 300 seats.$frontlineForkNote195"
+                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined. $stdNameBI ($([char]0x20AC)$($bizStdPrBI.ToString('N2', [cultureinfo]::InvariantCulture))/mo) includes both at a lower price.$savingsSentenceBI$teamsNoteBI Note: Business SKUs limited to 300 seats.$frontlineForkNote195"
                 # Confidence follows Savings for the reason the BIZ_DOWNGRADE fork above
                 # records: the finding's APPLICABILITY becomes conditional, not merely
                 # contextual, so a High chip beside a EUR 0 figure would read as the card

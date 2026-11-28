@@ -26,7 +26,7 @@ BeforeAll {
     $script:fr135 = @($script:frScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })[0]
 
     # The euro figure as the cards print it, in the host's own culture (CI runs en-US, a desk en-BE).
-    function script:Get-FrEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2'))" }
+    function script:Get-FrEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2', [cultureinfo]::InvariantCulture))" }
     # 135's netting sentences, with the figures where they quote one.
     function script:Get-FrAddUp([decimal]$Prior, [decimal]$Increment, [decimal]$Whole, [switch]$Plural) {
         $who = if ($Plural) { 'assessments before this one already count' } else { 'assessment before this one already counts' }

@@ -47,7 +47,7 @@
         $odDisplay = if ($ctx.ODStorageMB -ge 1024) {
             "$([math]::Round([decimal]$ctx.ODStorageMB / 1024, 1)) GB"
         } else {
-            "$($ctx.ODStorageMB.ToString('N0')) MB"
+            "$($ctx.ODStorageMB.ToString('N0', [cultureinfo]::InvariantCulture)) MB"
         }
         $rec = [Recommendation]::new()
         if ($usagePct -ge 100) {

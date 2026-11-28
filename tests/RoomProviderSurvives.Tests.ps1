@@ -51,7 +51,7 @@ BeforeAll {
 
     function script:Format-RpsEuro {
         param([decimal]$Amount)
-        return "$($script:rpsEur)$($Amount.ToString('N2'))"
+        return "$($script:rpsEur)$($Amount.ToString('N2', [cultureinfo]::InvariantCulture))"
     }
     # The annual figure of a held licence, as the cards compute it (monthly price x 12, rounded to the cent).
     function script:Get-RpsAnnual {

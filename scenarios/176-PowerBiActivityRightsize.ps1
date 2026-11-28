@@ -213,8 +213,8 @@
         # Unpriced target convention (106/232/026): name the gap, book nothing, and never
         # print a EUR 0.00 that reads as a measured zero-cost licence.
         $unpricedNote = " Power BI Pro is not in the current price list, so no saving is quoted."
-        $bookNote = " Potential annual savings: $eur$($proAnnual.ToString('N2'))."
-        $costNote = " Annual cost: $eur$($proAnnual.ToString('N2'))."
+        $bookNote = " Potential annual savings: $eur$($proAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
+        $costNote = " Annual cost: $eur$($proAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
 
         # Group-based licensing: removing the licence from the USER is undone at the next
         # group sync, so a card that proposes a licence change names the group holding THAT
@@ -568,7 +568,7 @@
             # stamps nothing -- and it is price-guarded, so an unpriced Pro quotes no euros
             # rather than an invented zero.
             $hasQualCap = $null -ne $tenant -and $tenant.ContainsKey('HasQualifyingPbiCapacity') -and ($tenant.HasQualifyingPbiCapacity -eq $true)
-            $freeFigure = if ($priced) { ", which would free about $eur$($proAnnual.ToString('N2'))/yr" } else { '' }
+            $freeFigure = if ($priced) { ", which would free about $eur$($proAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr" } else { '' }
             $optionSubject = if ([string]::IsNullOrWhiteSpace($wsName)) { 'that content' } else { 'that workspace' }
             $option = if ($isEvidenceGap) {
                 " Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free)."

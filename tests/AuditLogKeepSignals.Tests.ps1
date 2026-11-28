@@ -2704,7 +2704,7 @@ Describe 'Task 5 -- 081 falls back from F1 to F3 on a confirmed Power Apps launc
         else {
             $card.Savings | Should -Be 0
             $card.Confidence | Should -BeExactly 'Review'
-            $card.Text | Should -BeLike "*approximately $([char]0x20AC)$($script:ksF1FigureF3.ToString('N2'))/yr*" -Because 'the Review card quotes the F3 figure in prose'
+            $card.Text | Should -BeLike "*approximately $([char]0x20AC)$($script:ksF1FigureF3.ToString('N2', [cultureinfo]::InvariantCulture))/yr*" -Because 'the Review card quotes the F3 figure in prose'
         }
         (@($card.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly 'O365_BUSINESS_ESSENTIALS'
 
@@ -2905,7 +2905,7 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
         $script:ksF3Target | Should -BeGreaterThan 0
         $script:ksF3Source | Should -BeGreaterThan $script:ksF3Target
         $script:ksF3Figure = [math]::Round(($script:ksF3Source - $script:ksF3Target) * 12, 2)
-        $script:ksF3Money = "$([char]0x20AC)$($script:ksF3Figure.ToString('N2'))"
+        $script:ksF3Money = "$([char]0x20AC)$($script:ksF3Figure.ToString('N2', [cultureinfo]::InvariantCulture))"
         $script:ksF3Booking = "Potential annual savings: $($script:ksF3Money)"
     }
 
@@ -3141,7 +3141,7 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
         $f1 = 'Microsoft_365_F1_EEA_(no_Teams)'
         foreach ($sku in @($source[0], $f1)) { [decimal](Get-SkuMonthlyPrice $sku) | Should -BeGreaterThan 0 -Because "non-vacuity: $sku is priced" }
         $figure = [math]::Round(([decimal](Get-SkuMonthlyPrice $source[0]) - [decimal](Get-SkuMonthlyPrice $f1)) * 12, 2)
-        $money = "$([char]0x20AC)$($figure.ToString('N2'))"
+        $money = "$([char]0x20AC)$($figure.ToString('N2', [cultureinfo]::InvariantCulture))"
         $master = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus $source) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
         $master.Savings | Should -Be $figure
         $master.Text | Should -BeLike "*$(Resolve-SkuFriendlyName $f1) provides calendar-only Exchange access*"
@@ -4181,7 +4181,12 @@ Describe 'Task 3 (PR 3) -- scenario 100 beside 050 and 125 through Invoke-Scenar
             $interactions = @{ CopilotInteractions = 12 }
             $masterChain = @($script:ks3Master100) + $script:ksGuestOnly125
             $thisChain = @($script:ks3This100) + $script:ksGuestOnly125
-            $master = Get-KsNaRun (New-Ks3GuestSeat -Kind $Kind) (New-KsNaTenant -NoAudit) -Scenarios $masterChain
+            # Master's scenario writes amounts in the host culture and this tree's writes them invariant (finding 05b), so the twin runs under the invariant culture.
+            $thread = [System.Threading.Thread]::CurrentThread; $saved = $thread.CurrentCulture
+            try {
+                $thread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+                $master = Get-KsNaRun (New-Ks3GuestSeat -Kind $Kind) (New-KsNaTenant -NoAudit) -Scenarios $masterChain
+            } finally { $thread.CurrentCulture = $saved }
             ($master.Tags -join ',') | Should -BeExactly 'COPILOT_RECLAIM,GUEST_REVIEW' -Because 'non-vacuity: master books the reclaim of the idle Copilot guest and the guest review beside it'
             $masterReclaim = Select-KsNaRec $master 'COPILOT_RECLAIM'
             $masterReclaim.Savings | Should -BeGreaterThan 0

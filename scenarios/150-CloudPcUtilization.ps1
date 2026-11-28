@@ -263,7 +263,7 @@
                 " Note: at least one held Cloud PC configuration is not in the price catalogue, so the figures shown cover only the priced configuration(s) -- confirm the full cost before acting."
             } else { "" }
             $cpcPriceTag = if ($cpcPriced) {
-                "($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo)"
+                "($([char]0x20AC)$($cpcMonthlyCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo)"
             } else { "(not in the current price list)" }
             $cpcCostTail = if ($cpcPriced) {
                 # PR S6 (Task 7, filed from PR S5's review) -- MONEY SENTENCE LAST. The
@@ -272,7 +272,7 @@
                 # left the figure buried in a bullet on exactly the multi-Cloud-PC holders
                 # whose figure needs the disclosure. Order only: the label, the figure and
                 # the no-day-count window wording (RC1/RC6) are untouched.
-                "$cpcMixedNote Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                "$cpcMixedNote Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))."
             } else {
                 " No annual cost is shown because this Cloud PC has no row in the current price list -- confirm its cost before acting."
             }
@@ -412,7 +412,7 @@
                         # on a CPC_LVL_ literal: six catalogued Cloud PC spellings have no
                         # M365SkuPricing.csv row and five of them are not CPC_LVL_*, so a
                         # literal-keyed fix would miss most of the population it exists for.
-                        $rec.Text = "$cpcFriendly $cpcPriceTag shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2'))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr) if it is no longer needed.$cpcPartialNote$cpcCostTail"
+                        $rec.Text = "$cpcFriendly $cpcPriceTag shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr) if it is no longer needed.$cpcPartialNote$cpcCostTail"
                     } else {
                         $rec.Confidence = 'Review'
                         $rec.Savings = 0
@@ -424,7 +424,7 @@
                         # product. The reclaim clause is dropped rather than reworded when there
                         # is no price: $cpcNoDeltaReason above already states the catalogue gap,
                         # and a second sentence about an unquantifiable reclaim adds nothing.
-                        $cpcReclaimClause = if ($cpcPriced) { " (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr)" } else { "" }
+                        $cpcReclaimClause = if ($cpcPriced) { " (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr)" } else { "" }
                         $rec.Text = "$cpcFriendly $cpcPriceTag shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing or reclaiming may be worth exploring, but $cpcNoDeltaReason -- review whether the Cloud PC is still needed$cpcReclaimClause.$cpcCostTail"
                     }
                     $results.Add($rec)

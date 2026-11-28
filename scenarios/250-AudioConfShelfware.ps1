@@ -331,7 +331,7 @@
         # Adversarial-review MEDIUM: an unpriced held SKU (e.g. the with-Calling-Minutes
         # spelling, no pricing row) must not render a factually false "(EUR 0.00/mo)" --
         # omit the price parenthetical entirely (232's price-guard convention).
-        $e5PriceLabel = if ($e5Price -gt 0) { " ($([char]0x20AC)$($e5Price.ToString('N2'))/mo)" } else { "" }
+        $e5PriceLabel = if ($e5Price -gt 0) { " ($([char]0x20AC)$($e5Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
         # Round-4 PR 1 (owner decision) -- the VoIP-proxy arm books nothing.
         #
         # This scenario and 180-E5VoiceShelfware reached OPPOSITE money verdicts on
@@ -368,13 +368,13 @@
             # conditional it always was (the 215-WindowsLicenseWaste RC1 / 265-F3ToF1 RC1 /
             # 180:212 wording precedent), never in the booking voice.
             $acSavingsClaim250 = if ($acProxyOnly250) {
-                "A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr.$acVerifyNote250"
+                "A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$acVerifyNote250"
             } else {
-                "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+                "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))"
             }
             if ($acProxyOnly250) { $acConfidence250 = 'Review' }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. $acSavingsClaim250"
+            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be a better fit. $acSavingsClaim250"
             $rec.Savings = if ($acProxyOnly250) { [decimal]0 } else { $annualSave }
             # BF-146 producer stamp (batch-B class (b)). Inside the priced-delta guard on
             # purpose: this is the only arm that books euros, and it books them against the

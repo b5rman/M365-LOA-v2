@@ -118,7 +118,7 @@
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_REVIEW'
-            $rec.Text = "Tenant has Power BI Premium Capacity. Report consumers (viewers) can use the Free license, but creators/publishers who build reports, publish to workspaces, or use dataflows still require Pro. Consider this user's role before deciding on a downgrade. Annual cost: $([char]0x20AC)$($pbiProCost.ToString('N2'))."
+            $rec.Text = "Tenant has Power BI Premium Capacity. Report consumers (viewers) can use the Free license, but creators/publishers who build reports, publish to workspaces, or use dataflows still require Pro. Consider this user's role before deciding on a downgrade. Annual cost: $([char]0x20AC)$($pbiProCost.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -145,7 +145,7 @@
                 # this file's own review-only tag, already used at Savings=0 by Paths 1 and 4 for
                 # exactly this shape.
                 $rec.Tag = 'PBI_REVIEW'
-                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On, which layers Premium features on top of the included Pro, may be worth considering. No list price is on file for the PPU Add-On, so no saving is quoted here. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- if keeping both Pro and PPU features is genuinely needed, Pro plus the cheaper PPU Add-On (not full PPU) is Microsoft's sanctioned way to do so; verify how this license was assigned (e.g. group-based licensing) before changing."
+                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On, which layers Premium features on top of the included Pro, may be worth considering. No list price is on file for the PPU Add-On, so no saving is quoted here. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- if keeping both Pro and PPU features is genuinely needed, Pro plus the cheaper PPU Add-On (not full PPU) is Microsoft's sanctioned way to do so; verify how this license was assigned (e.g. group-based licensing) before changing."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $rec.Metadata = @{ FlaggedSkus = [string[]]@($matchedPpuSku) }
                 $results.Add($rec)
@@ -161,7 +161,7 @@
                 # into $matchedPpuSku). A user reaching this branch demonstrably holds the
                 # FULL PPU SKU, which has no Pro co-hold prerequisite and cannot be the
                 # sanctioned add-on-billing arrangement the old hedge described.
-                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo), which layers Premium features on top of the included Pro, may be worth considering. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- if keeping both Pro and PPU features is genuinely needed, Pro + the cheaper PPU Add-On (not full PPU) is Microsoft's sanctioned way to do so; verify how this license was assigned (e.g. group-based licensing) before changing. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
+                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo), which layers Premium features on top of the included Pro, may be worth considering. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- if keeping both Pro and PPU features is genuinely needed, Pro + the cheaper PPU Add-On (not full PPU) is Microsoft's sanctioned way to do so; verify how this license was assigned (e.g. group-based licensing) before changing. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                 $rec.Savings = $ppuAnnSavings; $rec.Confidence = 'Review'; $rec.Tier = 2
                 # Single-claimant metadata: name the PPU whose delta this path claims
                 # so later scenarios can defer SKU-precisely (mirrors 095's plumbing).
@@ -190,7 +190,7 @@
             # the FULL PPU SKU (never the distinct PBI_PREMIUM_PER_USER_ADDON), so the old
             # "coexist via the PPU add-on billing model" hedge described a scenario the SKU
             # evidence had already ruled out for this population.
-            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
+            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2', [cultureinfo]::InvariantCulture))"
             $rec.Savings = $pbiProCost; $rec.Confidence = 'Review'; $rec.Tier = 2
             # Single-claimant metadata: this path claims the standalone Pro's cost --
             # 240-PowerBIProWaste defers SKU-precisely on this (was tag-level before).
@@ -223,7 +223,7 @@
             # legitimately claim to have detected it. Reworded to what was actually verified
             # (a genuine Power BI Premium capacity SKU) with Fabric named only as a possible
             # additional signal the reader should check elsewhere.
-            $rec.Text = "Tenant subscriptions include Power BI Premium capacity, and this user holds Premium Per User ($([char]0x20AC)$($ppuMonthly.ToString('N2'))/mo). On capacity-backed workspaces, viewers can consume with the Free license and authors need only Pro -- per-user PPU is required only for PPU-type workspaces and PPU-only features. If the tenant also has Fabric F64+ capacity (an Azure resource not visible in M365 license data), the same principle likely applies -- verify in the Fabric admin portal. Consider whether this user's workspaces justify PPU. Caution: content in PPU workspaces requires PPU for ALL its consumers and must be migrated to capacity before mixing license types, and free viewers need both the report and its semantic model hosted on capacity. Annual cost: $([char]0x20AC)$($ppuAnnual.ToString('N2'))."
+            $rec.Text = "Tenant subscriptions include Power BI Premium capacity, and this user holds Premium Per User ($([char]0x20AC)$($ppuMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo). On capacity-backed workspaces, viewers can consume with the Free license and authors need only Pro -- per-user PPU is required only for PPU-type workspaces and PPU-only features. If the tenant also has Fabric F64+ capacity (an Azure resource not visible in M365 license data), the same principle likely applies -- verify in the Fabric admin portal. Consider whether this user's workspaces justify PPU. Caution: content in PPU workspaces requires PPU for ALL its consumers and must be migrated to capacity before mixing license types, and free viewers need both the report and its semantic model hosted on capacity. Annual cost: $([char]0x20AC)$($ppuAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

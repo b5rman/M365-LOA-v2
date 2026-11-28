@@ -521,7 +521,7 @@ Describe 'Names and prices 2026-10-11 -- 232 books nothing on a bare P2 + Govern
         $recs[0].Confidence | Should -Be 'Review'
         $recs[0].Text | Should -Match 'Step-Up'
         $recs[0].Text | Should -Not -Match 'Potential savings'
-        $recs[0].Text | Should -Match ([regex]::Escape($script:npEur + (Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE').ToString('N2') + '/mo')) -Because 'the card still states the Governance spend it compares with'
+        $recs[0].Text | Should -Match ([regex]::Escape($script:npEur + (Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE').ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Because 'the card still states the Governance spend it compares with'
     }
 }
 
@@ -567,7 +567,7 @@ Describe 'Names and prices 2026-10-11 -- Teams Premium has one claimant per seat
             $shelf[0].Savings | Should -Be $annual
             $shelf[0].Confidence | Should -Be 'High'
             (Get-NpFlagged $shelf[0]) | Should -Be @($Sku)
-            $shelf[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2') + '.'))
+            $shelf[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2', [cultureinfo]::InvariantCulture) + '.'))
             @($recs | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0 -Because "100 stands down on 095's claim of $Sku"
             @($recs | Where-Object { $_.Tag -in @('INACTIVE_ADDON', 'AI_ADDON_OVERLAP') } | Measure-Object -Property Savings -Sum).Sum | Should -Be $annual `
                 -Because 'the Teams Premium cost is booked once'
@@ -653,13 +653,13 @@ Describe 'Names and prices 2026-10-11 -- 105 reads the 120-minute Domestic Calli
         $measured[0].Confidence | Should -Be 'High'
         (Get-NpFlagged $measured[0]) | Should -Be @('MCOPSTN_5')
         $measured[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOPSTN_5')))
-        $measured[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2') + '.'))
+        $measured[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2', [cultureinfo]::InvariantCulture) + '.'))
         # No PSTN call log this run: the same seat is Review at Savings 0, the annual cost in the prose.
         $unmeasured = @(Invoke-NpEval -Def 'TEAMS_PHONE' -Shape 'nonGuestActive' -Skus $skus -Override @{ Teams = $true; TeamsCalls = 0 } | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
         $unmeasured.Count | Should -Be 1
         $unmeasured[0].Savings | Should -Be 0
         $unmeasured[0].Confidence | Should -Be 'Review'
-        $unmeasured[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2') + '.'))
+        $unmeasured[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2', [cultureinfo]::InvariantCulture) + '.'))
     }
 }
 
