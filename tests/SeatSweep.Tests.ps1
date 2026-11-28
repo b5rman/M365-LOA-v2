@@ -3709,6 +3709,14 @@ Describe 'Merge-SeatSweepSlices -- N slices of one tree become the run one worke
         $m.generatedUtc | Should -Be '2026-11-28T10:05:00.0000000Z'
         $m.grid.disabledPlanResolver | Should -Be 'tree' -Because 'what the tree decides is carried over'
     }
+    It 'keeps the latest stamp in its round-trip form after the JSON round trip, chosen by time across a year boundary (Codex, #431)' {
+        # As Invoke-SeatSweep reads the slices: ConvertFrom-Json turns the stamps into [DateTime] values.
+        $read = { param($run) $run | ConvertTo-Json -Depth 8 | ConvertFrom-Json }
+        $m = Merge-SeatSweepSlices -Runs @(
+            (& $read (New-SwSlice 0 2 4 -Generated '2026-12-31T23:59:00.1234567Z')),
+            (& $read (New-SwSlice 1 2 4 -Generated '2027-01-01T00:01:00.7654321Z')))
+        $m.generatedUtc | Should -BeExactly '2027-01-01T00:01:00.7654321Z' -Because 'a text order of the default DateTime string (12/31/2026 after 01/01/2027) would keep the older one, and lose the Z and the fraction'
+    }
     It 'refuses slices that are not one tree in order: <Case>' -ForEach @(
         @{ Case = 'a slice out of place'; Make = { @((New-SwSlice 1 2 4), (New-SwSlice 0 2 4)) }; Pattern = 'is slice 2 of 2, expected slice 1' }
         @{ Case = 'a slice of another split'; Make = { @((New-SwSlice 0 2 4), (New-SwSlice 1 3 4)) }; Pattern = 'is slice 2 of 3' }

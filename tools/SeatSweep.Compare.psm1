@@ -864,7 +864,11 @@ function Merge-SeatSweepSlices {
     $seatLists = [System.Collections.Generic.List[object]]::new()
     $traitKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $sums = @{}; foreach ($k in $summed) { $sums[$k] = 0 }
-    [int]$errors = 0; [double]$elapsed = 0; $generated = ''
+    [int]$errors = 0; [double]$elapsed = 0; $generated = ''; $generatedAt = [DateTime]::MinValue
+    # ConvertFrom-Json re-types the worker's ISO-8601 stamp into a [DateTime], and a plain [string] cast of that drops the UTC
+    # designator and the fraction (11/28/2026 15:26:03): written back the round-trip form, as Get-SweepRunMeta does, and the latest
+    # chosen by time, never by text (a text order puts 12/31/2026 after 01/01/2027).
+    $stampText = { param($v) if ($v -is [DateTime]) { return $v.ToUniversalTime().ToString('o') } if ($v -is [DateTimeOffset]) { return $v.UtcDateTime.ToString('o') } return [string]$v }
     for ($i = 0; $i -lt $n; $i++) {
         $run = $Runs[$i]
         $grid = Get-SweepProp $run 'grid' $null
@@ -884,7 +888,11 @@ function Merge-SeatSweepSlices {
         foreach ($k in $summed) { $sums[$k] += [int](Get-SweepNumber (Get-SweepProp $grid $k 0)) }
         $errors += [int](Get-SweepNumber (Get-SweepProp $run 'scenarioErrors' 0))
         $e = [double](Get-SweepNumber (Get-SweepProp $run 'elapsedSeconds' 0)); if ($e -gt $elapsed) { $elapsed = $e }
-        $g = [string](Get-SweepProp $run 'generatedUtc' ''); if ([string]::CompareOrdinal($g, $generated) -gt 0) { $generated = $g }
+        $g = & $stampText (Get-SweepProp $run 'generatedUtc' '')
+        $at = [DateTime]::MinValue
+        $styles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal
+        [void][DateTime]::TryParse($g, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$at)
+        if ($generated -eq '' -or $at -gt $generatedAt) { $generated = $g; $generatedAt = $at }
     }
     # Grid position k is seat k div n of slice k mod n.
     $merged = [object[]]::new($gridSeats)
