@@ -469,6 +469,96 @@ Describe 'Word money: the section tables of a summary text written under <Produc
     }
 }
 
+Describe 'Word money: every number format .NET can write is read whole' {
+    # The closed class: every culture on the machine, not a hand-picked list. The report script's own pattern and readers.
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$script:wmRoot\postprocess\M365-AssessmentDoc.ps1", [ref]$null, [ref]$null)
+        $pattern = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$loaGroup', '$loaAmount' }, $true))
+        $readers = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'ConvertTo-LoaWordAmount', 'ConvertFrom-LoaCsvAmount' }, $true))
+        if ($pattern.Count -ne 2 -or $readers.Count -ne 2) { throw "the report script no longer has one amount pattern and two readers ($($pattern.Count), $($readers.Count))" }
+        $source = (@($pattern | ForEach-Object { $_.Extent.Text }) + @($readers | ForEach-Object { $_.Extent.Text })) -join "`n"
+        . ([scriptblock]::Create($source))
+        $script:wmPattern = '^(?:' + $loaAmount + ')$'
+        $script:wmCultures = @([System.Globalization.CultureInfo]::GetCultures([System.Globalization.CultureTypes]::AllCultures) | Where-Object { $_.Name })
+        $script:wmValues = @([decimal]0, [decimal]0.5, [decimal]999, [decimal]1234.5, [decimal]45678.09, [decimal]123456.78, [decimal]12345678.5)
+        $script:wmWordReader = ${function:ConvertTo-LoaWordAmount}
+        $script:wmCsvReader = ${function:ConvertFrom-LoaCsvAmount}
+    }
+
+    It 'the machine offers the groupings the class is about' {
+        $script:wmCultures.Count | Should -BeGreaterThan 500
+        ([decimal]1234567.5).ToString('N2', [System.Globalization.CultureInfo]::GetCultureInfo('en-IN')) | Should -Be '12,34,567.50'
+    }
+
+    It 'matches the whole <Format> amount of every culture' -ForEach @(@{ Format = 'N2' }, @{ Format = 'N0' }) {
+        $missed = @(foreach ($culture in $script:wmCultures) {
+                foreach ($value in $script:wmValues) {
+                    $text = $value.ToString($Format, $culture)
+                    if ($text -cnotmatch $script:wmPattern) { "$($culture.Name) $text" }
+                }
+            })
+        $missed.Count | Should -Be 0 -Because (($missed | Select-Object -First 8) -join ' | ')
+    }
+
+    It 'reads the exact value of every culture''s summary-text amount' {
+        $wrong = @(foreach ($culture in $script:wmCultures) {
+                foreach ($value in $script:wmValues) {
+                    $text = [string][char]0x20AC + $value.ToString('N2', $culture) + '/yr'
+                    $read = & $script:wmWordReader $text
+                    if ($null -eq $read -or $read -ne $value) { "$($culture.Name) $text -> $read" }
+                }
+            })
+        $wrong.Count | Should -Be 0 -Because (($wrong | Select-Object -First 8) -join ' | ')
+    }
+
+    It 'reads the exact value of every culture''s CSV number' {
+        $wrong = @(foreach ($culture in $script:wmCultures) {
+                foreach ($value in $script:wmValues) {
+                    $text = $value.ToString($culture)
+                    $read = & $script:wmCsvReader $text
+                    if ($null -eq $read -or $read -ne $value) { "$($culture.Name) $text -> $read" }
+                }
+            })
+        $wrong.Count | Should -Be 0 -Because (($wrong | Select-Object -First 8) -join ' | ')
+    }
+
+    It 'still matches nothing that is not one complete amount: <Text>' -ForEach @(
+        @{ Text = '123 456,78' }
+        @{ Text = '1,23' + ',45' }
+        @{ Text = '12x345' }
+        @{ Text = '1.234,567' + 'x' }
+        @{ Text = '1,2345' }
+        @{ Text = '1,234,5678' }
+    ) {
+        $Text | Should -Not -MatchExactly $script:wmPattern
+    }
+}
+
+Describe 'Word money: a summary text written under <Producer>, read alone' -Skip:(-not $script:wmCanRender) -ForEach @(
+    @{ Producer = 'en-IN' }
+    @{ Producer = 'hi-IN' }
+    @{ Producer = 'ar-SA' }
+) {
+    BeforeAll {
+        $run = New-WmRun -Name "wm-alone-$Producer" -Culture $Producer -Spend 1234567.89 -Savings 987654.32 -Compliance 456789.12
+        $only = Copy-WmRun -Run $run -Name "wm-alone-$Producer-text" -Parts @()
+        $script:alone = Invoke-WmDoc -Folder $only.Dir -Summary $only.Txt -Culture 'en-US'
+    }
+
+    It 'puts the three exact amounts in the payload and prints them' {
+        Assert-WmAmount $script:alone.Payload 'totalAnnualSpendAmount' 1234567.89
+        Assert-WmAmount $script:alone.Payload 'optimizationPotentialAmount' 987654.32
+        Assert-WmAmount $script:alone.Payload 'complianceCostAmount' 456789.12
+        $script:alone.Runs | Should -Contain "$($script:wmEuro)1.234.568"
+    }
+
+    It 'lists the dormant account in the tier table with its whole amount, and reconciles' {
+        $item = @($script:alone.Payload.tier1.items | Where-Object { ($_.amount -replace '\D', '') -eq '98765432' })
+        $item.Count | Should -Be 1
+        $script:alone.Payload.reconciled | Should -BeTrue
+    }
+}
+
 Describe 'Word money: what the generator prints for a payload' -Skip:(-not $script:wmCanRender) {
     BeforeAll { $script:e = [string][char]0x20AC }
 

@@ -1360,7 +1360,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the .txt parser reads the residual line as a
     }
 
     It 'the parser source reads the residual by its own label in each of the three section handlers (source pin, so a refactor cannot drop one)' {
-        ([regex]::Matches($script:docSrc, [regex]::Escape("^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)"))).Count | Should -Be 3
+        ([regex]::Matches($script:docSrc, [regex]::Escape("^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F\u066B\u066C\u2E41\u060C]*)"))).Count | Should -Be 3
     }
 }
 

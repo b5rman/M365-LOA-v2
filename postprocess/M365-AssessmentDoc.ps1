@@ -125,19 +125,25 @@ function ConvertTo-LoaWordAmount([string]$Text) {
     # Group separators of every culture the .txt may be written in are dropped first: '.' / ',' (nl-BE, en-US), a no-break
     # or narrow no-break space (fr-BE, fr-FR) and an apostrophe (de-CH); the last '.' or ',' followed by two digits is
     # then the decimal separator (Fable review of PR 2).
-    $t = ("$Text" -replace '[\u20AC\s\u00A0\u202F''\u2019]', '' -replace '/yr$', '').Trim()
+    # U+066B is the Arabic decimal separator; U+066C, U+2E41 and U+060C group digits in other cultures.
+    $t = ("$Text" -replace '[\u20AC\s\u00A0\u202F''\u2019\u066C\u2E41\u060C]', '' -replace '\u066B', '.' -replace '/yr$', '').Trim()
     if ($t -match '^-?[\d.]+,\d{1,2}$') { $t = $t -replace '\.', '' -replace ',', '.' }
     elseif ($t -match '^-?[\d,]+\.\d{1,2}$') { $t = $t -replace ',', '' }
+    # A culture that writes ',' both between groups and before the decimals: the last one is the decimal separator.
+    elseif ($t -match '^-?\d{1,3}(?:,\d{3})*,\d{1,2}$') { $t = ($t -replace ',(?=\d{1,2}$)', '.') -replace ',', '' }
     elseif ($t -notmatch '^-?\d+$') { return $null }
     $v = [decimal]0
     if ([decimal]::TryParse($t, [System.Globalization.NumberStyles]::Number, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
     return $null
 }
 
-# One complete amount as any producer culture writes it: digits, grouped with '.', ',', an apostrophe or a (narrow)
-# no-break space or not grouped at all, and at most two decimals. A reader matches the whole token or nothing: a pattern
-# that stops at the first separator it does not know turns a six-figure amount into its first three digits.
-$loaAmount = '-?(?:\d{1,3}(?:[.,''\u2019\u00A0\u202F]\d{3})+|\d+)(?:[.,]\d{1,2})?'
+# One complete amount as any producer culture .NET knows writes it: digits grouped in threes (or Indian style, twos before
+# the last three) with '.', ',', an apostrophe, a (narrow) no-break space or an Arabic or Adlam separator, or not grouped
+# at all, and at most two decimals. A reader matches the whole token or nothing: a pattern that stops at the first
+# separator it does not know turns a six-figure amount into its first three digits. WordMoney.Tests.ps1 checks it
+# against every culture on the machine.
+$loaGroup = '[.,''\u2019\u00A0\u202F\u066C\u2E41\u060C]'
+$loaAmount = '-?(?:\d{1,3}(?:' + $loaGroup + '\d{3})+|\d{1,2}(?:' + $loaGroup + '\d{2})*' + $loaGroup + '\d{3}|\d+)(?:[.,\u066B]\d{1,2})?'
 
 # ── Reconciliation of the three tier tables (display rows PR 2) ──────────────
 # Owner decision 2026-11-09 and the PR 2 plan: "Category savings and savings from other findings on review-only
@@ -359,7 +365,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # The residual line (owner decision 2026-11-09) adds to the subtotal: the money of this tier's review-only
             # accounts, counted once. Display rows PR 2 restores it as an additive item, marked so the report labels
             # its account count an overlapping subset.
-            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') {
+            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F\u066B\u066C\u2E41\u060C]*)') {
                 $result.tier1.items += @{ category = 'Savings from other findings on review-only accounts'; amount = $Matches[1]; count = (Get-Count $trimmed); residual = $true }
                 continue
             }
@@ -376,7 +382,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 $amt = ''
                 $cnt = ''
                 if ($parts.Count -gt 1) {
-                    $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') { $Matches[1] } else { '' }
+                    $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F\u066B\u066C\u2E41\u060C]*)') { $Matches[1] } else { '' }
                     $cnt = Get-Count $parts[1]
                 }
                 # A zero row is dropped whatever culture wrote it ('0,00' and '0.00' alike).
@@ -394,7 +400,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 continue
             }
             if ($trimmed -match 'TENANT POOL') { $currentSection = 'POOL'; continue }
-            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') {
+            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F\u066B\u066C\u2E41\u060C]*)') {
                 $result.tier2.items += @{ category = 'Savings from other findings on review-only accounts'; amount = $Matches[1]; count = (Get-Count $trimmed); residual = $true }
                 continue
             }
@@ -416,7 +422,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 $amt = ''
                 $cnt = ''
                 if ($parts.Count -gt 1) {
-                    $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') { $Matches[1] } else { '' }
+                    $amt = if ($parts[1] -match '(\u20AC-?\d[\d.,''\u2019\u00A0\u202F\u066B\u066C\u2E41\u060C]*)') { $Matches[1] } else { '' }
                     $cnt = Get-Count $parts[1]
                 }
                 if ((ConvertTo-LoaWordAmount $amt) -ne 0) {
@@ -436,11 +442,11 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 $currentSection = 'EXEC'
                 continue
             }
-            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)') {
+            if ($trimmed -match '^Savings from other findings on review-only accounts\s*:\s*(\u20AC-?\d[\d.,''\u2019\u00A0\u202F\u066B\u066C\u2E41\u060C]*)') {
                 $result.other.items += @{ category = 'Savings from other findings on review-only accounts'; amount = $Matches[1]; count = (Get-Count $trimmed); residual = $true }
                 continue
             }
-            if ($trimmed -match '^(.+?)\s+:\s+(\u20AC-?\d[\d.,''\u2019\u00A0\u202F]*)\s+\((\d+) accounts\)$') {
+            if ($trimmed -match '^(.+?)\s+:\s+(\u20AC-?\d[\d.,''\u2019\u00A0\u202F\u066B\u066C\u2E41\u060C]*)\s+\((\d+) accounts\)$') {
                 $result.other.items += @{ category = $Matches[1].Trim(); amount = $Matches[2]; count = $Matches[3] }
                 continue
             }
@@ -901,8 +907,8 @@ if ($heatmapHtml) {
 # available. A measured zero is 0.
 function ConvertFrom-LoaCsvAmount([string]$Text) {
     # A number as Export-Csv writes it: no grouping, the writer's culture's decimal separator.
-    if ($Text -notmatch '^\s*-?\d+(?:[.,]\d+)?\s*$') { return $null }
-    return [decimal]::Parse($Text.Trim().Replace(',', '.'), [System.Globalization.CultureInfo]::InvariantCulture)
+    if ($Text -notmatch '^\s*-?\d+(?:[.,\u066B]\d+)?\s*$') { return $null }
+    return [decimal]::Parse(($Text.Trim() -replace '[,\u066B]', '.'), [System.Globalization.CultureInfo]::InvariantCulture)
 }
 
 $overviewAmounts = @{}
