@@ -984,14 +984,14 @@
             if ($wholeViewCaLeg125) {
                 $_wlP1 = Get-SkuMonthlyPrice 'AAD_PREMIUM'
                 $guestWholeLegMonthly125 += $_wlP1
-                [void]$guestWholeLegParts125.Add("Entra ID P1 ($E$($_wlP1.ToString('N2'))/mo)")
+                [void]$guestWholeLegParts125.Add("Entra ID P1 ($E$($_wlP1.ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
                 [void]$guestWholeLegNames125.Add('Entra ID P1')
                 if ($_wlP1 -le 0) { $guestWholeLegsPriced125 = $false }
             }
             if ($wholeViewMdoLeg125) {
                 $_wlMdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
                 $guestWholeLegMonthly125 += $_wlMdo
-                [void]$guestWholeLegParts125.Add("MDO P1 ($E$($_wlMdo.ToString('N2'))/mo)")
+                [void]$guestWholeLegParts125.Add("MDO P1 ($E$($_wlMdo.ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
                 [void]$guestWholeLegNames125.Add('MDO P1')
                 if ($_wlMdo -le 0) { $guestWholeLegsPriced125 = $false }
             }
@@ -1035,7 +1035,7 @@
                     [void]$guestWholeLegNames125.Add($guestWholeExoLeg125.PurchaseName)
                 } else {
                     $guestWholeLegMonthly125 += $_wlExo
-                    [void]$guestWholeLegParts125.Add("$($guestWholeExoLeg125.PurchaseName) ($E$($_wlExo.ToString('N2'))/mo)")
+                    [void]$guestWholeLegParts125.Add("$($guestWholeExoLeg125.PurchaseName) ($E$($_wlExo.ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
                     [void]$guestWholeLegNames125.Add($guestWholeExoLeg125.PurchaseName)
                 }
             }
@@ -1123,13 +1123,13 @@
             if ($hasCA -and -not $b2bGuestsCovered -and $guestCaNeedsReplacement125) {
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $altMonthly += $p1Price
-                [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
+                [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
                 if ($p1Price -le 0) { [void]$unpricedLegs.Add('Entra ID P1') }
             }
             if ($hasMDO -and $guestMdoNeedsReplacement125) {
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $altMonthly += $mdoPrice
-                [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2'))/mo)")
+                [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
                 if ($mdoPrice -le 0) { [void]$unpricedLegs.Add('MDO P1') }
             }
             # THE GATE, and it carries BOTH views of the same question. $hasMailbox says a mailbox
@@ -1170,7 +1170,7 @@
                     $exoPrice = [decimal]$guestResidualExoLeg125.MonthlyCost
                     if ($guestResidualExoLeg125.PriceKnown) {
                         $altMonthly += $exoPrice
-                        [void]$altParts.Add("$($guestResidualExoLeg125.PurchaseName) ($E$($exoPrice.ToString('N2'))/mo)")
+                        [void]$altParts.Add("$($guestResidualExoLeg125.PurchaseName) ($E$($exoPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
                     } else {
                         [void]$unpricedLegs.Add($guestResidualExoLeg125.PurchaseName)
                     }
@@ -1257,11 +1257,11 @@
                 $guestClaimedNames = ($guestClaimedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $guestClaimedPlural = if ($guestClaimedSkus.Count -eq 1) { "a separate assessment of that license" } else { "separate assessments of those licenses" }
                 $guestNettedTail125 = if ($guestResidualRouteWins125) {
-                    "the two figures together come to $E$($guestBestRoute125.ToString('N2'))/yr on this account"
+                    "the two figures together come to $E$($guestBestRoute125.ToString('N2', [cultureinfo]::InvariantCulture))/yr on this account"
                 } else {
-                    "removing every license on this account outright would free $E$($guestHonest125.ToString('N2'))/yr in total"
+                    "removing every license on this account outright would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total"
                 }
-                " The figure above excludes the $E$($guestPriorBooked125.ToString('N2'))/yr already put forward for $guestClaimedNames by $guestClaimedPlural; $guestNettedTail125."
+                " The figure above excludes the $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr already put forward for $guestClaimedNames by $guestClaimedPlural; $guestNettedTail125."
             } else { "" }
 
             # ARM SELECTION, FROM THE WHOLE VIEW -- the round-6 contract, stated once, here.
@@ -1308,7 +1308,7 @@
             # sub-branch stays Tier 1: its alt stack is free, so savings == AnnualCost and the
             # removal semantics are genuinely Tier 1.
             if ($unpricedLegs.Count -gt 0) {
-                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "A lower-cost alternative stack may provide the required policy coverage, but no pricing data is available for: $($unpricedLegs -join ', ') -- the delta could not be quantified. " +
                     "Review the replacement option once current pricing is confirmed." + $guestDepUnmeasuredNote
@@ -1404,11 +1404,11 @@
                 } else { "" }
                 if ($guestPriorBooked125 -le 0 -and $altParts.Count -gt 0) {
                     $altStack = $altParts -join ' + '
-                    $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                    $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                        "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " + $guestExoReasonSentence125 +
+                        "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($E$($altAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) is appropriate. " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" + $unassessedSentence125 +
-                        "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
+                        "Potential savings: $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$guestNettedNote " +
                         (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 } else {
                     # THE INCREMENT CARD. It names the route it books, what the row already carries and the
@@ -1436,22 +1436,22 @@
                                                 elseif ($guestClaimedSkus.Count -eq 1) { "a separate assessment of $guestIncClaimedNames125" }
                                                 else { "separate assessments of $guestIncClaimedNames125" }
                     $guestIncRouteSentence125 = if (-not $guestResidualRouteWins125) {
-                        "Removing every license on this account outright and replacing it with $guestIncLegs125 would free $E$($guestHonest125.ToString('N2'))/yr in total. Of that, $E$($guestPriorBooked125.ToString('N2'))/yr is already put forward by $guestIncClaimedPhrase125, so this assessment books the remaining $E$($nettedSavings.ToString('N2'))/yr."
+                        "Removing every license on this account outright and replacing it with $guestIncLegs125 would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total. Of that, $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr is already put forward by $guestIncClaimedPhrase125, so this assessment books the remaining $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                     } elseif ($guestWholeRouteInverted125) {
                         $guestIncWholeClause125 = if (-not $guestWholeLegsPriced125) {
                             " Removing every license on this account outright is not put forward: the replacement it would need could not be priced from the current price list."
                         } else {
-                            " Removing every license on this account outright is not put forward: the only replacement this assessment can price -- $($guestWholeLegNames125 -join ' + ') at $E$($guestWholeLegMonthly125.ToString('N2'))/mo ($E$($guestWholeLegAnnual125.ToString('N2'))/yr) -- costs at least as much as the licenses themselves."
+                            " Removing every license on this account outright is not put forward: the only replacement this assessment can price -- $($guestWholeLegNames125 -join ' + ') at $E$($guestWholeLegMonthly125.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($E$($guestWholeLegAnnual125.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- costs at least as much as the licenses themselves."
                         }
-                        "Handing back $guestIncResidualNames125 while keeping what $guestIncClaimedPhrase125 already puts forward would free a further $E$($nettedSavings.ToString('N2'))/yr." + $guestIncWholeClause125
+                        "Handing back $guestIncResidualNames125 while keeping what $guestIncClaimedPhrase125 already puts forward would free a further $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." + $guestIncWholeClause125
                     } else {
-                        "Handing back $guestIncResidualNames125 while keeping what $guestIncClaimedPhrase125 already puts forward would free a further $E$($nettedSavings.ToString('N2'))/yr, taking this account to $E$($guestResidualRoute125.ToString('N2'))/yr in total. Removing every license on this account outright and buying $guestIncLegs125 would free $E$($guestHonest125.ToString('N2'))/yr, less than that."
+                        "Handing back $guestIncResidualNames125 while keeping what $guestIncClaimedPhrase125 already puts forward would free a further $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr, taking this account to $E$($guestResidualRoute125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total. Removing every license on this account outright and buying $guestIncLegs125 would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr, less than that."
                     }
-                    $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                    $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                         "$guestIncRouteSentence125 " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" + $unassessedSentence125 +
-                        "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
+                        "Potential savings: $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$guestNettedNote " +
                         (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 }
                 $rec.Savings = $nettedSavings
@@ -1546,10 +1546,10 @@
                 } else {
                     "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. "
                 }
-                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $guestB2bMailboxSentence125 + $guestCoveredSentence125 + $unassessedSentence125 +
-                    "Potential savings: $E$($savings.ToString('N2'))/yr. " +
+                    "Potential savings: $E$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr. " +
                     (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
@@ -1618,14 +1618,14 @@
                 # itself", "already covered by separate assessments"), and a Dynamics 365 license the account also holds is in none of those
                 # figures. The sentence that says so follows the chain -- every branch of it ends on a period -- ahead of the mailbox
                 # sentence and the unmeasured-axes note, the way the booked cards above carry it.
-                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $(if ($guestNamesInversion125) {
-                        "The only replacement this assessment can price -- $($guestWholeLegNames125 -join ' + ') at $E$($guestWholeLegMonthly125.ToString('N2'))/mo ($E$($guestWholeLegAnnual125.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
+                        "The only replacement this assessment can price -- $($guestWholeLegNames125 -join ' + ') at $E$($guestWholeLegMonthly125.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($E$($guestWholeLegAnnual125.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- costs more than the license itself, so no saving is put forward."
                     } elseif ($guestIncrementZero125) {
-                        "Removing every license on this account outright and replacing it with $($guestWholeLegParts125 -join ' + ') would free $E$($guestHonest125.ToString('N2'))/yr in total, and $guestIncZeroPhrase125 already put forward $E$($guestPriorBooked125.ToString('N2'))/yr, so nothing further is booked here."
+                        "Removing every license on this account outright and replacing it with $($guestWholeLegParts125 -join ' + ') would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total, and $guestIncZeroPhrase125 already put forward $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr, so nothing further is booked here."
                     } elseif ($guestSwapOutclaimed -and $altParts.Count -gt 0) {
-                        "A lower-cost replacement stack ($($altParts -join ' + ') = $E$($altMonthly.ToString('N2'))/mo) would cover the required policy coverage, but this account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding." + $guestUnpricedClause125
+                        "A lower-cost replacement stack ($($altParts -join ' + ') = $E$($altMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would cover the required policy coverage, but this account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding." + $guestUnpricedClause125
                     } elseif ($guestSwapOutclaimed) {
                         "This account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding." + $guestUnpricedClause125
                     } elseif ($altParts.Count -gt 0) {
@@ -1633,7 +1633,7 @@
                         # legs are a superset of the residual legs and all three are priced, so an
                         # inverted residual stack is always an inverted whole route and the branch
                         # above takes it first. Kept so an unpriced leg can never fall to the vague hint.
-                        "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
+                        "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($E$($altAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- costs more than the license itself, so no saving is put forward."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."
                     }) + $(if ($unassessedSentence125) { ' ' + $unassessedSentence125.TrimEnd() } else { '' }) + $(if ($guestB2bMailboxSentence125) { ' ' + $guestB2bMailboxSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
@@ -1658,7 +1658,7 @@
             # block's own already-claimed arm.
             if ($guestRemovalClaimed125) {
                 # "This account's licenses are already covered ..." is a whole-stack claim too: the Dynamics 365 sentence follows it.
-                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "This account's licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here -- review that assessment alongside this one before deciding." + $(if ($unassessedSentence125) { ' ' + $unassessedSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
@@ -1739,7 +1739,7 @@
             } else {
                 "Mailbox, Conditional Access, and Defender for Office 365 coverage was not measured on this run -- verify all three before treating the license as removable."
             }
-            $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+            $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                 "$guestDepSentence The license may be a candidate for removal. $activityClause$unassessedSentence125" +
                 (& $guestPpNote125 'require a license') + $guestDataAtRiskNote + $guestArchiveAtRiskNote125

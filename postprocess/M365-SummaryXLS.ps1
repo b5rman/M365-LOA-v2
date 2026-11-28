@@ -62,10 +62,10 @@ function ConvertTo-StableDecimal {
     $dbl = [double]$Value
     if ([double]::IsNaN($dbl) -or [double]::IsInfinity($dbl)) { return [decimal]$Value }
     if ($isSingle) {
-        $biased = [int](([System.BitConverter]::SingleToUInt32Bits([single]$Value) -shr 23) -band 0xFF)
+        $biased = [int](([System.BitConverter]::SingleToInt32Bits([single]$Value) -shr 23) -band 0xFF)
         $exp = $biased - 126; $digits = 7; $maxStrip = 6
     } else {
-        $biased = [int](([System.BitConverter]::DoubleToUInt64Bits($dbl) -shr 52) -band 0x7FF)
+        $biased = [int](([System.BitConverter]::DoubleToInt64Bits($dbl) -shr 52) -band 0x7FF)
         $exp = $biased - 1022; $digits = 15; $maxStrip = 14
     }
     # 10^28 is just above 2^93: a binary exponent below -94 cannot reach 0.5 at the largest scale.

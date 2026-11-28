@@ -221,12 +221,12 @@
                 # "not in the price list" tag, drops its money tail for a verify note, and the
                 # RECLAIM branch demotes to Review with Savings 0.
                 $copilotPriced = $copilotPrice -gt 0
-                $cpPriceTag   = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo)" } else { "(not in the current price list)" }
-                $cpPriceTagYr = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)" } else { "(not in the current price list)" }
+                $cpPriceTag   = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "(not in the current price list)" }
+                $cpPriceTagYr = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)" } else { "(not in the current price list)" }
                 $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot license ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
-                $cpReclaimTail = if ($copilotPriced) { " Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }
-                $cpUnmeasuredTail = if ($copilotPriced) { " Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))." } else { $cpUnpricedNote }
-                $cpAtRiskTail = if ($copilotPriced) { " At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }
+                $cpReclaimTail = if ($copilotPriced) { " Savings: $([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." } else { $cpUnpricedNote }
+                $cpUnmeasuredTail = if ($copilotPriced) { " Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))." } else { $cpUnpricedNote }
+                $cpAtRiskTail = if ($copilotPriced) { " At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." } else { $cpUnpricedNote }
 
                 # Check Copilot usage from report
                 $copilotRow = $ctx.CopilotUsage
@@ -535,8 +535,8 @@
                 # regardless of whether we can price it.
                 $tpPriced = $tpCost -gt 0
                 $tpName   = Resolve-SkuFriendlyName $matchedTeamsPremiumSku
-                $tpMo     = if ($tpPriced) { " ($([char]0x20AC)$($tpCost.ToString('N2'))/mo)" } else { "" }
-                $tpMoYr   = if ($tpPriced) { " ($([char]0x20AC)$($tpCost.ToString('N2'))/mo, $([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)" } else { "" }
+                $tpMo     = if ($tpPriced) { " ($([char]0x20AC)$($tpCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
+                $tpMoYr   = if ($tpPriced) { " ($([char]0x20AC)$($tpCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($tpAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)" } else { "" }
                 $tpNoPriceNote = if ($tpPriced) { "" } else { " No list price is on file for $tpName, so no saving is quoted here." }
                 if ($ctx.TeamsMeetingsOrganized -eq 0) {
                     # Money-bearing (full TP annual cost) -- deferred when a full-cost removal
@@ -563,7 +563,7 @@
                             $rec.Text = "Has both Teams Premium and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant.$tpNoPriceNote"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         } else {
-                            $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"
+                            $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
                             $rec.Savings = $tpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                         }
                         $results.Add($rec)
@@ -585,7 +585,7 @@
                     # the standing zero-fork conditional voice (195/210/232's "would otherwise
                     # save about"), which states why the figure is not booked and matches no
                     # extractAmount pattern, so it cannot chip. The magnitude stays visible.
-                    $tpPotential = if ($tpPriced) { " Removing Teams Premium would otherwise save about $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr) -- shown for comparison only and not booked, since the meetings organized may be legitimate Premium use." } else { $tpNoPriceNote }
+                    $tpPotential = if ($tpPriced) { " Removing Teams Premium would otherwise save about $([char]0x20AC)$($tpCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- shown for comparison only and not booked, since the meetings organized may be legitimate Premium use." } else { $tpNoPriceNote }
                     $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'meeting') -- review whether Premium's advanced webinar branding is needed.$tpPotential"
                     # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
                     # in legitimate use -- claiming the full annual cost would inflate the

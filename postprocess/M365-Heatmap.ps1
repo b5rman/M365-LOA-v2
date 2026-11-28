@@ -3655,11 +3655,11 @@ function extractAmount(body) {
   // Pull out trailing cost/savings amounts into a styled badge
   // Patterns ordered from most specific to most general; first match wins
   const patterns = [
-    /\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*\u20AC[\d.,]+\/mo\s*\(\u20AC[\d.,]+\/yr\))\.?$/i,
-    /\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
-    /\.\s*(Saves?\s*\u20AC[\d.,]+\/mo\s*\(\u20AC[\d.,]+\/yr\))\.?$/i,
-    /\.\s*(Estimated compliance cost:\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
-    /\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
+    /\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+\/mo\s*\(\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+\/yr\))\.?$/i,
+    /\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+(?:\/yr)?)\.?$/i,
+    /\.\s*(Saves?\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+\/mo\s*\(\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+\/yr\))\.?$/i,
+    /\.\s*(Estimated compliance cost:\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+(?:\/yr)?)\.?$/i,
+    /\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+(?:\/yr)?)\.?$/i,
     // v0.9.159: the label 16 sites across 15 right-sizing scenario files share. Patterns 2 and 5 anchor the
     // capture immediately after a period, where "Potential " sits instead, so it never
     // chipped and those cards rendered their figure as an ordinary bullet. Added as its
@@ -3667,7 +3667,7 @@ function extractAmount(body) {
     // stays readable. The conditional-money exception is UNCHANGED: a label with words
     // between the keyword and the colon ("Potential savings if confirmed:") still cannot
     // match, which is what keeps a zeroed card's figure unbadged.
-    /\.\s*(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)\.?$/i
+    /\.\s*(Potential annual savings:\s*\u20AC(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))*\d(?:\/yr)?)\.?$/i
   ];
   for (const rx of patterns) {
     const am = body.match(rx);

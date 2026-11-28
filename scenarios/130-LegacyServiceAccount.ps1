@@ -392,12 +392,12 @@
                 " Exchange Plan 2's price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 2 price before quantifying this opportunity."
             } elseif ($lsaSavings -gt 0) {
                 if ($lsaActivityContradicts) {
-                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise."
+                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise."
                 } elseif ($lsaGuestReviewClaimed130) {
                     # The guest-review stand-down's voice AND its reason, in one sentence like the
                     # contradiction twin above; the Plan-1 arm below carries the same words. A card that
                     # quotes no figure of its own gets the reason as a fact instead ($lsaGuestNote130).
-                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward."
+                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward."
                 } elseif ($lsaArchiveTargetDiverges) {
                     # VOICE ONLY, byte-identical to the Plan-1 arm's twin below, and that is the
                     # point: the BF-065 tail always follows this arm (its own condition is a
@@ -408,8 +408,8 @@
                     # One card, one reason (owner ruling, 2026-09-21): the arm carries the voice,
                     # the tail carries the reason. The figure is untouched -- the tail is still
                     # what zeroes this arm.
-                    " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only and is not booked here."
-                } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
+                    " The $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr whole-stack difference is shown for comparison only and is not booked here."
+                } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
             } elseif ($lsaGross130 -le 0) {
                 " No savings available at this tier -- Exchange Plan 2 costs at or above the current license."
             } else {
@@ -417,7 +417,7 @@
                 # so the sentence above would state a false cause. The claim note says why.
                 ""
             }
-            $targetName130 = if ($targetPriceKnown) { "Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo)" } else { 'Exchange Plan 2' }
+            $targetName130 = if ($targetPriceKnown) { "Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { 'Exchange Plan 2' }
             $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); $targetName130 may be a better fit instead.$savingsNote"
             if (-not $targetPriceKnown) { $lsaSavings = 0 }
             $lsaConfidence = 'Review'
@@ -454,8 +454,8 @@
             # same savings the verified path would, via Get-NoCloudMailboxHoldNote instead of
             # the empty-string clause a genuinely verified account gets.
             if ($archiveCapacityUnknown130) {
-                $conditionalPlan1Price130 = if ($exo1PriceKnown130) { " ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)" } else { '' }
-                $conditionalDelta130 = if ($exo1PriceKnown130 -and $lsaSavings -gt 0) { " If a retained measurement later proves the archive is below that gate, Plan 1$conditionalPlan1Price130 would be about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr cheaper, shown for comparison only." } else { '' }
+                $conditionalPlan1Price130 = if ($exo1PriceKnown130) { " ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { '' }
+                $conditionalDelta130 = if ($exo1PriceKnown130 -and $lsaSavings -gt 0) { " If a retained measurement later proves the archive is below that gate, Plan 1$conditionalPlan1Price130 would be about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr cheaper, shown for comparison only." } else { '' }
                 $missingPlan1Price130 = if (-not $exo1PriceKnown130) { " The Plan 1 target price is not in the current price list, so the conditional comparison cannot be quantified." } else { '' }
                 $targetNote = "The active archive size was not measured, so native Plan 1 capacity is not established; retain the current licensing stack pending verification.$conditionalDelta130$missingPlan1Price130"
                 $lsaSavings = 0
@@ -469,7 +469,7 @@
                 $lsaConfidence = 'Review'
             } elseif (-not $exoDataVerified130 -and -not $holdAnswered130) {
                 $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
-                $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
+                $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." } else { "" }
                 $lsaSavings = 0
             } else {
                 $exoCaveat = if ($holdAnswered130) { Get-NoCloudMailboxHoldNote } else { "" }
@@ -501,15 +501,15 @@
                 # blocked twin stating its own reason meant the card carried that reason
                 # twice, since the tail follows it too. Edit them together.
                 $savingsNote = if ($lsaSavings -gt 0) {
-                    if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
-                    elseif ($lsaGuestReviewClaimed130) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward." }
-                    elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only and is not booked here." }
-                    else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
+                    if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
+                    elseif ($lsaGuestReviewClaimed130) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward." }
+                    elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr whole-stack difference is shown for comparison only and is not booked here." }
+                    else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
                 } else { "" }
             }
             if (-not $archiveCapacityUnknown130) {
                 $targetNote = if ($exo1PriceKnown130) {
-                    "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+                    "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
                 } else {
                     "Exchange Plan 1$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
                 }
@@ -588,7 +588,7 @@
         $lsaClaimNote130 = ""
         if ($lsaClaimApplies130) {
             $lsaClaimNames130 = ($lsaClaimedSkus130 | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-            $lsaClaimLead130 = " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2'))/yr for $lsaClaimNames130 is already put forward by a separate assessment"
+            $lsaClaimLead130 = " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2', [cultureinfo]::InvariantCulture))/yr for $lsaClaimNames130 is already put forward by a separate assessment"
             # Three endings, one per reason the card can be showing what it shows. "In the figure
             # above" is only said when there IS a figure above; when these claims alone cover the
             # whole difference the card says so; and when 120's delta is what takes the rest, the
@@ -619,11 +619,11 @@
         # "covers the whole difference" ending on the same arithmetic for the same reason.
         $lsaTargetClaimNote130 = ""
         if ($lsaTargetClaimAnnual130 -gt 0 -and $lsaBeforeTarget130 -gt 0 -and $lsaTargetPriced130) {
-            $lsaTargetLead130 = " A separate assessment puts forward removing the $(Resolve-SkuFriendlyName $lsaTargetSku) this route keeps ($([char]0x20AC)$($lsaTargetClaimAnnual130.ToString('N2'))/yr)."
+            $lsaTargetLead130 = " A separate assessment puts forward removing the $(Resolve-SkuFriendlyName $lsaTargetSku) this route keeps ($([char]0x20AC)$($lsaTargetClaimAnnual130.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
             $lsaTargetClaimNote130 = if ($lsaBeforeTarget130 -gt $lsaTargetClaimAnnual130) {
-                "$lsaTargetLead130 The two are alternatives: this route saves $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2'))/yr on its own, so the figure above counts only the part beyond that removal."
+                "$lsaTargetLead130 The two are alternatives: this route saves $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2', [cultureinfo]::InvariantCulture))/yr on its own, so the figure above counts only the part beyond that removal."
             } else {
-                "$lsaTargetLead130 The two are alternatives, and that removal saves at least as much as this route's $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2'))/yr, so no savings are counted here."
+                "$lsaTargetLead130 The two are alternatives, and that removal saves at least as much as this route's $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2', [cultureinfo]::InvariantCulture))/yr, so no savings are counted here."
             }
         }
         # THE PLAN THE ROUTE KEEPS IS NOT AMONG WHAT IT REMOVES (2026-10-02). When the account
@@ -661,7 +661,7 @@
             if ($lsaNeedsP1) {
                 $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
-                $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
+                $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
             }
             if ($lsaNeedsMdo) {
                 # BuiltInProtection is Microsoft's free automatic preset applied to every
@@ -669,7 +669,7 @@
                 # add-on (mirrors the same exclusion in 010/028/030/040/110/135/205/271).
                 $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
-                $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
+                $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
             # Split (S6 verify round, finding 4 -- 205's twin): two sentences, pinned wording kept.
             $lsaCompNote = " Neither Exchange Plan 1 nor the downgrade targets above include $($compParts -join ' and '). This is a pre-existing gap the advice above does not change -- consider adding the missing license(s) or excluding the account from that policy scope."
@@ -810,7 +810,7 @@
             # bullets on (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently
             # glued onto the previous bullet (the PR #107 class).
             if ($lsaResidual -gt 0) {
-                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so that move is not counted twice -- the $([char]0x20AC)$($lsaResidual.ToString('N2'))/yr above is the other licensing on this account, and this assessment covers the legacy-protocol exposure that the other does not."
+                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so that move is not counted twice -- the $([char]0x20AC)$($lsaResidual.ToString('N2', [cultureinfo]::InvariantCulture))/yr above is the other licensing on this account, and this assessment covers the legacy-protocol exposure that the other does not."
             } else {
                 $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
             }

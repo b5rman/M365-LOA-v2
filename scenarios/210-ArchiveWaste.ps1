@@ -180,7 +180,7 @@
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $eoaPriceUnusable210 = (-not $eoaPriceKnown210 -or $eoaCost -le 0)
             $eoaDisplay210 = if ($eoaPriceKnown210) {
-                "($([char]0x20AC)$($eoaCost.ToString('N2'))/mo)"
+                "($([char]0x20AC)$($eoaCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo)"
             } else {
                 '(price not in the current price list)'
             }
@@ -199,9 +199,9 @@
                     'The held Archiving add-on has a known zero price, so no financial saving is claimed'
                 }
             } elseif ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210 -or -not $retainedExpanded210) {
-                "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2'))/yr"
+                "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr"
             } else {
-                "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+                "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
             }
             if ($ctx.IsSharedMailbox) {
                 $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving $eoaDisplay210. Plan 2 natively includes auto-expanding archives -- the add-on may be removable. $eoaFigure210"
@@ -359,7 +359,7 @@
                 #   3. Neither -- today's clean-case behavior, byte-identical.
                 $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
                 if (-not $exoVerified) {
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Confirm hold status before treating this as reclaimable."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } elseif ($ctx.IsLitigationHold) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
@@ -381,7 +381,7 @@
                     # audit already measured negative; state the determination instead.
                     # States 1 and 2 (unverified / confirmed hold) are untouched -- state 1
                     # is where that ask belongs, and still carries it.
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Removing the add-on until the mailbox approaches $quotaGB GB is an option -- this run's Exchange Online data shows no litigation or in-place hold on this mailbox (on a Plan 1-tier mailbox the add-on is what authorizes a hold). Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Removing the add-on until the mailbox approaches $quotaGB GB is an option -- this run's Exchange Online data shows no litigation or in-place hold on this mailbox (on a Plan 1-tier mailbox the add-on is what authorizes a hold). Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2', [cultureinfo]::InvariantCulture))"
                     $rec.Savings = $eoaCost; $rec.Confidence = 'High'
                 }
                 $rec.Metadata = if ($rec.Savings -gt 0) { @{ FlaggedSkus = [string[]]@($eoaSku) } } else { @{} }

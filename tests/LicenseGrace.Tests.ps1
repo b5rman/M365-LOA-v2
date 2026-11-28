@@ -40,7 +40,7 @@
 # Get-LoaLicenseStateEvidence from synthetic licenseAssignmentStates rows against one fixed instant, never by hand. The cards
 # come from the REAL 095 Evaluate (Invoke-Scenarios for the chains). The control texts are the cards the arms wrote BEFORE
 # this change, typed out per arm (so they pass on the code before and after it); every euro is rendered with the card's own
-# ToString('N2'), so the pins follow the host culture. Every fixture is synthetic (contoso.com).
+# invariant ToString('N2'), so the pins read the same on every host. Every fixture is synthetic (contoso.com).
 using module ..\modules\Classes.psm1
 Set-StrictMode -Version Latest
 
@@ -303,7 +303,7 @@ BeforeAll {
         return $found[0]
     }
     $script:lgDef = Get-LgDefinition 'INACTIVE_ADDON'
-    function script:Get-LgEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2'))" }
+    function script:Get-LgEur([decimal]$Value) { return "$([char]0x20AC)$($Value.ToString('N2', [cultureinfo]::InvariantCulture))" }
 
     # The evidence the audit keeps per held licence, built by the REAL builder from synthetic licenseAssignmentStates rows.
     # $Ages: part number -> how long before the run that licence's own state last changed -- a number of days (fractions
@@ -1066,8 +1066,8 @@ Describe 'Per-window grace on 095 -- the stamp stays on the deferred card, so th
 # The seats are real [UserContext] objects from this file's New-LgSeat, given a COMPLETE Power BI log in which the account did nothing
 # (the grid's pbiNoEvents shape) and the evidence of each licence's own date built by the REAL Get-LoaLicenseStateEvidence. The cards
 # come from the REAL 176 and 178 Evaluate (Invoke-Scenarios for the chains). The control texts are the cards the arms wrote BEFORE this
-# change, typed out (so they pass on the code before and after it); every euro is rendered with the card's own ToString('N2'), so the
-# pins follow the host culture. Every fixture is synthetic (contoso.com).
+# change, typed out (so they pass on the code before and after it); every euro is rendered with the card's own invariant ToString('N2'), so the
+# pins read the same on every host. Every fixture is synthetic (contoso.com).
 
 # The cases are data built at DISCOVERY (Pester 5 reads -ForEach there); the seats and the texts they name are built in the BeforeAll of
 # the Describe below. Every row of a table carries the same keys, because under strict mode a variable the row does not define is an error.

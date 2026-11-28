@@ -110,7 +110,7 @@
             } else {
                 "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles)"
             }
-            $rec.Text = "PIM role assignments detected ($pimDetail) but the account has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
+            $rec.Text = "PIM role assignments detected ($pimDetail) but the account has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($p2Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -138,7 +138,7 @@
             $riskNames = @($ctx.RiskPolicies -split ';\s*' | Where-Object { $_.Trim() })
             $riskWord  = if ($riskNames.Count -eq 1) { 'policy' } else { 'policies' }
             $riskNameSentence = Format-PolicyNameBulletSentences -Names $riskNames -PolicyKind 'risk-based CA'
-            $rec.Text = "Targeted by $($riskNames.Count) risk-based Conditional Access $riskWord but has no Entra ID P2 entitlement. ${riskNameSentence}Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2'))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
+            $rec.Text = "Targeted by $($riskNames.Count) risk-based Conditional Access $riskWord but has no Entra ID P2 entitlement. ${riskNameSentence}Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -234,7 +234,7 @@
             # inflate the count used to justify buying the add-on (mirrors the exclusion
             # already applied at :134 and in 010/028/030/040/135/271).
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no Entra ID P1 or MDO P1 entitlement. ${caNameSentences}${roomsClause110}Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no Entra ID P1 or MDO P1 entitlement. ${caNameSentences}${roomsClause110}Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaGap) {
@@ -242,7 +242,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}${roomsClause110}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}${roomsClause110}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaReview -and $_hasMdoGap) {
@@ -255,7 +255,7 @@
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = & $categoryFor 'CA_MDO_COMBINED'
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) is required -- compliance cost: $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr) may be needed and is not counted here. Review whether assigning MDO P1 or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is required -- compliance cost: $([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) may be needed and is not counted here. Review whether assigning MDO P1 or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'Review'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaReview) {
@@ -265,7 +265,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }). ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr) may be needed and is not counted here."
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }). ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) may be needed and is not counted here."
             # Priority 282 on the rec, the informational band after 281-OverlappingLicense (150-CloudPcUtilization's DATA_GAP card is the precedent): this card books no saving and no
             # compliance cost, so it must not win the row's primary category (and with it the row's tier) over a card that books money. The combined card above keeps the scenario's
             # priority: it carries the Defender for Office 365 cost, as the MDO-only card it replaces did.
@@ -278,7 +278,7 @@
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = & $categoryFor 'MDO_COMPLIANCE'
             # RC6 ord 40: see the CA_MDO_COMBINED branch above -- BuiltInProtection excluded.
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }

@@ -140,7 +140,7 @@
             if ($govPrice -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'ENTRA_SUITE_OVERLAP'
-                $rec.Text = "User has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2'))"
+                $rec.Text = "User has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))"
                 $rec.Savings = $govPrice; $rec.Confidence = 'High'; $rec.Tier = 2
                 # Producer contract (cross-cutting rule): a scenario that prices ONE named SKU
                 # out of the user's stack must say which, so later single-claimant guards can
@@ -216,10 +216,10 @@
                 $suitePrice = Get-SkuMonthlyPrice "ENTRA_SUITE"
                 if ($suitePrice -gt 0 -and $combinedCost -gt $suitePrice) {
                     $savings = [math]::Round(($combinedCost - $suitePrice) * 12, 2)
-                    $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
+                    $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$figureSentence232"
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$figureSentence232"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -246,10 +246,10 @@
                 # above the Step-Up. -gt not -ge on both halves (drift guard in Scenarios.Tests.ps1).
                 if ($stepUpPrice -gt 0 -and $govPrice -gt $stepUpPrice) {
                     $savings = [math]::Round(($govPrice - $stepUpPrice) * 12, 2)
-                    $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
+                    $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$figureSentence232"
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$figureSentence232"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
@@ -265,7 +265,7 @@
                     # two sentences. The zero-fork voice (BF-130/D9) lives on the OTHER
                     # branches of this file and is untouched here; this arm books nothing and
                     # quotes no figure, so no money wording moves.
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, so Microsoft Entra Suite (which requires a P1 base) is not a direct swap. Consolidating via the Microsoft Entra Suite Step-Up add-on for Entra ID P2 may be worth reviewing with current Step-Up pricing before acting."
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. This is the user's only Entra ID P1 source, so Microsoft Entra Suite (which requires a P1 base) is not a direct swap. Consolidating via the Microsoft Entra Suite Step-Up add-on for Entra ID P2 may be worth reviewing with current Step-Up pricing before acting."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -373,7 +373,7 @@
                 $rec.Tag = 'INTUNE_SUITE_OVERLAP'
                 $rec.Category = 'Intune Suite Overlap'
                 if ($intSuiteAnnual -gt 0) {
-                    $rec.Text = "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) assigned alongside Microsoft 365 E5, which includes Intune Plan 2, Remote Help, Advanced Analytics, Endpoint Privilege Management, Cloud PKI, and Enterprise Application Management as of Microsoft's summer 2026 packaging update. The add-on's only remaining unique capability is Microsoft Tunnel for Mobile Application Management -- review whether Tunnel for MAM is deployed for this user; if not, the add-on may be removable. Potential annual savings: $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))"
+                    $rec.Text = "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) assigned alongside Microsoft 365 E5, which includes Intune Plan 2, Remote Help, Advanced Analytics, Endpoint Privilege Management, Cloud PKI, and Enterprise Application Management as of Microsoft's summer 2026 packaging update. The add-on's only remaining unique capability is Microsoft Tunnel for Mobile Application Management -- review whether Tunnel for MAM is deployed for this user; if not, the add-on may be removable. Potential annual savings: $([char]0x20AC)$($intSuiteAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
                     $rec.Savings = $intSuiteAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 } else {
                     # Price guard: no priced row for the held partnumber -- present the
@@ -389,7 +389,7 @@
                 $rec.Category = 'Intune Suite Overlap'
                 # Price guard mirrors the E5 leg above: an unpriced held partnumber must
                 # not render as "EUR 0.00/mo, EUR 0.00/yr".
-                $priceClause = if ($intSuiteAnnual -gt 0) { "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr)" } else { "Intune Suite add-on" }
+                $priceClause = if ($intSuiteAnnual -gt 0) { "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)" } else { "Intune Suite add-on" }
                 $rec.Text = "$priceClause assigned alongside a suite that includes Intune Plan 2, Remote Help, and Advanced Analytics as of Microsoft's summer 2026 packaging update. The add-on still uniquely provides Endpoint Privilege Management, Cloud PKI, Enterprise Application Management, and Microsoft Tunnel for MAM -- review whether those capabilities are in active use before deciding whether the add-on earns its cost."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $rec.Metadata = @{ FlaggedSkus = [string[]]@($heldIntuneSku) }

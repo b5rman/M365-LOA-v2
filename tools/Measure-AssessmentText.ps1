@@ -68,12 +68,12 @@ $calloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
 # colon) still match nothing, by design.
 $eur = [char]0x20AC
 $amountPatterns = @(
-    "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
-    "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$eur[\d.,]+(?:/yr)?)\.?$"
-    "\.\s*(Saves?\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
-    "\.\s*(Estimated compliance cost:\s*$eur[\d.,]+(?:/yr)?)\.?$"
-    "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur[\d.,]+(?:/yr)?)\.?$"
-    "\.\s*(Potential annual savings:\s*$eur[\d.,]*\d(?:/yr)?)\.?$"
+    "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+/mo\s*\($eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+/yr\))\.?$"
+    "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+(?:/yr)?)\.?$"
+    "\.\s*(Saves?\s*$eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+/mo\s*\($eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+/yr\))\.?$"
+    "\.\s*(Estimated compliance cost:\s*$eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+(?:/yr)?)\.?$"
+    "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))+(?:/yr)?)\.?$"
+    "\.\s*(Potential annual savings:\s*$eur(?:[\d.,]|[\u00A0\u202F\u2019\u0027\u060C\u066B\u066C\u2E41](?=\d))*\d(?:/yr)?)\.?$"
 )
 
 function Get-TokenCount {

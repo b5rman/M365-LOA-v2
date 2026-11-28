@@ -269,7 +269,7 @@
             # BF-085 (twin of 105's second half): the money follows the evidence. The PSTN
             # log confirmed zero dial-in here, so the delta is bookable.
             $bookedSavings = $annSavings
-            $savingsClaim = "Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $savingsClaim = "Savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
         } else {
             $voiceCtx = if ($voiceCtxParts.Count -gt 0) {
                 " Other Teams activity: $($voiceCtxParts -join ', ') -- this does not confirm whether Audio Conferencing dial-in was used."
@@ -309,11 +309,11 @@
             # RC1 / 265-F3ToF1 RC1 wording precedent). Confidence stays Review and the
             # verify note is untouched.
             $bookedSavings = [decimal]0
-            $savingsClaim = "A confirmed downgrade would reduce spend by $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $savingsClaim = "A confirmed downgrade would reduce spend by $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($annSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageClaim.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. $savingsClaim$verifyNote"
+        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $usageClaim.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering. $savingsClaim$verifyNote"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         # BF-146 producer stamp (batch-B class (b)). This scenario resolves ONE E5 spelling
         # through the three-tier priced-target-preferred scan at :92-95 and prices only that

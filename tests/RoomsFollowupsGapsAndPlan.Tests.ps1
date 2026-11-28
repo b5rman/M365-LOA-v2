@@ -24,7 +24,7 @@ using module ..\modules\Classes.psm1
 # Invoke-Scenarios) and the row is the real Build-UserRow; the two switched-off maps a real run builds come from SkuInventory's OWN builders. THE TWIN of a Rooms seat is the same seat without
 # the Rooms licence. A test or assertion marked (control) passes on the code from before this change: it is there so the change cannot satisfy the regressions by deleting what must stay.
 #
-# TEXT. The euro figures in a card are formatted by the product with the current culture (N2), so every expected figure here is built the same way from the live price map.
+# TEXT. The euro figures in a card are formatted by the product with the invariant culture (N2), so every expected figure here is built the same way from the live price map.
 
 $script:rfcHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
 
@@ -56,10 +56,10 @@ BeforeAll {
     $script:rfcMdoAnnual = [math]::Round($script:rfcMdoMonthly * 12, 2)
     $script:rfcRuns = @{}
 
-    # The euro amount as the product writes it: the sign, then N2 of the figure in the current culture.
+    # The euro amount as the product writes it: the sign, then invariant N2 of the figure.
     function script:Format-RfcEuro {
         param([decimal]$Amount)
-        return "$($script:rfcEur)$($Amount.ToString('N2'))"
+        return "$($script:rfcEur)$($Amount.ToString('N2', [cultureinfo]::InvariantCulture))"
     }
 
     # The two switched-off maps a real run builds, from SkuInventory's OWN helpers. $Off maps a held part number to the plan tokens switched off on THAT licence (the plan names equal the

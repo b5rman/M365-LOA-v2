@@ -790,7 +790,7 @@
             param($Dep, [decimal]$Total, [decimal]$Booked, [string[]]$RouteSkus)
             if (@($Dep.Alternative).Count -eq 0) { return '' }
             $euro160 = [string][char]0x20AC
-            return " Removing $(Format-LicenseNameList -Skus $RouteSkus) and keeping $(Format-LicenseNameList -Skus $Dep.Alternative) would free $euro160$($Total.ToString('N2'))/yr in total. Of that, $euro160$(([decimal]$Dep.Netted).ToString('N2'))/yr is already put forward by the duplicate-coverage assessment, so this assessment books the remaining $euro160$($Booked.ToString('N2'))/yr."
+            return " Removing $(Format-LicenseNameList -Skus $RouteSkus) and keeping $(Format-LicenseNameList -Skus $Dep.Alternative) would free $euro160$($Total.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total. Of that, $euro160$(([decimal]$Dep.Netted).ToString('N2', [cultureinfo]::InvariantCulture))/yr is already put forward by the duplicate-coverage assessment, so this assessment books the remaining $euro160$($Booked.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
         }
         # What a card that BOOKS records of that decision, beside its own figure: the claimed licences whose removal rests on this card's own finding, the licences that keep covering
         # a claimed licence and the claimed licences whose removal is the alternative to this card's, with what is netted for them. Only the keys with something to say. A card that books
@@ -831,7 +831,7 @@
                 # the CAUTION asks its retention question and the euro badge still chips
                 # on the (now truthful) trailing figure. Lane D (EX-12): the USL policy
                 # note goes first among the notes, still before the money sentence.
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$($roomDep160.Note)$roomIncrement160$roomRetentionNote$roomUnassessedClause160 Potential annual savings: $([char]0x20AC)$($nonRoomBookable.ToString('N2'))"
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$($roomDep160.Note)$roomIncrement160$roomRetentionNote$roomUnassessedClause160 Potential annual savings: $([char]0x20AC)$($nonRoomBookable.ToString('N2', [cultureinfo]::InvariantCulture))"
                 $rec.Savings = $nonRoomBookable; $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' }); $rec.Tier = 2
                 $rec.Metadata.FlaggedSkus = $roomFigureSkus160
                 & $roomStampProviders160 $rec $roomDep160
@@ -975,7 +975,7 @@
                     # Held and not in the figure, said BEFORE the money sentence so that one stays last.
                     $rec.Text += $roomUnassessedClause160
                     # LAST -- money-sentence-last so pattern 6 chips it (the :207 label form).
-                    $rec.Text += " Potential annual savings: $([char]0x20AC)$($roomReclaimBookable.ToString('N2'))"
+                    $rec.Text += " Potential annual savings: $([char]0x20AC)$($roomReclaimBookable.ToString('N2', [cultureinfo]::InvariantCulture))"
                     $rec.Savings = $roomReclaimBookable
                     # 160's own convention, verbatim reasoning: stamp INSIDE the
                     # savings-bearing arm only, and only the priced members the figure

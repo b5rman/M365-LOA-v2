@@ -288,7 +288,7 @@
         # claim the grace window exists to prevent -- so when the age is unmeasured the figure is
         # withheld rather than hedged in place.
         $naFreedCostNote = if ($naAppsMonthly -gt 0 -and -not $naAgeUnknown) {
-            " Removing the desktop-bearing seat$(if ($naMatchedAppsSkus.Count -gt 1) { 's' }) would free $([char]0x20AC)$([math]::Round($naAppsAnnual, 2).ToString('N2'))/yr, and no new $naBridgeSeatNoun purchase is needed since one is already assigned."
+            " Removing the desktop-bearing seat$(if ($naMatchedAppsSkus.Count -gt 1) { 's' }) would free $([char]0x20AC)$([math]::Round($naAppsAnnual, 2).ToString('N2', [cultureinfo]::InvariantCulture))/yr, and no new $naBridgeSeatNoun purchase is needed since one is already assigned."
         } else { "" }
 
         # cubic r4 P1 (conf 10): applying both cards as written would have removed BOTH
@@ -343,10 +343,10 @@
         # E1" product); O365_BUSINESS_ESSENTIALS resolves to "Microsoft 365 Business Basic".
         $naE1Price = Get-SkuMonthlyPrice 'STANDARDPACK'
         $naE1Name  = Resolve-SkuFriendlyName 'STANDARDPACK'
-        $naE1Label = if ($naE1Price -gt 0) { "$naE1Name ($([char]0x20AC)$($naE1Price.ToString('N2'))/mo)" } else { $naE1Name }
+        $naE1Label = if ($naE1Price -gt 0) { "$naE1Name ($([char]0x20AC)$($naE1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { $naE1Name }
         $naBasicPrice = Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS'
         $naBasicName  = Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS'
-        $naBasicLabel = if ($naBasicPrice -gt 0) { "$naBasicName ($([char]0x20AC)$($naBasicPrice.ToString('N2'))/mo)" } else { $naBasicName }
+        $naBasicLabel = if ($naBasicPrice -gt 0) { "$naBasicName ($([char]0x20AC)$($naBasicPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { $naBasicName }
 
         # PR S6 (assessment-text plan, Task 7). The trade-off list was joined on '; ', which
         # cleanBody turns into ', ' -- so the whole list rendered as ONE bullet, 58 words at
