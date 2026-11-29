@@ -427,7 +427,7 @@
                 " Note: this account holds a $cpcHedgeProductName255, and $e3Name $cpcSupplyVerb Cloud PC prerequisites this downgrade would remove -- rule out that dependency before considering the change.$cpcUnknownNote"
             } else { "" }
             $hedgeExoNote255 = if (-not $hedgeExoOk255) {
-                " Exchange Online data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before considering the change."
+                " Exchange Online data is not available for this account, so hold status could not be verified -- confirm no hold or retention policy applies before considering the change."
             } else { "" }
             $hedgeMbxNote255 = if ($hedgeMbxUnknown255) {
                 " The mailbox size could not be measured this run, so the fit against $e1Name's quota is unverified."
@@ -944,7 +944,7 @@
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote ${staleXref255}${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         } else {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. ${staleXref255}${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies first. ${staleXref255}${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         }
         # FU-12: the twin of 190-Arbitrage's identical addition, byte-identical wording. This

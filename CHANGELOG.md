@@ -6,7 +6,21 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The unassigned-licence pool counts only seats shown to be paid; card amounts use one number format on every machine; the Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run; the seat sweep reports a licence ledger and can use every processor; a money pull request is held to its seat sweep in CI; assessments name a hold only when the evidence confirms one; hold checks in the remediation plan, the dashboard and the assessments name holds and retention policies
+### Unreleased -- The unassigned-licence pool counts only seats shown to be paid; card amounts use one number format on every machine; the Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run; the seat sweep reports a licence ledger and can use every processor; a money pull request is held to its seat sweep in CI; assessments name a hold only when the evidence confirms one; hold checks in the remediation plan, the dashboard and the assessments name holds and retention policies; hold wording says only what the audit could verify and names retention policies
+
+- Before this change, where the audit could not read a mailbox's Exchange Online data, many notes said a litigation hold could not be verified. Several asked only to confirm that neither a litigation hold nor an archive applies. The audit acts on any hold or retention marker, and on such an account it read none.
+
+- In one case, the remediation plan could still say "already verified by the audit". That case was an on-premises mailbox with an active cloud archive, on the standalone Exchange shelfware assessment.
+
+- Now the notes say a hold could not be verified (hold status, or hold and archive state), not a litigation hold. Where a note says what to check, it asks to confirm that no hold or retention policy applies. Where a note asked about a hold and an archive, it now asks to confirm that no hold, retention policy or active (or auto-expanding) archive applies.
+
+- The Exchange-only downgrade notes say that hold, retention and archive status could not be verified. Where a saving had been booked, the note also says that Exchange Online Plan 2 is the right target if any of them applies, and that no saving is booked until all three are confirmed. The disabled-account review asks to review whether a hold or retention policy applies.
+
+- The remediation plan now also recognises the on-premises mailbox with a cloud archive, so it says "could not be verified" there. As before, one such account changes that wording for every package of the run.
+
+- Not changed: no booked figure, tag, tier, confidence, priority, block or downgrade decision changes. Still open: the archive add-on assessment and the dashboard's over-licensed-archive guide do not name retention policies. Organization-wide retention policies leave no marker on a mailbox, so the audit does not see them. The change has not been tried against a live tenant.
+
+- Test gate: CI on the pull request at aff00c9, 18,573 passed / 0 failed / 2 skipped of 18,575 tests across 105 files on both PowerShell 7.6 and 7.7, and the analyzer check passed. The CI seat sweep against master at 277737a compared 435,660 synthetic seats: verdict PASS, 3,268 seats differing, no row higher or lower, no recommendation added or removed; it does not run the summaries, the remediation plan or the reports. Two sentences of the Exchange-only downgrade and some tests changed after that run; the full local suite then passed 18,573 / 0 / 2 of 18,575 on PowerShell 7.6, and a mutation run detected 30 of 30 mutations.
 
 - Before this change, three assessment sentences said that a mailbox hold does not cover OneDrive, even where the audit could not know that. An eDiscovery hold or a retention policy can include OneDrive, and the audit reads only the mailbox's markers.
 

@@ -672,7 +672,7 @@
             # Dynamics 365 licence the account holds (Add-UnassessedLicenceClaim: the figure, the stamp and the sentence), still at Review.
             $reviewClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason010
             $reviewDynamics010 = if ($reviewClaim010 -ne '') { $reviewClaim010 } else { $unassessedClause010 }
-            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$unpricedOnlyClause010$reviewDynamics010$earlyMdoWarning010$dataBackupNote"
+            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so hold status could not be checked. Review whether a hold or retention policy applies before removing the license to avoid data loss.$unpricedOnlyClause010$reviewDynamics010$earlyMdoWarning010$dataBackupNote"
             $results.Add($rec)
             return $results.ToArray()
         }

@@ -1185,7 +1185,7 @@
                     $holdUnverifiedNote = if ($holdAnswered050) {
                         Get-NoCloudMailboxHoldNote
                     } elseif (-not $exoDataVerified050) {
-                        " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm the mailbox is not on hold before downgrading."
+                        " Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."
                     } else { "" }
                     if ($netSave -gt 0 -and -not $m365AppMeasured050) {
                         # FU-15, the E1 twin of the Cloud PC arm above -- same reasoning, same
@@ -1409,7 +1409,7 @@
                 # byte-identical.
                 $coldNoteAction = if ($rightSize050Fired) { 'converting the mailbox' } else { 'removing the license' }
                 $coldNoteSuffix = if ($coldNoteEligible) {
-                    " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before $coldNoteAction."
+                    " NOTE: Exchange Online mailbox data is not available for this account, so hold status could not be verified -- confirm no hold or retention policy applies before $coldNoteAction."
                 } else { "" }
                 # BF-151: this card appends after whichever sibling branch fired, and on a
                 # right-size seat that sibling advises KEEPING a licence (E3, Office 365 E1,

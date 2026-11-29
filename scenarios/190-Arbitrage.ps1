@@ -508,7 +508,7 @@
                         $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
                         $bookedPath190 = $true
                     } else {
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote ${e5Xref190}If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before downgrading.$mdoNote ${e5Xref190}If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                         $rec.Savings = 0
                         $rec.Confidence = 'Review'
                     }
@@ -677,7 +677,7 @@
                     # the reader can confirm the mailbox themselves), state the unverified
                     # dependency, and book nothing -- the repo's standard unmeasured-data shape
                     # (081:172, 190:190's own sibling, 255:248).
-                    $bpUnverifiedNote = if ($bpHoldMeasured) { "" } else { " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading, since Business Premium provides Exchange Online Plan 1 rather than the Plan 2 included with E3." }
+                    $bpUnverifiedNote = if ($bpHoldMeasured) { "" } else { " Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before downgrading, since Business Premium provides Exchange Online Plan 1 rather than the Plan 2 included with E3." }
                     # THE MONEY SENTENCE FOLLOWS THE BOOKING, and is decided here rather than
                     # inside the text so the two cannot disagree. $bpHoldMeasured false zeroes
                     # Savings two lines below, and the card still closed with "Potential savings:

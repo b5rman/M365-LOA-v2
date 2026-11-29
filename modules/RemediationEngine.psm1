@@ -199,9 +199,14 @@ function Build-RemediationPlan {
     # verified by the audit" -- a WORSE claim than before the suppression existed, for
     # exactly the population that still needs the warning. Both literals are drift-guarded
     # in tests/RemediationEngine.Tests.ps1.
+    # Fourth trigger (2026-11-29): 275 words the same on-premises-with-cloud-archive account
+    # in its own note ("primary-mailbox data"), which neither literal above matches, so its
+    # package kept the verified wording. Pinned on the real scenario in
+    # tests/HoldWording.Tests.ps1.
     $exoUnverifiedMarkers = @(
         'Exchange Online mailbox data is not available for this account'
         'its hold state cannot be read from Microsoft 365'
+        'Exchange Online primary-mailbox data is not available for this account'
     )
     $exoVerified = $true
     foreach ($r in $UserRows) {

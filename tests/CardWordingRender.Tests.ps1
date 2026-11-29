@@ -105,7 +105,7 @@ $cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = 'Exchange plan switched off,
 $cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = 'archive switched off, long seat'; Case = 'hb-offarch-long-mixed'; Twin = 'hb-offarch-long-priced'; Extra = 0; Limit = 7; Marker = 'archive plan switched off for this account' })
 # 010's two cards that keep the disclosure as a sentence of their own: one more bullet, well inside the budget.
 foreach ($stack in @('mixed', 'unpriced')) {
-    $cwBudgetRows.Add(@{ Card = 'DISABLED_ACCOUNT_REVIEW'; Name = "$stack seat, notes and callouts on"; Case = "rb-$stack"; Twin = 'rb-priced'; Extra = 1; Limit = 7; Marker = 'litigation hold status could not be checked' })
+    $cwBudgetRows.Add(@{ Card = 'DISABLED_ACCOUNT_REVIEW'; Name = "$stack seat, notes and callouts on"; Case = "rb-$stack"; Twin = 'rb-priced'; Extra = 1; Limit = 7; Marker = 'hold status could not be checked' })
     $cwBudgetRows.Add(@{ Card = 'DISABLED_SHARED_MAILBOX'; Name = "Defender-scoped, $stack seat, notes and callouts on"; Case = "db-$stack"; Twin = 'db-priced'; Extra = 1; Limit = 7; Marker = 'protected by' })
 }
 # 030's flat leg: the disclosure REPLACES "No financial impact -- cleanup candidate.", sentence for sentence.
@@ -122,7 +122,7 @@ foreach ($leg in @('ent', 'p2', 'p1eoa', 'bp')) {
 foreach ($shape in @('plain', 'long')) {
     $cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = "unassessed licence alone, $shape seat"; Case = "ua-hb-generic-$shape"; Twin = "hb-generic-$shape-priced"; Extra = 0; Limit = 0; Marker = 'No held subscription that includes Litigation Hold' })
 }
-$cwBudgetRows.Add(@{ Card = 'DISABLED_ACCOUNT_REVIEW'; Name = 'unassessed licence beside a suite, notes and callouts on'; Case = 'ua-rb'; Twin = 'rb-priced'; Extra = 1; Limit = 7; Marker = 'litigation hold status could not be checked' })
+$cwBudgetRows.Add(@{ Card = 'DISABLED_ACCOUNT_REVIEW'; Name = 'unassessed licence beside a suite, notes and callouts on'; Case = 'ua-rb'; Twin = 'rb-priced'; Extra = 1; Limit = 7; Marker = 'hold status could not be checked' })
 $cwBudgetRows.Add(@{ Card = 'DISABLED_SHARED_MAILBOX'; Name = 'unassessed licence beside a suite, Defender-scoped, notes and callouts on'; Case = 'ua-db'; Twin = 'db-priced'; Extra = 1; Limit = 7; Marker = 'protected by' })
 $cwBudgetRows.Add(@{ Card = 'NEVER_SIGNED_IN'; Name = 'unassessed licence alone against its recognised-free twin, hold and data on'; Case = 'ua-nb'; Twin = 'nb-free'; Extra = 1; Limit = 7; Marker = 'genuinely never signed in' })
 $cwBudgetRows.Add(@{ Card = 'TEAMS_STANDALONE_SHELFWARE'; Name = 'unassessed licence beside the standalone Teams licence'; Case = 'ua-teams'; Twin = 'ua-teams-ctl'; Extra = 1; Limit = 7; Marker = 'Annual savings:' })
@@ -4019,7 +4019,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
                 }
                 'free' {
                     $want.Count | Should -Be 2
-                    $want[1] = 'Note: Exchange Online mailbox data is not available for this account, litigation hold and archive status could not be verified.'
+                    $want[1] = 'Note: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified.'
                 }
             }
             return , $want.ToArray()
@@ -4216,7 +4216,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
             @(Get-CwChips $script:cwCards['lc-256-synthetic-zero-long']).Count | Should -Be 0
             $callouts = @(Get-CwCallouts $script:cwCards['lc-256-synthetic-zero-long'])
             $callouts.Count | Should -Be 2
-            $callouts[1] | Should -BeExactly 'Note: Exchange Online mailbox data is not available for this account, litigation hold and archive status could not be verified.'
+            $callouts[1] | Should -BeExactly 'Note: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified.'
             $script:cwRows['lc-256-synthetic-zero-long'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
             $script:cwRows['lc-256-synthetic-zero-long'].'Estimated Annual Savings (EUR)' | Should -Be 0
             (Measure-LcWords $bullets[2]) | Should -BeLessOrEqual 40

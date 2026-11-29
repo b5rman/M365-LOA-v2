@@ -6375,7 +6375,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $rec | Should -Not -BeNullOrEmpty
         # Neither the false claim nor the pointless errand.
         $rec.Text | Should -Not -BeLike '*no litigation hold detected*'
-        $rec.Text | Should -Not -BeLike '*litigation hold status could not be checked*'
+        $rec.Text | Should -Not -BeLike '*hold status could not be checked*'
         $rec.Text | Should -BeLike '*no Exchange Online mailbox*'
         # Location-neutral: MailUser is also a cloud-native / cross-tenant-migration type,
         # so the card must not assert on-premises hosting.
@@ -10912,11 +10912,11 @@ Describe '120-ExoRightSizing -- the email note words a measured zero as none, no
 
     It 'the unverified-Exchange card (the other splice of the note) says it too, and still books 0 at Review' {
         $rec = Get-Z120Rec (New-Z120Ctx -Total 0) (New-Z120Tenant -ExoUnverified)
-        $rec.Text | Should -BeLike "*assigned; mailbox is $script:z120Gb GB (under 45 GB), no email sent or received in the report period. Litigation hold and archive state could not be verified this run*"
+        $rec.Text | Should -BeLike "*assigned; mailbox is $script:z120Gb GB (under 45 GB), no email sent or received in the report period. Hold and archive state could not be verified this run*"
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $positive = Get-Z120Rec (New-Z120Ctx -Total 30) (New-Z120Tenant -ExoUnverified)
-        $positive.Text | Should -BeLike "*assigned; mailbox is $script:z120Gb GB (under 45 GB), 30 emails in the report period (Low intensity). Litigation hold and archive state could not be verified this run*"
+        $positive.Text | Should -BeLike "*assigned; mailbox is $script:z120Gb GB (under 45 GB), 30 emails in the report period (Low intensity). Hold and archive state could not be verified this run*"
     }
 
     It 'an account the report has no row for takes the data-absent card, which prints no count: the row gate is what makes the zero a measured one' {
@@ -16610,7 +16610,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         # Task B3: wording now sourced from the shared Get-HoldDisclosure helper (hold
         # clause) plus a supplemental archive-specific sentence this scenario appends
         # alongside it (the helper covers hold only, not archive).
-        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -BeLike '*hold status could not be verified*'
         $rec.Text | Should -BeLike '*Archive status also could not be verified*'
         $rec.Text | Should -BeLike '*supports neither holds nor archives*'
         $rec.Savings | Should -Be 0
@@ -16631,7 +16631,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
-        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -Not -BeLike '*hold status could not be verified*'
     }
 
     It 'Also demotes when EmailAppUsageData is missing AND Exchange Online was not connected (both hedges compose, Savings stays zeroed by the client-usage gap)' {
@@ -16643,7 +16643,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -BeLike '*hold status could not be verified*'
         $rec.Savings | Should -Be 0
     }
 
@@ -16654,7 +16654,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
-        $rec.Text | Should -Not -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Text | Should -Not -BeLike '*hold status could not be verified*'
     }
 }
 
@@ -17490,7 +17490,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
+        $rec.Text | Should -BeLike '*hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
         $rec.Text | Should -BeLike '*must not be treated as freely convertible*'
         $rec.Savings | Should -Be 0
         # cubic round-1 (2026-07-19): an unverified hold is a safety-check gap on this
@@ -17513,7 +17513,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
+        $rec.Text | Should -BeLike '*hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
     }
@@ -17530,7 +17530,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -Not -BeLike '*hold status could not be verified*'
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'High'
     }
@@ -17551,7 +17551,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -Not -BeLike '*hold status could not be verified*'
         $rec.Confidence | Should -Be 'High'
     }
 
@@ -17566,7 +17566,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -Not -BeLike '*hold status could not be verified*'
         $rec.Confidence | Should -Be 'High'
     }
 }
@@ -23405,7 +23405,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $idx = $r[0].Text.IndexOf(' NOTE:')
             $idx | Should -BeGreaterThan -1
             $noteFragment = $r[0].Text.Substring($idx)
-            $noteFragment | Should -Match 'no saving is booked for this account until the hold and archive status is confirmed'
+            $noteFragment | Should -Match 'no saving is booked for this account until the hold, retention and archive status is confirmed'
             $noteFragment | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the note must stay ONE self-contained callout (fix wave 2)'
         }
 
@@ -30294,7 +30294,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             # clause as a lowercase continuation so it stays ONE self-contained callout
             # (which is what the boundary assertion above pins).
             $r[0].Savings | Should -Be 0
-            $noteFragment | Should -Match 'no saving is booked for this account until the hold and archive status is confirmed'
+            $noteFragment | Should -Match 'no saving is booked for this account until the hold, retention and archive status is confirmed'
         }
 
         It 'Not-worthwhile variant (confident branch, Plan 2 delta <= 0): no internal boundary, no invented delta' {
@@ -30348,7 +30348,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
         BeforeAll {
             $script:fw2r275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
         }
-        It 'No internal boundary, keeps both facts (not collected, confirm neither applies)' {
+        It 'No internal boundary, keeps both facts (not collected, confirm no hold, retention policy or active archive)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('EXCHANGESTANDARD')
             $ctx.EmailTotal = 0
@@ -30364,8 +30364,8 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             $m.Success | Should -BeTrue -Because 'the exoUnverifiedNote must be present and end at its own natural boundary'
             $noteFragment = $m.Groups[1].Value
             $noteFragment | Should -Not -Match $script:fw2SplitRe
-            $noteFragment | Should -Match 'litigation hold and archive status could not be verified'
-            $noteFragment | Should -Match 'confirm neither applies before removing the license'
+            $noteFragment | Should -Match 'hold and archive status could not be verified'
+            $noteFragment | Should -Match 'confirm no hold, retention policy or active archive applies before removing the license'
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2
         }
@@ -30425,7 +30425,7 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'Annual cost:'
-            $rec.Text | Should -Match 'Review whether active holds exist before removing the license to avoid data loss\.'
+            $rec.Text | Should -Match 'Review whether a hold or retention policy applies before removing the license to avoid data loss\.'
             $rec.Savings | Should -Be 150
             $rec.Tier | Should -Be 1
             $rec.Confidence | Should -Be 'Review'
@@ -31803,7 +31803,7 @@ Describe '255-E3ToE1Downgrade: no Exchange Online mailbox closes the hold questi
         $rec = Get-E3Rec -Ctx (New-E3Ctx -Location 'OnPremises')
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the E3_TO_E1 branch'
         $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
-        $rec[0].Text | Should -Not -BeLike '*Litigation hold and archive state could not be verified*'
+        $rec[0].Text | Should -Not -BeLike '*Hold and archive state could not be verified*'
     }
 
     It 'Drops the 50 GB quota question too -- there is no mailbox to measure' {
@@ -32308,7 +32308,7 @@ Describe '050-NoActivity: no-cloud-mailbox determination' {
     It 'States the determination instead of asking, for an on-premises mailbox, and books the savings' {
         $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'OnPremises')
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
-        $rec[0].Text | Should -Not -BeLike '*Litigation hold status could not be verified*'
+        $rec[0].Text | Should -Not -BeLike '*Hold status could not be verified*'
         $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
         # Dangling-conditional check: the confident branch states "Potential savings", never
         # the hedge branch's "If clear, would free approximately ...".
@@ -32992,7 +32992,7 @@ Describe 'BF-059 -- 260-BizPremiumSecurityWaste defers to 256-ExoOnlyDowngrade S
         # a presence-based defer leaves no card at all.
         $bpw[0].Savings | Should -Be 0
         $bpw[0].Confidence | Should -Be 'Review'
-        $bpw[0].Text | Should -Match 'Litigation hold and archive state could not be verified this run'
+        $bpw[0].Text | Should -Match 'Hold and archive state could not be verified this run'
     }
 }
 
@@ -48153,7 +48153,7 @@ Describe 'BF-151 -- 050 COLD_STORAGE defers the licence question when a right-si
             $r = @(@(Invoke-Scenarios -Scenarios @($script:bf151s050) -Context $c -TenantContext $tenant) |
                 Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
             $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place. NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before converting the mailbox."
+            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place. NOTE: Exchange Online mailbox data is not available for this account, so hold status could not be verified -- confirm no hold or retention policy applies before converting the mailbox."
             $r.Text | Should -Not -Match 'removing the license' `
                 -Because 'the whole card, suffix included, must not tell the reader to remove a licence the sibling card keeps'
             $r.Confidence | Should -Be 'Review'
@@ -48167,7 +48167,7 @@ Describe 'BF-151 -- 050 COLD_STORAGE defers the licence question when a right-si
             $tenant.ExoConnected = $false
             $r = @(@(Invoke-Scenarios -Scenarios @($script:bf151s050) -Context $c -TenantContext $tenant) |
                 Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
-            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license. NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
+            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license. NOTE: Exchange Online mailbox data is not available for this account, so hold status could not be verified -- confirm no hold or retention policy applies before removing the license."
             $r.Confidence | Should -Be 'Review'
         }
     }
@@ -50147,7 +50147,7 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
                    Where-Object { $_.Tag -eq 'E3_TO_E1' })
             $r.Count | Should -Be 1
-            $r[0].Text | Should -Not -Match 'litigation hold'
+            $r[0].Text | Should -Not -Match '(?i)litigation|retention policy|hold status'
             $r[0].Text | Should -Not -Match 'mailbox size could not be measured'
         }
 
@@ -52902,7 +52902,7 @@ Describe 'BF-166 -- 010 DISABLED_ACCOUNT hedges when MDO policy scope was never 
         $rec = @($res | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' })[0]
         $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the EXO-unverified early return must fire on this shape'
         $rec.Text | Should -Match ([regex]::Escape($script:bf166Sentence))
-        $rec.Text | Should -Match 'litigation hold status could not be checked'
+        $rec.Text | Should -Match 'hold status could not be checked'
 
         # Checked-run control on the same early return: no hedge.
         $ctrlTenant = New-TestTenantContext; $ctrlTenant.ExoConnected = $false
@@ -57156,7 +57156,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $m = & $script:s6Measure $t
             $m.Callouts | Should -Be 1
             $m.CalloutTexts[0] | Should -Not -Match '30-day grace period' -Because 'the grace-period finding belongs in the bullet list, not inside the callout'
-            $m.CalloutTexts[0] | Should -Match 'litigation hold and archive status could not be verified'
+            $m.CalloutTexts[0] | Should -Match 'hold and archive status could not be verified'
             @($m.CalloutTexts[0] -split '\s+' | Where-Object { $_ }).Count |
                 Should -BeLessOrEqual 40 -Because 'a bounded callout is the point of the fix'
         }
@@ -57214,7 +57214,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $t | Should -Match 'as a switch rather than a reclaim'
             $t | Should -Not -Match 'this is a switch to' -Because 'the prescriptive form must not come back'
             $t | Should -Match "assumes the account's other priced license"
-            $t | Should -Match 'Litigation hold status could not be verified'
+            $t | Should -Match 'Hold status could not be verified'
         }
     }
 
@@ -57338,7 +57338,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
         It 'NO CHIP: the EXO-unverified hedge books nothing, so the figure stays unbadged prose' {
             $rec = Get-S6Rec080 -ExoUnverified
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'Litigation hold status could not be verified this run' `
+            $rec.Text | Should -Match 'Hold status could not be verified this run' `
                 -Because 'non-vacuity: this fixture must reach the hedge that zeroes the figure'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
@@ -62085,7 +62085,7 @@ Describe 'Opposite Exchange routes PR 1 -- 260 keeps Business Premium where Busi
         }
 
         $script:hg260Full = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
-        $script:hg260HoldLead = 'Litigation hold and archive state could not be verified this run'
+        $script:hg260HoldLead = 'Hold and archive state could not be verified this run'
         $script:hg260SizeLead = 'The archive size was not measured this run'
         $script:hg260NotBooked = '/yr -- shown for comparison only, not booked here.'
     }
@@ -63649,7 +63649,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $t | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'litigation hold status could not be verified'
+            $r[0].Text | Should -Match 'hold status could not be verified'
             # BF-086 twin: the unverified NOTE's "before removing the license" is a removal
             # verb too, so the same corrective must follow it.
             $r[0].Text | Should -Match 'before removing the license\. The action considered here is a plan downgrade rather than a license removal'
@@ -64664,7 +64664,7 @@ Describe 'Lane D (EX-11/EX-12/EX-13) -- room population transfer and determinati
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)) -Because 'the demotion preserves the money'
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match ([regex]::Escape('Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading.'))
+        $rec.Text | Should -Match ([regex]::Escape('Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading.'))
         ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3') -Because 'a money-preserving demotion is still a claim (025 BF-134 precedent)'
     }
 
@@ -83025,10 +83025,12 @@ Describe '025-NonHumanPremium -- compliance netting' {
         $t.ExoConnected = $false
         $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false) -Tenant $t
         $rec.Savings | Should -Be $script:mnNetMdo -Because 'the hold hedge is money-preserving (BF-014)'
-        $rec.Text | Should -Match 'Litigation hold status could not be verified this run'
+        $rec.Text | Should -Match 'Hold status could not be verified this run'
         $rec.Text | Should -Match ([regex]::Escape($script:mnPrecautionNeedle))
         $rec.Confidence | Should -Be 'Review'
-        ($rec.Text.IndexOf('could not be evaluated this run')) | Should -BeGreaterThan ($rec.Text.IndexOf('Litigation hold status'))
+        $holdAt = $rec.Text.IndexOf('Hold status could not be verified this run')
+        $holdAt | Should -BeGreaterOrEqual 0 -Because 'an order check against a sentence the card does not print would always pass'
+        ($rec.Text.IndexOf('could not be evaluated this run')) | Should -BeGreaterThan $holdAt
     }
 
     It 'RENDERED -- the money sentence stays last and nothing glues onto the netting sentences' {
@@ -84384,7 +84386,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             'p260-mdo' = @{ Count = 1; Savings = '55.56'; Confidence = 'Review'; Stamp = ''
                 Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. This user appears to depend on Defender for Office 365 coverage (MDO P1), which Microsoft 365 Business Standard does not include; the replacement add-on cost (<EUR>{n:1.73}/mo) has been netted out of the savings figure below. Potential annual savings: <EUR>{n:55.56}' }
             'p260-hold' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
-                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, check other holds and retention policies, and confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since Microsoft 365 Business Standard supports none of these. Once the hold and archive state is confirmed clear, this downgrade would be worth about <EUR>{n:76.32}/yr -- shown for comparison only, not booked here.' }
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, check other holds and retention policies, and confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since Microsoft 365 Business Standard supports none of these. Once the hold and archive state is confirmed clear, this downgrade would be worth about <EUR>{n:76.32}/yr -- shown for comparison only, not booked here.' }
             'p260-ems' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
                 Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }
             'p260-ca' = @{ Count = 0; Savings = ''; Confidence = ''; Stamp = ''
@@ -84400,7 +84402,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             'p255-unloaded' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
                 Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit), and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either. Potential annual savings: <EUR>{n:371.64}.' }
             'p255-exo' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
-                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit). Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately <EUR>{n:371.64}/yr. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either.' }
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop), mailbox is 4.9 GB (under Office 365 E1''s 50 GB limit). Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies first. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately <EUR>{n:371.64}/yr. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either.' }
             'p255-size' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
                 Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but uses only web/mobile apps (no desktop) -- mailbox size could not be measured; verify it is under Office 365 E1''s 50 GB quota before downgrading. If mailbox size is confirmed under 50 GB, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately <EUR>{n:371.64}/yr. Note: Microsoft 365 E3 also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. No Conditional Access policy scope and no Defender for Office 365 policy scope were found for this account. No Intune-enrolled devices were found for this account, so no device-management (MDM) dependency was detected, but Intune app protection without enrollment (MAM) was not assessed. Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading. No desktop Office activations are recorded for this account either.' }
             'p255-ems' = @{ Count = 1; Savings = '371.64'; Confidence = 'Medium'; Stamp = 'SPE_E3'
@@ -85521,13 +85523,13 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             'p256-e3-sizeunk' = @{ Count = 1; Savings = '393.24'; Confidence = 'Medium'; Stamp = 'SPE_E3'
                 Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 2) (<EUR>{n:6.90}/mo) may be worth considering. Plan 2 is the suggested target because the user has a mailbox whose size could not be measured this run -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB. Potential annual savings: <EUR>{n:393.24}' }
             'p256-e3-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
-                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:413.28} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:372.48} rather than <EUR>{n:413.28}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:413.28} NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified -- if any applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:372.48} rather than <EUR>{n:413.28}) -- no saving is booked for this account until the hold, retention and archive status is confirmed; verify before acting.' }
             'p256-e3-mdo-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
-                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:413.28} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:372.48} rather than <EUR>{n:413.28}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+                Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:413.28} NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified -- if any applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:372.48} rather than <EUR>{n:413.28}) -- no saving is booked for this account until the hold, retention and archive status is confirmed; verify before acting.' }
             'p256-e5-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E5'
-                Text = 'Holds Microsoft 365 E5 (<EUR>{n:61.04}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E5 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:669.72} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:628.92} rather than <EUR>{n:669.72}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+                Text = 'Holds Microsoft 365 E5 (<EUR>{n:61.04}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E5 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:669.72} NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified -- if any applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:628.92} rather than <EUR>{n:669.72}) -- no saving is booked for this account until the hold, retention and archive status is confirmed; verify before acting.' }
             'p256-spb-exounv' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPB'
-                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 Business Premium also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:166.44} NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.' }
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 1) (<EUR>{n:3.50}/mo) may be worth considering. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 Business Premium also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:166.44} NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified -- if any applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) -- no saving is booked for this account until the hold, retention and archive status is confirmed; verify before acting.' }
             'p256-e3-hold-exounv' = @{ Count = 1; Savings = '372.48'; Confidence = 'Medium'; Stamp = 'SPE_E3'
                 Text = 'Holds Microsoft 365 E3 (<EUR>{n:39.67}/mo) but shows activity in email only (20 emails in the reporting period) -- zero Teams, desktop apps, SharePoint, or OneDrive. Exchange Online (Plan 2) (<EUR>{n:6.90}/mo) may be worth considering. Plan 2 is the suggested target because the user has an active litigation hold -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB. Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution. Note: Microsoft 365 E3 also bundles identity and security add-ons (Defender for Office 365 coverage) not included in a standalone Exchange plan; that cost (<EUR>{n:1.73}/mo) has been netted out of any savings estimate. Potential annual savings: <EUR>{n:372.48}' }
             'p256-e3-activ' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = 'SPE_E3'
@@ -86229,10 +86231,10 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $card[0].Savings | Should -BeOfType ([decimal])
                 $card[0].Savings | Should -Be 0
                 $card[0].Text | Should -BeLike ('* Potential annual savings: ' + $script:r2Eur + $planOneNet.ToString('N2', [cultureinfo]::InvariantCulture) + ' NOTE: *')
-                $card[0].Text | Should -BeLike '*downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting.'
+                $card[0].Text | Should -BeLike '*downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- no saving is booked for this account until the hold, retention and archive status is confirmed; verify before acting.'
                 $card[0].Text | Should -Not -BeLike '*annual saving approximately*' -Because 'the Plan 2 figure the deduction consumed is not quoted'
                 $card[0].Text | Should -Not -BeLike ('*' + (125.64d).ToString('N2', [cultureinfo]::InvariantCulture) + '*') -Because 'nor is the Plan 2 figure before the deduction'
-                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-spb-exounv' -Mam (Get-R2Sentence 'Netted' -Price ($script:r2Eur + ([decimal]12).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Mode figure -Figures @{ '166.44' = '22.44' } -Wording @{ ' could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) --' = ' could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference --' })
+                $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-spb-exounv' -Mam (Get-R2Sentence 'Netted' -Price ($script:r2Eur + ([decimal]12).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Mode figure -Figures @{ '166.44' = '22.44' } -Wording @{ ' could not be verified -- if any applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately <EUR>{n:125.64} rather than <EUR>{n:166.44}) --' = ' could not be verified; if any applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference --' })
             }
         }
 
@@ -86338,7 +86340,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $card[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
                 $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-exounv' -Mam (Get-R2Sentence 'Zero' -Price ($script:r2Eur + ([decimal]100).ToString('N2', [cultureinfo]::InvariantCulture) + '/mo')) -Mode review `
                     -Wording @{ 'so its replacement cost has been netted out of the figure as a precaution.' = 'so its replacement cost has been netted out of what this downgrade would be worth as a precaution.' } `
-                    -Rest ' NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified.')
+                    -Rest ' NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified.')
                 $card[0].Text | Should -Not -BeLike '*Annual cost*'
             }
         }
@@ -86349,7 +86351,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $card[0].Savings | Should -BeOfType ([decimal])
             $card[0].Savings | Should -Be 0
             $card[0].Confidence | Should -BeExactly 'Review'
-            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-exounv' -Mam (Get-R2Sentence 'UnknownScope') -Mode conditional -Tail ' NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified.')
+            $card[0].Text | Should -BeExactly (Get-R2Expected256 -Pin 'p256-e3-exounv' -Mam (Get-R2Sentence 'UnknownScope') -Mode conditional -Tail ' NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified.')
         }
 
         It 'a zero 256 card reserves no licence: the claim stamp is Savings > 0 only on the cards the evidence zeroes, and master''s own zero cards keep theirs' {

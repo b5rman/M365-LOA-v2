@@ -297,7 +297,7 @@ Describe 'A disabled account -- only retaining evidence supports the inactive-ma
         $card[0].Tier | Should -Be 1
         $card[0].Savings | Should -Be $script:heE3
         $card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
-        $card[0].Text | Should -Match 'litigation hold status could not be checked'
+        $card[0].Text | Should -Match 'hold status could not be checked'
         $result.Row.$script:heColumn | Should -BeExactly ''
     }
 

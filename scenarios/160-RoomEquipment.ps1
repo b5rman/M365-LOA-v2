@@ -999,7 +999,7 @@
                     # defer to (020 never evaluates rooms). So the hold question is
                     # genuinely unknown here: Confidence demotes to Review, Savings stays.
                     if (-not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))) {
-                        $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+                        $rec.Text += " Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."
                         $rec.Confidence = 'Review'
                     }
                     # Held and not in the figure, said BEFORE the money sentence so that one stays last.

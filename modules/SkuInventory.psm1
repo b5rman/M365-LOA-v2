@@ -1722,8 +1722,8 @@ function Get-TenantSkuInventory {
                 # THAT ARGUMENT DOES NOT COVER DOWNGRADES, and the first draft of this note
                 # implied it did (CodeRabbit #225). 120-ExoRightSizing proposes Plan 2 -> Plan 1,
                 # which is not a removal: on a CONNECTED run its card carries no hold wording at
-                # all (only the EXO-unverified branch says "confirm neither applies before
-                # downgrading"), so a mailbox held solely by an org-wide retention policy reads
+                # all (only the EXO-unverified branch asks for a hold and retention check before
+                # downgrading), so a mailbox held solely by an org-wide retention policy reads
                 # as hold-free and the delta is booked. Plan 1 also carries a smaller Recoverable
                 # Items quota, which is the space a retention hold actually consumes. Left as a
                 # known gap rather than papered over here: the honest fix is either a three-state
