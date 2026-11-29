@@ -37,10 +37,13 @@ jobs:
     # The machine needs PowerShell 7 (pwsh) and git on its system PATH. The job installs the
     # pinned PowerShell modules it uses (Pester, PSScriptAnalyzer, ImportExcel and the two
     # Microsoft Graph SDK modules the suite mocks) itself, so it does not rely on a
-    # preinstalled image. Two runner services run on this machine, both under that account,
+    # preinstalled image. Three runner services run on this machine, all under that account,
     # so this job and the analysis job can run at the same time and share the account's
-    # CurrentUser module folder and TEMP (see the module install step).
-    runs-on: [self-hosted, Windows, X64]
+    # CurrentUser module folder and TEMP (see the module install step). This job takes one of
+    # the two labelled loa-test (LOA, LOA 2); the third, labelled seat-sweep (LOA 3), is kept
+    # for the seat sweep (seat-sweep.yml), which holds its runner for an hour or more, so a
+    # sweep and a test run never wait for each other.
+    runs-on: [self-hosted, Windows, X64, loa-test]
     # The suite takes about 7.5 minutes in one process (459 s in CI run 37985601025) and runs
     # here as three parallel shards; the cap leaves room for the installs and stops a hang from
     # holding a runner for the 360-minute default.

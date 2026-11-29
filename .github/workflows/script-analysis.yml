@@ -32,10 +32,11 @@ jobs:
     # built-in account). The repository is private, so only collaborators can trigger a run.
     # The machine needs PowerShell 7 (pwsh) and git on its system PATH, and no junction or
     # symbolic link may sit anywhere in the runner folder's path (the analyzer refuses
-    # reparse points). Two runner services run on this machine, both under that account, so
+    # reparse points). Three runner services run on this machine, all under that account, so
     # this job and the Pester job can run at the same time and share the account's
-    # CurrentUser module folder and TEMP (see the module install step).
-    runs-on: [self-hosted, Windows, X64]
+    # CurrentUser module folder and TEMP (see the module install step). This job takes one of
+    # the two labelled loa-test; the third, labelled seat-sweep, is kept for the seat sweep.
+    runs-on: [self-hosted, Windows, X64, loa-test]
     # A hang must not hold a runner for the 360-minute default.
     timeout-minutes: 10
     steps:

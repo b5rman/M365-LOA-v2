@@ -34,7 +34,8 @@ concurrency:
 jobs:
   test-pwsh77:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Windows, X64]
+    # The runners labelled loa-test, as the Pester workflow: the one labelled seat-sweep is kept for the seat sweep.
+    runs-on: [self-hosted, Windows, X64, loa-test]
     # The suite takes about as long as on 7.6; the first run also downloads and checks PowerShell 7.7.0 (about 110 MB).
     timeout-minutes: 40
     steps:
