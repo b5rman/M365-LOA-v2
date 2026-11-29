@@ -2902,19 +2902,21 @@ Describe 'Invoke-SeatSweep.ps1 -- the same tree swept twice' {
             -OutputDirectory $script:e2eOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru -InformationVariable e2eInfo
         $script:e2eInfo = @($e2eInfo | ForEach-Object { "$_" })
         # The same subset with three workers per tree: 8 seats split 3 + 3 + 2, so an uneven last slice is covered.
+        # The named priority is Normal, never Idle: a seat sweep running on the same machine (the CI sweep job, below normal on
+        # nearly every processor) leaves idle-priority workers no processor, and the suite shard then runs into its time limit.
         $script:e2eSlicedOut = Join-Path $TestDrive 'identity-sliced'
         $script:e2eSliced = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false -Shapes $script:e2eShapes -Stacks $script:e2eStacks `
-            -OutputDirectory $script:e2eSlicedOut -BaselineLabel 'left' -CandidateLabel 'right' -WorkersPerTree 3 -WorkerPriority Idle -PassThru -InformationVariable e2eSlicedInfo
+            -OutputDirectory $script:e2eSlicedOut -BaselineLabel 'left' -CandidateLabel 'right' -WorkersPerTree 3 -WorkerPriority Normal -PassThru -InformationVariable e2eSlicedInfo
         $script:e2eSlicedInfo = @($e2eSlicedInfo | ForEach-Object { "$_" })
     }
     It 'starts every worker below normal priority by default, and at the priority -WorkerPriority names' {
         $default = @($script:e2eInfo | Where-Object { $_ -match 'worker started' })
         $default.Count | Should -Be 2 -Because 'one worker per tree'
         foreach ($l in $default) { $l | Should -Match 'priority BelowNormal\)' -Because 'a sweep keeps a processor busy per worker; below normal the machine stays usable' }
-        $idle = @($script:e2eSlicedInfo | Where-Object { $_ -match 'worker started' })
-        $idle.Count | Should -Be 6 -Because 'three workers per tree'
-        foreach ($l in $idle) { $l | Should -Match 'priority Idle\)' }
+        $named = @($script:e2eSlicedInfo | Where-Object { $_ -match 'worker started' })
+        $named.Count | Should -Be 6 -Because 'three workers per tree'
+        foreach ($l in $named) { $l | Should -Match 'priority Normal\)' }
     }
     It 'with -WorkersPerTree 3, puts each tree back together seat for seat as the run one worker writes, in the grid''s order' {
         foreach ($side in @('baseline', 'candidate')) {
