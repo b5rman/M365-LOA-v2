@@ -675,17 +675,18 @@ Describe 'Static texts that cover any marked account' {
     }
 
     # Second follow-up (owner, 2026-11-29): the audit acts on ANY hold or retention marker, so a check that names a litigation hold alone
-    # asks for less than the audit did. A package with no marked member says none was found; the others name the markers.
+    # asks for less than the audit did. A package with no marked member says none was found; the others say what a marker stops, as a
+    # condition: a prerequisite that only names the markers reads as asking for them.
     It 'the <Tag> prerequisite reads "<Words>"' -ForEach @(
         @{ Tag = 'DISABLED_ACCOUNT';        Words = 'No hold or retention marker on the mailbox (already verified by the audit)' }
         @{ Tag = 'SHARED_MBX_CANDIDATE';    Words = 'No hold or retention marker on the mailbox (already verified by the audit)' }
         @{ Tag = 'SHARED_MAILBOX';          Words = 'No hold or retention marker on the mailbox (already verified by the audit -- ' }
         @{ Tag = 'EXO_SHELFWARE';           Words = 'No hold or retention marker on the mailbox (already verified by the audit -- ' }
-        @{ Tag = 'NEVER_SIGNED_IN';         Words = 'Hold or retention markers on each mailbox (already verified by the audit for accounts where Exchange Online data was collected; ' }
-        @{ Tag = 'DORMANT';                 Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
-        @{ Tag = 'NO_ACTIVITY';             Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
-        @{ Tag = 'AUTOMATION_ACCOUNT';      Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
-        @{ Tag = 'DORMANT_ADMIN';           Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
+        @{ Tag = 'NEVER_SIGNED_IN';         Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit for accounts where Exchange Online data was collected; ' }
+        @{ Tag = 'DORMANT';                 Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
+        @{ Tag = 'NO_ACTIVITY';             Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
+        @{ Tag = 'AUTOMATION_ACCOUNT';      Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
+        @{ Tag = 'DORMANT_ADMIN';           Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
         @{ Tag = 'DISABLED_ACCOUNT_REVIEW'; Words = 'Check holds and retention policies per mailbox (EXO was not connected during the audit)' }
         @{ Tag = 'FRONTLINE_DOWNGRADE';     Words = 'No hold or retention policy and no active archive mailbox' }
         @{ Tag = 'EXO_ONLY_DOWNGRADE';      Words = "No Conditional Access / MDO / hold or retention dependency the target plan can't cover" }
@@ -710,6 +711,13 @@ Describe 'Static texts that cover any marked account' {
 
     It 'no remediation action narrows a check to a litigation hold' {
         ($script:hwActions | ConvertTo-Json -Depth 6) | Should -Not -Match '(?i)litigation'
+    }
+
+    It 'the legacy service account guide asks about holds and retention policies, and says of each target only what it said before' {
+        $entry = [regex]::Match($script:hwHeatmap, "(?m)^\s*'Legacy Service Account':'.*$")
+        $entry.Success | Should -BeTrue
+        $entry.Value | Should -Match ([regex]::Escape('review holds and retention policies, the archive and the mailbox size first, since not every target supports a litigation hold, an archive or a large mailbox.'))
+        $entry.Value | Should -Not -Match 'review litigation hold'
     }
 
     It 'the disabled-accounts guide asks about every hold and retention policy' {

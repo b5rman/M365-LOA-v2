@@ -484,7 +484,7 @@
         if ($netAnnualSave -gt 0 -and -not $needsArchiving260) {
             $archiveHedged260 = ($holdUnverified260 -or $archiveSizeOpen260)
             $archiveNote260 = if ($holdUnverified260) {
-                " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since $stdName260 supports none of these; check other holds and retention policies too."
+                " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, check other holds and retention policies, and confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since $stdName260 supports none of these."
             } elseif ($archiveSizeOpen260) {
                 " The archive size was not measured this run, so it is not known whether the archive fits $stdName260's 50 GB archive. Confirm its size before downgrading."
             } else { "" }

@@ -2107,8 +2107,8 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # markers the audit read. Exact fragments, applied to the baseline, so every other byte stays pinned.
         $holdCheckPrereqs = @(
             , @('No litigation hold (already verified', 'No hold or retention marker on the mailbox (already verified')
-            , @('No litigation hold on the mailbox (already verified', 'Hold or retention markers on each mailbox (already verified')
-            , @("No litigation hold on the account's mailbox (already verified", 'Hold or retention markers on each mailbox (already verified')
+            , @('No litigation hold on the mailbox (already verified', 'No license removal where the mailbox carries a hold or retention marker (already verified')
+            , @("No litigation hold on the account's mailbox (already verified", 'No license removal where the mailbox carries a hold or retention marker (already verified')
             , @('Check litigation hold per mailbox (', 'Check holds and retention policies per mailbox (')
             , @('No litigation hold or active archive mailbox', 'No hold or retention policy and no active archive mailbox')
             , @('MDO / Litigation Hold dependency', 'MDO / hold or retention dependency')
