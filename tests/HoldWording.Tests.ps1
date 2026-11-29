@@ -684,7 +684,7 @@ Describe 'Static texts that cover any marked account' {
         @{ Tag = 'EXO_SHELFWARE';           Words = 'No hold or retention marker on the mailbox (already verified by the audit -- ' }
         @{ Tag = 'NEVER_SIGNED_IN';         Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit for accounts where Exchange Online data was collected; ' }
         @{ Tag = 'DORMANT';                 Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
-        @{ Tag = 'NO_ACTIVITY';             Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
+        @{ Tag = 'NO_ACTIVITY';             Words = 'No license removal or downgrade where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
         @{ Tag = 'AUTOMATION_ACCOUNT';      Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
         @{ Tag = 'DORMANT_ADMIN';           Words = 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- ' }
         @{ Tag = 'DISABLED_ACCOUNT_REVIEW'; Words = 'Check holds and retention policies per mailbox (EXO was not connected during the audit)' }

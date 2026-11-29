@@ -2133,6 +2133,8 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
                 # Hold wording (2026-11-28): "hold-bound X" became "X with a hold or retention marker"; every other byte stays pinned.
                 $masterPrereq = (@($p.Value.Prerequisites) -join '|') -replace 'hold-bound (mailboxes|accounts|users|admins)', '$1 with a hold or retention marker'
                 foreach ($pair in $holdCheckPrereqs) { $masterPrereq = $masterPrereq.Replace($pair[0], $pair[1]) }
+                # No activity advises a right-size too, so its condition names both.
+                if ($tag -eq 'NO_ACTIVITY') { $masterPrereq = $masterPrereq.Replace('No license removal where', 'No license removal or downgrade where') }
                 $livePrereq = @($liveEntry.Prerequisites) -join '|'
                 if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
             }
