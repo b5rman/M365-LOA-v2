@@ -138,8 +138,9 @@
                 $holdAction = if ($isExternalFwd) { 'converting to a Mail Contact removes the mailbox/license entirely; doing so' } else { 'removing the mailbox/license' }
                 " Note: this mailbox $($hold135.Predicate) -- $holdAction before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which mailbox content is permanently deleted. Review the hold before proceeding."
             } else {
-                $holdAction = if ($isExternalFwd) { 'converting to a Mail Contact removes the mailbox/license entirely, which' } else { 'removing the mailbox/license' }
-                " Note: this mailbox $($hold135.Predicate) -- $holdAction starts Microsoft's 30-day grace period, after which mailbox content is permanently deleted. Confirm with the records owner which holds apply before proceeding."
+                # What the marker preserves is not established, so the deletion is stated for content nothing preserves.
+                $holdAction = if ($isExternalFwd) { 'Converting to a Mail Contact removes the mailbox/license entirely, which' } else { 'Removing the mailbox/license' }
+                " Note: this mailbox $($hold135.Predicate). $holdAction starts Microsoft's 30-day grace period, after which content that no hold or retention policy preserves is permanently deleted. Confirm with the records owner which holds apply before proceeding."
             }
         } else { "" }
         $recConfidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
