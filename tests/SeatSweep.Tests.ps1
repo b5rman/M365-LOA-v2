@@ -2899,12 +2899,22 @@ Describe 'Invoke-SeatSweep.ps1 -- the same tree swept twice' {
         $script:e2eOut = Join-Path $TestDrive 'identity'
         $script:e2e = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false -Shapes $script:e2eShapes -Stacks $script:e2eStacks `
-            -OutputDirectory $script:e2eOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru
+            -OutputDirectory $script:e2eOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru -InformationVariable e2eInfo
+        $script:e2eInfo = @($e2eInfo | ForEach-Object { "$_" })
         # The same subset with three workers per tree: 8 seats split 3 + 3 + 2, so an uneven last slice is covered.
         $script:e2eSlicedOut = Join-Path $TestDrive 'identity-sliced'
         $script:e2eSliced = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false -Shapes $script:e2eShapes -Stacks $script:e2eStacks `
-            -OutputDirectory $script:e2eSlicedOut -BaselineLabel 'left' -CandidateLabel 'right' -WorkersPerTree 3 -PassThru
+            -OutputDirectory $script:e2eSlicedOut -BaselineLabel 'left' -CandidateLabel 'right' -WorkersPerTree 3 -WorkerPriority Idle -PassThru -InformationVariable e2eSlicedInfo
+        $script:e2eSlicedInfo = @($e2eSlicedInfo | ForEach-Object { "$_" })
+    }
+    It 'starts every worker below normal priority by default, and at the priority -WorkerPriority names' {
+        $default = @($script:e2eInfo | Where-Object { $_ -match 'worker started' })
+        $default.Count | Should -Be 2 -Because 'one worker per tree'
+        foreach ($l in $default) { $l | Should -Match 'priority BelowNormal\)' -Because 'a sweep keeps a processor busy per worker; below normal the machine stays usable' }
+        $idle = @($script:e2eSlicedInfo | Where-Object { $_ -match 'worker started' })
+        $idle.Count | Should -Be 6 -Because 'three workers per tree'
+        foreach ($l in $idle) { $l | Should -Match 'priority Idle\)' }
     }
     It 'with -WorkersPerTree 3, puts each tree back together seat for seat as the run one worker writes, in the grid''s order' {
         foreach ($side in @('baseline', 'candidate')) {
@@ -3730,6 +3740,116 @@ Describe 'Merge-SeatSweepSlices -- N slices of one tree become the run one worke
         $short = New-SwSlice 1 2 5
         $short.seats = @($short.seats[0])
         { Merge-SeatSweepSlices -Runs @((New-SwSlice 0 2 5), $short) } | Should -Throw -ExpectedMessage '*holds 1 seats, its share of 5 is 2*'
+    }
+}
+
+Describe 'Get-SeatSweepGate -- what a pull request must fix, fix or explain, and explain' {
+    BeforeAll {
+        function script:New-SwGateDiff {
+            param([string[]]$Failures = @(), [string[]]$Advisories = @(), [string[]]$Review = @(), [object[]]$NewOver = @(), [object[]]$NewUnheld = @(),
+                  [object[]]$NewShared = @(), [int]$Higher = 0, [int]$Lower = 0)
+            $verdict = if ($Failures.Count -gt 0) { 'FAIL' } else { 'PASS' }
+            return @{
+                invariants = @{ verdict = $verdict; failures = $Failures; advisories = $Advisories; reviewItems = $Review }
+                ledger = @{ newOverClaims = $NewOver; newUnheld = $NewUnheld; newShared = $NewShared }
+                rows = @{ higher = @(1..$Higher | Where-Object { $Higher -gt 0 }); lower = @(1..$Lower | Where-Object { $Lower -gt 0 }); higherTotal = 120.5d; lowerTotal = -40d }
+            }
+        }
+        function script:New-SwGateItem { param([string]$Line) return @{ line = $Line; key = $Line } }
+    }
+    It 'passes a sweep that reports nothing, with no line of any kind' {
+        $g = Get-SeatSweepGate -Diff (New-SwGateDiff)
+        $g.failed | Should -BeFalse
+        $g.verdict | Should -Be 'PASS'
+        @($g.errors).Count + @($g.warnings).Count + @($g.notices).Count | Should -Be 0
+    }
+    It 'fails on <Case>, and names it in the error' -ForEach @(
+        @{ Case = 'an invariant failure'; Make = { New-SwGateDiff -Failures @('2 candidate row(s) book more than the AnnualCost') }; Expect = 'Invariant failure: 2 candidate row(s) book more than the AnnualCost' }
+        @{ Case = 'a new licence over-claim'; Make = { New-SwGateDiff -NewOver @((New-SwGateItem 'seat-a: X=60.00 + Y=50.00 on SKU books 110.00 against 100.00')) }; Expect = '  seat-a: X=60.00 + Y=50.00 on SKU books 110.00 against 100.00' }
+        @{ Case = 'a new card naming a licence the seat does not hold'; Make = { New-SwGateDiff -NewUnheld @((New-SwGateItem 'seat-b: Z names VISIOCLIENT, which the seat does not hold')) }; Expect = '  seat-b: Z names VISIOCLIENT, which the seat does not hold' }
+    ) {
+        $g = Get-SeatSweepGate -Diff (& $Make)
+        $g.failed | Should -BeTrue
+        @($g.errors) | Should -Contain $Expect
+    }
+    It 'warns, and does not fail, on advisories, review items and new shared claims; notes rows moved without failing' {
+        $g = Get-SeatSweepGate -Diff (New-SwGateDiff -Advisories @('shared code changed') -Review @('a rec moved downstream') -NewShared @((New-SwGateItem 'seat-c: A=10.00 + B=20.00 share SKU, 30.00 within 40.00')) -Higher 3 -Lower 1)
+        $g.failed | Should -BeFalse
+        @($g.errors).Count | Should -Be 0
+        @($g.warnings) | Should -Contain 'Advisory: shared code changed'
+        @($g.warnings) | Should -Contain 'Review: a rec moved downstream'
+        @($g.warnings) | Should -Contain '  seat-c: A=10.00 + B=20.00 share SKU, 30.00 within 40.00'
+        @($g.notices) | Should -Be @('Rows moved: 3 higher (+120.50), 1 lower (-40.00); explain them in the pull request')
+    }
+    It 'shows at most MaxItems lines of a list and says how many more the JSON holds' {
+        $items = @(1..5 | ForEach-Object { New-SwGateItem "seat-$_ over" })
+        $g = Get-SeatSweepGate -Diff (New-SwGateDiff -NewOver $items) -MaxItems 2
+        @($g.errors) | Should -Be @('New licence over-claims: two or more booked cards claim more than the licence they name costs (5):', '  seat-1 over', '  seat-2 over', '  ... and 3 more (seat-sweep.json)')
+    }
+    It 'holds the comparator''s own diff to the ledger: the planted over-claim of a real comparison fails it' {
+        $base = New-SwRun -Label 'b' -Seats @((New-SwSeat -Shape 'p' -Stack 'SPE_E3+MCOEV' -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d; MCOEV = 96.00d }) -Recs @((New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings 74.40d -FlaggedSkus 'MCOEV')))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $cand = New-SwRun -Label 'c' -Seats @((New-SwSeat -Shape 'p' -Stack 'SPE_E3+MCOEV' -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d; MCOEV = 96.00d }) -Recs @((New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings 74.40d -FlaggedSkus 'MCOEV'), (New-SwRec -Tag 'SUITE_INVERSION' -Savings 47.04d -FlaggedSkus 'MCOEV')))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $diff = Compare-Sw -Baseline $base -Candidate $cand
+        @($diff.invariants.failures | Where-Object { $_ -like '*MCOEV*' -or $_ -like '*over-claim*' }).Count | Should -Be 0 -Because 'non-vacuity: the ledger is not in the verdict, so the over-claim below comes from the gate alone'
+        $g = Get-SeatSweepGate -Diff $diff
+        $g.failed | Should -BeTrue
+        @($g.errors | Where-Object { $_ -like '*SUITE_INVERSION=47.04 + TEAMS_PHONE_RIGHTSIZE=74.40 on MCOEV books 121.44 against 96.00*' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Invoke-SeatSweepGate.ps1 -- the check a pull request sees' {
+    BeforeAll {
+        $script:gateScript = Join-Path $script:toolsDir 'Invoke-SeatSweepGate.ps1'
+        function script:Invoke-SwGateScript {
+            param([string]$Dir, [hashtable]$Env = @{})
+            $saved = @{}
+            foreach ($k in $Env.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Env[$k]) }
+            try { $out = @(& pwsh -NoProfile -NonInteractive -File $script:gateScript -ReportDirectory $Dir -Reproduce 'REPRO-CMD' 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE }
+            finally { foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+            return [PSCustomObject]@{ Code = $code; Out = $out }
+        }
+        function script:Write-SwGateReport {
+            param([string]$Dir, $Diff)
+            New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $Dir 'seat-sweep.json'), ($Diff | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+        }
+        $failing = @{ invariants = @{ verdict = 'PASS'; failures = @(); advisories = @(); reviewItems = @('downstream move') }
+                      ledger = @{ newOverClaims = @(@{ line = 'seat-a: X=60.00 + Y=50.00 on SKU books 110.00 against 100.00' }); newUnheld = @(); newShared = @() }
+                      rows = @{ higher = @(); lower = @() } }
+        $script:gFailDir = Join-Path $TestDrive 'gate-fail'; Write-SwGateReport $script:gFailDir $failing
+        $script:gSummary = Join-Path $TestDrive 'summary.md'
+        $script:gFail = Invoke-SwGateScript -Dir $script:gFailDir -Env @{ GITHUB_ACTIONS = 'true'; GITHUB_STEP_SUMMARY = $script:gSummary }
+    }
+    It 'exits 1 on an error, prints it, and ends with what to do and how to reproduce' {
+        $script:gFail.Code | Should -Be 1
+        $script:gFail.Out | Should -Contain '  seat-a: X=60.00 + Y=50.00 on SKU books 110.00 against 100.00'
+        ($script:gFail.Out -join "`n") | Should -Match 'Seat sweep gate FAILED\. Fix every ERROR above in this pull request'
+        $script:gFail.Out[-1] | Should -BeExactly 'Reproduce locally: REPRO-CMD'
+    }
+    It 'writes one GitHub annotation per item under Actions, its lines joined with the escaped newline' {
+        $ann = @($script:gFail.Out | Where-Object { $_ -like '::error title=Seat sweep::*' })
+        $ann.Count | Should -Be 1 -Because 'the list head and its line are one item'
+        $ann[0] | Should -BeLike '*costs (1):%0A  seat-a: X=60.00*'
+        @($script:gFail.Out | Where-Object { $_ -like '::warning title=Seat sweep::Review: downstream move' }).Count | Should -Be 1
+    }
+    It 'appends the gate to the job summary' {
+        $text = Get-Content -LiteralPath $script:gSummary -Raw
+        $text | Should -Match '## Seat sweep gate'
+        $text | Should -Match '\*\*FAILED\.\*\*'
+        $text | Should -Match 'Reproduce: `REPRO-CMD`'
+    }
+    It 'exits 0 on a sweep with warnings only, and prints no annotation outside GitHub Actions' {
+        $dir = Join-Path $TestDrive 'gate-pass'
+        Write-SwGateReport $dir @{ invariants = @{ verdict = 'PASS'; failures = @(); advisories = @('shared code changed'); reviewItems = @() }; ledger = @{ newOverClaims = @(); newUnheld = @(); newShared = @() }; rows = @{ higher = @(); lower = @() } }
+        $r = Invoke-SwGateScript -Dir $dir -Env @{ GITHUB_ACTIONS = ''; GITHUB_STEP_SUMMARY = '' }
+        $r.Code | Should -Be 0
+        $r.Out | Should -Contain 'WARNING: Advisory: shared code changed'
+        @($r.Out | Where-Object { $_ -like '::*' }).Count | Should -Be 0
+    }
+    It 'exits 1 and says the sweep did not finish when there is no report' {
+        $r = Invoke-SwGateScript -Dir (Join-Path $TestDrive 'no-report') -Env @{ GITHUB_ACTIONS = 'true' }
+        $r.Code | Should -Be 1
+        ($r.Out -join "`n") | Should -Match 'No seat-sweep\.json .*the sweep did not finish, so nothing was checked.*REPRO-CMD'
     }
 }
 

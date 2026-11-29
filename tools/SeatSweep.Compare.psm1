@@ -1241,4 +1241,57 @@ function Format-SeatSweepMarkdown {
     return ($o -join $nl) + $nl
 }
 
-Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Merge-SeatSweepSlices, Get-SweepFileHash, Get-SweepLegacyPlanNameToStringIdMap, Get-SweepLegacyDisabledPlanSet
+# -- the gate a pull request is held to (.github/workflows/seat-sweep.yml) --
+# The sweep's result as actions for whoever implements the pull request, a coding session included: what must be fixed
+# before the merge (errors), what must be fixed or explained in the pull request (warnings), and what the pull request
+# moved (notices). An error fails the check:
+#   * every invariant failure (the verdict's FAIL lines);
+#   * every ledger over-claim new on the candidate: two or more booked cards claiming more than the licence they name costs;
+#   * every card new on the candidate that names a licence the seat does not hold.
+# The ledger stays out of the verdict (the comparator reports it); it is this gate that holds a pull request to it.
+# Warnings: the verdict's advisories and review items, and every shared claim new on the candidate (within the price,
+# correct for an increment or a netting card, a defect for two alternatives: the pull request says which). Notices: rows
+# higher and lower, which a money change moves on purpose and the pull request explains. Each list shows at most MaxItems
+# lines and says how many more there are; the JSON report holds them all.
+function Get-SeatSweepGate {
+    param([Parameter(Mandatory)]$Diff, [int]$MaxItems = 20)
+    $errors = [System.Collections.Generic.List[string]]::new()
+    $warnings = [System.Collections.Generic.List[string]]::new()
+    $notices = [System.Collections.Generic.List[string]]::new()
+    $inv = Get-SweepProp $Diff 'invariants' $null
+    $ledger = Get-SweepProp $Diff 'ledger' $null
+    $addItems = {
+        param($List, [object[]]$Items, [string]$Head)
+        $all = @($Items | Where-Object { $null -ne $_ })
+        if ($all.Count -eq 0) { return }
+        $List.Add("$Head ($($all.Count)):")
+        $shown = 0
+        foreach ($i in $all) {
+            if ($shown -ge $MaxItems) { break }
+            $text = Get-SweepProp $i 'line' $null
+            if ($null -eq $text) { $text = [string]$i }
+            $List.Add("  $text"); $shown++
+        }
+        if ($all.Count -gt $shown) { $List.Add("  ... and $($all.Count - $shown) more (seat-sweep.json)") }
+    }
+    foreach ($f in @(Get-SweepProp $inv 'failures' @())) { if ($null -ne $f) { $errors.Add("Invariant failure: $f") } }
+    & $addItems $errors @(Get-SweepProp $ledger 'newOverClaims' @()) 'New licence over-claims: two or more booked cards claim more than the licence they name costs'
+    & $addItems $errors @(Get-SweepProp $ledger 'newUnheld' @()) 'New cards naming a licence the seat does not hold'
+    foreach ($a in @(Get-SweepProp $inv 'advisories' @())) { if ($null -ne $a) { $warnings.Add("Advisory: $a") } }
+    foreach ($r in @(Get-SweepProp $inv 'reviewItems' @())) { if ($null -ne $r) { $warnings.Add("Review: $r") } }
+    & $addItems $warnings @(Get-SweepProp $ledger 'newShared' @()) 'New shared licence claims within the price (an increment or a netting card is correct, two alternatives are a defect)'
+    $rows = Get-SweepProp $Diff 'rows' $null
+    $higher = @(Get-SweepProp $rows 'higher' @()).Count; $lower = @(Get-SweepProp $rows 'lower' @()).Count
+    if ($higher -gt 0 -or $lower -gt 0) {
+        $notices.Add(('Rows moved: {0} higher (+{1}), {2} lower ({3}); explain them in the pull request' -f $higher,
+            (Format-SweepMoney ([decimal](Get-SweepNumber (Get-SweepProp $rows 'higherTotal' 0)))), $lower,
+            (Format-SweepMoney ([decimal](Get-SweepNumber (Get-SweepProp $rows 'lowerTotal' 0))))))
+    }
+    return [PSCustomObject][ordered]@{
+        failed = ($errors.Count -gt 0)
+        verdict = [string](Get-SweepProp $inv 'verdict' '')
+        errors = $errors.ToArray(); warnings = $warnings.ToArray(); notices = $notices.ToArray()
+    }
+}
+
+Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Merge-SeatSweepSlices, Get-SeatSweepGate, Get-SweepFileHash, Get-SweepLegacyPlanNameToStringIdMap, Get-SweepLegacyDisabledPlanSet
