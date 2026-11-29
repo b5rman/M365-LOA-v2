@@ -462,13 +462,13 @@
                 $lsaConfidence = 'Review'
             } elseif (-not $exo1PriceKnown130) {
                 $exoCaveat = if (-not $exoDataVerified130 -and -not $holdAnswered130) {
-                    " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
+                    " Hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or auto-expanding archive applies before downgrading."
                 } elseif ($holdAnswered130) { Get-NoCloudMailboxHoldNote } else { "" }
                 $savingsNote = " Plan 1 may be a suitable target, but its price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 1 price before quantifying this opportunity."
                 $lsaSavings = 0
                 $lsaConfidence = 'Review'
             } elseif (-not $exoDataVerified130 -and -not $holdAnswered130) {
-                $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
+                $exoCaveat = " Hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or auto-expanding archive applies before downgrading."
                 $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." } else { "" }
                 $lsaSavings = 0
             } else {

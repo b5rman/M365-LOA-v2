@@ -2635,7 +2635,7 @@ Describe 'Task 5 -- 080 falls back from F1 to F3 on a confirmed Power Apps launc
     It 'the fall-back keeps the hold hedge of the F3 path: on a run whose Exchange Online data is unverified the F3 card is Review at Savings 0, with the figure kept in prose' {
         $hit = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -ExoUnverified) -Scenarios $script:ksF1Only080) 'FRONTLINE'
         $hit.Text | Should -BeLike '*A downgrade to Microsoft 365 F3 (*'
-        $hit.Text | Should -BeLike '*Litigation hold status could not be verified this run*'
+        $hit.Text | Should -BeLike '*Hold status could not be verified this run*'
         $hit.Savings | Should -Be 0
         $hit.Confidence | Should -BeExactly 'Review'
         $hit.Text | Should -BeLike '*Potential savings if confirmed:*' -Because 'a zeroed card keeps its figure in the conditional label, which never chips'
@@ -3153,12 +3153,12 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
 
     It 'the risk legs stay beside a confirmed launch: an unverified-hold NOTE and its corrective sentence precede the audit-log sentences, at Review and Savings 0' {
         $master = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus $script:ksF3Held) (New-KsF1Tenant -NoAudit -ExoUnverified) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
-        $master.Text | Should -BeLike '*litigation hold status could not be verified*'
+        $master.Text | Should -BeLike '*hold status could not be verified*'
         $master.Savings | Should -Be $script:ksF3Figure -Because 'non-vacuity: the unverified-hold NOTE demotes and discloses at the booked figure on master'
         $card = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus $script:ksF3Held) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -ExoUnverified) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
         $card.Savings | Should -Be 0
         $card.Confidence | Should -BeExactly 'Review'
-        $card.Text | Should -BeLike '*litigation hold status could not be verified*so resolve the mailbox and hold question before switching plans. The audit log shows 3 Power Apps launches*'
+        $card.Text | Should -BeLike '*hold status could not be verified*so resolve the mailbox and hold question before switching plans. The audit log shows 3 Power Apps launches*'
     }
 
     It 'the Cloud PC blocker card is reached before the clause and does not change: a confirmed launch leaves it byte for byte' {

@@ -169,9 +169,9 @@
             $tier = 2
             $confidence = 'Review'
             $exoUnverifiedNote = if ($crossPremisesArchive) {
-                " NOTE: Exchange Online primary-mailbox data is not available for this account. The cross-premises archive is known to be active, but litigation hold and any additional archive state could not be verified."
+                " NOTE: Exchange Online primary-mailbox data is not available for this account. The cross-premises archive is known to be active, but hold status and any additional archive state could not be verified."
             } else {
-                " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- confirm neither applies before removing the license."
+                " NOTE: Exchange Online mailbox data is not available for this account, so hold and archive status could not be verified -- confirm no hold, retention policy or active archive applies before removing the license."
             }
         }
 

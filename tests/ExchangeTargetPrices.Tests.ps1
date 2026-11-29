@@ -344,7 +344,7 @@ Describe 'Exchange downgrade target prices' {
             $r=@(Invoke-Scenarios @($script:s205) (New-EtpCtx 205) $t|Where-Object Tag -eq 'EXO_KIOSK')
             $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
             $r[0].Text|Should -Match 'client usage could not be measured'; $r[0].Text|Should -Match 'hold'
-            ([regex]::Matches($r[0].Text,'litigation hold status could not be verified')).Count|Should -Be 1
+            ([regex]::Matches($r[0].Text,'hold status could not be verified')).Count|Should -Be 1
             $r[0].Text|Should -Not -Match 'would free approximately|Savings:|0[.,]00/mo'
         } finally { Restore-EtpPriceState 'EXCHANGEDESKLESS' $state }
     }

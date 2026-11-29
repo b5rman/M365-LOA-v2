@@ -1268,7 +1268,7 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
         #>
         $row = New-HoldRow 'onprem@c.com' 'DORMANT' '500' ''
         $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
-            'Dormant for 200 days. NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license.'
+            'Dormant for 200 days. NOTE: Exchange Online mailbox data is not available for this account, so hold status could not be verified -- confirm no hold or retention policy applies before removing the license.'
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
         ($pkg.Prerequisites -join ' | ') | Should -Match 'could not be verified'
@@ -1291,7 +1291,7 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
         # wording (assessment-text plan, Task 1) so it keeps mirroring production; the marker
         # substring is unchanged.
         $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
-            'Dormant for 200 days. NOTE: this account has no Exchange Online mailbox, but a licensed, cloud-resident Exchange Online archive is provisioned and its hold state cannot be read from Microsoft 365 -- confirm no hold applies before removing the license.'
+            'Dormant for 200 days. NOTE: this account has no Exchange Online mailbox, but a licensed, cloud-resident Exchange Online archive is provisioned and its hold state cannot be read from Microsoft 365 -- confirm no hold or retention policy applies before removing the license.'
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
         ($pkg.Prerequisites -join ' | ') | Should -Match 'could not be verified'
@@ -1325,7 +1325,7 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
     It 'The swapped wording does not blame collection (false on a hybrid tenant that DID collect)' {
         $row = New-HoldRow 'onprem@c.com' 'DORMANT' '500' ''
         $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
-            '-- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified.'
+            '-- NOTE: Exchange Online mailbox data is not available for this account, so hold status could not be verified.'
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
         ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'was not collected'

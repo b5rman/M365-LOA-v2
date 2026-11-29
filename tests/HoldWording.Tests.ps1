@@ -485,6 +485,82 @@ Describe 'A card that tells the operator what to confirm asks about more than a 
     }
 }
 
+# Third follow-up (owner, 2026-11-29): where a mailbox was not read, nothing about any hold was read, and the operator's own check is
+# the only safeguard -- so the note asks about every hold and retention policy, not a litigation hold and an archive.
+Describe 'A run that did not read a mailbox asks about every hold and retention policy' {
+    BeforeAll {
+        Import-Module (Join-Path $script:hwRoot 'modules\RemediationEngine.psm1') -Force -DisableNameChecking
+        $script:hwPlanActions = Import-RemediationActions -Path (Join-Path $script:hwRoot 'remediation\RemediationActions.json')
+
+        function script:Get-HwUnreadCards {
+            param([string]$Site)
+            $row = [PSCustomObject]@{ 'User Principal Name' = $script:hwUpn }
+            $tenant = New-HwTenant; $tenant.ExoConnected = $false; $tenant.ExoDataPopulated = $false
+            $set = @{ MailboxType = '' }
+            $skus = @('SPE_E3')
+            switch ($Site) {
+                'legacy'        { $file = '130-LegacyServiceAccount'; $set += @{ EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; EmailClientsStr = 'POP3'; EmailSend = 50; EmailReceive = 100; EmailTotal = 150; EmailIntensity = 'Low'; HasAnyActivity = $true; Mailbox = $row; Email = $row } }
+                'no-activity'   { $file = '050-NoActivity'; $set += @{ DaysSinceSignIn = 5; HasAnyActivity = $false } }
+                'frontline'     { $file = '081-BusinessToFrontline'; $skus = @('O365_BUSINESS_ESSENTIALS'); $set += @{ MailboxSizeMB = 1; UsesWeb = $true; M365App = $row; HasAnyActivity = $true } }
+                'shelfware'     { $file = '275-StandaloneExoShelfware'; $skus = @('EXCHANGESTANDARD'); $set += @{ HasAnyActivity = $false; Email = $row } }
+                'cross-archive' { $file = '275-StandaloneExoShelfware'; $skus = @('EXCHANGESTANDARD'); $set += @{ HasAnyActivity = $false; Email = $row; HasCrossPremisesArchive = $true; MailboxLocation = 'OnPremises' } }
+                default         { throw "unknown unread site $Site" }
+            }
+            @(Get-HwCards $file (New-HwSeat 'none' -Skus $skus -Set $set) $tenant | Where-Object { $_.Text -match 'could not be verified' })
+        }
+    }
+
+    It 'the <Site> note says "<Says>"' -ForEach @(
+        @{ Site = 'legacy'; Says = 'Hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or auto-expanding archive applies before downgrading.' }
+        @{ Site = 'no-activity'; Says = 'Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading.' }
+        @{ Site = 'frontline'; Says = 'Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before considering a downgrade.' }
+        @{ Site = 'shelfware'; Says = 'so hold and archive status could not be verified -- confirm no hold, retention policy or active archive applies before removing the license.' }
+        @{ Site = 'cross-archive'; Says = 'The cross-premises archive is known to be active, but hold status and any additional archive state could not be verified.' }
+    ) {
+        $cards = @(Get-HwUnreadCards $Site)
+        $cards.Count | Should -Be 1
+        $cards[0].Text | Should -Match ([regex]::Escape($Says))
+        $cards[0].Text | Should -Not -Match '(?i)litigation|confirm neither|confirm no hold applies'
+    }
+
+    # The class, over every sentence the scenarios and Helpers can print for an unread mailbox: not only the sites seated above.
+    It 'no note of an unread mailbox narrows what was not read, or what to confirm, to a litigation hold' {
+        $files = @(Get-ChildItem (Join-Path $script:hwRoot 'scenarios') -Filter *.ps1) + @(Get-Item (Join-Path $script:hwRoot 'modules\Helpers.psm1'))
+        $notes = foreach ($file in $files) {
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            $strings = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
+            foreach ($s in $strings) {
+                if ("$($s.Value)" -match 'data is not available for this account|hold state cannot be read from Microsoft 365|cross-premises archive is known to be active') {
+                    [PSCustomObject]@{ Where = "$($file.Name):$($s.Extent.StartLineNumber)"; Text = "$($s.Value)" }
+                }
+            }
+        }
+        $notes = @($notes)
+        $notes.Count | Should -BeGreaterOrEqual 31 -Because 'an empty or shrunken selection would pass every check below'
+        $narrow = '(?i)litigation hold (status|state|and )|confirm neither|confirm no hold applies|if either applies|not on hold before|active holds exist'
+        @($notes | Where-Object { $_.Text -match $narrow } | ForEach-Object { $_.Where }) -join ', ' | Should -BeNullOrEmpty
+        # A note that says what to check names retention policies with it.
+        $asks = @($notes | Where-Object { $_.Text -match 'confirm no hold|if any applies|Review whether a hold' })
+        $asks.Count | Should -BeGreaterOrEqual 25
+        @($asks | Where-Object { $_.Text -notmatch 'retention' } | ForEach-Object { $_.Where }) -join ', ' | Should -BeNullOrEmpty
+    }
+
+    # The plan swaps "already verified by the audit" on the words the assessment itself prints; the card is the real scenario's.
+    It 'the remediation plan does not call the <Site> account verified' -ForEach @(@{ Site = 'shelfware' }, @{ Site = 'cross-archive' }) {
+        $card = @(Get-HwUnreadCards $Site)[0]
+        $userRow = [PSCustomObject]@{
+            'User Principal Name' = $script:hwUpn; 'Display Name' = 'user'; 'Department' = 'IT'; 'All Tags' = $card.Tag
+            'Estimated Annual Savings (EUR)' = '0'; 'Estimated Compliance Cost (EUR)' = '0'; 'Missing Data Sources' = ''; 'Assessment' = $card.Text
+        }
+        $plan = Build-RemediationPlan -UserRows @($userRow) -ActionData $script:hwPlanActions -Config @{ HourlyRateEUR = [decimal]125 }
+        $package = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Tags -contains 'EXO_SHELFWARE' })
+        $package.Count | Should -Be 1
+        ($package[0].Prerequisites -join ' | ') | Should -Match 'could not be verified by the audit'
+        ($package[0].Prerequisites -join ' | ') | Should -Not -Match 'already verified by the audit'
+    }
+}
+
 Describe 'The replacement plan reason (Get-MailboxReplacementPlan)' {
     BeforeAll {
         function script:Get-HwPlanLeg {

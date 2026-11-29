@@ -555,7 +555,7 @@
         # Savings stays. (Lane D: 160-RoomEquipment carries the same reasoning for the
         # room population's new booking arm.)
         if ($rec.Confidence -eq 'High' -and -not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))) {
-            $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+            $rec.Text += " Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."
             $rec.Confidence = 'Review'
         }
         # The compliance-netting sentences and their Confidence call live HERE, after the hold

@@ -1123,7 +1123,7 @@
                 # price-guard convention already used elsewhere in this codebase, e.g.
                 # 275/026/106's unpriced-target branches).
                 if ($plan2Price -le 0) {
-                    $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list$bookingTail"
+                    $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified -- if any applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list$bookingTail"
                 } else {
                     $plan2GrossDelta = $currentPrice - $plan2Price
                     # Lane B (B2, round 2): the primary figure is the net of the Intune Plan 1 deduction, so the figure it is compared with is too -- and a Plan 2 figure the deduction consumes
@@ -1131,13 +1131,13 @@
                     $plan2NetDelta = $plan2GrossDelta - $compAddon - $mamDeduction256
                     $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
                     $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                        " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture)) rather than $eur$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture)))$bookingTail"
+                        " NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified -- if any applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture)) rather than $eur$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture)))$bookingTail"
                     } else {
-                        " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference$bookingTail"
+                        " NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified; if any applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference$bookingTail"
                     }
                 }
             } else {
-                $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified."
+                $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account; hold, retention and archive status could not be verified."
             }
             $rec.Text += $exoUnverifiedNote
             $rec.Confidence = 'Review'

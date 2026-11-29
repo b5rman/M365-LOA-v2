@@ -268,7 +268,7 @@
                 " The Teams device usage report was collected and records this account on Teams web or mobile clients only."
             } else { "" }
             $hedgeExoNote081 = if (-not $hedgeExoOk081) {
-                " Exchange Online mailbox data is not available for this account, so litigation hold and archive state could not be verified -- confirm neither applies before considering a downgrade."
+                " Exchange Online mailbox data is not available for this account, so hold and archive state could not be verified -- confirm no hold, retention policy or active archive applies before considering a downgrade."
             } else { "" }
             $hedgeSizeNote081 = if ($hedgeSizeParts081.Count -gt 0) {
                 " The $hedgeSizeList081 could not be measured this run either, so the fit against the 2 GB Frontline kiosk ceiling is unverified."
@@ -407,7 +407,7 @@
             # keeps this ask, including the "If clear, ..." conditional lead-in (the determined
             # branch above starts its follow-on sentence directly with the target plan, so it
             # never dangles a "clear of what?" off a sentence that already closed the question).
-            $holdClause081 = " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before considering a downgrade."
+            $holdClause081 = " Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before considering a downgrade."
             $followOn081 = 'If clear, '
             if ($isF1) {
                 $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdClause081 $followOn081$targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would provide calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps, freeing approximately $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on $ppConfirm081 before any change.$ppFollow081"

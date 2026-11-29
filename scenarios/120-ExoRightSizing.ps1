@@ -261,7 +261,7 @@
                     $priceContext120 = if ($exoDataVerified -or $holdAnswered120) {
                         "$mbSizeLead120 $emailNote$archiveNote.$holdNote120"
                     } else {
-                        "assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
+                        "assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before downgrading."
                     }
                     $missingPriceSentence120 = if (-not $exo2PriceKnown -and -not $exo1PriceKnown) {
                         'Prices for the held Plan 2 and the Plan 1 target are not in the current price list.'
@@ -296,7 +296,7 @@
                         # Savings stays 0 rather than asserting the delta as a confirmed figure. The
                         # euro amount stays in prose as a conditional, matching the house pattern for
                         # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
-                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$dlpNote$($retentionInfo120.Note)"
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$dlpNote$($retentionInfo120.Note)"
                         $rec.Savings = 0
                         $exoConfidence = 'Review'
                     }

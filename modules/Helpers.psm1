@@ -10585,7 +10585,7 @@ function Get-HoldDisclosure {
                 # KEEP VERBATIM: 'its hold state cannot be read from Microsoft 365' is
                 # RemediationEngine.psm1's $exoUnverifiedMarkers[1] -- the checklist's
                 # "already verified by the audit" swap keys on that exact substring.
-                Suffix = " NOTE: this account has no Exchange Online mailbox, but a licensed, cloud-resident Exchange Online archive is provisioned and its hold state cannot be read from Microsoft 365 -- confirm no hold applies before removing the license."
+                Suffix = " NOTE: this account has no Exchange Online mailbox, but a licensed, cloud-resident Exchange Online archive is provisioned and its hold state cannot be read from Microsoft 365 -- confirm no hold or retention policy applies before removing the license."
                 Demote = $true
                 Confirmed = $false
             }
@@ -10597,7 +10597,7 @@ function Get-HoldDisclosure {
             return @{ Suffix = ""; Demote = $false; Confirmed = $false }
         }
         return @{
-            Suffix = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
+            Suffix = " NOTE: Exchange Online mailbox data is not available for this account, so hold status could not be verified -- confirm no hold or retention policy applies before removing the license."
             Demote = $true
             Confirmed = $false
         }

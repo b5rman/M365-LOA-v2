@@ -2376,8 +2376,8 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
             $suffix | Should -Match 'Exchange Online mailbox data is not available for this account'
             # "for this account" moved to the opening clause when the wording went
             # cause-neutral -- repeating it on the hold clause read as a stutter.
-            $suffix | Should -Match 'litigation hold status could not be verified'
-            $suffix | Should -Match 'confirm no hold applies before removing the license'
+            $suffix | Should -Match 'hold status could not be verified'
+            $suffix | Should -Match 'confirm no hold or retention policy applies before removing the license'
         }
     }
 }
