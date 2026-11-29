@@ -11571,6 +11571,8 @@ Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the p
                 IsLitigationHold = [bool]$Hold; HasArchiveMailbox = [bool]$ArchiveFlag
                 ArchiveStatus = $ArchiveStatus; AutoExpandingArchive = [bool]$AutoExp
                 ArchiveSizeMB = $ArchiveSizeMB
+                # Audit finding 01: -Hold means a measured litigation hold, which the hold sentence may then name.
+                HoldEvidenceState = $(if ($Hold) { 'Affirmative' } else { '' }); HoldEvidenceKinds = [string[]]@(if ($Hold) { 'LitigationHold' })
             }
         }
         $script:mrpAnnual = { param([string]$Sku) [math]::Round((ConvertTo-StableDecimal (Get-SkuMonthlyPrice -Sku $Sku)) * 12, 2) }

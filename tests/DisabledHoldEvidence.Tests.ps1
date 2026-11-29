@@ -586,7 +586,8 @@ Describe 'The CSV boundary and both remediation post-processors -- <Profile> out
 
     It 'writes the column last in the header, with the exact cells' {
         $names = @($script:heImported[0].PSObject.Properties.Name)
-        $names[-1] | Should -BeExactly $script:heColumn
+        $names[-2] | Should -BeExactly $script:heColumn
+        $names[-1] | Should -BeExactly 'Mailbox Hold Evidence'
         $cells = @{}; foreach ($row in $script:heImported) { $cells[$row.'User Principal Name'] = $row.$script:heColumn }
         $cells['blank@contoso.com'] | Should -BeExactly ''
         $cells['advisory@contoso.com'] | Should -BeExactly 'DISABLED_ACCOUNT_REVIEW'

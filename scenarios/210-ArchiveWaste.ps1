@@ -362,7 +362,15 @@
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Confirm hold status before treating this as reclaimable."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } elseif ($ctx.IsLitigationHold) {
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
+                    $hold210 = Get-LoaHoldWording -Ctx $ctx
+                    # The literal litigation sentence stays written out whole, so the static text-budget ratchet keeps counting it.
+                    $rec.Text = if ($hold210.Literal) {
+                        "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
+                    } elseif ($hold210.Confirmed) {
+                        "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox $($hold210.Predicate) -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
+                    } else {
+                        "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox $($hold210.Predicate). On a Plan 1-tier mailbox the Archiving add-on is the entitlement a hold depends on, so retain it until the records owner confirms which holds apply."
+                    }
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } elseif (-not $eoaPriceKnown210) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held Archiving add-on price is not in the current price list, so no savings figure can be calculated. Confirm the retained archive entitlement and hold status before treating this as reclaimable."

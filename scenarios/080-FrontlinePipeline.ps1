@@ -201,7 +201,14 @@
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps, which would otherwise suit a Frontline plan -- but this account has a litigation hold, and Frontline plans (F1/F3) provide no hold rights. A Frontline downgrade is not a safe target here; review whether the hold is still required before considering any change."
+            # The marker wording is longer, so it takes sentences of its own (each stays within a rendered bullet).
+            $hold080 = Get-LoaHoldWording -Ctx $ctx
+            $holdBlock080 = if ($hold080.Confirmed) {
+                " -- but this account has $($hold080.AHold), and Frontline plans (F1/F3) provide no hold rights. A Frontline downgrade is not a safe target here; review whether the hold is still required before considering any change."
+            } else {
+                ". This account has $($hold080.AHold). Frontline plans (F1/F3) provide no hold rights, so a Frontline downgrade is not a safe target here; confirm which holds apply before considering any change."
+            }
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps, which would otherwise suit a Frontline plan$holdBlock080"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

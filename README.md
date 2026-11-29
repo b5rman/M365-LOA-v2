@@ -254,7 +254,7 @@ others in a run folder (see
 
 | # | File | Description |
 |---|------|-------------|
-| 1 | **M365_LicenseOptimization_{ts}.csv** | The per-user assessment data: usage, platform flags, intensity, capability levels, cost, assessment text, `Estimated Annual Savings (EUR)`, `Estimated Compliance Cost (EUR)`, archive size and the audit-log evidence (122 columns) |
+| 1 | **M365_LicenseOptimization_{ts}.csv** | The per-user assessment data: usage, platform flags, intensity, capability levels, cost, assessment text, `Estimated Annual Savings (EUR)`, `Estimated Compliance Cost (EUR)`, archive size and the audit-log evidence (124 columns) |
 | 2 | **M365_ServicePlanDetail_{ts}.csv** | SKU and service plan per user, with provisioning status |
 | 3 | **M365_SkuInventory_{ts}.csv** | Tenant licence inventory: friendly names, consumed and available counts, prices, subscription status, expiry dates, the month a licence was withdrawn from sale (`Retired`), and the paid and trial seats where the subscriptions show them (`Seat Split`; only seats shown to be paid enter the unassigned pool) |
 | 4 | **M365_OptimizationSummary_{ts}.txt** | Readable summary: tiered savings, cost analysis, assessment distribution, Copilot reclaim pipeline, data collection warnings, and the manual checklist from the rule pack |

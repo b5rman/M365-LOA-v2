@@ -897,12 +897,13 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         Assert-IdfBlank (New-IdfSeat -Tenant $unmeasured -Kind $Kind).Row.'Microsoft First-Party Agent Interactions' 'nothing read'
     }
 
-    It 'the row has 123 columns, column 122 follows Copilot Other Interactions directly and only the routing marker follows it' {
+    It 'the row has 124 columns, column 122 follows Copilot Other Interactions directly and only the routing marker and the hold evidence follow it' {
         $seat = New-IdfSeat -Tenant (New-IdfTenant -Entry (New-IdfEntry -Agent 6) -Confirmed @())
         $names = @($seat.Row.PSObject.Properties.Name)
-        $names.Count | Should -Be 123
+        $names.Count | Should -Be 124
         $names[121] | Should -BeExactly 'Microsoft First-Party Agent Interactions'
         $names[122] | Should -BeExactly 'Remediation Ineligible Tags'
+        $names[123] | Should -BeExactly 'Mailbox Hold Evidence'
         $names[120] | Should -BeExactly 'Copilot Other Interactions'
     }
 
@@ -917,7 +918,7 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         )
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $folder -Timestamp '20261024_100000'
         $header = [System.IO.File]::ReadAllLines($path)[0]
-        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags"$'
+        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence"$'
         $back = @(Import-Csv -LiteralPath $path)
         $back.Count | Should -Be 3
         $back[0].'Microsoft First-Party Agent Interactions' | Should -BeExactly '' -Because 'row zero read nothing'
@@ -936,7 +937,9 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         $seat = New-IdfSeat -Tenant (New-IdfTenant -Entry (New-IdfEntry -Agent 6) -Confirmed @())
         $names = @($seat.Row.PSObject.Properties.Name)
         $after = [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') + 1
-        $auditColumns = @($names[$after..($names.Count - 1)])
+        # 'Mailbox Hold Evidence' (column 124, last) is the one column after 108 the customer workbook keeps: it explains 'Litigation Hold'.
+        $names[-1] | Should -BeExactly 'Mailbox Hold Evidence'
+        $auditColumns = @($names[$after..($names.Count - 2)])
         $auditColumns.Count | Should -Be 15 -Because 'non-vacuity: the thirteen of audit-log PR 1, the first-party agent column and the routing marker of audit finding 01'
         $auditColumns | Should -Contain 'Microsoft First-Party Agent Interactions'
         $auditColumns[-1] | Should -BeExactly 'Remediation Ineligible Tags'

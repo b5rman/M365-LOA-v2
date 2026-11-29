@@ -104,7 +104,8 @@ BeforeAll {
         # Statement form: an if-EXPRESSION would enumerate a set into a case-sensitive Object[].
         $inventory.UserDisabledPlansMap[$upn] = @()
         $inventory.LkpMailboxType[$upn] = $Mailbox
-        if ($Hold) { $inventory.LkpLitigationHold[$upn] = $true }
+        # Audit finding 01: a held seat here means a measured litigation hold, so the evidence map says so too.
+        if ($Hold) { $inventory.LkpLitigationHold[$upn] = $true; $inventory.LkpMailboxHoldEvidence = @{ $upn = [pscustomobject]@{ State = 'Affirmative'; Kinds = @('LitigationHold') } } }
         $signIn = $script:gpnNow.AddDays(-20).ToString('yyyy-MM-ddTHH:mm:ssZ')
         $inventory.LkpSignIn[$upn] = @{ lastSignInDateTime = $signIn; lastNonInteractiveSignInDateTime = $signIn }
         $lookups = @{ ActiveUser = @{}; M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Mailbox = @{}; EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{} }

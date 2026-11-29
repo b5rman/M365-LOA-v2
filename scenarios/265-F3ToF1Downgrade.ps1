@@ -365,7 +365,10 @@
         # a metric. Authoring alone asks it with -AuthoringOnly (the one metric the block rests on); beside a Power Platform positive it asks for all three.
         $spEvidence265 = "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate."
         $closingSentence = if ($holdBlocks265) {
-            $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."
+            # The figure is withheld for ANY marker; only a confirmed hold is said to block the swap until release.
+            $hold265 = Get-LoaHoldWording -Ctx $ctx
+            $holdReason265 = if ($hold265.Confirmed) { ": the $($hold265.Noun) blocks the swap until it is released." } else { " while the mailbox $($hold265.Predicate)." }
+            $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here$holdReason265"
             if ($hasCollabActivity) { "$spEvidence265 $holdMoney265" } else { $holdMoney265 }
         } elseif ($authoringBlocks265) {
             $authoringMoney265 = if ($ppPositive265) {

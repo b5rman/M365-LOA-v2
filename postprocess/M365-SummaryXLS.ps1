@@ -221,6 +221,8 @@ $removeCategories.Add('No Findings') | Out-Null
 #    them on a card. Names exactly as OutputWriter.psm1 writes them, in the CSV order.
 #  - 'Remediation Ineligible Tags' (column 123) is routing data the remediation post-processors read from the CSV; the cards
 #    themselves say what the workbook's reader needs.
+#  - 'Mailbox Hold Evidence' (column 124, after it) is deliberately NOT listed: it explains the 'Litigation Hold' cell, which
+#    the customer workbook shows.
 $customerHiddenColumns = @(
     'Savings Breakdown'
     'Power Apps Launches'

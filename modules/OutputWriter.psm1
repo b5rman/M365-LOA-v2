@@ -18,10 +18,11 @@ using module .\Classes.psm1
 # The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138),
 # Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12), Get-SkuRetiredDate
 # (Export-SkuInventoryCsv writes the Retired column, 2026-10-13) and Test-HoldsCopilotLicence (Build-UserRow blanks the Copilot
-# audit-log columns of an account that holds no Copilot licence, 2026-10-19) and Get-LoaPaidPool (Export-SkuInventoryCsv writes the
-# paid/trial split). A session that holds a Helpers from before any one of them has the others, and a guard that names fewer would
-# let it through to a call that does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue)) {
+# audit-log columns of an account that holds no Copilot licence, 2026-10-19), Get-LoaPaidPool (Export-SkuInventoryCsv writes the
+# paid/trial split) and Get-LoaHoldEvidenceLabel (Build-UserRow writes the Mailbox Hold Evidence column, 2026-11-29). A session that
+# holds a Helpers from before any one of them has the earlier ones, and a guard that names fewer would let it through to a call that
+# does not exist.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
@@ -50,7 +51,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 122 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', and column 122 is 'Microsoft First-Party Agent Interactions').
+        PSCustomObject with all 124 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags' and column 124 is 'Mailbox Hold Evidence').
     #>
     [CmdletBinding()]
     param(
@@ -542,6 +543,11 @@ function Build-UserRow {
         # $ineligibleTags above). A TEXT list of tag names, never a Boolean. Emitted UNCONDITIONALLY for the same reason as
         # every column since 99 (the header comes from row zero only). A CSV without the column keeps the earlier routing.
         'Remediation Ineligible Tags'      = $ineligibleTags
+        # Column 124 (hold-wording follow-up, owner decision 2026-11-28): what the evidence behind the 'Litigation Hold' cell
+        # showed, which is True for ANY marker (Helpers Get-LoaHoldEvidenceLabel; TargetLicense reads these exact strings).
+        # Emitted UNCONDITIONALLY for the same reason as every column since 99 (the header comes from row zero only). Needs no
+        # Missing-Data token: '' IS the not-collected state. The customer workbook KEEPS it: it explains 'Litigation Hold'.
+        'Mailbox Hold Evidence'            = Get-LoaHoldEvidenceLabel -Ctx $ctx
     }
 }
 

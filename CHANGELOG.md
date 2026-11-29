@@ -6,7 +6,25 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The unassigned-licence pool counts only seats shown to be paid; card amounts use one number format on every machine; the Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run; the seat sweep reports a licence ledger and can use every processor; a money pull request is held to its seat sweep in CI
+### Unreleased -- The unassigned-licence pool counts only seats shown to be paid; card amounts use one number format on every machine; the Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run; the seat sweep reports a licence ledger and can use every processor; a money pull request is held to its seat sweep in CI; assessments name a hold only when the evidence confirms one
+
+- Before this change, many account assessments said a mailbox was on litigation hold whenever the `Litigation Hold` column in the CSV was true, and the remediation plan gave "a litigation hold or an active archive mailbox is present" as one block reason. That column is true for any mailbox hold or retention marker, including a retention policy exclusion.
+
+- Assessments now name a hold only when the evidence confirms one, by its kind: a litigation hold, an eDiscovery hold or a retention policy hold. Any other marker is described as a hold or retention marker that does not establish what is preserved, or in words to that effect.
+
+- The CSV has a new last column, `Mailbox Hold Evidence`, which is also shown in the customer workbook. Its values are `Confirmed: <kinds>`, `Policy exclusion only`, `Not established`, `No marker`, and blank when the mailbox was not collected.
+
+- In the remediation plan the hold reason now comes from `Mailbox Hold Evidence`, and an archive has its own reason. A plan built from an export without that column calls the hold not established.
+
+- On a marker that does not establish what is preserved, the forwarding mailbox assessment says content that no hold or retention policy preserves is permanently deleted after Microsoft's 30-day grace period. The unlicensed OneDrive assessment says the marker does not establish whether OneDrive is covered.
+
+- The no-activity suggestion for accounts with no marker now names only what blocked the downgrade: "an archive-capable target", "a target that has room for the primary mailbox", or both.
+
+- No booked figure, tag, confidence, tier, priority, block or downgrade decision changes. The assessment text for a confirmed litigation hold is unchanged. Remediation steps that say "No litigation hold" still check a narrower thing than the audit's own rule, which acts on any marker. The change has not been tried against a live tenant.
+
+- Developer tooling, no assessment changes: a seat-sweep test no longer runs its workers at idle priority. With a seat sweep running on the same machine, those workers got no processor and the test job hit its time limit.
+
+- Test gate: CI on the pull request at cdc9898, 18,526 passed / 0 failed / 2 skipped of 18,528 tests across 105 files on both PowerShell 7.6 and 7.7, and the analyzer check passed. The CI seat sweep against master at a34a55e compared 435,660 synthetic seats: verdict PASS, 2,226 seats differing, no row higher or lower, no recommendation added or removed. A local sweep of the earlier head 5b85da7 against its base found the same number differing, all of them wording, in 15 distinct sentence changes that were each read. Neither sweep runs the summaries, the remediation plan or the reports. A mutation run detected 51 of 51 mutations.
 
 - Seat sweep: the comparison after the workers is faster, with the same result byte for byte. It had become the longest part of a sweep (36 of 86 minutes in CI). Measured on the owner's machine in CI, whole grid: 26.8 minutes with the old comparison (#436's sweep), 20.6 with the new one (#437's own sweep); on a Linux machine, one quarter of the grid (108,915 seats per side): 622.6 s before, 256.1 s after. Each seat's cards are listed once per run instead of once per pass and read field by field without a function call per field; a seat whose cards are the same on both sides skips the card pairing (it could find no difference); the per-card filters are loops instead of pipelines; and each run's invariant census, co-fire pairs and ledger run on a thread of their own from 10,000 seats up (Compare-SeatSweepRuns -Parallel Auto, Always or Never), each thread touching only its own run's objects. Checked: the old and the new comparison write byte-identical seat-sweep.json and seat-sweep.md on that quarter, on a 20,000-seat sample and on the same sample with 1,000 seats changed in every way the comparator reports, on two threads and on one.
 
