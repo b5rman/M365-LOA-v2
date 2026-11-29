@@ -1115,7 +1115,7 @@
                 # callout. The capitalisation rule that governs $caUnknownNote256 /
                 # $mdoPrecautionNote above therefore INVERTS inside a callout, which is why
                 # those two are separate sentences and this one is not.
-                $bookingTail = " -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting."
+                $bookingTail = " -- no saving is booked for this account until the hold, retention and archive status is confirmed; verify before acting."
                 # cubic round-1 (item 6, 2026-07-19): an unpriced EXCHANGEENTERPRISE row
                 # (Get-SkuMonthlyPrice returns 0) would otherwise subtract 0 from the current
                 # price below and compute a garbage "Plan 2 saves the full Plan 1 price"
@@ -1137,7 +1137,7 @@
                     }
                 }
             } else {
-                $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account; hold, retention and archive status could not be verified."
+                $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified."
             }
             $rec.Text += $exoUnverifiedNote
             $rec.Confidence = 'Review'

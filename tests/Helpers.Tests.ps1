@@ -2369,7 +2369,7 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
             $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
             $suffix | Should -Not -Match '[.!?]\s+[A-Z0-9]'
         }
-        It 'The unverified-EXO NOTE suffix keeps every fact: data unavailable, litigation hold status, confirm no hold applies' {
+        It 'The unverified-EXO NOTE suffix keeps every fact: data unavailable, hold status, confirm no hold or retention policy applies' {
             $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 500 }
             $tenant = @{ ExoConnected = $false }
             $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix

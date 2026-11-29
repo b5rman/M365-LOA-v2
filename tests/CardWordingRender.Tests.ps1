@@ -4019,7 +4019,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
                 }
                 'free' {
                     $want.Count | Should -Be 2
-                    $want[1] = 'Note: Exchange Online mailbox data is not available for this account, hold, retention and archive status could not be verified.'
+                    $want[1] = 'Note: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified.'
                 }
             }
             return , $want.ToArray()
@@ -4216,7 +4216,7 @@ Describe 'Lane B (B2, round 2, 2026-11-03) -- 256 says what the audit knows abou
             @(Get-CwChips $script:cwCards['lc-256-synthetic-zero-long']).Count | Should -Be 0
             $callouts = @(Get-CwCallouts $script:cwCards['lc-256-synthetic-zero-long'])
             $callouts.Count | Should -Be 2
-            $callouts[1] | Should -BeExactly 'Note: Exchange Online mailbox data is not available for this account, hold, retention and archive status could not be verified.'
+            $callouts[1] | Should -BeExactly 'Note: Exchange Online mailbox data is not available for this account, so hold, retention and archive status could not be verified.'
             $script:cwRows['lc-256-synthetic-zero-long'].'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
             $script:cwRows['lc-256-synthetic-zero-long'].'Estimated Annual Savings (EUR)' | Should -Be 0
             (Measure-LcWords $bullets[2]) | Should -BeLessOrEqual 40
