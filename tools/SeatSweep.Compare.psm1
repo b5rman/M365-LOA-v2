@@ -42,6 +42,11 @@ Set-StrictMode -Version Latest
 $script:SweepRecFields = @('tier', 'savings', 'confidence', 'priority', 'flaggedSkus', 'hatch', 'hasHatch', 'claimsUnassessed', 'complianceCost', 'category', 'textHash')
 $script:SweepMoneyFields = @('savings', 'complianceCost')
 $script:SweepInvariant = [System.Globalization.CultureInfo]::InvariantCulture
+# This file, for the two threads of Compare-SeatSweepRuns -Parallel, which import it on their own.
+$script:SweepModulePath = $PSCommandPath
+# Compare-SeatSweepRuns -Parallel Auto takes the two threads from this many seats (both runs together) up: below it the
+# threads' start-up costs more than they save.
+$script:SweepParallelSeats = 10000
 
 # ---------------------------------------------------------------------------------------------
 # Reading a run (hashtable or PSCustomObject alike)
@@ -116,19 +121,64 @@ function Get-SweepRecEntries {
     # still lands on exactly one key.
     param($Seat)
     $groups = [ordered]@{}
+    $fieldCount = $script:SweepRecFields.Count
     foreach ($r in @(Get-SweepProp $Seat 'recs' @())) {
-        $tag = [string](Get-SweepProp $r 'tag' '')
+        # Get-SweepProp's own rules, read in one pass: a dictionary by key, an object by property, '' when the card, the key
+        # or its value is absent. This runs for every card of every seat of both runs, where a function call per field (and
+        # a ForEach-Object pipeline before it) was most of the comparison's time.
+        $vals = [string[]]::new($fieldCount)
+        $tag = ''
+        if ($null -eq $r) {
+            for ($i = 0; $i -lt $fieldCount; $i++) { $vals[$i] = '' }
+        } elseif ($r -is [System.Collections.IDictionary]) {
+            if ($r.Contains('tag')) { $tag = [string]$r['tag'] }
+            for ($i = 0; $i -lt $fieldCount; $i++) { $f = $script:SweepRecFields[$i]; $vals[$i] = if ($r.Contains($f)) { [string]$r[$f] } else { '' } }
+        } else {
+            $props = $r.PSObject.Properties
+            $p = $props['tag']; if ($null -ne $p) { $tag = [string]$p.Value }
+            for ($i = 0; $i -lt $fieldCount; $i++) { $p = $props[$script:SweepRecFields[$i]]; $vals[$i] = if ($null -ne $p) { [string]$p.Value } else { '' } }
+        }
         if (-not $groups.Contains($tag)) { $groups[$tag] = [System.Collections.Generic.List[object]]::new() }
-        $sig = ($script:SweepRecFields | ForEach-Object { [string](Get-SweepProp $r $_ '') }) -join '|'
+        $sig = $vals -join '|'
         $groups[$tag].Add([PSCustomObject]@{ sig = $sig; rec = $r })
     }
     $entries = [System.Collections.Generic.List[object]]::new()
     foreach ($tag in $groups.Keys) {
-        $sorted = @($groups[$tag] | Sort-Object -Property @{ Expression = 'sig' }, @{ Expression = { 0 } })
+        # One card needs no sort (most tags hold one card on a seat); two or more keep exactly the sort they always had.
+        $sorted = if ($groups[$tag].Count -gt 1) { @($groups[$tag] | Sort-Object -Property @{ Expression = 'sig' }, @{ Expression = { 0 } }) } else { @($groups[$tag]) }
         $n = 0
-        foreach ($e in $sorted) { $n++; $entries.Add([PSCustomObject]@{ key = "$tag#$n"; tag = $tag; rec = $e.rec }) }
+        foreach ($e in $sorted) { $n++; $entries.Add([PSCustomObject]@{ key = "$tag#$n"; tag = $tag; rec = $e.rec; sig = $e.sig }) }
     }
     return , $entries.ToArray()
+}
+
+function Get-SweepRunEntries {
+    # Get-SweepRecEntries of every seat of a run, in the run's own seat order (index i is seat i). Compare-SeatSweepRuns builds
+    # this once per run and hands it to the co-fire pass and the ledger, which each needed every seat's entries: built once
+    # instead of twice per seat. Called without it, those two build the entries themselves, as before.
+    param($Run)
+    $list = [System.Collections.Generic.List[object]]::new()
+    foreach ($seat in @(Get-SweepProp $Run 'seats' @())) { $list.Add((Get-SweepRecEntries $seat)) }
+    return , $list.ToArray()
+}
+
+function Get-SweepRunSignatures {
+    # Per seat id, the seat's cards as one string: every entry's key and content signature (Get-SweepRecEntries: the tag, then
+    # each compared field's raw text, in a canonical order). Two seats with the same string hold the same cards, field for
+    # field, so pairing them could only find exact twins: Get-SweepSeatDiffs skips the pairing there. Any other difference,
+    # one character of one field included, takes the full pairing. A seat id that is empty is left out and a repeated one is
+    # the last seat that carries it, as in Get-SweepSeatMap.
+    param($Run, [object[]]$SeatEntries)
+    $map = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    $seatIndex = -1
+    foreach ($seat in @(Get-SweepProp $Run 'seats' @())) {
+        $seatIndex++
+        $id = [string](Get-SweepProp $seat 'seat' '')
+        if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        $parts = foreach ($e in $SeatEntries[$seatIndex]) { "$($e.key)$([char]0x1F)$($e.sig)" }
+        $map[$id] = @($parts) -join [string][char]0x1E
+    }
+    return $map
 }
 
 function Test-SweepHatch {
@@ -353,7 +403,9 @@ function Get-SweepRecPairing {
 function Get-SweepSeatDiffs {
     # Every per-seat difference over the common seats: row moves (savings and compliance), the
     # AnnualCost, tier / primary / breakdown / All Tags changes, and recs added / removed / changed.
-    param($BaselineMap, $CandidateMap, [string[]]$Common, [decimal]$Tolerance)
+    # -BaselineSignatures / -CandidateSignatures: Get-SweepRunSignatures of the two runs, if the caller built them; a seat whose
+    # two signatures are equal holds the same cards on both sides and skips the card pairing (it could find no difference).
+    param($BaselineMap, $CandidateMap, [string[]]$Common, [decimal]$Tolerance, $BaselineSignatures = $null, $CandidateSignatures = $null)
     $d = @{}
     foreach ($n in @('higher', 'lower', 'compHigher', 'compLower', 'annualChanged', 'tierChanged', 'primaryChanged', 'breakdownChanged', 'allTagsChanged', 'recAdded', 'recRemoved', 'recChanged')) {
         $d[$n] = [System.Collections.Generic.List[object]]::new()
@@ -388,7 +440,10 @@ function Get-SweepSeatDiffs {
         if (& $stringChange 'breakdownChanged' 'breakdown' $b $c $id) { $differs = $true }
         if (& $stringChange 'allTagsChanged' 'allTags' $b $c $id) { $differs = $true }
 
-        $pairs = Get-SweepRecPairing -BaselineSeat $b -CandidateSeat $c -Tolerance $Tolerance
+        $sameCards = $null -ne $BaselineSignatures -and $null -ne $CandidateSignatures -and
+            $BaselineSignatures.ContainsKey($id) -and $CandidateSignatures.ContainsKey($id) -and ($BaselineSignatures[$id] -ceq $CandidateSignatures[$id])
+        # Not a continue: the rest of the loop (the seat counted as differing on a row move) runs either way.
+        $pairs = if ($sameCards) { @{ changed = @(); added = @(); removed = @() } } else { Get-SweepRecPairing -BaselineSeat $b -CandidateSeat $c -Tolerance $Tolerance }
         foreach ($p in $pairs.added) { $d.recAdded.Add([PSCustomObject]@{ seat = $id; key = $p.key; tag = $p.tag; candidate = $p.candidate }); $differs = $true }
         foreach ($p in $pairs.changed) { $d.recChanged.Add([PSCustomObject]@{ seat = $id; key = $p.key; tag = $p.tag; fields = $p.fields; baseline = $p.baseline; candidate = $p.candidate }); $differs = $true }
         foreach ($p in $pairs.removed) { $d.recRemoved.Add([PSCustomObject]@{ seat = $id; key = $p.key; tag = $p.tag; baseline = $p.baseline }); $differs = $true }
@@ -581,19 +636,24 @@ function Get-SweepCofire {
     # line format: '<seat>: A -> B (<A savings> beside <B savings> P<B priority>)'. A claim is a
     # removal-tag rec with Savings > 0 OR the right-size hatch stamped (the guard's own
     # admission rule); the money side is every other rec with Savings > 0. Keyed by seat + pair
-    # so a pair that merely changed its figures is not "new".
-    param($Run, [string[]]$RemovalTags)
+    # so a pair that merely changed its figures is not "new". -SeatEntries: Get-SweepRunEntries of this run, if the caller
+    # built it (named apart from the loop's $entries: PowerShell variable names ignore case).
+    param($Run, [string[]]$RemovalTags, [object[]]$SeatEntries = $null)
     $removal = [System.Collections.Generic.HashSet[string]]::new([string[]]$RemovalTags, [StringComparer]::OrdinalIgnoreCase)
     $byPair = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    $seatIndex = -1
     foreach ($seat in @(Get-SweepProp $Run 'seats' @())) {
+        $seatIndex++
         $id = [string](Get-SweepProp $seat 'seat' '')
-        $entries = Get-SweepRecEntries $seat
-        $claims = @($entries | Where-Object {
-            $removal.Contains($_.tag) -and
-            ((Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 -or (Test-SweepHatch $_.rec))
-        })
+        $entries = if ($null -ne $SeatEntries) { $SeatEntries[$seatIndex] } else { Get-SweepRecEntries $seat }
+        # Loops, not Where-Object pipelines: the same conditions, evaluated in the same order.
+        $claims = [System.Collections.Generic.List[object]]::new()
+        foreach ($e in $entries) {
+            if ($removal.Contains($e.tag) -and ((Get-SweepNumber (Get-SweepProp $e.rec 'savings' 0)) -gt 0 -or (Test-SweepHatch $e.rec))) { $claims.Add($e) }
+        }
         if ($claims.Count -eq 0) { continue }
-        $money = @($entries | Where-Object { (Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 })
+        $money = [System.Collections.Generic.List[object]]::new()
+        foreach ($e in $entries) { if ((Get-SweepNumber (Get-SweepProp $e.rec 'savings' 0)) -gt 0) { $money.Add($e) } }
         foreach ($a in $claims) {
             foreach ($b in $money) {
                 if ($a.key -ceq $b.key) { continue }
@@ -612,9 +672,11 @@ function Get-SweepCofire {
 }
 
 function Get-SweepCofireDiff {
-    param($Baseline, $Candidate, [string[]]$RemovalTags)
-    $bPairs = Get-SweepCofire -Run $Baseline -RemovalTags $RemovalTags
-    $cPairs = Get-SweepCofire -Run $Candidate -RemovalTags $RemovalTags
+    # -BaselinePairs / -CandidatePairs: Get-SweepCofire of the two runs, if the caller already has them (Get-SweepRunSide).
+    param($Baseline, $Candidate, [string[]]$RemovalTags, [object[]]$BaselineEntries = $null, [object[]]$CandidateEntries = $null,
+        $BaselinePairs = $null, $CandidatePairs = $null)
+    $bPairs = if ($null -ne $BaselinePairs) { $BaselinePairs } else { Get-SweepCofire -Run $Baseline -RemovalTags $RemovalTags -SeatEntries $BaselineEntries }
+    $cPairs = if ($null -ne $CandidatePairs) { $CandidatePairs } else { Get-SweepCofire -Run $Candidate -RemovalTags $RemovalTags -SeatEntries $CandidateEntries }
     $newPairs = [System.Collections.Generic.List[string]]::new()
     $removedPairs = [System.Collections.Generic.List[string]]::new()
     foreach ($k in $cPairs.Keys) { if (-not $bPairs.ContainsKey($k)) { $newPairs.Add($cPairs[$k]) } }
@@ -652,23 +714,29 @@ function Get-SweepCofireDiff {
 # says how much of the booked money the ledger sees. A run from before the worker recorded skuAnnual has no prices: the
 # amount checks are skipped there and the shared groups are still listed.
 function Get-SweepLedger {
-    param($Run, [decimal]$Tolerance = 0.005)
+    # -SeatEntries: Get-SweepRunEntries of this run, if the caller built it (as in Get-SweepCofire).
+    param($Run, [decimal]$Tolerance = 0.005, [object[]]$SeatEntries = $null)
     $over = [System.Collections.Generic.List[object]]::new()
     $shared = [System.Collections.Generic.List[object]]::new()
     $unheld = [System.Collections.Generic.List[object]]::new()
     [decimal]$booked = 0; [decimal]$attributed = 0; [decimal]$unattributed = 0
     $checked = 0; $exempt = 0; $priced = 0
+    $seatIndex = -1
     foreach ($seat in @(Get-SweepProp $Run 'seats' @())) {
+        $seatIndex++
         $id = [string](Get-SweepProp $seat 'seat' '')
-        # Assigned first, as Get-SweepCofire does: the function returns its array wrapped (, $array), so piping the call
-        # directly would hand Where-Object the whole array as one object.
-        $all = Get-SweepRecEntries $seat
+        $all = if ($null -ne $SeatEntries) { $SeatEntries[$seatIndex] } else { Get-SweepRecEntries $seat }
         # Any Tier 1 card, whatever its figure, puts the row out of scope: Build-UserRow overrides the Tier 2 sum whenever one
         # fires (a Savings of 0 falls back to the AnnualCost, the NoActRightsizeSave hatch forces its exact figure, 0 included),
         # so the Tier 2 cards on that row never reach its total. Checked on every card, before the booked filter below.
-        if (@($all | Where-Object { [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0)) -eq 1 }).Count -gt 0) { $exempt++; continue }
-        $entries = @($all | Where-Object {
-            [int](Get-SweepNumber (Get-SweepProp $_.rec 'tier' 0)) -eq 2 -and (Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 })
+        # Loops, not Where-Object pipelines: the same conditions, evaluated in the same order.
+        $hasTier1 = $false
+        foreach ($e in $all) { if ([int](Get-SweepNumber (Get-SweepProp $e.rec 'tier' 0)) -eq 1) { $hasTier1 = $true; break } }
+        if ($hasTier1) { $exempt++; continue }
+        $entries = [System.Collections.Generic.List[object]]::new()
+        foreach ($e in $all) {
+            if ([int](Get-SweepNumber (Get-SweepProp $e.rec 'tier' 0)) -eq 2 -and (Get-SweepNumber (Get-SweepProp $e.rec 'savings' 0)) -gt 0) { $entries.Add($e) }
+        }
         if ($entries.Count -eq 0) { continue }
         $checked++
         $prices = ConvertTo-SweepMap (Get-SweepProp $seat 'skuAnnual' $null)
@@ -679,7 +747,9 @@ function Get-SweepLedger {
         foreach ($e in $entries) {
             $savings = Get-SweepNumber (Get-SweepProp $e.rec 'savings' 0)
             $booked += $savings
-            $skus = @(([string](Get-SweepProp $e.rec 'flaggedSkus' '')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            $skuParts = [System.Collections.Generic.List[string]]::new()
+            foreach ($part in (([string](Get-SweepProp $e.rec 'flaggedSkus' '')) -split ',')) { $t = $part.Trim(); if ($t) { $skuParts.Add($t) } }
+            $skus = $skuParts.ToArray()
             if ($skus.Count -eq 0) { $unattributed += $savings; continue }
             $attributed += $savings
             $cards.Add([PSCustomObject]@{ tag = $e.tag; savings = $savings; skus = $skus })
@@ -705,9 +775,11 @@ function Get-SweepLedger {
             $skuSet = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
             foreach ($c in $g) { foreach ($s in $c.skus) { [void]$skuSet.Add($s) } }
             $skuList = @($skuSet)
-            $tags = Get-SweepSortedStrings ([string[]]@($g | ForEach-Object { $_.tag }))
+            $tagList = [System.Collections.Generic.List[string]]::new(); foreach ($c in $g) { $tagList.Add([string]$c.tag) }
+            $tags = Get-SweepSortedStrings ([string[]]$tagList.ToArray())
             [decimal]$sum = 0; foreach ($c in $g) { $sum += $c.savings }
-            $amounts = (@($g | Sort-Object tag | ForEach-Object { "$($_.tag)=$(Format-SweepMoney $_.savings)" })) -join ' + '
+            # One card needs no sort (most groups); two or more keep exactly the pipeline they always had.
+            $amounts = if ($g.Count -eq 1) { "$($g[0].tag)=$(Format-SweepMoney $g[0].savings)" } else { (@($g | Sort-Object tag | ForEach-Object { "$($_.tag)=$(Format-SweepMoney $_.savings)" })) -join ' + ' }
             $key = "$id|$($skuList -join ',')|$($tags -join ',')"
             $pattern = "$($tags -join ' + ') on $($skuList -join ',')"
             if ($hasPrices) {
@@ -754,9 +826,11 @@ function Get-SweepLedgerPatterns {
 }
 
 function Get-SweepLedgerDiff {
-    param($Baseline, $Candidate, [decimal]$Tolerance = 0.005)
-    $b = Get-SweepLedger -Run $Baseline -Tolerance $Tolerance
-    $c = Get-SweepLedger -Run $Candidate -Tolerance $Tolerance
+    # -BaselineLedger / -CandidateLedger: Get-SweepLedger of the two runs, if the caller already has them (Get-SweepRunSide).
+    param($Baseline, $Candidate, [decimal]$Tolerance = 0.005, [object[]]$BaselineEntries = $null, [object[]]$CandidateEntries = $null,
+        $BaselineLedger = $null, $CandidateLedger = $null)
+    $b = if ($null -ne $BaselineLedger) { $BaselineLedger } else { Get-SweepLedger -Run $Baseline -Tolerance $Tolerance -SeatEntries $BaselineEntries }
+    $c = if ($null -ne $CandidateLedger) { $CandidateLedger } else { Get-SweepLedger -Run $Candidate -Tolerance $Tolerance -SeatEntries $CandidateEntries }
     $newOf = {
         param([object[]]$BaseItems, [object[]]$CandItems)
         $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -913,6 +987,17 @@ function Merge-SeatSweepSlices {
     }
 }
 
+function Get-SweepRunSide {
+    # Everything Compare-SeatSweepRuns reads from ONE run alone: its invariant census, its co-fire pairs and its ledger. It
+    # touches no object of the other run, which is what lets Compare-SeatSweepRuns run the two runs' sides on two threads.
+    param($Run, $SeatMap, [object[]]$SeatEntries, [string[]]$RemovalTags, [decimal]$Tolerance)
+    return @{
+        census = (Get-SweepInvariantCensus -SeatMap $SeatMap -Tolerance $Tolerance)
+        cofire = (Get-SweepCofire -Run $Run -RemovalTags $RemovalTags -SeatEntries $SeatEntries)
+        ledger = (Get-SweepLedger -Run $Run -Tolerance $Tolerance -SeatEntries $SeatEntries)
+    }
+}
+
 function Compare-SeatSweepRuns {
     <#
     .SYNOPSIS
@@ -936,7 +1021,11 @@ function Compare-SeatSweepRuns {
         [Parameter(Mandatory)]$Baseline,
         [Parameter(Mandatory)]$Candidate,
         [Parameter()][string[]]$RemovalTags = @(),
-        [Parameter()][decimal]$Tolerance = 0.005
+        [Parameter()][decimal]$Tolerance = 0.005,
+        # Never: one thread. Always: the two runs' census, co-fire pairs and ledger on two threads, each touching only its own
+        # run's objects (the seat diffs, which read both runs, run before, on this thread alone). Auto (the default): Always
+        # from $script:SweepParallelSeats seats up. The result is the same either way.
+        [Parameter()][ValidateSet('Auto', 'Always', 'Never')][string]$Parallel = 'Auto'
     )
 
     $bSeats = Get-SweepSeatMap $Baseline
@@ -949,18 +1038,50 @@ function Compare-SeatSweepRuns {
     $commonSorted = Get-SweepSortedStrings $common
 
     $touched = Get-SweepTouched -Baseline $Baseline -Candidate $Candidate
-    $d = Get-SweepSeatDiffs -BaselineMap $bSeats -CandidateMap $cSeats -Common $commonSorted -Tolerance $Tolerance
+    # Every seat's entries once per run, for the seat diffs (their signatures), the co-fire pass and the ledger.
+    $bEntries = Get-SweepRunEntries $Baseline
+    $cEntries = Get-SweepRunEntries $Candidate
+    $d = Get-SweepSeatDiffs -BaselineMap $bSeats -CandidateMap $cSeats -Common $commonSorted -Tolerance $Tolerance `
+        -BaselineSignatures (Get-SweepRunSignatures -Run $Baseline -SeatEntries $bEntries) -CandidateSignatures (Get-SweepRunSignatures -Run $Candidate -SeatEntries $cEntries)
     $byTag = Get-SweepByTag -SeatDiffs $d -Baseline $Baseline -Candidate $Candidate -TouchedScenarios $touched.scenarioSet
-    $census = @{
-        baseline = (Get-SweepInvariantCensus -SeatMap $bSeats -Tolerance $Tolerance)
-        candidate = (Get-SweepInvariantCensus -SeatMap $cSeats -Tolerance $Tolerance)
+    $useThreads = $Parallel -eq 'Always' -or ($Parallel -eq 'Auto' -and ($bSeats.Count + $cSeats.Count) -ge $script:SweepParallelSeats)
+    if ($useThreads) {
+        # One thread per run, each in its own runspace with its own copy of this module; the objects of a run are read by that
+        # run's thread alone, and this thread waits. The results come back in completion order, so each is taken by its name.
+        $sides = @(
+            [PSCustomObject]@{ name = 'baseline'; run = $Baseline; map = $bSeats; entries = $bEntries }
+            [PSCustomObject]@{ name = 'candidate'; run = $Candidate; map = $cSeats; entries = $cEntries }
+        )
+        $modulePath = $script:SweepModulePath
+        # -Parallel takes no -ErrorAction: a thread's error is collected here instead, and a run without its one result
+        # stops the comparison below with that error.
+        $threadErrors = $null
+        $done = @($sides | ForEach-Object -ThrottleLimit 2 -ErrorVariable threadErrors -Parallel {
+            $side = $_
+            Import-Module $using:modulePath -ErrorAction Stop
+            $result = & (Get-Module SeatSweep.Compare) {
+                param($s, [string[]]$rt, [decimal]$tol) Get-SweepRunSide -Run $s.run -SeatMap $s.map -SeatEntries $s.entries -RemovalTags $rt -Tolerance $tol
+            } $side @($using:RemovalTags) $using:Tolerance
+            [PSCustomObject]@{ name = $side.name; result = $result }
+        })
+        $bSide = @($done | Where-Object { $_.name -eq 'baseline' })
+        $cSide = @($done | Where-Object { $_.name -eq 'candidate' })
+        if ($bSide.Count -ne 1 -or $cSide.Count -ne 1) {
+            $why = if (@($threadErrors).Count -gt 0) { ": $(@($threadErrors)[0])" } else { '' }
+            throw "Compare-SeatSweepRuns: the two threads returned $($done.Count) result(s), not one per run$why"
+        }
+        $bSide = $bSide[0].result; $cSide = $cSide[0].result
+    } else {
+        $bSide = Get-SweepRunSide -Run $Baseline -SeatMap $bSeats -SeatEntries $bEntries -RemovalTags $RemovalTags -Tolerance $Tolerance
+        $cSide = Get-SweepRunSide -Run $Candidate -SeatMap $cSeats -SeatEntries $cEntries -RemovalTags $RemovalTags -Tolerance $Tolerance
     }
+    $census = @{ baseline = $bSide.census; candidate = $cSide.census }
     $breakdownNew = Get-SweepNewOnCandidate -Base $census.baseline.breakdownAbove -Cand $census.candidate.breakdownAbove
     $tier1BelowNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Below -Cand $census.candidate.tier1Below
     $tier1ZeroNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Zero -Cand $census.candidate.tier1Zero
-    $cofire = Get-SweepCofireDiff -Baseline $Baseline -Candidate $Candidate -RemovalTags $RemovalTags
+    $cofire = Get-SweepCofireDiff -Baseline $Baseline -Candidate $Candidate -RemovalTags $RemovalTags -BaselinePairs $bSide.cofire -CandidatePairs $cSide.cofire
     # Report only: the ledger is not an input of Get-SweepVerdict.
-    $ledger = Get-SweepLedgerDiff -Baseline $Baseline -Candidate $Candidate -Tolerance $Tolerance
+    $ledger = Get-SweepLedgerDiff -Baseline $Baseline -Candidate $Candidate -Tolerance $Tolerance -BaselineLedger $bSide.ledger -CandidateLedger $cSide.ledger
     $bErr = [int](Get-SweepNumber (Get-SweepProp $Baseline 'scenarioErrors' 0))
     $cErr = [int](Get-SweepNumber (Get-SweepProp $Candidate 'scenarioErrors' 0))
     $v = Get-SweepVerdict -Census $census -ByTag $byTag -Touched $touched -OnlyBaseline $onlyB.Count -OnlyCandidate $onlyC.Count -Common $common.Count `
