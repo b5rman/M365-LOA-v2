@@ -863,7 +863,9 @@ Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
         $script:ssSteps[0] | Should -BeLike '*fetch-depth: 0*' -Because 'the baseline is exported from the base branch with git archive'
         $script:ssSteps[0] | Should -BeLike '*persist-credentials: false*'
         $script:ssCode | Should -BeLike '*if: github.event.pull_request.head.repo.full_name == github.repository*'
-        $script:ssCode | Should -BeLike '*runs-on: `[self-hosted, Windows, X64`]*'
+        # Contains, not -BeLike: the brackets would be a wildcard character class. The seat-sweep label keeps the sweep on
+        # the owner's third runner, so it never holds one of the two the test jobs queue for.
+        $script:ssCode.Contains('runs-on: [self-hosted, Windows, X64, seat-sweep]') | Should -BeTrue
     }
     It 'reads nothing but the contents, and no token or secret' {
         $script:ssCode | Should -Match '(?ms)^permissions:\s*\n  contents: read\s*\n(?!  \S)'

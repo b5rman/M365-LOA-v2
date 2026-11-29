@@ -35,11 +35,14 @@ jobs:
   sweep:
     # Never a pull request from a fork on the owner's machine (as in pester.yml).
     if: github.event.pull_request.head.repo.full_name == github.repository
-    # The owner's own Windows machine, as every job of this repository (see pester.yml). The sweep starts one worker per
-    # logical processor but one, at below-normal priority (Invoke-SeatSweep -WorkerPriority, its default), so the test
-    # jobs on the other runner and the owner's own work get the processor first. The comparison after the workers holds
-    # the most memory: about 7 GB per half grid in one process, so roughly 16 GB for the whole grid.
-    runs-on: [self-hosted, Windows, X64]
+    # The owner's own Windows machine, as every job of this repository (see pester.yml), on its third runner service: the
+    # one labelled seat-sweep (LOA 3). A sweep holds its runner for most of an hour or more, so it never takes one of the two
+    # runners the test and analysis jobs queue for; those jobs may still use the third runner when it is idle (it carries
+    # their labels too). The sweep starts one worker per logical processor but one, at below-normal priority
+    # (Invoke-SeatSweep -WorkerPriority, its default), so the test jobs and the owner's own work get the processor first.
+    # The comparison after the workers holds the most memory: about 7 GB per half grid in one process, so roughly 16 GB
+    # for the whole grid. Without a runner labelled seat-sweep the job waits in the queue.
+    runs-on: [self-hosted, Windows, X64, seat-sweep]
     # The whole grid is about 435,000 seats per tree. The cap leaves room for a slow machine and stops a hang from holding
     # a runner for the 360-minute default; each worker has its own timeout inside it (-TimeoutSeconds).
     timeout-minutes: 150
