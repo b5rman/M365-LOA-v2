@@ -246,7 +246,7 @@ Describe 'A disabled account -- only retaining evidence supports the inactive-ma
     It 'keeps the data the account still holds visible on the review card, with no instruction to act on it' {
         $result = Invoke-HePipeline -Mailbox (New-HeMailbox -Holds @('unknown')) -Overrides @{ ODStorageMB = 5000; ArchiveSizeMB = 1536; HasArchiveMailbox = $true }
         $card = @(Get-HeRec $result 'DISABLED_ACCOUNT_REVIEW')[0]
-        $card.Text | Should -Match 'OneDrive holds 4\.9 GB, which a mailbox hold does not cover\.'
+        $card.Text | Should -Match 'OneDrive holds 4\.9 GB; the mailbox''s hold information does not establish whether OneDrive is covered\.'
         $card.Text | Should -Match 'Archive: 1\.5 GB\.'
         $card.Text | Should -Not -Match '(?i)delet|remov|reclaim|unlicens|back up'
         @(Get-HeRec (Get-HeAdvisory) 'DISABLED_ACCOUNT_REVIEW')[0].Text | Should -Not -Match 'OneDrive|Archive:' -Because 'an account with no such data gets no such sentence'

@@ -6,7 +6,23 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The unassigned-licence pool counts only seats shown to be paid; card amounts use one number format on every machine; the Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run; the seat sweep reports a licence ledger and can use every processor; a money pull request is held to its seat sweep in CI; assessments name a hold only when the evidence confirms one
+### Unreleased -- The unassigned-licence pool counts only seats shown to be paid; card amounts use one number format on every machine; the Word report prints its headline money exactly; a mailbox marker alone no longer books the inactive-mailbox route; money figures no longer depend on the PowerShell version; the privacy close-out is verified; every report is built from the selected audit run; the seat sweep reports a licence ledger and can use every processor; a money pull request is held to its seat sweep in CI; assessments name a hold only when the evidence confirms one; hold checks in the remediation plan, the dashboard and the assessments name holds and retention policies
+
+- Before this change, three assessment sentences said that a mailbox hold does not cover OneDrive, even where the audit could not know that. An eDiscovery hold or a retention policy can include OneDrive, and the audit reads only the mailbox's markers.
+
+- The audit acts on any hold or retention marker, but several prerequisites and steps, two dashboard guides and some assessment conditions asked about a litigation hold only.
+
+- Now those three sentences say that it is not established whether OneDrive is covered. The sentence for a confirmed litigation hold ("Litigation Hold protects the mailbox but not OneDrive") is unchanged.
+
+- The prerequisites now name holds and retention. For disabled accounts, active shared mailboxes, shared mailbox candidates and standalone Exchange shelfware, the text reads "No hold or retention marker on the mailbox (already verified by the audit ...)". For never signed in, dormant, automation and dormant admin accounts, it reads "No license removal where the mailbox carries a hold or retention marker (already verified by the audit ...)". For no activity, it reads "No license removal or downgrade where the mailbox carries a hold or retention marker (already verified by the audit ...)".
+
+- Seven remediation steps ask to verify holds and retention policies, and the disabled-accounts and legacy-service-account dashboard guides name them. Assessment conditions shown when Exchange Online mailbox data could not be read (the archive-holder downgrade, Business Premium to Business Standard, and, when app usage was not collected either, Business to Frontline and E3 to E1) name holds and retention policies too.
+
+- No booked figure, tag, tier, confidence, priority, block or downgrade decision changes. Sentences saying a litigation hold could not be verified still name only a litigation hold.
+
+- Still open, and older than this change: organization-wide retention policies leave no marker on a mailbox, so the audit does not see them; and in a narrow case on the standalone Exchange shelfware action (an on-premises mailbox with an active cloud archive), the remediation plan can still say "already verified by the audit". The change has not been tried against a live tenant.
+
+- Test gate: CI on the pull request at 1f899dc, 18,565 passed / 0 failed / 2 skipped of 18,567 tests across 105 files on both PowerShell 7.6 and 7.7, and the analyzer check passed. The CI seat sweep against master at d71e00b compared 435,660 synthetic seats: verdict PASS, 1,316 seats differing, no row higher or lower, no recommendation added or removed; it does not run the summaries, the remediation plan or the reports. The wording of the no-activity prerequisite was changed after that run; four related test files passed 1,562 of 1,562 and a mutation run detected 32 of 32 mutations on the final wording.
 
 - Before this change, many account assessments said a mailbox was on litigation hold whenever the `Litigation Hold` column in the CSV was true, and the remediation plan gave "a litigation hold or an active archive mailbox is present" as one block reason. That column is true for any mailbox hold or retention marker, including a retention policy exclusion.
 

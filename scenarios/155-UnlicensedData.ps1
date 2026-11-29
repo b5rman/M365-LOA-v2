@@ -93,13 +93,14 @@
                 # PR S6 (assessment-text plan, Task 7, filed item (c) from PR S2's review):
                 # the hold path's OneDrive card still carried the ~76-word lifecycle run-on
                 # that S2 split in the three generic branches below. Same reshape, same
-                # sentence boundaries, and every fact kept in place: the hold covers the
-                # mailbox and not OneDrive, the 60/93-day lifecycle, BOTH USD rates, that
+                # sentence boundaries, and every fact kept in place: what the hold says of
+                # OneDrive (a litigation hold covers the mailbox alone; no other hold or
+                # marker read on the mailbox establishes it), the 60/93-day lifecycle, BOTH USD rates, that
                 # retention policies and holds are honored, and this branch's own "12 months
                 # of unpaid archive" fact. Nothing is folded onto
                 # Get-UnlicensedOneDriveRetentionFact (plan D9 -- that helper is a separate,
                 # count-pinned one-sentence contract). Text-only.
-                $holdScope155 = if ($literalHold155) { 'Litigation Hold protects the mailbox but not OneDrive.' } elseif ($holdKind155) { 'A hold on the mailbox does not cover OneDrive.' } else { "The mailbox's hold or retention marker does not establish whether OneDrive is covered." }
+                $holdScope155 = if ($literalHold155) { 'Litigation Hold protects the mailbox but not OneDrive.' } elseif ($holdKind155) { 'The hold read on the mailbox does not establish whether OneDrive is covered.' } else { "The mailbox's hold or retention marker does not establish whether OneDrive is covered." }
                 $rec2.Text = "OneDrive: $odSizeDisplay$odFilesSuffix present. $holdScope155 Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled (retention policies and holds are honored). Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. After 12 months of unpaid archive the data may be deleted regardless of holds.$udSignInAnchor"
                 $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
                 $results.Add($rec2)

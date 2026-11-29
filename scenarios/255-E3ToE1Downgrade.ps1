@@ -419,7 +419,7 @@
             $hedgeExoOk255 = (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or $hedgeHoldAnswered255
             $hedgeMbxUnknown255 = ($null -eq $ctx.MailboxSizeMB) -and -not $hedgeHoldAnswered255
             $hedgeConds255 = [System.Collections.Generic.List[string]]::new()
-            if (-not $hedgeExoOk255) { [void]$hedgeConds255.Add('no litigation hold applies') }
+            if (-not $hedgeExoOk255) { [void]$hedgeConds255.Add('no hold or retention policy applies') }
             if ($hedgeMbxUnknown255) { [void]$hedgeConds255.Add("the mailbox fits within $e1Name's quota") }
             if ($cpcDependencyLive255) { [void]$hedgeConds255.Add('the Cloud PC dependency is ruled out') }
             $hedgeCondClause255 = if ($hedgeConds255.Count -gt 0) { " and " + ($hedgeConds255 -join ' and ') } else { "" }
