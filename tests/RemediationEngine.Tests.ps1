@@ -2103,6 +2103,21 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # on this branch), only on it not being an existing name.
         @($sweepExpectedAdditions | Where-Object { $_ -in $masterKeys }) -join '; ' |
             Should -BeNullOrEmpty -Because 'an allow-listed name that master already carries would mask real drift instead of excusing an addition'
+        # Hold checks (2026-11-29): a check that named a litigation hold alone now names every hold and retention policy, or the
+        # markers the audit read. Exact fragments, applied to the baseline, so every other byte stays pinned.
+        $holdCheckPrereqs = @(
+            , @('No litigation hold (already verified', 'No hold or retention marker on the mailbox (already verified')
+            , @('No litigation hold on the mailbox (already verified', 'Hold or retention markers on each mailbox (already verified')
+            , @("No litigation hold on the account's mailbox (already verified", 'Hold or retention markers on each mailbox (already verified')
+            , @('Check litigation hold per mailbox (', 'Check holds and retention policies per mailbox (')
+            , @('No litigation hold or active archive mailbox', 'No hold or retention policy and no active archive mailbox')
+            , @('MDO / Litigation Hold dependency', 'MDO / hold or retention dependency')
+        )
+        $holdCheckSteps = @(
+            , @('verify no litigation hold;', 'verify that no hold or retention policy applies;')
+            , @('verify no litigation hold or active archive;', 'verify that no hold or retention policy applies and there is no active archive;')
+            , @('Verify hold status in EXO; remove license where no hold applies', 'Verify hold and retention status; remove license where no hold or retention policy applies')
+        )
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
             $tag = $p.Name
@@ -2110,11 +2125,14 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             $liveEntry = $script:sweepRaw.Actions.$tag
             if (-not $liveEntry) { $drift.Add("$tag missing from live JSON"); continue }
             if ($stackMateSteps -notcontains $tag) {
-                if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
+                $masterSteps = "$($p.Value.Steps)"
+                foreach ($pair in $holdCheckSteps) { $masterSteps = $masterSteps.Replace($pair[0], $pair[1]) }
+                if ($liveEntry.Steps -ne $masterSteps) { $drift.Add("$tag Steps drifted") }
             }
             if ($stackMatePrereqs -notcontains $tag) {
                 # Hold wording (2026-11-28): "hold-bound X" became "X with a hold or retention marker"; every other byte stays pinned.
                 $masterPrereq = (@($p.Value.Prerequisites) -join '|') -replace 'hold-bound (mailboxes|accounts|users|admins)', '$1 with a hold or retention marker'
+                foreach ($pair in $holdCheckPrereqs) { $masterPrereq = $masterPrereq.Replace($pair[0], $pair[1]) }
                 $livePrereq = @($liveEntry.Prerequisites) -join '|'
                 if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
             }

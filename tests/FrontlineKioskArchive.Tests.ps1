@@ -548,7 +548,7 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -BeExactly 'Review'
-        $rec.Text | Should -Match 'If no litigation hold applies, the price difference would be'
+        $rec.Text | Should -Match 'If no hold or retention policy applies, the price difference would be'
         $rec.Text | Should -Not -Match 'Potential savings:'
         $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
     }

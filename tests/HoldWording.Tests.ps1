@@ -120,6 +120,7 @@ BeforeAll {
             'forwarding-external' { $file = '135-ForwardingMailbox'; $set = $forward }
             'forwarding-internal' { $file = '135-ForwardingMailbox'; $set = $forward.Clone(); $set.ForwardingTarget = 'colleague@contoso.com'; $set.ForwardingIsExternal = $false }
             'unlicensed'          { $file = '155-UnlicensedData'; $skus = @(); $set = @{ MailboxSizeMB = 2000; ODStorageMB = 5000; LastSignIn = ''; DaysSinceSignIn = '' } }
+            'disabled'            { $file = '010-DisabledAccount'; $set = @{ IsAccountEnabled = $false; MailboxSizeMB = 2000; ODStorageMB = 5000 } }
             # A Rooms licence beside Exchange Online Plan 2 and Visio: the booking arm with the held-Plan-2 note.
             'room-mixed'          { $file = '160-RoomEquipment'; $skus = @('MEETING_ROOM', 'EXCHANGEENTERPRISE', 'VISIOCLIENT'); $set = $room }
             # No Rooms licence: the suite is the one supplier and Visio stays removable (the fallback hold arm).
@@ -146,7 +147,7 @@ BeforeAll {
     }
 
     # What a card of an unestablished marker may never say: a hold that is on, active or required, or an active archive.
-    $script:hwClaim = '(?i)litigation|\bon hold\b|\bon (an eDiscovery|a retention policy) hold|the hold requires|\bthe hold\b(?! question)|hold is (still )?active|hold-bound|active archive'
+    $script:hwClaim = '(?i)litigation|\bon hold\b|\bon (an eDiscovery|a retention policy) hold|the hold requires|\bthe hold\b(?! question| information)|hold is (still )?active|hold-bound|active archive'
 
     # The dashboards' own split: a sentence that is not a callout is one bullet, at most 40 words.
     function script:Get-HwBullets {
@@ -301,8 +302,15 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
         @{ Site = 'forwarding-internal'; Marker = 'exclusion'; Archive = $false; Tag = 'FORWARDING_MAILBOX'; Tier = 2; Confidence = 'Review'; Savings = 0; Says = @("Note: this mailbox carries a hold or retention marker that does not establish what is preserved. Removing the mailbox/license starts Microsoft's 30-day grace period, after which content that no hold or retention policy preserves is permanently deleted. Confirm with the records owner which holds apply before proceeding."); Never = 'mailbox content is permanently deleted' }
         # -- 155, the OneDrive card of a marked unlicensed mailbox --
         @{ Site = 'unlicensed'; Marker = 'litigation'; Archive = $false; Tag = 'UNLICENSED_OD_DATA'; Tier = 1; Confidence = 'High'; Savings = 0; Says = @('present. Litigation Hold protects the mailbox but not OneDrive. Unlicensed OneDrive data') }
-        @{ Site = 'unlicensed'; Marker = 'ediscovery'; Archive = $false; Tag = 'UNLICENSED_OD_DATA'; Tier = 1; Confidence = 'High'; Savings = 0; Says = @('present. A hold on the mailbox does not cover OneDrive. Unlicensed OneDrive data') }
+        # An eDiscovery or retention policy hold can name a OneDrive too; only the mailbox was read (second follow-up, 2026-11-29).
+        @{ Site = 'unlicensed'; Marker = 'ediscovery'; Archive = $false; Tag = 'UNLICENSED_OD_DATA'; Tier = 1; Confidence = 'High'; Savings = 0; Says = @('present. The hold read on the mailbox does not establish whether OneDrive is covered. Unlicensed OneDrive data'); Never = 'does not cover OneDrive|protects the mailbox but not OneDrive' }
+        @{ Site = 'unlicensed'; Marker = 'retention'; Archive = $false; Tag = 'UNLICENSED_OD_DATA'; Tier = 1; Confidence = 'High'; Savings = 0; Says = @('present. The hold read on the mailbox does not establish whether OneDrive is covered. Unlicensed OneDrive data'); Never = 'does not cover OneDrive|protects the mailbox but not OneDrive' }
         @{ Site = 'unlicensed'; Marker = 'exclusion'; Archive = $false; Tag = 'UNLICENSED_OD_DATA'; Tier = 1; Confidence = 'High'; Savings = 0; Says = @("present. The mailbox's hold or retention marker does not establish whether OneDrive is covered. Unlicensed OneDrive data"); Never = 'A hold on the mailbox|does not cover OneDrive' }
+        # -- 010, the OneDrive sentence of a disabled account --
+        @{ Site = 'disabled'; Marker = 'litigation'; Archive = $false; Tag = 'INACTIVE_HOLD'; Tier = 1; Confidence = 'High'; Savings = 476.04; Says = @("IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data (4.9 GB)") }
+        @{ Site = 'disabled'; Marker = 'ediscovery'; Archive = $false; Tag = 'INACTIVE_HOLD'; Tier = 1; Confidence = 'High'; Savings = 476.04; Says = @("IMPORTANT: The hold read on the mailbox does not establish whether OneDrive is covered -- this account's OneDrive has data (4.9 GB) -- back up or migrate this content"); Never = 'does not cover|but not OneDrive' }
+        @{ Site = 'disabled'; Marker = 'retention'; Archive = $false; Tag = 'INACTIVE_HOLD'; Tier = 1; Confidence = 'High'; Savings = 476.04; Says = @('IMPORTANT: The hold read on the mailbox does not establish whether OneDrive is covered -- this account'); Never = 'does not cover|but not OneDrive' }
+        @{ Site = 'disabled'; Marker = 'exclusion'; Archive = $false; Tag = 'DISABLED_ACCOUNT_REVIEW'; Tier = 2; Confidence = 'Review'; Savings = 0; Says = @("OneDrive holds 4.9 GB; the mailbox's hold information does not establish whether OneDrive is covered."); Never = 'does not cover' }
         @{ Site = 'unlicensed'; Marker = 'none'; Archive = $true; Tag = 'UNLICENSED_DATA'; Tier = 1; Confidence = 'High'; Savings = 0; Says = @('present on an unlicensed account.'); Never = '(?i)hold' }
         # -- 160, the booking arm --
         @{ Site = 'room-mixed'; Marker = 'litigation'; Archive = $false; Tag = 'ROOM_EQUIPMENT'; Tier = 2; Confidence = 'Review'; Savings = 156.00; Says = @('is not counted as a removal candidate here -- the litigation hold on this mailbox requires a qualifying Exchange license, which that plan supplies, so it must be retained.', 'CAUTION: this mailbox is on litigation hold, which requires a qualifying Exchange license to stay on the account -- verify which held license entitles the hold and retain that one before removing any license.') }
@@ -368,6 +376,14 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
         }
         # The three sites whose marker words sit in a callout or in the helper's own CAUTION have no such bullet.
         if ($Site -notin @('flat-removal', 'forwarding-external', 'forwarding-internal')) { $about | Should -BeGreaterThan 0 }
+    }
+
+    # 010 words an exclusion and an unread entry differently, so it is not in the equality check above.
+    It 'the OneDrive bullet of a disabled account''s <Marker> review card stays within 40 words' -ForEach @(@{ Marker = 'exclusion' }, @{ Marker = 'ambiguous' }) {
+        $card = Get-HwCard (Get-HwSiteCards -Site 'disabled' -Marker $Marker) 'DISABLED_ACCOUNT_REVIEW'
+        $bullets = @(Get-HwBullets $card.Text | Where-Object { $_ -match 'OneDrive' })
+        $bullets.Count | Should -Be 1
+        @($bullets[0] -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "a rendered bullet: $($bullets[0])"
     }
 
     It 'the confirmed litigation seat of <Site> never speaks of a marker' -ForEach @(
@@ -451,6 +467,21 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
         $card.Text | Should -Match ([regex]::Escape("back on is what licenses $Cause."))
         if ($Marker -eq 'exclusion') { $card.Text | Should -Not -Match $script:hwClaim }
         $card.Savings | Should -Be 0
+    }
+}
+
+Describe 'A card that tells the operator what to confirm asks about more than a litigation hold' {
+    # Scenario 080's, 255's and 260's conditions are pinned beside their own fixtures; this is 081's, on a run without Exchange Online
+    # or the Apps usage report. The sentence that says what could not be verified is not part of this change.
+    It 'the Business-to-Frontline condition of an unread mailbox names holds and retention policies' {
+        $tenant = New-HwTenant; $tenant.ExoConnected = $false; $tenant.ExoDataPopulated = $false
+        $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+        $ctx = New-HwSeat 'none' -Skus @('O365_BUSINESS_ESSENTIALS') -Set @{ MailboxType = ''; MailboxSizeMB = 1; TeamsUsesWeb = $true; HasAnyActivity = $true }
+        $card = Get-HwCard (Get-HwCards '081-BusinessToFrontline' $ctx $tenant) 'FRONTLINE_DOWNGRADE'
+        $card.Savings | Should -Be 0
+        $card.Confidence | Should -BeExactly 'Review'
+        $card.Text | Should -Match 'If desktop apps are confirmed unused and no hold, retention policy or active archive applies'
+        $card.Text | Should -Not -Match 'no litigation hold or active archive applies'
     }
 }
 
@@ -641,6 +672,51 @@ Describe 'Static texts that cover any marked account' {
 
     It 'no remediation action calls a marked account hold-bound' {
         ($script:hwActions | ConvertTo-Json -Depth 6) | Should -Not -Match 'hold-bound'
+    }
+
+    # Second follow-up (owner, 2026-11-29): the audit acts on ANY hold or retention marker, so a check that names a litigation hold alone
+    # asks for less than the audit did. A package with no marked member says none was found; the others name the markers.
+    It 'the <Tag> prerequisite reads "<Words>"' -ForEach @(
+        @{ Tag = 'DISABLED_ACCOUNT';        Words = 'No hold or retention marker on the mailbox (already verified by the audit)' }
+        @{ Tag = 'SHARED_MBX_CANDIDATE';    Words = 'No hold or retention marker on the mailbox (already verified by the audit)' }
+        @{ Tag = 'SHARED_MAILBOX';          Words = 'No hold or retention marker on the mailbox (already verified by the audit -- ' }
+        @{ Tag = 'EXO_SHELFWARE';           Words = 'No hold or retention marker on the mailbox (already verified by the audit -- ' }
+        @{ Tag = 'NEVER_SIGNED_IN';         Words = 'Hold or retention markers on each mailbox (already verified by the audit for accounts where Exchange Online data was collected; ' }
+        @{ Tag = 'DORMANT';                 Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
+        @{ Tag = 'NO_ACTIVITY';             Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
+        @{ Tag = 'AUTOMATION_ACCOUNT';      Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
+        @{ Tag = 'DORMANT_ADMIN';           Words = 'Hold or retention markers on each mailbox (already verified by the audit -- ' }
+        @{ Tag = 'DISABLED_ACCOUNT_REVIEW'; Words = 'Check holds and retention policies per mailbox (EXO was not connected during the audit)' }
+        @{ Tag = 'FRONTLINE_DOWNGRADE';     Words = 'No hold or retention policy and no active archive mailbox' }
+        @{ Tag = 'EXO_ONLY_DOWNGRADE';      Words = "No Conditional Access / MDO / hold or retention dependency the target plan can't cover" }
+    ) {
+        $found = @($script:hwActions.$Tag.Prerequisites | Where-Object { $_.StartsWith($Words) })
+        $found.Count | Should -Be 1
+        # The unverified-Exchange swap replaces one parenthetical, and stops at the first closing bracket.
+        if ($Words -match 'already verified') { $found[0] | Should -Match '\(already verified by the audit[^()]*\)' }
+    }
+
+    It 'the <Tag> steps ask about every hold and retention policy' -ForEach @(
+        @{ Tag = 'NEVER_SIGNED_IN'; Words = 'verify that no hold or retention policy applies;' }
+        @{ Tag = 'DORMANT'; Words = 'verify that no hold or retention policy applies;' }
+        @{ Tag = 'NO_ACTIVITY'; Words = 'verify that no hold or retention policy applies;' }
+        @{ Tag = 'AUTOMATION_ACCOUNT'; Words = 'verify that no hold or retention policy applies;' }
+        @{ Tag = 'DORMANT_ADMIN'; Words = 'verify that no hold or retention policy applies;' }
+        @{ Tag = 'EXO_SHELFWARE'; Words = 'verify that no hold or retention policy applies and there is no active archive;' }
+        @{ Tag = 'DISABLED_ACCOUNT_REVIEW'; Words = 'Verify hold and retention status; remove license where no hold or retention policy applies' }
+    ) {
+        $script:hwActions.$Tag.Steps | Should -Match ([regex]::Escape($Words))
+    }
+
+    It 'no remediation action narrows a check to a litigation hold' {
+        ($script:hwActions | ConvertTo-Json -Depth 6) | Should -Not -Match '(?i)litigation'
+    }
+
+    It 'the disabled-accounts guide asks about every hold and retention policy' {
+        $entry = [regex]::Match($script:hwHeatmap, "(?m)^\s*'Disabled Accounts':'.*$")
+        $entry.Success | Should -BeTrue
+        $entry.Value | Should -Match ([regex]::Escape('If no hold or retention policy applies, the license can typically be removed to reduce costs. Warning: User mailboxes on litigation hold do NOT auto-convert'))
+        $entry.Value | Should -Not -Match 'If no litigation hold'
     }
 
     It 'the dashboard guide says <Words> for <Category>' -ForEach @(

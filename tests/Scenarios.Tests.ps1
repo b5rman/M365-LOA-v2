@@ -50127,7 +50127,8 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
                    Where-Object { $_.Tag -eq 'E3_TO_E1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
-            $r[0].Text | Should -Match 'no litigation hold applies' -Because 'the unverified hold question is an independent condition on the same figure'
+            $r[0].Text | Should -Match 'no hold or retention policy applies' -Because 'the unverified hold question is an independent condition on the same figure'
+            $r[0].Text | Should -Not -Match 'no litigation hold applies'
             $r[0].Text | Should -Match 'hold status could not be verified'
         }
 
@@ -62212,6 +62213,7 @@ Describe 'Opposite Exchange routes PR 1 -- 260 keeps Business Premium where Busi
         $sentences = @(& $script:atxSentences $base[0].Text)
         @($sentences | Where-Object { $_.StartsWith($script:hg260HoldLead) }).Count | Should -Be 1 -Because 'the hedge is its own bullet'
         @($sentences | Where-Object { $_.StartsWith('Before downgrading, confirm the mailbox has no litigation hold') }).Count | Should -Be 1
+        @($sentences | Where-Object { $_ -match 'supports none of these, check other holds and retention policies too\.' }).Count | Should -Be 1 -Because 'a litigation hold is not the only hold the audit acts on'
     }
 
     It 'HEDGED: connected, but the Exchange sweep did not return this mailbox -- the same unverified card' {
@@ -84382,7 +84384,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
             'p260-mdo' = @{ Count = 1; Savings = '55.56'; Confidence = 'Review'; Stamp = ''
                 Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. This user appears to depend on Defender for Office 365 coverage (MDO P1), which Microsoft 365 Business Standard does not include; the replacement add-on cost (<EUR>{n:1.73}/mo) has been netted out of the savings figure below. Potential annual savings: <EUR>{n:55.56}' }
             'p260-hold' = @{ Count = 1; Savings = '0'; Confidence = 'Review'; Stamp = ''
-                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since Microsoft 365 Business Standard supports none of these. Once the hold and archive state is confirmed clear, this downgrade would be worth about <EUR>{n:76.32}/yr -- shown for comparison only, not booked here.' }
+                Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since Microsoft 365 Business Standard supports none of these; check other holds and retention policies too. Once the hold and archive state is confirmed clear, this downgrade would be worth about <EUR>{n:76.32}/yr -- shown for comparison only, not booked here.' }
             'p260-ems' = @{ Count = 1; Savings = '76.32'; Confidence = 'Medium'; Stamp = ''
                 Text = 'Holds Microsoft 365 Business Premium (<EUR>{n:19.10}/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. No Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Microsoft 365 Business Standard may provide sufficient functionality. Potential annual savings: <EUR>{n:76.32}' }
             'p260-ca' = @{ Count = 0; Savings = ''; Confidence = ''; Stamp = ''

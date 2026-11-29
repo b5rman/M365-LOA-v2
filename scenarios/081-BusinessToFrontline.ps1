@@ -257,7 +257,7 @@
             $hedgeSpLive081 = (-not $isF1) -and ($ctx.SPTotal -gt 0)
 
             $hedgeConds081 = [System.Collections.Generic.List[string]]::new()
-            if (-not $hedgeExoOk081) { [void]$hedgeConds081.Add('no litigation hold or active archive applies') }
+            if (-not $hedgeExoOk081) { [void]$hedgeConds081.Add('no hold, retention policy or active archive applies') }
             if ($hedgeSizeParts081.Count -gt 0) { [void]$hedgeConds081.Add("the $hedgeSizeList081 $hedgeSizeVerb081 within the 2 GB Frontline kiosk ceiling") }
             if ($hedgeSpLive081) { [void]$hedgeConds081.Add('the SharePoint activity does not depend on capabilities the Frontline plan lacks') }
             $hedgeCondClause081 = if ($hedgeConds081.Count -gt 0) { " and " + ($hedgeConds081 -join ' and ') } else { "" }

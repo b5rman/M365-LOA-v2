@@ -91,7 +91,9 @@
         $odHoldBackupNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odHoldScope010 = if ($literalHold010) { 'Litigation Hold protects the mailbox but not OneDrive' } else { 'A mailbox hold does not cover OneDrive' }
+            # Only a litigation hold is the mailbox's alone. An eDiscovery or retention policy hold can name a OneDrive as a
+            # location too, and only the mailbox's markers were read, so the card states neither.
+            $odHoldScope010 = if ($literalHold010) { 'Litigation Hold protects the mailbox but not OneDrive' } else { 'The hold read on the mailbox does not establish whether OneDrive is covered' }
             $odHoldBackupNote = " IMPORTANT: $odHoldScope010 -- this account's OneDrive has data ($odGB GB) -- back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
@@ -192,7 +194,7 @@
                 } else {
                     'Nothing in it could be read as preserving the mailbox.'
                 }
-                $odFact010 = if ($hasOdBackupData) { " OneDrive holds $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB, which a mailbox hold does not cover." } else { '' }
+                $odFact010 = if ($hasOdBackupData) { " OneDrive holds $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB; the mailbox's hold information does not establish whether OneDrive is covered." } else { '' }
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
                 $rec.Text       = "Account sign-in is blocked. The hold information Exchange Online returned for this mailbox does not establish what is preserved. $holdWhy010 Review with the records owner which holds and retention policies apply before any change to the account or its license. No saving is counted until that is established.$archiveRetentionFact010$odFact010"
