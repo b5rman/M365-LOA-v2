@@ -903,6 +903,22 @@ Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
     }
 }
 
+Describe 'The runners: the test and analysis jobs and the seat sweep never wait for each other' {
+    # Three runner services on the owner's machine: LOA and LOA 2 carry loa-test, LOA 3 carries seat-sweep. A sweep holds its
+    # runner for an hour or more, so each kind of job is held to its own runners by label.
+    It 'runs <File> on the runners labelled loa-test, never on the sweep''s' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'pester-pwsh77.yml' }, @{ File = 'script-analysis.yml' }) {
+        $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir $File) -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
+        $runsOn = @([regex]::Matches($code, '(?m)^\s+runs-on:\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() })
+        $runsOn.Count | Should -BeGreaterThan 0
+        foreach ($r in $runsOn) { $r | Should -BeExactly '[self-hosted, Windows, X64, loa-test]' }
+    }
+    It 'runs the seat sweep on the runner labelled seat-sweep only' {
+        $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir 'seat-sweep.yml') -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
+        $runsOn = @([regex]::Matches($code, '(?m)^\s+runs-on:\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() })
+        $runsOn | Should -Be @('[self-hosted, Windows, X64, seat-sweep]')
+    }
+}
+
 Describe 'The Markdown-only skip rests on no code reading a tracked Markdown file' {
     It 'finds no code that names a tracked .md file or globs *.md, outside the fixtures of this file' {
         # A Markdown-only change skips the suite, which is only sound while nothing the suite runs reads a Markdown file
