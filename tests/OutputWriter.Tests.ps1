@@ -1707,6 +1707,42 @@ Describe 'OutputWriter.psm1 -- the standalone-import guard loads Helpers when AN
         $guard = @(Get-OwImportGuard -Ast $synthetic)[0]
         @(Get-OwGuardNames -Guard $guard) | Should -Be @('Get-WinningRecommendation')
     }
+
+    It 'every Helpers function the module calls is named by the guard, or is older than the first function the guard names' {
+        # These six were in Helpers before Get-WinningRecommendation, so a Helpers that has that function has them too. A new call to
+        # any other Helpers function fails here until the guard names it (Codex on PR #435: Get-LoaHoldEvidenceLabel was left out).
+        $older = 'ConvertTo-CsvLine', 'ConvertTo-CsvSafeRows', 'Get-CopilotActiveApps', 'Get-SkuMonthlyPrice', 'Resolve-SkuFriendlyName', 'Write-Log'
+        $exports = @((Get-Module Helpers).ExportedFunctions.Keys)
+        $called = @($script:owAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and $exports -contains $_ } | Sort-Object -Unique)
+        $called | Should -Contain 'Get-LoaHoldEvidenceLabel' -Because 'non-vacuity: the scan sees the module''s calls'
+        $named = @(Get-OwGuardNames -Guard @(Get-OwImportGuard -Ast $script:owAst)[0])
+        $uncovered = @($called | Where-Object { $named -notcontains $_ -and $older -notcontains $_ })
+        $uncovered -join ', ' | Should -BeExactly ''
+    }
+
+    It 'a session holding a Helpers without Get-LoaHoldEvidenceLabel gets the module''s own Helpers loaded by the guard (child pwsh)' {
+        $repo = (Resolve-Path "$PSScriptRoot\..").Path
+        $staleRoot = Join-Path $TestDrive 'stale-helpers'
+        Copy-Item -Path "$repo\modules" -Destination $staleRoot -Recurse
+        $staleFile = Join-Path $staleRoot 'Helpers.psm1'
+        $text = [System.IO.File]::ReadAllText($staleFile)
+        $exportLine = [regex]"(?m)^[ \t]*'Get-LoaHoldEvidenceLabel',[ \t]*\r?\n"
+        $exportLine.Matches($text).Count | Should -Be 1 -Because 'the stale copy is made by dropping exactly this export'
+        [System.IO.File]::WriteAllText($staleFile, $exportLine.Replace($text, ''))
+        $script = @"
+Import-Module '$staleFile' -Force -DisableNameChecking 3>`$null
+'STALE_IN_SESSION=' + (-not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue))
+'HASOLDER=' + [bool](Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue)
+Import-Module '$repo\modules\OutputWriter.psm1' -Force -DisableNameChecking 3>`$null
+'RESOLVES=' + (& (Get-Module OutputWriter) { [bool](Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue) })
+"@
+        $out = @(pwsh -NoProfile -NonInteractive -Command $script 2>&1 | ForEach-Object { "$_" })
+        $joined = $out -join "`n"
+        $joined | Should -Match 'STALE_IN_SESSION=True' -Because "non-vacuity: the session's Helpers lacks the function; child output: $($out -join ' | ')"
+        $joined | Should -Match 'HASOLDER=True' -Because "the session's Helpers passes every older name the guard asks about; child output: $($out -join ' | ')"
+        $joined | Should -Match 'RESOLVES=True' -Because "the guard loads the module's own Helpers; child output: $($out -join ' | ')"
+    }
 }
 
 Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lifts the cap by exactly the claimed amount (2026-10-12, the second owner decision)' {

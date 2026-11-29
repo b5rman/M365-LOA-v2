@@ -18,10 +18,11 @@ using module .\Classes.psm1
 # The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138),
 # Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12), Get-SkuRetiredDate
 # (Export-SkuInventoryCsv writes the Retired column, 2026-10-13) and Test-HoldsCopilotLicence (Build-UserRow blanks the Copilot
-# audit-log columns of an account that holds no Copilot licence, 2026-10-19) and Get-LoaPaidPool (Export-SkuInventoryCsv writes the
-# paid/trial split). A session that holds a Helpers from before any one of them has the others, and a guard that names fewer would
-# let it through to a call that does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue)) {
+# audit-log columns of an account that holds no Copilot licence, 2026-10-19), Get-LoaPaidPool (Export-SkuInventoryCsv writes the
+# paid/trial split) and Get-LoaHoldEvidenceLabel (Build-UserRow writes the Mailbox Hold Evidence column, 2026-11-29). A session that
+# holds a Helpers from before any one of them has the earlier ones, and a guard that names fewer would let it through to a call that
+# does not exist.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
