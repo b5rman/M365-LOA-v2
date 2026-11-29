@@ -343,7 +343,8 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
         if ($Never) { $card.Text | Should -Not -Match $Never }
         $card.Tier | Should -Be $Tier
         $card.Confidence | Should -BeExactly $Confidence
-        $card.Savings | Should -Be $Savings
+        # The table's amounts are doubles; .NET 11 (PowerShell 7.7) keeps a double's binary tail in a decimal comparison.
+        $card.Savings | Should -Be (ConvertTo-StableDecimal $Savings)
     }
 
     It '<Site>: an unread marker renders exactly the exclusion card, and neither exclusion card has a bullet over 40 words about it' -ForEach @(
@@ -420,7 +421,7 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
     It '256 names an unestablished marker last, after the archive' {
         $card = Get-HwCard (Get-HwSiteCards -Site 'exchange-only' -Marker 'exclusion' -Archive) 'EXO_ONLY_DOWNGRADE'
         $card.Text | Should -Match ([regex]::Escape('because the user has an active archive mailbox and a hold or retention marker that does not establish what is preserved. Exchange Online Plan 1'))
-        $card.Savings | Should -Be 393.24
+        $card.Savings | Should -Be 393.24d
     }
 
     It '160 <Site> with an auto-expanding archive, <Marker>: <First>' -ForEach @(
@@ -435,7 +436,7 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
         $card = Get-HwCard (Get-HwSiteCards -Site $Site -Marker $Marker -More @{ AutoExpandingArchive = $true }) 'ROOM_EQUIPMENT'
         $card.Text | Should -Match ([regex]::Escape($First))
         if ($Marker -eq 'exclusion') { $card.Text | Should -Not -Match $script:hwClaim }
-        $card.Savings | Should -Be $(if ($Site -eq 'room-mixed') { 156.00 } else { 0 })
+        $card.Savings | Should -Be $(if ($Site -eq 'room-mixed') { 156.00d } else { 0 })
     }
 
     It '160 names what a switched-off licence supplies, <Arm>, <Marker>' -ForEach @(
