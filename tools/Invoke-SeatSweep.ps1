@@ -58,6 +58,12 @@
     grid's order, so the report is the one a single worker per tree gives. Each worker holds its
     own runs in memory (several hundred MB on the full grid), and the timeout applies to each.
     Two threads of one core share it: past the physical cores a worker adds less than a core.
+.PARAMETER WorkerPriority
+    The scheduling priority of every worker: BelowNormal (the default), Idle or Normal. A sweep keeps
+    one logical processor busy per worker for its whole run; below normal, whatever else the machine
+    runs (an editor, a test suite, another CI job) gets the processor first and the sweep takes the
+    time left over, so a machine stays usable while it sweeps. Normal gives the sweep full speed.
+    The result does not depend on it.
 .PARAMETER TimeoutSeconds
     Per-worker wall-clock limit (default 3600).
 .PARAMETER MaxRows
@@ -95,6 +101,7 @@ param(
     [string[]]$Stacks,
     [switch]$Sequential,
     [ValidateRange(1, 64)][int]$WorkersPerTree = 1,
+    [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$WorkerPriority = 'BelowNormal',
     [int]$TimeoutSeconds = 3600,
     [int]$MaxRows = 40,
     [switch]$PassThru
@@ -206,7 +213,14 @@ function Start-SweepJob {
     $Job.Process = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-NonInteractive', '-File', "`"$($Job.Wrapper)`"") `
         -RedirectStandardOutput $Job.Log -RedirectStandardError $Job.ErrLog -PassThru -NoNewWindow
     [System.IO.File]::WriteAllText($Job.PidFile, "$($Job.Process.Id)", $utf8NoBom)
-    Write-Host "[$($Job.Label)] worker started (pid $($Job.Process.Id)) on $($Job.Root)"
+    # Lowered right after the start (Start-Process takes no priority), and read back for the log line. A worker that has
+    # already exited, or a system that refuses the change, costs the sweep nothing but speed: a warning, never a failure.
+    $priority = 'unchanged'
+    try {
+        $Job.Process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]$WorkerPriority
+        $priority = [string]$Job.Process.PriorityClass
+    } catch { Write-Warning "[$($Job.Label)] could not set priority $WorkerPriority on worker pid $($Job.Process.Id): $($_.Exception.Message)" }
+    Write-Host "[$($Job.Label)] worker started (pid $($Job.Process.Id), priority $priority) on $($Job.Root)"
 }
 
 function Stop-SweepJobs {
