@@ -3624,6 +3624,66 @@ Describe 'Compare-SeatSweepRuns -- the co-fire claim admission mirrors the guard
     }
 }
 
+Describe 'Compare-SeatSweepRuns -- the fast paths and the two threads give the result of the plain comparison' {
+    # The comparison skips the card pairing of a seat whose cards are the same on both sides (Get-SweepRunSignatures) and,
+    # with -Parallel, runs each run's census, co-fire pairs and ledger on a thread of its own. Neither may change a byte of
+    # the result: here every kind of difference the comparator reports, on two threads and on one.
+    BeforeAll {
+        $e3 = 476.04d
+        $p = [ordered]@{ SPE_E3 = $e3; MCOEV = 96.00d }
+        $seats = {
+            param([bool]$Cand)
+            $swap = New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings 74.40d -FlaggedSkus 'MCOEV'
+            $suite = New-SwRec -Tag 'SUITE_INVERSION' -Savings 47.04d -FlaggedSkus 'MCOEV'
+            $guest = New-SwRec -Tag 'GUEST_REVIEW' -Tier 1 -Savings $e3 -Priority 125 -FlaggedSkus 'SPE_E3'
+            $dorm = New-SwRec -Tag 'DORMANT' -Tier 1 -Savings $(if ($Cand) { 400d } else { $e3 }) -Priority 40
+            $a = New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3' -TextHash 'aaaaaaaaaaaa'
+            $b = New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3' -TextHash 'bbbbbbbbbbbb'
+            @(
+                (New-SwSeat -Shape 'same' -SkuAnnual $p -Recs @($swap))
+                (New-SwSeat -Shape 'over' -Stack 'SPE_E3+MCOEV' -SkuAnnual $p -Recs $(if ($Cand) { @($swap, $suite) } else { @($swap) }))
+                (New-SwSeat -Shape 'tier1' -SkuAnnual $p -Recs @($dorm))
+                (New-SwSeat -Shape 'guest' -SkuAnnual $p -Recs @($guest))
+                # The same two cards in another order: the same cards, no change.
+                (New-SwSeat -Shape 'order' -SkuAnnual $p -Recs $(if ($Cand) { @($b, $a) } else { @($a, $b) }))
+                # The row moves while the cards stay the same: the seat still differs.
+                (New-SwSeat -Shape 'row' -RowSav $(if ($Cand) { 99d } else { 74.40d }) -SkuAnnual $p -Recs @($swap))
+                # One field of one card changes (its text): a change, though every figure is equal.
+                (New-SwSeat -Shape 'text' -SkuAnnual $p -Recs @($(if ($Cand) { New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3' -TextHash 'cccccccccccc' } else { $a })))
+            )
+        }
+        $script:fpBase = New-SwRun -Label 'base' -Seats (& $seats $false) -Files $script:swFiles -Scenarios $script:swScenarios
+        $script:fpCand = New-SwRun -Label 'cand' -Seats (& $seats $true) -Files $script:swFiles -Scenarios $script:swScenarios
+        $toJson = { param($diff) $diff.meta.comparedUtc = 'X'; $diff | ConvertTo-Json -Depth 12 }
+        $script:fpNever = Compare-SeatSweepRuns -Baseline $script:fpBase -Candidate $script:fpCand -RemovalTags $script:swRemoval -Parallel Never
+        $script:fpAlways = Compare-SeatSweepRuns -Baseline $script:fpBase -Candidate $script:fpCand -RemovalTags $script:swRemoval -Parallel Always
+        $script:fpNeverJson = & $toJson $script:fpNever
+        $script:fpAlwaysJson = & $toJson $script:fpAlways
+    }
+    It 'gives the same result, byte for byte, on two threads as on one' {
+        $script:fpAlwaysJson | Should -BeExactly $script:fpNeverJson
+        $script:fpNever.ledger.newOverClaims.Count | Should -Be 1 -Because 'non-vacuity: the run sides hold something to get wrong'
+        @($script:fpNever.cofire.newPairs).Count + @($script:fpNever.invariants.tier1BelowAnnualCost.newOnCandidate).Count | Should -BeGreaterThan 0
+    }
+    It 'counts a seat whose row moved as differing although its cards are the same' {
+        @($script:fpNever.rows.higher | Where-Object { $_.seat -like '*/row/*' }).Count | Should -Be 1
+        $script:fpNever.seatsDiffering | Should -Be 4 -Because 'over, tier1, row and text differ; same, guest and order do not'
+    }
+    It 'finds no change in the same cards in another order, and a change in one card whose text alone moved' {
+        @($script:fpNever.recs.changed + $script:fpNever.recs.added + $script:fpNever.recs.removed | Where-Object { $_.seat -like '*/order/*' }).Count | Should -Be 0
+        $text = @($script:fpNever.recs.changed | Where-Object { $_.seat -like '*/text/*' })
+        $text.Count | Should -Be 1
+        @($text[0].fields) | Should -Be @('textHash')
+    }
+    It 'takes one thread below the size where two pay off, by default' {
+        $auto = Compare-SeatSweepRuns -Baseline $script:fpBase -Candidate $script:fpCand -RemovalTags $script:swRemoval
+        (& { param($diff) $diff.meta.comparedUtc = 'X'; $diff | ConvertTo-Json -Depth 12 } $auto) | Should -BeExactly $script:fpNeverJson
+    }
+    It 'refuses a -Parallel value it does not know' {
+        { Compare-SeatSweepRuns -Baseline $script:fpBase -Candidate $script:fpCand -Parallel 'Sometimes' } | Should -Throw -ExpectedMessage '*Parallel*'
+    }
+}
+
 Describe 'Compare-SeatSweepRuns -- two recs with one tag are matched by content, not by emission order' {
     It 'reports nothing when two identical-tag recs merely swap places' {
         $x = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 76.92 -Priority 110 -TextHash 'aaaaaaaaaaaa'
