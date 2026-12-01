@@ -6,9 +6,11 @@
 #
 # Runs at Priority 28 (between 025-NonHumanPremium and 030-NeverSignedIn) so the
 # priorResults['DEVICE_ACCOUNT'] suppression check works in 030/040/050/110/140/142/280.
-# Fires regardless of dormancy -- recent-sign-in kiosks are still kiosks, and the
-# right remediation for CA/MDO policy scope on a device account is to exclude it
-# from the policy, not to purchase Entra ID P1 / MDO P1 add-ons.
+# Fires regardless of dormancy -- recent-sign-in kiosks are still kiosks. The typical
+# path for CA/MDO policy scope on a device account is exclusion after an
+# administrator's security review; the licence (Entra ID P1, P2 for risk-based
+# policies, or MDO P1) is named as the alternative, and neither this card nor
+# 110-ComplianceGaps books a compliance cost for it.
 #
 # The kiosk SKU shape is data-driven via M365SkuData.json deviceClassSkus
 # (loaded by Helpers.Initialize-SkuData), with a hardcoded fallback for
@@ -97,9 +99,9 @@
             if ($riskCount -gt 0) { $parts += "$riskCount risk-based CA $(if ($riskCount -eq 1) { 'policy' } else { 'policies' })" }
             if ($mdoCount  -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
             $scopeFragment = " -- in scope of $($parts -join ' + ')"
-            # Alternative-license list mirrors the scope phrase exactly (count-precise) --
-            # naming a P1/MDO add-on the account isn't actually in scope for would price a
-            # remedy for a gap that doesn't exist (ordinal 15, RC7).
+            # The alternative-license list follows the scope phrase: naming an add-on the account
+            # isn't in scope for would price a remedy for a gap that doesn't exist (ordinal 15,
+            # RC7). Entra ID P2 includes P1, so a risk-based policy names P2 alone.
             $altLicenses = @()
             if ($riskCount -gt 0) { $altLicenses += 'Entra ID P2' }
             elseif ($caCount -gt 0) { $altLicenses += 'Entra ID P1' }
