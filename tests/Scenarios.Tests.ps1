@@ -4664,6 +4664,83 @@ Describe 'Scenario evaluation -- 028-DeviceAccount rationale wording' {
             $rec.Text | Should -Not -Match 'MDO P1'
         }
     }
+
+    Context 'Audit finding 44 -- risk-based Conditional Access needs Entra ID P2' {
+        BeforeAll {
+            function Get-DeviceNote44 {
+                param([string]$Ca, [string]$Risk, [string]$Mdo)
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('INTUNE_A_D')
+                $ctx.IsAdmin = $false
+                $ctx.ManagedDeviceCount = 1
+                $ctx.CaPolicies = $Ca
+                $ctx.RiskPolicies = $Risk
+                $ctx.MdoPolicyCoverage = $Mdo
+                $ctx.MdoCoverageNonBuiltIn = [bool]($Mdo -and $Mdo -ne 'BuiltInProtection')
+                $ctx.MailboxType = 'UserMailbox'
+                $results = @(Invoke-Scenarios -Scenarios @($script:scenario028wording) -Context $ctx -TenantContext $script:tenant028)
+                $results.Count | Should -Be 1
+                $results[0]
+            }
+        }
+
+        It 'ordinary policies only: the ordinary count and Entra ID P1' {
+            $rec = Get-DeviceNote44 -Ca 'All users CA; Block legacy auth' -Risk '' -Mdo ''
+            $rec.Text | Should -Match 'in scope of 2 CA policies\.'
+            $rec.Text | Should -Match 'license up with Entra ID P1 if scope exclusion'
+            $rec.Text | Should -Match 'a plan that includes the same entitlement also qualifies'
+            $rec.Text | Should -Not -Match 'P2|risk-based|MDO P1'
+        }
+
+        It 'a risk policy only: the risk count and Entra ID P2, never P1' {
+            $rec = Get-DeviceNote44 -Ca '' -Risk 'Sign-in risk' -Mdo ''
+            $rec.Text | Should -Match 'in scope of 1 risk-based CA policy\.'
+            $rec.Text | Should -Match 'exclude the account from CA/MDO policy scope after an administrator has reviewed its security requirements'
+            $rec.Text | Should -Match 'license up with Entra ID P2 if scope exclusion'
+            $rec.Text | Should -Not -Match 'Entra ID P1|MDO P1'
+        }
+
+        It 'ordinary and risk policies: both counts and a single P2 alternative' {
+            $rec = Get-DeviceNote44 -Ca 'All users CA' -Risk 'Sign-in risk; User risk' -Mdo ''
+            $rec.Text | Should -Match 'in scope of 1 CA policy \+ 2 risk-based CA policies\.'
+            $rec.Text | Should -Match 'license up with Entra ID P2 if scope exclusion'
+            $rec.Text | Should -Not -Match 'Entra ID P1'
+        }
+
+        It 'counts distinct names and ignores blank entries in both lists' {
+            $rec = Get-DeviceNote44 -Ca 'All users CA; ;All users CA' -Risk 'Sign-in risk;; sign-in risk ; ' -Mdo ''
+            $rec.Text | Should -Match 'in scope of 1 CA policy \+ 1 risk-based CA policy\.'
+        }
+
+        It 'no measured policy: no licensing alternative' {
+            $rec = Get-DeviceNote44 -Ca '' -Risk '' -Mdo ''
+            $rec.Text | Should -Not -Match 'in scope of|license up|Typical path'
+        }
+
+        It 'ordinary, risk and a custom MDO policy: MDO P1 listed beside P2' {
+            $rec = Get-DeviceNote44 -Ca 'All users CA' -Risk 'Sign-in risk' -Mdo 'Strict Preset'
+            $rec.Text | Should -Match 'in scope of 1 CA policy \+ 1 risk-based CA policy \+ 1 MDO policy\.'
+            $rec.Text | Should -Match 'license up with Entra ID P2 \+ MDO P1 if scope exclusion'
+        }
+
+        It 'built-in protection only: MDO P1 stays unlisted' {
+            $rec = Get-DeviceNote44 -Ca '' -Risk 'Sign-in risk' -Mdo 'BuiltInProtection'
+            $rec.Text | Should -Not -Match 'MDO P1|\d MDO polic'
+        }
+
+        It 'stays a Review card with no saving and no compliance cost (<Label>)' -ForEach @(
+            @{ Label = 'ordinary'; Ca = 'All users CA'; Risk = '' }
+            @{ Label = 'risk'; Ca = ''; Risk = 'Sign-in risk' }
+            @{ Label = 'none'; Ca = ''; Risk = '' }
+        ) {
+            $rec = Get-DeviceNote44 -Ca $Ca -Risk $Risk -Mdo ''
+            $rec.Tag | Should -BeExactly 'DEVICE_ACCOUNT'
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.ComplianceCost | Should -Be 0
+        }
+    }
 }
 
 # ============================================================

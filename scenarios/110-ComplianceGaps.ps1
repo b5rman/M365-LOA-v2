@@ -28,10 +28,10 @@
         # Skip disabled licensed accounts (handled by 010-DisabledAccount); keep unlicensed
         # users because CA/MDO policy coverage on unlicensed users is a compliance gap
         if (-not $ctx.IsAccountEnabled -and $ctx.IsLicensed) { return $null }
-        # Device-managed kiosk accounts: 040-Dormant's DEVICE_ACCOUNT already speaks to
-        # the policy-scope situation in its rec text. The right remediation for a kiosk
-        # in CA/MDO scope is to exclude it from the policy, not purchase P1/MDO add-ons,
-        # so suppressing the compliance-cost charge here removes a misleading line item.
+        # Device-managed accounts: 028-DeviceAccount's DEVICE_ACCOUNT card speaks to the
+        # policy scope. It names scope exclusion after an administrator's security review,
+        # or the licence the account needs if it stays in scope. This scenario books no
+        # compliance cost for such an account, because exclusion is the typical path.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         # Unlicensed regular users still get assessed for compliance gaps -- the customer

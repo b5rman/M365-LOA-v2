@@ -10,7 +10,7 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
-        # 040-Dormant's DEVICE_ACCOUNT sub-tag already speaks to per-device-licensed
+        # 028-DeviceAccount's DEVICE_ACCOUNT card already speaks to per-device-licensed
         # kiosks with no enrolled device -- no need for a redundant shelfware finding.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
         # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).

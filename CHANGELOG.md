@@ -6,6 +6,26 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- A licensing group's name is looked up by its id, and a device account in risk-based policy scope is told it needs Entra ID P2
+
+- Before: the name lookup for each assigning group sent no group id, so it could not return that group's name.
+
+- Now: one request per distinct assigning group carries the id. A failed or blank answer shows the id, and the bulk group inventory can still replace it. No new permission is needed (`Group.Read.All` is already requested). A group's name no longer depends on the bulk inventory, so the License Groups column and the assessments that quote group names can show it where that inventory failed or omitted the group.
+
+- Before: the device account assessment counted general Conditional Access and Defender for Office 365 policies, not risk-based ones. An account covered only by risk-based policies got no policy-scope sentence.
+
+- Now: it counts distinct Conditional Access and risk-based policy names and lists the risk-based ones separately. It names Entra ID P2 when a risk-based policy applies, and Entra ID P1 when only general Conditional Access policies do. Scope exclusion comes after an administrator's review of the account's security requirements, and the sentence says a plan with the same entitlement also qualifies. It no longer says that device-managed accounts do not need full coverage.
+
+- A device account covered only by a risk-based policy for all users now gets that sentence too. No compliance cost is booked for it: the compliance assessment still skips device accounts.
+
+- The dashboard guide for the category now names the license per policy type, the review and the equivalent-plan route. It no longer says these policies cannot enforce on such accounts.
+
+- Wording only for these assessments: tag, tier, confidence, savings and compliance cost are unchanged. Not tried against a live tenant.
+
+- Still open: a failed group lookup logs nothing; the sentence says "CA/MDO policy scope" even when only one of the two applies; the remediation steps for device accounts name neither the review nor the license alternative.
+
+- Test gate: CI on the pull request at 30af21d, 18,590 passed / 0 failed / 2 skipped of 18,592 tests across 106 files on both PowerShell 7.6 and 7.7, and the analyzer check passed. The CI seat sweep against master at cc61842 compared 435,660 synthetic seats: verdict PASS, 0 seats differing, 0 recommendations added, removed or changed; it does not run the summaries, the remediation plan or the reports, and it is not evidence for the new wording, which the tests cover. A mutation run on ae19c0b detected 11 of 11 mutations; the later commit changes comments and one dashboard guide sentence.
+
 ### v0.9.238 -- The unassigned-licence pool counts only seats shown to be paid; a mailbox marker alone no longer books the inactive-mailbox route; assessments name a hold only when the evidence confirms one; every report is built from the selected audit run; with -RestorePrivacySetting the privacy close-out is verified; money figures no longer depend on the PowerShell version; card amounts are written the same way on every machine
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Booked money is lower in two places: the unassigned-licence pool counts only seats shown to be paid, and a licensed disabled account (not a shared or room mailbox) whose mailbox marker shows no hold that retains content is now reviewed at EUR 0.
