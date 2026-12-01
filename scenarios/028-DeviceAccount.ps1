@@ -76,7 +76,9 @@
         }
 
         # 2. Policy-scope phrase + advisory path-guidance (only when there's a scope to talk about)
-        $caCount  = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+        # Distinct names per source; general policies need Entra ID P1, risk-based ones Entra ID P2 (which includes P1).
+        $caCount   = @("$($ctx.CaPolicies)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique).Count
+        $riskCount = @("$($ctx.RiskPolicies)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique).Count
         # MDO's mailbox-delivery protections (Safe Attachments/Anti-phish) act on mail
         # delivered to a mailbox; Safe Links for Office apps requires a licensed,
         # signed-in Office/Teams client -- neither surface exists on a device-only kiosk
@@ -89,18 +91,20 @@
         } else { 0 }
         $scopeFragment = ''
         $pathFragment  = ''
-        if ($caCount -gt 0 -or $mdoCount -gt 0) {
+        if ($caCount -gt 0 -or $riskCount -gt 0 -or $mdoCount -gt 0) {
             $parts = @()
-            if ($caCount  -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
-            if ($mdoCount -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+            if ($caCount   -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
+            if ($riskCount -gt 0) { $parts += "$riskCount risk-based CA $(if ($riskCount -eq 1) { 'policy' } else { 'policies' })" }
+            if ($mdoCount  -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
             $scopeFragment = " -- in scope of $($parts -join ' + ')"
             # Alternative-license list mirrors the scope phrase exactly (count-precise) --
             # naming a P1/MDO add-on the account isn't actually in scope for would price a
             # remedy for a gap that doesn't exist (ordinal 15, RC7).
             $altLicenses = @()
-            if ($caCount  -gt 0) { $altLicenses += 'Entra ID P1' }
+            if ($riskCount -gt 0) { $altLicenses += 'Entra ID P2' }
+            elseif ($caCount -gt 0) { $altLicenses += 'Entra ID P1' }
             if ($mdoCount -gt 0) { $altLicenses += 'MDO P1' }
-            $pathFragment  = " Typical path: exclude the account from CA/MDO policy scope (device-managed accounts don't need full CA/MDO coverage); alternative: license up with $($altLicenses -join ' + ') if scope exclusion isn't feasible."
+            $pathFragment  = " Typical path: exclude the account from CA/MDO policy scope after an administrator has reviewed its security requirements; alternative: license up with $($altLicenses -join ' + ') if scope exclusion isn't feasible (a plan that includes the same entitlement also qualifies)."
         }
 
         # 3. Action conditional on device state

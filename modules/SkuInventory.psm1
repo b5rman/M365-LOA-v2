@@ -1531,7 +1531,12 @@ function Get-TenantSkuInventory {
         $groupIds = [System.Collections.Generic.HashSet[string]]::new()
         foreach ($states in $lkpLicAssignment.Values) { foreach ($s in $states) { $abg = $s['assignedByGroup']; if ($abg) { [void]$groupIds.Add($abg) } } }
         foreach ($gid in $groupIds) {
-            try { $g = Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$gid?`$select=displayName"; $groupNameCache[$gid] = $g['displayName'] }
+            # A failed or blank lookup leaves the id as the name; the bulk group inventory below may still replace
+            # it. ${gid} is delimited because "$gid?" reads as a variable named "gid?" and sends no id.
+            try {
+                $g = Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/${gid}?`$select=displayName"
+                $groupNameCache[$gid] = if ([string]::IsNullOrWhiteSpace($g['displayName'])) { $gid } else { $g['displayName'] }
+            }
             catch { $groupNameCache[$gid] = $gid }
         }
         $signInDataLoaded = ($lkpSignIn.Count -gt 0)
