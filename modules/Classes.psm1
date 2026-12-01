@@ -122,6 +122,7 @@ class UserContext {
 
     # â”€â”€ Derived activity flags â”€â”€
     [bool]$UsesDesktop
+    [bool]$HasWindowsAppUsage                 # an affirmative Windows value in the M365 apps report: the aggregate Windows column or any per-app "(Windows)" column; UsesDesktop also counts Mac
     [bool]$UsesWeb
     [bool]$UsesMobile
     [bool]$NoDesktopApps                      # Web only (no desktop)

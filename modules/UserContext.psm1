@@ -150,6 +150,17 @@ function Build-UserContext {
         }
     }
 
+    # A positive Windows signal on its own: UsesDesktop above folds Mac in, so it cannot tell a Windows
+    # user from a Mac one. Only an explicit True/Yes counts (a missing column or "No" says nothing), in the
+    # aggregate Windows column or any per-app "(Windows)" column, Teams included when the report has one.
+    $hasWindowsAppUsage = $false
+    if ($app) {
+        $appColumns = if ($app -is [System.Collections.IDictionary]) { @($app.Keys) } else { @($app.PSObject.Properties.Name) }
+        foreach ($column in $appColumns) {
+            if (($column -eq 'Windows' -or $column -like '* (Windows)') -and "$($app.$column)" -in @('True', 'Yes')) { $hasWindowsAppUsage = $true; break }
+        }
+    }
+    $ctx.HasWindowsAppUsage = $hasWindowsAppUsage
     $ctx.UsesDesktop   = $usesDesktop
     $ctx.UsesWeb       = $usesWeb
     $ctx.UsesMobile    = $usesMobile
