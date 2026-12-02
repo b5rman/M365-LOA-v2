@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 435,660 seats
-# (411 shapes x 265 stacks x 2 families x 2 PstnData states) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 444,752 seats
+# (418 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
+# Office 365 E1 + Office 365 F3; 435,660 seats before it) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
 # + Teams Phone beside the Defender and Purview Suites, alone, and beside Entra ID P2; no trait and no shape; 420,248 seats before it) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
 # Calling Minutes beside Teams Phone and beside Visio; no trait and no shape; 417,040 seats before it) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
 # two stacks, Office 365 E3 + Teams Phone + Power BI Pro and Microsoft 365 E3 (no Teams) + Teams Phone + the Defender Suite; no trait and no shape; 413,832 seats before
@@ -436,6 +437,17 @@
         bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000 }
         bigOd     = @{ ODStorageMB = 60000 }
         od5g      = @{ ODStorageMB = 5000 }
+        # Audit finding 26 (2026-12-02): the OneDrive usage row as scenario 256 reads it through Helpers' Get-LoaOneDriveStorageState -- the row itself (a
+        # dictionary here; its two columns present), the raw bytes and the file count. A seat with none of these traits has NO usage row: 256 keeps its
+        # booking there and adds its disclosure sentence. ODUsedBytes does not exist on a tree from before the finding (recorded as unsupported, never
+        # thrown), which is why these are traits and not Base keys.
+        odEmpty        = @{ ODUsage = @{ 'Storage Used (Byte)' = '0'; 'File Count' = '0' }; ODUsedBytes = 0; ODFileCount = 0; ODStorageMB = 0 }
+        odOneByte      = @{ ODUsage = @{ 'Storage Used (Byte)' = '1'; 'File Count' = '0' }; ODUsedBytes = 1; ODFileCount = 0; ODStorageMB = 0 }
+        od50g          = @{ ODUsage = @{ 'Storage Used (Byte)' = '53687091200'; 'File Count' = '1204' }; ODUsedBytes = 53687091200; ODFileCount = 1204; ODStorageMB = 51200 }
+        od1k           = @{ ODUsage = @{ 'Storage Used (Byte)' = '1000'; 'File Count' = '2' }; ODUsedBytes = 1000; ODFileCount = 2; ODStorageMB = 0 }
+        odBlankBytes   = @{ ODUsage = @{ 'Storage Used (Byte)' = ''; 'File Count' = '0' }; ODUsedBytes = $null; ODFileCount = 0; ODStorageMB = 0 }
+        odFilesNoBytes = @{ ODUsage = @{ 'Storage Used (Byte)' = ''; 'File Count' = '5' }; ODUsedBytes = $null; ODFileCount = 5; ODStorageMB = 0 }
+        odBytesNoFiles = @{ ODUsage = @{ 'Storage Used (Byte)' = '4096'; 'File Count' = '' }; ODUsedBytes = 4096; ODFileCount = $null; ODStorageMB = 0 }
         sharedMbx = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
         # 2026-10-12, applied AFTER sharedMbx: the shared mailbox that receives nothing and shows no workload
         # activity. Every shared-mailbox shape above carries mail, so 100 reached its watchlist on all of
@@ -1328,6 +1340,14 @@
         gMbxB2bBig         = @('guest', 'ca', 'b2bInvited', 'bigMbx')
         nonGuestActive     = @('active')
         nonGuestEmailOnly  = @('emailOnly')
+        # Audit finding 26: the email-only member crossed with each OneDrive storage state (nonGuestEmailOnly itself is the no-usage-row seat).
+        nonGuestEmailOnlyOdEmpty = @('emailOnly', 'odEmpty')
+        nonGuestEmailOnlyOdOneByte = @('emailOnly', 'odOneByte')
+        nonGuestEmailOnlyOd50g = @('emailOnly', 'od50g')
+        nonGuestEmailOnlyOd1k = @('emailOnly', 'od1k')
+        nonGuestEmailOnlyOdBlankBytes = @('emailOnly', 'odBlankBytes')
+        nonGuestEmailOnlyOdFilesNoBytes = @('emailOnly', 'odFilesNoBytes')
+        nonGuestEmailOnlyOdBytesNoFiles = @('emailOnly', 'odBytesNoFiles')
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
         nonGuestNever      = @('never')
@@ -1876,6 +1896,8 @@
         @('SPE_E5'),
         @('ENTERPRISEPACK'),
         @('STANDARDPACK'),
+        # Audit finding 26: Office 365 E1 beside Office 365 F3, whose 2 GB of OneDrive stays when 256 moves the E1 to a standalone Exchange plan.
+        @('STANDARDPACK', 'DESKLESSPACK'),
         @('SPB'),
         @('O365_BUSINESS_ESSENTIALS'),
         @('ENTERPRISEPACK', 'EMS'),

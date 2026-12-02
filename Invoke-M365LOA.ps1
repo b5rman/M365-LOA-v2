@@ -330,7 +330,8 @@ $_requiredCtxProps = @(
     'CopilotHosts',
     'CopilotGroundedInteractions',
     'CopilotPluginsEnabled',
-    'CopilotOtherInteractions'
+    'CopilotOtherInteractions',
+    'ODUsedBytes'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })

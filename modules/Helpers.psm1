@@ -589,6 +589,27 @@ function ConvertTo-DoubleField {
     return 0
 }
 
+function ConvertTo-LoaWholeNumber {
+    <#
+    .SYNOPSIS
+        A report cell as a nonnegative whole number ([long]), or $null when it does not state one.
+    .DESCRIPTION
+        Audit finding 26. For a count a decision rests on (stored bytes, a file count), where "not
+        measured" must stay apart from a measured 0. Digits only after trimming, read with the
+        invariant culture: a blank, a sign, a decimal point, a group separator, an exponent, inner
+        spaces, non-ASCII digits and a value above Int64.MaxValue all read $null.
+        ConvertTo-NumericField is the display reader and is not a substitute: it strips non-digits
+        (1.0 reads 10) and returns 0 for a blank. Assign the RESULT to a nullable field, never the
+        raw cell: '' assigned to [Nullable[long]] becomes 0.
+    #>
+    param([AllowNull()] $Value)
+    if ($null -eq $Value) { return $null }
+    $number = [long]0
+    if ([long]::TryParse(([string]$Value).Trim(), [System.Globalization.NumberStyles]::None,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return $number }
+    return $null
+}
+
 # Exact powers of ten as the nearest doubles (the C# literals 1E0 .. 1E80), the table ConvertTo-StableDecimal scales by.
 # Parsed, not [math]::Pow: Pow is not guaranteed to return the correctly rounded double for large exponents.
 $script:StableDecimalPowers10 = [double[]]@(0..80 | ForEach-Object { [double]::Parse("1e$_", [System.Globalization.CultureInfo]::InvariantCulture) })
@@ -10652,6 +10673,118 @@ function Get-UnlicensedOneDriveRetentionFact {
     return "an unlicensed OneDrive is read-only after 60 days, archived at 93, and eventually deleted unless pay-as-you-go retention billing is enabled"
 }
 
+function Get-LoaOneDriveStorageState {
+    <#
+    .SYNOPSIS
+        What the account's OneDrive usage row establishes about stored data: 'Occupied',
+        'VerifiedEmpty', 'SeatUnmeasured', 'NoRow' or 'FeedGap'.
+    .DESCRIPTION
+        Audit finding 26. THE one reading of ctx.ODUsedBytes and ctx.ODFileCount for a decision
+        that would take the account's OneDrive away; a card never compares the rounded ODStorageMB.
+          Occupied       -- positive bytes or a positive file count. Positive evidence stands
+                            whatever else the row lacks.
+          VerifiedEmpty  -- a matched row with an explicit 0 in BOTH cells. The only state that
+                            shows an empty drive.
+          SeatUnmeasured -- a matched row with both columns, one cell blank or invalid: this
+                            account's storage was not read, so stored data cannot be ruled out.
+          NoRow          -- no usage row for the account. It does not show an empty drive (the row
+                            may not have joined), and it does not show data either: by owner
+                            decision (2026-12-02) a caller keeps its booking and discloses the gap.
+          FeedGap        -- the row lacks one of the two columns, so the report did not carry the
+                            measurement for anyone: treated like NoRow.
+        The row is read as Build-UserContext sets it (an object) or as the seat sweep sets it (a
+        dictionary). A null context reads 'NoRow'. Never throws.
+    #>
+    param([AllowNull()] $Ctx)
+    if ($null -eq $Ctx) { return 'NoRow' }
+    $bytes = $Ctx.ODUsedBytes
+    $files = $Ctx.ODFileCount
+    if (($null -ne $bytes -and $bytes -gt 0) -or ($null -ne $files -and $files -gt 0)) { return 'Occupied' }
+    $row = $Ctx.ODUsage
+    if (-not $row) { return 'NoRow' }
+    foreach ($column in 'Storage Used (Byte)', 'File Count') {
+        $present = if ($row -is [System.Collections.IDictionary]) { $row.Contains($column) } else { $null -ne $row.PSObject.Properties[$column] }
+        if (-not $present) { return 'FeedGap' }
+    }
+    if ($null -eq $bytes -or $null -eq $files) { return 'SeatUnmeasured' }
+    return 'VerifiedEmpty'
+}
+
+function Get-LoaOneDriveSupplier {
+    <#
+    .SYNOPSIS
+        Which of the given licences supplies OneDrive to the account, and how much:
+        @{ State = 'Entitled' | 'Absent' | 'Unknown'; SupplierSku; CapacityBytes }.
+    .DESCRIPTION
+        Audit finding 26 (findings 27, 24, 38 and 39 read it too). The caller passes the licences
+        to judge -- for a swap, the licences that STAY (the removed one and every licence an
+        earlier card claims left out) plus the target -- so the answer is about entitlement, never
+        about what the drive holds or was allocated.
+          Entitled -- a licence whose catalogue profile states a OneDrive allowance other than
+                      'None', or whose own row carries a SharePoint plan, with at least one of
+                      its SharePoint plans not switched off ON THAT LICENCE (-LicenseOffTokens,
+                      the user's UserLicenseOffTokensMap entry; without it the flat
+                      -DisabledPlans set, which takes the plan off every licence).
+          Absent   -- every licence is known to supply none: a standalone Exchange Online plan,
+                      a profile that says 'None', a row without a SharePoint plan, a supplier
+                      whose plan is switched off, a Teams Rooms device licence.
+          Unknown  -- no licence is Entitled and at least one cannot be placed (no row and no
+                      statement, or no readable catalogue). Unknown never lets a saving through.
+        CapacityBytes is [long] or $null: '2GB' = 2,147,483,648; '1TB' and '1TB+' =
+        1,099,511,627,776 (the verified floor); any other label is $null (entitled, capacity not
+        stated). Of several suppliers the LARGEST is returned, never a sum: overlapping
+        allowances do not add up. The profile is read from the held spelling, then its capability
+        alias; the row from the held spelling, then its canonical base. Never throws.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyCollection()] [string[]]$SkuList,
+        [AllowNull()] $SkuData,
+        [AllowNull()] $DisabledPlans,
+        [AllowNull()] $LicenseOffTokens
+    )
+    $result = @{ State = 'Absent'; SupplierSku = $null; CapacityBytes = $null }
+    $capacityByLabel = @{ '2GB' = [long]2147483648; '1TB' = [long]1099511627776; '1TB+' = [long]1099511627776 }
+    $mailboxOnlySkus = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS')
+    $sharePointTokens = @('SHAREPOINTDESKLESS', 'SHAREPOINTSTANDARD', 'SHAREPOINTENTERPRISE')
+    $catalogue = $SkuData -is [System.Collections.IDictionary]
+    $rows = if ($catalogue -and $SkuData['SuiteIncludes'] -is [System.Collections.IDictionary]) { $SkuData['SuiteIncludes'] } else { $null }
+    $profiles = if ($catalogue -and $SkuData['PlanCapabilities'] -is [System.Collections.IDictionary]) { $SkuData['PlanCapabilities'] } else { $null }
+    $aliases = if ($catalogue -and $SkuData['PlanCapabilityAliases'] -is [System.Collections.IDictionary]) { $SkuData['PlanCapabilityAliases'] } else { $null }
+    $perLicence = $LicenseOffTokens -is [System.Collections.IDictionary]
+    $unknown = $false
+    foreach ($held in @($SkuList)) {
+        if ([string]::IsNullOrWhiteSpace($held)) { continue }
+        $sku = $held.Trim()
+        if ($mailboxOnlySkus -contains $sku -or (Test-SkuIsTeamsRoomsLicense -Sku $sku)) { continue }
+        if ($null -eq $rows -or $null -eq $profiles) { $unknown = $true; continue }
+        $capsKey = if ($profiles.Contains($sku)) { $sku } elseif ($null -ne $aliases -and $aliases.Contains($sku)) { [string]$aliases[$sku] } else { '' }
+        $caps = if ($capsKey -and $profiles.Contains($capsKey)) { $profiles[$capsKey] } else { $null }
+        $label = if ($caps -is [System.Collections.IDictionary] -and $caps.Contains('OneDriveStorage')) { [string]$caps['OneDriveStorage'] } else { $null }
+        if ($label -eq 'None') { continue }
+        $row = $null
+        if ($rows.Contains($sku)) { $row = $rows[$sku] }
+        else {
+            # An unreadable alias map is no reason to stop the card: the licence then has no row and reads Unknown below.
+            $canonical = try { Resolve-SkuCanonicalBase -Sku $sku -SkuData $SkuData } catch { $sku }
+            if ($canonical -and $canonical -ne $sku -and $rows.Contains($canonical)) { $row = $rows[$canonical] }
+        }
+        $ownPlans = @($row | Where-Object { $sharePointTokens -contains $_ })
+        if ($ownPlans.Count -eq 0) {
+            # A row without a SharePoint plan and no stated allowance supplies none; anything else cannot be placed.
+            if ($null -eq $row -or $null -ne $label) { $unknown = $true }
+            continue
+        }
+        $off = if ($perLicence) { if ($LicenseOffTokens.Contains($held)) { @($LicenseOffTokens[$held]) } else { @() } } else { @($DisabledPlans) }
+        if (@($ownPlans | Where-Object { $off -notcontains $_ }).Count -eq 0) { continue }
+        $capacity = if ($label -and $capacityByLabel.ContainsKey($label)) { $capacityByLabel[$label] } else { $null }
+        if ($result.State -ne 'Entitled' -or ($null -ne $capacity -and ($null -eq $result.CapacityBytes -or $capacity -gt $result.CapacityBytes))) {
+            $result.State = 'Entitled'; $result.SupplierSku = $held; $result.CapacityBytes = $capacity
+        }
+    }
+    if ($result.State -ne 'Entitled' -and $unknown) { $result.State = 'Unknown' }
+    return $result
+}
+
 function Test-SharedMbxConversionClaimed {
     <#
     .SYNOPSIS
@@ -11989,6 +12122,7 @@ Export-ModuleMember -Function @(
     'Get-Intensity',
     'ConvertTo-NumericField',
     'ConvertTo-DoubleField',
+    'ConvertTo-LoaWholeNumber',
     'ConvertTo-StableDecimal',
     'Import-CsvStripBom',
     'Download-GraphReport',
@@ -12116,6 +12250,8 @@ Export-ModuleMember -Function @(
     'Get-LoaHoldWording',
     'Get-LoaHoldEvidenceLabel',
     'Get-UnlicensedOneDriveRetentionFact',
+    'Get-LoaOneDriveStorageState',
+    'Get-LoaOneDriveSupplier',
     'Get-ExoRetentionLicenseNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',

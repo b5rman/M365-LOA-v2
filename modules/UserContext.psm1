@@ -238,7 +238,10 @@ function Build-UserContext {
     # ── OneDrive storage ──
     $odu = $ctx.ODUsage
     $ctx.ODStorageMB = if ($odu) { [math]::Round((ConvertTo-DoubleField $odu.'Storage Used (Byte)') / 1MB, 1) } else { $null }
-    $ctx.ODFileCount = if ($odu) { ConvertTo-NumericField $odu.'File Count' } else { 0 }
+    # Audit finding 26: the raw bytes and the file count, each read on its own from the same row. Only the parser's
+    # result is assigned: a raw blank cell assigned to a nullable number becomes 0, a measured zero nobody measured.
+    $ctx.ODUsedBytes = if ($odu) { ConvertTo-LoaWholeNumber $odu.'Storage Used (Byte)' } else { $null }
+    $ctx.ODFileCount = if ($odu) { ConvertTo-LoaWholeNumber $odu.'File Count' } else { $null }
 
     # ── Mailbox usage ──
     $mb = $ctx.Mailbox

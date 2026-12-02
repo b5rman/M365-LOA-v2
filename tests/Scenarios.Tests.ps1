@@ -176,6 +176,10 @@ BeforeAll {
         # Audit finding 01: a test that sets IsLitigationHold = $true on this base means a measured litigation
         # hold. A test of an unresolved marker or of another hold kind sets these two itself.
         $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')
+        # Audit finding 26: the base user is a MEASURED empty OneDrive (a usage row with an explicit 0 in both cells). The class
+        # default is unmeasured, where 256 keeps its booking and adds a disclosure sentence; a test of stored data, a blank cell
+        # or a missing row sets these three itself.
+        $ctx.ODUsage = [PSCustomObject]@{ 'Storage Used (Byte)' = '0'; 'File Count' = '0' }; $ctx.ODUsedBytes = 0; $ctx.ODFileCount = 0
         return $ctx
     }
 
