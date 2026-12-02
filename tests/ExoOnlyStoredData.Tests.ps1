@@ -434,7 +434,9 @@ Describe 'Finding 26 -- Get-LoaOneDriveSupplier names the licence that supplies 
 
 Describe 'Finding 26 -- 256 books the Exchange-only move only when the stored OneDrive data is safe' {
     It 'the plan figure is 62.40 at the loaded prices' {
-        $script:odBooked | Should -Be 62.40
+        # A decimal literal: PowerShell 7.7 fails a decimal compared with a double literal that 7.6 passes ("Expected 62.40, but got 62.40").
+        $script:odBooked | Should -BeOfType ([decimal])
+        $script:odBooked | Should -Be 62.40d
     }
 
     It 'a verified empty drive keeps the booking, with the card master writes' {
