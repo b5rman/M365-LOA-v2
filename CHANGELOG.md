@@ -6,9 +6,9 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is booked only when the account's stored OneDrive data is safe
+### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 
-- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Every machine that runs the LOA needs PowerShell 7.7 before it takes this release: older versions stop with a message. Booked money can only go down, in one place: an Exchange-only move is no longer booked where the account's stored OneDrive data is not shown to be safe.
+- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Every machine that runs the LOA needs PowerShell 7.7 before it takes this release: older versions stop with a message. Booked money can only go down, in one place: an Exchange-only move is no longer booked where the account's stored OneDrive data is shown not to fit a license that stays, or its size cannot be read from a usage row that exists. An account with no usage row, or a report with no storage column, keeps its booking and the card says the storage could not be verified.
 
 - Before: the README said PowerShell 7.0 or later, and the LOA ran on 7.6. On PowerShell 7.7 (.NET 11) a double converts to a decimal exactly, so a money figure that passes through a double can read differently on a different PowerShell, and the tests ran on both versions.
 
