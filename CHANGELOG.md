@@ -6,6 +6,18 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- The LOA needs PowerShell 7.7; older versions stop with a message
+
+- Before: the README said PowerShell 7.0 or later, and the LOA ran on 7.6. On PowerShell 7.7 (.NET 11) a double converts to a decimal exactly, so a money figure that passes through a double can read differently on a different PowerShell, and the tests ran on both versions.
+
+- Now: PowerShell 7.7 or later is required for every LOA run. The orchestrator, the six post-processors (including the standalone workbook builder), the runtime exporter and the audit-log probe check the version first, before anything else runs, and stop with one message that names the script, the version needed and the version found, says where to install PowerShell 7.7 and says to start the script with `pwsh`. Windows PowerShell 5.1 stops on PowerShell's own message that the script needs the Core edition.
+
+- The app registration setup script, which a customer's Global Administrator runs once, is unchanged: it still runs on Windows PowerShell 5.1 as well as PowerShell 7.
+
+- No figure, tag, card or permission changes on PowerShell 7.7. The tests run on PowerShell 7.7 only: one test job instead of two, which the CI machine provisions itself (the official release, its SHA-256 and Microsoft's signature checked), so the machine's own PowerShell does not matter for CI. On PowerShell 7.6 many test files now stop on the version check; run the suite on 7.7.
+
+- Test gate: CI on the pull request at ff23e9b, run on PowerShell 7.7.0 / .NET 11.0.0 (the job asserts it): 18,762 passed / 0 failed / 2 skipped of 18,764 tests across 108 files, and the analyzer check passed (120 files, 0 errors). New pins in `tests/RepoLayout.Tests.ps1` and `tests/CiChangeScope.Tests.ps1` hold the version check as the first statement of each script (read from the syntax tree, so a comment or a string cannot satisfy it), the message, the setup script's exclusion and the single test workflow; 14 of 14 mutations were detected, and the pin against a dynamic-parameter block fails without its clause. Not tried on a consultant's machine.
+
 ### Unreleased -- An Exchange-only move is booked only when the account's stored OneDrive data is safe
 
 - Before: the Exchange-only assessment (256) booked the move of an email-only account to a standalone Exchange plan, which carries no OneDrive, after checking only file actions. A drive nobody touched in the reporting period can still hold years of files, and the stored size was shown rounded to 0.1 MB, so a small occupied drive read as zero.
