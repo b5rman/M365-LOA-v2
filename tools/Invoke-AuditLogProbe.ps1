@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -PSEdition Core
 <#
 .SYNOPSIS
     First-run probe of the audit-log collector: runs one small collection against a real tenant and prints counts and Microsoft's own labels.
@@ -123,6 +123,12 @@ param(
         if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue *>$null }
     }
 )
+
+# PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
+# that passes through a double reads differently below 7.7, and the suite runs on 7.7 alone. First, before anything runs.
+if ($PSVersionTable.PSVersion -lt [version]'7.7') {
+    throw "Invoke-AuditLogProbe.ps1 needs PowerShell 7.7 or later, and this is PowerShell $($PSVersionTable.PSVersion). Install PowerShell 7.7 from Microsoft (https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) and start the script with pwsh, not powershell.exe."
+}
 
 Set-StrictMode -Version Latest
 # $ErrorActionPreference is deliberately left alone. A script started with -File runs in the global scope, which the audit's module code reads

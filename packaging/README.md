@@ -16,6 +16,9 @@ pwsh -File tools/Export-LoaRuntime.ps1 -SourceRoot . -OutputDirectory D:\Build\m
 pwsh -File tools/Export-LoaRuntime.ps1 -SourceRoot . -OutputDirectory D:\Build\tests -Mode MemoryTests
 ```
 
+PowerShell 7.7 or later is required, as for the audit itself (README, Requirements): the exporter and the
+entry points and report scripts it packages stop on an older version before anything runs.
+
 The destination must be absent or empty and outside the source. The exporter validates every input
 before writing. Its sole normal output is a JSON receipt with schema version, mode, relative file
 names and SHA-256 hashes, and the number of exported scenario scripts (zero in MemoryTests).

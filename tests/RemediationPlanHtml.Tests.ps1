@@ -3254,10 +3254,10 @@ console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: RE
 }
 
 # ---- Post-processor UTF-8 BOM guard ---------------------------------------------------
-# All FIVE post-processors carry `#Requires -Version 7.0` AND em-dash/euro characters in
+# All FIVE post-processors carry `#Requires -PSEdition Core` AND em-dash/euro characters in
 # their customer-facing strings. Without a BOM, Windows PowerShell 5.1 reads those bytes as
 # ANSI, and a cp1252 quote byte inside an em-dash shatters parsing BEFORE the #Requires line
-# can produce its clear "needs PowerShell 7" message -- the user gets a parser error instead.
+# can produce its clear "needs the Core edition" message -- the user gets a parser error instead.
 # The BOM is therefore load-bearing, invisible in every diff, and trivially lost to any tool
 # that rewrites a file as UTF-8-without-BOM (which most editors and scripts default to).
 #
@@ -3275,7 +3275,7 @@ Describe 'Post-processors keep their UTF-8 BOM (PowerShell 5.1 fails fast, not c
         $path = Join-Path (Split-Path -Parent $PSCommandPath) "..\postprocess\$Name"
         Test-Path -LiteralPath $path | Should -BeTrue -Because "$Name must exist to be guarded"
         $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path))
-        @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF) -Because "$Name mixes #Requires -Version 7.0 with non-ASCII string bytes -- without the BOM a 5.1 launch dies on a parser error instead of the version message"
+        @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF) -Because "$Name mixes #Requires -PSEdition Core with non-ASCII string bytes -- without the BOM a 5.1 launch dies on a parser error instead of the edition message"
     }
 }
 
