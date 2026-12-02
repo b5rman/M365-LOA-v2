@@ -1451,6 +1451,11 @@ Describe 'Invoke-M365LOA.ps1 stale-[UserContext]-class probe stays in step with 
         $script:probeList | Should -Contain 'ODUsedBytes'
     }
 
+    It 'Includes the Windows apps-report usage field (audit finding 40)' {
+        # Build-UserContext ASSIGNS ctx.HasWindowsAppUsage for every user, so a session holding the older class would fail every user on it.
+        $script:probeList | Should -Contain 'HasWindowsAppUsage'
+    }
+
     It 'Includes the B2B-invited guest fields (2026-09-07)' {
         # Build-UserContext ASSIGNS ctx.IsB2BInvitedGuest and ctx.ExternalUserState for every
         # user, so a long-lived session holding the older class throws on the first user and
