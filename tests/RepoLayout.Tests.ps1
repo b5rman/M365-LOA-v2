@@ -654,7 +654,7 @@ BeforeAll {
     function script:Test-LayoutRuntimeCheck {
         param($Ast)
         $statements = @($Ast.EndBlock.Statements)
-        if ($null -ne $Ast.BeginBlock -or $null -ne $Ast.ProcessBlock -or $statements.Count -eq 0) { return $false }
+        if ($null -ne $Ast.DynamicParamBlock -or $null -ne $Ast.BeginBlock -or $null -ne $Ast.ProcessBlock -or $statements.Count -eq 0) { return $false }
         $first = $statements[0]
         if ($first -isnot [System.Management.Automation.Language.IfStatementAst] -or $first.Clauses.Count -ne 1 -or $null -ne $first.ElseClause) { return $false }
         if (($first.Clauses[0].Item1.Extent.Text -replace '\s+', ' ') -cne "`$PSVersionTable.PSVersion -lt [version]'7.7'") { return $false }
@@ -1906,5 +1906,12 @@ Describe 'PowerShell 7.7 only (owner decision 2026-12-02) -- every script a cons
         Test-LayoutRuntimeCheck (Get-LayoutAstFromText $source) | Should -BeTrue -Because 'non-vacuity: the unchanged orchestrator passes'
         ([regex]::Matches($source, [regex]::Escape($Old))).Count | Should -Be 1 -Because 'non-vacuity: the text to change occurs once'
         Test-LayoutRuntimeCheck (Get-LayoutAstFromText $source.Replace($Old, $New)) | Should -BeFalse
+    }
+
+    It 'control: a dynamic-parameter block, which runs before the check, is refused' {
+        $source = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'Invoke-M365LOA.ps1')) -replace "`r`n", "`n"
+        $check = (Get-LayoutAstFromText $source).EndBlock.Statements[0].Extent.Text
+        Test-LayoutRuntimeCheck (Get-LayoutAstFromText "param()`nend {`n$check`n}") | Should -BeTrue -Because 'non-vacuity: the same check as the one statement of an end block passes'
+        Test-LayoutRuntimeCheck (Get-LayoutAstFromText "param()`ndynamicparam { Get-Date }`nend {`n$check`n}") | Should -BeFalse -Because 'code in a dynamic-parameter block would run before the version check'
     }
 }

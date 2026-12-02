@@ -202,6 +202,8 @@ jobs:
                       Expand-Archive -LiteralPath $zip -DestinationPath $stage
                       Assert-LoaPwsh -Path (Join-Path $stage 'pwsh.exe')
                       New-Item -ItemType Directory -Path $env:RUNNER_TOOL_CACHE -Force | Out-Null
+                      # An earlier run that died after the folder was made leaves a root without pwsh.exe; Move-Item would put the new copy INSIDE it.
+                      if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
                       Move-Item -LiteralPath $stage -Destination $root
                       Write-Host "PowerShell $version provisioned at $root"
                   } finally {
