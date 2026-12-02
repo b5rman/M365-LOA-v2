@@ -6,6 +6,21 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- An Exchange-only move is booked only when the account's stored OneDrive data is safe
+
+- Before: the Exchange-only assessment (256) booked the move of an email-only account to a standalone Exchange plan, which carries no OneDrive, after checking only file actions. A drive nobody touched in the reporting period can still hold years of files, and the stored size was shown rounded to 0.1 MB, so a small occupied drive read as zero.
+
+- Now: the assessment reads the account's stored bytes and file count and books the move only when a license that stays supplies OneDrive at a capacity the data fits (equal fits, one byte over does not; overlapping allowances are never added, and a switched-off SharePoint plan supplies nothing). Where the data is not shown to fit, the card is Review at EUR 0 and names the data and the prerequisite (migrate or retain it); it is kept out of the remediation plan's packages. The plan's example, Office 365 E1 with 20 emails and 50 GB stored, goes from EUR 62.40 to EUR 0.
+
+- Where the usage report has no row for the account, or no storage column at all and no file count above zero, the booking stands and the card says "OneDrive storage could not be verified for this account." Where the row is there but its size cannot be read, the move is booked only against a license that stays and offers at least as much OneDrive as the one removed, and never against a "1 TB or more" suite (Office 365 and Microsoft 365 E3 and E5), whose real allowance may be larger. The OneDrive activity check is unchanged.
+
+- Fewer Exchange-only moves are booked; no figure goes up. No new permission and no new collector. The CSV column "OneDrive File Count" is blank, not 0, where the count was not read. Synthetic data only; not tried against a live tenant.
+
+- Seat sweep (CI, against the previous release): 444,752 synthetic cases, PASS, 10,014 differing, 822 booked rows lower by EUR 212,052.96 a year in all and none higher; 0 new co-fired pairs. On the same seats the Business Premium and Purview waste assessment (260) adds 408 cards, and the never-activated assessment (271) changes wording only (708 cards); no row rises above its license cost and no new pair of removal claims appears. The remaining differences are the disclosure sentence on booked cards.
+
+- Still open: the booked case for an unread size is not reached when every other assessment runs, because the duplicate-license or the E3-to-E1 assessment claims one suite first; the CSV size column still shows a very large figure for an overflowing byte cell; capacity is the catalogue's nominal allowance, not the account's allocated quota (finding 38); the other assessments still read the rounded size.
+
+- Test gate: CI on the pull request at d603719, 18,760 passed / 0 failed / 2 skipped of 18,762 tests across 108 files on both PowerShell 7.6 and 7.7, and the analyzer check passed (120 files, 0 errors). 141 new tests in `tests/ExoOnlyStoredData.Tests.ps1`, driven from usage-report rows through the real context builder into the scenario, the row, the CSV and the remediation plan; 36 of 36 mutations detected. The CI seat sweep does not call the context builder, so the grid sets the new fields directly: the sweep covers 256's decisions, and the direct tests cover the parser and the report join. An independent review on API credits found six blocking items over two heads, all fixed; the last range was approved.
 ### v0.9.239 -- Cost Analysis counts a retained or held shared mailbox on its own line; a Windows signal in the Microsoft 365 apps report stops a Windows licence removal from being priced; a licensing group's name is looked up by its id; a device account in risk-based policy scope is told it needs Entra ID P2
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Booked money can only go down, in one place: a standalone Windows licence removal is no longer booked for a seat whose Microsoft 365 apps report shows Windows use. The other changes are summary text, a name lookup and wording.
