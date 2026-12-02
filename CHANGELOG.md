@@ -6,9 +6,25 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### v0.9.239 -- A licensing group's name is looked up by its id; a device account in risk-based policy scope is told it needs Entra ID P2; a Windows signal in the Microsoft 365 apps report stops a Windows licence removal from being priced; Cost Analysis counts a retained or held shared mailbox on its own line
+### v0.9.239 -- Cost Analysis counts a retained or held shared mailbox on its own line; a Windows signal in the Microsoft 365 apps report stops a Windows licence removal from being priced; a licensing group's name is looked up by its id; a device account in risk-based policy scope is told it needs Entra ID P2
 
-- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Booked money can only go down, in one place: a standalone Windows licence removal is no longer booked for a seat whose Microsoft 365 apps report shows Windows use. The other changes are a name lookup, wording and summary text.
+- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Booked money can only go down, in one place: a standalone Windows licence removal is no longer booked for a seat whose Microsoft 365 apps report shows Windows use. The other changes are summary text, a name lookup and wording.
+
+- Before: in the executive summary text, "Shared mailbox (no license needed)" was the whole Shared Mailbox category minus the premium downgrades and the Defender swaps. That remainder still held the retain and hold cards, which keep the license and which the Tier 1 line already leaves out, so the two sections counted different mailboxes.
+
+- Now: those cards are a fourth part of the same partition and print on their own line, "Shared mailbox retained or on hold (license kept)", with whatever money their rows carry, such as a separately priced add-on claim. The removal line counts only what the Tier 1 line counts. A premium-downgrade row that also carries a retain tag stays on the downgrade line. A trimmed CSV without the `All Tags` column still prints the one unsplit line.
+
+- Summary text only. Total identified waste is unchanged, and so are every per-user row, tag, tier, saving, subtotal and the CSV. A run with no retained or held shared mailbox prints exactly what it printed before. Synthetic data only; not tried against a live tenant.
+
+- Still open: a Shared Mailbox row with no removal tag still reads as removable, as before; the plan's neutral "not identified" part for such legacy rows is not added.
+
+- Before: the standalone Windows licence assessment (215) priced a removal when the activations report showed only Mac or mobile activations. It never read the Microsoft 365 apps report, so a user with Word on Windows and one Mac activation was booked at EUR 83.16 a year.
+
+- Now: an explicit `True` or `Yes` in the apps report's aggregate `Windows` column, or in any per-app `(Windows)` column, counts as Windows use, and 215 books nothing for that seat. It acts in the same veto as the Windows activation count and the Teams device "used Windows" signal. A missing column, `No`, `Unknown` or an absent report changes nothing, so a Mac-only seat with complete measured data is still priced.
+
+- Fewer Windows licence removals are booked; no figure goes up and nothing is added. No new permission, no new column, and the card text is unchanged. Synthetic data only; not tried against a live tenant.
+
+- Not changed: the Cloud PC, virtual desktop, prior-claim and pricing branches of 215. Still open: the apps report's Teams Windows column name is taken from the plan, and any `(Windows)` column matches.
 
 - Before: the name lookup for each assigning group sent no group id, so it could not return that group's name.
 
@@ -25,22 +41,6 @@ Pester test count the change was gated on. The current release is summarised in
 - Wording only for these assessments: tag, tier, confidence, savings and compliance cost are unchanged. Not tried against a live tenant.
 
 - Still open: a failed group lookup logs nothing; the sentence says "CA/MDO policy scope" even when only one of the two applies; the remediation steps for device accounts name neither the review nor the license alternative.
-
-- Before: the standalone Windows licence assessment (215) priced a removal when the activations report showed only Mac or mobile activations. It never read the Microsoft 365 apps report, so a user with Word on Windows and one Mac activation was booked at EUR 83.16 a year.
-
-- Now: an explicit `True` or `Yes` in the apps report's aggregate `Windows` column, or in any per-app `(Windows)` column, counts as Windows use, and 215 books nothing for that seat. It acts in the same veto as the Windows activation count and the Teams device "used Windows" signal. A missing column, `No`, `Unknown` or an absent report changes nothing, so a Mac-only seat with complete measured data is still priced.
-
-- Fewer Windows licence removals are booked; no figure goes up and nothing is added. No new permission, no new column, and the card text is unchanged. Synthetic data only; not tried against a live tenant.
-
-- Not changed: the Cloud PC, virtual desktop, prior-claim and pricing branches of 215. Still open: the apps report's Teams Windows column name is taken from the plan, and any `(Windows)` column matches.
-
-- Before: in the executive summary text, "Shared mailbox (no license needed)" was the whole Shared Mailbox category minus the premium downgrades and the Defender swaps. That remainder still held the retain and hold cards, which keep the license and which the Tier 1 line already leaves out, so the two sections counted different mailboxes.
-
-- Now: those cards are a fourth part of the same partition and print on their own line, "Shared mailbox retained or on hold (license kept)", with whatever money their rows carry, such as a separately priced add-on claim. The removal line counts only what the Tier 1 line counts. A premium-downgrade row that also carries a retain tag stays on the downgrade line. A trimmed CSV without the `All Tags` column still prints the one unsplit line.
-
-- Summary text only. Total identified waste is unchanged, and so are every per-user row, tag, tier, saving, subtotal and the CSV. A run with no retained or held shared mailbox prints exactly what it printed before. Synthetic data only; not tried against a live tenant.
-
-- Still open: a Shared Mailbox row with no removal tag still reads as removable, as before; the plan's neutral "not identified" part for such legacy rows is not added.
 
 - **Verified at release scale.** Tests: 18,617 passed, 0 failed, 2 skipped of 18,619 across 107 files, on both PowerShell 7.6 and 7.7; the analyzer reports 120 files, 0 errors. The seat sweep over 435,660 synthetic accounts, run against the previous release (v0.9.238), gave PASS with 0 accounts differing: no figure, tag or card moved on the grid. That is expected for this release and says little about it: the sweep does not run the summaries, the remediation plan or the reports, and it never builds an account's context from the Microsoft 365 apps report, so it cannot see the Windows signal or the summary line; the direct tests for each change are the evidence. Known, and the same as on v0.9.238: the licence ledger finds 1,516 cases, none new, in which two assessments together book more than the licences they name cost (13 patterns); and a guest whose mailbox type was not established and who has never signed in, is dormant or is disabled can still have a Teams Rooms licence put forward by the sign-in based assessments.
 
