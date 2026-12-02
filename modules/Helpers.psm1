@@ -10716,7 +10716,7 @@ function Get-LoaOneDriveSupplier {
     <#
     .SYNOPSIS
         Which of the given licences supplies OneDrive to the account, and how much:
-        @{ State = 'Entitled' | 'Absent' | 'Unknown'; SupplierSku; CapacityBytes }.
+        @{ State = 'Entitled' | 'Absent' | 'Unknown'; SupplierSku; CapacityBytes; CapacityIsFloor }.
     .DESCRIPTION
         Audit finding 26 (findings 27, 24, 38 and 39 read it too). The caller passes the licences
         to judge -- for a swap, the licences that STAY (the removed one and every licence an
@@ -10735,7 +10735,10 @@ function Get-LoaOneDriveSupplier {
                       statement, or no readable catalogue). Unknown never lets a saving through.
         CapacityBytes is [long] or $null: '2GB' = 2,147,483,648; '1TB' and '1TB+' =
         1,099,511,627,776 (the verified floor); any other label is $null (entitled, capacity not
-        stated). Of several suppliers the LARGEST is returned, never a sum: overlapping
+        stated). CapacityIsFloor is $true for '1TB+': the licence allows AT LEAST that much. A
+        floor is a safe reading for a licence that STAYS and never for the licence being REMOVED,
+        whose real allowance may be larger: a caller sizing what a removal takes away must
+        refuse a floor. Of several suppliers the LARGEST is returned, never a sum: overlapping
         allowances do not add up. The profile is read from the held spelling, then its capability
         alias; the row from the held spelling, then its canonical base. Never throws.
     #>
@@ -10745,7 +10748,8 @@ function Get-LoaOneDriveSupplier {
         [AllowNull()] $DisabledPlans,
         [AllowNull()] $LicenseOffTokens
     )
-    $result = @{ State = 'Absent'; SupplierSku = $null; CapacityBytes = $null }
+    $result = @{ State = 'Absent'; SupplierSku = $null; CapacityBytes = $null; CapacityIsFloor = $false }
+    $floorLabels = @('1TB+')
     $capacityByLabel = @{ '2GB' = [long]2147483648; '1TB' = [long]1099511627776; '1TB+' = [long]1099511627776 }
     $mailboxOnlySkus = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS')
     $sharePointTokens = @('SHAREPOINTDESKLESS', 'SHAREPOINTSTANDARD', 'SHAREPOINTENTERPRISE')
@@ -10785,6 +10789,7 @@ function Get-LoaOneDriveSupplier {
         $capacity = if ($label -and $capacityByLabel.ContainsKey($label)) { $capacityByLabel[$label] } else { $null }
         if ($result.State -ne 'Entitled' -or ($null -ne $capacity -and ($null -eq $result.CapacityBytes -or $capacity -gt $result.CapacityBytes))) {
             $result.State = 'Entitled'; $result.SupplierSku = $held; $result.CapacityBytes = $capacity
+            $result.CapacityIsFloor = ($null -ne $capacity -and $floorLabels -contains $label)
         }
     }
     if ($result.State -ne 'Entitled' -and $unknown) { $result.State = 'Unknown' }

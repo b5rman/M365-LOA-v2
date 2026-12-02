@@ -46,7 +46,7 @@ BeforeAll {
     function script:Invoke-OdSeat {
         param(
             [string]$Skus = 'STANDARDPACK', [object]$UsageRow, [int]$FilesViewed = 0, [string]$Upn = $script:odUpn,
-            [hashtable]$LicenseOff, [object[]]$ExtraRecs = @(), [switch]$Only256
+            [hashtable]$LicenseOff, [object[]]$ExtraRecs = @(), [switch]$Only256, [hashtable]$TenantExtra
         )
         $reports = @{
             activeUserDetail = @([PSCustomObject]@{ 'User Principal Name' = $Upn; 'Is Deleted' = 'False' })
@@ -84,6 +84,7 @@ BeforeAll {
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{ $Upn = $offMap }; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
             Lookups = @{ Activations = @{} }
         }
+        if ($TenantExtra) { foreach ($key in $TenantExtra.Keys) { $tenant[$key] = $TenantExtra[$key] } }
         # -Only256: scenario 256 with no earlier card, for a stack whose second suite 070 would otherwise book for removal.
         $run = if ($Only256) { @($script:odScenarios | Where-Object { $_.Tag -eq $script:odTag }) } else { $script:odScenarios }
         $recs = @(Invoke-Scenarios -Scenarios $run -Context $ctx -TenantContext $tenant) + @($ExtraRecs)
@@ -353,6 +354,23 @@ Describe 'Finding 26 -- Get-LoaOneDriveSupplier names the licence that supplies 
         $r.CapacityBytes | Should -Be $Capacity
     }
 
+    It 'says when a capacity is only a floor: <Sku> -> <Floor>' -ForEach @(
+        @{ Sku = 'ENTERPRISEPACK'; Floor = $true }
+        @{ Sku = 'ENTERPRISEPREMIUM'; Floor = $true }
+        @{ Sku = 'SPE_E3'; Floor = $true }
+        @{ Sku = 'SPE_E5'; Floor = $true }
+        @{ Sku = 'STANDARDPACK'; Floor = $false }
+        @{ Sku = 'O365_BUSINESS_ESSENTIALS'; Floor = $false }
+        @{ Sku = 'SPB'; Floor = $false }
+        @{ Sku = 'DESKLESSPACK'; Floor = $false }
+    ) {
+        $r = Get-LoaOneDriveSupplier -SkuList @($Sku) -SkuData $script:odSkuData
+        $r.State | Should -BeExactly 'Entitled'
+        $r.CapacityIsFloor | Should -BeOfType ([bool])
+        $r.CapacityIsFloor | Should -Be $Floor
+        (Get-LoaOneDriveSupplier -SkuList @('EXCHANGESTANDARD') -SkuData $script:odSkuData).CapacityIsFloor | Should -BeFalse
+    }
+
     It 'takes the largest of several suppliers and never their sum' {
         $r = Get-LoaOneDriveSupplier -SkuList @('DESKLESSPACK', 'SPE_F1') -SkuData $script:odSkuData
         $r.State | Should -BeExactly 'Entitled'
@@ -543,6 +561,7 @@ Describe 'Finding 26 -- a licence that stays can hold the data' {
     It 'two remaining 2 GB suppliers do not add up to hold 3 GB' {
         $seat = Invoke-OdSeat -Skus 'STANDARDPACK;DESKLESSPACK;M365_F1' -UsageRow (New-OdUsageRow -Bytes '3221225472' -Files '2')
         @($seat.Recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'no card claims a licence, so both suppliers are in the pool'
+        @($seat.Recs | ForEach-Object { @($_.Metadata.FlaggedSkus) } | Where-Object { $_ -in 'DESKLESSPACK', 'M365_F1' }).Count | Should -Be 0 -Because 'no card names either supplier'
         foreach ($sku in 'DESKLESSPACK', 'M365_F1') { (Get-LoaOneDriveSupplier -SkuList @($sku) -SkuData $script:odSkuData).CapacityBytes | Should -Be $script:odTwoGb }
         Assert-OdWithheld -Seat $seat
         # Control: the same stack holds what one allowance holds.
@@ -573,9 +592,82 @@ Describe 'Finding 26 -- a licence that stays can hold the data' {
 
     It 'the same seat in the full run is withheld: 070 books the Office 365 E1 for removal, so the second suite is the one priced' {
         $seat = Invoke-OdSeat -Skus 'STANDARDPACK;O365_BUSINESS_ESSENTIALS' -UsageRow (New-OdUsageRow -Bytes '' -Files '0')
+        $duplicate = @($seat.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 })
+        $duplicate.Count | Should -Be 1
+        @($duplicate[0].Metadata.FlaggedSkus) | Should -Be @('STANDARDPACK') -Because '070 books the Office 365 E1, so it is no licence that stays'
         $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Text | Should -Match '^Holds Microsoft 365 Business Basic'
         $seat.Card[0].Savings | Should -Be 0
         $seat.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $seat.Card[0].Text | Should -Not -Match 'includes at least as much OneDrive storage'
+    }
+
+    # The removed suite's capacity must be exact. Scenario 256 prices the first suite of the stack; no suite it prices is a 2 GB one, so that source row cannot be reached.
+    # 256 alone, for the reason above. '1TB+' = "1 TB or more": a floor, safe for the licence that stays, never for the one removed.
+    It 'an unmeasured drive: removing <Source> (<SourceLabel>) beside <Keeper> (<KeeperLabel>) -> booked <Booked>' -ForEach @(
+        @{ Source = 'STANDARDPACK'; SourceLabel = '1TB'; Keeper = 'DESKLESSPACK'; KeeperLabel = '2GB'; Holds = 'Office 365 E1'; Booked = $false }
+        @{ Source = 'STANDARDPACK'; SourceLabel = '1TB'; Keeper = 'O365_BUSINESS_ESSENTIALS'; KeeperLabel = '1TB'; Holds = 'Office 365 E1'; Booked = $true }
+        @{ Source = 'STANDARDPACK'; SourceLabel = '1TB'; Keeper = 'ENTERPRISEPACK'; KeeperLabel = '1TB+'; Holds = 'Office 365 E1'; Booked = $true }
+        @{ Source = 'O365_BUSINESS_ESSENTIALS'; SourceLabel = '1TB'; Keeper = 'DESKLESSPACK'; KeeperLabel = '2GB'; Holds = 'Microsoft 365 Business Basic'; Booked = $false }
+        @{ Source = 'O365_BUSINESS_ESSENTIALS'; SourceLabel = '1TB'; Keeper = 'STANDARDPACK'; KeeperLabel = '1TB'; Holds = 'Microsoft 365 Business Basic'; Booked = $true }
+        @{ Source = 'ENTERPRISEPACK'; SourceLabel = '1TB+'; Keeper = 'DESKLESSPACK'; KeeperLabel = '2GB'; Holds = 'Office 365 E3'; Booked = $false }
+        @{ Source = 'ENTERPRISEPACK'; SourceLabel = '1TB+'; Keeper = 'STANDARDPACK'; KeeperLabel = '1TB'; Holds = 'Office 365 E3'; Booked = $false }
+        @{ Source = 'ENTERPRISEPACK'; SourceLabel = '1TB+'; Keeper = 'SPE_E3'; KeeperLabel = '1TB+'; Holds = 'Office 365 E3'; Booked = $false }
+    ) {
+        $script:odSkuData.PlanCapabilities[$Source].OneDriveStorage | Should -BeExactly $SourceLabel
+        $script:odSkuData.PlanCapabilities[$Keeper].OneDriveStorage | Should -BeExactly $KeeperLabel
+        $seat = Invoke-OdSeat -Only256 -Skus "$Source;$Keeper" -UsageRow (New-OdUsageRow -Bytes '' -Files '0')
+        $seat.Card.Count | Should -Be 1
+        $card = $seat.Card[0]
+        $card.Text | Should -Match ("^Holds " + [regex]::Escape($Holds) + " ")
+        $card.Savings | Should -BeOfType ([decimal])
+        if ($Booked) {
+            $card.Savings | Should -BeGreaterThan 0
+            $card.Metadata['RemediationIneligible'] | Should -Not -BeTrue
+            $card.Text | Should -Match 'includes at least as much OneDrive storage as the one removed\.'
+            $card.Text | Should -Match ([regex]::Escape($script:odDisclosure))
+        } else {
+            $card.Savings | Should -Be 0
+            $card.Confidence | Should -BeExactly 'Review'
+            $card.Metadata['RemediationIneligible'] | Should -BeTrue
+            $card.Text | Should -Match 'OneDrive storage could not be read for this account'
+            $card.Text | Should -Not -Match 'includes at least as much OneDrive storage'
+        }
+    }
+
+    # The clause that explains the booking rides the booked card only (Business Premium, 1 TB, beside Office 365 E1, 1 TB; 256 alone).
+    It 'the keeper clause is on the booked card, and not on a card the Intune leg leaves without a figure' {
+        $row = { New-OdUsageRow -Bytes '' -Files '0' }
+        $booked = Invoke-OdSeat -Only256 -Skus 'SPB;STANDARDPACK' -UsageRow (& $row)
+        $booked.Card[0].Text | Should -Match '^Holds Microsoft 365 Business Premium'
+        $booked.Card[0].Savings | Should -BeGreaterThan 0
+        $booked.Card[0].Text | Should -Match 'Another license that stays on this account \(Office 365 E1\) includes at least as much OneDrive storage as the one removed\.'
+
+        # App-protection evidence that could not be read: the confident arm is written and its figure withheld.
+        $ci = [StringComparer]::OrdinalIgnoreCase
+        $unknown = @{
+            Family = 'IntuneAppProtection'; Loaded = $true; Complete = $false; FailureReason = 'MissingScope'; UnreadSources = [string[]]@('managedAppPolicies')
+            PolicyCount = 0; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $false
+            AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+            CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci); PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new(); RegistrationsRead = $true
+        }
+        $withheld = Invoke-OdSeat -Only256 -Skus 'SPB;STANDARDPACK' -UsageRow (& $row) -TenantExtra @{ IntuneAppProtection = $unknown }
+        $withheld.Card.Count | Should -Be 1
+        $withheld.Card[0].Savings | Should -Be 0
+        $withheld.Card[0].Text | Should -Match 'zero Teams, desktop apps, SharePoint, or OneDrive' -Because 'this is the confident arm, its figure withheld'
+        $withheld.Card[0].Text | Should -Not -Match 'includes at least as much OneDrive storage'
+        $withheld.Card[0].Text | Should -Match ([regex]::Escape($script:odDisclosure))
+    }
+
+    It 'the keeper clause is not on the review arm (the activations report was not loaded)' {
+        $tokens = @('SignInData', 'ActivityData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+        $seat = Invoke-OdSeat -Only256 -Skus 'STANDARDPACK;O365_BUSINESS_ESSENTIALS' -UsageRow (New-OdUsageRow -Bytes '' -Files '0') -TenantExtra @{ AvailableData = $tokens }
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Savings | Should -Be 0
+        $seat.Card[0].Text | Should -Match 'may be worth reviewing'
+        $seat.Card[0].Text | Should -Not -Match 'includes at least as much OneDrive storage|could not be verified'
     }
 
     It 'a remaining licence the catalogue cannot place holds nothing' {
