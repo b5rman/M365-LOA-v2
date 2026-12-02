@@ -2030,8 +2030,26 @@ function Export-OptimizationSummaryText {
     $sharedMbxDowngradeCat = $sharedMbxDowngradeRows.Count
     $sharedMbxDowngradeSav = ($sharedMbxDowngradeRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     $sharedMbxDowngradeSav = if (-not $sharedMbxDowngradeSav) { 0 } else { [math]::Round($sharedMbxDowngradeSav, 2) }
-    $sharedMbxRemoveCat    = $sharedMbxCat - $sharedMbxDowngradeCat - $sharedMbxSwap.Users
-    $sharedMbxRemoveSav    = [math]::Round($sharedMbxSav - $sharedMbxDowngradeSav - $sharedMbxSwap.Savings, 2)
+    # Audit finding 12: 020's RETAIN and HOLD arms keep the licence, so they are not "no license needed". They are a
+    # fourth part of the same partition, the same rows the Tier 1 display line already leaves out (the rows of the
+    # downgrade part keep their place there: their money is 025's). Whole-row money, like the other parts. A trimmed CSV
+    # without 'All Tags' has no tag to read and renders the one unsplit line below.
+    $hasSharedMbxKeepTag = {
+        param($row)
+        if (-not $row.PSObject.Properties['All Tags']) { return $false }
+        foreach ($t in ("$($row.'All Tags')" -split ';\s*')) {
+            if ($t.Trim() -in @('SHARED_MAILBOX_RETAIN', 'SHARED_MAILBOX_HOLD')) { return $true }
+        }
+        $false
+    }
+    $sharedMbxKeptRows = @($UserRows | Where-Object {
+        $_.'Assessment Category' -eq 'Shared Mailbox' -and (& $hasSharedMbxKeepTag $_) -and -not (& $hasNonHumanPremiumTag $_)
+    })
+    $sharedMbxKeptCat = $sharedMbxKeptRows.Count
+    $sharedMbxKeptSav = ($sharedMbxKeptRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+    $sharedMbxKeptSav = if (-not $sharedMbxKeptSav) { 0 } else { [math]::Round($sharedMbxKeptSav, 2) }
+    $sharedMbxRemoveCat    = $sharedMbxCat - $sharedMbxDowngradeCat - $sharedMbxSwap.Users - $sharedMbxKeptCat
+    $sharedMbxRemoveSav    = [math]::Round($sharedMbxSav - $sharedMbxDowngradeSav - $sharedMbxSwap.Savings - $sharedMbxKeptSav, 2)
     # Sol (PR review): a trimmed CSV with NO 'All Tags' column carries no evidence for the
     # split, and absence of evidence must not classify every retained mailbox as removable.
     # When the column is absent the block renders ONE unsplit line under a neutral label.
@@ -2653,6 +2671,11 @@ function Export-OptimizationSummaryText {
     # 2026-11-08: the third part (020's Defender swap), rendered only when such a row exists.
     if ($sharedMbxTagsMeasured -and $sharedMbxSwap.Users -gt 0) {
         [void]$sb.AppendLine("    Shared mailbox -> Defender for Office 365 P1 add-on : $E$($sharedMbxSwap.Savings.ToString('N2'))  ($($sharedMbxSwap.Users) flagged)")
+    }
+    # Audit finding 12: the mailboxes 020 keeps (a retain or hold card) get their own line, with any money on their rows
+    # (a separately priced add-on claim), so the removal line above counts only what the Tier 1 line counts.
+    if ($sharedMbxTagsMeasured -and $sharedMbxKeptCat -gt 0) {
+        [void]$sb.AppendLine("    Shared mailbox retained or on hold (license kept) : $E$($sharedMbxKeptSav.ToString('N2'))  ($sharedMbxKeptCat flagged)")
     }
     [void]$sb.AppendLine("    ----------------------------------------")
     # $sharedMbxSav (the whole category) stays in the total -- B10 split the LABEL, not the money.

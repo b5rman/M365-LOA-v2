@@ -3234,7 +3234,7 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
         $txt | Should -Not -Match 'on a premium suite \(downgrade\)'
         $txt | Should -Match 'Total identified waste    : \S+666[.,]40'
     }
-    It 'CONTROL: with All Tags present but no NON_HUMAN_PREMIUM carrier the downgrade line is omitted and the removal line is the whole category' {
+    It 'CONTROL: with All Tags present but no NON_HUMAN_PREMIUM carrier the downgrade line is omitted and a HOLD carrier moves to the retained line (audit finding 12)' {
         $rows = @(
             (New-MockUserRow -UPN 'p1@c.com' -AnnualCost 120 -Savings 120 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=120.00')
             (New-MockUserRow -UPN 'p2@c.com' -AnnualCost 104 -Savings 0 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tags 'SHARED_MAILBOX_HOLD' -Breakdown '')
@@ -3243,7 +3243,9 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
         $r.Downgrade.Count | Should -Be 0
         $r.Remove.Count    | Should -Be 1
         $r.Remove[0] | Should -Match '120[.,]00'
-        $r.Remove[0] | Should -Match '\(2 flagged\)' -Because 'the removal line keeps the pre-B10 primary-category count, a HOLD carrier included'
+        # Until audit finding 12 the removal line counted the HOLD carrier too (2 flagged), which disagreed with the Tier 1 line:
+        # a held mailbox keeps its licence, so it now has the retained line and the removal line counts the one removable mailbox.
+        $r.Remove[0] | Should -Match '\(1 flagged\)' -Because 'a HOLD carrier keeps its licence and is not "no license needed"'
     }
 
     It 'the split is over the PRIMARY partition only: a NON_HUMAN_PREMIUM carrier on another primary enters neither line nor the total' {
@@ -7926,5 +7928,106 @@ Describe 'The executive summary converts its double amounts the .NET 10 way (Bug
         $frontline.Amount | Should -BeOfType ([decimal])
         $frontline.Amount | Should -Be 249.6d
         $frontline.Amount.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture) | Should -BeExactly '249.60'
+    }
+}
+
+
+# ================================================================
+# Audit finding 12 -- the COST ANALYSIS shared-mailbox lines agree with the Tier 1 line on what is removable
+# ================================================================
+# Cost Analysis printed "Shared mailbox (no license needed)" as the whole 'Shared Mailbox' category minus the premium
+# downgrades and the Defender swaps. That remainder still held 020's RETAIN and HOLD cards, which keep the licence and which
+# the Tier 1 line ("no license needed <50 GB") already leaves out, so the two sections counted different mailboxes. Those
+# cards now get a line of their own, with whatever money their rows carry. All parts are whole-row money, they add back to
+# the category sum, and Total identified waste is unchanged (the label moved, not the money). Synthetic data only.
+
+Describe 'Finding 12 -- Cost Analysis counts only the removable shared mailboxes on the removal line' {
+    BeforeAll {
+        function script:Get-F12Text {
+            param([array]$Rows, [string]$Stamp)
+            $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{}
+            $path = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $Stamp
+            , @(Get-Content $path)
+        }
+        function script:Get-F12Line {
+            param([string[]]$Lines, [string]$Pattern)
+            , @($Lines | Where-Object { $_ -match $Pattern })
+        }
+        # First money token on a line, culture-proof for figures under 1000.
+        function script:Get-F12Amount {
+            param([string]$Line)
+            $m = [regex]::Match($Line, '(\d+)[.,](\d{2})')
+            $m.Success | Should -BeTrue -Because "a money line must carry an amount: '$Line'"
+            (ConvertTo-StableDecimal $m.Groups[1].Value) + ((ConvertTo-StableDecimal $m.Groups[2].Value) / 100)
+        }
+        # One removal, one hold at 0, one retained mailbox with a separately priced add-on claim (50.00), one premium
+        # downgrade (146.40) and one Defender swap (Tier 2, 90.00), plus a Dormant control.
+        $script:f12Rows = @(
+            (New-MockUserRow -UPN 'remove@c.com' -AnnualCost 120 -Savings 120 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tier 1 `
+                -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=120.00')
+            (New-MockUserRow -UPN 'hold@c.com' -AnnualCost 120 -Savings 0 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tier 1 `
+                -Tags 'SHARED_MAILBOX_HOLD')
+            (New-MockUserRow -UPN 'retain@c.com' -AnnualCost 120 -Savings 50 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tier 2 `
+                -Tags 'SHARED_MAILBOX_RETAIN; INACTIVE_ADDON' -Breakdown 'INACTIVE_ADDON=50.00')
+            (New-MockUserRow -UPN 'premium@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tier 2 `
+                -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=146.40')
+            (New-MockUserRow -UPN 'swap@c.com' -AnnualCost 120 -Savings 90 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tier 2 `
+                -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=90.00')
+            (New-MockUserRow -UPN 'dorm@c.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' -Tags 'DORMANT' -Breakdown 'DORMANT=400.00')
+        )
+        $script:f12 = Get-F12Text -Rows $script:f12Rows -Stamp 'F12A'
+    }
+
+    It 'the removal line counts the one removable mailbox, as the Tier 1 line does' {
+        $remove = Get-F12Line $script:f12 'Shared mailbox \(no license needed\)\s*:'
+        $remove.Count | Should -Be 1
+        $remove[0] | Should -Match '\(1 flagged\)' -Because 'the hold and the retained mailbox keep their licence'
+        (Get-F12Amount $remove[0]) | Should -Be (120d)
+        $tier1 = Get-F12Line $script:f12 'Shared mailbox \(no license needed <50 GB\)'
+        $tier1.Count | Should -Be 1
+        $tier1[0] | Should -Match '\b1\b'
+    }
+
+    It 'the retained and held mailboxes have their own line, with their whole-row money' {
+        $kept = Get-F12Line $script:f12 'Shared mailbox retained or on hold \(license kept\)\s*:'
+        $kept.Count | Should -Be 1
+        $kept[0] | Should -Match '\(2 flagged\)'
+        (Get-F12Amount $kept[0]) | Should -Be (50d) -Because 'the add-on claim on the retained mailbox is shown, not dropped'
+    }
+
+    It 'the downgrade and the swap parts are unchanged and nothing is counted twice' {
+        $downgrade = Get-F12Line $script:f12 'Shared mailbox on a premium suite \(downgrade\)\s*:'
+        $downgrade.Count | Should -Be 1
+        $downgrade[0] | Should -Match '\(1 flagged\)'
+        (Get-F12Amount $downgrade[0]) | Should -Be (146.4d)
+        $swap = Get-F12Line $script:f12 'Shared mailbox -> Defender for Office 365 P1 add-on : '
+        $swap.Count | Should -Be 1
+        $swap[0] | Should -Match '\(1 flagged\)'
+        (Get-F12Amount $swap[0]) | Should -Be (90d)
+    }
+
+    It 'the four parts add back to the category sum and Total identified waste is the pre-split figure' {
+        # By hand: 120 + 0 + 50 + 146.40 + 90 = 406.40 for the category, plus Dormant 400 = 806.40.
+        $total = Get-F12Line $script:f12 'Total identified waste'
+        $total.Count | Should -Be 1
+        (Get-F12Amount $total[0]) | Should -Be (806.4d)
+        $parts = 120d + 0d + 50d + 146.4d + 90d
+        $parts | Should -Be (406.4d)
+    }
+
+    It 'a run with no retained or held mailbox prints no extra line' {
+        $rows = @($script:f12Rows | Where-Object { $_.'User Principal Name' -in 'remove@c.com', 'dorm@c.com' })
+        $text = Get-F12Text -Rows $rows -Stamp 'F12B'
+        (Get-F12Line $text 'retained or on hold').Count | Should -Be 0
+        (Get-F12Line $text 'Shared mailbox \(no license needed\)\s*:')[0] | Should -Match '\(1 flagged\)'
+    }
+
+    It 'only retained or held mailboxes: the removal line reads a measured 0 and the other line holds them' {
+        $rows = @($script:f12Rows | Where-Object { $_.'User Principal Name' -in 'hold@c.com', 'retain@c.com', 'dorm@c.com' })
+        $text = Get-F12Text -Rows $rows -Stamp 'F12C'
+        $remove = Get-F12Line $text 'Shared mailbox \(no license needed\)\s*:'
+        $remove[0] | Should -Match '\(0 flagged\)'
+        (Get-F12Amount $remove[0]) | Should -Be (0d)
+        (Get-F12Line $text 'retained or on hold')[0] | Should -Match '\(2 flagged\)'
     }
 }
