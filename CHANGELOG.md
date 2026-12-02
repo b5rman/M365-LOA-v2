@@ -6,6 +6,17 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- A Windows signal in the Microsoft 365 apps report stops the Windows licence removal from being priced
+
+- Before: the standalone Windows licence assessment (215) priced a removal when the activations report showed only Mac or mobile activations. It never read the Microsoft 365 apps report, so a user with Word on Windows and one Mac activation was booked at EUR 83.16 a year.
+
+- Now: an explicit `True` or `Yes` in the apps report's aggregate `Windows` column, or in any per-app `(Windows)` column, counts as Windows use, and 215 books nothing for that seat. It acts in the same veto as the Windows activation count and the Teams device "used Windows" signal. A missing column, `No`, `Unknown` or an absent report changes nothing, so a Mac-only seat with complete measured data is still priced.
+
+- Fewer Windows licence removals are booked; no figure goes up and nothing is added. No new permission, no new column, and the card text is unchanged. Synthetic data only; not tried against a live tenant.
+
+- Not changed: the Cloud PC, virtual desktop, prior-claim and pricing branches of 215. Still open: the apps report's Teams Windows column name is taken from the plan, and any `(Windows)` column matches.
+
+- Test gate: CI on the pull request at f4d41b2, 18,594 passed / 0 failed / 2 skipped of 18,596 tests across 106 files on both PowerShell 7.6 and 7.7, and the analyzer check passed. The CI seat sweep passed, but it is not evidence for this change: its worker sets the context fields from the grid and never builds them from the apps report. The 21 new tests in `tests/WindowsAppUsageVeto.Tests.ps1`, driven from a report row through the real context builder into the scenario, are the evidence, and 8 of 8 mutations were detected.
 ### Unreleased -- A licensing group's name is looked up by its id, and a device account in risk-based policy scope is told it needs Entra ID P2
 
 - Before: the name lookup for each assigning group sent no group id, so it could not return that group's name.
@@ -26,6 +37,17 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Test gate: CI on the pull request at 30af21d, 18,590 passed / 0 failed / 2 skipped of 18,592 tests across 106 files on both PowerShell 7.6 and 7.7, and the analyzer check passed. The CI seat sweep against master at cc61842 compared 435,660 synthetic seats: verdict PASS, 0 seats differing, 0 recommendations added, removed or changed; it does not run the summaries, the remediation plan or the reports, and it is not evidence for the new wording, which the tests cover. A mutation run on ae19c0b detected 11 of 11 mutations; the later commit changes comments and one dashboard guide sentence.
 
+### Unreleased -- Cost Analysis counts a retained or held shared mailbox on its own line, not as "no license needed"
+
+- Before: in the executive summary text, "Shared mailbox (no license needed)" was the whole Shared Mailbox category minus the premium downgrades and the Defender swaps. That remainder still held the retain and hold cards, which keep the license and which the Tier 1 line already leaves out, so the two sections counted different mailboxes.
+
+- Now: those cards are a fourth part of the same partition and print on their own line, "Shared mailbox retained or on hold (license kept)", with whatever money their rows carry, such as a separately priced add-on claim. The removal line counts only what the Tier 1 line counts. A premium-downgrade row that also carries a retain tag stays on the downgrade line. A trimmed CSV without the `All Tags` column still prints the one unsplit line.
+
+- Summary text only. Total identified waste is unchanged, and so are every per-user row, tag, tier, saving, subtotal and the CSV. A run with no retained or held shared mailbox prints exactly what it printed before. Synthetic data only; not tried against a live tenant.
+
+- Still open: a Shared Mailbox row with no removal tag still reads as removable, as before; the plan's neutral "not identified" part for such legacy rows is not added.
+
+- Test gate: CI on the pull request at 4e49090, 18,579 passed / 0 failed / 2 skipped of 18,581 tests across 105 files on both PowerShell 7.6 and 7.7, and the analyzer check passed. The CI seat sweep passed, but it never loads the summary engine and is not evidence for this change; the 6 new tests in `tests/SummaryEngine.Tests.ps1` are, and 7 of 7 mutations were detected. One existing test that pinned the old count, a hold counted as removable, now pins the corrected one.
 ### v0.9.238 -- The unassigned-licence pool counts only seats shown to be paid; a mailbox marker alone no longer books the inactive-mailbox route; assessments name a hold only when the evidence confirms one; every report is built from the selected audit run; with -RestorePrivacySetting the privacy close-out is verified; money figures no longer depend on the PowerShell version; card amounts are written the same way on every machine
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Booked money is lower in two places: the unassigned-licence pool counts only seats shown to be paid, and a licensed disabled account (not a shared or room mailbox) whose mailbox marker shows no hold that retains content is now reviewed at EUR 0.
