@@ -153,8 +153,9 @@ class UserContext {
     [int]$ODShared
     [int]$ODTotal
     [string]$ODIntensity
-    [object]$ODStorageMB
-    [int]$ODFileCount
+    [object]$ODStorageMB                      # rounded to 0.1 MB: a drive under 52,429 bytes reads 0 here. Scenario 256 (finding 26) decides on ODUsedBytes; the other readers still use this field
+    [Nullable[long]]$ODUsedBytes              # stored bytes from the matched usage row; null = not measured (no row, no column, a blank or invalid cell)
+    [Nullable[long]]$ODFileCount              # file count from the same row; null = not measured, 0 = a measured zero
 
     # â”€â”€ SharePoint metrics â”€â”€
     [int]$SPViewed

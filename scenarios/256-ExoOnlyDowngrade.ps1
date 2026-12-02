@@ -780,6 +780,60 @@
         # The Intune Plan 1 cost the Plan 2 comparison nets too: only where the primary figure is netted (a Zero or NoPrice card quotes no figure, an UNKNOWN one books nothing).
         $mamDeduction256 = if ($mamKind256 -eq 'Netted') { [decimal]$mamLeg256.MonthlyPrice } else { [decimal]0 }
 
+        # AUDIT FINDING 26 -- STORED ONEDRIVE DATA. A standalone Exchange plan carries no OneDrive, and the activity gate above reads file ACTIONS only: a drive nobody touched in the
+        # window can still hold years of files. Decided HERE, once, from the raw bytes and file count (Helpers' Get-LoaOneDriveStorageState; never the rounded ODStorageMB, which reads 0
+        # under 52,429 bytes) and from the licences that STAY: the survivor pool less the suite this scenario priced, plus the target (Get-LoaOneDriveSupplier).
+        #   Occupied:        booked only when a licence that stays supplies OneDrive at a stated capacity the measured bytes fit (equal fits). Files with unread bytes cannot be shown to fit.
+        #   SeatUnmeasured:  booked only when a licence that stays supplies at least the capacity of the suite being removed, and that capacity is exact: a "1 TB or more"
+        #                    suite (Office 365 E3 / E5, Microsoft 365 E3 / E5) may allow more than its floor, so on an unmeasured drive nothing that stays is shown to match it.
+        #   VerifiedEmpty:   nothing to protect; the card is master's bytes.
+        #   NoRow / FeedGap: the booking stands and the card says storage could not be verified (owner decision 2026-12-02).
+        # APPLIED below by joining $wouldBook256 and the confident arm's condition, like $mdoUnpricedNoSaving: no early return, no zeroing after the fact.
+        $odState256 = Get-LoaOneDriveStorageState -Ctx $ctx
+        $odStayPool256 = [System.Collections.Generic.List[string]]::new()
+        # EVERY entry spelled like the priced suite leaves the pool: an account listed with the same suite twice must not read the removed licence as its own keeper.
+        foreach ($odSku256 in $survivorPool256) {
+            if ($odSku256 -eq $userSuite) { continue }
+            [void]$odStayPool256.Add($odSku256)
+        }
+        [void]$odStayPool256.Add($targetSku)
+        $odKeeper256 = Get-LoaOneDriveSupplier -SkuList $odStayPool256 -SkuData $tenant.SkuData -DisabledPlans $disabledPlans256 -LicenseOffTokens $licenseOff256
+        $odKeeperSized256 = ($odKeeper256.State -eq 'Entitled' -and $null -ne $odKeeper256.CapacityBytes)
+        $odBlocked256 = $false
+        if ($odState256 -eq 'Occupied') {
+            # The null guard is load-bearing: a bare ($null -le capacity) is true.
+            $odBlocked256 = -not ($odKeeperSized256 -and $null -ne $ctx.ODUsedBytes -and $ctx.ODUsedBytes -le $odKeeper256.CapacityBytes)
+        } elseif ($odState256 -eq 'SeatUnmeasured') {
+            $odSource256 = Get-LoaOneDriveSupplier -SkuList @($userSuite) -SkuData $tenant.SkuData -DisabledPlans $disabledPlans256 -LicenseOffTokens $licenseOff256
+            $odBlocked256 = -not ($odKeeperSized256 -and $null -ne $odSource256.CapacityBytes -and -not $odSource256.CapacityIsFloor -and $odKeeper256.CapacityBytes -ge $odSource256.CapacityBytes)
+        }
+        # Own capitalised sentences (the bullet splitter). Bytes in the invariant culture; "files" only where a file count was measured, "stored data" where only the bytes are known.
+        $odNote256 = ""
+        if ($odBlocked256) {
+            $odFiles256 = if ($null -ne $ctx.ODFileCount -and $ctx.ODFileCount -gt 0) { Get-LoaCountPhrase -Count $ctx.ODFileCount -Singular 'file' } else { '' }
+            # Exact bytes, not GB as 010 / 040 / 125 print sizes: this card must be able to say "1 byte", which a rounded size shows as 0.
+            $odMeasured256 = if ($odState256 -ne 'Occupied' -and $null -ne $ctx.ODUsedBytes) {
+                " The OneDrive file count could not be read for this account, so stored data cannot be ruled out."
+            } elseif ($odState256 -ne 'Occupied') {
+                " OneDrive storage could not be read for this account, so stored data cannot be ruled out."
+            } elseif ($null -ne $ctx.ODUsedBytes -and $ctx.ODUsedBytes -gt 0) {
+                " This account's OneDrive holds $($ctx.ODUsedBytes.ToString('N0', [cultureinfo]::InvariantCulture)) $(if ($ctx.ODUsedBytes -eq 1) { 'byte' } else { 'bytes' })$(if ($odFiles256) { " in $odFiles256" } else { ' of stored data' })."
+            } elseif ($null -eq $ctx.ODUsedBytes) {
+                " This account's OneDrive holds $odFiles256, and the stored size could not be read."
+            } else {
+                " This account's OneDrive holds $odFiles256."
+            }
+            $odNote256 = "$odMeasured256 A standalone Exchange Online plan includes no OneDrive, and no license that stays on this account is shown to hold that data. Migrate or retain it before any change."
+        } elseif ($odState256 -eq 'Occupied') {
+            $odNote256 = " Another license on this account ($(Resolve-SkuFriendlyName $odKeeper256.SupplierSku)) keeps OneDrive for the data stored there."
+        }
+        # The disclosure is spliced into the confident arm's text only (also where the Intune leg then withholds that arm's figure); the review arm never carries it.
+        # An unmeasured drive that passes because a licence that stays is as large as the one removed carries the same sentence; the clause naming that licence is added
+        # further down ($odKeeperClause256), only where the card books.
+        $odDisclosure256 = if ($odState256 -eq 'NoRow' -or $odState256 -eq 'FeedGap' -or ($odState256 -eq 'SeatUnmeasured' -and -not $odBlocked256)) {
+            " OneDrive storage could not be verified for this account."
+        } else { "" }
+
         # FU-13: when a co-held licence is what released a netting, SAY SO (260's BF-162 rule) --
         # the card otherwise simply falls silent about a capability the standalone Exchange plan
         # demonstrably does not carry, and a reader cannot tell a considered release from a
@@ -990,11 +1044,18 @@
         #                   sentence of the review arm either), the reason in words.
         #   UNKNOWN:        Savings 0 at Review, no deduction on a guess, the figure only as a comparison sentence.
         $netBeforeMam256 = $netAnnualSave
-        $wouldBook256 = ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown)
+        $wouldBookBeforeOd256 = ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown)
+        # Audit finding 26: stored OneDrive data no remaining licence is shown to hold withholds the booking; $odZeroed256 marks the card that reason alone zeroes.
+        $odZeroed256 = ($wouldBookBeforeOd256 -and $odBlocked256)
+        $wouldBook256 = ($wouldBookBeforeOd256 -and -not $odBlocked256)
         if ($mamKind256 -eq 'Netted') { $netAnnualSave = [decimal]$mamLeg256.NetAnnual }
         elseif ($mamNoFigure256) { $netAnnualSave = [decimal]0 }
         # A card the evidence zeroes claims no licence; master's own zero cards (the unverified run, the desktop activation, the Cloud PC card) keep the stamp they have.
         $mamZeroed256 = ($wouldBook256 -and ($mamWithhold256 -or $mamNoFigure256))
+        # Audit finding 26: why an unmeasured drive does not stop THIS booking. Only on the card that books; a card the Intune leg leaves without a figure has no booking to explain.
+        $odKeeperClause256 = if ($odState256 -eq 'SeatUnmeasured' -and $wouldBook256 -and -not $mamZeroed256) {
+            " Another license that stays on this account ($(Resolve-SkuFriendlyName $odKeeper256.SupplierSku)) includes at least as much OneDrive storage as the one removed."
+        } else { "" }
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
@@ -1006,7 +1067,7 @@
         # already IS the "review this, no figure" shape (Savings 0, Confidence Review), so
         # reusing it keeps one code path for one meaning instead of a confident-branch text
         # that promises a saving the rec then does not book.
-        if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown) {
+        if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown -and -not $odBlocked256) {
             # Lane B (B2, round 2): an UNKNOWN read withholds the saving, so the figure is a comparison and carries no label the euro badge matches; the evidence sentence stands
             # before the closing sentence either way.
             $moneyTail256 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))"
@@ -1016,7 +1077,7 @@
             # gate-on card does not render "actions.  Potential". Gate-off stays a single
             # space before the money sentence (byte-identical to the pre-xref form once the
             # TrimStart undoes moneyTail256's baked-in leading space).
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$mamNote256$exoTeamsAddonNote ${e5Xref256}$($moneyTail256.TrimStart())"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$odNote256$odDisclosure256$odKeeperClause256$mamNote256$exoTeamsAddonNote ${e5Xref256}$($moneyTail256.TrimStart())"
             # a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone
             $rec.Savings = if ($mamWithhold256) { [decimal]0 } else { $netAnnualSave }; $rec.Confidence = if ($mamForcesReview256) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         } else {
@@ -1029,7 +1090,8 @@
             # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU. Lane B (B2, round 2): and none on a card the Intune leg zeroes with no figure (Zero / NoPrice):
             # its reason is in words, as on 255's and 260's, and a euro badge on it (the euro-badge extractor lifts this sentence) would put a figure where the owner's rule wants none. A card
             # master already writes at Savings 0 (this arm for a reason of its own: $wouldBook256 is false) keeps the sentence it always had.
-            $annualCostNote = if ($currentPrice -gt 0 -and -not ($wouldBook256 -and $mamNoFigure256)) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2', [cultureinfo]::InvariantCulture))." } else { "" }
+            # Audit finding 26: nor on a card the stored OneDrive data zeroes ($odZeroed256), for the same reason.
+            $annualCostNote = if ($currentPrice -gt 0 -and -not ($wouldBook256 -and $mamNoFigure256) -and -not $odZeroed256) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2', [cultureinfo]::InvariantCulture))." } else { "" }
             # BF-107 (cubic P2) -- the disclosure half of the carry above. Wording follows this
             # file's own $cpcUnknownNote: cause-neutral ("the licensing data available to this
             # audit"), since the spelling being absent from the catalogue is the observable
@@ -1048,11 +1110,14 @@
             # trailing space inside $e5Xref256 is the only separator ("actions. Annual…").
             # Gate-off keeps $annualCostNote's own leading space and the pre-xref bytes.
             $annualCostSplice256 = if ($e5Xref256 -and $annualCostNote) { $annualCostNote.TrimStart() } else { $annualCostNote }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$mamNoteNoFigure256$exoTeamsAddonNote${e5Xref256}$annualCostSplice256"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$odNote256$mamNoteNoFigure256$exoTeamsAddonNote${e5Xref256}$annualCostSplice256"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 
-        if ($mamZeroed256) { $rec.Metadata.Remove('FlaggedSkus') }
+        if ($mamZeroed256 -or $odZeroed256) { $rec.Metadata.Remove('FlaggedSkus') }
+        # Audit finding 26 (roadmap R1): a card that says "migrate or retain the data first" must not feed the Exchange-only remediation package (010's idiom; OutputWriter drops the
+        # tag from a row whose every card of it is marked and books nothing).
+        if ($odBlocked256) { $rec.Metadata['RemediationIneligible'] = $true }
 
         # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
         # Get-HoldDisclosure helper. Two structural reasons: (1) a CONFIRMED hold here is

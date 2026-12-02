@@ -1382,6 +1382,9 @@ BeforeAll {
         $c.SPTotal = 0; $c.ODTotal = 0
         $c.EmailTotal = 20; $c.HasAnyActivity = $true
         $c.HasArchiveMailbox = $false; $c.IsLitigationHold = [bool]$Hold; $c.ArchiveStatus = 'None'
+        # Audit finding 26: a MEASURED empty OneDrive, so these cards are the ones master writes (the class default is an account with no
+        # usage row, where a booked 256 card adds its storage disclosure sentence).
+        $c.ODUsage = [PSCustomObject]@{ 'Storage Used (Byte)' = '0'; 'File Count' = '0' }; $c.ODUsedBytes = 0; $c.ODFileCount = 0
         $c.MailboxSizeMB = 1000
         if ($Cpc) { $c.HasCpcEnterprise = $true }
         if ($Mdo) { $c.MdoCoverageNonBuiltIn = $true }
