@@ -10685,13 +10685,16 @@ function Get-LoaOneDriveStorageState {
                             whatever else the row lacks.
           VerifiedEmpty  -- a matched row with an explicit 0 in BOTH cells. The only state that
                             shows an empty drive.
-          SeatUnmeasured -- a matched row with both columns, one cell blank or invalid: this
-                            account's storage was not read, so stored data cannot be ruled out.
+          SeatUnmeasured -- a matched row that carries the bytes column and does not show an
+                            empty drive: the bytes cell is blank or invalid, or the bytes read 0
+                            and the file count is blank, invalid or has no column. Stored data
+                            cannot be ruled out for this account.
           NoRow          -- no usage row for the account. It does not show an empty drive (the row
                             may not have joined), and it does not show data either: by owner
                             decision (2026-12-02) a caller keeps its booking and discloses the gap.
-          FeedGap        -- the row lacks one of the two columns, so the report did not carry the
-                            measurement for anyone: treated like NoRow.
+          FeedGap        -- the row has no bytes column (and no positive file count), so the
+                            report carried no storage measurement for anyone: treated like NoRow.
+                            A missing File Count column alone is never a feed gap.
         The row is read as Build-UserContext sets it (an object) or as the seat sweep sets it (a
         dictionary). A null context reads 'NoRow'. Never throws.
     #>
@@ -10702,10 +10705,9 @@ function Get-LoaOneDriveStorageState {
     if (($null -ne $bytes -and $bytes -gt 0) -or ($null -ne $files -and $files -gt 0)) { return 'Occupied' }
     $row = $Ctx.ODUsage
     if (-not $row) { return 'NoRow' }
-    foreach ($column in 'Storage Used (Byte)', 'File Count') {
-        $present = if ($row -is [System.Collections.IDictionary]) { $row.Contains($column) } else { $null -ne $row.PSObject.Properties[$column] }
-        if (-not $present) { return 'FeedGap' }
-    }
+    $bytesColumn = if ($row -is [System.Collections.IDictionary]) { $row.Contains('Storage Used (Byte)') } else { $null -ne $row.PSObject.Properties['Storage Used (Byte)'] }
+    if (-not $bytesColumn) { return 'FeedGap' }
+    # From here the bytes are 0 or unread. A null file count covers a blank cell, an invalid one and a missing column alike.
     if ($null -eq $bytes -or $null -eq $files) { return 'SeatUnmeasured' }
     return 'VerifiedEmpty'
 }
@@ -10720,9 +10722,10 @@ function Get-LoaOneDriveSupplier {
         to judge -- for a swap, the licences that STAY (the removed one and every licence an
         earlier card claims left out) plus the target -- so the answer is about entitlement, never
         about what the drive holds or was allocated.
-          Entitled -- a licence whose catalogue profile states a OneDrive allowance other than
-                      'None', or whose own row carries a SharePoint plan, with at least one of
-                      its SharePoint plans not switched off ON THAT LICENCE (-LicenseOffTokens,
+          Entitled -- a licence whose own catalogue row carries a SharePoint plan (and whose
+                      profile does not say 'None'), with at least one of those plans not
+                      switched off ON THAT LICENCE; a plan the row carries only through another
+                      (Get-LoaCarriedRowTokens) is off when its carrier is (-LicenseOffTokens,
                       the user's UserLicenseOffTokensMap entry; without it the flat
                       -DisabledPlans set, which takes the plan off every licence).
           Absent   -- every licence is known to supply none: a standalone Exchange Online plan,
@@ -10775,7 +10778,10 @@ function Get-LoaOneDriveSupplier {
             continue
         }
         $off = if ($perLicence) { if ($LicenseOffTokens.Contains($held)) { @($LicenseOffTokens[$held]) } else { @() } } else { @($DisabledPlans) }
-        if (@($ownPlans | Where-Object { $off -notcontains $_ }).Count -eq 0) { continue }
+        # SharePoint (Plan 1) coverage on an E3-class row rides on its Plan 2 plan: with the carrier off, the carried token is off too.
+        $carried = Get-LoaCarriedRowTokens
+        $livePlans = @($ownPlans | Where-Object { $off -notcontains $_ -and -not ($carried.ContainsKey($_) -and $ownPlans -contains $carried[$_] -and $off -contains $carried[$_]) })
+        if ($livePlans.Count -eq 0) { continue }
         $capacity = if ($label -and $capacityByLabel.ContainsKey($label)) { $capacityByLabel[$label] } else { $null }
         if ($result.State -ne 'Entitled' -or ($null -ne $capacity -and ($null -eq $result.CapacityBytes -or $capacity -gt $result.CapacityBytes))) {
             $result.State = 'Entitled'; $result.SupplierSku = $held; $result.CapacityBytes = $capacity

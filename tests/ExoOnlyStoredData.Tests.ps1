@@ -46,7 +46,7 @@ BeforeAll {
     function script:Invoke-OdSeat {
         param(
             [string]$Skus = 'STANDARDPACK', [object]$UsageRow, [int]$FilesViewed = 0, [string]$Upn = $script:odUpn,
-            [hashtable]$LicenseOff, [object[]]$ExtraRecs = @()
+            [hashtable]$LicenseOff, [object[]]$ExtraRecs = @(), [switch]$Only256
         )
         $reports = @{
             activeUserDetail = @([PSCustomObject]@{ 'User Principal Name' = $Upn; 'Is Deleted' = 'False' })
@@ -59,12 +59,12 @@ BeforeAll {
         $lookups.Activations = @{}
         # Every held licence has its Teams plans switched off, as on a seat that was never given Teams: with Teams entitled, 090's
         # no-Teams swap books first and 256 stands down, so the email-only route is not the one under test.
-        $off = @{}; foreach ($held in ($Skus -split ';')) { $off[$held] = @('TEAMS1', 'TEAMS_EXPLORATORY', 'MCOSTANDARD') }
+        $off = @{}; foreach ($held in @($Skus -split ';' | Where-Object { $_ })) { $off[$held] = @('TEAMS1', 'TEAMS_EXPLORATORY', 'MCOSTANDARD') }
         if ($LicenseOff) { foreach ($key in $LicenseOff.Keys) { $off[$key] = @($off[$key]) + @($LicenseOff[$key]) | Where-Object { $_ } } }
         $offMap = @{}; foreach ($key in $off.Keys) { $offMap[$key] = [System.Collections.Generic.HashSet[string]]::new([string[]]@($off[$key]), [StringComparer]::OrdinalIgnoreCase) }
         $inv = @{
             LkpUserObj = @{ $Upn = [PSCustomObject]@{ DisplayName = 'Test User'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true } }
-            UserLicenseMap = @{ $Upn = $Skus }; UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{ $Upn = $offMap }
+            UserLicenseMap = $(if ($Skus) { @{ $Upn = $Skus } } else { @{} }); UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{ $Upn = $offMap }
             LkpSignIn = @{ $Upn = @{ lastSignInDateTime = [datetime]::UtcNow.AddDays(-2).ToString('o'); lastNonInteractiveSignInDateTime = $null } }; SignInDataLoaded = $true
             LkpMailboxType = @{ $Upn = 'UserMailbox' }; LkpLitigationHold = @{}; LkpArchiveStatus = @{ $Upn = 'None' }
             LkpAutoExpandingArchive = @{}; LkpForwardingTarget = @{}; LkpDeliverAndForward = @{}
@@ -84,7 +84,9 @@ BeforeAll {
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{ $Upn = $offMap }; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
             Lookups = @{ Activations = @{} }
         }
-        $recs = @(Invoke-Scenarios -Scenarios $script:odScenarios -Context $ctx -TenantContext $tenant) + @($ExtraRecs)
+        # -Only256: scenario 256 with no earlier card, for a stack whose second suite 070 would otherwise book for removal.
+        $run = if ($Only256) { @($script:odScenarios | Where-Object { $_.Tag -eq $script:odTag }) } else { $script:odScenarios }
+        $recs = @(Invoke-Scenarios -Scenarios $run -Context $ctx -TenantContext $tenant) + @($ExtraRecs)
         $row = Build-UserRow -Context $ctx -Recommendations ([Recommendation[]]$recs) -PrimaryCategory (Get-PrimaryCategory -Results ([Recommendation[]]$recs)) -SkuInventoryData $inv
         @{ Ctx = $ctx; Recs = $recs; Row = $row; Card = @($recs | Where-Object { $_.Tag -eq $script:odTag }) }
     }
@@ -295,15 +297,24 @@ Describe 'Finding 26 -- Get-LoaOneDriveStorageState names what the usage row est
         Get-LoaOneDriveStorageState -Ctx (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes $Bytes -Files $Files)).Ctx | Should -BeExactly $State
     }
 
-    It 'reads a missing row as NoRow and a missing column as FeedGap' {
+    It 'reads a missing row as NoRow' {
         Get-LoaOneDriveStorageState -Ctx (Invoke-OdSeat).Ctx | Should -BeExactly 'NoRow'
-        Get-LoaOneDriveStorageState -Ctx (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes $null)).Ctx | Should -BeExactly 'FeedGap'
-        Get-LoaOneDriveStorageState -Ctx (Invoke-OdSeat -UsageRow (New-OdUsageRow -Files $null)).Ctx | Should -BeExactly 'FeedGap'
     }
 
-    It 'keeps positive evidence beside a missing column' {
-        Get-LoaOneDriveStorageState -Ctx (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes $null -Files '2')).Ctx | Should -BeExactly 'Occupied'
-        Get-LoaOneDriveStorageState -Ctx (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes '5' -Files $null)).Ctx | Should -BeExactly 'Occupied'
+    # $null leaves the column out of the row. Only a row without the BYTES column is a feed gap.
+    It 'a row with <Label> is <State>' -ForEach @(
+        @{ Label = 'no bytes column, files 0'; Bytes = $null; Files = '0'; State = 'FeedGap' }
+        @{ Label = 'no bytes column, files blank'; Bytes = $null; Files = ''; State = 'FeedGap' }
+        @{ Label = 'neither column'; Bytes = $null; Files = $null; State = 'FeedGap' }
+        @{ Label = 'no bytes column, files positive'; Bytes = $null; Files = '2'; State = 'Occupied' }
+        @{ Label = 'positive bytes, no file count column'; Bytes = '5'; Files = $null; State = 'Occupied' }
+        @{ Label = 'zero bytes, no file count column'; Bytes = '0'; Files = $null; State = 'SeatUnmeasured' }
+        @{ Label = 'blank bytes, no file count column'; Bytes = ''; Files = $null; State = 'SeatUnmeasured' }
+        @{ Label = 'malformed bytes, no file count column'; Bytes = '1,024'; Files = $null; State = 'SeatUnmeasured' }
+        @{ Label = 'negative bytes, no file count column'; Bytes = '-1'; Files = $null; State = 'SeatUnmeasured' }
+        @{ Label = 'overflowing bytes, no file count column'; Bytes = '9223372036854775808'; Files = $null; State = 'SeatUnmeasured' }
+    ) {
+        Get-LoaOneDriveStorageState -Ctx (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes $Bytes -Files $Files)).Ctx | Should -BeExactly $State
     }
 
     It 'reads a hand-built row the same way (the seat sweep sets a dictionary)' {
@@ -359,9 +370,19 @@ Describe 'Finding 26 -- Get-LoaOneDriveSupplier names the licence that supplies 
         # Off on another licence only: this one still supplies.
         $r = Get-LoaOneDriveSupplier -SkuList @('DESKLESSPACK') -SkuData $script:odSkuData -LicenseOffTokens @{ SPE_F1 = @('SHAREPOINTDESKLESS') }
         $r.State | Should -BeExactly 'Entitled'
-        # Microsoft 365 E3 lists two SharePoint tokens; one live token still supplies.
+        # Microsoft 365 E3's row lists two SharePoint tokens for its one SharePoint (Plan 2) plan: both off supplies none.
         $r = Get-LoaOneDriveSupplier -SkuList @('SPE_E3') -SkuData $script:odSkuData -LicenseOffTokens @{ SPE_E3 = @('SHAREPOINTSTANDARD', 'SHAREPOINTENTERPRISE') }
         $r.State | Should -BeExactly 'Absent'
+    }
+
+    It 'the Plan 2 plan switched off takes the Plan 1 coverage it carries with it' {
+        @($script:odSkuData.SuiteIncludes['SPE_E3'] | Where-Object { $_ -like 'SHAREPOINT*' }) | Should -Be @('SHAREPOINTSTANDARD', 'SHAREPOINTENTERPRISE')
+        (Get-LoaOneDriveSupplier -SkuList @('SPE_E3') -SkuData $script:odSkuData -DisabledPlans @('SHAREPOINTENTERPRISE')).State | Should -BeExactly 'Absent'
+        (Get-LoaOneDriveSupplier -SkuList @('SPE_E3') -SkuData $script:odSkuData -LicenseOffTokens @{ SPE_E3 = @('SHAREPOINTENTERPRISE') }).State | Should -BeExactly 'Absent'
+        # The carried token alone named off leaves the carrying plan live (control).
+        $r = Get-LoaOneDriveSupplier -SkuList @('SPE_E3') -SkuData $script:odSkuData -DisabledPlans @('SHAREPOINTSTANDARD')
+        $r.State | Should -BeExactly 'Entitled'
+        $r.CapacityBytes | Should -Be $script:odOneTb
     }
 
     It 'a licence the catalogue cannot place is Unknown, never Entitled' {
@@ -440,13 +461,41 @@ Describe 'Finding 26 -- 256 books the Exchange-only move only when the stored On
         ([regex]::Matches($seat.Card[0].Text, [regex]::Escape($script:odDisclosure))).Count | Should -Be 1
     }
 
-    It 'a usage row without the <Column> column keeps the booking and discloses the gap' -ForEach @(
-        @{ Column = 'bytes'; Bytes = $null; Files = '0' }
-        @{ Column = 'file count'; Bytes = '0'; Files = $null }
+    It 'a usage row without the bytes column keeps the booking and discloses the gap (files <Files>)' -ForEach @(
+        @{ Files = '0' }
+        @{ Files = $null }
     ) {
-        $seat = Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes $Bytes -Files $Files)
+        $seat = Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes $null -Files $Files)
         Assert-OdBooked -Seat $seat
         $seat.Card[0].Text | Should -Match ([regex]::Escape($script:odDisclosure))
+    }
+
+    It 'a row without the file count column withholds on <Label>' -ForEach @(
+        @{ Label = 'zero bytes'; Bytes = '0'; Words = 'The OneDrive file count could not be read for this account' }
+        @{ Label = 'blank bytes'; Bytes = ''; Words = 'OneDrive storage could not be read for this account' }
+        @{ Label = 'malformed bytes'; Bytes = '1,024'; Words = 'OneDrive storage could not be read for this account' }
+        @{ Label = 'negative bytes'; Bytes = '-1'; Words = 'OneDrive storage could not be read for this account' }
+        @{ Label = 'overflowing bytes'; Bytes = '9223372036854775808'; Words = 'OneDrive storage could not be read for this account' }
+    ) {
+        $seat = Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes $Bytes -Files $null)
+        Assert-OdWithheld -Seat $seat
+        $seat.Card[0].Text | Should -Match ([regex]::Escape($Words))
+    }
+
+    It 'words what was not read: the file count beside zero bytes, the storage beside unread bytes' {
+        $filesUnread = (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes '0' -Files '')).Card[0].Text
+        $filesUnread | Should -Match 'The OneDrive file count could not be read for this account'
+        $filesUnread | Should -Not -Match 'OneDrive storage could not be read'
+        (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes '' -Files '0')).Card[0].Text | Should -Match 'OneDrive storage could not be read for this account'
+    }
+
+    It 'says "1 byte" and "2 bytes"' {
+        (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes '1' -Files '0')).Card[0].Text | Should -Match 'holds 1 byte of stored data\.'
+        (Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes '2' -Files '0')).Card[0].Text | Should -Match 'holds 2 bytes of stored data\.'
+    }
+
+    It 'a suite the account holds twice is not its own remaining supplier' {
+        Assert-OdWithheld -Seat (Invoke-OdSeat -Skus 'STANDARDPACK;STANDARDPACK' -UsageRow (New-OdUsageRow -Bytes '1000' -Files '2'))
     }
 
     It 'a verified empty drive carries no disclosure' {
@@ -490,9 +539,14 @@ Describe 'Finding 26 -- a licence that stays can hold the data' {
         $seat.Card[0].Text | Should -Match 'Microsoft 365 F3\) keeps OneDrive'
     }
 
+    # Office 365 F3 and Microsoft 365 F1 (2 GB each): no earlier card books either for removal, so BOTH stay. 3 GiB lies between one allowance and their sum.
     It 'two remaining 2 GB suppliers do not add up to hold 3 GB' {
-        $seat = Invoke-OdSeat -Skus 'STANDARDPACK;DESKLESSPACK;SPE_F1' -UsageRow (New-OdUsageRow -Bytes '3221225472' -Files '2')
-        Assert-OdWithheld -Seat $seat -RowSavings (@($seat.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' })[0].Savings)
+        $seat = Invoke-OdSeat -Skus 'STANDARDPACK;DESKLESSPACK;M365_F1' -UsageRow (New-OdUsageRow -Bytes '3221225472' -Files '2')
+        @($seat.Recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'no card claims a licence, so both suppliers are in the pool'
+        foreach ($sku in 'DESKLESSPACK', 'M365_F1') { (Get-LoaOneDriveSupplier -SkuList @($sku) -SkuData $script:odSkuData).CapacityBytes | Should -Be $script:odTwoGb }
+        Assert-OdWithheld -Seat $seat
+        # Control: the same stack holds what one allowance holds.
+        Assert-OdBooked -Seat (Invoke-OdSeat -Skus 'STANDARDPACK;DESKLESSPACK;M365_F1' -UsageRow (New-OdUsageRow -Bytes "$script:odTwoGb" -Files '2'))
     }
 
     It 'a remaining supplier with its SharePoint plan switched off holds nothing' {
@@ -505,6 +559,23 @@ Describe 'Finding 26 -- a licence that stays can hold the data' {
 
     It 'an unmeasured drive needs a remaining supplier as large as the suite being removed' {
         Assert-OdWithheld -Seat (Invoke-OdSeat -Skus 'STANDARDPACK;DESKLESSPACK' -UsageRow (New-OdUsageRow -Bytes '' -Files '0'))
+    }
+
+    # Beside a second 1 TB suite, 070 books the Office 365 E1 itself for removal in the full run, so this arm is driven with 256 alone.
+    It 'an unmeasured drive beside a remaining supplier of the SAME capacity books, and says storage was not read' {
+        $seat = Invoke-OdSeat -Only256 -Skus 'STANDARDPACK;O365_BUSINESS_ESSENTIALS' -UsageRow (New-OdUsageRow -Bytes '' -Files '0')
+        (Get-LoaOneDriveSupplier -SkuList @('STANDARDPACK') -SkuData $script:odSkuData).CapacityBytes | Should -Be (Get-LoaOneDriveSupplier -SkuList @('O365_BUSINESS_ESSENTIALS') -SkuData $script:odSkuData).CapacityBytes
+        Assert-OdBooked -Seat $seat
+        $text = $seat.Card[0].Text
+        $text | Should -Match ([regex]::Escape(" $script:odDisclosure Another license that stays on this account (Microsoft 365 Business Basic) includes at least as much OneDrive storage as the one removed. "))
+        $text | Should -Not -Match 'the data stored there|holds \d'
+    }
+
+    It 'the same seat in the full run is withheld: 070 books the Office 365 E1 for removal, so the second suite is the one priced' {
+        $seat = Invoke-OdSeat -Skus 'STANDARDPACK;O365_BUSINESS_ESSENTIALS' -UsageRow (New-OdUsageRow -Bytes '' -Files '0')
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Savings | Should -Be 0
+        $seat.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
     }
 
     It 'a remaining licence the catalogue cannot place holds nothing' {
@@ -557,11 +628,30 @@ Describe 'Finding 26 -- the withheld card alone enters no remediation package' {
     }
 }
 
-Describe 'Finding 26 -- the other readers of the file count are unchanged' {
-    It 'an unmeasured count reads as no files for 155 and 170 (-gt 0 is false on null)' {
-        $ctx = [UserContext]::new()
-        ($ctx.ODFileCount -gt 0) | Should -BeFalse
-        $ctx.ODFileCount = 3
-        ($ctx.ODFileCount -gt 0) | Should -BeTrue
+Describe 'Finding 26 -- 155 and 170 read an unmeasured file count as no count' {
+    # 170: a licensed account at 960 GB of OneDrive. 155: an unlicensed account with 5 MB left behind.
+    It '170 names the files only for a positive count (file cell <Files>)' -ForEach @(
+        @{ Files = ''; Want = $null }
+        @{ Files = '0'; Want = $null }
+        @{ Files = '3'; Want = '3 files stored' }
+    ) {
+        $seat = Invoke-OdSeat -UsageRow (New-OdUsageRow -Bytes '1030792151040' -Files $Files)
+        $card = @($seat.Recs | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' })
+        $card.Count | Should -Be 1
+        if ($Want) { $card[0].Text | Should -Match ([regex]::Escape($Want)) } else { $card[0].Text | Should -Not -Match 'files? stored' }
+    }
+
+    It '155 names the files only for a positive count (file cell <Files>)' -ForEach @(
+        @{ Files = ''; Want = $null }
+        @{ Files = '0'; Want = $null }
+        @{ Files = '3'; Want = '(3 files)' }
+    ) {
+        $seat = Invoke-OdSeat -Skus '' -UsageRow (New-OdUsageRow -Bytes '5242880' -Files $Files)
+        $seat.Ctx.IsLicensed | Should -BeFalse
+        $card = @($seat.Recs | Where-Object { $_.Tag -in 'UNLICENSED_DATA', 'UNLICENSED_OD_DATA' })
+        $card.Count | Should -BeGreaterThan 0
+        $text = @($card | ForEach-Object { $_.Text }) -join ' '
+        $text | Should -Match '5 MB'
+        if ($Want) { $text | Should -Match ([regex]::Escape($Want)) } else { $text | Should -Not -Match '\(\d* ?files?\)' }
     }
 }

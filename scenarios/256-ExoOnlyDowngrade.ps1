@@ -782,7 +782,7 @@
 
         # AUDIT FINDING 26 -- STORED ONEDRIVE DATA. A standalone Exchange plan carries no OneDrive, and the activity gate above reads file ACTIONS only: a drive nobody touched in the
         # window can still hold years of files. Decided HERE, once, from the raw bytes and file count (Helpers' Get-LoaOneDriveStorageState; never the rounded ODStorageMB, which reads 0
-        # under 52,429 bytes) and from the licences that STAY: the survivor pool less one instance of the suite this scenario priced, plus the target (Get-LoaOneDriveSupplier).
+        # under 52,429 bytes) and from the licences that STAY: the survivor pool less the suite this scenario priced, plus the target (Get-LoaOneDriveSupplier).
         #   Occupied:        booked only when a licence that stays supplies OneDrive at a stated capacity the measured bytes fit (equal fits). Files with unread bytes cannot be shown to fit.
         #   SeatUnmeasured:  booked only when a licence that stays supplies at least the capacity of the suite being removed.
         #   VerifiedEmpty:   nothing to protect; the card is master's bytes.
@@ -790,9 +790,9 @@
         # APPLIED below by joining $wouldBook256 and the confident arm's condition, like $mdoUnpricedNoSaving: no early return, no zeroing after the fact.
         $odState256 = Get-LoaOneDriveStorageState -Ctx $ctx
         $odStayPool256 = [System.Collections.Generic.List[string]]::new()
-        $odSuiteDropped256 = $false
+        # EVERY entry spelled like the priced suite leaves the pool: an account listed with the same suite twice must not read the removed licence as its own keeper.
         foreach ($odSku256 in $survivorPool256) {
-            if (-not $odSuiteDropped256 -and $odSku256 -eq $userSuite) { $odSuiteDropped256 = $true; continue }
+            if ($odSku256 -eq $userSuite) { continue }
             [void]$odStayPool256.Add($odSku256)
         }
         [void]$odStayPool256.Add($targetSku)
@@ -810,21 +810,29 @@
         $odNote256 = ""
         if ($odBlocked256) {
             $odFiles256 = if ($null -ne $ctx.ODFileCount -and $ctx.ODFileCount -gt 0) { Get-LoaCountPhrase -Count $ctx.ODFileCount -Singular 'file' } else { '' }
-            $odMeasured256 = if ($odState256 -ne 'Occupied') {
+            # Exact bytes, not GB as 010 / 040 / 125 print sizes: this card must be able to say "1 byte", which a rounded size shows as 0.
+            $odMeasured256 = if ($odState256 -ne 'Occupied' -and $null -ne $ctx.ODUsedBytes) {
+                " The OneDrive file count could not be read for this account, so stored data cannot be ruled out."
+            } elseif ($odState256 -ne 'Occupied') {
                 " OneDrive storage could not be read for this account, so stored data cannot be ruled out."
             } elseif ($null -ne $ctx.ODUsedBytes -and $ctx.ODUsedBytes -gt 0) {
-                " This account's OneDrive holds $($ctx.ODUsedBytes.ToString('N0', [cultureinfo]::InvariantCulture)) bytes$(if ($odFiles256) { " in $odFiles256" } else { ' of stored data' })."
+                " This account's OneDrive holds $($ctx.ODUsedBytes.ToString('N0', [cultureinfo]::InvariantCulture)) $(if ($ctx.ODUsedBytes -eq 1) { 'byte' } else { 'bytes' })$(if ($odFiles256) { " in $odFiles256" } else { ' of stored data' })."
             } elseif ($null -eq $ctx.ODUsedBytes) {
                 " This account's OneDrive holds $odFiles256, and the stored size could not be read."
             } else {
                 " This account's OneDrive holds $odFiles256."
             }
             $odNote256 = "$odMeasured256 A standalone Exchange Online plan includes no OneDrive, and no license that stays on this account is shown to hold that data. Migrate or retain it before any change."
-        } elseif ($odState256 -eq 'Occupied' -or $odState256 -eq 'SeatUnmeasured') {
+        } elseif ($odState256 -eq 'Occupied') {
             $odNote256 = " Another license on this account ($(Resolve-SkuFriendlyName $odKeeper256.SupplierSku)) keeps OneDrive for the data stored there."
         }
-        # The disclosure rides the booked card only: a card that books nothing needs no caveat on its figure.
-        $odDisclosure256 = if ($odState256 -eq 'NoRow' -or $odState256 -eq 'FeedGap') { " OneDrive storage could not be verified for this account." } else { "" }
+        # The disclosure is spliced into the confident arm's text only (also where the Intune leg then withholds that arm's figure); the review arm never carries it.
+        # An unmeasured drive that books because a licence that stays is as large as the one removed says so, and never speaks of measured data.
+        $odDisclosure256 = if ($odState256 -eq 'NoRow' -or $odState256 -eq 'FeedGap') {
+            " OneDrive storage could not be verified for this account."
+        } elseif ($odState256 -eq 'SeatUnmeasured' -and -not $odBlocked256) {
+            " OneDrive storage could not be verified for this account. Another license that stays on this account ($(Resolve-SkuFriendlyName $odKeeper256.SupplierSku)) includes at least as much OneDrive storage as the one removed."
+        } else { "" }
 
         # FU-13: when a co-held licence is what released a netting, SAY SO (260's BF-162 rule) --
         # the card otherwise simply falls silent about a capability the standalone Exchange plan
