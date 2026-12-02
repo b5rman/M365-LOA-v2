@@ -1,12 +1,14 @@
 # Changelog
 
-Current: **v0.9.239**
+Current: **v0.9.240**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The LOA needs PowerShell 7.7; older versions stop with a message
+### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
+
+- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Every machine that runs the LOA needs PowerShell 7.7 before it takes this release: older versions stop with a message. Booked money can only go down, in one place: an Exchange-only move is no longer booked where the account's stored OneDrive data is shown not to fit a license that stays, or its size cannot be read from a usage row that exists. An account with no usage row, or a report with no storage column, keeps its booking and the card says the storage could not be verified.
 
 - Before: the README said PowerShell 7.0 or later, and the LOA ran on 7.6. On PowerShell 7.7 (.NET 11) a double converts to a decimal exactly, so a money figure that passes through a double can read differently on a different PowerShell, and the tests ran on both versions.
 
@@ -15,10 +17,6 @@ Pester test count the change was gated on. The current release is summarised in
 - The app registration setup script, which a customer's Global Administrator runs once, is unchanged: it still runs on Windows PowerShell 5.1 as well as PowerShell 7.
 
 - No figure, tag, card or permission changes on PowerShell 7.7. The tests run on PowerShell 7.7 only: one test job instead of two, which the CI machine provisions itself (the official release, its SHA-256 and Microsoft's signature checked), so the machine's own PowerShell does not matter for CI. On PowerShell 7.6 many test files now stop on the version check; run the suite on 7.7.
-
-- Test gate: CI on the pull request at ff23e9b, run on PowerShell 7.7.0 / .NET 11.0.0 (the job asserts it): 18,762 passed / 0 failed / 2 skipped of 18,764 tests across 108 files, and the analyzer check passed (120 files, 0 errors). New pins in `tests/RepoLayout.Tests.ps1` and `tests/CiChangeScope.Tests.ps1` hold the version check as the first statement of each script (read from the syntax tree, so a comment or a string cannot satisfy it), the message, the setup script's exclusion and the single test workflow; 14 of 14 mutations were detected, and the pin against a dynamic-parameter block fails without its clause. Not tried on a consultant's machine.
-
-### Unreleased -- An Exchange-only move is booked only when the account's stored OneDrive data is safe
 
 - Before: the Exchange-only assessment (256) booked the move of an email-only account to a standalone Exchange plan, which carries no OneDrive, after checking only file actions. A drive nobody touched in the reporting period can still hold years of files, and the stored size was shown rounded to 0.1 MB, so a small occupied drive read as zero.
 
@@ -32,7 +30,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Still open: the booked case for an unread size is not reached when every other assessment runs, because the duplicate-license or the E3-to-E1 assessment claims one suite first; the CSV size column still shows a very large figure for an overflowing byte cell; capacity is the catalogue's nominal allowance, not the account's allocated quota (finding 38); the other assessments still read the rounded size.
 
-- Test gate: CI on the pull request at d603719, 18,760 passed / 0 failed / 2 skipped of 18,762 tests across 108 files on both PowerShell 7.6 and 7.7, and the analyzer check passed (120 files, 0 errors). 141 new tests in `tests/ExoOnlyStoredData.Tests.ps1`, driven from usage-report rows through the real context builder into the scenario, the row, the CSV and the remediation plan; 36 of 36 mutations detected. The CI seat sweep does not call the context builder, so the grid sets the new fields directly: the sweep covers 256's decisions, and the direct tests cover the parser and the report join. An independent review on API credits found six blocking items over two heads, all fixed; the last range was approved.
+- **Verified at release scale.** Tests: 18,762 passed, 0 failed, 2 skipped of 18,764 across 108 files, run on PowerShell 7.7.0 / .NET 11.0.0 (the one test job; it asserts the version); the analyzer reports 120 files, 0 errors. The seat sweep over 444,752 synthetic cases, run against the previous release (v0.9.239), gave PASS: 10,014 cases differ; no total is higher and 822 are lower (EUR 212,052.96 in all), all of them Exchange-only moves no longer booked because the stored OneDrive data is not shown to be safe (the plan's example, Office 365 E1 with 50 GB stored, goes from EUR 62.40 to EUR 0). The Business Premium and Purview waste assessment adds 408 cards on the same seats, the never-activated assessment changes wording only (708 cards), and the remaining differences are the disclosure sentence on booked cards. No total is above the account's licence cost, the compliance cost total and the licence cost total are unchanged, and no new pair of removal claims appears. The sweep does not run the summaries, the remediation plan or the reports, and it never builds an account's context from the usage report, so the parser and the report join are covered by the direct tests, not by the sweep. Known, and the same as on v0.9.239: the licence ledger finds 1,516 cases, none new, in which two assessments together book more than the licences they name cost; and a guest whose mailbox type was not established and who has never signed in, is dormant or is disabled can still have a Teams Rooms licence put forward by the sign-in based assessments.
+
 ### v0.9.239 -- Cost Analysis counts a retained or held shared mailbox on its own line; a Windows signal in the Microsoft 365 apps report stops a Windows licence removal from being priced; a licensing group's name is looked up by its id; a device account in risk-based policy scope is told it needs Entra ID P2
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Booked money can only go down, in one place: a standalone Windows licence removal is no longer booked for a seat whose Microsoft 365 apps report shows Windows use. The other changes are summary text, a name lookup and wording.

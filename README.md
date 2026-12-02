@@ -571,7 +571,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.239**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.240**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
