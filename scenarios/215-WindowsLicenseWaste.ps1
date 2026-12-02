@@ -247,6 +247,10 @@
             if (-not $hasActivationData) { $hasActivationData = ($ctx.TeamsPlatStr -ne '') }
         }
 
+        # A Windows signal in the M365 apps report (Word on Windows, the aggregate Windows column) is Windows use
+        # the activations report may not show, so it vetoes too. It only vetoes: its absence proves nothing.
+        if ($ctx.HasWindowsAppUsage) { $usesWindows = $true }
+
         if (-not $hasActivationData -or $usesWindows -or -not $usesMacOrMobile) { return $null }
 
         $winSku = ($ctx.SkuList | Where-Object { $_ -in $windowsStandaloneSkus } |
