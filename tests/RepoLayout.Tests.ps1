@@ -41,7 +41,7 @@
 #
 # 3. PR B. The orchestrator is Invoke-M365LOA.ps1. Its old name, M365-LOA-v08.ps1, was a forwarding stub for one release (v0.9.232) and is gone since v0.9.233.
 #    The orchestrator is known by its SHAPE, never by its name alone: the file the scan puts in the orchestrator group must open with the Classes using statement,
-#    carry one CmdletBinding attribute and require PowerShell 7.0. The old name may appear only in this file, whose guard and fixtures name it, and no file that is not
+#    carry one CmdletBinding attribute and refuse PowerShell below 7.7 in its first statement. The old name may appear only in this file, whose guard and fixtures name it, and no file that is not
 #    Markdown may carry it in its path: the drift guard reads every TRACKED text file that is not Markdown (a walk by hand where the root is no work tree) and fails on any other. Markdown is
 #    left out because CI skips the suite when a push changes Markdown only, so no test outcome may depend on a Markdown file (tests/CiChangeScope.Tests.ps1 pins that):
 #    the CHANGELOG and README entries that record the rename are history and outside the guard's sight. Not tested here: what the orchestrator does when it runs (the
@@ -647,9 +647,31 @@ BeforeAll {
         return [string]$Entry.Group
     }
 
+    # The PowerShell 7.7 check every script a consultant runs opens with (README, Requirements; owner decision 2026-12-02): the FIRST statement of the script body,
+    # right after the param block, is `if ($PSVersionTable.PSVersion -lt [version]'7.7') { throw "..." }` with no other branch and nothing else inside, and the
+    # message names the version needed, the version found, where to get PowerShell and pwsh. Read from the AST, so a comment or a string that quotes the check
+    # does not count, and a check placed after another statement does not either (that statement would already have run on the old version).
+    function script:Test-LayoutRuntimeCheck {
+        param($Ast)
+        $statements = @($Ast.EndBlock.Statements)
+        if ($null -ne $Ast.BeginBlock -or $null -ne $Ast.ProcessBlock -or $statements.Count -eq 0) { return $false }
+        $first = $statements[0]
+        if ($first -isnot [System.Management.Automation.Language.IfStatementAst] -or $first.Clauses.Count -ne 1 -or $null -ne $first.ElseClause) { return $false }
+        if (($first.Clauses[0].Item1.Extent.Text -replace '\s+', ' ') -cne "`$PSVersionTable.PSVersion -lt [version]'7.7'") { return $false }
+        $body = @($first.Clauses[0].Item2.Statements)
+        if ($body.Count -ne 1 -or $body[0] -isnot [System.Management.Automation.Language.ThrowStatementAst] -or $null -eq $body[0].Pipeline) { return $false }
+        $message = $body[0].Pipeline.Extent.Text
+        foreach ($part in @('needs PowerShell 7.7 or later', 'this is PowerShell $($PSVersionTable.PSVersion)', $script:runtimeInstallUrl, 'with pwsh')) {
+            if (-not $message.Contains($part)) { return $false }
+        }
+        return $true
+    }
+    $script:runtimeInstallUrl = 'https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows'
+
     # What makes a script the orchestrator, as the facts that do NOT hold (an empty list when all of them do): it opens with the Classes using statement (the one fact
-    # the forwarding stub of v0.9.232 did not share: it imported nothing), its parameter block carries exactly one attribute, CmdletBinding, and it requires
-    # PowerShell 7.0 (the two facts that stub copied on purpose).
+    # the forwarding stub of v0.9.232 did not share: it imported nothing), its parameter block carries exactly one attribute, CmdletBinding (a fact that stub copied
+    # on purpose), and its first statement is the PowerShell 7.7 check (Test-LayoutRuntimeCheck, which the runtime Describe at the end of this file holds every
+    # script a consultant runs to).
     function script:Get-LayoutOrchestratorShapeFault {
         param($Ast)
         $faults = [System.Collections.Generic.List[string]]::new()
@@ -663,7 +685,7 @@ BeforeAll {
             $attributes = @($Ast.ParamBlock.Attributes)
             if ($attributes.Count -ne 1 -or $attributes[0].TypeName.Name -ne 'CmdletBinding') { $faults.Add('its parameter block does not carry exactly one attribute, CmdletBinding') }
         }
-        if ($null -eq $Ast.ScriptRequirements -or $null -eq $Ast.ScriptRequirements.RequiredPSVersion -or $Ast.ScriptRequirements.RequiredPSVersion.ToString() -ne '7.0') { $faults.Add('it does not require PowerShell 7.0') }
+        if (-not (Test-LayoutRuntimeCheck $Ast)) { $faults.Add('its first statement is not the PowerShell 7.7 check') }
         return , $faults.ToArray()
     }
 
@@ -1647,7 +1669,7 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         $members[0].Relative | Should -BeExactly 'Invoke-M365LOA.ps1'
     }
 
-    It 'has the orchestrator''s shape in the file of the orchestrator group: the Classes using statement, one CmdletBinding attribute and #Requires -Version 7.0' {
+    It 'has the orchestrator''s shape in the file of the orchestrator group: the Classes using statement, one CmdletBinding attribute and the PowerShell 7.7 check' {
         $members = @($script:identityFiles | Where-Object { (Get-LayoutScanGroup $_) -eq 'orchestrator' })
         $members.Count | Should -Be 1 -Because 'there is one orchestrator'
         $parsed = Get-LayoutAstFromFile $members[0].Path
@@ -1660,7 +1682,7 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
         @{ Fact = 'its CmdletBinding attribute'; Old = "[CmdletBinding()]`n"; New = ''; Expect = '*one attribute*' }
         @{ Fact = 'its CmdletBinding attribute to another attribute'; Old = '[CmdletBinding()]'; New = '[OutputType([string])]'; Expect = '*one attribute*' }
         @{ Fact = 'its sole attribute to a second one beside it'; Old = '[CmdletBinding()]'; New = "[CmdletBinding()]`n[OutputType([string])]"; Expect = '*one attribute*' }
-        @{ Fact = 'its #Requires line'; Old = '#Requires -Version 7.0'; New = '# no version requirement'; Expect = '*PowerShell 7.0*' }
+        @{ Fact = 'its PowerShell 7.7 check'; Old = "if (`$PSVersionTable.PSVersion -lt [version]'7.7') {"; New = "if (`$false) {"; Expect = '*PowerShell 7.7 check*' }
         @{ Fact = 'its Classes using statement to another using statement'; Old = "using module .\modules\Classes.psm1`n`n<#"; New = "using namespace System.IO`n`n<#"; Expect = '*not a using module*' }
     ) {
         $source = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'Invoke-M365LOA.ps1')) -replace "`r`n", "`n"
@@ -1673,7 +1695,7 @@ Describe 'Orchestrator rename (PR B, R3 and R6) -- the orchestrator is known by 
     }
 
     It 'control: the shape test refuses a script that has no parameter block, and says so' {
-        $faults = Get-LayoutOrchestratorShapeFault (Get-LayoutAstFromText "#Requires -Version 7.0`nWrite-Output 'x'`n")
+        $faults = Get-LayoutOrchestratorShapeFault (Get-LayoutAstFromText "Write-Output 'x'`n")
         @($faults | Where-Object { $_ -like '*no parameter block*' }).Count | Should -Be 1 -Because "the faults are: $(@($faults) -join '; ')"
     }
 
@@ -1822,5 +1844,67 @@ Describe 'Orchestrator rename (PR B, R7) -- the message that asks for the connec
         $name = Get-LayoutConnectionMessageTarget (Get-LayoutAstFromText $changed)
         $name | Should -BeExactly 'Gone-Orchestrator.ps1'
         (Test-Path -LiteralPath (Join-Path $script:repoRoot $name) -PathType Leaf) | Should -BeFalse -Because 'the existence check is what tells a stale message from a current one'
+    }
+}
+
+Describe 'PowerShell 7.7 only (owner decision 2026-12-02) -- every script a consultant runs refuses an older PowerShell before anything runs' {
+    # PowerShell 7.7 (.NET 11) converts a double to a decimal exactly, so a money figure that passes through a double reads differently below it, and the suite
+    # runs on 7.7 alone (.github/workflows/pester.yml). The scripts a consultant starts, and the exporter that packages them, therefore open with the 7.7 check
+    # (Test-LayoutRuntimeCheck), and carry #Requires -PSEdition Core so Windows PowerShell 5.1 stops on its own message before it reads a line of them (a
+    # parse error in a 5.1 reading, or a parameter default that needs PowerShell 7, would otherwise come first). A #Requires -Version line is refused: it
+    # is checked before the script body, so its generic message would replace the check's (measured on 7.6.4: the script ran nothing and named no way out).
+    # The list: the orchestrator, every post-processor in postprocess/ (read from the folder, so a new one is covered), the entry points and report scripts
+    # of packaging/loa-runtime-contract.json (read from the contract, so a new entry point is covered) and tools/Export-LoaRuntime.ps1.
+    BeforeAll {
+        $names = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        [void]$names.Add('Invoke-M365LOA.ps1')
+        [void]$names.Add('tools/Export-LoaRuntime.ps1')
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'postprocess') -File -Filter '*.ps1') { [void]$names.Add('postprocess/' + $file.Name) }
+        $contract = Get-Content -LiteralPath (Join-Path $script:repoRoot 'packaging/loa-runtime-contract.json') -Raw | ConvertFrom-Json
+        foreach ($name in @($contract.entryPoints.PSObject.Properties.Value) + @($contract.reportScripts)) { [void]$names.Add([string]$name) }
+        $script:runtimeScripts = @($names)
+    }
+
+    It 'covers the orchestrator, the six post-processors, the audit-log probe and the exporter' {
+        foreach ($name in @('Invoke-M365LOA.ps1', 'tools/Invoke-AuditLogProbe.ps1', 'tools/Export-LoaRuntime.ps1') + @($script:postprocessNames | ForEach-Object { "postprocess/$_" })) {
+            $script:runtimeScripts | Should -Contain $name -Because 'non-vacuity: the list is read from the folder and the contract, and has to hold these'
+        }
+        $script:runtimeScripts.Count | Should -BeGreaterOrEqual 9
+    }
+
+    It 'opens every one of them with the PowerShell 7.7 check, carries #Requires -PSEdition Core and no #Requires -Version' {
+        $faults = [System.Collections.Generic.List[string]]::new()
+        foreach ($name in $script:runtimeScripts) {
+            $path = Join-Path $script:repoRoot $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $faults.Add("${name}: missing"); continue }
+            $parsed = Get-LayoutAstFromFile $path
+            if ($parsed.Errors.Count -gt 0) { $faults.Add("${name}: does not parse"); continue }
+            $requirements = $parsed.Ast.ScriptRequirements
+            if (-not (Test-LayoutRuntimeCheck $parsed.Ast)) { $faults.Add("${name}: its first statement is not the PowerShell 7.7 check") }
+            if ($null -eq $requirements -or @($requirements.RequiredPSEditions) -notcontains 'Core') { $faults.Add("${name}: no #Requires -PSEdition Core") }
+            if ($null -ne $requirements -and $null -ne $requirements.RequiredPSVersion) { $faults.Add("${name}: #Requires -Version $($requirements.RequiredPSVersion), whose generic message would replace the check's") }
+        }
+        $faults | Should -BeNullOrEmpty -Because ($faults -join '; ')
+    }
+
+    It 'names, in each message, the script itself' {
+        foreach ($name in $script:runtimeScripts) {
+            $first = (Get-LayoutAstFromFile (Join-Path $script:repoRoot $name)).Ast.EndBlock.Statements[0]
+            $message = $first.Clauses[0].Item2.Statements[0].Pipeline.Extent.Text
+            $message | Should -BeLike ('"' + [System.IO.Path]::GetFileName($name) + ' needs PowerShell 7.7*') -Because "$name names itself, so the reader knows which script stopped"
+        }
+    }
+
+    It 'control: the check test refuses <Case>' -ForEach @(
+        @{ Case = 'a check that is not the first statement'; Old = "if (`$PSVersionTable.PSVersion -lt [version]'7.7') {"; New = "Set-StrictMode -Version Latest`nif (`$PSVersionTable.PSVersion -lt [version]'7.7') {" }
+        @{ Case = 'a check against 7.6'; Old = "[version]'7.7') {"; New = "[version]'7.6') {" }
+        @{ Case = 'a message without the install link'; Old = '(https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)'; New = '(the PowerShell site)' }
+        @{ Case = 'a message without the version found'; Old = 'this is PowerShell $($PSVersionTable.PSVersion)'; New = 'this is an older PowerShell' }
+        @{ Case = 'a check that warns instead of stopping'; Old = 'throw "Invoke-M365LOA.ps1 needs'; New = 'Write-Warning "Invoke-M365LOA.ps1 needs' }
+    ) {
+        $source = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'Invoke-M365LOA.ps1')) -replace "`r`n", "`n"
+        Test-LayoutRuntimeCheck (Get-LayoutAstFromText $source) | Should -BeTrue -Because 'non-vacuity: the unchanged orchestrator passes'
+        ([regex]::Matches($source, [regex]::Escape($Old))).Count | Should -Be 1 -Because 'non-vacuity: the text to change occurs once'
+        Test-LayoutRuntimeCheck (Get-LayoutAstFromText $source.Replace($Old, $New)) | Should -BeFalse
     }
 }

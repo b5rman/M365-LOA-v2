@@ -1,3 +1,11 @@
+# The suite runs on PowerShell 7.7.0 (.NET 11) only, the one runtime the LOA supports (README, Requirements; the
+# orchestrator, the post-processors and the exporter refuse anything older). Why 7.7: .NET 11 converts a double to a
+# decimal exactly ([decimal]8.7 is 8.699999999999999289457264240 there, 8.7 on .NET 10), so a money figure that passes
+# through a double -- a Measure-Object -Sum, a CSV cell, a ConvertFrom-Json number, a double literal meeting a decimal --
+# reads differently on 7.7 than on 7.6. ConvertTo-StableDecimal (modules/Helpers.psm1) and tests/StableDecimal.Tests.ps1
+# guard the known patterns; running every test on 7.7 catches a new form of the dependency. Until 2026-12 a second
+# workflow (pester-pwsh77.yml, job test-pwsh77) ran the suite on 7.7 beside this one on the runner's system pwsh 7.6;
+# with 7.6 no longer supported, this workflow took over its provisioning step and the other was removed.
 name: Pester Tests
 
 on:
@@ -34,7 +42,9 @@ jobs:
     # account payments / spending limit), so the suite runs on the repository owner's own
     # Windows machine, installed as a Windows service under NT AUTHORITY\NETWORK SERVICE (a
     # built-in account). The repository is private, so only collaborators can trigger a run.
-    # The machine needs PowerShell 7 (pwsh) and git on its system PATH. The job installs the
+    # The machine needs a PowerShell 7 (pwsh) and git on its system PATH: the steps before the
+    # provisioning step run on that pwsh, every step after it on the PowerShell 7.7.0 the job
+    # provisions (see that step). The job installs the
     # pinned PowerShell modules it uses (Pester, PSScriptAnalyzer, ImportExcel and the two
     # Microsoft Graph SDK modules the suite mocks) itself, so it does not rely on a
     # preinstalled image. Three runner services run on this machine, all under that account,
@@ -45,9 +55,10 @@ jobs:
     # sweep and a test run never wait for each other.
     runs-on: [self-hosted, Windows, X64, loa-test]
     # The suite takes about 7.5 minutes in one process (459 s in CI run 37985601025) and runs
-    # here as three parallel shards; the cap leaves room for the installs and stops a hang from
-    # holding a runner for the 360-minute default.
-    timeout-minutes: 30
+    # here as three parallel shards; the cap leaves room for the installs (on a machine without the
+    # cached PowerShell 7.7.0, its download and check, about 110 MB) and stops a hang from holding a
+    # runner for the 360-minute default.
+    timeout-minutes: 40
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
       # base commit 3d8c8a6 through `git show`, which a shallow clone does not carry (their
@@ -130,6 +141,81 @@ jobs:
         shell: pwsh
         run: npm install --no-save --ignore-scripts docx@9.6.1
 
+      # PowerShell 7.7.0, side by side with the runner's system pwsh, in the runner's tool cache: the official Windows
+      # zip, checked against the release's SHA-256 list and Microsoft's Authenticode signature, provisioned once under a
+      # machine-wide lock (two runner services share this machine). A cached copy is re-verified on every run: it must
+      # still carry a valid Microsoft signature and report 7.7.0, or the job fails instead of running the suite on
+      # something else. The step then puts it first on PATH for this job only (GITHUB_PATH), so every later step runs on
+      # 7.7.0, and so does every child 'pwsh' the suite starts: its shard workers (tools/Invoke-LoaSuite.ps1 uses its own
+      # binary) and the tests that launch 'pwsh' by name. The run step asserts the version before it starts. The system
+      # pwsh is left as it is; once it is 7.7.0 itself, this step only re-verifies the cached copy.
+      - name: Provision PowerShell 7.7.0 side by side
+        if: steps.scope.outputs.docs_only != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '7.7.0'
+          $root = Join-Path $env:RUNNER_TOOL_CACHE "pwsh-$version-win-x64"
+          $exe = Join-Path $root 'pwsh.exe'
+
+          function Assert-LoaPwsh {
+              param([string]$Path)
+              $signature = Get-AuthenticodeSignature -FilePath $Path
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+                  throw "pwsh.exe at $Path does not carry a valid Microsoft signature (status $($signature.Status), signer $($signature.SignerCertificate.Subject))."
+              }
+              $reported = & $Path -NoProfile -NoLogo -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
+              if ("$reported".Trim() -ne $version) { throw "pwsh.exe at $Path reports '$reported', not $version." }
+          }
+
+          $lock = [System.Threading.Mutex]::new($false, 'Global\LOA-CI-Pwsh77')
+          $held = $false
+          try {
+              try { $held = $lock.WaitOne([TimeSpan]::FromMinutes(10)) }
+              catch [System.Threading.AbandonedMutexException] { $held = $true }
+              if (-not $held) { throw 'Gave up after 10 minutes waiting for the PowerShell 7.7 provisioning lock (Global\LOA-CI-Pwsh77).' }
+              if (-not (Test-Path -LiteralPath $exe)) {
+                  $base = "https://github.com/PowerShell/PowerShell/releases/download/v$version"
+                  $zipName = "PowerShell-$version-win-x64.zip"
+                  $work = Join-Path $env:RUNNER_TEMP ("pwsh-$version-" + [guid]::NewGuid().ToString('N'))
+                  New-Item -ItemType Directory -Path $work | Out-Null
+                  try {
+                      $zip = Join-Path $work $zipName
+                      $hashFile = Join-Path $work 'hashes.sha256'
+                      foreach ($download in @(@{ Uri = "$base/$zipName"; Out = $zip }, @{ Uri = "$base/hashes.sha256"; Out = $hashFile })) {
+                          for ($i = 1; $i -le 3; $i++) {
+                              try { Invoke-WebRequest -Uri $download.Uri -OutFile $download.Out -UseBasicParsing; break }
+                              catch {
+                                  if ($i -eq 3) { throw }
+                                  Write-Host "::warning::download of $($download.Uri) failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
+                                  Start-Sleep -Seconds (10 * $i)
+                              }
+                          }
+                      }
+                      $line = @(Get-Content -LiteralPath $hashFile | Where-Object { $_ -match [regex]::Escape($zipName) }) | Select-Object -First 1
+                      if (-not $line) { throw "hashes.sha256 of v$version lists no $zipName." }
+                      $expected = [regex]::Match($line, '(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])').Value.ToUpperInvariant()
+                      if (-not $expected) { throw "hashes.sha256 of v$version has no SHA-256 on the line for $zipName ('$line')." }
+                      $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToUpperInvariant()
+                      if ($actual -ne $expected) { throw "$zipName has SHA-256 $actual; the release lists $expected." }
+                      $stage = Join-Path $work 'pwsh'
+                      Expand-Archive -LiteralPath $zip -DestinationPath $stage
+                      Assert-LoaPwsh -Path (Join-Path $stage 'pwsh.exe')
+                      New-Item -ItemType Directory -Path $env:RUNNER_TOOL_CACHE -Force | Out-Null
+                      Move-Item -LiteralPath $stage -Destination $root
+                      Write-Host "PowerShell $version provisioned at $root"
+                  } finally {
+                      Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+                  }
+              }
+              Assert-LoaPwsh -Path $exe
+          } finally {
+              if ($held) { $lock.ReleaseMutex() }
+              $lock.Dispose()
+          }
+          # First on PATH for every later step of this job: 'shell: pwsh' and every child 'pwsh' resolve to 7.7.0.
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $root
+
       # Every Install-Module in this repository's workflows runs inside ONE machine-wide named
       # lock (the same one in script-analysis.yml) and installs a module only when that exact
       # version is missing. The two runner services on this machine share one CurrentUser
@@ -138,7 +224,7 @@ jobs:
       # has already loaded. Installing only what is missing means a warm machine installs
       # nothing and holds the lock for seconds, and a version that is installed is never
       # written again. Waiting more than 10 minutes for the lock fails the step (this job's
-      # cap is 30). A holder that is killed leaves the lock abandoned; the next job takes it.
+      # cap is 40). A holder that is killed leaves the lock abandoned; the next job takes it.
       #
       # Each install retries: the PowerShell Gallery is intermittently unreachable
       # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
@@ -219,6 +305,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+
+          # This step, and so every shard and child pwsh, must run on the 7.7.0 provisioned above.
+          $onPath = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+          if ($PSVersionTable.PSVersion -ne [version]'7.7.0' -or [System.Environment]::Version.Major -lt 11) {
+              throw "The suite must run on PowerShell 7.7.0 / .NET 11; it runs on $($PSVersionTable.PSVersion) / .NET $([System.Environment]::Version)."
+          }
+          if ([System.IO.Path]::GetFullPath($onPath) -ne [System.IO.Path]::GetFullPath([System.Environment]::ProcessPath)) { throw "'pwsh' on PATH is $onPath, not this process ($([System.Environment]::ProcessPath)): children would run another version." }
+          Write-Host "PowerShell $($PSVersionTable.PSVersion) on .NET $([System.Environment]::Version) at $onPath"
 
           # The pinning below runs in a script block: the imports stay loaded for the whole
           # session, but its variables ($pins, $name, $newer) do not become globals that every

@@ -6160,7 +6160,7 @@ $global:ProbeCalls | ForEach-Object { $_ }
         }
     }
 
-    It 'parses without errors and requires PowerShell 7' { $script:parseErrors.Count | Should -Be 0; (Get-Content $script:probePath -Raw) | Should -Match '#Requires -Version 7\.0' }
+    It 'parses without errors and requires PowerShell 7.7' { $script:parseErrors.Count | Should -Be 0; $text = Get-Content $script:probePath -Raw; $text | Should -Match '#Requires -PSEdition Core'; $text.Contains("if (`$PSVersionTable.PSVersion -lt [version]'7.7') {") | Should -BeTrue }
     It 'calls each injected boundary with the expected arguments, in order, and prints the summary and no payload value' {
         $out = (Invoke-ProbeTool @{ Days = 7; WaitMinutes = 1 }).Text
         @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect','preflight','errorcheck','submit','drain','disconnect')
@@ -6444,7 +6444,8 @@ $global:ProbeCalls | ForEach-Object { $_ }
     It 'names no .NET type and calls no .NET member beyond a short closed list, none of which reaches the file system (a closed list of commands does not see [System.IO.File]::WriteAllText)' {
         $typeNodes = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeExpressionAst] -or $node -is [System.Management.Automation.Language.TypeConstraintAst] }, $true))
         $typeNames = @($typeNodes | ForEach-Object { $_.TypeName.FullName } | Sort-Object -Unique)
-        $allowedTypes = @('bool', 'datetime', 'int', 'scriptblock', 'System.Collections.Generic.List[object]', 'System.Collections.Generic.List[string]', 'System.Collections.IDictionary', 'System.Diagnostics.Stopwatch')
+        # version: the PowerShell 7.7 check's [version]'7.7', a value that reaches nothing.
+        $allowedTypes = @('bool', 'datetime', 'int', 'scriptblock', 'System.Collections.Generic.List[object]', 'System.Collections.Generic.List[string]', 'System.Collections.IDictionary', 'System.Diagnostics.Stopwatch', 'version')
         $typeNames.Count | Should -BeGreaterThan 5 -Because 'a closed list over no types proves nothing'
         @($typeNames | Where-Object { $allowedTypes -notcontains $_ }) | Should -BeNullOrEmpty -Because 'every other type is a new way to reach the file system, the network or a process'
         @($typeNames | Where-Object { $_ -match '^(System\.)?IO\.' }) | Should -BeNullOrEmpty -Because 'no System.IO type at all: File, Directory, StreamWriter and FileStream write, and Path is out too (GetTempFileName creates a file); the tool joins and splits paths with Join-Path and Split-Path'

@@ -29,7 +29,7 @@ names the option and the evidence, and the decision stays with the customer.
 # One-time setup in the customer's tenant (Global Administrator) -- creates the app registration and LOA-Connection.json
 & '.\App registration\LOA-App-Registration-Setup.ps1'
 
-# Run the assessment (PowerShell 7; output in <script folder>\output)
+# Run the assessment (PowerShell 7.7 or later; output in <script folder>\output)
 .\Invoke-M365LOA.ps1
 
 # A 30-day usage window and a different output folder
@@ -97,11 +97,17 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 
 ## Requirements
 
-### PowerShell 7
+### PowerShell 7.7
 
-**PowerShell 7.0 or later is required** -- run with `pwsh`, not Windows PowerShell 5.1
-(`powershell.exe` or right-click "Run with PowerShell"). The orchestrator and the five post-processors it runs
-carry `#Requires -Version 7.0` and stop at once with a clear message under 5.1.
+**PowerShell 7.7 or later is required** -- install it from Microsoft
+([Installing PowerShell on Windows](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows))
+and run with `pwsh`, not Windows PowerShell 5.1 (`powershell.exe` or right-click "Run with PowerShell").
+Older PowerShell 7 versions are not supported: on PowerShell 7.7 (.NET 11) a double converts to a decimal
+exactly, so a money figure that passes through a double can read differently below it, and the test suite
+runs on 7.7 only. The orchestrator, every post-processor in `postprocess\`, `tools\Invoke-AuditLogProbe.ps1`
+and `tools\Export-LoaRuntime.ps1` stop before anything runs on an older PowerShell 7, with a message that
+names the version found, the version needed and where to get it; under Windows PowerShell 5.1 they stop on
+`#Requires -PSEdition Core`.
 
 ```powershell
 pwsh -File .\Invoke-M365LOA.ps1

@@ -160,29 +160,6 @@ Describe 'ConvertTo-StableDecimal KEEP-IN-SYNC: modules/Helpers.psm1 and postpro
     }
 }
 
-Describe 'ConvertTo-StableDecimal runs on PowerShell 7.0, the minimum the README and #Requires -Version 7.0 state' {
-
-    # PowerShell 7.0 runs on .NET Core 3.1 and 7.1 on .NET 5. BitConverter's DoubleToUInt64Bits and SingleToUInt32Bits exist
-    # only from .NET 6 (PowerShell 7.2), so a converter that called them failed with 'method not found' on 7.0 and 7.1, and the
-    # executive summary failed with it. DoubleToInt64Bits (.NET Framework) and SingleToInt32Bits (.NET Core 2.0) give the
-    # same exponent bits. CI runs no PowerShell below 7.6, so this guard is what holds the minimum.
-    It 'both copies call only BitConverter methods that exist on .NET Core 3.1: <Rel>' -ForEach @(
-        @{ Rel = 'modules/Helpers.psm1' }
-        @{ Rel = 'postprocess/M365-SummaryXLS.ps1' }
-    ) {
-        $ast = Get-SdAst -Path (Join-Path $script:sdRoot $Rel)
-        $fn = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertTo-StableDecimal' }, $true))
-        $fn.Count | Should -Be 1
-        $calls = @($fn[0].Body.FindAll({ param($n)
-            $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and
-            $n.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and
-            $n.Expression.TypeName.FullName -in @('System.BitConverter', 'BitConverter') }, $true))
-        $calls.Count | Should -Be 2 -Because 'the converter reads the exponent of a double and of a single'
-        $names = @($calls | ForEach-Object { $_.Member.Value } | Sort-Object)
-        $names | Should -Be @('DoubleToInt64Bits', 'SingleToInt32Bits') -Because 'DoubleToUInt64Bits and SingleToUInt32Bits need .NET 6 (PowerShell 7.2)'
-    }
-}
-
 Describe 'Source guards: patterns that make a money figure depend on the runtime' {
 
     It 'no file casts an inexact double literal to [decimal] (write the decimal literal, 0.9d, instead of [decimal]0.9)' {

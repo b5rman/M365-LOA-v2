@@ -1,6 +1,6 @@
 # OrchestratorGuards.Tests.ps1 -- regression tests for guard logic that lives as inline
 # top-level code in Invoke-M365LOA.ps1 (the orchestrator), which requires a live Graph/EXO
-# connection, `#Requires -Version 7.0`, and `using module` at file-scope -- it cannot be
+# connection, PowerShell 7.7 or later, and `using module` at file-scope -- it cannot be
 # dot-sourced or invoked in isolation inside a Pester run. Per this suite's established
 # convention (see Helpers.Tests.ps1's "CA/MDO pre-computation equivalence" Describe blocks,
 # which replicate the orchestrator's pre-computation logic rather than executing the

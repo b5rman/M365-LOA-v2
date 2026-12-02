@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+﻿#Requires -PSEdition Core
 # ========================================================
 # M365 License Optimization Assessment
 # Version : 1.1.0
@@ -51,6 +51,12 @@ param(
     [string]$HtmlOutput  = "",
     [string]$ReportPeriod = "D90"
 )
+
+# PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
+# that passes through a double reads differently below 7.7, and the suite runs on 7.7 alone. First, before anything runs.
+if ($PSVersionTable.PSVersion -lt [version]'7.7') {
+    throw "M365-Heatmap.ps1 needs PowerShell 7.7 or later, and this is PowerShell $($PSVersionTable.PSVersion). Install PowerShell 7.7 from Microsoft (https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) and start the script with pwsh, not powershell.exe."
+}
 
 Set-StrictMode -Version 2
 
