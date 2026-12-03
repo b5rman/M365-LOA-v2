@@ -489,6 +489,36 @@ Describe 'Finding 27 -- the other legs and the other routes' {
     }
 }
 
+Describe 'Finding 27 -- the never-activated card beside a held-back downgrade' {
+    # 271 defers its closing to a card that BOOKED a target. A storage-blocked E3 to E1 card books nothing, and the generic closing would name
+    # Office 365 E1 and Business Basic beside it with no word of the stored data (found by the seat sweep's downstream warning).
+    It 'on the whole scenario set, <Name>: the closing defers to the card and names no candidate' -ForEach @(
+        @{ Name = '2 TB stored'; Bytes = '2199023255552' }
+        @{ Name = 'a blank size'; Bytes = '' }
+        @{ Name = 'a measured zero (the booked control)'; Bytes = '0' }
+    ) {
+        $seat = Invoke-FitSeat -Route 'All' -UsageRow (New-FitUsageRow -Bytes $Bytes -Files '9')
+        $never = @($seat.Recs | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' })
+        $never.Count | Should -Be 1 -Because 'non-vacuity: the seat raises the never-activated card'
+        $never[0].Text | Should -Match 'A specific right-size target for this user is assessed separately'
+        $never[0].Text | Should -Not -Match 'Right-size candidates|Office 365 E1|Business Basic'
+    }
+
+    It 'a zeroed E3 to E1 card without the storage marker keeps the generic list, a marked one does not' {
+        $defs = @($script:fitScenarios | Where-Object { $_.Priority -eq 271 })
+        $defs.Count | Should -Be 1
+        $seat = Invoke-FitSeat -Route 'All' -UsageRow (New-FitUsageRow -Bytes '0' -Files '0')
+        $plain = New-FitRec -Tag 'E3_TO_E1' -Savings 0 -Priority 255
+        $open = & $defs[0].Evaluate $seat.Ctx @{ 'E3_TO_E1' = @($plain) } $seat.Tenant
+        $open.Text | Should -Match 'Right-size candidates' -Because 'a card zeroed for another reason is not the storage case'
+        $marked = New-FitRec -Tag 'E3_TO_E1' -Savings 0 -Priority 255
+        $marked.Metadata['OneDriveFitBlockedSku'] = 'ENTERPRISEPACK'
+        $held = & $defs[0].Evaluate $seat.Ctx @{ 'E3_TO_E1' = @($marked) } $seat.Tenant
+        $held.Text | Should -Match 'A specific right-size target for this user is assessed separately'
+        $held.Text | Should -Not -Match 'Right-size candidates'
+    }
+}
+
 Describe 'Finding 27 -- a card that already books nothing names the open storage condition' {
     It 'route <Route>: with the mailbox unread, <Name>' -ForEach @(
         foreach ($route in '190', '255') {
