@@ -34,9 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 453,264 seats
-# (426 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 27 (the Base seat's measured-zero OneDrive row, six storage traits and eight
-# shapes: the no-row email-only seat and seven web-only seats on the 1 TB boundary; no stack; 444,752 seats before it) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 458,584 seats
+# (431 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 27 (the Base seat's measured-zero OneDrive row, six storage traits and thirteen
+# shapes: six email-only seats and seven web-only seats on the 1 TB boundary and the unmeasured states; no stack; 444,752 seats before it) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
 # Office 365 E1 + Office 365 F3; 435,660 seats before it) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
 # + Teams Phone beside the Defender and Purview Suites, alone, and beside Entra ID P2; no trait and no shape; 420,248 seats before it) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
 # Calling Minutes beside Teams Phone and beside Visio; no trait and no shape; 417,040 seats before it) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
@@ -1366,6 +1366,13 @@
         # Audit finding 27: the base seat is measured empty now, so the no-usage-row seat of finding 26 is its own shape; and the web-only member with a
         # measured mailbox (the seat 190 and 255 offer Office 365 E1) crossed with each storage state that decides the E3 to E1 routes.
         nonGuestEmailOnlyOdNoRow = @('emailOnly', 'odNoRow')
+        # The email-only member on the same boundary: on the whole scenario set a web-only seat can be claimed by an earlier card (the frontline
+        # routes), and the email-only one is the seat 255 prices and 256 would offer a standalone Exchange plan.
+        nonGuestEmailOnlyOd1TbLess1 = @('emailOnly', 'od1TbLess1')
+        nonGuestEmailOnlyOd1Tb = @('emailOnly', 'od1Tb')
+        nonGuestEmailOnlyOd1TbPlus1 = @('emailOnly', 'od1TbPlus1')
+        nonGuestEmailOnlyOd2Tb = @('emailOnly', 'od2Tb')
+        nonGuestEmailOnlyOdNoBytesColumn = @('emailOnly', 'odNoBytesColumn')
         exMeasuredWebOdNoRow = @('exchangeRows', 'webOnly', 'odNoRow')
         exMeasuredWebOd1TbLess1 = @('exchangeRows', 'webOnly', 'od1TbLess1')
         exMeasuredWebOd1Tb = @('exchangeRows', 'webOnly', 'od1Tb')
