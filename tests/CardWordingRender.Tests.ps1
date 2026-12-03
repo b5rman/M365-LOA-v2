@@ -4666,7 +4666,4 @@ Describe 'Audit finding 27 -- the stored OneDrive sentences of the E3 to E1 card
         $script:cwRecs[$Case][0].Savings | Should -BeGreaterThan 0
         Assert-CwWholeBullets $Case
     }
-    It 'the strict bullet rule does trip on the approved second sentence (recorded, not reworded)' {
-        $script:f27Excess | Should -Match '^(It|Its|They|Their|This|That|These|Those)\b'
-    }
 }

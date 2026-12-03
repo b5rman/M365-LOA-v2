@@ -49,17 +49,19 @@ BeforeAll {
     function script:Invoke-FitSeat {
         param(
             [string]$Skus = 'ENTERPRISEPACK', [object]$UsageRow, [string]$Route = 'Both', [string]$Upn = $script:fitUpn,
-            [object[]]$ExtraRecs = @(), [hashtable]$SkuData = $script:fitSkuData, [switch]$EmailOnly, [hashtable]$TenantExtra
+            [object[]]$ExtraRecs = @(), [hashtable]$SkuData = $script:fitSkuData, [switch]$EmailOnly, [hashtable]$TenantExtra,
+            [object[]]$UsageReport, [switch]$MdoScoped, [switch]$CaScoped, [switch]$NoMailboxSize
         )
         # On the whole scenario set a web-only Office 365 E3 seat is 080's (the frontline rescue claims the suite first), so the full run uses the
         # email-only seat: no earlier card claims it, an E3 to E1 route prices it, and 256 would offer it a standalone Exchange plan.
         if ($Route -eq 'All') { $EmailOnly = $true }
         $reports = @{
-            activeUserDetail = @([PSCustomObject]@{ 'User Principal Name' = $Upn; 'Is Deleted' = 'False' })
+            activeUserDetail = @(@($Upn) + @($UsageReport | ForEach-Object { $_.'Owner Principal Name' } | Where-Object { $_ -and $_ -ne $Upn }) | ForEach-Object { [PSCustomObject]@{ 'User Principal Name' = $_; 'Is Deleted' = 'False' } })
             m365AppDetail    = @(if (-not $EmailOnly) { [PSCustomObject]@{ 'User Principal Name' = $Upn; 'Word (Web)' = 'Yes'; 'Outlook (Web)' = 'Yes' } })
             emailActivity    = @([PSCustomObject]@{ 'User Principal Name' = $Upn; 'Send Count' = '8'; 'Receive Count' = '12'; 'Read Count' = '0' })
-            mailboxUsage     = @([PSCustomObject]@{ 'User Principal Name' = $Upn; 'Storage Used (Byte)' = '1073741824'; 'Item Count' = '100' })
-            oneDriveUsage    = @(if ($UsageRow) { $UsageRow })
+            mailboxUsage     = @(if (-not $NoMailboxSize) { [PSCustomObject]@{ 'User Principal Name' = $Upn; 'Storage Used (Byte)' = '1073741824'; 'Item Count' = '100' } })
+            # -UsageReport: the whole oneDriveUsage report (several accounts' rows) instead of this seat's one row.
+            oneDriveUsage    = @(if ($UsageReport) { $UsageReport } elseif ($UsageRow) { $UsageRow })
         }
         $lookups = Build-ReportLookups -Reports $reports 6> $null
         $lookups.Activations = @{}
@@ -81,6 +83,8 @@ BeforeAll {
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } `
             -SkuData $script:fitSkuData -Thresholds @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        if ($MdoScoped) { $ctx.MdoPolicyCoverage = 'SafeLinks-Custom'; $ctx.MdoCoverageNonBuiltIn = $true }
+        if ($CaScoped) { $ctx.CaPolicies = 'Require MFA'; $ctx.MatchedScopedCaPolicy = $true }
         $tenant = @{
             SkuData = $SkuData
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
@@ -223,7 +227,8 @@ Describe 'Finding 27 -- Get-LoaOneDriveFitAfterSwap' {
     }
 
     It 'the two sentences are the owner-approved ones, in ASCII' {
-        $script:fitUnverified | Should -BeExactly 'OneDrive storage could not be verified for this account.'
+        (Get-FitUnit -Bytes $null -Row $null).Sentence | Should -BeExactly 'OneDrive storage could not be verified for this account.'
+        (Get-FitUnit -Bytes $null -Row @{ 'Storage Used (Byte)' = '' }).Sentence | Should -BeExactly 'OneDrive storage could not be verified for this account.'
         (Get-FitUnit -Bytes ([long]2199023255552)).Sentence | Should -BeExactly "This account's stored OneDrive data exceeds E1's standard 1 TB allowance; verify that sufficient OneDrive capacity will remain before downgrading."
         (Get-FitUnit -Bytes ([long]2199023255552)).Sentence | Should -Not -Match '[^\x20-\x7E]'
     }
@@ -384,11 +389,26 @@ Describe 'Finding 27 -- what the usage row does and does not measure' {
     }
 
     It 'a second account in the same report is decided on its own bytes' {
-        $other = 'second@contoso.com'
-        $blank = Invoke-FitSeat -Route 'Both' -UsageRow (New-FitUsageRow -Bytes '' -Files '0')
-        $second = Invoke-FitSeat -Route 'Both' -Upn $other -UsageRow (New-FitUsageRow -Bytes '1099511627776' -Files '3' -Upn $other)
-        Assert-FitBlocked -Seat $blank -Sentence $script:fitUnverified
-        Assert-FitBooked -Seat $second -Expected $script:fitBooked
+        # ONE usage report holding three accounts' rows, in both orders: each seat is decided on the row that carries its own name.
+        $second = 'second@contoso.com'; $third = 'third@contoso.com'
+        $report = @(
+            (New-FitUsageRow -Bytes '' -Files '0')
+            (New-FitUsageRow -Bytes '1099511627776' -Files '3' -Upn $second)
+            (New-FitUsageRow -Bytes '2199023255552' -Files '7' -Upn $third)
+        )
+        foreach ($order in @(0, 1, 2), @(2, 1, 0)) {
+            $rows = @($order | ForEach-Object { $report[$_] })
+            $rows.Count | Should -Be 3
+            $a = Invoke-FitSeat -Route 'Both' -UsageReport $rows
+            $b = Invoke-FitSeat -Route 'Both' -Upn $second -UsageReport $rows
+            $c = Invoke-FitSeat -Route 'Both' -Upn $third -UsageReport $rows
+            $a.Ctx.ODUsedBytes | Should -BeNullOrEmpty
+            $b.Ctx.ODUsedBytes | Should -Be 1099511627776
+            $c.Ctx.ODUsedBytes | Should -Be 2199023255552
+            Assert-FitBlocked -Seat $a -Sentence $script:fitUnverified
+            Assert-FitBooked -Seat $b -Expected $script:fitBooked
+            Assert-FitBlocked -Seat $c -Sentence $script:fitExcess
+        }
     }
 }
 
@@ -463,6 +483,36 @@ Describe 'Finding 27 -- a card that already books nothing names the open storage
         $expected = @{ unverified = $script:fitUnverified; excess = $script:fitExcess; '' = '' }[$Sentence]
         if ($expected) { $card.Text.EndsWith(" $expected") | Should -BeTrue -Because $card.Text }
         else { $card.Text | Should -Not -Match 'OneDrive storage could not|stored OneDrive' }
+    }
+}
+
+Describe 'Finding 27 -- a storage-blocked card quotes no saving figure on any arm, and no netting against one' {
+    It 'route <Route>, <Skus>, <Arm> arm, in Defender for Office 365 scope with no other provider: no figure and no "netted out"' -ForEach @(
+        foreach ($arm in 'booked', 'mailbox unread', 'mailbox size unread') {
+            if ($arm -ne 'mailbox size unread') { @{ Route = '190'; Skus = 'ENTERPRISEPACK'; Arm = $arm; Euros = 2 } }   # 190 prices only a measured mailbox
+            @{ Route = '255'; Skus = 'ENTERPRISEPACK'; Arm = $arm; Euros = 1 }
+            @{ Route = '255'; Skus = 'SPE_E3'; Arm = $arm; Euros = 0 }
+        }
+    ) {
+        $shape = @{ Route = $Route; Skus = $Skus; MdoScoped = $true; CaScoped = ($Skus -eq 'SPE_E3') }
+        if ($Arm -eq 'mailbox unread') { $shape.TenantExtra = @{ ExoConnected = $false; ExoDataPopulated = $false } }
+        if ($Arm -eq 'mailbox size unread') { $shape.NoMailboxSize = $true }
+        $marker = @{ 'booked' = 'Potential (annual )?savings: '; 'mailbox unread' = 'Hold and archive state could not be verified this run'; 'mailbox size unread' = 'If mailbox size is confirmed under 50 GB' }[$Arm]
+        # The control: the same seat with an empty drive reaches the arm and quotes its figure, netted.
+        $fits = Invoke-FitSeat @shape -UsageRow (New-FitUsageRow -Bytes '0' -Files '0')
+        $fits.Card.Count | Should -Be 1
+        $fits.Card[0].Text | Should -Match $marker -Because "non-vacuity, the seat reaches the $Arm arm: $($fits.Card[0].Text)"
+        $fits.Card[0].Text | Should -Match 'netted out of the savings figure' -Because 'non-vacuity: the seat is in scope and the add-on is netted'
+        $fits.Card[0].Text | Should -Match '/yr|Potential annual savings: '
+        foreach ($bytes in '2199023255552', '') {
+            $seat = Invoke-FitSeat @shape -UsageRow (New-FitUsageRow -Bytes $bytes -Files '0')
+            Assert-FitBlocked -Seat $seat -Sentence $(if ($bytes) { $script:fitExcess } else { $script:fitUnverified }) -Sku $Skus
+            $text = $seat.Card[0].Text
+            if ($Arm -ne 'booked') { $text | Should -Match $marker }
+            $text | Should -Not -Match 'netted out|savings figure|free approximately|freeing approximately|/yr' -Because $text
+            $text | Should -Match 'would be needed to keep that' -Because 'the dependency is still named'
+            if ($Euros -gt 0) { @([regex]::Matches($text, [string][char]0x20AC)).Count | Should -Be $Euros -Because "only the licence price(s) carry an amount: $text" }
+        }
     }
 }
 

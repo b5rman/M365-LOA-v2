@@ -468,8 +468,7 @@
         # Test-CpcEnterpriseSku), so this card STATES the determination rather than hedging it
         # as unverifiable.
         #
-        # The engine stamps Tag = E3_TO_E1, which is LOAD-BEARING and not merely convenient:
-        # 256-ExoOnlyDowngrade is NOT stopped by the tag: its E3_TO_E1 defer is savings-aware
+        # The engine stamps Tag = E3_TO_E1. 256-ExoOnlyDowngrade is NOT stopped by the tag: its E3_TO_E1 defer is savings-aware
         # ($e3ToE1ClaimedSkus256 reads booked cards only), so this Savings-0 card leaves it
         # live, and 256 blocks the same Cloud PC holder through its own prerequisite guard.
         #
@@ -605,7 +604,7 @@
         # AUDIT FINDING 27 -- STORED ONEDRIVE DATA (owner decisions 2026-12-03; twin of 190's E3_TO_E1 arm). The downgrade is booked only when the account's stored
         # bytes are shown to fit what remains: the licences that stay plus the E1 target (Helpers' Get-LoaOneDriveFitAfterSwap -- raw bytes, largest allowance, never
         # a sum). No measurement (no usage row, no bytes column) keeps the booking with a disclosure; an unreadable value for this account, or bytes that do not fit,
-        # give Review / EUR 0 with no figure, marked so no remediation package acts on the card and 256 does not add a second storage card for the same suite.
+        # give Review / EUR 0 with no saving figure on any arm (booked or hedged; the netting notes then name what would be needed, without an amount), marked so no remediation package acts on the card and 256 does not add a second storage card for the same suite.
         $odFit255 = Get-LoaOneDriveFitAfterSwap -Ctx $ctx -Tenant $tenant -SurvivorPool $survivorPool255 -RemovedSku $userE3 -TargetSku $e1Sku
         $odBlocked255 = ($odFit255.Outcome -eq 'Blocked')
         $odNote255 = if ($odFit255.Sentence) { " $($odFit255.Sentence)" } else { "" }
@@ -667,7 +666,10 @@
             # licence when the inventory says which licence has a plan off (the CA / MDO survivors above keep the flat reading they always had).
             $licenseOff255 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
             $mamLeg255 = Get-IntuneAppProtectionLeg -Ctx $ctx -Tenant $tenant -RemovedSku $userE3 -TargetSku $e1Sku -SurvivorPool $survivorPool255 -DisabledPlans $disabledPlans255 -LicenseOffTokens $licenseOff255 -MonthlyBefore ($delta - $compAddon)
-            $intuneFinding = Get-IntuneDependencyFinding -Ctx $ctx -Tenant $tenant -Leg $mamLeg255 -TargetName $e1Name
+            # Finding 27: a storage-blocked card prints no saving figure, so a netted Intune leg reads its figure-free form (what keeping Intune takes, nothing netted).
+            $mamLegShown255 = $mamLeg255
+            if ($odBlocked255 -and $mamLeg255 -is [hashtable] -and $mamLeg255.Kind -eq 'Netted') { $mamLegShown255 = $mamLeg255.Clone(); $mamLegShown255.Kind = 'NeedsPlan1' }
+            $intuneFinding = Get-IntuneDependencyFinding -Ctx $ctx -Tenant $tenant -Leg $mamLegShown255 -TargetName $e1Name
             # What the compliance add-on cost was netted out of: "the savings figure below" where the card prints one (an UNKNOWN card prints its comparison figure, as master's own hedged
             # cards do), and the thing itself where the deduction has consumed the figure or Intune Plan 1 has no price, so the card prints none.
             $nettedOutOf255 = if ($mamLeg255.Kind -eq 'Zero' -or $mamLeg255.Kind -eq 'NoPrice') { 'what this downgrade would be worth' } else { 'the savings figure below' }
@@ -724,7 +726,7 @@
                 default { ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1] }
             }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of $nettedOutOf255.$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and ')$(if ($odBlocked255) { ', so a replacement add-on would be needed to keep that' } else { "; compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of $nettedOutOf255" }).$intuneFinding$caUnknownNote$aipAsk"
             } else {
                 $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
@@ -736,7 +738,7 @@
             # the reason it could not be made) instead of asking the reader to check. It used
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not$(if ($odBlocked255) { ', so a replacement MDO P1 add-on would be needed to keep that protection' } else { ". The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of the savings figure below" }).$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
             # cubic PR #190 P2: the survivor release renders its OWN branch so the
             # explanation sits directly beside the loss fact ("which E1 does not... another
@@ -864,7 +866,8 @@
 
         # Lane B (B2): the two hedged arms below quote the figure as prose ("freeing approximately ..."), so they follow the Intune leg too: the net
         # after the deduction, and no figure at all where the deduction consumed it (UNKNOWN keeps the pre-leg figure: it is a comparison already).
-        $freeClause255 = if ($mamNoFigure255) { "" } else { ", freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr" }
+        # Finding 27: a storage-blocked card quotes no saving figure on ANY arm, the hedged ones included.
+        $freeClause255 = if ($mamNoFigure255 -or $odBlocked255) { "" } else { ", freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr" }
 
         $rec = [Recommendation]::new()
         # PR S4: the booked branch below interpolates $actNote255 itself, ahead of its
@@ -981,9 +984,10 @@
         # not delete this finding. Held spelling, never the canonical family (:269 resolves a
         # family only to choose a netting branch, never to identify the seat).
         #
-        # BOOKED PATH ONLY, keyed on the figure rather than on the branch, because three
+        # BOOKED PATH ONLY, keyed on the figure rather than on the branch, because four
         # different things can zero it: the two hedged arms above (EXO unverified, mailbox
-        # size unmeasured) and a compliance add-on that nets the whole delta away through the
+        # size unmeasured), stored OneDrive data not shown to fit (finding 27, $odBlocked255)
+        # and a compliance add-on that nets the whole delta away through the
         # Max([decimal]0, ...) clamp at :400. The Cloud PC block card returned earlier at
         # :243 with Savings 0 and is likewise unstamped.
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
